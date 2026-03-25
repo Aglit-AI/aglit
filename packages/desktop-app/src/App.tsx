@@ -29,6 +29,7 @@ import {
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
+import { SecureImage } from './components/shared/SecureMedia';
 import { getApiBaseUrl, getScopedPackageResourceUrl } from './config/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
@@ -39,7 +40,7 @@ import { useRendererCoolingMode } from './hooks/useRendererCoolingMode';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
-import { HomePage } from './pages/HomePage';
+import { DashboardPage } from './pages/DashboardPage';
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { AgentsPage } from './pages/agent/AgentsPage';
@@ -2385,7 +2386,6 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   );
   const showWorkspaceBanner =
     Boolean(activeWorkspaceAccess && activeWorkspaceBannerText) &&
-    !remoteScoped &&
     (currentView === 'new-chat' || currentView === 'home');
   const currentWorkspacePlan = useMemo(() => toPlanCardId(subscription.plan), [subscription.plan]);
   const formatPlanLabel = useCallback(
@@ -2580,7 +2580,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           {activeWorkspaceLogoSrc ? (
-                            <img
+                            <SecureImage
                               src={activeWorkspaceLogoSrc}
                               alt={activeWorkspaceBannerText ?? undefined}
                               className="h-6 w-6 rounded border bg-slate-950 object-cover"
@@ -2689,7 +2689,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                           showWorkspaceBanner ? 'pt-10' : ''
                         }`}
                       >
-                        <HomePage onNavigateToAgents={handleNavigateToAgents} />
+                        <DashboardPage onNavigateToAgents={handleNavigateToAgents} />
                       </div>
                     )}
                     {currentView === 'chat' && (

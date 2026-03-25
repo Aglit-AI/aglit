@@ -2994,6 +2994,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               type="button"
               className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
               onClick={handleOpenApprovalDialog}
+              style={{ color: '#ffffff' }}
             >
               {t('chat.timeline.review')}
             </button>
@@ -3216,6 +3217,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             type="button"
             className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
             onClick={handleOpenApprovalDialog}
+            style={{ color: '#ffffff' }}
           >
             {t('chat.timeline.review')}
           </button>

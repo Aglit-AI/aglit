@@ -1,6 +1,6 @@
 import analyticsService from '@/analytics';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '@/components/AnchoredLauncherMenu';
-import { AglitSelector } from '@/components/aglit/AglitSelector';
+import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '@/components/chat/dialog/HomePersonalizationPanel';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
@@ -91,10 +91,15 @@ import {
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
-import { buildFallbackWorkspaceAgent } from '../utils/workspaceAgentFallback';
-import { resolveWorkspaceTaskFromResource } from '../utils/workspaceTaskFallback';
 
 type AgentConfig = Agent | ApiAgent;
+
+type WorkspaceDashboardAgent = Pick<
+  Agent,
+  'id' | 'name' | 'description' | 'shortDescription' | 'examplePhrases' | 'categories'
+> & {
+  originalId?: string;
+};
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
@@ -127,6 +132,17 @@ const hasTaskCategory = (task: Record<string, unknown>, category: string): boole
 const isHomeTaskVisible = (task: Record<string, unknown>): boolean => {
   const source = typeof task.source === 'string' ? task.source.trim().toLowerCase() : '';
   return source !== 'personalization' && !hasTaskCategory(task, 'personalization');
+};
+
+const findExactTaskById = <T extends { id: string }>(
+  tasks: readonly T[],
+  taskId: string | null | undefined
+): T | null => {
+  const normalizedTaskId = typeof taskId === 'string' ? taskId.trim().toLowerCase() : '';
+  if (!normalizedTaskId) {
+    return null;
+  }
+  return tasks.find(task => task.id.trim().toLowerCase() === normalizedTaskId) ?? null;
 };
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -411,7 +427,7 @@ function HomeTaskCard({
   );
 }
 
-interface HomePageProps {
+interface DashboardPageProps {
   onNavigateToAgents?: () => void;
 }
 
@@ -419,10 +435,10 @@ type LaunchOptions = {
   examplePhraseTagFilter?: string | string[] | null;
 };
 
-export function HomePage({ onNavigateToAgents }: HomePageProps) {
+export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const { t } = useTypedTranslation();
-  usePerformanceMonitor('HomePage');
-  useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
+  usePerformanceMonitor('DashboardPage');
+  useWhyDidYouUpdate('DashboardPage', { onNavigateToAgents });
   const toast = useToast();
 
   const agentBuilderDefaultPhrase = useMemo(() => {
@@ -528,7 +544,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
       return { provider, model: safeModel };
     } catch (error) {
-      console.error('❌ [HomePage] Failed to resolve preferred provider:', error);
+      console.error('❌ [DashboardPage] Failed to resolve preferred provider:', error);
       return {
         provider: preferredProviderRef.current,
         model: preferredModelRef.current,
@@ -575,7 +591,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(personalizationReferenceId);
-  const theme = homePersonalization?.theme;
+  const theme = selectedWorkspace.kind === 'default' ? homePersonalization?.theme : undefined;
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;
@@ -593,21 +609,30 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         referencesBySlug,
       })
     );
-    const combinedAgents =
+    const combinedAgents: WorkspaceDashboardAgent[] =
       selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
-        ? workspaceReferenceResources.agents.map(resource => {
-            const exactAgent =
-              baseAgents.find(agent => agent.id === resource.id) ||
-              agents.find(agent => agent.id === resource.id);
-            return exactAgent || buildFallbackWorkspaceAgent(selectedWorkspace, resource);
-          })
+        ? workspaceReferenceResources.agents.map(resource => ({
+            id: resource.id,
+            ...(resource.originalId ? { originalId: resource.originalId } : {}),
+            name: resource.name,
+            ...(resource.description ? { shortDescription: resource.description } : {}),
+            ...(resource.description ? { description: resource.description } : {}),
+            ...(resource.examplePhrases
+              ? {
+                  examplePhrases: resource.examplePhrases.map(phrase => ({ phrase })),
+                }
+              : {}),
+          }))
         : baseAgents;
 
     const managedNonLegacyNames = new Set(
       combinedAgents
         .filter(agent => {
-          const managed = resolveManagedAgentSource(agent, { referencesBySlug });
-          return Boolean(managed) && !hasImportedPrefix(agent.name);
+          const managedOriginalId =
+            'originalId' in agent && typeof agent.originalId === 'string'
+              ? agent.originalId.trim()
+              : resolveManagedAgentSource(agent, { referencesBySlug })?.originalId?.trim() || '';
+          return Boolean(managedOriginalId) && !hasImportedPrefix(agent.name);
         })
         .map(agent => stripImportedPrefix(agent.name).toLowerCase())
     );
@@ -655,16 +680,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
     missingWorkspaceAgentsRefreshRef.current = selectedWorkspace.id;
     void refreshAgents().catch(error => {
-      console.warn('[HomePage] Failed to refresh missing workspace agents:', error);
+      console.warn('[DashboardPage] Failed to refresh missing workspace agents:', error);
     });
   }, [refreshAgents, scopedAgents.length, selectedWorkspace.id, selectedWorkspace.kind]);
 
   useEffect(() => {
-    if (selectedWorkspace.kind !== 'default') {
+    if (isRemoteScopedLocation() || selectedWorkspace.kind !== 'default') {
       return;
     }
     void ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID }).catch(error => {
-      console.error('[HomePage] Failed to ensure personalization refresh task:', error);
+      console.error('[DashboardPage] Failed to ensure personalization refresh task:', error);
     });
   }, [selectedWorkspace.kind]);
 
@@ -881,15 +906,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     () =>
       selectedWorkspace.kind === 'reference' && workspaceReferenceResources.tasks.length > 0
         ? workspaceReferenceResources.tasks.map(resource => {
-            const resolvedTask = resolveWorkspaceTaskFromResource(
-              tasks,
-              selectedWorkspace,
-              resource
-            );
+            const resolvedTask = findExactTaskById(tasks, resource.id);
             return {
               id: resource.id,
-              originalId: resource.originalId,
-              runTaskId: resolvedTask?.id || null,
+              runTaskId: resource.id,
               task: resolvedTask ?? null,
               taskName: resource.name?.trim() || t('home.tasks.untitledTask'),
               taskSubtitle: resource.description?.trim() || '',
@@ -915,7 +935,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
             return {
               id: task.id,
-              originalId: task.id,
               runTaskId: task.id,
               task,
               taskName: preview.title || task.name?.trim() || t('home.tasks.untitledTask'),
@@ -1151,7 +1170,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   throw new Error(sendResult?.error || 'Failed to send message');
                 }
               } catch (error) {
-                console.error('[HomePage] Failed to send scoped remote launch message:', error);
+                console.error(
+                  '[DashboardPage] Failed to send scoped remote launch message:',
+                  error
+                );
                 toast.error(`Failed to send ${selectedAgent?.name || 'assistant'} prompt`);
               }
             })();
@@ -1194,7 +1216,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionContext(null);
         setChatDialogKey(prev => prev + 1); // Force remount with new key
       } catch (error) {
-        console.error('❌ [HomePage] Failed to open session dialog:', error);
+        console.error('❌ [DashboardPage] Failed to open session dialog:', error);
         // Fallback: use current provider ref if fetch fails
         setSessionProvider(preferredProviderRef.current);
         setSessionModel(preferredModelRef.current);
@@ -1236,28 +1258,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   const handleLaunchTask = useCallback(
-    async (taskEntry: {
-      id: string;
-      originalId: string;
-      runTaskId: string | null;
-      taskName: string;
-    }) => {
+    async (taskEntry: { id: string; runTaskId: string | null; taskName: string }) => {
       if (runTaskMutation.isPending) {
         return;
       }
       setRunningTaskId(taskEntry.id);
       try {
-        let resolvedTaskId = taskEntry.runTaskId;
-        if (!resolvedTaskId && selectedWorkspace.kind === 'reference') {
-          const refreshedTasks = (await refetchTasks()).data ?? [];
-          resolvedTaskId =
-            resolveWorkspaceTaskFromResource(refreshedTasks, selectedWorkspace, {
-              id: taskEntry.id,
-              originalId: taskEntry.originalId,
-            })?.id || null;
-        }
+        const resolvedTaskId = taskEntry.runTaskId;
         if (!resolvedTaskId) {
-          throw new Error(`Workspace task is unavailable: ${taskEntry.originalId}`);
+          throw new Error(`Workspace task is unavailable: ${taskEntry.id}`);
         }
         const runResult = await runTaskMutation.mutateAsync({
           taskId: resolvedTaskId,
@@ -1276,7 +1285,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             setCurrentView('chat');
             navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
           } else {
-            console.warn('[HomePage] Task launch did not return a sessionId', {
+            console.warn('[DashboardPage] Task launch did not return a sessionId', {
               taskId: resolvedTaskId,
               runId: runResult.runId,
             });
@@ -1285,7 +1294,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         toast.success(t('home.tasks.launchedToast', { name: taskEntry.taskName }));
       } catch (error) {
         toast.error(t('home.tasks.launchFailedToast', { name: taskEntry.taskName }));
-        console.error('[HomePage] Failed to launch task:', error);
+        console.error('[DashboardPage] Failed to launch task:', error);
       } finally {
         setRunningTaskId(current => (current === taskEntry.id ? null : current));
       }
@@ -1314,7 +1323,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         });
         toast.success(nextStatus === 'active' ? `Activated ${taskName}` : `Paused ${taskName}`);
       } catch (error) {
-        console.error('[HomePage] Failed to update task status:', error);
+        console.error('[DashboardPage] Failed to update task status:', error);
         toast.error(`Failed to update ${taskName}`);
       }
     },
@@ -1326,7 +1335,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         await deleteTaskMutation.mutateAsync(taskId);
         toast.success(`Deleted ${taskName}`);
       } catch (error) {
-        console.error('[HomePage] Failed to delete task:', error);
+        console.error('[DashboardPage] Failed to delete task:', error);
         toast.error(`Failed to delete ${taskName}`);
       }
     },
@@ -1360,11 +1369,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
 
       {/* Content Container - centered vertically */}
-      <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
+      <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-6 pb-4 pt-2 sm:px-10 sm:pb-6 sm:pt-3 lg:px-12">
         <div className="my-auto w-full">
           {canShowWorkspaceSelector ? (
-            <div className="mb-3 flex items-center justify-end">
-              <AglitSelector
+            <div className="mb-2 flex items-center justify-end">
+              <WorkspaceSelector
                 workspaces={workspaces}
                 selectedId={selectedWorkspace.id}
                 onChange={handleWorkspaceChange}
@@ -1377,14 +1386,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           <HomeAglitWidgetsRow scopeFilter={homeWidgetScopeFilter} />
 
           {homeTaskEntries.length > 0 && (
-            <section className="mb-4 sm:mb-5">
-              <div className="mb-4 flex items-center gap-2">
+            <section className="mb-3 sm:mb-4">
+              <div className="mb-3 flex items-center gap-2">
                 <CalendarClock className="aglit-accent-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 <div>
-                  <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
+                  <h2 className="dashboard-title text-[15px] font-semibold text-slate-50 sm:text-[17px]">
                     {t('home.tasks.title')}
                   </h2>
-                  <p className="text-xs text-slate-400">{t('mobileApp.tasks.subtitle')}</p>
+                  <p className="text-[11px] text-slate-400">{t('mobileApp.tasks.subtitle')}</p>
                 </div>
               </div>
               <div

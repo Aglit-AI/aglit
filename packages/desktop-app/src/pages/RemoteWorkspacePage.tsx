@@ -9,6 +9,7 @@ import App from '../App';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import {
+  clearPublicChatApiKey,
   getPublicChatApiKey,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
@@ -89,6 +90,13 @@ export function RemoteWorkspacePage() {
   const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
+  const routeScope = useMemo<'public' | 'workspace'>(() => {
+    if (typeof window === 'undefined') {
+      return 'public';
+    }
+    const pathname = window.location.pathname || '';
+    return pathname.startsWith('/remote-access/workspace') ? 'workspace' : 'public';
+  }, []);
 
   const isPublicChatMode = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -138,32 +146,34 @@ export function RemoteWorkspacePage() {
 
   const remoteChatApiBasePath = useMemo(() => {
     const defaultApiBase = isPublicChatMode
-      ? REMOTE_ACCESS_PREFIXES.workspace
+      ? routeScope === 'workspace'
+        ? REMOTE_ACCESS_PREFIXES.workspace
+        : REMOTE_ACCESS_PREFIXES.public
       : REMOTE_ACCESS_PREFIXES.user;
     if (typeof window === 'undefined') {
       return defaultApiBase;
     }
     if (isPublicChatMode && workspaceReferenceId) {
-      return REMOTE_ACCESS_PREFIXES.workspace;
+      return defaultApiBase;
     }
     const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
     return defaultApiBase;
-  }, [isPublicChatMode, workspaceReferenceId]);
+  }, [isPublicChatMode, routeScope, workspaceReferenceId]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !isPublicChatMode) {
       return;
     }
     (window as any).__CHAT_MODE__ = 'public';
-    (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
+    (window as any).__REMOTE_CHAT_SCOPE__ = routeScope;
     (window as any).__REMOTE_CHAT_API_BASE_PATH__ = remoteChatApiBasePath;
     if (window.location?.origin) {
       (window as any).__API_BASE_URL__ = `${window.location.origin}${remoteChatApiBasePath}`;
     }
-  }, [isPublicChatMode, remoteChatApiBasePath]);
+  }, [isPublicChatMode, remoteChatApiBasePath, routeScope]);
 
   const applyWorkspaceAccess = useCallback(
     (value: unknown) => {
@@ -227,7 +237,7 @@ export function RemoteWorkspacePage() {
           workspaceId: workspaceReferenceId,
           ...(requestedSessionId ? { sessionId: requestedSessionId } : {}),
         },
-        context: isPublicChatMode ? 'workspace' : 'user',
+        context: isPublicChatMode ? routeScope : 'user',
         headers: apiHeaders,
         credentials: 'include',
       });
@@ -295,7 +305,16 @@ export function RemoteWorkspacePage() {
       const payloadAuthMode =
         payload?.authMode === 'email' || payload?.authMode === 'api_key' ? payload.authMode : null;
 
-      if (response.status === 401 || payload?.requiresApiKey === true) {
+      if (payload?.requiresEmail === true) {
+        clearPublicChatApiKey();
+        setError(null);
+        setPublicAuthMode('email');
+        setShowLoginDialog(true);
+        setIsAuthenticated(false);
+        return;
+      }
+
+      if (payload?.requiresApiKey === true || response.status === 401) {
         if (isPublicChatMode) {
           const apiKey = getPublicChatApiKey();
           if (apiKey) {
@@ -306,7 +325,7 @@ export function RemoteWorkspacePage() {
               query: {
                 workspaceId: workspaceReferenceId,
               },
-              context: 'workspace',
+              context: routeScope,
               headers: { 'x-api-key': apiKey },
               body: { apiKey, cryptoEnabled: true },
               credentials: 'include',
@@ -331,18 +350,13 @@ export function RemoteWorkspacePage() {
               setIsAuthenticated(true);
               return;
             }
+            if (bootstrapResponse.status === 401) {
+              clearPublicChatApiKey();
+            }
           }
         }
         setError(null);
         setPublicAuthMode(payloadAuthMode ?? 'api_key');
-        setShowLoginDialog(true);
-        setIsAuthenticated(false);
-        return;
-      }
-
-      if (payload?.requiresEmail === true) {
-        setError(null);
-        setPublicAuthMode('email');
         setShowLoginDialog(true);
         setIsAuthenticated(false);
         return;
@@ -370,6 +384,7 @@ export function RemoteWorkspacePage() {
     isPublicChatMode,
     requestedSessionId,
     remoteChatApiBasePath,
+    routeScope,
     t,
   ]);
 

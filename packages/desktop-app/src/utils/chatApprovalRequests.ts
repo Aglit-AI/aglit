@@ -21,7 +21,25 @@ type ApproveAllPendingToolsOptions = {
   skipTouchId?: boolean;
 };
 
-const isRemoteApprovalContext = (): boolean => chatAPI.getContext() !== 'desktop';
+const isRemoteApprovalContext = (): boolean => {
+  if (typeof window !== 'undefined') {
+    const chatMode = (window as any).__CHAT_MODE__;
+    const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
+    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+    if (
+      chatMode === 'public' ||
+      chatMode === 'user' ||
+      chatMode === 'two-factor' ||
+      remoteScope === 'public' ||
+      remoteScope === 'user' ||
+      remoteScope === 'workspace' ||
+      pathname.startsWith('/remote-access/')
+    ) {
+      return true;
+    }
+  }
+  return chatAPI.getContext() !== 'desktop';
+};
 
 export async function approvePendingToolRequest(
   options: ApprovePendingToolOptions

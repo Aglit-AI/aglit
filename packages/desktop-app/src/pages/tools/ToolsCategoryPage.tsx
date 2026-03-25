@@ -2957,7 +2957,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
             description={item.description}
             icon={item.icon}
             onClick={onClick}
-            actionLabel={t('common.action.configure')}
+            actionLabel={
+              managedBadges.length > 0 ? t('common.action.view') : t('common.action.configure')
+            }
             isActive={item.isActive}
             badges={allBadges}
           />

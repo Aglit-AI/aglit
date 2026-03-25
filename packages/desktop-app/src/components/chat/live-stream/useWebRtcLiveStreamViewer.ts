@@ -3,6 +3,7 @@ import { useCallback, useEffect } from 'react';
 import { apiClient } from '../../../api/api-client';
 import { getChatAPI } from '../../../api/chat-api';
 import { getPublicChatSessionOwnerToken, isRemoteUserChat } from '../../../config/api';
+import { useRendererCoolingMode } from '../../../hooks/useRendererCoolingMode';
 import {
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_POLL_FAILURE_LIMIT,
@@ -12,6 +13,7 @@ import {
   getWebRtcLastAttemptForStream,
   isWebRtcDisabledForStream,
   recordWebRtcAttemptForStream,
+  requestWebRtcRetryForStream,
 } from './webRtcLiveStreamState';
 import {
   appendScopedAgentIdToPath,
@@ -29,6 +31,9 @@ import {
   WEBRTC_SOFT_RETRY_DELAY_MS,
   WEBRTC_SOFT_RETRY_LIMIT,
 } from './webRtcLiveStreamShared';
+
+const ACTIVE_RECONNECT_IDLE_TIMEOUT_MS = 20_000;
+const ACTIVE_RECONNECT_INTERVAL_MS = 12_000;
 
 export const useWebRtcLiveStreamViewer = ({
   agentId,
@@ -63,9 +68,11 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcSoftRetryCountRef,
   webRtcStartingRef,
   webRtcStateKey,
+  webRtcUnavailableMessage,
   windowId,
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
+  const { hasFocus, isVisible, isIdle } = useRendererCoolingMode(ACTIVE_RECONNECT_IDLE_TIMEOUT_MS);
   const appendScopedAgentId = useCallback(
     (path: string): string => {
       if (!isPublicRemoteChat()) {
@@ -710,5 +717,55 @@ export const useWebRtcLiveStreamViewer = ({
     stopWebRtcViewer,
     webRtcClientActive,
     webRtcRemoteCryptoReady,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (
+      !shouldUseDedicatedWebRtc ||
+      !webRtcStateKey ||
+      !webRtcClientActive ||
+      !webRtcRemoteCryptoReady
+    ) {
+      return;
+    }
+    if (!hasFocus || !isVisible || isIdle) {
+      return;
+    }
+    if (!fallbackToFrames && !webRtcUnavailableMessage) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (
+        webRtcConnectedRef.current ||
+        webRtcStartingRef.current ||
+        webRtcRestartTimerRef.current != null ||
+        webRtcConnectTimeoutRef.current != null
+      ) {
+        return;
+      }
+      requestWebRtcRetryForStream(webRtcStateKey);
+    }, ACTIVE_RECONNECT_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [
+    fallbackToFrames,
+    hasFocus,
+    isIdle,
+    isVisible,
+    shouldUseDedicatedWebRtc,
+    webRtcClientActive,
+    webRtcConnectTimeoutRef,
+    webRtcConnectedRef,
+    webRtcRemoteCryptoReady,
+    webRtcRestartTimerRef,
+    webRtcStartingRef,
+    webRtcStateKey,
+    webRtcUnavailableMessage,
   ]);
 };

@@ -22,6 +22,7 @@ import {
 
 import {
   getApiUrl,
+  getPublicChatApiKey,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -40,6 +41,19 @@ const secureAssetDataUrlCache = new Map<string, string>();
 const inflightSecureAssetFetches = new Map<string, Promise<string>>();
 const URL_FALLBACK_BASE = 'http://aglit.local';
 
+function isRemotePublicChat(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const pathname = window.location?.pathname || '';
+  const chatMode = (window as any).__CHAT_MODE__;
+  return (
+    chatMode === 'public' ||
+    pathname.startsWith('/remote-access/public') ||
+    pathname.startsWith('/remote-access/workspace')
+  );
+}
+
 /**
  * Check if a URL needs secure fetching (is a remote session asset URL).
  * Only returns true when we're in a remote session context that requires signing.
@@ -53,8 +67,7 @@ function urlNeedsSecureFetch(url: string): boolean {
 
   if (!isSecurePath) return false;
 
-  // Only require secure fetch for user-remote chat contexts
-  return isRemoteUserChat();
+  return isRemoteUserChat() || isRemotePublicChat();
 }
 
 /**
@@ -157,6 +170,7 @@ async function fetchWithSignedHeaders(
   options?: { assetId?: string }
 ): Promise<string> {
   const shouldSign = isRemoteUserChat();
+  const publicChatApiKey = isRemotePublicChat() ? getPublicChatApiKey() : null;
   const sessionToken = getRemoteSessionToken();
   const cacheKey = getAssetCacheKey(url, options?.assetId);
   const enableCache = urlNeedsSecureFetch(url) && !!cacheKey;
@@ -187,7 +201,10 @@ async function fetchWithSignedHeaders(
     // Build base headers - signing headers are generated per request attempt
     // so retries never reuse a nonce.
     const authHeaders = getRemoteUserAuthHeaders();
-    const baseHeaders: Record<string, string> = { ...authHeaders };
+    const baseHeaders: Record<string, string> = {
+      ...authHeaders,
+      ...(publicChatApiKey ? { 'x-api-key': publicChatApiKey } : {}),
+    };
 
     // Add session token if available
     if (sessionToken) {

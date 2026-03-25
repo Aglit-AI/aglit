@@ -96,6 +96,14 @@ type Hsl = {
   l: number;
 };
 
+const getRgbChroma = (value: Rgb): number =>
+  Math.max(value.r, value.g, value.b) - Math.min(value.r, value.g, value.b);
+
+const toNeutralGray = (value: Rgb): Rgb => {
+  const luminance = value.r * 0.2126 + value.g * 0.7152 + value.b * 0.0722;
+  return { r: luminance, g: luminance, b: luminance };
+};
+
 const clampUnit = (value: number): number => Math.max(0, Math.min(1, value));
 const clampByte = (value: number): number => Math.max(0, Math.min(255, Math.round(value)));
 
@@ -194,12 +202,18 @@ const deriveWorkspacePaletteFromLogoColors = (
   primaryColor: Rgb,
   secondaryColor: Rgb
 ): WorkspacePalette => {
-  const primary = tuneColor(primaryColor, {
+  const primaryInput = primaryColor;
+  const secondaryInput = secondaryColor;
+  const isNearMonochromeLogo = getRgbChroma(primaryInput) < 12 && getRgbChroma(secondaryInput) < 12;
+  const normalizedPrimary = isNearMonochromeLogo ? toNeutralGray(primaryInput) : primaryInput;
+  const normalizedSecondary = isNearMonochromeLogo ? toNeutralGray(secondaryInput) : secondaryInput;
+
+  const primary = tuneColor(normalizedPrimary, {
     saturationMul: 0.94,
     lightnessMul: 0.72,
     lightnessAdd: -0.04,
   });
-  const secondary = tuneColor(secondaryColor, {
+  const secondary = tuneColor(normalizedSecondary, {
     saturationMul: 0.92,
     lightnessMul: 0.7,
     lightnessAdd: -0.05,
@@ -340,133 +354,9 @@ const extractWorkspacePaletteFromLogo = async (
   return deriveWorkspacePaletteFromLogoColors(primaryColor, secondaryColor);
 };
 
-const WORKSPACE_PALETTES: Record<string, WorkspacePalette> = {
-  'coinbase.com': {
-    primaryRgb: '64 129 255',
-    secondaryRgb: '70 180 255',
-    appBg: '#050b1d',
-    bgStart: '#0a1534',
-    bgEnd: '#10254f',
-    sidebarStart: 'rgba(32, 76, 169, 0.82)',
-    sidebarEnd: 'rgba(28, 123, 198, 0.34)',
-    textGradientStart: '#89b6ff',
-    textGradientEnd: '#c5ecff',
-  },
-  'capitalone.com': {
-    primaryRgb: '118 154 78',
-    secondaryRgb: '229 126 98',
-    appBg: '#0f1a11',
-    bgStart: '#163121',
-    bgEnd: '#35512f',
-    sidebarStart: 'rgba(44, 94, 63, 0.86)',
-    sidebarEnd: 'rgba(211, 129, 99, 0.34)',
-    textGradientStart: '#c4f0b1',
-    textGradientEnd: '#ffe0cb',
-  },
-  'scale.com': {
-    primaryRgb: '103 176 65',
-    secondaryRgb: '237 190 64',
-    appBg: '#0f1b10',
-    bgStart: '#163219',
-    bgEnd: '#2f4f25',
-    sidebarStart: 'rgba(39, 92, 45, 0.84)',
-    sidebarEnd: 'rgba(185, 138, 39, 0.34)',
-    textGradientStart: '#b8f29e',
-    textGradientEnd: '#ffe5a8',
-  },
-  'meridian.ai': {
-    primaryRgb: '37 153 131',
-    secondaryRgb: '28 111 96',
-    appBg: '#061815',
-    bgStart: '#0a2b24',
-    bgEnd: '#104236',
-    sidebarStart: 'rgba(20, 91, 79, 0.78)',
-    sidebarEnd: 'rgba(43, 165, 142, 0.3)',
-    textGradientStart: '#73e0cb',
-    textGradientEnd: '#cbfff4',
-  },
-  'joinhandshake.com': {
-    primaryRgb: '0 164 126',
-    secondaryRgb: '0 110 89',
-    appBg: '#061712',
-    bgStart: '#0b2b22',
-    bgEnd: '#14533f',
-    sidebarStart: 'rgba(0, 102, 82, 0.78)',
-    sidebarEnd: 'rgba(0, 164, 126, 0.28)',
-    textGradientStart: '#68e3c3',
-    textGradientEnd: '#c9fff0',
-  },
-  'google.com': {
-    primaryRgb: '66 133 244',
-    secondaryRgb: '234 67 53',
-    appBg: '#0d121d',
-    bgStart: '#142238',
-    bgEnd: '#3a1a23',
-    sidebarStart: 'rgba(45, 84, 157, 0.82)',
-    sidebarEnd: 'rgba(154, 54, 44, 0.44)',
-    textGradientStart: '#8bbcff',
-    textGradientEnd: '#ffb0a8',
-  },
-  'yelp.com': {
-    primaryRgb: '211 35 35',
-    secondaryRgb: '140 20 20',
-    appBg: '#170909',
-    bgStart: '#2a0f0f',
-    bgEnd: '#4a1212',
-    sidebarStart: 'rgba(140, 20, 20, 0.86)',
-    sidebarEnd: 'rgba(211, 35, 35, 0.38)',
-    textGradientStart: '#ff9b9b',
-    textGradientEnd: '#ffd1d1',
-  },
-};
-
-const resolveWorkspacePaletteKey = (
-  workspace: Pick<AglitWorkspace, 'companyId' | 'slug' | 'companyName'>
-): string | null => {
-  const candidates = [workspace.companyId, workspace.slug, workspace.companyName]
-    .map(value => (typeof value === 'string' ? value.trim().toLowerCase() : ''))
-    .filter(Boolean);
-
-  for (const candidate of candidates) {
-    if (WORKSPACE_PALETTES[candidate]) {
-      return candidate;
-    }
-    if (candidate.includes('capital') && candidate.includes('one')) {
-      return 'capitalone.com';
-    }
-    if (candidate.includes('coinbase')) {
-      return 'coinbase.com';
-    }
-    if (candidate.includes('scale')) {
-      return 'scale.com';
-    }
-    if (candidate.includes('meridian')) {
-      return 'meridian.ai';
-    }
-    if (candidate.includes('handshake')) {
-      return 'joinhandshake.com';
-    }
-    if (candidate.includes('google')) {
-      return 'google.com';
-    }
-    if (candidate.includes('yelp')) {
-      return 'yelp.com';
-    }
-  }
-
-  return null;
-};
-
 type WorkspaceBrandingOutput = {
   backgroundLayer?: string;
   fontFamily?: string;
-};
-
-const resolveFallbackWorkspacePalette = (
-  workspace: Pick<AglitWorkspace, 'companyId' | 'slug' | 'companyName'>
-): WorkspacePalette | null => {
-  const paletteKey = resolveWorkspacePaletteKey(workspace);
-  return paletteKey ? WORKSPACE_PALETTES[paletteKey] : null;
 };
 
 const buildWorkspaceThemeStyle = (palette: WorkspacePalette): CSSProperties =>
@@ -489,11 +379,7 @@ export const useWorkspaceThemeStyle = (
   >
 ): CSSProperties | undefined => {
   const logoPaletteUrl = useMemo(() => resolveWorkspaceCompanyLogoUrl(workspace), [workspace]);
-  const fallbackPalette = useMemo(
-    () => (workspace.kind === 'reference' ? resolveFallbackWorkspacePalette(workspace) : null),
-    [workspace]
-  );
-  const [palette, setPalette] = useState<WorkspacePalette | null>(() => fallbackPalette);
+  const [palette, setPalette] = useState<WorkspacePalette | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -504,29 +390,29 @@ export const useWorkspaceThemeStyle = (
     }
 
     if (!logoPaletteUrl) {
-      setPalette(fallbackPalette);
+      setPalette(null);
       return;
     }
 
     const cachedPalette = extractedPaletteCache.get(logoPaletteUrl);
     if (cachedPalette !== undefined) {
-      setPalette(cachedPalette ?? fallbackPalette);
+      setPalette(cachedPalette ?? null);
       return;
     }
 
-    setPalette(current => current ?? fallbackPalette);
+    setPalette(current => current ?? null);
 
     const applyExtractedLogoPalette = async () => {
       try {
         const extracted = await extractWorkspacePaletteFromLogo(logoPaletteUrl);
         extractedPaletteCache.set(logoPaletteUrl, extracted);
         if (!cancelled) {
-          setPalette(extracted ?? fallbackPalette);
+          setPalette(extracted ?? null);
         }
       } catch {
         extractedPaletteCache.set(logoPaletteUrl, null);
         if (!cancelled) {
-          setPalette(fallbackPalette);
+          setPalette(null);
         }
       }
     };
@@ -536,7 +422,7 @@ export const useWorkspaceThemeStyle = (
     return () => {
       cancelled = true;
     };
-  }, [fallbackPalette, logoPaletteUrl, workspace]);
+  }, [logoPaletteUrl, workspace]);
 
   return useMemo(() => (palette ? buildWorkspaceThemeStyle(palette) : undefined), [palette]);
 };
@@ -668,17 +554,8 @@ export const useWorkspaceBranding = (
       return;
     }
 
-    const applyFallbackPalette = () => {
-      const paletteKey = resolveWorkspacePaletteKey(workspace);
-      if (!paletteKey) {
-        clearPalette();
-        return;
-      }
-      applyPalette(WORKSPACE_PALETTES[paletteKey]);
-    };
-
     if (!logoPaletteUrl) {
-      applyFallbackPalette();
+      clearPalette();
       return;
     }
 
@@ -687,7 +564,7 @@ export const useWorkspaceBranding = (
       if (cachedPalette) {
         applyPalette(cachedPalette);
       } else {
-        applyFallbackPalette();
+        clearPalette();
       }
       return;
     }
@@ -703,11 +580,11 @@ export const useWorkspaceBranding = (
           applyPalette(extracted);
           return;
         }
-        applyFallbackPalette();
+        clearPalette();
       } catch {
         extractedPaletteCache.set(logoPaletteUrl, null);
         if (!cancelled) {
-          applyFallbackPalette();
+          clearPalette();
         }
       }
     };

@@ -640,6 +640,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     ? 'aglit-accent-icon-button aglit-accent-icon-button-active animate-pulse'
                     : 'chat-dialog-action-theme'
                 }`}
+                style={{ color: '#ffffff' }}
                 type="button"
                 aria-label={t('chat.viewChecklist')}
                 title={t('chat.viewChecklist')}

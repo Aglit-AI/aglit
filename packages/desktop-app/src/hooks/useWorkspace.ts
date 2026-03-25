@@ -8,7 +8,12 @@ import {
   type AglitWebsiteBrandingFont,
   type AglitWorkspace,
 } from '@/components/aglit/aglitWorkspaceModel';
-import { getApiUrl, getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
+import {
+  getApiUrl,
+  getDesktopDirectUrl,
+  getPublicChatApiKey,
+  getRemoteUserAuthHeaders,
+} from '@/config/api';
 import { agentKeys } from '@/hooks/useAgents';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
@@ -431,7 +436,61 @@ const buildRemoteApiCandidateUrls = (path: string): string[] => {
   return Array.from(urls);
 };
 
-const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | null> => {
+const getDirectRemoteFetchHeaders = (): Record<string, string> => {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (typeof window === 'undefined') {
+    return headers;
+  }
+  const chatMode = (window as any).__CHAT_MODE__;
+  if (chatMode === 'public') {
+    const apiKey = getPublicChatApiKey();
+    if (apiKey) {
+      headers['x-api-key'] = apiKey;
+    }
+    return headers;
+  }
+  return {
+    ...headers,
+    ...getRemoteUserAuthHeaders(),
+  };
+};
+
+type ReferenceScopeFilterPayload = {
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+};
+
+const buildScopeFilterPayloadFromActiveAccess = (
+  access: ActiveWorkspaceAccess | null | undefined
+): ReferenceScopeFilterPayload => ({
+  ...(toTrimmedString(access?.companyId) ? { companyId: toTrimmedString(access?.companyId) } : {}),
+  ...(toTrimmedString(access?.organizationId)
+    ? { organizationId: toTrimmedString(access?.organizationId) }
+    : {}),
+  ...(toTrimmedString(access?.teamId) ? { teamId: toTrimmedString(access?.teamId) } : {}),
+});
+
+const appendScopeFilterSearchParams = (
+  searchParams: URLSearchParams,
+  filters: ReferenceScopeFilterPayload
+) => {
+  if (filters.companyId) {
+    searchParams.set('companyId', filters.companyId);
+  }
+  if (filters.organizationId) {
+    searchParams.set('organizationId', filters.organizationId);
+  }
+  if (filters.teamId) {
+    searchParams.set('teamId', filters.teamId);
+  }
+};
+
+const loadDirectRemoteReferences = async (
+  filters: ReferenceScopeFilterPayload = {}
+): Promise<AglitReferenceSummary[] | null> => {
   if (!shouldUseDirectRemoteReferenceFetch()) {
     return null;
   }
@@ -443,6 +502,7 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
   if (workspaceId) {
     searchParams.set('workspaceId', workspaceId);
   }
+  appendScopeFilterSearchParams(searchParams, filters);
   const queryString = `?${searchParams.toString()}`;
   const candidateUrls = buildRemoteApiCandidateUrls(
     `/system/package-resources/references${queryString}`
@@ -455,10 +515,7 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
     try {
       const response = await fetch(targetUrl, {
         method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          ...getRemoteUserAuthHeaders(),
-        },
+        headers: getDirectRemoteFetchHeaders(),
         credentials: 'include',
       });
 
@@ -476,7 +533,9 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
   return null;
 };
 
-const syncDirectRemoteReferences = async (): Promise<boolean> => {
+const syncDirectRemoteReferences = async (
+  filters: ReferenceScopeFilterPayload = {}
+): Promise<boolean> => {
   if (!shouldUseDirectRemoteReferenceFetch()) {
     return false;
   }
@@ -493,12 +552,11 @@ const syncDirectRemoteReferences = async (): Promise<boolean> => {
       const response = await fetch(targetUrl, {
         method: 'POST',
         headers: {
-          Accept: 'application/json',
+          ...getDirectRemoteFetchHeaders(),
           'Content-Type': 'application/json',
-          ...getRemoteUserAuthHeaders(),
         },
         credentials: 'include',
-        body: JSON.stringify({}),
+        body: JSON.stringify(filters),
       });
 
       if (!response.ok) {
@@ -539,27 +597,39 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   );
 
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
-    const remoteReferences = await loadDirectRemoteReferences();
-    const normalized =
-      remoteReferences ??
-      normalizeReferences(
-        (
-          await typedApi.call<AglitReferencesResponse>({
-            method: 'GET',
-            path: '/system/package-resources/references?includeInternal=1',
-          })
-        )?.references
-      );
+    const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
+    const scopeFilters = applyScopeFilters
+      ? buildScopeFilterPayloadFromActiveAccess(activeAccess)
+      : {};
+    const remoteReferences = await loadDirectRemoteReferences(scopeFilters);
+    if (applyScopeFilters) {
+      return dedupeReferencesByIdForSourceMode(remoteReferences ?? [], sourceMode);
+    }
+    const searchParams = new URLSearchParams();
+    searchParams.set('includeInternal', '1');
+    appendScopeFilterSearchParams(searchParams, scopeFilters);
+    const normalized = normalizeReferences(
+      (
+        await typedApi.call<AglitReferencesResponse>({
+          method: 'GET',
+          path: `/system/package-resources/references?${searchParams.toString()}`,
+        })
+      )?.references
+    );
 
     return dedupeReferencesByIdForSourceMode(normalized, sourceMode);
-  }, [sourceMode]);
+  }, [activeAccess, sourceMode]);
 
   const refreshWorkspaces = useCallback(async () => {
     setRefreshing(true);
 
     try {
-      if (shouldUseDirectRemoteReferenceFetch()) {
-        const synced = await syncDirectRemoteReferences();
+      const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
+      const scopeFilters = applyScopeFilters
+        ? buildScopeFilterPayloadFromActiveAccess(activeAccess)
+        : {};
+      if (applyScopeFilters) {
+        const synced = await syncDirectRemoteReferences(scopeFilters);
         if (!synced) {
           throw new Error('Failed to sync remote workspaces.');
         }
@@ -579,7 +649,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
         const response = await typedApi.call<AglitReferenceSyncResponse>({
           method: 'POST',
           path: '/system/package-resources/references/sync-server',
-          body: {},
+          body: scopeFilters,
         });
         if (!response?.success) {
           throw new Error(response?.error || 'Failed to sync workspaces.');
@@ -625,7 +695,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     } finally {
       setRefreshing(false);
     }
-  }, [loadReferences, queryClient, refreshAgents]);
+  }, [activeAccess, loadReferences, queryClient, refreshAgents]);
 
   useEffect(() => {
     let cancelled = false;
@@ -662,7 +732,15 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     return () => {
       cancelled = true;
     };
-  }, [activeAccess?.workspaceId, loadReferences, options?.forcedReferenceId, refreshAgents]);
+  }, [
+    activeAccess?.workspaceId,
+    activeAccess?.companyId,
+    activeAccess?.organizationId,
+    activeAccess?.teamId,
+    loadReferences,
+    options?.forcedReferenceId,
+    refreshAgents,
+  ]);
 
   const rootAgent = useMemo(
     () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,

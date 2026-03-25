@@ -1,12 +1,14 @@
-import { p1_workspacesTools } from '@/generated/tool-client';
+import { typedApi } from '@/api/desktop-api';
+import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useEffect, useState } from 'react';
 
 export type WorkspaceReferenceResource = {
   id: string;
-  originalId: string;
+  originalId?: string;
   name: string;
   description?: string;
   icon?: string;
+  examplePhrases?: string[];
   readOnly: true;
   selected?: boolean;
 };
@@ -41,6 +43,14 @@ const EMPTY_RESOURCES: WorkspaceReferenceResources = {
 const workspaceResourcesCache = new Map<string, WorkspaceReferenceResources>();
 const workspaceResourcesInflight = new Map<string, Promise<WorkspaceReferenceResources>>();
 
+const toTrimmedString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
 const normalizeResourceList = (value: unknown): WorkspaceReferenceResource[] => {
   if (!Array.isArray(value)) {
     return [];
@@ -53,9 +63,12 @@ const normalizeResourceList = (value: unknown): WorkspaceReferenceResource[] => 
       }
       const record = entry as Record<string, unknown>;
       const id = typeof record.id === 'string' ? record.id.trim() : '';
-      const originalId = typeof record.originalId === 'string' ? record.originalId.trim() : '';
+      const originalId =
+        typeof record.originalId === 'string' && record.originalId.trim().length > 0
+          ? record.originalId.trim()
+          : id;
       const name = typeof record.name === 'string' ? record.name.trim() : '';
-      if (!id || !originalId || !name) {
+      if (!id || !name) {
         return null;
       }
       const description =
@@ -66,12 +79,18 @@ const normalizeResourceList = (value: unknown): WorkspaceReferenceResource[] => 
         typeof record.icon === 'string' && record.icon.trim().length > 0
           ? record.icon.trim()
           : undefined;
+      const examplePhrases = Array.isArray(record.examplePhrases)
+        ? record.examplePhrases
+            .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
+            .filter(Boolean)
+        : undefined;
       return {
         id,
-        originalId,
+        ...(originalId ? { originalId } : {}),
         name,
         ...(description ? { description } : {}),
         ...(icon ? { icon } : {}),
+        ...(examplePhrases && examplePhrases.length > 0 ? { examplePhrases } : {}),
         readOnly: true as const,
         ...(typeof record.selected === 'boolean' ? { selected: record.selected } : {}),
       };
@@ -94,10 +113,19 @@ const normalizeResources = (
 
 export const useWorkspaceReferenceResources = (workspaceId: string | null | undefined) => {
   const normalizedWorkspaceId = workspaceId?.trim() || null;
+  const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const shouldApplyScopeFilters =
+    typeof window !== 'undefined' && window.location.pathname.includes('/remote-access/');
+  const companyId = shouldApplyScopeFilters ? toTrimmedString(activeAccess?.companyId) : undefined;
+  const organizationId = shouldApplyScopeFilters
+    ? toTrimmedString(activeAccess?.organizationId)
+    : undefined;
+  const teamId = shouldApplyScopeFilters ? toTrimmedString(activeAccess?.teamId) : undefined;
+  const cacheKey = normalizedWorkspaceId
+    ? [normalizedWorkspaceId, companyId || '', organizationId || '', teamId || ''].join('|')
+    : null;
   const [resources, setResources] = useState<WorkspaceReferenceResources>(() =>
-    normalizedWorkspaceId
-      ? (workspaceResourcesCache.get(normalizedWorkspaceId) ?? EMPTY_RESOURCES)
-      : EMPTY_RESOURCES
+    cacheKey ? (workspaceResourcesCache.get(cacheKey) ?? EMPTY_RESOURCES) : EMPTY_RESOURCES
   );
 
   useEffect(() => {
@@ -110,25 +138,35 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
       };
     }
 
-    const cachedResources = workspaceResourcesCache.get(normalizedWorkspaceId);
+    const cachedResources = cacheKey ? workspaceResourcesCache.get(cacheKey) : undefined;
     if (cachedResources) {
       setResources(cachedResources);
     }
 
-    const existingInflight = workspaceResourcesInflight.get(normalizedWorkspaceId);
+    const existingInflight = cacheKey ? workspaceResourcesInflight.get(cacheKey) : undefined;
+    const searchParams = new URLSearchParams();
+    if (companyId) {
+      searchParams.set('companyId', companyId);
+    }
+    if (organizationId) {
+      searchParams.set('organizationId', organizationId);
+    }
+    if (teamId) {
+      searchParams.set('teamId', teamId);
+    }
+    const queryString = searchParams.toString();
     const loadPromise =
       existingInflight ??
-      p1_workspacesTools
-        .workspaces(
-          {
-            action: 'get_resources',
-            workspaceId: normalizedWorkspaceId,
-          },
-          `UI: Load workspace resources ${normalizedWorkspaceId}`
-        )
+      typedApi
+        .call<ReferenceResourcesResponse>({
+          method: 'GET',
+          path: `/system/package-resources/references/${encodeURIComponent(normalizedWorkspaceId)}/resources${
+            queryString ? `?${queryString}` : ''
+          }`,
+        })
         .then(result => {
-          const response = (result.data ?? null) as ReferenceResourcesResponse | null;
-          if (!result.success || !response?.success) {
+          const response = (result ?? null) as ReferenceResourcesResponse | null;
+          if (!response?.success) {
             return EMPTY_RESOURCES;
           }
           return normalizeResources(response.resources);
@@ -138,15 +176,19 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
           return EMPTY_RESOURCES;
         })
         .finally(() => {
-          workspaceResourcesInflight.delete(normalizedWorkspaceId);
+          if (cacheKey) {
+            workspaceResourcesInflight.delete(cacheKey);
+          }
         });
 
-    if (!existingInflight) {
-      workspaceResourcesInflight.set(normalizedWorkspaceId, loadPromise);
+    if (!existingInflight && cacheKey) {
+      workspaceResourcesInflight.set(cacheKey, loadPromise);
     }
 
     void loadPromise.then(nextResources => {
-      workspaceResourcesCache.set(normalizedWorkspaceId, nextResources);
+      if (cacheKey) {
+        workspaceResourcesCache.set(cacheKey, nextResources);
+      }
       if (!cancelled) {
         setResources(nextResources);
       }
@@ -155,7 +197,7 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     return () => {
       cancelled = true;
     };
-  }, [normalizedWorkspaceId]);
+  }, [cacheKey, companyId, normalizedWorkspaceId, organizationId, teamId]);
 
   return resources;
 };

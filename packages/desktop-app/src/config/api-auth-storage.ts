@@ -1,5 +1,6 @@
 const BEARER_PREFIX = 'Bearer ';
 const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
+const PUBLIC_CHAT_STORAGE_KEY_PREFIX = 'aglit.publicChat.apiKey.';
 const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
 const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
@@ -31,6 +32,52 @@ export const readMetaContent = (name: string): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const getPublicChatStorageScope = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const workspaceId = sanitizeToken(params.get('workspaceId'));
+    if (workspaceId) {
+      return `workspace:${workspaceId}`;
+    }
+    const agentId =
+      sanitizeToken(params.get('agentId')) ??
+      sanitizeToken((window as any).__AGENT_ID__) ??
+      sanitizeToken(readMetaContent('aglit-remote-agent-id'));
+    if (agentId) {
+      return `agent:${agentId}`;
+    }
+  } catch {
+    /* ignore */
+  }
+
+  return null;
+};
+
+const getScopedPublicChatStorageKey = (scope?: string | null): string | null => {
+  const normalizedScope =
+    typeof scope === 'string' && scope.trim().length > 0
+      ? scope.trim()
+      : getPublicChatStorageScope();
+  if (!normalizedScope) {
+    return null;
+  }
+  return `${PUBLIC_CHAT_STORAGE_KEY_PREFIX}${normalizedScope}`;
+};
+
+const getPublicChatApiKeyMap = (): Record<string, string> => {
+  const existing = (window as any).__PUBLIC_CHAT_API_KEYS__;
+  if (existing && typeof existing === 'object') {
+    return existing as Record<string, string>;
+  }
+  const map: Record<string, string> = {};
+  (window as any).__PUBLIC_CHAT_API_KEYS__ = map;
+  return map;
+};
+
 export const setPublicChatApiKey = (apiKey: string | null | undefined): void => {
   if (typeof window === 'undefined') {
     return;
@@ -38,9 +85,18 @@ export const setPublicChatApiKey = (apiKey: string | null | undefined): void => 
 
   if (typeof apiKey === 'string' && apiKey.trim().length > 0) {
     const trimmed = apiKey.trim();
-    (window as any).__PUBLIC_CHAT_API_KEY__ = trimmed;
+    const scopedStorageKey = getScopedPublicChatStorageKey();
+    if (scopedStorageKey) {
+      getPublicChatApiKeyMap()[scopedStorageKey] = trimmed;
+    } else {
+      (window as any).__PUBLIC_CHAT_API_KEY__ = trimmed;
+    }
     try {
-      window.localStorage.setItem(PUBLIC_CHAT_STORAGE_KEY, trimmed);
+      if (scopedStorageKey) {
+        window.localStorage.setItem(scopedStorageKey, trimmed);
+      } else {
+        window.localStorage.setItem(PUBLIC_CHAT_STORAGE_KEY, trimmed);
+      }
     } catch (error) {
       console.warn('⚠️ Failed to persist public chat API key:', error);
     }
@@ -54,16 +110,34 @@ export const getPublicChatApiKey = (): string | null => {
     return null;
   }
 
-  const fromWindow = sanitizeToken((window as any).__PUBLIC_CHAT_API_KEY__);
-  if (fromWindow) {
-    return fromWindow;
+  const scopedStorageKey = getScopedPublicChatStorageKey();
+  if (scopedStorageKey) {
+    const fromScopedWindow = sanitizeToken(getPublicChatApiKeyMap()[scopedStorageKey]);
+    if (fromScopedWindow) {
+      return fromScopedWindow;
+    }
+  } else {
+    const fromWindow = sanitizeToken((window as any).__PUBLIC_CHAT_API_KEY__);
+    if (fromWindow) {
+      return fromWindow;
+    }
   }
 
   try {
-    const stored = window.localStorage.getItem(PUBLIC_CHAT_STORAGE_KEY);
-    if (stored && stored.trim()) {
-      (window as any).__PUBLIC_CHAT_API_KEY__ = stored.trim();
-      return stored.trim();
+    if (scopedStorageKey) {
+      const scopedValue = window.localStorage.getItem(scopedStorageKey);
+      if (scopedValue && scopedValue.trim()) {
+        getPublicChatApiKeyMap()[scopedStorageKey] = scopedValue.trim();
+        return scopedValue.trim();
+      }
+      // Ignore the legacy global key when a scoped public identity is present.
+      // A stale key from a different workspace/agent should not bleed into this page.
+    } else {
+      const stored = window.localStorage.getItem(PUBLIC_CHAT_STORAGE_KEY);
+      if (stored && stored.trim()) {
+        (window as any).__PUBLIC_CHAT_API_KEY__ = stored.trim();
+        return stored.trim();
+      }
     }
   } catch (error) {
     console.warn('⚠️ Failed to read public chat API key from storage:', error);
@@ -73,9 +147,17 @@ export const getPublicChatApiKey = (): string | null => {
     const params = new URLSearchParams(window.location.search);
     const queryApiKey = sanitizeToken(params.get('apiKey')) ?? sanitizeToken(params.get('api_key'));
     if (queryApiKey) {
-      (window as any).__PUBLIC_CHAT_API_KEY__ = queryApiKey;
+      if (scopedStorageKey) {
+        getPublicChatApiKeyMap()[scopedStorageKey] = queryApiKey;
+      } else {
+        (window as any).__PUBLIC_CHAT_API_KEY__ = queryApiKey;
+      }
       try {
-        window.localStorage.setItem(PUBLIC_CHAT_STORAGE_KEY, queryApiKey);
+        if (scopedStorageKey) {
+          window.localStorage.setItem(scopedStorageKey, queryApiKey);
+        } else {
+          window.localStorage.setItem(PUBLIC_CHAT_STORAGE_KEY, queryApiKey);
+        }
       } catch (storageError) {
         console.warn('⚠️ Failed to persist public chat API key from URL:', storageError);
       }
@@ -93,9 +175,18 @@ export const clearPublicChatApiKey = (): void => {
     return;
   }
 
-  delete (window as any).__PUBLIC_CHAT_API_KEY__;
+  const scopedStorageKey = getScopedPublicChatStorageKey();
+  if (scopedStorageKey) {
+    delete getPublicChatApiKeyMap()[scopedStorageKey];
+  } else {
+    delete (window as any).__PUBLIC_CHAT_API_KEY__;
+  }
   try {
-    window.localStorage.removeItem(PUBLIC_CHAT_STORAGE_KEY);
+    if (scopedStorageKey) {
+      window.localStorage.removeItem(scopedStorageKey);
+    } else {
+      window.localStorage.removeItem(PUBLIC_CHAT_STORAGE_KEY);
+    }
   } catch (error) {
     console.warn('⚠️ Failed to clear public chat API key from storage:', error);
   }

@@ -114,6 +114,9 @@ const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
   const updatedAtValue = updatedAt || createdAtValue;
 
   const metadata: Record<string, any> = {
+    ...((tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : {}) as Record<string, unknown>),
     createdAt: createdAtValue,
     updatedAt: updatedAtValue,
     type,

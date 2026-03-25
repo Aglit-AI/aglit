@@ -7,7 +7,7 @@ import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/ro
 import { create } from 'zustand';
 
 import { executeTool } from '../hooks/useToolsAPI';
-import { getApiUrl, getRemoteUserAuthHeaders } from '../config/api';
+import { getApiUrl, getPublicChatApiKey, getRemoteUserAuthHeaders } from '../config/api';
 import { crossWindowSync } from './crossWindowSync';
 import { ensureAgentName } from '../utils/agentName';
 import { buildManagedSourceStableKey, resolveManagedAgentSource } from '../utils/aglitWorkspace';
@@ -278,15 +278,18 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
 
   const chatMode = (window as any).__CHAT_MODE__;
   const isUserRemote = chatMode === 'user';
+  const isPublicRemote = chatMode === 'public';
   const candidateUrls = isUserRemote ? [getApiUrl('/agents')] : [getApiUrl('/chat-config')];
 
   for (const url of candidateUrls) {
     try {
+      const publicApiKey = isPublicRemote ? getPublicChatApiKey() : null;
       const response = await fetch(url, {
         method: 'GET',
         headers: {
           Accept: 'application/json',
           ...(isUserRemote ? getRemoteUserAuthHeaders() : {}),
+          ...(publicApiKey ? { 'x-api-key': publicApiKey } : {}),
         },
         credentials: 'include',
       });

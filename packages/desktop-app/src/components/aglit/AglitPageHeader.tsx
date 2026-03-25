@@ -1,4 +1,4 @@
-import { AglitSelector } from '@/components/aglit/AglitSelector';
+import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 
 interface AglitPageHeaderProps {
@@ -48,31 +48,31 @@ export function AglitPageHeader({
 }: AglitPageHeaderProps) {
   const shouldShowWorkspaceSelector =
     showWorkspaceSelector && (canShowWorkspaceSelector ?? workspaces.length > 1);
-  const titleClassName = compactText ? 'text-[22px]' : 'text-[29px]';
+  const titleClassName = compactText ? 'text-[20px]' : 'text-[25px]';
   const titleTrackingClassName = useCursiveTitle
     ? ''
     : useManropeTitle
       ? 'tracking-[-0.015em]'
       : 'tracking-[-0.03em]';
   const containerClassName = centerText
-    ? 'mb-5'
-    : 'mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between';
+    ? 'mb-3'
+    : 'mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between';
   const titleWrapperClassName = centerText
-    ? 'flex min-w-0 items-center justify-center gap-3'
-    : 'flex min-w-0 items-center gap-3';
+    ? 'flex min-w-0 items-center justify-center gap-2.5'
+    : 'flex min-w-0 items-center gap-2.5';
   const textBlockClassName = centerText
     ? 'min-w-0 flex flex-col items-center text-center'
     : 'min-w-0';
   const titleRowClassName = centerText
-    ? 'mx-auto flex w-full max-w-[640px] items-center justify-center gap-2 sm:gap-3'
-    : 'flex items-center gap-3';
+    ? 'mx-auto flex w-full max-w-[640px] items-center justify-center gap-2 sm:gap-2.5'
+    : 'flex items-center gap-2.5';
   const titleFontClassName = useCursiveTitle ? 'chat-title-script' : '';
 
   return (
     <div className={containerClassName}>
       {shouldShowWorkspaceSelector && centerText ? (
         <div className="mb-3 flex items-center justify-end">
-          <AglitSelector
+          <WorkspaceSelector
             workspaces={workspaces}
             selectedId={selectedWorkspaceId}
             onChange={onSelectWorkspace}
@@ -87,7 +87,7 @@ export function AglitPageHeader({
           whiteIcon ? (
             <span
               aria-hidden="true"
-              className="h-6 w-6 shrink-0 bg-sky-400"
+              className="h-5 w-5 shrink-0 bg-sky-400"
               style={{
                 WebkitMaskImage: `url(${iconSrc})`,
                 maskImage: `url(${iconSrc})`,
@@ -100,7 +100,7 @@ export function AglitPageHeader({
               }}
             />
           ) : (
-            <img src={iconSrc} alt="" className="h-6 w-6 shrink-0 object-contain" />
+            <img src={iconSrc} alt="" className="h-5 w-5 shrink-0 object-contain" />
           )
         ) : null}
         <div className={textBlockClassName}>
@@ -121,7 +121,7 @@ export function AglitPageHeader({
           </div>
           {description ? (
             <p
-              className={`mt-1 max-w-2xl ${compactText ? 'text-xs' : 'text-sm'} text-slate-400 ${centerText ? 'mx-auto' : ''}`}
+              className={`mt-0.5 max-w-2xl ${compactText ? 'text-[11px]' : 'text-[13px]'} text-slate-400 ${centerText ? 'mx-auto' : ''}`}
               style={descriptionStyle}
             >
               {description}
@@ -131,7 +131,7 @@ export function AglitPageHeader({
       </div>
 
       {shouldShowWorkspaceSelector && !centerText ? (
-        <AglitSelector
+        <WorkspaceSelector
           workspaces={workspaces}
           selectedId={selectedWorkspaceId}
           onChange={onSelectWorkspace}

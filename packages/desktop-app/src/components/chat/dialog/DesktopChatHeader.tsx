@@ -174,13 +174,19 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     t('chatHeader.interactiveSession');
   const useCompactSizing = isWindowed;
   const showAutopilotToggle = typeof onAutopilotToggle === 'function';
-  const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-12 w-12';
+  const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-10 w-10';
   const iconRounding = 'rounded-xl';
-  const headerPadding = isWindowed ? 'px-3 py-2' : 'px-6 py-4';
-  const textSize = useCompactSizing ? 'text-sm' : 'text-xl';
-  const stackSpacing = useCompactSizing ? 'space-y-0' : 'space-y-1';
+  const headerPadding = isWindowed ? 'px-3 py-2' : 'px-4 py-2.5';
+  const textSize = useCompactSizing ? 'text-sm' : 'text-lg';
+  const stackSpacing = 'space-y-0';
   const showBackButton = isPublicChat && typeof onBack === 'function';
-  const headerContentGap = useCompactSizing ? (showBackButton ? 'gap-2' : 'gap-3') : 'gap-3';
+  const headerContentGap = useCompactSizing
+    ? showBackButton
+      ? 'gap-2'
+      : 'gap-3'
+    : showBackButton
+      ? 'gap-2'
+      : 'gap-2.5';
 
   const headerHeightClass = isPublicChat || isWindowed ? 'flex items-center' : '';
   // Add safe area padding for phone island/notch on public chat
@@ -203,11 +209,21 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     typeof onOpenIntelligenceDialog === 'function' ||
     typeof onReportIssue === 'function';
   const autopilotFlareClass = isWindowed && !autopilotEnabled ? 'autopilot-attention-flare' : '';
-  const autopilotButtonClass = `group cursor-pointer flex-shrink-0 inline-flex items-center gap-2 overflow-hidden rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+  const autopilotButtonClass = `group cursor-pointer flex-shrink-0 inline-flex items-center gap-2 overflow-hidden rounded-full border ${
+    isWindowed ? 'px-2.5 py-1.5 text-[10px]' : 'px-2 py-1 text-[9px]'
+  } font-semibold uppercase tracking-[0.22em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
     autopilotEnabled
       ? 'chat-dialog-action-theme text-white shadow-[0_0_28px_rgb(var(--aglit-theme-primary-rgb,56_189_248)/0.22),inset_0_1px_0_rgba(255,255,255,0.16)]'
       : 'chat-dialog-action-theme text-white'
   } ${autopilotFlareClass}`;
+  const whiteForegroundStyle = useMemo(
+    () =>
+      ({
+        ...noDrag,
+        color: '#ffffff',
+      }) satisfies React.CSSProperties,
+    [noDrag]
+  );
   const autopilotSignalClass = `h-2 w-2 rounded-full ${
     autopilotEnabled
       ? 'bg-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
@@ -328,9 +344,9 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     className="aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5"
                     title="Open agent menu"
                     aria-label="Open agent menu"
-                    style={noDrag}
+                    style={whiteForegroundStyle}
                   >
-                    <MoreHorizontal className="h-3.5 w-3.5" />
+                    <MoreHorizontal className="h-3.5 w-3.5 text-white" />
                   </button>
                 ) : null}
                 {onExpand ? (
@@ -369,9 +385,9 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               aria-label={
                 autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
               }
-              style={noDrag}
+              style={whiteForegroundStyle}
             >
-              {t('chatHeader.autopilot')}
+              <span className="text-white">{t('chatHeader.autopilot')}</span>
               <span className={autopilotSignalClass} />
             </button>
           ) : null}

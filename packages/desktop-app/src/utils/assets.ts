@@ -5,6 +5,17 @@
 function getRemoteScopePrefix(): string | null {
   if (typeof window === 'undefined') return null;
 
+  const pathname = window.location?.pathname || '';
+  if (pathname.startsWith('/remote-access/public')) {
+    return '/remote-access/public';
+  }
+  if (pathname.startsWith('/remote-access/workspace')) {
+    return '/remote-access/workspace';
+  }
+  if (pathname.startsWith('/remote-access/user')) {
+    return '/remote-access/user';
+  }
+
   const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
   if (remoteScope === 'workspace') {
     return '/remote-access/workspace';

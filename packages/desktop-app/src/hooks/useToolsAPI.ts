@@ -189,12 +189,17 @@ export async function executeTool<
     profiles,
   } = options;
 
-  // In remote chat modes (public/user), we MUST use the server-resolved agent ID from window.__AGENT_ID__
+  // In remote chat modes (public/user/workspace), we MUST use the server-resolved agent ID from window.__AGENT_ID__
   // This is set by the server based on subdomain resolution and CANNOT be overridden by client code
   // to prevent agent injection attacks
   const isRemoteChatMode =
     typeof window !== 'undefined' &&
-    ((window as any).__CHAT_MODE__ === 'public' || (window as any).__CHAT_MODE__ === 'user');
+    (((window as any).__CHAT_MODE__ === 'public' ||
+      (window as any).__CHAT_MODE__ === 'user' ||
+      (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace') &&
+    typeof window.location?.pathname === 'string'
+      ? window.location.pathname.startsWith('/remote-access/')
+      : false);
   const resolvedAgentId =
     typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
       ? ((window as any).__AGENT_ID__ as string).trim()
@@ -214,8 +219,7 @@ export async function executeTool<
     typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId.trim() : null;
   // Keep hidden session defaults for local desktop UI tooling, but in remote chat
   // contexts do not force "hidden" so server-side auth/session routing can apply.
-  const effectiveSessionId =
-    normalizedSessionId ?? (isRemoteChatMode ? undefined : 'hidden');
+  const effectiveSessionId = normalizedSessionId ?? (isRemoteChatMode ? undefined : 'hidden');
 
   const request: ToolExecutionRequest = {
     jsonrpc: '2.0',

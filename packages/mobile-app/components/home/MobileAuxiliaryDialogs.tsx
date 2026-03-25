@@ -80,7 +80,7 @@ export function ChatLandingAglitPickerModal({
 
   const isWorkspaceTab = tab === 'workspaces';
   const tabSubtitle = isWorkspaceTab
-    ? 'Choose a workspace. Chat still opens with its primary assistant.'
+    ? 'Choose a workspace. A workspace contains a grouping of agents, tasks, tools, and security profiles.'
     : currentComputerName
       ? `Connected to ${currentComputerName}.`
       : 'Choose a computer for this workspace.';

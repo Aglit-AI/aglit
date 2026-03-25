@@ -1,4 +1,5 @@
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
+import { SecureImage } from '@/components/shared/SecureMedia';
 import { getScopedPackageResourceUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
@@ -6,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 
-interface AglitSelectorProps {
+interface WorkspaceSelectorProps {
   workspaces: readonly AglitWorkspace[];
   selectedId: string;
   onChange: (workspaceId: string) => void;
@@ -122,6 +123,9 @@ const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey 
 };
 
 const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
+  if (workspace.kind === 'default') {
+    return null;
+  }
   if (workspace.kind !== 'reference') {
     return null;
   }
@@ -136,13 +140,13 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
   );
 };
 
-export function AglitSelector({
+export function WorkspaceSelector({
   workspaces,
   selectedId,
   onChange,
   onRefresh,
   refreshing = false,
-}: AglitSelectorProps) {
+}: WorkspaceSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -207,7 +211,7 @@ export function AglitSelector({
         aria-label="Select Aglit workspace"
       >
         {selectedWorkspaceIconSrc ? (
-          <img
+          <SecureImage
             src={selectedWorkspaceIconSrc}
             alt=""
             className="h-[18px] w-[18px] shrink-0 rounded object-contain"
@@ -215,7 +219,7 @@ export function AglitSelector({
         ) : (
           <span
             aria-hidden="true"
-            className="h-[18px] w-[18px] shrink-0 bg-sky-300"
+            className="h-[18px] w-[18px] shrink-0 bg-white"
             style={{
               WebkitMaskImage: 'url(/logo-icon.png)',
               maskImage: 'url(/logo-icon.png)',
@@ -248,7 +252,8 @@ export function AglitSelector({
           <div className="pointer-events-none absolute inset-x-4 top-0 h-16 rounded-full bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.16),transparent_68%)]" />
           <div className="relative flex items-start justify-between gap-3 px-2 pb-2 pt-1">
             <p className="flex-1 text-[11px] leading-4 text-slate-300/72">
-              Choose an Aglit workspace. Chat still opens with its primary assistant.
+              Choose a workspace. A workspace contains a grouping of agents, tasks, tools, and
+              security profiles.
             </p>
             {onRefresh ? (
               <button
@@ -290,7 +295,7 @@ export function AglitSelector({
                         }`}
                       >
                         {workspaceIconSrc ? (
-                          <img
+                          <SecureImage
                             src={workspaceIconSrc}
                             alt=""
                             className="h-5 w-5 shrink-0 rounded object-contain"

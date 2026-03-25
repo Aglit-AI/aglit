@@ -36,6 +36,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   webRtcSoftRetryCountRef: React.MutableRefObject<number>;
   webRtcStartingRef: React.MutableRefObject<boolean>;
   webRtcStateKey: string | null;
+  webRtcUnavailableMessage: string | null;
   windowId?: string | null;
   windowName?: string | null;
 };

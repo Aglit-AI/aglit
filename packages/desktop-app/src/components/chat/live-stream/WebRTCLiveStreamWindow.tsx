@@ -273,6 +273,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcSoftRetryCountRef,
     webRtcStartingRef,
     webRtcStateKey,
+    webRtcUnavailableMessage,
     windowId,
     windowName,
   });
@@ -464,8 +465,16 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const headerRightContent = keyboardActionControl;
 
   const containerClasses = isPreview
-    ? `stream-window-shell stream-window-shell-preview relative rounded-xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'stream-window-shell flex h-full min-h-0 flex-col overflow-visible rounded-xl';
+    ? `stream-window-shell ${
+        borderless
+          ? 'stream-window-shell-borderless h-full rounded-none border-0 bg-transparent shadow-none'
+          : 'stream-window-shell-preview rounded-xl'
+      } relative overflow-hidden flex flex-col`
+    : `stream-window-shell ${
+        borderless
+          ? 'stream-window-shell-borderless rounded-none border-0 bg-transparent shadow-none'
+          : 'rounded-xl'
+      } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
   if (!shouldUseDedicatedWebRtc || (fallbackToFrames && allowFrameFallback)) {
     return <VisualLiveStreamWindow {...props} />;

@@ -52,13 +52,24 @@ const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
   }
 
   const resolveBase = (): string | null => {
-    const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
-    if (remoteScope === 'workspace') {
+    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+    if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
+      return REMOTE_ACCESS_PREFIXES.public;
+    }
+    if (
+      pathname === '/remote-access/workspace' ||
+      pathname.startsWith('/remote-access/workspace/')
+    ) {
       return REMOTE_ACCESS_PREFIXES.workspace;
     }
+
     const explicit = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
     if (typeof explicit === 'string' && explicit.trim().length > 0) {
       return explicit.trim();
+    }
+    const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
+    if (remoteScope === 'workspace') {
+      return REMOTE_ACCESS_PREFIXES.workspace;
     }
     const basePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
     if (typeof basePath === 'string' && basePath.trim().length > 0) {
@@ -73,18 +84,8 @@ const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
       return REMOTE_ACCESS_PREFIXES.user;
     }
 
-    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-    if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
-      return REMOTE_ACCESS_PREFIXES.public;
-    }
     if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
       return REMOTE_ACCESS_PREFIXES.user;
-    }
-    if (
-      pathname === '/remote-access/workspace' ||
-      pathname.startsWith('/remote-access/workspace/')
-    ) {
-      return REMOTE_ACCESS_PREFIXES.workspace;
     }
 
     return null;
@@ -221,7 +222,7 @@ const ensureRemoteAgentQuery = (value: string): string => {
     const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
     const hasDeviceParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'deviceid');
     const hasReferenceParam = Array.from(params.keys()).some(
-      key => key.toLowerCase() === 'aglitreferenceid'
+      key => key.toLowerCase() === 'workspaceid'
     );
     if (shouldAppendAgentId && agentId && !hasAgentParam) {
       params.append('agentId', agentId);
@@ -249,7 +250,7 @@ const ensureRemoteAgentQuery = (value: string): string => {
         key => key.toLowerCase() === 'deviceid'
       );
       const hasReferenceParam = Array.from(params.keys()).some(
-        key => key.toLowerCase() === 'aglitreferenceid'
+        key => key.toLowerCase() === 'workspaceid'
       );
       if (shouldAppendAgentId && agentId && !hasAgentParam) {
         params.append('agentId', agentId);
@@ -362,7 +363,7 @@ export const getApiUrl = (path: string = '') => {
 
   const normalizedPath = normalizeRelativePath(path);
 
-  if (typeof window !== 'undefined' && !(window as any).electronAPI) {
+  if (typeof window !== 'undefined') {
     const remoteBase = getRemoteChatApiBase();
     if (remoteBase) {
       if (remoteBase.absolute && remoteBase.origin) {

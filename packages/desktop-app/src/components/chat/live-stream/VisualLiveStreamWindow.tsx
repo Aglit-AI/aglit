@@ -1791,11 +1791,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           <Keyboard className="h-4 w-4" />
         </button>
         {showTypePanel ? (
-          <div className="stream-window-panel absolute left-0 top-8 z-40 w-72 rounded-lg p-2 shadow-2xl">
-            <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">
+          <div className="stream-window-panel absolute left-0 top-8 z-40 w-[24rem] rounded-lg p-2 shadow-2xl">
+            <div className="mb-2 grid grid-cols-[repeat(16,minmax(0,1fr))] gap-1">
               <button
                 onClick={() => handleFixedKey('escape')}
-                className="stream-window-control-button rounded px-1 py-1 text-[10px]"
+                className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[9px]"
               >
                 Esc
               </button>
@@ -1803,11 +1803,17 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 <button
                   key={fnKey}
                   onClick={() => handleFixedKey(fnKey.toLowerCase())}
-                  className="stream-window-control-button rounded px-0.5 py-1 text-[10px]"
+                  className="stream-window-control-button rounded px-1 py-1 text-[9px]"
                 >
                   {fnKey}
                 </button>
               ))}
+              <button
+                onClick={() => handleFixedKey('delete')}
+                className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[9px]"
+              >
+                Del
+              </button>
             </div>
             <div className="flex gap-2">
               {pendingModifierLabel ? (
@@ -1873,8 +1879,16 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
   // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
-    ? `stream-window-shell stream-window-shell-preview relative rounded-xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'stream-window-shell flex h-full min-h-0 flex-col overflow-visible rounded-xl';
+    ? `stream-window-shell ${
+        borderless
+          ? 'stream-window-shell-borderless h-full rounded-none border-0 bg-transparent shadow-none'
+          : 'stream-window-shell-preview rounded-xl'
+      } relative overflow-hidden flex flex-col`
+    : `stream-window-shell ${
+        borderless
+          ? 'stream-window-shell-borderless rounded-none border-0 bg-transparent shadow-none'
+          : 'rounded-xl'
+      } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
   const imageAnnotationOverlays = useMemo<ImageAnnotationOverlay[]>(() => {
     if (!isImageHighlightingAnnotation(currentAction)) {

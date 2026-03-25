@@ -2183,7 +2183,7 @@ function ApprovalDialog({
                         <div className="flex justify-end gap-2">
                           <button
                             type="button"
-                            className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-100 hover:bg-emerald-500/20 disabled:opacity-60"
+                            className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-2 py-1 text-[11px] text-white hover:bg-emerald-500/20 disabled:opacity-60"
                             onClick={() => handleRowDecision(row, 'approve')}
                             disabled={isProcessing}
                           >
@@ -2191,7 +2191,7 @@ function ApprovalDialog({
                           </button>
                           <button
                             type="button"
-                            className="rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-100 hover:bg-rose-500/20 disabled:opacity-60"
+                            className="rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-white hover:bg-rose-500/20 disabled:opacity-60"
                             onClick={() => handleRowDecision(row, 'reject')}
                             disabled={isProcessing}
                           >
@@ -2240,7 +2240,7 @@ function ApprovalDialog({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-3 py-1 font-medium text-emerald-100 hover:bg-emerald-500/20 disabled:opacity-60"
+              className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-3 py-1 font-medium text-white hover:bg-emerald-500/20 disabled:opacity-60"
               onClick={handleApprovePage}
               disabled={isProcessing || pageRows.length === 0}
             >
@@ -2248,7 +2248,7 @@ function ApprovalDialog({
             </button>
             <button
               type="button"
-              className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-1 font-medium text-rose-100 hover:bg-rose-500/20 disabled:opacity-60"
+              className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-1 font-medium text-white hover:bg-rose-500/20 disabled:opacity-60"
               onClick={handleRejectPage}
               disabled={isProcessing || pageRows.length === 0}
             >
@@ -2258,7 +2258,7 @@ function ApprovalDialog({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="rounded-md border border-emerald-400/60 bg-emerald-500/20 px-3 py-1 font-semibold text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-60"
+              className="rounded-md border border-emerald-400/60 bg-emerald-500/20 px-3 py-1 font-semibold text-white hover:bg-emerald-500/30 disabled:opacity-60"
               onClick={handleApproveAll}
               disabled={isProcessing || pendingApprovals.length === 0}
             >
@@ -2266,7 +2266,7 @@ function ApprovalDialog({
             </button>
             <button
               type="button"
-              className="rounded-md border border-rose-500/60 bg-rose-500/20 px-3 py-1 font-semibold text-rose-100 hover:bg-rose-500/30 disabled:opacity-60"
+              className="rounded-md border border-rose-500/60 bg-rose-500/20 px-3 py-1 font-semibold text-white hover:bg-rose-500/30 disabled:opacity-60"
               onClick={handleRejectAll}
               disabled={isProcessing || pendingApprovals.length === 0}
             >

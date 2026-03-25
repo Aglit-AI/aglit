@@ -800,10 +800,10 @@ export const Sidebar = memo(function Sidebar({
     {
       key: 'home',
       view: 'home',
-      label: t('common.nav.home'),
+      label: 'Dashboard',
       Icon: Home,
       active: isActiveView('home'),
-      title: t('common.nav.home'),
+      title: 'Dashboard',
     },
     {
       key: 'agents',

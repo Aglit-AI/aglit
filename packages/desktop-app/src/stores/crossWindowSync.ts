@@ -123,7 +123,12 @@ export function crossWindowSync<T extends object>(
             const currentAgents = Array.isArray((get() as any).agents)
               ? ((get() as any).agents as unknown[])
               : null;
-            if (currentAgents && currentAgents.length > 0 && incomingAgents && incomingAgents.length === 0) {
+            if (
+              currentAgents &&
+              currentAgents.length > 0 &&
+              incomingAgents &&
+              incomingAgents.length === 0
+            ) {
               return; // Ignore empty agent list from another window (overlay bootstrap)
             }
           }
@@ -170,12 +175,15 @@ export function crossWindowSync<T extends object>(
         }
       };
 
-      // Wrap set to broadcast changes
-      const syncedSet: typeof set = (partial, replace?: boolean) => {
-        // @ts-expect-error - zustand set typing is complex
-        set(partial, replace);
+      // Wrap set to broadcast changes while preserving zustand's overloaded setter contract.
+      const syncedSet = ((partial: unknown, replace?: boolean): void => {
+        if (replace === true) {
+          set(partial as T | ((state: T) => T), true);
+        } else {
+          set(partial as T | Partial<T> | ((state: T) => T | Partial<T>));
+        }
         broadcastState(get());
-      };
+      }) as typeof set;
 
       // Request initial state from other windows
       const requestInitialState = () => {

@@ -28,6 +28,7 @@ export interface MCPTool {
   website?: string;
   appIcon?: string;
   icon?: string;
+  metadata?: Record<string, unknown>;
   security?: Record<string, unknown>;
   isDefault?: boolean;
   requiresAuth?: boolean;

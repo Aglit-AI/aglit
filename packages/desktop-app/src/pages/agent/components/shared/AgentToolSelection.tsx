@@ -13,9 +13,19 @@ import { ToolConfigureDialog } from './ToolConfigureDialog';
 import { ToolsPagination } from './ToolsPagination';
 
 // System tools that are mandatory and cannot be disabled
-const MANDATORY_TOOL_IDS = new Set<string>([
-  ...ALWAYS_ENABLED_TOOL_IDS,
-]);
+const MANDATORY_TOOL_IDS = new Set<string>([...ALWAYS_ENABLED_TOOL_IDS]);
+
+const isWorkspaceManagedTool = (tool: MCPTool): boolean => {
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const managedSource =
+    metadata?.managedSource && typeof metadata.managedSource === 'object'
+      ? (metadata.managedSource as Record<string, unknown>)
+      : null;
+  return Boolean(managedSource);
+};
 
 interface AgentToolSelectionProps {
   tools: MCPTool[];
@@ -283,7 +293,7 @@ export function AgentToolSelection({
                     isSelected={selectedTools[tool.id]}
                     toolContext={toolIdToAgentSpecificToolContext[tool.id]}
                     showTestButtons={showTestButtons}
-                    showConfigureButton={true}
+                    showConfigureButton={!isWorkspaceManagedTool(tool)}
                     onToggle={() => onToggleTool(tool.id)}
                     onTestTool={() => {
                       if (showTestButtons) {

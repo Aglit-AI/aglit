@@ -55,11 +55,11 @@ export function WebRtcLiveStreamHeaderControls({
         <Keyboard className="h-4 w-4" />
       </button>
       {showTypePanel ? (
-        <div className="stream-window-panel absolute right-0 top-8 z-40 w-72 rounded-lg p-2 shadow-2xl">
-          <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">
+        <div className="stream-window-panel absolute right-0 top-8 z-40 w-[24rem] rounded-lg p-2 shadow-2xl">
+          <div className="mb-2 grid grid-cols-[repeat(16,minmax(0,1fr))] gap-1">
             <button
               onClick={() => handleFixedKey('escape')}
-              className="stream-window-control-button rounded px-1 py-1 text-[10px]"
+              className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[9px]"
             >
               Esc
             </button>
@@ -67,11 +67,17 @@ export function WebRtcLiveStreamHeaderControls({
               <button
                 key={fnKey}
                 onClick={() => handleFixedKey(fnKey.toLowerCase())}
-                className="stream-window-control-button rounded px-0.5 py-1 text-[10px]"
+                className="stream-window-control-button rounded px-1 py-1 text-[9px]"
               >
                 {fnKey}
               </button>
             ))}
+            <button
+              onClick={() => handleFixedKey('delete')}
+              className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[9px]"
+            >
+              Del
+            </button>
           </div>
           <div className="flex gap-2">
             {pendingModifierLabel ? (

@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { type ReactNode, memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { ExternalLink, Focus, Settings, X } from 'lucide-react';
+import { Apple, ExternalLink, Focus, Monitor, Settings, X } from 'lucide-react';
 
 import { LiveStreamDebugButton } from './LiveStreamDebugger';
 import type { LiveStreamWindowVariant } from './live-stream-props';
@@ -42,6 +42,21 @@ export interface LiveStreamWindowHeaderProps {
   onOpenInEditor?: () => void;
 }
 
+const WindowsPlatformIcon = ({ className }: { className?: string }) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect x="2" y="3" width="9" height="8" rx="0.75" />
+    <rect x="13" y="3" width="9" height="8" rx="0.75" />
+    <rect x="2" y="13" width="9" height="8" rx="0.75" />
+    <rect x="13" y="13" width="9" height="8" rx="0.75" />
+  </svg>
+);
+
 /**
  * Simplified header for LiveStreamWindow variants.
  * Shows app name with window title below, status indicator, and control buttons.
@@ -73,33 +88,41 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   const parsedWindowTitle =
     windowTitle ?? (title.includes(': ') ? title.split(': ').slice(1).join(': ') : title);
 
-  // Use appIcon from props, or try to get it from stream
-  const displayIcon = appIcon ?? stream?.appIcon;
+  const isDesktopStream = stream?.appId === 'desktop';
+  const displayIcon = !isDesktopStream ? (appIcon ?? stream?.appIcon) : null;
+  const desktopPlatform = stream?.desktopPlatform?.toLowerCase?.() ?? null;
+  const iconSizeClass = isPreview ? 'h-4 w-4' : 'h-[18px] w-[18px]';
+  const desktopPlatformIcon = isDesktopStream ? (
+    desktopPlatform === 'darwin' ? (
+      <Apple className={`${iconSizeClass} shrink-0 text-slate-200`} />
+    ) : desktopPlatform === 'win32' ? (
+      <WindowsPlatformIcon className={`${iconSizeClass} shrink-0 text-slate-200`} />
+    ) : (
+      <Monitor className={`${iconSizeClass} shrink-0 text-slate-200`} />
+    )
+  ) : null;
 
   // Header classes based on variant
   const headerClasses = isPreview
     ? 'stream-window-header-theme flex items-center justify-between px-2 py-1 shrink-0'
-    : 'stream-window-header-theme flex items-center justify-between px-4 py-3 cursor-default select-none backdrop-blur-xl';
+    : 'stream-window-header-theme flex items-center justify-between px-3 py-2 shrink-0 cursor-default select-none backdrop-blur-xl';
 
   return (
     <div className={headerClasses}>
       {/* Left side: icon + app name / window title */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        {displayIcon && (
-          <img
-            src={displayIcon}
-            alt=""
-            className={`${isPreview ? 'h-4 w-4' : 'h-5 w-5'} shrink-0 object-contain`}
-          />
+        {desktopPlatformIcon}
+        {!desktopPlatformIcon && displayIcon && (
+          <img src={displayIcon} alt="" className={`${iconSizeClass} shrink-0 object-contain`} />
         )}
         <div className="flex flex-col min-w-0">
           <span
-            className={`${isPreview ? 'text-[10px]' : 'text-xs'} font-medium text-slate-200 truncate`}
+            className={`${isPreview ? 'text-[10px]' : 'text-[11px]'} font-medium text-slate-200 truncate`}
           >
             {parsedAppId || parsedWindowTitle}
           </span>
           {parsedAppId && parsedWindowTitle && parsedAppId !== parsedWindowTitle && (
-            <span className={`${isPreview ? 'text-[9px]' : 'text-[10px]'} text-slate-400 truncate`}>
+            <span className={`${isPreview ? 'text-[9px]' : 'text-[9px]'} text-slate-400 truncate`}>
               {parsedWindowTitle}
             </span>
           )}
@@ -115,47 +138,49 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
       <div className="flex shrink-0 items-center gap-1">
         {isRunning && (
           <span
-            className={`${isPreview ? 'h-1.5 w-1.5' : 'h-2 w-2'} rounded-full bg-green-500 animate-pulse`}
+            className={`${isPreview ? 'h-1.5 w-1.5' : 'h-1.5 w-1.5'} rounded-full bg-green-500 animate-pulse`}
           />
         )}
         {isError && (
-          <span className={`${isPreview ? 'h-1.5 w-1.5' : 'h-2 w-2'} rounded-full bg-red-500`} />
+          <span
+            className={`${isPreview ? 'h-1.5 w-1.5' : 'h-1.5 w-1.5'} rounded-full bg-red-500`}
+          />
         )}
         {rightContent}
         {showControls && onFocus && (
           <button
             onClick={onFocus}
-            className="stream-window-control-button rounded-full p-1.5"
+            className="stream-window-control-button rounded-full p-1"
             title={t('liveStream.windowHeader.focusWindow')}
           >
-            <Focus className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
+            <Focus className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
           </button>
         )}
         {showControls && onOpenInEditor && (
           <button
             onClick={onOpenInEditor}
-            className="stream-window-control-button rounded-full p-1.5"
+            className="stream-window-control-button rounded-full p-1"
             title={t('liveStream.windowHeader.openInEditor')}
           >
-            <ExternalLink className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
+            <ExternalLink className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
           </button>
         )}
         {showControls && onSettings && (
           <button
             onClick={onSettings}
-            className="stream-window-control-button rounded-full p-1.5"
+            className="stream-window-control-button rounded-full p-1"
             title={t('liveStream.windowHeader.settings')}
           >
-            <Settings className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
+            <Settings className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
           </button>
         )}
         {showControls && onClose && (
           <button
             onClick={onClose}
-            className="stream-window-control-button rounded-full p-1.5"
+            className="stream-window-control-button rounded-full p-1"
             title={t('liveStream.windowHeader.close')}
           >
-            <X className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
+            <X className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
           </button>
         )}
       </div>

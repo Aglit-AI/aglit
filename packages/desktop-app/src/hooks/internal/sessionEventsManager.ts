@@ -187,6 +187,31 @@ const isFatalSessionErrorEvent = (event: SessionEvent | undefined): boolean => {
   return FATAL_SESSION_ERROR_TOKENS.some(token => normalized.includes(token)) || isProviderEvent;
 };
 
+const isBenignSessionStreamError = (error: unknown): boolean => {
+  if (!error) {
+    return false;
+  }
+  if (error instanceof DOMException) {
+    return error.name === 'AbortError';
+  }
+  const message =
+    error instanceof Error
+      ? error.message.trim().toLowerCase()
+      : typeof error === 'string'
+        ? error.trim().toLowerCase()
+        : '';
+  if (!message) {
+    return false;
+  }
+  return (
+    message === 'failed to fetch' ||
+    message === 'load failed' ||
+    message.includes('networkerror') ||
+    message.includes('network error') ||
+    message.includes('the network connection was lost')
+  );
+};
+
 /**
  * SessionEventsManager maintains SSE connections to all active sessions
  * and stores their events in memory for real-time UI updates.
@@ -873,7 +898,14 @@ class SessionEventsManager {
           return;
         }
 
-        console.error(`❌ [SessionEventsManager] Stream error for session ${sessionId}:`, error);
+        if (isBenignSessionStreamError(error)) {
+          sessionEventsDebugWarn(
+            `⚠️ [SessionEventsManager] Session stream interrupted for ${sessionId}; reconnecting`,
+            error
+          );
+        } else {
+          console.error(`❌ [SessionEventsManager] Stream error for session ${sessionId}:`, error);
+        }
         // Schedule reconnect on error
         this.scheduleReconnect(sessionId, agentId);
       }

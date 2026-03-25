@@ -2,7 +2,7 @@ import { typedApi } from '@/api/desktop-api';
 import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
-import { AglitSelector } from '@/components/aglit/AglitSelector';
+import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
@@ -31,6 +31,7 @@ import {
   createReferencesBySlug,
   matchesWorkspace,
   matchesWorkspaceAgent,
+  resolveManagedAgentSource,
   resolveManagedTaskSource,
 } from '@/utils/aglitWorkspace';
 
@@ -92,8 +93,6 @@ import {
 } from '../utils/remoteScopedNavigation';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
-import { buildFallbackWorkspaceAgent } from '../utils/workspaceAgentFallback';
-import { resolveWorkspaceTaskFromResource } from '../utils/workspaceTaskFallback';
 
 const readTaskPreviewString = (
   record: Record<string, unknown> | null | undefined,
@@ -105,6 +104,51 @@ const readTaskPreviewString = (
 
 const NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME =
   'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-slate-100 shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/12 disabled:cursor-not-allowed disabled:opacity-50';
+
+type WorkspaceAssistantOption = {
+  id: string;
+  originalId?: string;
+  name?: string;
+  shortDescription?: string;
+  description?: string;
+  examplePhrases?: ExamplePhraseWithTags[];
+};
+
+const toWorkspaceAssistantExamplePhrases = (
+  phrases: readonly string[] | undefined
+): ExamplePhraseWithTags[] =>
+  Array.isArray(phrases)
+    ? phrases
+        .map(phrase => phrase.trim())
+        .filter(Boolean)
+        .map(phrase => ({ phrase }))
+    : [];
+
+const matchesPrimaryAssistantAgentId = (
+  expectedAgentId: string,
+  agent: Pick<WorkspaceAssistantOption, 'id' | 'originalId'>
+): boolean => {
+  const normalizedExpected = expectedAgentId.trim().toLowerCase();
+  if (!normalizedExpected) {
+    return false;
+  }
+
+  const normalizedAgentId = agent.id?.trim().toLowerCase();
+  if (normalizedAgentId === normalizedExpected) {
+    return true;
+  }
+
+  const normalizedOriginalId = agent.originalId?.trim().toLowerCase();
+  if (normalizedOriginalId === normalizedExpected) {
+    return true;
+  }
+
+  return Boolean(
+    normalizedAgentId &&
+    normalizedAgentId.length > normalizedExpected.length + 1 &&
+    normalizedAgentId.endsWith(`_${normalizedExpected}`)
+  );
+};
 
 const extractTaskPreviewMetadata = (
   task: Record<string, unknown>
@@ -321,6 +365,13 @@ const buildRemoteInitialSendFailureMessage = (error: unknown): SessionMessage =>
       source: 'remote_new_chat_submit_error',
     },
   };
+};
+
+const stripTrailingWorkspaceSuffix = (value: string | null | undefined): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  return value.replace(/\s*\([^)]*\)\s*$/, '').trim();
 };
 
 const finalizeOptimisticRemoteSessionFailure = (
@@ -783,22 +834,40 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
   }, [selectedWorkspace]);
-  const workspaceAgents = React.useMemo(() => {
+  const workspaceAgents = React.useMemo<WorkspaceAssistantOption[]>(() => {
+    if (selectedWorkspace.kind === 'reference') {
+      const resourceAgents = workspaceReferenceResources.agents.map(resource => ({
+        id: resource.id,
+        ...(resource.originalId ? { originalId: resource.originalId } : {}),
+        name: resource.name,
+        ...(resource.description ? { shortDescription: resource.description } : {}),
+        ...(resource.description ? { description: resource.description } : {}),
+        ...(resource.examplePhrases
+          ? { examplePhrases: toWorkspaceAssistantExamplePhrases(resource.examplePhrases) }
+          : {}),
+      }));
+      const primaryAgent =
+        resourceAgents.find(agent => matchesPrimaryAssistantAgentId(primaryAssistantId, agent)) ||
+        null;
+      const orderedAgents = primaryAgent
+        ? [primaryAgent, ...resourceAgents.filter(agent => agent.id !== primaryAgent.id)]
+        : resourceAgents;
+      const seen = new Set<string>();
+      return orderedAgents.filter(agent => {
+        if (!agent.id || seen.has(agent.id) || isDefaultWorkspaceOnlyAgent(agent, true)) {
+          return false;
+        }
+        seen.add(agent.id);
+        return true;
+      });
+    }
+
     const scopedAgents = agents.filter(agent =>
       matchesWorkspaceAgent(agent, selectedWorkspace, {
         referencesBySlug,
       })
     );
-    const scopedAgentPool =
-      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
-        ? workspaceReferenceResources.agents.map(resource => {
-            const exactAgent =
-              scopedAgents.find(agent => agent.id === resource.id) ||
-              agents.find(agent => agent.id === resource.id);
-            return exactAgent || buildFallbackWorkspaceAgent(selectedWorkspace, resource);
-          })
-        : scopedAgents;
-    const sortedAgents = [...scopedAgentPool].sort((left, right) => {
+    const sortedAgents = [...scopedAgents].sort((left, right) => {
       const leftSystemRank = isSystemAgent(left) ? 0 : 1;
       const rightSystemRank = isSystemAgent(right) ? 0 : 1;
       if (leftSystemRank !== rightSystemRank) {
@@ -806,9 +875,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
       return (left.name || left.id).localeCompare(right.name || right.id);
     });
-    const primaryAgent = agents.find(agent => agent.id === primaryAssistantId) || null;
+    const primaryAgent =
+      sortedAgents.find(agent =>
+        matchesPrimaryAssistantAgentId(primaryAssistantId, {
+          id: agent.id,
+          originalId: resolveManagedAgentSource(agent)?.originalId,
+        })
+      ) ||
+      agents.find(agent =>
+        matchesPrimaryAssistantAgentId(primaryAssistantId, {
+          id: agent.id,
+          originalId: resolveManagedAgentSource(agent)?.originalId,
+        })
+      ) ||
+      null;
     const orderedAgents = primaryAgent
-      ? [primaryAgent, ...sortedAgents.filter(agent => agent.id !== primaryAssistantId)]
+      ? [primaryAgent, ...sortedAgents.filter(agent => agent.id !== primaryAgent.id)]
       : sortedAgents;
     const seen = new Set<string>();
     return orderedAgents.filter(agent => {
@@ -830,14 +912,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceReferenceResources.agents,
   ]);
   const [selectedAssistantId, setSelectedAssistantId] = React.useState(primaryAssistantId);
+  const autoSelectedAssistantFallbackRef = React.useRef(false);
   React.useEffect(() => {
+    autoSelectedAssistantFallbackRef.current = false;
     setSelectedAssistantId(primaryAssistantId);
   }, [primaryAssistantId, selectedWorkspace.id]);
   React.useEffect(() => {
     if (workspaceAgents.some(agent => agent.id === selectedAssistantId)) {
       return;
     }
+    autoSelectedAssistantFallbackRef.current = true;
     setSelectedAssistantId(workspaceAgents[0]?.id || primaryAssistantId);
+  }, [primaryAssistantId, selectedAssistantId, workspaceAgents]);
+  React.useEffect(() => {
+    if (!autoSelectedAssistantFallbackRef.current) {
+      return;
+    }
+    const resolvedPrimaryAgent = workspaceAgents.find(agent =>
+      matchesPrimaryAssistantAgentId(primaryAssistantId, agent)
+    );
+    if (!resolvedPrimaryAgent || resolvedPrimaryAgent.id === selectedAssistantId) {
+      return;
+    }
+    autoSelectedAssistantFallbackRef.current = false;
+    setSelectedAssistantId(resolvedPrimaryAgent.id);
   }, [primaryAssistantId, selectedAssistantId, workspaceAgents]);
   const selectedAssistant = React.useMemo(
     () => workspaceAgents.find(agent => agent.id === selectedAssistantId) || null,
@@ -850,13 +948,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
       : undefined;
   const agentDisplayName =
     (selectedWorkspace.kind === 'reference'
-      ? selectedWorkspace.primaryAssistantName || selectedAssistant?.name?.trim()
+      ? stripTrailingWorkspaceSuffix(selectedAssistant?.name?.trim()) ||
+        stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
+        stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName)
       : selectedAssistant?.name?.trim()) ||
-    referencePrimaryAgentName ||
-    selectedWorkspace.primaryAssistantName ||
+    stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
+    stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
   const fallbackWorkspaceExamplePhrases =
-    agentId === primaryAssistantId ? selectedWorkspace.primaryAssistantExamplePhrases : undefined;
+    selectedWorkspace.kind === 'reference'
+      ? selectedWorkspace.primaryAssistantExamplePhrases
+      : agentId === primaryAssistantId
+        ? selectedWorkspace.primaryAssistantExamplePhrases
+        : undefined;
   const [detectedCliExamplePhrases, setDetectedCliExamplePhrases] = React.useState<string[]>([]);
   const agentExamplePhrases = React.useMemo(
     () =>
@@ -931,6 +1035,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         (currentIndex + direction + workspaceAgents.length) % workspaceAgents.length;
       const nextAgentId = workspaceAgents[nextIndex]?.id;
       if (nextAgentId) {
+        autoSelectedAssistantFallbackRef.current = false;
         setSelectedAssistantId(nextAgentId);
       }
     },
@@ -1102,7 +1207,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     sampledLibraryPhotosRef.current = sampledLibraryPhotos;
   }, [sampledLibraryPhotos]);
 
-  const theme = React.useMemo<HomePersonalizationTheme | undefined>(() => undefined, []);
+  const theme = React.useMemo<HomePersonalizationTheme | undefined>(
+    () => (selectedWorkspace.kind === 'default' ? homePersonalization?.theme : undefined),
+    [homePersonalization?.theme, selectedWorkspace.kind]
+  );
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const themeSurfaceClassName = React.useMemo(() => {
     switch (theme?.accentPreset) {
@@ -1219,11 +1327,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () =>
       selectedWorkspace.kind === 'reference' && workspaceReferenceResources.tasks.length > 0
         ? workspaceReferenceResources.tasks.map(task => {
-            const resolvedTask = resolveWorkspaceTaskFromResource(tasks, selectedWorkspace, task);
             return {
               id: task.id,
-              originalId: task.originalId,
-              runTaskId: resolvedTask?.id || null,
+              runTaskId: task.id,
               taskName: task.name?.trim() || 'Untitled Task',
               taskSubtitle: task.description?.trim() || '',
               previewImageUrl: undefined as string | undefined,
@@ -1242,7 +1348,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
               : undefined;
             return {
               id: task.id,
-              originalId: task.id,
               runTaskId: task.id,
               taskName,
               taskSubtitle,
@@ -1272,17 +1377,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onClick: async () => {
               try {
                 const isRemoteWorkspace = isRemoteScopedLocation();
-                let resolvedTaskId = task.runTaskId;
-                if (!resolvedTaskId && selectedWorkspace.kind === 'reference') {
-                  const refreshedTasks = (await refetchTasks()).data ?? [];
-                  resolvedTaskId =
-                    resolveWorkspaceTaskFromResource(refreshedTasks, selectedWorkspace, {
-                      id: task.id,
-                      originalId: task.originalId,
-                    })?.id || null;
-                }
+                const resolvedTaskId = task.runTaskId;
                 if (!resolvedTaskId) {
-                  throw new Error(`Workspace task is unavailable: ${task.originalId}`);
+                  throw new Error(`Workspace task is unavailable: ${task.id}`);
                 }
                 const runResult = await runTaskMutation.mutateAsync({
                   taskId: resolvedTaskId,
@@ -1342,6 +1439,79 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [taskRailItems]
   );
   const agentExamplePhraseRailItems = React.useMemo<AglitCardRailItem[]>(() => {
+    if (selectedWorkspace.kind === 'reference') {
+      const seen = new Set<string>();
+      const workspacePhraseItems: AglitCardRailItem[] = [];
+      type WorkspacePhraseSource = {
+        agentId: string;
+        examplePhrases?: unknown;
+        fallbackPhrases?: readonly string[];
+      };
+      const orderedAgents =
+        workspaceAgents.length > 0 ? workspaceAgents : selectedAssistant ? [selectedAssistant] : [];
+      const unresolvedResourcePhraseSources: WorkspacePhraseSource[] =
+        orderedAgents.length === 0
+          ? workspaceReferenceResources.agents.map(resource => ({
+              agentId: resource.id,
+              examplePhrases: resource.examplePhrases,
+              fallbackPhrases:
+                resource.id === primaryAssistantId
+                  ? selectedWorkspace.primaryAssistantExamplePhrases
+                  : undefined,
+            }))
+          : [];
+      const phraseSources: WorkspacePhraseSource[] =
+        orderedAgents.length > 0
+          ? orderedAgents.map(workspaceAgent => ({
+              agentId: workspaceAgent.id,
+              examplePhrases: workspaceAgent.examplePhrases,
+              fallbackPhrases:
+                workspaceAgent.id === primaryAssistantId
+                  ? selectedWorkspace.primaryAssistantExamplePhrases
+                  : undefined,
+            }))
+          : [
+              {
+                agentId: primaryAssistantId || selectedAssistantId || ROOT_AGENT_ID,
+                examplePhrases: undefined,
+                fallbackPhrases: selectedWorkspace.primaryAssistantExamplePhrases,
+              },
+              ...unresolvedResourcePhraseSources,
+            ];
+
+      for (const phraseSource of phraseSources) {
+        const phrases = collectExamplePhraseStrings(
+          undefined,
+          phraseSource.examplePhrases,
+          phraseSource.fallbackPhrases
+        );
+
+        for (const phrase of phrases) {
+          const normalizedKey = `${phraseSource.agentId}:${phrase.trim().toLowerCase()}`;
+          if (!phrase.trim() || seen.has(normalizedKey)) {
+            continue;
+          }
+          seen.add(normalizedKey);
+          const providerOverride = resolveProviderOverrideFromPhrase(phrase);
+          workspacePhraseItems.push({
+            id: `agent-example-phrase-${phraseSource.agentId}-${workspacePhraseItems.length}`,
+            title: buildTryPhraseLabel('Try saying', phrase, MAX_RAIL_EXAMPLE_PHRASE_CHARS),
+            icon: providerOverride ? Terminal : Sparkles,
+            compact: true,
+            onClick: () => {
+              handleExamplePhraseClickRef.current?.({
+                message: phrase,
+                targetAgentId: phraseSource.agentId,
+                ...(providerOverride ? { provider: providerOverride } : {}),
+              });
+            },
+          });
+        }
+      }
+
+      return workspacePhraseItems;
+    }
+
     const basePhrases = agentExamplePhrases.slice(0, MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS);
     const seen = new Set(basePhrases.map(phrase => phrase.trim().toLowerCase()));
     const collectUniqueProviderPhrases = (phrases: readonly string[]): string[] =>
@@ -1376,7 +1546,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
         },
       };
     });
-  }, [agentExamplePhrases, agentId, detectedCliExamplePhrases]);
+  }, [
+    agentExamplePhrases,
+    agentId,
+    detectedCliExamplePhrases,
+    primaryAssistantId,
+    selectedAssistant,
+    selectedWorkspace,
+    workspaceAgents,
+  ]);
   const displayedRailItems = React.useMemo(() => {
     const baseItems = useWorkspaceTaskRailOnly ? taskRailItems : suggestionRailItems;
     if (agentExamplePhraseRailItems.length === 0) {
@@ -1384,6 +1562,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return [...baseItems, ...agentExamplePhraseRailItems];
   }, [agentExamplePhraseRailItems, suggestionRailItems, taskRailItems, useWorkspaceTaskRailOnly]);
+  const shouldAutoScrollDisplayedRail = React.useMemo(
+    () => !useWorkspaceTaskRailOnly || displayedRailItems.length > 3,
+    [displayedRailItems.length, useWorkspaceTaskRailOnly]
+  );
   const nextSuggestionBatchKey = React.useCallback(
     (prefix: string) =>
       `${prefix}-${Date.now().toString(36)}-${suggestionBatchCounterRef.current++}`,
@@ -1674,7 +1856,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   React.useEffect(() => {
-    if (selectedWorkspace.kind !== 'default') {
+    if (isRemoteScopedLocation() || selectedWorkspace.kind !== 'default') {
       return;
     }
     void ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID }).catch(error => {
@@ -2614,7 +2796,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
         {canShowWorkspaceSelector ? (
           <div className="mb-3 flex items-center justify-end">
-            <AglitSelector
+            <WorkspaceSelector
               workspaces={workspaces}
               selectedId={selectedWorkspace.id}
               onChange={setSelectedWorkspaceId}
@@ -2672,10 +2854,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
               <div className="min-w-0">
                 <AglitCardRail
                   items={displayedRailItems}
-                  animationSeconds={useWorkspaceTaskRailOnly ? undefined : 220}
-                  autoScrollPxPerSecond={useWorkspaceTaskRailOnly ? undefined : 30}
-                  autoScrollMode={useWorkspaceTaskRailOnly ? undefined : 'loop'}
-                  autoScrollDirection={useWorkspaceTaskRailOnly ? undefined : 'right'}
+                  animationSeconds={shouldAutoScrollDisplayedRail ? 220 : undefined}
+                  autoScrollPxPerSecond={shouldAutoScrollDisplayedRail ? 30 : undefined}
+                  autoScrollMode={shouldAutoScrollDisplayedRail ? 'loop' : undefined}
+                  autoScrollDirection={shouldAutoScrollDisplayedRail ? 'right' : undefined}
                   scrollWithVerticalWheel={true}
                   centerTrack={true}
                   onNeedMoreItems={useWorkspaceTaskRailOnly ? undefined : appendMoreSuggestionItems}

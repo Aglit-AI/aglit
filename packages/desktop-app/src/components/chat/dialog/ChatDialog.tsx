@@ -4138,9 +4138,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     await handleOpenComputer();
   }, [handleOpenComputer, isDesktopSplitLayout, shouldUseDesktopSplitLayout]);
+  const publicPaneStream = activeStream ?? publicSelectedVisualStream;
+  const isPublicPaneShowingDesktopStream =
+    publicPaneStream?.streamId != null &&
+    desktopStream?.streamId != null &&
+    publicPaneStream.streamId === desktopStream.streamId;
   const isPublicComputerButtonActive = isSplitLayoutEnabled
     ? isDesktopSplitLayout
-      ? shouldUseDesktopSplitLayout
+      ? shouldUseDesktopSplitLayout &&
+        (startingPublicDesktopStream || isPublicPaneShowingDesktopStream || desktopStream != null)
       : Boolean(desktopStream?.streamId && activeStreamId === desktopStream.streamId)
     : false;
 
@@ -4831,12 +4837,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       windowed,
     ]
   );
+  const visibleCollapsedStreams = useMemo(() => {
+    if (!isPublicLayout || !shouldUseDesktopSplitLayout || !desktopStream?.streamId) {
+      return orderedStreams;
+    }
+    return orderedStreams.filter(stream => stream.streamId !== desktopStream.streamId);
+  }, [desktopStream?.streamId, isPublicLayout, orderedStreams, shouldUseDesktopSplitLayout]);
 
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="relative flex flex-1 min-h-0 flex-col">
         {/* Collapsed stream previews - voice mode: float on top right; chat mode: push content down */}
-        {orderedStreams.length > 0 ? (
+        {visibleCollapsedStreams.length > 0 ? (
           <div
             className={
               isVoiceMode
@@ -4848,7 +4860,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           >
             <div className="flex items-center gap-2 min-w-0">
               <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
-                {orderedStreams.map(stream => {
+                {visibleCollapsedStreams.map(stream => {
                   const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                   if (!previewSessionId) return null;
                   return (
@@ -4975,8 +4987,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
-  const publicPaneStream = activeStream ?? publicSelectedVisualStream;
-
   const publicStreamPane = (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
       <button
@@ -4997,9 +5007,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           event={publicPaneStream}
           attachmentSessionId={attachmentSessionId ?? undefined}
           variant="full"
-          showControls={false}
-          borderless={true}
-          className="h-full w-full max-h-none rounded-none border-0 shadow-none"
+          showControls={true}
+          borderless={false}
+          className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
           onOpenStream={openLiveStreamWithTracking}
           availableVisualStreams={visualStreams}
         />

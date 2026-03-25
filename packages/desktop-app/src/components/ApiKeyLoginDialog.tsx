@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { AlertTriangle, Key, Loader2 } from 'lucide-react';
@@ -19,6 +19,8 @@ import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import { storeApiKey } from '../utils/symmetricCrypto';
 import { Dialog } from './Dialog';
 import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
+import { OneTimeCodeField } from './shared/OneTimeCodeField';
+import { SecureImage } from './shared/SecureMedia';
 
 interface ApiKeyLoginDialogProps {
   isOpen: boolean;
@@ -79,6 +81,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   const [referenceKeysLoading, setReferenceKeysLoading] = useState(false);
   const [referenceKeysError, setReferenceKeysError] = useState<string | null>(null);
   const hasAttemptedStoredKeyRef = useRef(false);
+  const verificationCodeInputId = useId();
   const trackEvent = useCallback((eventName: string, payload?: Record<string, unknown>) => {
     analyticsService.trackEvent(eventName, {
       current_domain: typeof window !== 'undefined' ? window.location.hostname : undefined,
@@ -95,13 +98,8 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       return false;
     }
     const pathname = window.location.pathname || '';
-    const hasReferenceId = Boolean(
-      new URLSearchParams(window.location.search).get('workspaceId')?.trim().length
-    );
     return (
-      pathname === '/remote-access/workspace' ||
-      pathname.startsWith('/remote-access/workspace/') ||
-      hasReferenceId
+      pathname === '/remote-access/workspace' || pathname.startsWith('/remote-access/workspace/')
     );
   }, []);
 
@@ -123,12 +121,26 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     return (window as any).__CHAT_MODE__ === 'public';
   }, []);
 
+  const routeScope = useMemo<'workspace' | 'public'>(() => {
+    if (typeof window === 'undefined') {
+      return 'public';
+    }
+    const pathname = window.location.pathname || '';
+    if (
+      pathname === '/remote-access/workspace' ||
+      pathname.startsWith('/remote-access/workspace/')
+    ) {
+      return 'workspace';
+    }
+    return 'public';
+  }, []);
+
   const remoteContext = useMemo<'workspace' | 'public' | 'user'>(() => {
     if (!isPublicChatMode) {
       return 'user';
     }
-    return isWorkspaceSurface ? 'workspace' : 'public';
-  }, [isPublicChatMode, isWorkspaceSurface]);
+    return routeScope;
+  }, [isPublicChatMode, routeScope]);
 
   const workspaceId = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -195,6 +207,24 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     }
     return isWorkspaceSurface ? 'allen@aglit.ai' : 'name@example.com';
   }, [companyScopedEmailDomainHint, isWorkspaceSurface]);
+  const validateCompanyScopedEmail = useCallback(
+    (rawEmail: string): string | null => {
+      const normalizedEmail = rawEmail.trim().toLowerCase();
+      if (!companyScopedEmailDomainHint) {
+        return null;
+      }
+      const requiredSuffix = `@${companyScopedEmailDomainHint}`;
+      if (normalizedEmail.endsWith(requiredSuffix)) {
+        return null;
+      }
+      return `Use your @${companyScopedEmailDomainHint} email to access this workspace.`;
+    },
+    [companyScopedEmailDomainHint]
+  );
+  const companyLogoSrc = useMemo(() => {
+    const raw = workspaceAccessHint?.companyLogoUrl;
+    return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+  }, [workspaceAccessHint]);
   const apiKeyFromQuery = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -412,6 +442,11 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setError('Email is required.');
         return;
       }
+      const companyScopedError = validateCompanyScopedEmail(normalizedEmail);
+      if (companyScopedError) {
+        setError(companyScopedError);
+        return;
+      }
       setRequestingCode(true);
       setError(null);
       try {
@@ -422,8 +457,13 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           baseUrl: resolvedBaseUrl,
           endpoint: ChatApiEndpoint.AUTHENTICATE,
           params: {},
+          query: workspaceId ? { workspaceId } : undefined,
           context: remoteContext,
-          body: { email: normalizedEmail, requestCode: true },
+          body: {
+            email: normalizedEmail,
+            requestCode: true,
+            ...(workspaceId ? { workspaceId } : {}),
+          },
           credentials: 'include',
         });
         let payload: any = null;
@@ -447,7 +487,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setRequestingCode(false);
       }
     },
-    [remoteContext, remoteChatApiBasePath]
+    [remoteContext, remoteChatApiBasePath, validateCompanyScopedEmail, workspaceId]
   );
 
   const verifyEmailCode = useCallback(async () => {
@@ -455,6 +495,11 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     const code = verificationCode.trim();
     if (!normalizedEmail || !code) {
       setError('Email and code are required.');
+      return;
+    }
+    const companyScopedError = validateCompanyScopedEmail(normalizedEmail);
+    if (companyScopedError) {
+      setError(companyScopedError);
       return;
     }
 
@@ -468,8 +513,9 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         baseUrl: resolvedBaseUrl,
         endpoint: ChatApiEndpoint.AUTHENTICATE,
         params: {},
+        query: workspaceId ? { workspaceId } : undefined,
         context: remoteContext,
-        body: { email: normalizedEmail, code },
+        body: { email: normalizedEmail, code, ...(workspaceId ? { workspaceId } : {}) },
         credentials: 'include',
       });
       let payload: any = null;
@@ -492,7 +538,27 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setPublicChatAuthSessionId(payload.sessionId);
       }
       clearPublicChatApiKey();
-      clearActiveWorkspaceAccess();
+      const aglitAccess = payload?.aglitAccess as WorkspaceAccessPayload | null | undefined;
+      if (aglitAccess?.workspaceId && aglitAccess?.slug) {
+        setActiveWorkspaceAccess({
+          workspaceId: aglitAccess.workspaceId,
+          slug: aglitAccess.slug,
+          displayName: aglitAccess.displayName,
+          companyId: aglitAccess.companyId,
+          organizationId: aglitAccess.organizationId,
+          teamId: aglitAccess.teamId,
+          companyName: aglitAccess.companyName,
+          organizationName: aglitAccess.organizationName,
+          teamName: aglitAccess.teamName,
+          companyLogoUrl: aglitAccess.companyLogoUrl,
+          remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
+          websiteBranding: aglitAccess.websiteBranding,
+          apiKeyId: aglitAccess.apiKeyId,
+          apiKeyName: aglitAccess.apiKeyName,
+        });
+      } else {
+        clearActiveWorkspaceAccess();
+      }
       setVerificationCode('');
       onSuccess();
     } catch (verifyError) {
@@ -506,7 +572,9 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     onSuccess,
     remoteContext,
     remoteChatApiBasePath,
+    validateCompanyScopedEmail,
     verificationCode,
+    workspaceId,
   ]);
 
   useEffect(() => {
@@ -573,6 +641,10 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     e.preventDefault();
 
     if (authMode === 'email') {
+      if (!codeSent) {
+        void requestEmailCode(email);
+        return;
+      }
       void verifyEmailCode();
       return;
     }
@@ -586,6 +658,33 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       onClose={() => {}}
       title={authMode === 'email' ? 'Email Verification' : t('dialogs.apiKeyLogin.title')}
       showCloseButton={false}
+      showHeaderIcon={authMode !== 'email'}
+      headerContent={
+        authMode === 'email' ? (
+          <div className="flex flex-shrink-0 items-center justify-between border-b border-slate-800/80 px-4 py-4 sm:px-6 sm:py-5">
+            <div className="flex items-center gap-3">
+              {companyLogoSrc ? (
+                <span className="inline-flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded-xl border border-slate-700/70 bg-slate-900/85">
+                  <SecureImage
+                    src={companyLogoSrc}
+                    alt={
+                      workspaceAccessHint?.companyName ||
+                      workspaceAccessHint?.displayName ||
+                      'Company logo'
+                    }
+                    className="h-7 w-7 object-contain"
+                  />
+                </span>
+              ) : null}
+              <div className="flex flex-col gap-1">
+                <h2 className="text-sm font-semibold leading-tight text-slate-50 sm:text-lg">
+                  Email Verification
+                </h2>
+              </div>
+            </div>
+          </div>
+        ) : undefined
+      }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <p className="text-sm text-blue-100/80 leading-relaxed">{emailPromptText}</p>
@@ -603,39 +702,45 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           <div className="space-y-3">
             <div className="space-y-2">
               <label className="block text-sm font-medium text-blue-200">Email</label>
-              <input
-                type="email"
-                placeholder={emailPlaceholder}
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 text-sm"
-                autoFocus
-                disabled={validating || requestingCode}
-              />
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="email"
+                  placeholder={emailPlaceholder}
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  className="min-w-0 flex-1 px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 text-sm"
+                  autoFocus
+                  disabled={validating || requestingCode}
+                />
+                <button
+                  type="button"
+                  onClick={() => void requestEmailCode(email)}
+                  disabled={!email.trim() || validating || requestingCode}
+                  className="inline-flex h-10 items-center justify-center rounded-lg border border-blue-500/40 bg-blue-500/15 px-4 text-sm font-semibold text-white transition hover:bg-blue-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {requestingCode ? 'Sending...' : codeSent ? 'Resend Code' : 'Send Code'}
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => void requestEmailCode(email)}
-              disabled={!email.trim() || validating || requestingCode}
-              className="inline-flex items-center gap-2 rounded-md border border-slate-600/60 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {requestingCode ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>
-                {requestingCode ? 'Sending code...' : codeSent ? 'Resend Code' : 'Send Code'}
-              </span>
-            </button>
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-blue-200">Verification Code</label>
-              <input
-                type="text"
-                inputMode="numeric"
-                placeholder="123456"
+            {codeSent ? (
+              <OneTimeCodeField
+                inputId={verificationCodeInputId}
+                label="Verification Code"
                 value={verificationCode}
-                onChange={e => setVerificationCode(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-800/50 border border-slate-600/60 rounded-lg text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 text-sm tracking-[0.2em]"
+                onChange={setVerificationCode}
+                resendLabel="Resend Code"
+                resendPendingLabel="Sending code..."
+                onResend={() => void requestEmailCode(email)}
+                resendDisabled={!email.trim() || validating || requestingCode}
+                resending={requestingCode}
                 disabled={validating}
+                placeholder="123456"
+                maxLength={6}
+                labelClassName="text-blue-200"
+                resendClassName="text-slate-200 hover:text-white"
+                inputClassName="border-slate-600/60 bg-slate-800/50 text-slate-100 focus:border-blue-500/50 focus:ring-blue-500/50"
               />
-            </div>
+            ) : null}
           </div>
         ) : (
           <div className="space-y-2">
@@ -706,28 +811,30 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           </div>
         ) : null}
 
-        <div className="flex justify-end pt-4 border-t border-blue-400/20">
-          <button
-            type="submit"
-            disabled={
-              authMode === 'email'
-                ? !email.trim() || !verificationCode.trim() || validating
-                : !apiKey.trim() || validating
-            }
-            className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-          >
-            <Key className="h-4 w-4" />
-            <span>
-              {validating
-                ? authMode === 'email'
-                  ? 'Verifying...'
-                  : t('dialogs.apiKeyLogin.validating')
-                : authMode === 'email'
-                  ? 'Verify & Access'
-                  : t('dialogs.apiKeyLogin.accessChat')}
-            </span>
-          </button>
-        </div>
+        {authMode !== 'email' || codeSent ? (
+          <div className="flex justify-end pt-4 border-t border-blue-400/20">
+            <button
+              type="submit"
+              disabled={
+                authMode === 'email'
+                  ? !email.trim() || validating || !verificationCode.trim()
+                  : !apiKey.trim() || validating
+              }
+              className="group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+            >
+              <Key className="h-4 w-4" />
+              <span>
+                {validating
+                  ? authMode === 'email'
+                    ? 'Verifying...'
+                    : t('dialogs.apiKeyLogin.validating')
+                  : authMode === 'email'
+                    ? 'Verify & Access'
+                    : t('dialogs.apiKeyLogin.accessChat')}
+              </span>
+            </button>
+          </div>
+        ) : null}
       </form>
     </Dialog>
   );

@@ -25,6 +25,7 @@ import analyticsService from '../analytics';
 import { getChatAPI } from '../api/chat-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
+import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import {
   clearPublicChatApiKey,
   clearPublicChatAuthSessionId,
@@ -4350,39 +4351,22 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           </div>
 
           <form className="space-y-6" onSubmit={handleSubmitTwoFactor}>
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <label
-                  htmlFor={twoFactorCodeInputId}
-                  className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-300/70"
-                >
-                  {t('security.twoFactor.sixDigitCode')}
-                </label>
-                <button
-                  type="button"
-                  onClick={handleResendTwoFactor}
-                  disabled={verifyingTwoFactor || requestingNewCode}
-                  className="aglit-accent-link text-[11px] font-semibold uppercase tracking-[0.2em] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
-                >
-                  {requestingNewCode
-                    ? t('security.twoFactor.sending')
-                    : t('security.twoFactor.sendNewCode')}
-                </button>
-              </div>
-              <input
-                id={twoFactorCodeInputId}
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="one-time-code"
-                placeholder="000000"
-                value={twoFactorCode}
-                onChange={event => handleTwoFactorCodeChange(event.target.value)}
-                maxLength={TWO_FACTOR_CODE_LENGTH}
-                disabled={verifyingTwoFactor || !hasPendingChallenge}
-                className="aglit-accent-input w-full rounded-2xl border bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-slate-50 shadow-inner focus:outline-none disabled:opacity-60"
-              />
-            </div>
+            <OneTimeCodeField
+              inputId={twoFactorCodeInputId}
+              label={t('security.twoFactor.sixDigitCode')}
+              value={twoFactorCode}
+              onChange={handleTwoFactorCodeChange}
+              resendLabel={t('security.twoFactor.sendNewCode')}
+              resendPendingLabel={t('security.twoFactor.sending')}
+              onResend={handleResendTwoFactor}
+              resendDisabled={verifyingTwoFactor || requestingNewCode}
+              resending={requestingNewCode}
+              disabled={verifyingTwoFactor || !hasPendingChallenge}
+              maxLength={TWO_FACTOR_CODE_LENGTH}
+              labelClassName="text-slate-300/70"
+              resendClassName="aglit-accent-link"
+              inputClassName="aglit-accent-input bg-slate-950/80 text-slate-50"
+            />
 
             <div className="space-y-2">
               <label className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-300/70">

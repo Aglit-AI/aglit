@@ -190,7 +190,7 @@ export const createDefaultWorkspace = (rootAgent: Agent | null): AglitWorkspace 
   return {
     id: DEFAULT_WORKSPACE_ID,
     kind: 'default',
-    label: 'User (Default)',
+    label: 'User',
     primaryAssistantAgentId: rootAgent?.id || ROOT_AGENT_ID,
     primaryAssistantName,
     primaryAssistantShortDescription,
