@@ -13,6 +13,19 @@ async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.writeFile(filePath, JSON.stringify(value, null, 2), 'utf8');
 }
 
+async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Promise<void> {
+  try {
+    const stat = await fs.stat(sourceDir);
+    if (!stat.isDirectory()) {
+      return;
+    }
+  } catch {
+    return;
+  }
+  await fs.mkdir(path.dirname(targetDir), { recursive: true });
+  await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
+}
+
 async function removeDeployArtifacts(distRoot: string): Promise<void> {
   const deployOnlyPaths = ['archives', 'tmp-kv'];
 
@@ -129,6 +142,10 @@ async function run(): Promise<void> {
       }
       return task;
     })
+  );
+  await copyDirectoryIfExists(
+    path.resolve(__dirname, '../assets'),
+    path.join(outputRoot, 'assets')
   );
 
   console.log(

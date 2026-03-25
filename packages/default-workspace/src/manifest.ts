@@ -46,6 +46,7 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
   displayName: 'Default Workspace',
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
+  companyLogoUrl: 'assets/company-logo.png',
   primaryAssistantAgentId: ROOT_AGENT_ID,
   primaryAssistantName: ROOT_AGENT.name,
   primaryAssistantShortDescription: ROOT_AGENT.shortDescription,
