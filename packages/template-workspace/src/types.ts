@@ -30,12 +30,38 @@ export interface AglitAgentOverride {
   systemPromptAppend: string;
 }
 
+export interface AglitWebsiteBrandingBackground {
+  path: string;
+  sourceUrl?: string;
+}
+
+export interface AglitWebsiteBrandingFont {
+  family: string;
+  weight?: string;
+  style?: string;
+  path: string;
+  sourceUrl?: string;
+}
+
+export interface AglitWebsiteBranding {
+  capturedAt?: string;
+  sourcePageUrl?: string;
+  background?: AglitWebsiteBrandingBackground;
+  fonts?: AglitWebsiteBrandingFont[];
+}
+
+export interface AglitRepoSkill {
+  id?: string;
+  [key: string]: unknown;
+}
+
 export interface AglitRepoResources {
   agents: AgentConfig[];
   tasks: AglitTaskTemplate[];
   customTools: CustomToolRecordDef[];
   agentOverrides?: AglitAgentOverride[];
   widgets?: AglitWidgetDefinition[];
+  skills?: AglitRepoSkill[];
   browserProfiles: BrowserProfile[];
   containerProfiles: TerminalProfile[];
   desktopAppProfiles: DesktopAppProfile[];
@@ -56,6 +82,7 @@ export interface AglitRepoPackageManifest {
   teamId?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  websiteBranding?: AglitWebsiteBranding;
   conventions: AglitRepoConventions;
   resources: AglitRepoResources;
 }
