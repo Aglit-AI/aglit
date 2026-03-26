@@ -141,6 +141,8 @@ export interface ActiveSessionSnapshot {
   provider?: string;
   /** Whether the session is waiting for user approval (tool or permission) */
   hasPendingApproval?: boolean;
+  /** Pending approval payload used to rebuild approval UI after refresh/reconnect */
+  pausedAction?: SessionPausedAction | null;
   /** Whether the session has encountered errors */
   hasErrors?: boolean;
   /** Prewarm invocation awaiting its first user message */

@@ -191,7 +191,6 @@ describe('First-party tool schema coverage', () => {
       'p1_desktop_app',
       'p1_desktop_input',
       'p1_desktop_key',
-      'p1_desktop_list_open_applications',
       'p1_desktop_menu_structure',
       'p1_desktop_screenshot',
 

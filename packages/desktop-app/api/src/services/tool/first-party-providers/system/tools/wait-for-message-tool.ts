@@ -8,10 +8,7 @@ import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { ToolsProviderService } from '../../../tools-provider-service';
-import {
-  DesktopService,
-  stopRecordingForSessionFromRegistry,
-} from '../../../../core/desktop-automation-service';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { getFrontmostAppsContext } from '../../../../agent/frontmost-window-context-service';
 import { buildWaitForMessageMacroContext } from '../../../../agent/system-macro-service';
@@ -597,17 +594,10 @@ export class WaitForMessageTool extends BaseTool {
     const toolApprovalService = container.resolve(PausedToolService);
     toolApprovalService.registerUserInputRequest(manualEntry);
 
-    const promptMessage = details ? `## Need your input\\n${summary}\\n\\n${details}` : `## Need your input\\n${summary}`;
+    const promptMessage = details
+      ? `## Need your input\\n${summary}\\n\\n${details}`
+      : `## Need your input\\n${summary}`;
     await this.postSlackRelayPrompt(sessionId, promptMessage, { includeActions: manualActions });
-
-    // Stop recording
-    try {
-      await stopRecordingForSessionFromRegistry(sessionId);
-      const desktopService = container.resolve(DesktopService);
-      await desktopService.stopRecordingForSession(sessionId);
-    } catch {
-      // Desktop service may not be available
-    }
 
     // Wait for approval resolution
     const approvalResult = await toolApprovalService.waitForApprovalResolution(manualEntry.id, {

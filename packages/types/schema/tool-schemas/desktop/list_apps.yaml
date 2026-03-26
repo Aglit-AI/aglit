@@ -1,0 +1,40 @@
+$defs:
+  P1DesktopListAppsInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_apps
+        x_aglit_ai_action_presentation:
+          list_apps:
+            darwin:
+              displayName: Apps
+              actionLabel: Get Open Apps
+              resolvedToolId: p1_desktop
+              appIcon: /icons/activity-monitor-app-macos.svg
+              appId: com.apple.ActivityMonitor
+              desktopAppleBundleId: com.apple.ActivityMonitor
+            win32:
+              displayName: Apps
+              actionLabel: Get Open Apps
+              resolvedToolId: p1_desktop
+              appIcon: /icons/task-manager-windows.svg
+            default:
+              displayName: Apps
+              actionLabel: Get Open Apps
+              resolvedToolId: p1_desktop
+    required:
+      - action
+    additionalProperties: true
+  P1DesktopListAppsOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: list_apps
+      success:
+        type: boolean
+    required:
+      - success
+      - action
+    additionalProperties: true

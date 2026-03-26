@@ -8,7 +8,7 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 import type { BrowserService } from '../../../../core/browser/browser-automation-service';
 import type { BrowserProfileService } from '../../../../profile/browser-profile-service';
-import { NavigateTool, resolveElectronAutomationAppId, resolveNavigateRuntime } from './navigate';
+import { NavigateTool, resolveNavigateRuntime } from './navigate';
 
 const createBrowserServiceMock = (): jest.Mocked<Partial<BrowserService>> => ({
   resolveSessionIdForAgent: jest.fn(),
@@ -21,20 +21,9 @@ const createBrowserProfileServiceMock = (): jest.Mocked<Partial<BrowserProfileSe
 });
 
 describe('NavigateTool electron automation runtime', () => {
-  it('resolves runtime to electron-automation for legacy and canonical identifiers', () => {
+  it('resolves runtime to electron-automation for canonical identifiers', () => {
     expect(resolveNavigateRuntime({ runtime: 'electron-automation' })).toBe('electron-automation');
-    expect(resolveNavigateRuntime({ runtime: 'aglit-self' })).toBe('electron-automation');
-    expect(resolveNavigateRuntime({}, 'electron-automation:aglit')).toBe('electron-automation');
-    expect(resolveNavigateRuntime({}, 'aglit-self:meridian')).toBe('electron-automation');
     expect(resolveNavigateRuntime({ runtime: 'chrome' })).toBe('chrome');
-  });
-
-  it('resolves electron automation app ids for aglit and meridian window ids', () => {
-    expect(resolveElectronAutomationAppId({}, 'electron-automation:aglit')).toBe('aglit');
-    expect(resolveElectronAutomationAppId({}, 'aglit-self:meridian')).toBe('meridian');
-    expect(resolveElectronAutomationAppId({ electronAutomationAppId: 'meridian-staging' })).toBe(
-      'meridian-staging'
-    );
   });
 
   it('requires url for all navigate runtimes', () => {
@@ -46,6 +35,23 @@ describe('NavigateTool electron automation runtime', () => {
       'url parameter is required'
     );
     expect(() => tool.validateArgs({ runtime: 'chrome' })).toThrow('url parameter is required');
+  });
+
+  it('requires a real window id for electron automation runtime', () => {
+    const tool = new NavigateTool(
+      {} as unknown as BrowserService,
+      {} as unknown as BrowserProfileService
+    );
+    expect(() =>
+      tool.validateArgs({ runtime: 'electron-automation', url: 'https://example.com' })
+    ).toThrow('windowId is required for runtime "electron-automation"');
+    expect(() =>
+      tool.validateArgs({
+        runtime: 'electron-automation',
+        url: 'https://example.com',
+        windowId: 'electron-automation:com.meridian.desktop',
+      })
+    ).toThrow('windowId must be the real OS window id for runtime "electron-automation"');
   });
 
   it('rejects explicit chrome runtime when the browser profile is restricted', async () => {

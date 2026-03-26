@@ -428,8 +428,8 @@ export class ProactiveExamplePhrasesService {
   private async fetchRunningApplications(
     context: ToolExecutionContext
   ): Promise<RunningApplicationEntry[]> {
-    const result = await this.executeTool('p1_system', { action: 'running_applications' }, context);
-    const entries = this.extractArray<RunningApplicationEntry>(result, ['applications']);
+    const result = await this.executeTool('p1_desktop', { action: 'list_apps' }, context);
+    const entries = this.extractArray<RunningApplicationEntry>(result, ['apps', 'applications']);
     return entries
       .map(entry => ({
         appId: this.toTrimmedString(entry?.appId),
@@ -441,13 +441,16 @@ export class ProactiveExamplePhrasesService {
   }
 
   private async fetchWindows(context: ToolExecutionContext): Promise<WindowEntry[]> {
-    const result = await this.executeTool('p1_system', { action: 'windows' }, context);
-    const entries = this.extractArray<WindowEntry>(result, ['windows']);
+    const result = await this.executeTool('p1_desktop', { action: 'list_apps' }, context);
+    const entries = this.extractArray<WindowEntry>(result, ['apps', 'applications']);
     return entries
       .map(entry => ({
         appId: this.toTrimmedString(entry?.appId),
         appName: this.toTrimmedString(entry?.appName),
-        windowName: this.toTrimmedString(entry?.windowName) ?? this.toTrimmedString(entry?.title),
+        windowName:
+          this.toTrimmedString(entry?.windowName) ??
+          this.toTrimmedString(entry?.title) ??
+          this.toTrimmedString(entry?.appName),
       }))
       .filter(entry => entry.appName || entry.windowName)
       .slice(0, MAX_WINDOWS_TO_INCLUDE);

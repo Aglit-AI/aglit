@@ -946,7 +946,7 @@ describe('BrowserAutomationService browser profile session modes', () => {
     ]);
   });
 
-  it('prefers the live electron-automation window mapping over a stale requested chat session', () => {
+  it('keeps the requested chat session for concrete window ids', () => {
     const service = createService();
     const baseResolveSpy = jest
       .spyOn(PlaywrightBrowserProvider.prototype, 'resolveSessionIdForAgent')
@@ -960,14 +960,14 @@ describe('BrowserAutomationService browser profile session modes', () => {
     const resolved = service.resolveSessionIdForAgent(
       'import6ce4fd8b7a_meridian-lucas',
       'chat-mmjwewm0-fc4d2y1y',
-      'electron-automation:com.meridian.desktop'
+      '4312'
     );
 
-    expect(resolved).toBe('attached-meridian-session');
+    expect(resolved).toBe('chat-mmjwewm0-fc4d2y1y');
     expect(baseResolveSpy).toHaveBeenCalledWith(
       'import6ce4fd8b7a_meridian-lucas',
-      undefined,
-      'electron-automation:com.meridian.desktop'
+      'chat-mmjwewm0-fc4d2y1y',
+      '4312'
     );
   });
 

@@ -60,6 +60,7 @@ import {
 import { RemoteSessionService } from './services/remote/remote-session-service.js';
 import { PushNotificationService } from './services/remote/push-notification-service.js';
 import { SystemSettingsService } from './services/system-settings-service.js';
+import { PausedToolService } from './services/agent/paused-tool-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 import {
   validateChatApiRoutes,
@@ -68,7 +69,6 @@ import {
 } from './utils/chat-api-route-validator.js';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
-import { BaseRouter } from './utils/base-router.js';
 
 const REMOTE_ACCESS_WORKSPACE_API_PREFIX =
   (REMOTE_ACCESS_PREFIXES as Record<string, string>).workspace ?? '/remote-access/workspace/api';
@@ -658,11 +658,34 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return next();
     }
 
+    const expectedReferenceId = extractExpectedAglitReferenceId(req);
+    const requestedReferenceIdFromPath =
+      typeof req.path === 'string'
+        ? (req.path.match(/\/system\/package-resources\/references\/([^/]+)\/icon$/)?.[1] ?? '')
+        : '';
+    const requestedReferenceId =
+      (typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '') ||
+      (requestedReferenceIdFromPath ? decodeURIComponent(requestedReferenceIdFromPath) : '');
+    const isPublicWorkspaceIconRoute =
+      typeof req.baseUrl === 'string' &&
+      req.baseUrl.startsWith('/remote-access/public/api') &&
+      req.method === 'GET' &&
+      typeof req.path === 'string' &&
+      /\/system\/package-resources\/references\/[^/]+\/icon$/.test(req.path);
+
+    if (
+      isPublicWorkspaceIconRoute &&
+      expectedReferenceId &&
+      requestedReferenceId &&
+      expectedReferenceId === requestedReferenceId
+    ) {
+      return next();
+    }
+
     let agentId =
       typeof req.resolvedAgent?.agentId === 'string' && req.resolvedAgent.agentId.trim().length > 0
         ? req.resolvedAgent.agentId.trim()
         : null;
-    const expectedReferenceId = extractExpectedAglitReferenceId(req);
 
     if (expectedReferenceId && isDemoFallbackHost(req)) {
       const workspaceAgentId = await resolveWorkspaceReferenceAgentId(expectedReferenceId);
@@ -794,20 +817,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           };
         }
       }
-      console.log('🔎 [RemoteAccessPublicAuth] Cookie session lookup', {
-        path: req.originalUrl || req.url,
-        agentId,
-        expectedReferenceId,
-        cookieSessionId: cookieSessionId.trim(),
-        foundSession: Boolean(session),
-        sessionAuthMode: session?.authMode ?? null,
-        sessionEmail:
-          typeof session?.authenticatedEmail === 'string' ? session.authenticatedEmail : null,
-        sessionWorkspaceId:
-          typeof session?.aglitAccess?.workspaceId === 'string'
-            ? session.aglitAccess.workspaceId
-            : null,
-      });
       if (session) {
         sessionAuthMode = session.authMode;
         apiKey = typeof session.apiKey === 'string' ? session.apiKey : apiKey;
@@ -829,6 +838,34 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     if (authMode === 'email') {
       if (hasRemoteOwnerContext(req)) {
         return next();
+      }
+
+      if (apiKey) {
+        try {
+          const validation = await validateAgentOrAglitApiKey({
+            agentId,
+            apiKey,
+            apiKeyService,
+            storageManager: getStorageManager(),
+            expectedReferenceId,
+          });
+
+          if (validation.valid) {
+            req.apiKeyValidationSource = validation.source;
+            req.aglitAccess =
+              validation.aglitAccess ?? referenceAccess ?? sessionAglitAccess ?? null;
+            return next();
+          }
+        } catch (error) {
+          console.error(
+            '❌ [RemoteAccess] API key validation error during email-mode fallback:',
+            error
+          );
+          return res.status(500).json({
+            error: 'Internal Server Error',
+            message: 'Failed to validate API key',
+          });
+        }
       }
 
       const trustedEmailCandidates = [
@@ -2538,11 +2575,59 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Proxy /terminal/* endpoints for terminal SSE streams and interactions
   const terminalProxyHandler = async (req: any, res: any) => {
     try {
-      if (isReferenceScopedRemoteAccess(req)) {
-        return rejectReferenceScopedAccess(res, 'terminal resources');
-      }
       const rawPath = req.path || '';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+
+      const isPublicScope =
+        typeof req.baseUrl === 'string' &&
+        (req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public) ||
+          req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX));
+
+      if (isPublicScope) {
+        const requestedSessionId =
+          typeof req.query?.sessionId === 'string' && req.query.sessionId.trim().length > 0
+            ? req.query.sessionId.trim()
+            : null;
+        if (requestedSessionId) {
+          const ownerToken = getSessionOwnerTokenFromRequest(req);
+          if (!ownerToken) {
+            return res.status(403).json({
+              success: false,
+              error: 'session_owner_required',
+              message: 'Session owner token is required for this request',
+            });
+          }
+
+          const requestedAgentId =
+            typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+              ? req.query.agentId.trim()
+              : typeof req.resolvedAgent?.agentId === 'string' &&
+                  req.resolvedAgent.agentId.trim().length > 0
+                ? req.resolvedAgent.agentId.trim()
+                : '';
+
+          if (!requestedAgentId) {
+            return res.status(400).json({
+              success: false,
+              error: 'agent_required',
+              message: 'Agent ID is required for public terminal session requests',
+            });
+          }
+
+          const isValid = remoteAccessSvc.validatePublicChatSessionOwner(
+            requestedAgentId,
+            requestedSessionId,
+            ownerToken
+          );
+          if (!isValid) {
+            return res.status(403).json({
+              success: false,
+              error: 'session_owner_invalid',
+              message: 'Session owner token is invalid or expired',
+            });
+          }
+        }
+      }
 
       const queryParams = new URLSearchParams();
       Object.entries(req.query || {}).forEach(([key, value]) => {
@@ -2644,9 +2729,21 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
   // Register terminal routes with proper middleware for each scope
   app.use(`${REMOTE_ACCESS_PREFIXES.public}/terminal`, requireApiKey, terminalProxyHandler);
+  app.use(`${REMOTE_ACCESS_PREFIXES.public}/api/terminal`, requireApiKey, terminalProxyHandler);
   app.use(`${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/terminal`, requireApiKey, terminalProxyHandler);
   app.use(
+    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/api/terminal`,
+    requireApiKey,
+    terminalProxyHandler
+  );
+  app.use(
     `${REMOTE_ACCESS_PREFIXES.user}/terminal`,
+    userChatSecurity,
+    requireTwoFactorSession,
+    terminalProxyHandler
+  );
+  app.use(
+    `${REMOTE_ACCESS_PREFIXES.user}/api/terminal`,
     userChatSecurity,
     requireTwoFactorSession,
     terminalProxyHandler
@@ -3080,90 +3177,141 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           ? req.body.sessionId.trim()
           : undefined;
 
-    const toolBody = {
-      toolName: 'p1_approvals',
-      args: {
-        action,
-        ...(action !== 'approve_all' ? { toolExecutionId: String(toolExecutionId) } : {}),
-        ...(action === 'reject' && req.body?.reason ? { reason: req.body.reason } : {}),
-        ...(action === 'approve' && req.body?.reason ? { reason: req.body.reason } : {}),
-        ...(typeof req.body?.manualActionId === 'string' &&
-        req.body.manualActionId.trim().length > 0
-          ? { manualActionId: req.body.manualActionId.trim() }
-          : {}),
-        ...(targetSessionId ? { sessionId: targetSessionId } : {}),
-        ...(action === 'approve_all' && req.body?.skipTouchId ? { skipTouchId: true } : {}),
-      },
-      x_aglit_ai_tool_reason:
-        action === 'approve'
-          ? 'Remote: Approve pending tool'
-          : action === 'reject'
-            ? 'Remote: Reject pending tool'
-            : 'Remote: Approve all pending tools',
-    };
-
     try {
-      const targetPath = '/agents/root-agent/tools/execute';
-      const result = await BaseRouter.handleApiRequest(
-        {
-          method: 'POST',
-          path: targetPath,
-          body: {
-            params: {
-              name: toolBody.toolName,
-              arguments: {
-                ...toolBody.args,
-                x_aglit_ai_tool_reason: toolBody.x_aglit_ai_tool_reason,
-              },
-            },
-          },
-        },
-        { isIpc: true, allowError: true }
-      );
-      const body = result.body ?? {};
-      const toolResult =
-        body &&
-        typeof body === 'object' &&
-        body.result &&
-        typeof body.result === 'object' &&
-        !Array.isArray(body.result)
-          ? body.result
-          : null;
-      const isError =
-        body &&
-        typeof body === 'object' &&
-        ((body.isError === true && !body.result) || toolResult?.isError === true);
-      const metaResult =
-        toolResult &&
-        typeof toolResult === 'object' &&
-        toolResult._meta &&
-        typeof toolResult._meta === 'object' &&
-        toolResult._meta.result &&
-        typeof toolResult._meta.result === 'object'
-          ? toolResult._meta.result
-          : null;
-      const textContent = Array.isArray(toolResult?.content)
-        ? toolResult.content
-            .filter((item: any) => item && item.type === 'text' && typeof item.text === 'string')
-            .map((item: any) => item.text)
-            .join('\n')
-            .trim()
-        : '';
+      const pausedToolService = container.resolve(PausedToolService);
+      const agentManagementService = container.resolve(AgentManagementService);
+      await pausedToolService.ensureStorageLoaded();
 
-      if (result.statusCode >= 400 || isError) {
-        return res.status(result.statusCode >= 400 ? result.statusCode : 500).json({
-          success: false,
-          error:
-            (metaResult && typeof metaResult.message === 'string' && metaResult.message) ||
-            (typeof body?.error === 'string' && body.error) ||
-            textContent ||
-            `Failed to ${action} tool`,
+      const buildFallbackToolInfo = (entry: {
+        toolName: string;
+        arguments: Record<string, any>;
+        sessionId?: string;
+        presentation?: { resolvedToolId?: string | null } | null;
+      }) => {
+        const sessionId = entry.sessionId ?? targetSessionId;
+        if (!sessionId) {
+          throw new Error(`Missing sessionId for ${action} ${toolExecutionId ?? 'approval batch'}`);
+        }
+        return {
+          toolName: entry.presentation?.resolvedToolId || entry.toolName,
+          arguments: entry.arguments,
+          sessionId,
+        };
+      };
+
+      if (action === 'approve_all') {
+        if (!targetSessionId) {
+          return res.status(400).json({
+            success: false,
+            error: 'Session ID is required to approve all pending tools',
+          });
+        }
+
+        const approvedTools: string[] = [];
+        const errors: string[] = [];
+        const attemptedApprovalIds = new Set<string>();
+        const MAX_APPROVE_ALL_PASSES = 6;
+
+        for (let pass = 0; pass < MAX_APPROVE_ALL_PASSES; pass += 1) {
+          const pendingBatch = pausedToolService
+            .listPendingApprovalsForSession(targetSessionId)
+            .filter(entry => entry.status === 'pending' && !attemptedApprovalIds.has(entry.id));
+          if (pendingBatch.length === 0) {
+            break;
+          }
+          for (const approval of pendingBatch) {
+            attemptedApprovalIds.add(approval.id);
+            try {
+              await agentManagementService.approvePendingTool(
+                approval.agentId,
+                approval.id,
+                buildFallbackToolInfo(approval)
+              );
+              approvedTools.push(approval.presentation.displayName || approval.toolName);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              if (message.toLowerCase().includes('not found')) {
+                continue;
+              }
+              errors.push(`${approval.presentation.displayName || approval.toolName}: ${message}`);
+            }
+          }
+        }
+
+        const remainingPendingCount =
+          pausedToolService.listPendingApprovalsForSession(targetSessionId).length;
+        return res.status(200).json({
+          success: true,
+          result: {
+            action: 'approve_all',
+            success: errors.length === 0,
+            approvedCount: approvedTools.length,
+            remainingPendingCount,
+            approvedTools,
+            ...(errors.length > 0 ? { errors } : {}),
+          },
         });
       }
 
-      return res.status(result.statusCode).json({
+      let pendingEntry = pausedToolService.getPendingApproval(String(toolExecutionId)) ?? null;
+      if (!pendingEntry) {
+        pendingEntry =
+          (await pausedToolService.rehydratePendingApproval(String(toolExecutionId), {
+            ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+          })) ?? null;
+      }
+
+      if (!pendingEntry) {
+        return res.status(200).json({
+          success: true,
+          result: {
+            action,
+            success: true,
+            alreadyResolved: true,
+            toolExecutionId: String(toolExecutionId),
+            message: `Tool execution ID "${toolExecutionId}" is already resolved; no pending approval remains.`,
+          },
+        });
+      }
+
+      if (action === 'approve') {
+        await agentManagementService.approvePendingTool(
+          pendingEntry.agentId,
+          pendingEntry.id,
+          buildFallbackToolInfo(pendingEntry),
+          typeof req.body?.manualActionId === 'string' && req.body.manualActionId.trim().length > 0
+            ? req.body.manualActionId.trim()
+            : undefined
+        );
+        return res.status(200).json({
+          success: true,
+          result: {
+            action: 'approve',
+            success: true,
+            toolExecutionId: pendingEntry.id,
+            toolName: pendingEntry.presentation.displayName || pendingEntry.toolName,
+            message: `Approved tool: ${pendingEntry.presentation.displayName || pendingEntry.toolName}`,
+          },
+        });
+      }
+
+      await agentManagementService.rejectPendingTool(
+        pendingEntry.agentId,
+        pendingEntry.id,
+        typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+        {
+          fallbackToolInfo: buildFallbackToolInfo(pendingEntry),
+        }
+      );
+      return res.status(200).json({
         success: true,
-        ...(metaResult && typeof metaResult === 'object' ? { result: metaResult } : {}),
+        result: {
+          action: 'reject',
+          success: true,
+          toolExecutionId: pendingEntry.id,
+          toolName: pendingEntry.presentation.displayName || pendingEntry.toolName,
+          ...(typeof req.body?.reason === 'string' ? { reason: req.body.reason } : {}),
+        },
       });
     } catch (error) {
       console.error(`❌ [RemoteAccess] Tool ${action} error:`, error);

@@ -490,6 +490,68 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   private async fetchDisplays(): Promise<DisplayInfo[]> {
+    try {
+      const electron = require('electron') as {
+        screen?: {
+          getAllDisplays?: () => Array<{
+            id: string | number;
+            bounds?: { x?: number; y?: number; width?: number; height?: number };
+            size?: { width?: number; height?: number };
+          }>;
+          getPrimaryDisplay?: () => { id?: string | number } | null;
+        };
+      };
+      const electronScreen = electron?.screen;
+      const allDisplays = electronScreen?.getAllDisplays?.();
+      const primaryDisplayId = electronScreen?.getPrimaryDisplay?.()?.id;
+      if (Array.isArray(allDisplays) && allDisplays.length > 0) {
+        const displays = allDisplays
+          .map(display => {
+            const width = display?.bounds?.width ?? display?.size?.width;
+            const height = display?.bounds?.height ?? display?.size?.height;
+            if (
+              typeof width !== 'number' ||
+              !Number.isFinite(width) ||
+              typeof height !== 'number' ||
+              !Number.isFinite(height)
+            ) {
+              return null;
+            }
+            const normalizedId =
+              display?.id !== undefined && display?.id !== null ? String(display.id) : null;
+            if (!normalizedId) {
+              return null;
+            }
+            return {
+              id: normalizedId,
+              resolution: `${Math.trunc(width)}x${Math.trunc(height)}`,
+              primary:
+                primaryDisplayId !== undefined &&
+                primaryDisplayId !== null &&
+                String(primaryDisplayId) === normalizedId,
+              bounds: {
+                x:
+                  typeof display?.bounds?.x === 'number' && Number.isFinite(display.bounds.x)
+                    ? display.bounds.x
+                    : 0,
+                y:
+                  typeof display?.bounds?.y === 'number' && Number.isFinite(display.bounds.y)
+                    ? display.bounds.y
+                    : 0,
+                width: Math.trunc(width),
+                height: Math.trunc(height),
+              },
+            } satisfies DisplayInfo;
+          })
+          .filter((display): display is DisplayInfo => display !== null);
+        if (displays.length > 0) {
+          return displays;
+        }
+      }
+    } catch {
+      // Fall through to system_profiler when Electron screen is unavailable.
+    }
+
     const { stdout } = await execAsync('system_profiler SPDisplaysDataType -json', {
       timeout: 10000,
     });

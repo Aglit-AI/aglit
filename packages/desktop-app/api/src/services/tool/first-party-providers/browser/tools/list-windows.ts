@@ -61,7 +61,8 @@ export class ListWindowsTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const toJsonText = (payload: Record<string, unknown>): string => JSON.stringify(payload, null, 2);
+    const toJsonText = (payload: Record<string, unknown>): string =>
+      JSON.stringify(payload, null, 2);
 
     let sessionId: string | undefined;
     try {
@@ -133,8 +134,7 @@ export class ListWindowsTool extends BaseBrowserTool {
 
       const windowsMap = new Map<number | string, BrowserPageSummary[]>();
       for (const tab of tabs) {
-        const browserWindowKey =
-          typeof tab.windowId === 'number' ? tab.windowId : fallbackWindowId;
+        const browserWindowKey = typeof tab.windowId === 'number' ? tab.windowId : fallbackWindowId;
         const existing = windowsMap.get(browserWindowKey);
         if (existing) {
           existing.push(tab);
@@ -163,7 +163,9 @@ export class ListWindowsTool extends BaseBrowserTool {
         }
       );
 
-      const activeWindowIndex = windows.findIndex(windowSummary => windowSummary.activeTabIndex >= 0);
+      const activeWindowIndex = windows.findIndex(
+        windowSummary => windowSummary.activeTabIndex >= 0
+      );
       const payload: Record<string, unknown> = {
         action: 'list_windows',
         success: true,
@@ -198,16 +200,10 @@ export class ListWindowsTool extends BaseBrowserTool {
         },
       };
 
-      const captureUrl =
-        windows[activeWindowIndex >= 0 ? activeWindowIndex : 0]?.activeTabUrl ??
-        windows[0]?.tabs[0]?.url ??
-        session?.page.url() ??
-        '';
-
       return {
         result,
         sessionId,
-        captureUrl,
+        skipAutomaticCapture: true,
       };
     } catch (error) {
       const windowId = this.getBrowserTabOrWindowId(args, context);

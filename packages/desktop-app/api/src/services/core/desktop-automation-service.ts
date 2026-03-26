@@ -309,7 +309,8 @@ const deriveStreamIdentity = async (
 export class DesktopService {
   private recordings: Map<string, RecordingState> = sharedRecordingRegistry;
   private readonly activeDesktopStreams = new Set<string>();
-  private static readonly STREAM_CAPTURE_INTERVAL_MS = 1000;
+  private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
+  private static readonly MIN_FRAME_CAPTURE_INTERVAL_MS = 2000;
   private static readonly RECORDING_CAPTURE_INTERVAL_MS = (() => {
     const parsed = Number(process.env.AGLIT_RECORDING_CAPTURE_INTERVAL_MS);
     if (!Number.isNaN(parsed) && Number.isFinite(parsed) && parsed >= 100) {
@@ -328,6 +329,7 @@ export class DesktopService {
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
   private readonly desktopStreamLabels = new Map<string, string>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
+  private readonly desktopStreamCaptureLoopTokens = new Map<string, number>();
   private readonly streamLastActivity = new Map<string, number>();
   private readonly pausedDesktopStreams = new Set<string>();
   private readonly alwaysOnDesktopStreams = new Set<string>();
@@ -356,6 +358,18 @@ export class DesktopService {
   private readonly windowManagementService: WindowManagementService | null;
   private displayInfoCache: { displays: DisplayInfo[]; expiresAt: number } | null = null;
   private readonly streamErrorCounts = new Map<string, number>();
+
+  private getCaptureIntervalMs(
+    key: string,
+    _streamTransport: StreamTransportMode | undefined
+  ): number {
+    const requestedIntervalMs =
+      this.streamCaptureIntervals.get(key) ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS;
+    // Frame capture is only the seeded/fallback path. WebRTC transport should not
+    // cause the screenshot loop itself to run hotter than the configured frame floor.
+    return Math.max(DesktopService.MIN_FRAME_CAPTURE_INTERVAL_MS, requestedIntervalMs);
+  }
+
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager = new FileStorageManager(),
     @inject('LiveStreamControllerService')
@@ -1215,7 +1229,13 @@ export class DesktopService {
       });
 
       // Set faster capture interval for interactive mode
-      const intervalMs = Math.max(100, params.intervalMs ?? 100); // clamp to avoid capture pipeline overload
+      const intervalMs =
+        (params.streamTransport ?? 'frames') === 'webrtc'
+          ? Math.max(100, params.intervalMs ?? 100)
+          : Math.max(
+              DesktopService.MIN_FRAME_CAPTURE_INTERVAL_MS,
+              params.intervalMs ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS
+            );
       this.streamCaptureIntervals.set(key, intervalMs);
       this.desktopStreamTransportModes.set(key, params.streamTransport ?? 'frames');
 
@@ -1749,8 +1769,10 @@ export class DesktopService {
     }
 
     console.log(`[DesktopService] Starting capture loop for ${params.streamId} (${params.label})`);
+    const nextToken = (this.desktopStreamCaptureLoopTokens.get(key) ?? 0) + 1;
+    this.desktopStreamCaptureLoopTokens.set(key, nextToken);
     this.desktopStreamCaptureLoopHandles.set(key, null);
-    void this.runDesktopStreamCaptureLoop(params).catch(error => {
+    void this.runDesktopStreamCaptureLoop(params, nextToken).catch(error => {
       console.warn('⚠️  [DesktopService] Desktop stream capture loop failed:', error);
     });
   }
@@ -1781,14 +1803,22 @@ export class DesktopService {
     }
   }
 
-  private async runDesktopStreamCaptureLoop(params: {
-    agentId: string;
-    sessionId: string;
-    streamId: string;
-    streamType: 'desktop' | 'app';
-    label: string;
-  }): Promise<void> {
+  private async runDesktopStreamCaptureLoop(
+    params: {
+      agentId: string;
+      sessionId: string;
+      streamId: string;
+      streamType: 'desktop' | 'app';
+      label: string;
+    },
+    captureLoopToken: number
+  ): Promise<void> {
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+    const isCurrentLoop = (): boolean =>
+      (this.desktopStreamCaptureLoopTokens.get(key) ?? 0) === captureLoopToken;
+    if (!isCurrentLoop()) {
+      return;
+    }
     const streamTransport = this.desktopStreamTransportModes.get(key) ?? 'frames';
     const isAlwaysOn = this.alwaysOnDesktopStreams.has(key);
     const isInteractive = this.interactiveStreams.has(key);
@@ -1840,6 +1870,10 @@ export class DesktopService {
     }
 
     const scheduleNextRun = () => {
+      if (!isCurrentLoop()) {
+        this.desktopStreamCaptureLoopHandles.delete(key);
+        return;
+      }
       if (this.pausedDesktopStreams.has(key)) {
         verboseLog(
           `⏸️  [DesktopService] Capture loop for ${params.streamId} is paused; skipping next run`
@@ -1849,9 +1883,12 @@ export class DesktopService {
       }
 
       // Use per-stream interval if set, otherwise use default
-      const intervalMs =
-        this.streamCaptureIntervals.get(key) ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS;
+      const intervalMs = this.getCaptureIntervalMs(key, streamTransport);
       const timeout = setTimeout(() => {
+        if (!isCurrentLoop()) {
+          this.desktopStreamCaptureLoopHandles.delete(key);
+          return;
+        }
         if (this.pausedDesktopStreams.has(key)) {
           verboseLog(
             `⏸️  [DesktopService] Capture loop for ${params.streamId} paused before restart`
@@ -1877,7 +1914,7 @@ export class DesktopService {
           this.desktopStreamCaptureLoopHandles.delete(key);
           return;
         }
-        void this.runDesktopStreamCaptureLoop(params);
+        void this.runDesktopStreamCaptureLoop(params, captureLoopToken);
       }, intervalMs);
       timeout.unref?.();
       this.desktopStreamCaptureLoopHandles.set(key, timeout);
@@ -1936,6 +1973,11 @@ export class DesktopService {
         scheduleNextRun();
         return;
       }
+    }
+
+    if (!isCurrentLoop()) {
+      this.desktopStreamCaptureLoopHandles.delete(key);
+      return;
     }
 
     if (!captureResult) {
@@ -2122,6 +2164,8 @@ export class DesktopService {
   }
 
   private async stopDesktopCaptureForStream(key: string): Promise<void> {
+    const nextToken = (this.desktopStreamCaptureLoopTokens.get(key) ?? 0) + 1;
+    this.desktopStreamCaptureLoopTokens.set(key, nextToken);
     const handle = this.desktopStreamCaptureLoopHandles.get(key);
     if (handle) {
       console.log(`   Clearing timeout handle for ${key}`);

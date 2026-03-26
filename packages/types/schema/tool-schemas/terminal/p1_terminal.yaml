@@ -1,6 +1,6 @@
 p1_terminal:
   displayName: Terminal
-  description: Terminal session management. Use 'list' to get terminal IDs for the current session and 'view' to read output from a specific terminal ID. Use 'query' action for read-only shell commands (ls, find, grep, git status) - it auto-executes without approval. Use 'type' for interactive or write commands. For file searches, prefer p1_file search action as it's faster.
+  description: Terminal session management. Use 'list' to get terminal window IDs for the current session and 'view' to read output from a specific terminal window ID. Use 'query' action for read-only shell commands (ls, find, grep, git status) - it auto-executes without approval. Use 'type' for interactive or write commands. For file searches, prefer p1_file search action as it's faster.
   x_aglit_ai_autoexecute:
     - list
     - view

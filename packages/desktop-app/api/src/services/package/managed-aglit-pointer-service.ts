@@ -52,6 +52,19 @@ interface LoadedPackageContext {
   source: SourceMode;
 }
 
+type ManagedResourceSelection = {
+  referenceId: string;
+  precedence: ResourceReferencePrecedence;
+  index: number;
+};
+
+type ResourceReferencePrecedence = {
+  usesDefaults: boolean;
+  totalResourceCount: number;
+  sourcePathLength: number;
+  lastUpdatedAt: number;
+};
+
 function buildReferenceCounts(context: LoadedPackageContext): PackageReferenceRecord['counts'] {
   return {
     agents: context.manifest.resources.agents.length,
@@ -77,6 +90,45 @@ function buildEffectiveReference(
     source: context.source,
     counts: buildReferenceCounts(context),
   };
+}
+
+function buildReferencePrecedence(reference: PackageReferenceRecord): ResourceReferencePrecedence {
+  const counts = reference.counts;
+  const totalResourceCount =
+    (counts?.agents ?? 0) +
+    (counts?.tasks ?? 0) +
+    (counts?.customTools ?? 0) +
+    (counts?.skills ?? 0) +
+    (counts?.widgets ?? 0);
+  const primaryPath =
+    reference.defaultsRoot ||
+    reference.packageRoot ||
+    reference.sourcePath ||
+    reference.sourceReference ||
+    '';
+
+  return {
+    usesDefaults: reference.source === 'defaults',
+    totalResourceCount,
+    sourcePathLength: primaryPath.length,
+    lastUpdatedAt: Date.parse(reference.lastCheckedAt || reference.lastSyncedAt || '') || 0,
+  };
+}
+
+function compareReferencePrecedence(
+  left: ResourceReferencePrecedence,
+  right: ResourceReferencePrecedence
+): number {
+  if (left.usesDefaults !== right.usesDefaults) {
+    return left.usesDefaults ? 1 : -1;
+  }
+  if (left.totalResourceCount !== right.totalResourceCount) {
+    return right.totalResourceCount - left.totalResourceCount;
+  }
+  if (left.sourcePathLength !== right.sourcePathLength) {
+    return left.sourcePathLength - right.sourcePathLength;
+  }
+  return left.lastUpdatedAt - right.lastUpdatedAt;
 }
 
 function isPackageManifestExportCandidate(value: unknown): value is Record<string, unknown> {
@@ -1388,11 +1440,11 @@ export async function getManagedResourcesSnapshot(
   const effectiveReferences: PackageReferenceRecord[] = [];
   const seenReferenceOrigins = new Map<string, { workspaceId: string; importPrefix: string }>();
 
-  const seenAgentIds = new Map<string, string>();
-  const seenTaskIds = new Map<string, string>();
-  const seenCustomToolIds = new Map<string, string>();
-  const seenSkillIds = new Map<string, string>();
-  const seenWidgetIds = new Map<string, string>();
+  const seenAgentIds = new Map<string, ManagedResourceSelection>();
+  const seenTaskIds = new Map<string, ManagedResourceSelection>();
+  const seenCustomToolIds = new Map<string, ManagedResourceSelection>();
+  const seenSkillIds = new Map<string, ManagedResourceSelection>();
+  const seenWidgetIds = new Map<string, ManagedResourceSelection>();
 
   for (const reference of references) {
     if (!reference.importPrefix || reference.importPrefix.trim().length === 0) {
@@ -1422,6 +1474,7 @@ export async function getManagedResourcesSnapshot(
       }
     }
     effectiveReferences.push(effectiveReference);
+    const referencePrecedence = buildReferencePrecedence(effectiveReference);
 
     const selection = normalizeReferenceResourceSelection(effectiveReference.resourceSelection);
     const selectedAgents = getSelectionSet(selection, 'agents');
@@ -1464,15 +1517,35 @@ export async function getManagedResourcesSnapshot(
       managedAgentIdsByOriginal.set(managedAgent.originalId, managedAgent.id);
       const existing = seenAgentIds.get(managedAgent.id);
       if (existing) {
+        const comparison = compareReferencePrecedence(referencePrecedence, existing.precedence);
+        if (comparison > 0) {
+          agents[existing.index] = managedAgent;
+          seenAgentIds.set(managedAgent.id, {
+            referenceId: source.workspaceId,
+            precedence: referencePrecedence,
+            index: existing.index,
+          });
+          conflicts.push({
+            resourceType: 'agent',
+            resourceId: managedAgent.id,
+            keptReferenceId: source.workspaceId,
+            discardedReferenceId: existing.referenceId,
+          });
+          return;
+        }
         conflicts.push({
           resourceType: 'agent',
           resourceId: managedAgent.id,
-          keptReferenceId: existing,
+          keptReferenceId: existing.referenceId,
           discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenAgentIds.set(managedAgent.id, source.workspaceId);
+      seenAgentIds.set(managedAgent.id, {
+        referenceId: source.workspaceId,
+        precedence: referencePrecedence,
+        index: agents.length,
+      });
       agents.push(managedAgent);
     });
 
@@ -1490,30 +1563,70 @@ export async function getManagedResourcesSnapshot(
       }
       const existing = seenTaskIds.get(managedTask.id);
       if (existing) {
+        const comparison = compareReferencePrecedence(referencePrecedence, existing.precedence);
+        if (comparison > 0) {
+          tasks[existing.index] = managedTask;
+          seenTaskIds.set(managedTask.id, {
+            referenceId: source.workspaceId,
+            precedence: referencePrecedence,
+            index: existing.index,
+          });
+          conflicts.push({
+            resourceType: 'task',
+            resourceId: managedTask.id,
+            keptReferenceId: source.workspaceId,
+            discardedReferenceId: existing.referenceId,
+          });
+          return;
+        }
         conflicts.push({
           resourceType: 'task',
           resourceId: managedTask.id,
-          keptReferenceId: existing,
+          keptReferenceId: existing.referenceId,
           discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenTaskIds.set(managedTask.id, source.workspaceId);
+      seenTaskIds.set(managedTask.id, {
+        referenceId: source.workspaceId,
+        precedence: referencePrecedence,
+        index: tasks.length,
+      });
       tasks.push(managedTask);
     });
 
     referenceCustomTools.forEach(managedTool => {
       const existing = seenCustomToolIds.get(managedTool.id);
       if (existing) {
+        const comparison = compareReferencePrecedence(referencePrecedence, existing.precedence);
+        if (comparison > 0) {
+          customTools[existing.index] = managedTool;
+          seenCustomToolIds.set(managedTool.id, {
+            referenceId: source.workspaceId,
+            precedence: referencePrecedence,
+            index: existing.index,
+          });
+          conflicts.push({
+            resourceType: 'custom_tool',
+            resourceId: managedTool.id,
+            keptReferenceId: source.workspaceId,
+            discardedReferenceId: existing.referenceId,
+          });
+          return;
+        }
         conflicts.push({
           resourceType: 'custom_tool',
           resourceId: managedTool.id,
-          keptReferenceId: existing,
+          keptReferenceId: existing.referenceId,
           discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenCustomToolIds.set(managedTool.id, source.workspaceId);
+      seenCustomToolIds.set(managedTool.id, {
+        referenceId: source.workspaceId,
+        precedence: referencePrecedence,
+        index: customTools.length,
+      });
       customTools.push(managedTool);
     });
 
@@ -1529,15 +1642,35 @@ export async function getManagedResourcesSnapshot(
       }
       const existing = seenSkillIds.get(managedSkill.id);
       if (existing) {
+        const comparison = compareReferencePrecedence(referencePrecedence, existing.precedence);
+        if (comparison > 0) {
+          skills[existing.index] = managedSkill;
+          seenSkillIds.set(managedSkill.id, {
+            referenceId: source.workspaceId,
+            precedence: referencePrecedence,
+            index: existing.index,
+          });
+          conflicts.push({
+            resourceType: 'skill',
+            resourceId: managedSkill.id,
+            keptReferenceId: source.workspaceId,
+            discardedReferenceId: existing.referenceId,
+          });
+          return;
+        }
         conflicts.push({
           resourceType: 'skill',
           resourceId: managedSkill.id,
-          keptReferenceId: existing,
+          keptReferenceId: existing.referenceId,
           discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenSkillIds.set(managedSkill.id, source.workspaceId);
+      seenSkillIds.set(managedSkill.id, {
+        referenceId: source.workspaceId,
+        precedence: referencePrecedence,
+        index: skills.length,
+      });
       skills.push(managedSkill);
     });
 
@@ -1556,15 +1689,35 @@ export async function getManagedResourcesSnapshot(
       }
       const existing = seenWidgetIds.get(managedWidget.id);
       if (existing) {
+        const comparison = compareReferencePrecedence(referencePrecedence, existing.precedence);
+        if (comparison > 0) {
+          widgets[existing.index] = managedWidget;
+          seenWidgetIds.set(managedWidget.id, {
+            referenceId: source.workspaceId,
+            precedence: referencePrecedence,
+            index: existing.index,
+          });
+          conflicts.push({
+            resourceType: 'widget',
+            resourceId: managedWidget.id,
+            keptReferenceId: source.workspaceId,
+            discardedReferenceId: existing.referenceId,
+          });
+          return;
+        }
         conflicts.push({
           resourceType: 'widget',
           resourceId: managedWidget.id,
-          keptReferenceId: existing,
+          keptReferenceId: existing.referenceId,
           discardedReferenceId: source.workspaceId,
         });
         return;
       }
-      seenWidgetIds.set(managedWidget.id, source.workspaceId);
+      seenWidgetIds.set(managedWidget.id, {
+        referenceId: source.workspaceId,
+        precedence: referencePrecedence,
+        index: widgets.length,
+      });
       widgets.push(managedWidget);
     });
   }

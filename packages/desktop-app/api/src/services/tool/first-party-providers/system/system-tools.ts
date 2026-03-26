@@ -740,31 +740,12 @@ export class SystemToolsProvider {
             };
             return this.handleUpdateConfig(normalizedArgs, context);
           }
-          case 'desktop_session': {
-            const desktopAction =
-              (args.desktop_action as string | undefined) ??
-              (args.desktopAction as string | undefined) ??
-              (args.subaction as string | undefined);
-            return this.desktopSessionTool.execute(
-              {
-                ...args,
-                action: desktopAction,
-              },
-              context
-            );
-          }
           case 'computer_metrics':
             return this.handleComputerMetrics();
           case 'list_deep_links':
             return this.handleListDeepLinks();
           case 'open_deep_link':
             return this.handleOpenDeepLink(args);
-          // Convenience aliases: LLMs frequently guess these are top-level p1_system actions.
-          // Route them to the desktop_session tool instead of failing with "Unknown action".
-          case 'running_applications':
-          case 'windows':
-          case 'capture_window':
-            return this.desktopSessionTool.execute(args, context);
           default:
             return {
               content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],

@@ -132,7 +132,7 @@ describe('Desktop recording cleanup E2E', () => {
   );
 
   it(
-    'stops recording when tool approval pauses the session',
+    'keeps recording available while a tool approval is pending',
     async () => {
       if (!serverAvailable || !agentId) return;
       if (process.platform !== 'darwin') return;
@@ -187,12 +187,7 @@ describe('Desktop recording cleanup E2E', () => {
         agentId,
         { sessionId, timeout: 15000 }
       );
-      const stopRecordingMeta = stopRecordingResult.rawResult?._meta ?? {};
-      const stopRecordingErrored =
-        stopRecordingResult.success === false ||
-        stopRecordingMeta.agentToolError === true ||
-        Boolean(stopRecordingMeta.error);
-      expect(stopRecordingErrored).toBe(true);
+      expect(stopRecordingResult.success).toBe(true);
 
       const toolExecutionId = pendingApprovals[0]?.id;
       if (typeof toolExecutionId !== 'string') {

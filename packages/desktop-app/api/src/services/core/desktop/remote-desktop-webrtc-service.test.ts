@@ -1,28 +1,45 @@
-/// <reference types="jest" />
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-import { RemoteDesktopWebRtcService } from './remote-desktop-webrtc-service';
+import { RemoteDesktopWebRtcService } from './remote-desktop-webrtc-service.js';
 
-describe('RemoteDesktopWebRtcService', () => {
+describe('RemoteDesktopWebRtcService.createSession', () => {
   let service: RemoteDesktopWebRtcService;
 
   beforeEach(() => {
+    jest.useRealTimers();
     service = new RemoteDesktopWebRtcService();
-    const sessions = (service as any).sessions as Map<string, unknown>;
-    sessions.clear();
+    for (const session of service.listSessionsSince(0)) {
+      service.deleteSession(session.sessionId);
+    }
   });
 
-  it('deletes an existing session and stops returning it', () => {
-    const created = service.createSession('chat-1', 'stream-1', {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('reuses a just-created session for the same chat stream target', () => {
+    const first = service.createSession('chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+    const second = service.createSession('chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
 
-    expect(service.getSession(created.sessionId)?.streamId).toBe('stream-1');
+    expect(second.sessionId).toBe(first.sessionId);
+  });
 
-    const deleted = service.deleteSession(created.sessionId);
+  it('creates a distinct session when the target changes', () => {
+    const first = service.createSession('chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+    const second = service.createSession('chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 2,
+    });
 
-    expect(deleted?.sessionId).toBe(created.sessionId);
-    expect(service.getSession(created.sessionId)).toBeNull();
-    expect(service.getEventsSince(created.sessionId, 0, 'viewer')).toBeNull();
+    expect(second.sessionId).not.toBe(first.sessionId);
   });
 });

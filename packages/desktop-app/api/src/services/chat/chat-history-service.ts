@@ -29,6 +29,7 @@ import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { DefaultAgentService } from '../agent/default-agent-service';
+import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
@@ -72,23 +73,13 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'TASK TO COMPLETE:',
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
-const AGENT_NAME_OVERRIDES_BY_ID: Record<string, string> = {
-  'handshake-lucas-agent': 'Handy',
-};
-
 const resolveCanonicalAgentName = (
   agentId: string | undefined,
   agentName: string | null | undefined
 ): string | null => {
-  const normalizedId =
-    typeof agentId === 'string' && agentId.trim().length > 0
-      ? agentId.trim().toLowerCase()
-      : undefined;
-  if (normalizedId) {
-    const override = AGENT_NAME_OVERRIDES_BY_ID[normalizedId];
-    if (override) {
-      return override;
-    }
+  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(agentId);
+  if (enterpriseDisplayName) {
+    return enterpriseDisplayName;
   }
 
   if (typeof agentName !== 'string') {
@@ -2051,9 +2042,11 @@ export class ChatHistoryService {
     }
 
     // For paged window requests, avoid parsing history that's not requested.
-    // This keeps remote hydration responsive for large sessions.
+    // Message-only projections still need lightweight tool execution state so
+    // pausedAction/hasPendingApproval are deterministic after refresh/reload.
     const shouldLoadMessages = !hasPagedRequest || options.includeMessages;
-    const shouldLoadToolExecutions = !hasPagedRequest || options.includeToolExecutions;
+    const shouldLoadToolExecutions =
+      !hasPagedRequest || options.includeToolExecutions || hasToolUseData;
 
     let allMessages: SessionMessage[] = [];
     let allToolExecutions: ToolExecutionRecord[] = [];
@@ -2700,7 +2693,14 @@ ${toolsList}
           if (options.includeFullToolData && toolUseFilePath && fs.existsSync(toolUseFilePath)) {
             try {
               const rawToolContent = fs.readFileSync(toolUseFilePath, 'utf-8');
-              const parsedToolData = JSON.parse(rawToolContent);
+              const { value: parsedToolData, repaired } =
+                parseSessionConfigPayload<Record<string, any>>(rawToolContent);
+              if (!parsedToolData) {
+                throw new Error('Malformed tool-use JSON');
+              }
+              if (repaired) {
+                repairSessionConfigFileSync(toolUseFilePath, parsedToolData);
+              }
               (toolRecord as any).fullToolData = parsedToolData;
 
               if (

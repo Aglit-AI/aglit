@@ -1218,6 +1218,36 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     );
   });
 
+  it('applies canonical desktop list_apps presentation from schema metadata', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const presentation = await service.applySchemaActionPresentation({
+      toolName: 'p1_desktop',
+      args: {
+        action: 'list_apps',
+      },
+      displayName: 'Desktop',
+      resolvedToolId: 'p1_desktop',
+      appIcon: null,
+    });
+
+    expect(presentation.displayName).toBe('Apps');
+    expect(presentation.actionLabel).toBe('Get Open Apps');
+    expect(presentation.resolvedToolId).toBe('p1_desktop');
+    expect(presentation.appIcon).toBe(
+      process.platform === 'win32'
+        ? '/icons/task-manager-windows.svg'
+        : '/icons/activity-monitor-app-macos.svg'
+    );
+    if (process.platform === 'darwin') {
+      expect(presentation.appId).toBe('com.apple.ActivityMonitor');
+      expect(presentation.desktopAppleBundleId).toBe('com.apple.ActivityMonitor');
+    } else {
+      expect(presentation.appId ?? null).toBeNull();
+    }
+  });
+
   it('enriches execute_tools MCP child calls with canonical presentation fields', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

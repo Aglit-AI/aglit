@@ -67,8 +67,8 @@ type TaskToolRuntimeArgs = {
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
-  _defaultWorkspaceId?: string;
-};
+    _defaultWorkspaceId?: string;
+  };
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -1091,34 +1091,12 @@ export class TaskTool extends BaseTool {
         : {}),
     });
 
-    const run = await this.taskService.getTaskRunDetail(taskId, runResult.runId);
-    const runRecord =
-      run?.run && typeof run.run === 'object' && !Array.isArray(run.run)
-        ? (run.run as Record<string, unknown>)
-        : null;
-    const actionSnapshot =
-      runRecord?.actionSnapshot &&
-      typeof runRecord.actionSnapshot === 'object' &&
-      !Array.isArray(runRecord.actionSnapshot)
-        ? (runRecord.actionSnapshot as Record<string, unknown>)
-        : null;
-    const workflowContext =
-      actionSnapshot?.workflowContext &&
-      typeof actionSnapshot.workflowContext === 'object' &&
-      !Array.isArray(actionSnapshot.workflowContext)
-        ? (actionSnapshot.workflowContext as Record<string, unknown>)
-        : null;
-    const resolvedSessionId = parseOptionalNonEmptyString(
-      workflowContext?.sessionId ?? runRecord?.sessionId
-    );
-
     return this.createSuccessResult({
       success: true,
       action: 'run',
       taskId,
       runId: runResult.runId,
-      run: run?.run,
-      ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
+      ...(runResult.sessionId ? { sessionId: runResult.sessionId } : {}),
     });
   }
 

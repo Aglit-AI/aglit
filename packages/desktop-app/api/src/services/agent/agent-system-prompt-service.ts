@@ -359,7 +359,7 @@ function formatTerminalHintForSystemPrompt(active?: boolean): string | null {
   }
   return [
     'User Action: The user opened an interactive terminal session.',
-    'Use p1_terminal (type/view) to interact with it when needed; use list to find session terminal IDs.',
+    'Use p1_terminal (type/view) to interact with it when needed; use list to find session terminal window IDs.',
   ].join(' ');
 }
 

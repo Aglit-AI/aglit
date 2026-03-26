@@ -18,8 +18,6 @@ p1_system:
     - search
     - refresh
     - errors
-    - running_applications
-    - windows
     - list_deep_links
     - open_deep_link
     - list_tools
@@ -36,7 +34,6 @@ p1_system:
       - $ref: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
       - $ref: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
       - $ref: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
-      - $ref: ./desktop_session.yaml#/$defs/P1SystemDesktopSessionInput
       - $ref: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
@@ -82,7 +79,6 @@ p1_system:
         preview_agent: ./preview_agent.yaml#/$defs/P1SystemPreviewAgentInput
         get_chat_config: ./get_chat_config.yaml#/$defs/P1SystemGetChatConfigInput
         update_chat_config: ./update_chat_config.yaml#/$defs/P1SystemUpdateChatConfigInput
-        desktop_session: ./desktop_session.yaml#/$defs/P1SystemDesktopSessionInput
         computer_metrics: ./computer_metrics.yaml#/$defs/P1SystemComputerMetricsInput
         list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
         open_deep_link: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput

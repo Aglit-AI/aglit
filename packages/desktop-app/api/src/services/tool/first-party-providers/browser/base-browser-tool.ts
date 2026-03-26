@@ -70,7 +70,7 @@ const isElectronAutomationWindowId = (windowId?: string): boolean => {
     return false;
   }
   const normalized = windowId.trim().toLowerCase();
-  return normalized.startsWith('electron-automation:') || normalized.startsWith('aglit-self:');
+  return normalized.startsWith('aglit-self:');
 };
 
 const BROWSER_WEBSITE_ACTIONS = new Set([
@@ -972,7 +972,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
       if (isElectronAutomationWindowId(windowId)) {
-        // Logical CDP targets (electron-automation:*) are not browser windows.
+        // Synthetic self-automation targets are not real OS browser windows.
         return;
       }
       if (!tabId) {

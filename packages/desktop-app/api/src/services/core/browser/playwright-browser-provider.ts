@@ -2361,7 +2361,7 @@ export class PlaywrightBrowserProvider {
     const profileInitialCookies = this.extractProfileCookies(loadedBrowserProfile);
 
     const electronAutomationAppId = this.isElectronAutomationRuntime(runtime)
-      ? this.resolveElectronAutomationAppId(normalizedBrowserId, options)
+      ? await this.resolveElectronAutomationAppId(normalizedBrowserId, options)
       : undefined;
 
     if (this.isElectronAutomationRuntime(runtime)) {
@@ -2733,29 +2733,33 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private resolveElectronAutomationAppId(
+  private async resolveElectronAutomationAppId(
     windowId: string,
     options?: BrowserSecurityOptions
-  ): string {
-    if (options?.electronAutomationAppId) {
-      return PathManager.normalizeElectronAutomationAppId(options.electronAutomationAppId);
-    }
+  ): Promise<string> {
     if (options?.selfAutomationAppId) {
       return PathManager.normalizeElectronAutomationAppId(options.selfAutomationAppId);
     }
 
     const normalizedWindowId = windowId?.toLowerCase?.() ?? '';
-    if (
-      normalizedWindowId.startsWith('aglit-self') ||
-      normalizedWindowId.startsWith('electron-automation')
-    ) {
+    if (normalizedWindowId.startsWith('aglit-self')) {
       const parts = windowId.split(':');
       if (parts.length > 1) {
         return PathManager.normalizeElectronAutomationAppId(parts.slice(1).join(':'));
       }
+      return 'default';
     }
 
-    return 'default';
+    const identity = await this.windowManagementService.getWindowIdentity(windowId, {
+      includeOffScreen: true,
+    });
+    const appId = identity?.appId?.trim();
+    if (!appId) {
+      throw new Error(
+        `Electron automation requires a real OS windowId with a resolvable appId. Could not resolve appId for window "${windowId}".`
+      );
+    }
+    return PathManager.normalizeElectronAutomationAppId(appId);
   }
 
   private readElectronAutomationConfig(appId: string): ElectronAutomationConfig | null {

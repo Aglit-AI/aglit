@@ -36,6 +36,7 @@ p1_desktop:
       - $ref: ./scroll.yaml#/$defs/P1DesktopScrollInput
       - $ref: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorInput
       - $ref: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionInput
+      - $ref: ./list_apps.yaml#/$defs/P1DesktopListAppsInput
     discriminator:
       propertyName: action
       mapping:
@@ -59,6 +60,7 @@ p1_desktop:
         scroll: ./scroll.yaml#/$defs/P1DesktopScrollInput
         move_cursor: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorInput
         get_cursor_position: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionInput
+        list_apps: ./list_apps.yaml#/$defs/P1DesktopListAppsInput
   outputSchema:
     oneOf:
       - $ref: ./list.yaml#/$defs/P1DesktopListOutput
@@ -81,6 +83,7 @@ p1_desktop:
       - $ref: ./scroll.yaml#/$defs/P1DesktopScrollOutput
       - $ref: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorOutput
       - $ref: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionOutput
+      - $ref: ./list_apps.yaml#/$defs/P1DesktopListAppsOutput
       - $ref: ./error.yaml#/$defs/P1DesktopErrorOutput
     discriminator:
       propertyName: action

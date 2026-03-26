@@ -7,6 +7,7 @@ import {
   SetupStatus,
   ToolExecutionOptions,
 } from '@aglit-ai/types';
+import { Buffer } from 'buffer';
 import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
@@ -16,6 +17,7 @@ import { BackgroundExecutionManager } from '../../../core/background-execution-m
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { ChromeExtensionService } from '../../../core/browser/chrome-extension-service';
 import { SessionManager } from '../../../core/session-manager';
+import { WindowManagementService, WindowRecordingService } from '../../../core/window';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import {
   deriveProviderMetadata,
@@ -118,6 +120,106 @@ export class BrowserProvider {
     return normalized.length > 0 ? normalized : undefined;
   }
 
+  private normalizePreviewWindowId(value: unknown): string | null {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(Math.trunc(value));
+    }
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    if (trimmed.toLowerCase().startsWith('electron-automation:')) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  private async buildAttachDebuggerPreview(
+    args: Record<string, any>,
+    sessionId?: string
+  ): Promise<Record<string, any> | null> {
+    const windowId = this.normalizePreviewWindowId(args.windowId);
+    if (!windowId) {
+      return null;
+    }
+
+    const windowManagementService = container.resolve(WindowManagementService);
+    const identity = await windowManagementService.getWindowIdentity(windowId, {
+      includeOffScreen: true,
+    });
+    if (!identity) {
+      return null;
+    }
+
+    const appIcon =
+      (typeof identity.appIcon === 'string' && identity.appIcon.trim().length > 0
+        ? identity.appIcon.trim()
+        : null) ??
+      (identity.appId ? await windowManagementService.getAppIconBase64(identity.appId) : null);
+
+    let screenshotDataUrl: string | null = null;
+    try {
+      const sourceWindow = await windowManagementService.getWindowById(windowId, {
+        includeOffScreen: true,
+      });
+      if (sourceWindow) {
+        const windowRecordingService = container.resolve(WindowRecordingService);
+        const screenshotBuffer = await windowRecordingService.captureWindowScreenshotBuffer(
+          {
+            id: sourceWindow.id,
+            numericId: sourceWindow.windowNumber ?? sourceWindow.id,
+            title: sourceWindow.title,
+            appName: sourceWindow.appName,
+            appId: sourceWindow.appId,
+            bounds: sourceWindow.bounds,
+            isOnScreen: sourceWindow.isOnScreen,
+          },
+          {
+            format: 'webp',
+            quality: 80,
+            width: 960,
+            height: 540,
+            allowFocus: false,
+            ...(sessionId ? { sessionId } : {}),
+          }
+        );
+        screenshotDataUrl = `data:image/webp;base64,${Buffer.from(screenshotBuffer).toString('base64')}`;
+      }
+    } catch {
+      screenshotDataUrl = null;
+    }
+
+    const preview: Record<string, any> = {
+      appId: identity.appId,
+      appName: identity.appName,
+      displayName: identity.appName,
+      windowName: identity.windowName,
+      title: identity.windowName,
+      windowId: identity.windowId,
+      actionLabel: 'Attach Debugger',
+      ...(appIcon ? { appIcon } : {}),
+    };
+
+    if (screenshotDataUrl) {
+      preview.screenshotPath = screenshotDataUrl;
+      preview.thumbnailPath = screenshotDataUrl;
+      preview.sessionAssetUri = screenshotDataUrl;
+      preview.preview = {
+        imageUrl: screenshotDataUrl,
+        frame: {
+          path: screenshotDataUrl,
+        },
+        streamIcon: appIcon ?? undefined,
+        metadataLabel: identity.appName,
+      };
+    }
+
+    return preview;
+  }
+
   private async resolveBrowserPreviewPageContext(
     args: Record<string, any>,
     sessionId?: string
@@ -186,14 +288,6 @@ export class BrowserProvider {
       return sessionPart;
     }
     return null;
-  }
-
-  private isElectronAutomationWindowId(windowId: unknown): boolean {
-    if (typeof windowId !== 'string') {
-      return false;
-    }
-    const normalized = windowId.trim().toLowerCase();
-    return normalized.startsWith('electron-automation:') || normalized.startsWith('aglit-self:');
   }
 
   private isBrowserActionTool(toolName: string): boolean {
@@ -666,6 +760,17 @@ export class BrowserProvider {
         throw new Error(`Browser tools require an agent ID. Please provide an agent context.`);
       }
 
+      const explicitToolSessionId =
+        typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
+          ? toolArgs.sessionId.trim()
+          : undefined;
+      const explicitBrowserSession = explicitToolSessionId
+        ? this.browserService.getSession(explicitToolSessionId)
+        : undefined;
+      const explicitToolSessionRuntime =
+        explicitBrowserSession && typeof explicitBrowserSession.runtime === 'string'
+          ? explicitBrowserSession.runtime.trim().toLowerCase()
+          : '';
       const suppliedTabIdRaw = toolArgs.tabId;
       const suppliedTabIdText =
         suppliedTabIdRaw === undefined || suppliedTabIdRaw === null
@@ -678,10 +783,18 @@ export class BrowserProvider {
       if (hasSuppliedTabId && parsedSuppliedTabId === null) {
         throw new Error('tabId must be a number');
       }
+      const requestedRuntime =
+        typeof toolArgs.runtime === 'string' ? toolArgs.runtime.trim().toLowerCase() : '';
+      const isElectronAutomationActionRuntime =
+        requestedRuntime === 'electron-automation' ||
+        requestedRuntime === 'electron_automation' ||
+        explicitToolSessionRuntime === 'electron-automation' ||
+        explicitToolSessionRuntime === 'electron_automation';
       if (
         isBrowserActionTool &&
         normalizedRequestedAction &&
         BrowserProvider.TAB_SCOPED_ACTIONS_REQUIRING_TAB_ID.has(normalizedRequestedAction) &&
+        !isElectronAutomationActionRuntime &&
         !hasSuppliedTabId
       ) {
         throw new Error(
@@ -723,17 +836,6 @@ export class BrowserProvider {
       const isAttachDebuggerOperation = sessionOperation === 'attach_debugger';
       if (isAttachDebuggerOperation) {
         toolArgs.runtime = 'electron-automation';
-        const explicitElectronAppId =
-          typeof toolArgs.electronAutomationAppId === 'string' &&
-          toolArgs.electronAutomationAppId.trim().length > 0
-            ? toolArgs.electronAutomationAppId.trim()
-            : undefined;
-        const hasWindowId =
-          (typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0) ||
-          typeof toolArgs.windowId === 'number';
-        if (!hasWindowId && explicitElectronAppId) {
-          toolArgs.windowId = `electron-automation:${explicitElectronAppId}`;
-        }
       }
       const isSessionNavigationOperation =
         sessionOperation === 'navigate' ||
@@ -814,10 +916,6 @@ export class BrowserProvider {
       }
 
       // Add agent context, session ID, and browser profile to args
-      const explicitToolSessionId =
-        typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
-          ? toolArgs.sessionId.trim()
-          : undefined;
       const sessionLookupTarget =
         !explicitToolSessionId && resolvedBrowserId
           ? resolvedBrowserId
@@ -852,11 +950,23 @@ export class BrowserProvider {
             requestedAction !== 'list_history' &&
             !isBrowserAgnosticListingOperation
           : true);
+      const resolvedBrowserSession = resolvedSessionId
+        ? this.browserService.getSession(resolvedSessionId)
+        : undefined;
+      const resolvedSessionInfo =
+        resolvedSessionId && typeof (this.browserService as any).getSessionInfo === 'function'
+          ? this.browserService.getSessionInfo(resolvedSessionId)
+          : undefined;
+      const resolvedSessionRuntime =
+        resolvedBrowserSession && typeof resolvedBrowserSession.runtime === 'string'
+          ? resolvedBrowserSession.runtime.trim().toLowerCase()
+          : '';
+      const isElectronAutomationRuntime =
+        toolArgs.runtime === 'electron-automation' ||
+        resolvedSessionRuntime === 'electron-automation' ||
+        resolvedSessionRuntime === 'electron_automation';
       const shouldSkipEnsureForElectronAutomation =
-        this.isElectronAutomationWindowId(resolvedBrowserId) &&
-        (toolArgs.runtime === 'electron-automation' ||
-          toolArgs.runtime === 'aglit-self' ||
-          this.isElectronAutomationWindowId(toolArgs.windowId));
+        Boolean(resolvedBrowserId) && isElectronAutomationRuntime && !suppliedTabId;
       if (shouldEnsureSession && !shouldSkipEnsureForElectronAutomation) {
         const ensured = await this.browserService.ensureSessionForAgent({
           sessionId: resolvedSessionId,
@@ -869,14 +979,7 @@ export class BrowserProvider {
               ? (toolArgs.browserType as 'chrome' | 'safari' | 'firefox' | 'edge')
               : undefined,
         });
-        const shouldKeepPinnedElectronWindow =
-          this.isElectronAutomationWindowId(resolvedBrowserId) &&
-          !this.isElectronAutomationWindowId(ensured.windowId);
-        if (
-          ensured.windowId &&
-          ensured.windowId !== resolvedBrowserId &&
-          !shouldKeepPinnedElectronWindow
-        ) {
+        if (ensured.windowId && ensured.windowId !== resolvedBrowserId) {
           resolvedBrowserId = ensured.windowId;
           if (conversationKey) {
             this.defaultBrowserIds.set(conversationKey, resolvedBrowserId);
@@ -898,10 +1001,6 @@ export class BrowserProvider {
       }
 
       if (suppliedTabId && !resolvedBrowserId && resolvedSessionId) {
-        const resolvedSessionInfo =
-          typeof (this.browserService as any).getSessionInfo === 'function'
-            ? this.browserService.getSessionInfo(resolvedSessionId)
-            : undefined;
         if (
           resolvedSessionInfo?.windowId &&
           typeof resolvedSessionInfo.windowId === 'string' &&
@@ -929,7 +1028,7 @@ export class BrowserProvider {
       }
 
       const shouldKeepBrowserWindowId = Boolean(
-        resolvedBrowserId && (this.isElectronAutomationWindowId(resolvedBrowserId) || suppliedTabId)
+        resolvedBrowserId && (isElectronAutomationRuntime || suppliedTabId)
       );
       if (shouldKeepBrowserWindowId) {
         toolArgs.windowId = resolvedBrowserId;
@@ -1107,11 +1206,7 @@ export class BrowserProvider {
             resolvedResultBrowserId && resolvedResultBrowserId.trim().length > 0
               ? resolvedResultBrowserId.trim()
               : undefined;
-          const shouldPreservePinnedElectronWindow =
-            this.isElectronAutomationWindowId(resolvedBrowserId) &&
-            trimmedResolvedResultBrowserId &&
-            !this.isElectronAutomationWindowId(trimmedResolvedResultBrowserId);
-          if (trimmedResolvedResultBrowserId && !shouldPreservePinnedElectronWindow) {
+          if (trimmedResolvedResultBrowserId) {
             this.defaultBrowserIds.set(conversationKey, trimmedResolvedResultBrowserId);
           }
         }
@@ -1199,6 +1294,13 @@ export class BrowserProvider {
     }
 
     const safeArgs = args && typeof args === 'object' ? args : {};
+    const action = this.normalizeRequestedAction(safeArgs.action);
+    if (action === 'attach_debugger' || normalizedToolName === 'p1_browser_attach_debugger') {
+      const attachPreview = await this.buildAttachDebuggerPreview(safeArgs, sessionId);
+      if (attachPreview) {
+        return attachPreview;
+      }
+    }
     const pageContext = await this.resolveBrowserPreviewPageContext(safeArgs, sessionId);
     const domain = this.extractWebsiteDomain(pageContext.url);
 

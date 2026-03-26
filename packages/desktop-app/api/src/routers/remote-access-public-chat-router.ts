@@ -26,6 +26,7 @@ import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter.
 import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
 import { BaseRouter } from '../utils/base-router.js';
+import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import {
   AglitReferenceAccess,
   resolveAglitReferenceAccessByReferenceId,
@@ -1438,7 +1439,12 @@ export function createRemoteAccessPublicChatRouters(
           if (!validation.isValid) {
             remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
             RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-            return res.status(401).json({ authenticated: false, authMode, requiresApiKey: true });
+            return res.status(401).json({
+              authenticated: false,
+              authMode,
+              requiresApiKey: authMode === 'api_key',
+              requiresEmail: authMode === 'email',
+            });
           }
 
           RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
@@ -2113,9 +2119,30 @@ export function createRemoteAccessPublicChatRouters(
 
       const targetUrl = `${getMainServerUrl()}/chats/${encodeURIComponent(sessionId)}/events/stream`;
 
+      let cleanedUp = false;
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      const upstreamAbortController = new AbortController();
+      const cleanup = () => {
+        if (cleanedUp) {
+          return;
+        }
+        cleanedUp = true;
+        upstreamAbortController.abort();
+        if (reader) {
+          void reader.cancel().catch(() => {
+            /* ignore */
+          });
+        }
+      };
+
+      req.on('close', cleanup);
+      req.on('aborted', cleanup);
+      res.on('close', cleanup);
+
       try {
         const response = await fetch(targetUrl, {
           method: 'GET',
+          signal: upstreamAbortController.signal,
           headers: {
             Accept: 'text/event-stream',
             'Cache-Control': 'no-cache',
@@ -2147,7 +2174,7 @@ export function createRemoteAccessPublicChatRouters(
         }
         res.flushHeaders?.();
 
-        const reader = response.body?.getReader();
+        reader = response.body?.getReader() ?? null;
         if (!reader) {
           return res.status(502).json({ success: false, error: 'No response body' });
         }
@@ -2157,8 +2184,13 @@ export function createRemoteAccessPublicChatRouters(
         const pump = async () => {
           try {
             while (true) {
-              const { done, value } = await reader.read();
+              const activeReader = reader;
+              if (!activeReader) {
+                break;
+              }
+              const { done, value } = await activeReader.read();
               if (done) {
+                cleanup();
                 res.end();
                 break;
               }
@@ -2201,6 +2233,7 @@ export function createRemoteAccessPublicChatRouters(
               }
             }
           } catch (error) {
+            cleanup();
             console.error('❌ [PublicChat] Session events stream proxy error:', error);
             try {
               res.end();
@@ -2212,6 +2245,7 @@ export function createRemoteAccessPublicChatRouters(
 
         void pump();
       } catch (error) {
+        cleanup();
         console.error('❌ [PublicChat] Failed to proxy session events stream:', error);
         res.status(500).json({
           success: false,
@@ -2681,10 +2715,39 @@ export function createRemoteAccessPublicChatRouters(
     }
   );
 
-  addScopedPublicPackageAssetRoute(
+  apiRouter.get(
     '/system/package-resources/references/:workspaceId/icon',
-    'GET /system/package-resources/references/:workspaceId/icon',
-    req => `/system/package-resources/references/${encodeURIComponent(req.params.workspaceId)}/icon`
+    withMetrics('GET /system/package-resources/references/:workspaceId/icon', async (req, res) => {
+      try {
+        const requestedReferenceId =
+          typeof req.params?.workspaceId === 'string' ? req.params.workspaceId.trim() : '';
+        const expectedReferenceId = extractExpectedAglitReferenceId(req);
+        if (!requestedReferenceId) {
+          return res.status(400).json({
+            success: false,
+            error: 'workspaceId is required',
+          });
+        }
+        if (!expectedReferenceId || expectedReferenceId !== requestedReferenceId) {
+          return res.status(403).json({
+            success: false,
+            error: 'reference_scope_mismatch',
+            message: 'Requested reference does not match this shared workspace link.',
+          });
+        }
+
+        await proxyPackageResourceBinary(
+          res,
+          `/system/package-resources/references/${encodeURIComponent(requestedReferenceId)}/icon`
+        );
+      } catch (error) {
+        console.error('❌ [PublicChat] Failed to proxy workspace icon:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to load package resource icon',
+        });
+      }
+    })
   );
 
   addScopedPublicPackageAssetRoute(
@@ -2724,8 +2787,6 @@ export function createRemoteAccessPublicChatRouters(
           return;
         }
 
-        const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
-        console.log(`🔄 [PublicChat] Proxying tool execution via IPC: ${targetPath}`);
         const requestBody = withRemoteTaskRunFocusSuppressed(req.body);
         const paramsRecord =
           requestBody && typeof requestBody === 'object'
@@ -2794,16 +2855,65 @@ export function createRemoteAccessPublicChatRouters(
           };
         }
 
-        const result = await BaseRouter.handleApiRequest(
-          {
-            method: 'POST',
-            path: targetPath,
-            body: requestBody,
-          },
-          { isIpc: true, allowError: true }
-        );
+        req.params = {
+          ...(req.params ?? {}),
+          agentId,
+        };
+        req.body = requestBody;
 
-        res.status(result.statusCode).json(result.body ?? {});
+        const originalJson = res.json.bind(res);
+        res.json = ((body: any) => {
+          const responseBody =
+            body && typeof body === 'object' ? { ...(body as Record<string, any>) } : body;
+          const responseData =
+            responseBody && typeof responseBody.data === 'object'
+              ? (responseBody.data as Record<string, any>)
+              : null;
+          const responseSessionId =
+            (typeof responseBody?.sessionId === 'string' && responseBody.sessionId.trim().length > 0
+              ? responseBody.sessionId.trim()
+              : null) ||
+            (typeof responseBody?.sessionOwnerSessionId === 'string' &&
+            responseBody.sessionOwnerSessionId.trim().length > 0
+              ? responseBody.sessionOwnerSessionId.trim()
+              : null) ||
+            (typeof responseData?.sessionId === 'string' && responseData.sessionId.trim().length > 0
+              ? responseData.sessionId.trim()
+              : null);
+
+          if (
+            res.statusCode >= 200 &&
+            res.statusCode < 300 &&
+            responseBody &&
+            typeof responseBody === 'object' &&
+            responseSessionId &&
+            typeof responseBody.sessionOwnerToken !== 'string'
+          ) {
+            try {
+              const ownerToken = getRemoteAccessService().createPublicChatSessionOwner(
+                agentId,
+                responseSessionId
+              );
+              responseBody.sessionOwnerSessionId = responseSessionId;
+              responseBody.sessionOwnerToken = ownerToken;
+            } catch (error) {
+              console.error(
+                '❌ [PublicChat] Failed to create session owner token for tool response:',
+                error
+              );
+            }
+          }
+
+          return originalJson(responseBody);
+        }) as typeof res.json;
+
+        console.log(`🔧 [PublicChat] Direct tool execution for agent: ${agentId}`, {
+          routePath: req.path,
+        });
+
+        const agentManagementSvc =
+          container.resolve<AgentManagementService>('AgentManagementService');
+        return agentManagementSvc.executeAgentTool(req as any, res);
       } catch (error: any) {
         console.error('❌ [PublicChat] Failed to proxy tool execution:', error);
         res.status(500).json({

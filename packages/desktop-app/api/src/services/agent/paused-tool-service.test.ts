@@ -230,4 +230,101 @@ describe('PausedToolService pending-approval session sync', () => {
     expect(service.hasActivePoller(approvalId)).toBe(false);
     expect(service.hasExecutionOwnerPoller(approvalId)).toBe(false);
   });
+
+  it('rehydrates a pending approval from tool-use files for a known session', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-rehydrate-file-'));
+    const toolExecutionId = 'approval-rehydrate';
+    const sessionId = 'session-rehydrate';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
+      JSON.stringify({
+        request: {
+          toolName: 'p1_task',
+          arguments: { name: 'Meridian Regression Testing' },
+        },
+        response: { status: 'pending_approval' },
+        metadata: {
+          agentId: 'agent-1',
+          requestedAt: '2026-03-25T08:35:13.730Z',
+          status: 'pending',
+          presentation: {
+            resolvedToolId: 'p1_task',
+            displayName: 'Task',
+            actionLabel: 'Create',
+            appIcon: null,
+            appId: null,
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    const { storage } = createStorageMock();
+    const service = new PausedToolService({
+      ...storage,
+      userDataPath: tempRoot,
+    } as any);
+    await service.ensureStorageLoaded();
+
+    const entry = await service.rehydratePendingApproval(toolExecutionId, { sessionId });
+
+    expect(entry?.id).toBe(toolExecutionId);
+    expect(entry?.sessionId).toBe(sessionId);
+    expect(entry?.toolName).toBe('p1_task');
+    expect(entry?.presentation.displayName).toBe('Task');
+    expect(service.getPendingApproval(toolExecutionId)?.status).toBe('pending');
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('rehydrates a pending approval by tool execution id without an explicit session id', async () => {
+    const tempRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'paused-tool-service-rehydrate-global-')
+    );
+    const toolExecutionId = 'approval-global';
+    const sessionId = 'session-global';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-2', 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
+      JSON.stringify({
+        request: {
+          toolName: 'p1_system',
+          arguments: { action: 'wait' },
+        },
+        response: { status: 'pending_approval' },
+        metadata: {
+          agentId: 'agent-2',
+          requestedAt: '2026-03-25T08:35:13.730Z',
+          approvalStatus: 'pending',
+          presentation: {
+            resolvedToolId: 'p1_system',
+            displayName: 'System',
+            actionLabel: 'Run',
+            appIcon: null,
+            appId: null,
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    const { storage } = createStorageMock();
+    const service = new PausedToolService({
+      ...storage,
+      userDataPath: tempRoot,
+    } as any);
+    await service.ensureStorageLoaded();
+
+    const entry = await service.rehydratePendingApproval(toolExecutionId);
+
+    expect(entry?.id).toBe(toolExecutionId);
+    expect(entry?.agentId).toBe('agent-2');
+    expect(entry?.sessionId).toBe(sessionId);
+    expect(service.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
 });

@@ -7,11 +7,7 @@ import {
 } from '../../../../core/browser/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
-import {
-  isElectronAutomationDiagnosticUrl,
-  isElectronAutomationWindowId,
-  parseElectronAutomationAppIdFromWindowId,
-} from './navigate';
+import { isElectronAutomationDiagnosticUrl, isLegacyElectronAutomationWindowId } from './navigate';
 
 const hasNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
@@ -31,11 +27,7 @@ const resolveAttachRuntime = (value: unknown): 'electron-automation' | null => {
     return 'electron-automation';
   }
   const normalized = value.trim().toLowerCase();
-  if (
-    normalized === 'electron-automation' ||
-    normalized === 'electron_automation' ||
-    normalized === 'aglit-self'
-  ) {
+  if (normalized === 'electron-automation' || normalized === 'electron_automation') {
     return 'electron-automation';
   }
   return null;
@@ -74,23 +66,11 @@ export class AttachDebuggerTool extends BaseBrowserTool {
     }
 
     const windowId = resolveAttachWindowId(args?.windowId);
-    if (windowId && !isElectronAutomationWindowId(windowId)) {
-      throw new Error('windowId must use electron-automation:<appId> for attach_debugger');
+    if (!windowId) {
+      throw new Error('attach_debugger requires a real OS windowId');
     }
-
-    const explicitAppId = hasNonEmptyString(args?.electronAutomationAppId)
-      ? args.electronAutomationAppId.trim()
-      : undefined;
-    const windowAppId = parseElectronAutomationAppIdFromWindowId(windowId);
-    if (!explicitAppId && !windowAppId) {
-      throw new Error(
-        'attach_debugger requires electronAutomationAppId or an electron-automation windowId'
-      );
-    }
-    if (explicitAppId && windowAppId && explicitAppId !== windowAppId) {
-      throw new Error(
-        `electronAutomationAppId (${explicitAppId}) does not match windowId target (${windowAppId})`
-      );
+    if (isLegacyElectronAutomationWindowId(windowId)) {
+      throw new Error('attach_debugger requires a real OS windowId, not a synthetic app target');
     }
 
     if (args.tabId !== undefined && this.getTabId(args) === undefined) {
@@ -117,22 +97,15 @@ export class AttachDebuggerTool extends BaseBrowserTool {
     }
 
     const providedWindowId = resolveAttachWindowId(args?.windowId);
-    const contextWindowId = isElectronAutomationWindowId(context?.windowId)
-      ? context?.windowId?.trim()
-      : undefined;
-    const explicitAppId = hasNonEmptyString(args?.electronAutomationAppId)
-      ? args.electronAutomationAppId.trim()
-      : undefined;
-    const windowAppId = parseElectronAutomationAppIdFromWindowId(providedWindowId);
-    const contextAppId = parseElectronAutomationAppIdFromWindowId(contextWindowId);
-    const resolvedAppId = explicitAppId || windowAppId || contextAppId;
+    const contextWindowId = resolveAttachWindowId(context?.windowId);
+    const targetWindowId = providedWindowId || contextWindowId;
 
-    if (!resolvedAppId) {
+    if (!targetWindowId) {
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: 'attach_debugger requires a valid electron automation app id',
+            text: 'attach_debugger requires a real OS windowId',
           },
         ],
         isError: true,
@@ -140,21 +113,18 @@ export class AttachDebuggerTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    if (explicitAppId && windowAppId && explicitAppId !== windowAppId) {
+    if (isLegacyElectronAutomationWindowId(targetWindowId)) {
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `attach_debugger target mismatch: electronAutomationAppId (${explicitAppId}) != windowId target (${windowAppId}).`,
+            text: 'attach_debugger requires a real OS windowId, not a synthetic app target.',
           },
         ],
         isError: true,
       };
       return { result, skipAutomaticCapture: true };
     }
-
-    const targetWindowId =
-      providedWindowId || contextWindowId || `electron-automation:${resolvedAppId}`;
     const tabId = this.getTabId(args);
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
@@ -188,7 +158,6 @@ export class AttachDebuggerTool extends BaseBrowserTool {
       runtime: 'electron-automation',
       forkProfile: true,
       forcePlaywright: true,
-      electronAutomationAppId: resolvedAppId,
       tabId,
       openInBackground,
     };
@@ -230,7 +199,6 @@ export class AttachDebuggerTool extends BaseBrowserTool {
             sessionId: attachedSession.sessionId,
             windowId: attachedSession.windowId || targetWindowId,
             agentId,
-            electronAutomationAppId: resolvedAppId,
           },
         };
         return { result, sessionId: attachedSession.sessionId, skipAutomaticCapture: true };
@@ -343,16 +311,22 @@ export class AttachDebuggerTool extends BaseBrowserTool {
       ];
       const artifactText = ['**Captured Artifacts**', ...artifactLines].join('\n');
 
-      const toolReason = reasonText ? reasonText : `Attach debugger: ${resolvedAppId}`;
+      const toolReason = reasonText ? reasonText : `Attach debugger: ${resolvedWindowId}`;
+      const metadataWithPresentation = metadata as unknown as Record<string, unknown>;
+      const appIcon =
+        typeof metadataWithPresentation.appIcon === 'string' &&
+        metadataWithPresentation.appIcon.trim().length > 0
+          ? metadataWithPresentation.appIcon.trim()
+          : null;
       const structuredResponse = {
         success: true,
         action: 'attach_debugger',
         sessionId: resolvedSessionId,
         windowId: this.normalizeWindowIdForDisplay(resolvedWindowId),
         runtime: 'electron-automation',
-        electronAutomationAppId: resolvedAppId,
         url: url || null,
         title: title || null,
+        appIcon,
         capturePath: capturePath ?? null,
         traceZipPath: traceZipPath ?? null,
         pageHtmlPath: pageHtmlPath ?? null,
@@ -364,7 +338,7 @@ export class AttachDebuggerTool extends BaseBrowserTool {
         content: [
           {
             type: 'text',
-            text: `Attached to electron automation target "${resolvedAppId}".`,
+            text: `Attached to electron automation window "${resolvedWindowId}".`,
           },
           {
             type: 'text',
@@ -382,12 +356,14 @@ export class AttachDebuggerTool extends BaseBrowserTool {
         isError: false,
         _meta: {
           action: 'attach_debugger',
+          sessionId: resolvedSessionId,
           windowId: resolvedWindowId,
           url,
           title,
           toolReason,
-          electronAutomationAppId: resolvedAppId,
+          ...(appIcon ? { appIcon } : {}),
           resources: summary.resources,
+          result: structuredResponse,
         },
       };
 
@@ -411,7 +387,6 @@ export class AttachDebuggerTool extends BaseBrowserTool {
           sessionId,
           windowId: targetWindowId,
           agentId,
-          electronAutomationAppId: resolvedAppId,
         },
       };
       return { result, sessionId, skipAutomaticCapture: true };

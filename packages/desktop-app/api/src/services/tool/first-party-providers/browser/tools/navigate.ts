@@ -17,11 +17,7 @@ import type { BrowserNavigationResult } from '../../../../core/browser/playwrigh
 
 export type NavigateRuntime = 'chrome' | 'electron-automation';
 
-const ELECTRON_AUTOMATION_RUNTIME_ALIASES = new Set([
-  'electron-automation',
-  'electron_automation',
-  'aglit-self',
-]);
+const ELECTRON_AUTOMATION_RUNTIME_ALIASES = new Set(['electron-automation', 'electron_automation']);
 
 const hasNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
@@ -110,7 +106,7 @@ export const isElectronAutomationDiagnosticUrl = (value: unknown): boolean => {
   }
 };
 
-export const isElectronAutomationWindowId = (windowId: unknown): boolean => {
+export const isLegacyElectronAutomationWindowId = (windowId: unknown): boolean => {
   if (!hasNonEmptyString(windowId)) {
     return false;
   }
@@ -118,25 +114,13 @@ export const isElectronAutomationWindowId = (windowId: unknown): boolean => {
   return normalized.startsWith('electron-automation') || normalized.startsWith('aglit-self');
 };
 
-export const parseElectronAutomationAppIdFromWindowId = (windowId: unknown): string | undefined => {
-  if (!hasNonEmptyString(windowId)) {
-    return undefined;
-  }
-  if (!isElectronAutomationWindowId(windowId)) {
-    return undefined;
-  }
-  const [, suffix = ''] = windowId.trim().split(':', 2);
-  const normalized = suffix.trim();
-  return normalized.length > 0 ? normalized : undefined;
-};
-
 export const resolveNavigateRuntime = (
   args: Record<string, unknown>,
-  windowId?: string
+  _windowId?: string
 ): NavigateRuntime => {
   const rawRuntime = hasNonEmptyString(args.runtime) ? args.runtime.trim().toLowerCase() : '';
   if (rawRuntime.length === 0) {
-    return isElectronAutomationWindowId(windowId) ? 'electron-automation' : 'chrome';
+    return 'chrome';
   }
   if (rawRuntime === 'chrome') {
     return 'chrome';
@@ -144,22 +128,7 @@ export const resolveNavigateRuntime = (
   if (ELECTRON_AUTOMATION_RUNTIME_ALIASES.has(rawRuntime)) {
     return 'electron-automation';
   }
-  throw new Error('runtime must be "chrome", "electron-automation", or legacy alias "aglit-self"');
-};
-
-export const resolveElectronAutomationAppId = (
-  args: Record<string, unknown>,
-  windowId?: string
-): string | undefined => {
-  const explicit =
-    hasNonEmptyString(args.electronAutomationAppId) && args.electronAutomationAppId.trim()
-      ? args.electronAutomationAppId.trim()
-      : undefined;
-
-  if (explicit) {
-    return explicit;
-  }
-  return parseElectronAutomationAppIdFromWindowId(windowId);
+  throw new Error('runtime must be "chrome" or "electron-automation"');
 };
 /**
  * Navigate tool - navigates to a URL and captures page data
@@ -200,6 +169,7 @@ export class NavigateTool extends BaseBrowserTool {
         : typeof args?.windowId === 'number'
           ? String(args.windowId)
           : undefined;
+    const runtime = resolveNavigateRuntime(args, windowId);
     const hasUrl = hasNonEmptyString(args.url);
     if (!hasUrl) {
       throw new Error('url parameter is required');
@@ -218,6 +188,14 @@ export class NavigateTool extends BaseBrowserTool {
     });
     if (args.tabId !== undefined && explicitTabId === undefined) {
       throw new Error('tabId must be a number');
+    }
+    if (runtime === 'electron-automation') {
+      if (!windowId) {
+        throw new Error('windowId is required for runtime "electron-automation"');
+      }
+      if (isLegacyElectronAutomationWindowId(windowId)) {
+        throw new Error('windowId must be the real OS window id for runtime "electron-automation"');
+      }
     }
   }
 
@@ -289,7 +267,6 @@ export class NavigateTool extends BaseBrowserTool {
         ? false
         : true;
     const runtime = resolveNavigateRuntime(args, windowId);
-    const electronAutomationAppId = resolveElectronAutomationAppId(args, windowId);
     const runtimeExplicitlyRequested = hasNonEmptyString(args.runtime);
     const browserProfileId =
       typeof args.browserProfileId === 'string' && args.browserProfileId.trim().length > 0
@@ -368,7 +345,6 @@ export class NavigateTool extends BaseBrowserTool {
           : isTaskSession
             ? false
             : Boolean(args.forcePlaywright),
-      electronAutomationAppId,
       tabId,
       openInNewTab: shouldDefaultToOpenInNewTab,
       openInBackground,
@@ -568,9 +544,6 @@ export class NavigateTool extends BaseBrowserTool {
         ...(typeof resolvedTabId === 'number' ? { tabId: String(resolvedTabId) } : {}),
         ...(displayWindowId ? { windowId: displayWindowId } : {}),
         runtime,
-        ...(runtime === 'electron-automation'
-          ? { electronAutomationAppId: electronAutomationAppId ?? 'default' }
-          : {}),
         url: navigationResult.url ?? null,
         title: navigationResult.title ?? null,
         capturePath: capturePath ?? null,

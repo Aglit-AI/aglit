@@ -11,28 +11,27 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachDebuggerTool } from './attach-debugger';
 
 describe('AttachDebuggerTool', () => {
-  it('requires electronAutomationAppId or electron windowId', () => {
+  it('requires a real OS windowId', () => {
     const tool = new AttachDebuggerTool({} as unknown as BrowserService);
     expect(() => tool.validateArgs({ action: 'attach_debugger' })).toThrow(
-      'attach_debugger requires electronAutomationAppId or an electron-automation windowId'
+      'attach_debugger requires a real OS windowId'
     );
   });
 
-  it('rejects mismatched app id and window id target', () => {
+  it('rejects synthetic electron targets', () => {
     const tool = new AttachDebuggerTool({} as unknown as BrowserService);
     expect(() =>
       tool.validateArgs({
         action: 'attach_debugger',
-        electronAutomationAppId: 'meridian',
         windowId: 'electron-automation:aglit',
       })
-    ).toThrow('does not match windowId target');
+    ).toThrow('requires a real OS windowId');
   });
 
-  it('attaches via getOrCreateSession using canonical app id', async () => {
+  it('attaches via getOrCreateSession using a real window id', async () => {
     const getOrCreateSession = jest.fn().mockResolvedValue({
       sessionId: 'session-1',
-      windowId: 'electron-automation:meridian',
+      windowId: '4312',
       page: {
         url: () => 'app://meridian',
         title: async () => 'Meridian',
@@ -61,7 +60,7 @@ describe('AttachDebuggerTool', () => {
     const runResult = await (tool as any).executeWithBrowser(
       {
         action: 'attach_debugger',
-        electronAutomationAppId: 'meridian',
+        windowId: '4312',
       },
       context
     );
@@ -72,6 +71,6 @@ describe('AttachDebuggerTool', () => {
       .filter(item => item.type === 'text')
       .map(item => item.text)
       .join('\n');
-    expect(contentText).toContain('Attached to electron automation target "meridian".');
+    expect(contentText).toContain('Attached to electron automation window "4312".');
   });
 });

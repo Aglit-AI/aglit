@@ -3965,8 +3965,6 @@ async function listReferences(
     requestedFilters?: RequestedReferenceFilters;
   }
 ): Promise<PackageReferenceRecord[]> {
-  await ensureWorkspacePackageReferencesDiscovered(storageManager);
-
   const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
   const records = await Promise.all(
     keys.map(async key =>
@@ -4179,48 +4177,6 @@ async function findLatestLocalReferenceByPackageRoot(
   }
 
   return latest;
-}
-
-async function ensureWorkspacePackageReferencesDiscovered(
-  storageManager: FileStorageManager
-): Promise<void> {
-  const workspacePackages = await listWorkspaceAglitPackageRoots();
-  for (const workspacePackage of workspacePackages) {
-    const existing = await findLatestLocalReferenceByPackageRoot(
-      storageManager,
-      workspacePackage.packageRoot
-    );
-    if (existing) {
-      continue;
-    }
-
-    const context = await loadPackageContext(workspacePackage.packageRoot);
-    if (!context) {
-      continue;
-    }
-
-    const workspaceId = createDeterministicReferenceIdFromSeed(
-      `workspace:${normalizePathForComparison(context.packageRoot)}`
-    );
-    const record = await buildReferenceRecordFromContext(context, 'latest', null, {
-      workspaceId,
-    });
-    const discoveredRecord = appendReferenceHistory(
-      record,
-      createHistoryEntry({
-        actor: 'system',
-        action: 'reference_auto_discovered',
-        summary: 'Auto-discovered local workspace package.',
-        changedFields: ['sourcePath', 'packageRoot', 'defaultsRoot'],
-      })
-    );
-
-    await storageManager.put(
-      PACKAGE_TRACKING_DATABASE,
-      `${REFERENCE_KEY_PREFIX}${workspaceId}`,
-      discoveredRecord
-    );
-  }
 }
 
 async function findExistingScopedReference(

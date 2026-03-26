@@ -54,7 +54,8 @@ export class ListTabsTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const toJsonText = (payload: Record<string, unknown>): string => JSON.stringify(payload, null, 2);
+    const toJsonText = (payload: Record<string, unknown>): string =>
+      JSON.stringify(payload, null, 2);
 
     let sessionId: string | undefined;
     try {
@@ -198,7 +199,7 @@ export class ListTabsTool extends BaseBrowserTool {
       return {
         result,
         sessionId,
-        captureUrl: tabs.find(tab => tab.isActive)?.url ?? session?.page.url() ?? '',
+        skipAutomaticCapture: true,
       };
     } catch (error) {
       const windowId = this.getBrowserTabOrWindowId(args, context);

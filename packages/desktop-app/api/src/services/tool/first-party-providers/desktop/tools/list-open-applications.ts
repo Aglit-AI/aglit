@@ -13,15 +13,15 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
   }
 
   get id(): string {
-    return 'p1_desktop_list_open_applications';
+    return 'desktop_list_open_applications_internal';
   }
 
   get name(): string {
-    return 'p1_desktop_list_open_applications';
+    return 'desktop_list_open_applications_internal';
   }
 
   get displayName(): string {
-    return 'List Open Applications';
+    return 'Apps';
   }
 
   get description(): string {
@@ -29,7 +29,7 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
   }
 
   get shortDescription(): string {
-    return 'List running apps';
+    return 'Get open apps';
   }
 
   get categories(): string[] {
@@ -71,7 +71,7 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
       });
 
       const message = [
-        '### Running Applications',
+        '### Open Apps',
         frontmost
           ? `Frontmost app: **${frontmost.name}**${frontmost.appId ? ` (${frontmost.appId})` : ''}`
           : '',

@@ -182,9 +182,9 @@ async function resolveCanaryAppTargetHints({ agentId, sessionId, smokeUserData }
         jsonrpc: '2.0',
         id: `smoke-canary-app-windows-${Date.now()}`,
         params: {
-          name: 'p1_system',
+          name: 'p1_desktop',
           arguments: {
-            action: 'windows',
+            action: 'list',
             appId: hints.appId,
             x_aglit_ai_tool_reason: 'Smoke: resolve canary app window by pid',
           },

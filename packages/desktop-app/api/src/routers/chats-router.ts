@@ -581,6 +581,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         }
       };
 
+      // Always keep a session-level subscriber registered for the lifetime of the
+      // SSE connection. Provider stream subscriptions are an optimization for active
+      // sessions, but approval/tool completion events may be emitted after a session
+      // has transitioned back to idle. If we only subscribe at the provider-stream
+      // layer, remote/web clients can miss those events during active -> idle handoff.
+      sessionEventSubscribed = addSessionEventSubscriber(sessionId, sessionEventSubscriber);
+
       function handleDisconnect() {
         if (clientDisconnected) return;
         clientDisconnected = true;
@@ -624,8 +631,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         // Session exists on disk but is idle (no active invocation)
         // Keep SSE connection open and listen for when it becomes active
         console.log(`⏸️ [SSE] Session ${sessionId} is idle, waiting for activity...`);
-
-        sessionEventSubscribed = addSessionEventSubscriber(sessionId, sessionEventSubscriber);
 
         // Send connected event for idle session
         sessionEventSubscriber({
@@ -689,10 +694,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
                   `✅ [SSE] Session ${sessionId} became active, subscribed to stream: ${currentStreamId}`
                 );
               }
-              if (subscribed && sessionEventSubscribed) {
-                removeSessionEventSubscriber(sessionId, sessionEventSubscriber);
-                sessionEventSubscribed = false;
-              }
             }
           }
         };
@@ -742,7 +743,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
                 snapshotError
               );
             }
-          }, 250);
+          }, 2000);
         }
       } else {
         // Active session found - subscribe to its stream

@@ -1,10 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import type { ToolPresentation } from '@aglit-ai/types';
-import { container, inject, singleton } from 'tsyringe';
+import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
+import { inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
-import type { WindowRecordingService } from '../core/window/window-recording-service';
 
 export type PausedActionType = 'tool' | 'manual';
 
@@ -101,7 +100,11 @@ export class PausedToolService {
     ) {
       return false;
     }
-    if (record.appIcon !== undefined && record.appIcon !== null && typeof record.appIcon !== 'string') {
+    if (
+      record.appIcon !== undefined &&
+      record.appIcon !== null &&
+      typeof record.appIcon !== 'string'
+    ) {
       return false;
     }
     if (record.appId !== undefined && record.appId !== null && typeof record.appId !== 'string') {
@@ -137,7 +140,11 @@ export class PausedToolService {
     if (!this.isValidPresentation(record.presentation)) {
       return false;
     }
-    if (!record.arguments || typeof record.arguments !== 'object' || Array.isArray(record.arguments)) {
+    if (
+      !record.arguments ||
+      typeof record.arguments !== 'object' ||
+      Array.isArray(record.arguments)
+    ) {
       return false;
     }
     return true;
@@ -147,10 +154,61 @@ export class PausedToolService {
     if (!sessionId) {
       return;
     }
-    const hasPending = Array.from(this.pendingApprovals.values()).some(
-      entry => entry.sessionId === sessionId && entry.status === 'pending'
-    );
-    setSessionPendingApproval(sessionId, hasPending);
+    const latestPendingEntry =
+      Array.from(this.pendingApprovals.values())
+        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending')
+        .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
+      null;
+    const hasPending = latestPendingEntry !== null;
+    setSessionPendingApproval(sessionId, hasPending, {
+      pausedAction: latestPendingEntry ? this.toSessionPausedAction(latestPendingEntry) : null,
+      agentId: latestPendingEntry?.agentId ?? null,
+      startTime: latestPendingEntry ? Date.parse(latestPendingEntry.requestedAt) : undefined,
+      lastActivity: latestPendingEntry ? Date.parse(latestPendingEntry.requestedAt) : undefined,
+      title: latestPendingEntry?.presentation?.displayName ?? latestPendingEntry?.toolName ?? null,
+    });
+  }
+
+  private toSessionPausedAction(entry: PendingApprovalEntry): SessionPausedAction {
+    const createdAt = new Date(entry.requestedAt);
+    const updatedAt =
+      typeof entry.resolvedAt === 'string' && entry.resolvedAt.trim().length > 0
+        ? new Date(entry.resolvedAt)
+        : undefined;
+    return {
+      id: entry.id,
+      type: entry.pausedType === 'manual' ? 'manual' : 'tool',
+      status: entry.status,
+      createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
+      ...(updatedAt && !Number.isNaN(updatedAt.getTime()) ? { updatedAt } : {}),
+      agentId: entry.agentId,
+      ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
+      ...(entry.streamId ? { streamId: entry.streamId } : {}),
+      ...(entry.message ? { message: entry.message } : {}),
+      ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
+      ...(entry.appId ? { appId: entry.appId } : {}),
+      ...(entry.appName ? { appName: entry.appName } : {}),
+      ...(entry.windowId ? { windowId: entry.windowId } : {}),
+      ...(entry.tabId ? { tabId: entry.tabId } : {}),
+      ...(entry.windowName ? { windowName: entry.windowName } : {}),
+      ...(entry.tabName ? { tabName: entry.tabName } : {}),
+      ...(entry.presentation.appIcon ? { appIcon: entry.presentation.appIcon } : {}),
+      ...(entry.pausedType === 'manual'
+        ? {
+            manualActions: entry.manualActions ?? [],
+            ...(entry.chosenActionId ? { chosenActionId: entry.chosenActionId } : {}),
+          }
+        : {
+            tool: {
+              name: entry.toolName,
+              presentation: entry.presentation,
+              arguments: entry.arguments,
+              metadata: {
+                ...(entry.preview ? { preview: entry.preview } : {}),
+              },
+            },
+          }),
+    };
   }
 
   /**
@@ -229,10 +287,7 @@ export class PausedToolService {
         const restoredSessions = new Set<string>();
         for (const key of keys) {
           try {
-            const entry = await this.storageManager.get<unknown>(
-              STORAGE_NAMESPACE,
-              key
-            );
+            const entry = await this.storageManager.get<unknown>(STORAGE_NAMESPACE, key);
             if (!this.isValidPendingApprovalEntry(entry)) {
               console.warn(`⚠️ [PausedToolService] Dropping invalid approval payload: ${key}`);
               await this.storageManager.delete(STORAGE_NAMESPACE, key);
@@ -434,10 +489,13 @@ export class PausedToolService {
       status: entry.status ?? 'pending',
     };
     if (!this.isValidPendingApprovalEntry(approvalEntry as unknown)) {
-      console.error('❌ [PausedToolService] Refusing to register invalid pending approval payload', {
-        id: approvalEntry.id,
-        toolName: approvalEntry.toolName,
-      });
+      console.error(
+        '❌ [PausedToolService] Refusing to register invalid pending approval payload',
+        {
+          id: approvalEntry.id,
+          toolName: approvalEntry.toolName,
+        }
+      );
       return;
     }
     this.pendingApprovals.set(entry.id, approvalEntry);
@@ -449,29 +507,8 @@ export class PausedToolService {
       totalInMemory: this.pendingApprovals.size,
     });
 
-    // Stop window recording streams when approval is pending to avoid unnecessary captures
-    // Streams will restart when the tool executes after approval
     if (entry.sessionId) {
       this.syncSessionPendingApproval(entry.sessionId);
-      this.stopStreamsForPendingApproval(entry.agentId, entry.sessionId);
-    }
-  }
-
-  private stopStreamsForPendingApproval(agentId: string, sessionId: string): void {
-    try {
-      const { WindowRecordingService: WRS } = require('../core/window/window-recording-service');
-      const windowRecordingService = container.resolve(WRS) as WindowRecordingService;
-      windowRecordingService.stopCapturesForSession(sessionId).catch((error: Error) => {
-        console.warn(
-          `⚠️ [PausedToolService] Failed to stop streams for pending approval:`,
-          error.message
-        );
-      });
-      console.log(
-        `🛑 [PausedToolService] Stopped window recording for pending approval (session=${sessionId})`
-      );
-    } catch (error) {
-      // Silently ignore if service not available
     }
   }
 
@@ -484,6 +521,118 @@ export class PausedToolService {
 
   getPendingApproval(toolExecutionId: string): PendingApprovalEntry | undefined {
     return this.pendingApprovals.get(toolExecutionId);
+  }
+
+  async rehydratePendingApproval(
+    toolExecutionId: string,
+    options?: { sessionId?: string }
+  ): Promise<PendingApprovalEntry | null> {
+    const existing = this.pendingApprovals.get(toolExecutionId);
+    if (existing?.status === 'pending') {
+      return existing;
+    }
+
+    const toolUseFilePath = this.findPendingApprovalToolUseFile(
+      toolExecutionId,
+      options?.sessionId
+    );
+    if (!toolUseFilePath) {
+      return null;
+    }
+
+    try {
+      const raw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, any>;
+      const metadata =
+        parsed.metadata && typeof parsed.metadata === 'object'
+          ? (parsed.metadata as Record<string, any>)
+          : null;
+      const request =
+        parsed.request && typeof parsed.request === 'object'
+          ? (parsed.request as Record<string, any>)
+          : null;
+      const response =
+        parsed.response && typeof parsed.response === 'object'
+          ? (parsed.response as Record<string, any>)
+          : null;
+
+      const responseStatus = typeof response?.status === 'string' ? response.status : null;
+      const metadataStatus = typeof metadata?.status === 'string' ? metadata.status : null;
+      const approvalStatus =
+        typeof metadata?.approvalStatus === 'string' ? metadata.approvalStatus : null;
+      const isStillPending =
+        responseStatus === 'pending_approval' ||
+        metadataStatus === 'pending' ||
+        approvalStatus === 'pending';
+      if (!isStillPending) {
+        return null;
+      }
+
+      const agentId =
+        typeof metadata?.agentId === 'string' && metadata.agentId.trim().length > 0
+          ? metadata.agentId.trim()
+          : null;
+      const toolName =
+        typeof request?.toolName === 'string' && request.toolName.trim().length > 0
+          ? request.toolName.trim()
+          : null;
+      const requestedAt =
+        typeof metadata?.requestedAt === 'string' && metadata.requestedAt.trim().length > 0
+          ? metadata.requestedAt
+          : null;
+      const sessionPath = path.dirname(path.dirname(toolUseFilePath));
+      const sessionId = path.basename(sessionPath);
+
+      if (!agentId || !toolName || !requestedAt || !sessionId) {
+        return null;
+      }
+
+      const presentationSource =
+        metadata?.presentation && typeof metadata.presentation === 'object'
+          ? (metadata.presentation as Record<string, any>)
+          : metadata;
+      const entry: PendingApprovalEntry = {
+        id: toolExecutionId,
+        agentId,
+        toolName,
+        presentation: {
+          resolvedToolId:
+            typeof presentationSource?.resolvedToolId === 'string' &&
+            presentationSource.resolvedToolId.trim().length > 0
+              ? presentationSource.resolvedToolId.trim()
+              : toolName,
+          displayName:
+            typeof presentationSource?.displayName === 'string' &&
+            presentationSource.displayName.trim().length > 0
+              ? presentationSource.displayName.trim()
+              : toolName,
+          actionLabel:
+            typeof presentationSource?.actionLabel === 'string'
+              ? presentationSource.actionLabel
+              : null,
+          appIcon:
+            typeof presentationSource?.appIcon === 'string' ? presentationSource.appIcon : null,
+          appId: typeof presentationSource?.appId === 'string' ? presentationSource.appId : null,
+        },
+        arguments:
+          request?.arguments && typeof request.arguments === 'object'
+            ? (request.arguments as Record<string, any>)
+            : {},
+        sessionId,
+        sessionPath,
+        requestedAt,
+        status: 'pending',
+        ...(typeof metadata?.message === 'string' ? { message: metadata.message } : {}),
+        ...(typeof metadata?.approvalRequest === 'string'
+          ? { approvalRequest: metadata.approvalRequest }
+          : {}),
+      };
+
+      this.registerPendingApproval(entry);
+      return entry;
+    } catch {
+      return null;
+    }
   }
 
   consumePendingApproval(
@@ -641,5 +790,58 @@ export class PausedToolService {
       return;
     }
     map.set(toolExecutionId, current - 1);
+  }
+
+  private findPendingApprovalToolUseFile(
+    toolExecutionId: string,
+    sessionId?: string
+  ): string | null {
+    const agentsRoot = path.join(this.storageManager.userDataPath, 'agents');
+    try {
+      const agentIds = fs.readdirSync(agentsRoot);
+      const matches: string[] = [];
+      for (const agentId of agentIds) {
+        if (sessionId) {
+          const toolUseDir = path.join(agentsRoot, agentId, 'sessions', sessionId, 'tool-use');
+          if (!fs.existsSync(toolUseDir)) {
+            continue;
+          }
+          const files = fs
+            .readdirSync(toolUseDir)
+            .filter(
+              fileName => fileName.endsWith('.json') && fileName.includes(`_${toolExecutionId}`)
+            )
+            .sort();
+          for (const fileName of files) {
+            matches.push(path.join(toolUseDir, fileName));
+          }
+          continue;
+        }
+
+        const sessionsRoot = path.join(agentsRoot, agentId, 'sessions');
+        if (!fs.existsSync(sessionsRoot)) {
+          continue;
+        }
+        const sessionIds = fs.readdirSync(sessionsRoot);
+        for (const candidateSessionId of sessionIds) {
+          const toolUseDir = path.join(sessionsRoot, candidateSessionId, 'tool-use');
+          if (!fs.existsSync(toolUseDir)) {
+            continue;
+          }
+          const files = fs
+            .readdirSync(toolUseDir)
+            .filter(
+              fileName => fileName.endsWith('.json') && fileName.includes(`_${toolExecutionId}`)
+            )
+            .sort();
+          for (const fileName of files) {
+            matches.push(path.join(toolUseDir, fileName));
+          }
+        }
+      }
+      return matches.length > 0 ? matches[matches.length - 1]! : null;
+    } catch {
+      return null;
+    }
   }
 }

@@ -1148,7 +1148,7 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
-  it('auto-discovers local workspace aglit packages from the repo packages directory', async () => {
+  it('does not auto-discover local workspace aglit packages from the repo packages directory', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     const app = express();
@@ -1192,22 +1192,15 @@ describe('package-resources router pointer mode', () => {
       const response = await request(app).get('/system/package-resources/references');
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
-      expect(response.body.references).toEqual(
+      expect(response.body.references).not.toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             slug: 'handshake-workspace',
-            displayName: 'Joinhandshake',
-            sourceType: 'local_path',
-            sourcePath: discoveredPackageRoot,
-            packageRoot: discoveredPackageRoot,
-            companyId: 'joinhandshake.com',
-            companyName: 'Handshake',
-            companyLogoUrl: 'https://joinhandshake.com/favicon.ico',
           }),
         ])
       );
 
-      expect(storage.getDatabaseKeys('package-resources')).toEqual(
+      expect(storage.getDatabaseKeys('package-resources')).not.toEqual(
         expect.arrayContaining([expect.stringMatching(GENERATED_REFERENCE_KEY_PATTERN)])
       );
     } finally {

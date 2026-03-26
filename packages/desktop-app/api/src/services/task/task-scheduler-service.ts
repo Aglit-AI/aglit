@@ -790,7 +790,7 @@ export class TaskSchedulerService {
       triggerEvent?: Partial<WebhookEvent> & { eventType?: string; payload?: unknown };
       runtime?: TaskExecutionRuntimeOptions;
     }
-  ): Promise<{ runId: string }> {
+  ): Promise<{ runId: string; sessionId: string }> {
     const task = await this.taskService.getTask(taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
@@ -814,12 +814,12 @@ export class TaskSchedulerService {
     this.runningTasks.add(task.id);
     this.runningTaskKeys.add(singleFlightKey);
     try {
-      const runId = await this.executeTask(task, {
+      const { runId, sessionId } = await this.executeTask(task, {
         triggerSource: options?.triggerSource ?? 'manual',
         triggerEvent,
         runtime: options?.runtime,
       });
-      return { runId };
+      return { runId, sessionId };
     } finally {
       this.runningTasks.delete(task.id);
       this.runningTaskKeys.delete(singleFlightKey);
@@ -978,7 +978,7 @@ export class TaskSchedulerService {
       triggerEvent?: WebhookEvent;
       runtime?: TaskExecutionRuntimeOptions;
     }
-  ): Promise<string> {
+  ): Promise<{ runId: string; sessionId: string }> {
     const startedAt = new Date();
     const runId = randomUUID();
     const taskSessionId = `task-${task.id}-${runId}`;
@@ -1074,7 +1074,10 @@ export class TaskSchedulerService {
     }
 
     this.cancelRequested.delete(task.id);
-    return runId;
+    return {
+      runId,
+      sessionId: taskSessionId,
+    };
   }
 
   private async executeNode(
@@ -1167,7 +1170,10 @@ export class TaskSchedulerService {
     if (isChatSendMessage) {
       const inboundPrompt = coerceOptionalString(toolArgs.message);
       if (slackInbound) {
-        toolArgs.message = this.slackRelayService.buildChatPromptForInbound(slackInbound, inboundPrompt);
+        toolArgs.message = this.slackRelayService.buildChatPromptForInbound(
+          slackInbound,
+          inboundPrompt
+        );
       }
       if (typeof toolArgs.focus !== 'boolean') {
         toolArgs.focus = slackInbound
@@ -1260,16 +1266,12 @@ export class TaskSchedulerService {
               agentId: seedAgentId,
               autoApproveTools: taskExecution.autoApproveTools,
             };
-            await this.toolsProviderService.executeTool(
-              TOOL_IDS.chat,
-              setAgentModeArgs,
-              {
-                ...executionContext,
-                id: `${executionContext.id}:seed_set_agent_mode`,
-                agentId: seedAgentId,
-                sessionId: seededSessionId,
-              }
-            );
+            await this.toolsProviderService.executeTool(TOOL_IDS.chat, setAgentModeArgs, {
+              ...executionContext,
+              id: `${executionContext.id}:seed_set_agent_mode`,
+              agentId: seedAgentId,
+              sessionId: seededSessionId,
+            });
           } catch (error) {
             this.appendLog(
               context,

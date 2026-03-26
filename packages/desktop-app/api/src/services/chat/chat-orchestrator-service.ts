@@ -54,6 +54,7 @@ import {
   isHiddenAgentId,
   isHiddenSessionId,
   Provider,
+  SessionPausedAction,
   resolveProviderModelSelection,
   TerminalSecuritySettings,
 } from '@aglit-ai/types';
@@ -166,6 +167,10 @@ interface ProviderInvocationRegistryEntry {
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
   hasPendingApproval?: boolean;
+  /** Full paused action payload so refresh/reconnect can rebuild approval UI */
+  pausedAction?: SessionPausedAction | null;
+  /** Synthetic entry created from persisted pending approval state */
+  syntheticPendingApproval?: boolean;
   /** Count of assistant turns (thoughts) in this invocation */
   thinkingChainCount?: number;
   /** Maximum thinking chain length configured for this agent */
@@ -1534,16 +1539,14 @@ async function adjustDesktopCapturesForSession(
       ? container.resolve(DesktopService)
       : null;
     if (desktopService) {
-      if (shouldPause) {
-        await desktopService.pauseDesktopStreamsForSession(agentId, sessionId);
-      } else {
+      if (!shouldPause) {
         await desktopService.resumeDesktopStreamsForSession(agentId, sessionId);
         desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
       }
     }
   } catch (error) {
     console.warn(
-      `⚠️ [ChatOrchestratorService] Failed to ${shouldPause ? 'pause' : 'resume'} desktop streams for session ${sessionId}:`,
+      `⚠️ [ChatOrchestratorService] Failed to ${shouldPause ? 'update' : 'resume'} desktop streams for session ${sessionId}:`,
       error
     );
   }
@@ -1587,6 +1590,7 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       provider: entry.provider,
       prewarm: entry.prewarm,
       hasPendingApproval: entry.hasPendingApproval ?? false,
+      pausedAction: entry.pausedAction ?? null,
       pausedByUser: entry.pausedByUser ?? false,
     });
   }
@@ -1707,20 +1711,93 @@ export function setSessionTitle(sessionId: string, title: string): boolean {
   return false;
 }
 
-export function setSessionPendingApproval(sessionId: string, hasPendingApproval: boolean): boolean {
+export function setSessionPendingApproval(
+  sessionId: string,
+  hasPendingApproval: boolean,
+  options?: {
+    pausedAction?: SessionPausedAction | null;
+    agentId?: string | null;
+    agentName?: string | null;
+    title?: string | null;
+    provider?: string | null;
+    startTime?: number;
+    lastActivity?: number;
+  }
+): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
-      if (entry.hasPendingApproval === hasPendingApproval) {
+      const nextPausedAction = hasPendingApproval
+        ? (options?.pausedAction ?? entry.pausedAction ?? null)
+        : null;
+      if (
+        entry.hasPendingApproval === hasPendingApproval &&
+        (entry.pausedAction?.id ?? null) === (nextPausedAction?.id ?? null) &&
+        (entry.pausedAction?.status ?? null) === (nextPausedAction?.status ?? null)
+      ) {
         return true;
       }
       entry.hasPendingApproval = hasPendingApproval;
+      entry.pausedAction = nextPausedAction;
+      if (!hasPendingApproval && entry.syntheticPendingApproval) {
+        entry.status = 'ended';
+      }
       // Broadcast the change to SSE clients
       notifyActiveSessionsChanged('session-refresh');
       if (entry.agentId) {
         void adjustDesktopCapturesForSession(entry.agentId, sessionId, hasPendingApproval);
       }
+      if (!hasPendingApproval && entry.syntheticPendingApproval) {
+        for (const [streamId, candidate] of activeProviderInvocations.entries()) {
+          if (candidate === entry) {
+            unregisterProviderInvocation(streamId);
+            break;
+          }
+        }
+      }
       return true;
     }
+  }
+  if (hasPendingApproval) {
+    const pausedAction = options?.pausedAction ?? null;
+    const syntheticAgentId =
+      pausedAction?.agentId ??
+      (typeof options?.agentId === 'string' && options.agentId.trim().length > 0
+        ? options.agentId.trim()
+        : 'root-agent');
+    const syntheticTitle =
+      (typeof options?.title === 'string' && options.title.trim().length > 0
+        ? options.title.trim()
+        : null) ??
+      pausedAction?.tool?.presentation?.displayName ??
+      'Pending approval';
+    const syntheticEntry: ProviderInvocationRegistryEntry = {
+      agentId: syntheticAgentId,
+      sessionId,
+      startTime:
+        options?.startTime ??
+        (pausedAction?.createdAt instanceof Date ? pausedAction.createdAt.getTime() : Date.now()),
+      lastActivity: options?.lastActivity ?? Date.now(),
+      status: 'active',
+      hasPendingApproval: true,
+      pausedAction,
+      syntheticPendingApproval: true,
+      ...(typeof options?.agentName === 'string' && options.agentName.trim().length > 0
+        ? { agentName: options.agentName.trim() }
+        : {}),
+      ...(syntheticTitle ? { title: syntheticTitle } : {}),
+      ...(typeof options?.provider === 'string' && options.provider.trim().length > 0
+        ? { provider: options.provider.trim() }
+        : {}),
+    };
+    activeProviderInvocations.set(sessionId, syntheticEntry);
+    console.log(
+      `ℹ️ [ChatOrchestratorService] Created synthetic pending-approval session entry for ${sessionId}`
+    );
+    notifyActiveSessionsChanged('session-refresh');
+    if (syntheticEntry.agentId) {
+      void adjustDesktopCapturesForSession(syntheticEntry.agentId, sessionId, true);
+    }
+    return true;
   }
   // Session not found in active registry (may have been closed/restarted).
   // Still broadcast the change so any UI listeners can update their state.

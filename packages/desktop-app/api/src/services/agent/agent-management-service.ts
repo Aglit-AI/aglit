@@ -48,10 +48,6 @@ import {
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
-import {
-  DesktopService,
-  stopRecordingForSessionFromRegistry,
-} from '../core/desktop-automation-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
@@ -83,6 +79,7 @@ import {
   type ApprovalIntentClassification,
 } from '../voice/approval-intent-classifier';
 import { DefaultAgentService } from './default-agent-service';
+import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
 import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
 import {
@@ -121,23 +118,13 @@ const WAIT_FOR_MESSAGE_ACTION = 'wait_for_message';
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
 const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
-const AGENT_NAME_OVERRIDES_BY_ID: Record<string, string> = {
-  'handshake-lucas-agent': 'Handy',
-};
-
 function resolveCanonicalAgentName(
   agentId: string | undefined,
   agentName: string | undefined
 ): string | undefined {
-  const normalizedId =
-    typeof agentId === 'string' && agentId.trim().length > 0
-      ? agentId.trim().toLowerCase()
-      : undefined;
-  if (normalizedId) {
-    const override = AGENT_NAME_OVERRIDES_BY_ID[normalizedId];
-    if (override) {
-      return override;
-    }
+  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(agentId);
+  if (enterpriseDisplayName) {
+    return enterpriseDisplayName;
   }
   if (typeof agentName !== 'string') {
     return undefined;
@@ -5387,14 +5374,6 @@ try {
               normalizedToolReason ?? undefined
             );
           }
-
-          try {
-            const desktopService = container.resolve(DesktopService);
-            await stopRecordingForSessionFromRegistry(requestSessionId);
-            await desktopService.stopRecordingForSession(requestSessionId);
-          } catch {
-            // Desktop service may not be available
-          }
         }
 
         verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
@@ -8773,7 +8752,7 @@ try {
         metadata,
       };
 
-      await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
       this.toolExecutionFileMap.set(options.toolExecutionId, toolFilePath);
       verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
 
@@ -8966,6 +8945,12 @@ try {
         completedAt: timestampIso,
         ...hiddenFlags,
       };
+      delete (mergedMetadata as Record<string, unknown>).pendingApproval;
+      delete (mergedMetadata as Record<string, unknown>).isPendingApproval;
+      delete (mergedMetadata as Record<string, unknown>).requestedAt;
+      delete (mergedMetadata as Record<string, unknown>).resolvedAt;
+      delete (mergedMetadata as Record<string, unknown>).chosenActionId;
+      (mergedMetadata as Record<string, unknown>).status = result?.isError ? 'error' : 'completed';
 
       const toolFileData = {
         request: existingStartData?.request ?? {
@@ -8978,7 +8963,7 @@ try {
         metadata: mergedMetadata,
       };
 
-      await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
       verboseLog(`📝 [AgentManagementService] Logged MCP tool to tool-use: ${toolFileName}`);
     } catch (error) {
       // Don't throw - logging failures shouldn't break tool execution
@@ -9079,7 +9064,7 @@ try {
       };
 
       // Must be sync since toolExecutionFileMap.set needs the file to exist
-      await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
       this.toolExecutionFileMap.set(pendingEntry.id, toolFilePath);
       verboseLog(
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
@@ -9364,10 +9349,10 @@ try {
     const toolTimeoutSeconds =
       toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
     const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
-    const geminiMinimumToolDurationMs = this.resolveGeminiMinimumToolDurationMs({
-      providerHint: agentConfig?.providerSettings?.chatProvider,
-      sessionPath,
-    });
+    // Do not apply Gemini timing smoothing after an explicit user approval.
+    // Once the user has approved a paused tool, the correct behavior is to
+    // execute and surface completion as soon as possible.
+    const geminiMinimumToolDurationMs = 0;
 
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
@@ -9388,9 +9373,17 @@ try {
       }
     );
 
-    // If the original execution owner is actively polling, skip execution here.
-    // NOTE: We use hasExecutionOwnerPollerBeforeConsume which was checked BEFORE consumePendingApproval
-    // to avoid race conditions where the poller unregisters after being notified
+    // If the original execution owner exists at all, approval must only resolve the waiter.
+    // The approve endpoint must not also execute the tool in-process, or the browser/public
+    // path can race the resumed waiter and execute the tool twice.
+    //
+    // The only time this approval path should execute the tool directly is when there is no
+    // execution owner anymore (for example after restart/recovery). Presence of a poller is
+    // enough to treat the original request as the single owner, regardless of whether it had
+    // already registered the active execution slot at this exact instant.
+    //
+    // NOTE: We use hasExecutionOwnerPollerBeforeConsume which was checked BEFORE
+    // consumePendingApproval to avoid races where the poller unregisters after being notified.
     if (hasExecutionOwnerPollerBeforeConsume && hasActiveExecutionBeforeConsume) {
       verboseLog(
         '⏭️ [AgentManagementService] Skipping tool execution - active poller will handle it:',
@@ -9404,15 +9397,14 @@ try {
     }
 
     if (hasExecutionOwnerPollerBeforeConsume && !hasActiveExecutionBeforeConsume) {
-      console.warn(
-        '⚠️ [AgentManagementService] Approval waiter existed without an active execution; executing fallback to avoid orphaned tool:',
-        {
-          toolExecutionId,
-          agentId,
-          toolName: resolvedToolId,
-          sessionId,
-        }
+      verboseLog(
+        '⏭️ [AgentManagementService] Approval waiter exists; deferring execution to the original request instead of fallback execution:',
+        { toolExecutionId, toolName: resolvedToolId, sessionId }
       );
+      return {
+        content: [{ type: 'text', text: 'Tool approval resolved for original request owner' }],
+        isError: false,
+      };
     }
 
     // Execute tool asynchronously in background - don't block the approval response
@@ -10491,7 +10483,7 @@ try {
         },
       };
 
-      await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
+      await writeSessionConfigFile(toolFilePath, toolFileData as Record<string, unknown>);
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool rejection:', error);
     }

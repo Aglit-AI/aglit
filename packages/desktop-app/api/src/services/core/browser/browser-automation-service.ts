@@ -873,7 +873,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return false;
     }
     const normalized = windowId.trim().toLowerCase();
-    return normalized.startsWith('electron-automation:') || normalized.startsWith('aglit-self:');
+    return normalized.startsWith('aglit-self:');
   }
 
   private isExtensionAutomationSession(

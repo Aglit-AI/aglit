@@ -6,6 +6,7 @@ import {
   RemoteDesktopWebRtcService,
   type RemoteDesktopWebRtcSessionTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-service.js';
+import { DesktopService } from '../services/core/desktop-automation-service.js';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];
@@ -15,6 +16,7 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
 }
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
+const getDesktopService = () => container.resolve(DesktopService);
 
 const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | undefined => {
   if (!body || typeof body !== 'object') {
@@ -296,6 +298,28 @@ export function addRemoteDesktopWebRtcRoutes(
       const session = webrtc.deleteSession(webrtcSessionId);
       if (!session || session.chatSessionId !== chatSessionId) {
         return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+
+      const resolvedAgentId =
+        typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '';
+      if (resolvedAgentId && session.streamId) {
+        try {
+          getDesktopService().stopInteractiveCapture({
+            agentId: resolvedAgentId,
+            sessionId: chatSessionId,
+            streamId: session.streamId,
+          });
+        } catch (error) {
+          console.warn(
+            `⚠️ [${logPrefix}] Failed to stop interactive capture for closed WebRTC session:`,
+            {
+              agentId: resolvedAgentId,
+              chatSessionId,
+              streamId: session.streamId,
+              error,
+            }
+          );
+        }
       }
 
       return res.json({

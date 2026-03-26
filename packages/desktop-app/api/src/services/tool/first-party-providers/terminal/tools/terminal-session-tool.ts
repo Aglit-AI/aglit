@@ -203,7 +203,7 @@ export class TerminalSessionTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): CallToolResult {
-    const reason = extractReasonFromArgs(args, 'List terminal IDs');
+    const reason = extractReasonFromArgs(args, 'List terminal window IDs');
     const contextSessionId =
       typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
         ? context.sessionId.trim()
@@ -219,7 +219,7 @@ export class TerminalSessionTool {
         content: [
           {
             type: 'text',
-            text: 'sessionId is required to list terminal IDs. Provide tool context with sessionId.',
+            text: 'sessionId is required to list terminal window IDs. Provide tool context with sessionId.',
           },
         ],
         isError: true,
@@ -236,8 +236,8 @@ export class TerminalSessionTool {
     const terminalIds = terminalService.getTerminalIds(sessionId);
     const responseText =
       terminalIds.length > 0
-        ? `Terminal IDs for session \`${sessionId}\`:\n${terminalIds.map(id => `- \`${id}\``).join('\n')}`
-        : `No terminal IDs found for session \`${sessionId}\`.`;
+        ? `Terminal window IDs for session \`${sessionId}\`:\n${terminalIds.map(id => `- \`${id}\``).join('\n')}`
+        : `No terminal window IDs found for session \`${sessionId}\`.`;
 
     const result: CallToolResult = {
       content: [{ type: 'text', text: responseText }],

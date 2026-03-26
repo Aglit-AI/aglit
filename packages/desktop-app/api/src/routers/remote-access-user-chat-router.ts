@@ -22,6 +22,7 @@ import {
   mcpOAuthSecurity,
 } from '../middleware/remote-api-access-security-middleware.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
+import { resolveEnterpriseAgentDisplayName } from '../services/agent/enterprise-agent-display-name.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { ConversationSearchService } from '../services/chat/conversation-search-service.js';
 import {
@@ -2377,9 +2378,30 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       const encryptionKey = req.encryptionKey ?? null;
       const remoteSessionService = encryptionKey ? container.resolve(RemoteSessionService) : null;
 
+      let cleanedUp = false;
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      const upstreamAbortController = new AbortController();
+      const cleanup = () => {
+        if (cleanedUp) {
+          return;
+        }
+        cleanedUp = true;
+        upstreamAbortController.abort();
+        if (reader) {
+          void reader.cancel().catch(() => {
+            /* ignore */
+          });
+        }
+      };
+
+      req.on('close', cleanup);
+      req.on('aborted', cleanup);
+      res.on('close', cleanup);
+
       try {
         const response = await fetch(targetUrl, {
           method: 'GET',
+          signal: upstreamAbortController.signal,
           headers: {
             Accept: 'text/event-stream',
             'Cache-Control': 'no-cache',
@@ -2407,7 +2429,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
         res.flushHeaders();
 
-        const reader = response.body?.getReader();
+        reader = response.body?.getReader() ?? null;
         if (!reader) {
           return res.status(502).json({ success: false, error: 'No response body' });
         }
@@ -2417,8 +2439,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const pump = async () => {
           try {
             while (true) {
-              const { done, value } = await reader.read();
+              const activeReader = reader;
+              if (!activeReader) {
+                break;
+              }
+              const { done, value } = await activeReader.read();
               if (done) {
+                cleanup();
                 res.end();
                 break;
               }
@@ -2467,6 +2494,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               }
             }
           } catch (error) {
+            cleanup();
             console.warn('⚠️ [UserChat] Session events stream proxy error:', error);
             if (!res.writableEnded) {
               res.end();
@@ -2474,12 +2502,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           }
         };
 
-        req.on('close', () => {
-          reader.cancel().catch(() => {});
-        });
-
         await pump();
       } catch (error) {
+        cleanup();
         console.error('❌ [UserChat] Failed to proxy session events stream:', error);
         console.error('   Target URL was:', targetUrl);
         console.error('   SERVER_PORT:', process.env.SERVER_PORT, 'PORT:', process.env.PORT);
@@ -3110,7 +3135,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
             return {
               id: resolvedAgent?.id || agent.id,
-              name: resolvedAgent?.name || agent.id,
+              name:
+                resolvedAgent?.name ||
+                resolveEnterpriseAgentDisplayName(resolvedAgent?.id || agent.id) ||
+                agent.id,
               shortDescription,
               description: resolvedAgent?.description || '',
               picture: resolvedAgent?.picture || null,

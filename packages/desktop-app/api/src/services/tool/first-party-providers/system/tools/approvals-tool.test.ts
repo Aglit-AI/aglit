@@ -47,6 +47,7 @@ describe('ApprovalsTool', () => {
         Array.from(pendingById.values()).filter(entry => entry.sessionId === _sessionId)
       ),
       listAllPendingApprovals: jest.fn(() => Array.from(pendingById.values())),
+      rehydratePendingApproval: jest.fn().mockResolvedValue(null),
     } as any;
 
     const agentManagementService = {
@@ -87,6 +88,7 @@ describe('ApprovalsTool', () => {
     const sessionId = 'session-approve-stale';
     const toolApprovalService = {
       listPendingApprovalsForSession: jest.fn(() => []),
+      rehydratePendingApproval: jest.fn().mockResolvedValue(null),
     } as any;
     const agentManagementService = {
       approvePendingTool: jest.fn(),
@@ -116,6 +118,7 @@ describe('ApprovalsTool', () => {
     const sessionId = 'session-reject-stale';
     const toolApprovalService = {
       listPendingApprovalsForSession: jest.fn(() => []),
+      rehydratePendingApproval: jest.fn().mockResolvedValue(null),
     } as any;
     const agentManagementService = {
       rejectPendingTool: jest.fn(),

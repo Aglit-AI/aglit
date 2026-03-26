@@ -187,7 +187,7 @@ export class ViewTerminalTool {
 Terminal ID \`${windowId}\` does not exist or has been closed.
 
 **Available terminals:**
-Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal IDs for this session.`,
+Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal window IDs for this session.`,
             },
           ],
           isError: true,
@@ -232,7 +232,7 @@ Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal IDs for this ses
 - Session output buffer has been cleared
 - Tmux session has ended
 
-Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal IDs for this session.`,
+Use \`p1_terminal\` with \`{"action":"list"}\` to list terminal window IDs for this session.`,
           },
         ],
         isError: true,
@@ -752,7 +752,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
 
 Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
 
-Use \`p1_terminal\` with \`{"action":"list"}\` to find available terminal IDs, then attach with the appropriate tool.${availableText}`,
+Use \`p1_terminal\` with \`{"action":"list"}\` to find available terminal window IDs, then attach with the appropriate tool.${availableText}`,
           },
         ],
         isError: true,

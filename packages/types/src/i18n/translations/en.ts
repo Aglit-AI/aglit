@@ -487,7 +487,7 @@ export const en = {
           seatsLabel: 'Enterprise Pro Seats',
           addSeatsTitle: 'Add Enterprise Pro Seats',
           addSeatsDescription:
-            "Increase your Enterprise Pro seat allocation. Billing is prorated and tracks the total seat quantity on your Enterprise Pro subscription.",
+            'Increase your Enterprise Pro seat allocation. Billing is prorated and tracks the total seat quantity on your Enterprise Pro subscription.',
           addSeatsCta: 'Add {{count}} Seat',
           addSeatsCta_other: 'Add {{count}} Seats',
           features: {
@@ -3224,7 +3224,7 @@ export const en = {
       openFileWarning:
         'Opening files can execute code or launch applications. Only approve if you trust this file and its source.',
       // Terminal tool requests - additional
-      listTerminalSessions: 'List Terminal Sessions',
+      listTerminalSessions: 'List Terminal Window IDs',
       viewTerminal: 'View Terminal',
       // Desktop tool requests
       moveCursor: 'Move Cursor',
@@ -3268,7 +3268,7 @@ export const en = {
       focusWindow: 'Focus {{target}}',
       getCursorPosition: 'Get Cursor Position',
       getDisplayInfo: 'Get Display Info',
-      listOpenApps: 'List Open Apps',
+      listOpenApps: 'Get Open Apps',
       getMenuStructure: 'Get Menu Structure',
       getMenuStructureFor: 'for {{appId}}',
       setWindowBounds: 'Set Window Bounds',
@@ -4514,17 +4514,14 @@ export const en = {
           'Enable webhooks here and generate an API key for your Slack app.',
         devModeStepPublicUrl:
           'Slack cannot reach localhost directly. Expose your local server through a public tunnel (for example Cloudflare Tunnel).',
-        devModeStepRequestUrlPrefix:
-          'Set Slack Event Subscriptions Request URL to',
+        devModeStepRequestUrlPrefix: 'Set Slack Event Subscriptions Request URL to',
         devModeStepSendMessage:
           'Send a message in the subscribed channel and verify a task run appears in the run history.',
         prodModeTitle: 'Prod mode verification (cloud endpoint)',
         prodModeStepDeploy:
           'Use your production webhook URL from this panel (cloud/remote access endpoint).',
-        prodModeStepRequestUrlPrefix:
-          'Set the production Slack Event Subscriptions Request URL to',
-        prodModeStepMention:
-          'Mention or message the Slack bot in a subscribed channel.',
+        prodModeStepRequestUrlPrefix: 'Set the production Slack Event Subscriptions Request URL to',
+        prodModeStepMention: 'Mention or message the Slack bot in a subscribed channel.',
         prodModeStepVerifyReply:
           'Verify the task run completes and bot replies/clarifications post in Slack.',
         socketModeTitle: 'Local verification with Slack Socket Mode',
@@ -5722,7 +5719,7 @@ export const en = {
         toLabel: 'To:',
       },
       terminal: {
-        snapshot: 'Terminal Snapshot',
+        snapshot: 'Terminal',
         terminalLabel: 'Terminal:',
         commandsCapturedLabel: 'Commands captured:',
       },

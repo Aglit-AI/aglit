@@ -40,6 +40,7 @@ interface RemoteDesktopWebRtcSession {
 // Keep stale sessions short-lived so abandoned remote viewers do not leave
 // capture loops running indefinitely.
 const SESSION_TTL_MS = 90 * 1000;
+const SESSION_CREATE_DEDUPE_WINDOW_MS = 5 * 1000;
 const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
 
 const randomId = (): string =>
@@ -128,7 +129,10 @@ export class RemoteDesktopWebRtcService {
       }
       const parsed = JSON.parse(raw) as Partial<PersistedRemoteDesktopWebRtcState>;
       const entries =
-        parsed && typeof parsed === 'object' && parsed.sessions && typeof parsed.sessions === 'object'
+        parsed &&
+        typeof parsed === 'object' &&
+        parsed.sessions &&
+        typeof parsed.sessions === 'object'
           ? Object.entries(parsed.sessions)
           : [];
       return new Map(
@@ -162,10 +166,7 @@ export class RemoteDesktopWebRtcService {
       for (const [sessionId, session] of this.sessions) {
         const prior = merged.get(sessionId);
         const existingSession = existing.get(sessionId);
-        merged.set(
-          sessionId,
-          this.mergeSessions(prior ?? existingSession ?? session, session)
-        );
+        merged.set(sessionId, this.mergeSessions(prior ?? existingSession ?? session, session));
       }
 
       const payload: PersistedRemoteDesktopWebRtcState = {
@@ -206,6 +207,56 @@ export class RemoteDesktopWebRtcService {
     this.cleanupExpiredSessions(now);
   }
 
+  private normalizeTargetValue(value: string | number | null | undefined): string {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(value);
+    }
+    if (typeof value === 'string') {
+      return value.trim();
+    }
+    return '';
+  }
+
+  private targetsMatch(
+    left?: RemoteDesktopWebRtcSessionTarget,
+    right?: RemoteDesktopWebRtcSessionTarget
+  ): boolean {
+    return (
+      this.normalizeTargetValue(left?.streamType) ===
+        this.normalizeTargetValue(right?.streamType) &&
+      this.normalizeTargetValue(left?.appId) === this.normalizeTargetValue(right?.appId) &&
+      this.normalizeTargetValue(left?.appName) === this.normalizeTargetValue(right?.appName) &&
+      this.normalizeTargetValue(left?.windowId) === this.normalizeTargetValue(right?.windowId) &&
+      this.normalizeTargetValue(left?.windowTitle) ===
+        this.normalizeTargetValue(right?.windowTitle) &&
+      this.normalizeTargetValue(left?.displayId) === this.normalizeTargetValue(right?.displayId)
+    );
+  }
+
+  private findReusableSession(
+    chatSessionId: string,
+    streamId: string,
+    target: RemoteDesktopWebRtcSessionTarget | undefined,
+    now: number
+  ): RemoteDesktopWebRtcSession | null {
+    let newestMatch: RemoteDesktopWebRtcSession | null = null;
+    for (const session of this.sessions.values()) {
+      if (session.chatSessionId !== chatSessionId || session.streamId !== streamId) {
+        continue;
+      }
+      if (!this.targetsMatch(session.target, target)) {
+        continue;
+      }
+      if (now - session.createdAt > SESSION_CREATE_DEDUPE_WINDOW_MS) {
+        continue;
+      }
+      if (!newestMatch || session.createdAt > newestMatch.createdAt) {
+        newestMatch = session;
+      }
+    }
+    return newestMatch;
+  }
+
   private cleanupExpiredSessions(now = Date.now()): void {
     let removed = false;
     for (const [id, session] of this.sessions) {
@@ -226,6 +277,12 @@ export class RemoteDesktopWebRtcService {
   ): RemoteDesktopWebRtcSession {
     this.syncSessions();
     const now = Date.now();
+    const reusableSession = this.findReusableSession(chatSessionId, streamId, target, now);
+    if (reusableSession) {
+      reusableSession.updatedAt = now;
+      this.persistSessionsToDisk();
+      return reusableSession;
+    }
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
       chatSessionId,
@@ -330,12 +387,10 @@ export class RemoteDesktopWebRtcService {
     const session = this.getSession(sessionId);
     if (!session) return null;
 
-    // Viewer polling acts as a heartbeat for active sessions.
-    // Do not refresh on host-only polling so abandoned viewers can expire quickly.
-    if (forRole === 'viewer') {
-      session.updatedAt = Date.now();
-      this.persistSessionsToDisk();
-    }
+    // Polling from either side is an activity heartbeat for the session.
+    // If either host or viewer is still polling, the session is still active.
+    session.updatedAt = Date.now();
+    this.persistSessionsToDisk();
 
     const oppositeRole: WebRtcRole = forRole === 'host' ? 'viewer' : 'host';
     const events = session.events.filter(
