@@ -543,6 +543,16 @@ export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
 
 export const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_REQUIRED_TOOL_IDS: readonly ToolId[] = ['p1_widget'];
+const ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS: readonly ToolId[] = [
+  'custom_web_gmail',
+  'custom_web_google',
+  'custom_web_google_analytics',
+  'custom_web_google_calendar',
+  'custom_web_google_docs',
+  'custom_web_google_search_console',
+  'custom_web_google_sheets',
+  'custom_web_google_slides',
+];
 
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
 const rootAgentToolSet = new Set<ToolId>(
@@ -551,6 +561,9 @@ const rootAgentToolSet = new Set<ToolId>(
   )
 );
 for (const toolId of ROOT_AGENT_REQUIRED_TOOL_IDS) {
+  rootAgentToolSet.add(toolId);
+}
+for (const toolId of ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS) {
   rootAgentToolSet.add(toolId);
 }
 export const ROOT_AGENT_TOOLS: ToolId[] = Array.from(rootAgentToolSet).sort();
@@ -606,7 +619,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 124, // Bump to trigger packaged prompt refresh
+  version: 125, // Bump to trigger packaged prompt/tool refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

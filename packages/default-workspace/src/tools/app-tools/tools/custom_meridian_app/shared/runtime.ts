@@ -4,7 +4,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { resolveToolInput } from './args';
+import { resolveToolInput } from './args.js';
 
 // Minimal Local SDK IPC client for action-tools.
 // We intentionally keep this dependency-free (no @aglit-ai/sdk import) because action-tools are
@@ -443,11 +443,15 @@ export type WebToolOutputFileRef = {
 type WebToolExecutionState = {
   windowId?: string;
   tabId?: string;
+  electronBrowserSessionIds: Set<string>;
+  electronBrowserWindowIds: Set<string>;
   childToolErrors: WebToolChildError[];
   recentToolCalls: WebToolCallTrace[];
 };
 
 const webToolExecutionState: WebToolExecutionState = {
+  electronBrowserSessionIds: new Set<string>(),
+  electronBrowserWindowIds: new Set<string>(),
   childToolErrors: [],
   recentToolCalls: [],
 };
@@ -677,6 +681,38 @@ const setTabId = (value: unknown): void => {
   if (resolved) {
     webToolExecutionState.tabId = resolved;
   }
+};
+
+const isElectronAutomationRuntimeValue = (value: unknown): boolean => {
+  if (typeof value !== 'string') return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'electron-automation' || normalized === 'electron_automation';
+};
+
+const markElectronBrowserContext = (params: { sessionId?: unknown; windowId?: unknown }): void => {
+  const sessionId = toNonEmptyIdentifier(params.sessionId);
+  const windowId = toNonEmptyIdentifier(params.windowId);
+  if (sessionId) {
+    webToolExecutionState.electronBrowserSessionIds.add(sessionId);
+  }
+  if (windowId) {
+    webToolExecutionState.electronBrowserWindowIds.add(windowId);
+  }
+};
+
+const isTrackedElectronBrowserContext = (params: {
+  sessionId?: unknown;
+  windowId?: unknown;
+}): boolean => {
+  const sessionId = toNonEmptyIdentifier(params.sessionId);
+  if (sessionId && webToolExecutionState.electronBrowserSessionIds.has(sessionId)) {
+    return true;
+  }
+  const windowId = toNonEmptyIdentifier(params.windowId);
+  if (windowId && webToolExecutionState.electronBrowserWindowIds.has(windowId)) {
+    return true;
+  }
+  return false;
 };
 
 const seedExecutionStateFromToolInput = (): void => {
@@ -1090,6 +1126,8 @@ export const getWebToolRuntimeState = (): {
 export const resetWebToolRuntimeState = (): void => {
   delete webToolExecutionState.windowId;
   delete webToolExecutionState.tabId;
+  webToolExecutionState.electronBrowserSessionIds.clear();
+  webToolExecutionState.electronBrowserWindowIds.clear();
   webToolExecutionState.childToolErrors.length = 0;
   webToolExecutionState.recentToolCalls.length = 0;
   hasSeededExecutionStateFromInput = false;
@@ -1798,6 +1836,13 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     const explicitWindowId = toNonEmptyIdentifier(requestArgs.windowId);
     const trackedTabId = toNonEmptyIdentifier(webToolExecutionState.tabId);
     const includeAllWindows = requestArgs.includeAllWindows === true;
+    const explicitSessionId = toNonEmptyIdentifier(requestArgs.sessionId);
+    const isElectronBrowserContext =
+      isElectronAutomationRuntimeValue(requestArgs.runtime) ||
+      isTrackedElectronBrowserContext({
+        sessionId: explicitSessionId,
+        windowId: explicitWindowId,
+      });
 
     if (Object.prototype.hasOwnProperty.call(requestArgs, 'reuseWindowId')) {
       delete requestArgs.reuseWindowId;
@@ -1829,7 +1874,12 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
 
     // Browser actions are tab-scoped: callers must pass tabId explicitly.
     if (action && action !== 'navigate') {
-      if (!includeAllWindows && browserActionRequiresTabId(action) && !explicitTabId) {
+      if (
+        !includeAllWindows &&
+        browserActionRequiresTabId(action) &&
+        !isElectronBrowserContext &&
+        !explicitTabId
+      ) {
         throw new Error(
           `tabId is required for p1_browser action "${action}". Provide tabId explicitly.`
         );
@@ -1954,11 +2004,27 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       console.error(`[runTool] ${request.toolName} completed`);
     }
     assertToolResultSucceeded(result);
+    const unwrappedResult = unwrapToolResult({ data: result } as any);
     const browserTargetFromResult = extractBrowserTargetFromPayload(result);
     const windowIdFromResult = browserTargetFromResult.windowId || undefined;
     const tabIdFromResult = browserTargetFromResult.tabId || undefined;
     setWindowId(browserTargetFromResult.windowId);
     setTabId(browserTargetFromResult.tabId);
+    const resultRecord =
+      unwrappedResult && typeof unwrappedResult === 'object'
+        ? (unwrappedResult as Record<string, unknown>)
+        : null;
+    const resultRuntime = resultRecord?.runtime;
+    const resultAction = toNonEmptyString(resultRecord?.action);
+    if (
+      request.toolName === 'p1_browser' &&
+      (isElectronAutomationRuntimeValue(resultRuntime) || resultAction === 'attach_debugger')
+    ) {
+      markElectronBrowserContext({
+        sessionId: resultRecord?.sessionId ?? requestArgs.sessionId ?? sessionId,
+        windowId: windowIdFromResult || requestArgs.windowId,
+      });
+    }
     const finishedAtMs = Date.now();
     appendToolCallTrace({
       callId,

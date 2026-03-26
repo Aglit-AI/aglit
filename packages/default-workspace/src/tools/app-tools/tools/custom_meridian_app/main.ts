@@ -18,16 +18,16 @@
  */
 import os from 'node:os';
 import path from 'node:path';
-import { resolveToolInput } from './shared/args';
-import { runTool, sleep, unwrapToolResult } from './shared/runtime';
-import { runViewAction } from './actions/view';
-import { runOpenAction } from './actions/open';
-import { runAskMeridianAction } from './actions/ask-meridian';
-import { runSendMessageAction } from './actions/send-message';
-import { runClickAction } from './actions/click';
-import { runTypeAction } from './actions/type';
-import { runExportCsvAction } from './actions/export-csv';
-import { runGetChatHistoryAction } from './actions/get-chat-history';
+import { resolveToolInput } from './shared/args.js';
+import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
+import { runViewAction } from './actions/view.js';
+import { runOpenAction } from './actions/open.js';
+import { runAskMeridianAction } from './actions/ask-meridian.js';
+import { runSendMessageAction } from './actions/send-message.js';
+import { runClickAction } from './actions/click.js';
+import { runTypeAction } from './actions/type.js';
+import { runExportCsvAction } from './actions/export-csv.js';
+import { runGetChatHistoryAction } from './actions/get-chat-history.js';
 
 type MeridianAppAction =
   | 'view'
@@ -100,7 +100,7 @@ type MeridianAppOutput = {
 };
 
 // Bundle ID for Meridian AI desktop app
-const APP_ID = 'com.meridian.desktop.staging';
+const APP_ID = 'com.meridian.desktop';
 
 const DEFAULT_WAIT_MS = 500;
 const MAX_WAIT_MS = 10000;

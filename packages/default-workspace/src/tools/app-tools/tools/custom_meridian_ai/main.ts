@@ -1,9 +1,9 @@
 #!/usr/bin/env -S npx ts-node
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { resolveToolInput } from '../custom_meridian_app/shared/args';
-import { runTool, sleep, unwrapToolResult } from '../custom_meridian_app/shared/runtime';
-import { runAskMeridianAction } from './actions/ask-meridian';
+import { resolveToolInput } from '../custom_meridian_app/shared/args.js';
+import { runTool, sleep, unwrapToolResult } from '../custom_meridian_app/shared/runtime.js';
+import { runAskMeridianAction } from './actions/ask-meridian.js';
 
 type MeridianAiAction = 'ask_meridian';
 
@@ -196,30 +196,41 @@ const askMeridian = async (input: MeridianAiInput): Promise<MeridianAiOutput> =>
 
   const appPath = input.appPath || DEFAULT_APP_PATH;
   const bundleId = resolveBundleId(appPath, input.bundleId);
-  const windowId = `electron-automation:${bundleId}`;
 
   openMeridianApp(appPath);
   await sleep(800);
 
-  await runTool({
+  const openResponse = await runTool({
+    toolName: 'p1_desktop',
+    args: { action: 'open', appId: bundleId },
+    reason: 'Open Meridian app and resolve its real window id',
+  });
+  const openResult = unwrapToolResult(openResponse) || {};
+  const windowId = parseString(openResult.windowId);
+  if (!windowId) {
+    throw new Error('Meridian open did not return a real windowId.');
+  }
+
+  const attachResponse = await runTool({
     toolName: 'p1_browser',
     args: {
-      action: 'navigate',
-      runtime: 'electron-automation',
+      action: 'attach_debugger',
       windowId,
-      electronAutomationAppId: bundleId,
       openInBackground: true,
       background: true,
       active: false,
     },
-    reason: 'Attach browser automation to Meridian app via CDP',
+    reason: 'Attach browser automation to the real Meridian window via CDP',
   });
+  const attachResult = unwrapToolResult(attachResponse) || {};
+  const browserSessionId = parseString(attachResult.sessionId);
 
   const beforeViewResponse = await runTool({
     toolName: 'p1_browser',
     args: {
       action: 'view',
       windowId,
+      ...(browserSessionId ? { sessionId: browserSessionId } : {}),
     },
     reason: 'Capture Meridian view before sending message',
   });
@@ -233,6 +244,7 @@ const askMeridian = async (input: MeridianAiInput): Promise<MeridianAiOutput> =>
     args: {
       action: 'click',
       windowId,
+      ...(browserSessionId ? { sessionId: browserSessionId } : {}),
       x: clickTarget.x,
       y: clickTarget.y,
       ...(imageSize.width && imageSize.height
@@ -249,6 +261,7 @@ const askMeridian = async (input: MeridianAiInput): Promise<MeridianAiOutput> =>
     args: {
       action: 'type_text',
       windowId,
+      ...(browserSessionId ? { sessionId: browserSessionId } : {}),
       text: input.message,
       submit_command: true,
     },
@@ -262,6 +275,7 @@ const askMeridian = async (input: MeridianAiInput): Promise<MeridianAiOutput> =>
     args: {
       action: 'view',
       windowId,
+      ...(browserSessionId ? { sessionId: browserSessionId } : {}),
     },
     reason: 'Capture Meridian view after message submission',
   });
