@@ -119,7 +119,6 @@ export function useToolApprovalUI({
   pendingToolApproval,
   approvingToolId,
   rejectingToolId,
-  isVoiceMode,
   autoApproveTools,
   avatarOverlayActive,
   liveStreams,
@@ -155,9 +154,11 @@ export function useToolApprovalUI({
 
   const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
+  const lastAutoOpenedApprovalIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!effectivePendingApprovalId) {
+      lastAutoOpenedApprovalIdRef.current = null;
       if (dismissedApprovalId !== null) {
         setDismissedApprovalId(null);
       }
@@ -172,10 +173,19 @@ export function useToolApprovalUI({
   }, [dismissedApprovalId, effectivePendingApprovalId, showAvatarApprovalDialog]);
 
   useEffect(() => {
-    if (!isVoiceMode && showAvatarApprovalDialog) {
-      setShowAvatarApprovalDialog(false);
+    if (!effectivePendingApproval || effectivePendingApproval.status !== 'pending') {
+      return;
     }
-  }, [isVoiceMode, showAvatarApprovalDialog]);
+    const approvalId = effectivePendingApproval.id;
+    if (!approvalId) {
+      return;
+    }
+    if (lastAutoOpenedApprovalIdRef.current === approvalId) {
+      return;
+    }
+    lastAutoOpenedApprovalIdRef.current = approvalId;
+    setShowAvatarApprovalDialog(true);
+  }, [effectivePendingApproval]);
 
   const dismissApproval = useCallback(() => {
     if (effectivePendingApprovalId) {
@@ -337,7 +347,7 @@ export function useToolApprovalUI({
           pendingApprovalIsExecuteToolsBatch ||
           !autoApproveTools) &&
         dismissedApprovalId !== effectivePendingApprovalId &&
-        (!isVoiceMode || showAvatarApprovalDialog) &&
+        showAvatarApprovalDialog &&
         !avatarOverlayActive
       ),
     [
@@ -346,7 +356,6 @@ export function useToolApprovalUI({
       dismissedApprovalId,
       effectivePendingApproval,
       effectivePendingApprovalId,
-      isVoiceMode,
       pendingApprovalIsExecuteToolsBatch,
       showAvatarApprovalDialog,
     ]

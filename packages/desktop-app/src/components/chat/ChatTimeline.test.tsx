@@ -185,10 +185,7 @@ describe('ChatTimeline', () => {
     // Note: pendingToolApproval is now read from stores via useTextChatTimelineController.
     // To test this, we need to update the mock to return a pending approval.
     // For now, just verify the component renders without errors.
-    const onOpenApprovalDialog = jest.fn();
-    const { cleanup } = await renderTimeline(
-      <ChatTimeline {...baseProps()} onOpenApprovalDialog={onOpenApprovalDialog} />
-    );
+    const { cleanup } = await renderTimeline(<ChatTimeline {...baseProps()} />);
 
     // Without mocking store to return pendingApproval, banner won't show
     // This is a structural test to ensure component works with new props

@@ -291,7 +291,13 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       }
       return true;
     });
-    if (pendingExecutions.length > 0) {
+    const hasPendingApprovalHint = Boolean(
+      storeActiveSession?.hasPendingApproval ||
+      currentSession?.sessionContext?.hasPendingApproval ||
+      initialSession?.sessionContext?.hasPendingApproval
+    );
+
+    if (hasPendingApprovalHint && pendingExecutions.length > 0) {
       const latestPendingExecution =
         [...pendingExecutions].reverse().find(isExecuteToolsPendingExecution) ??
         pendingExecutions[pendingExecutions.length - 1];
@@ -311,11 +317,6 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       }
     }
 
-    const hasPendingApprovalHint = Boolean(
-      storeActiveSession?.hasPendingApproval ||
-      currentSession?.sessionContext?.hasPendingApproval ||
-      initialSession?.sessionContext?.hasPendingApproval
-    );
     if (!hasPendingApprovalHint) {
       delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];
       return;

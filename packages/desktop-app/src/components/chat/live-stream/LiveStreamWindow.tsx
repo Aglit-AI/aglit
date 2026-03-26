@@ -21,6 +21,8 @@ import { getWebRtcLiveStreamKey, requestWebRtcRetryForStream } from './webRtcLiv
 
 export type { LiveStreamWindowVariant, StartFrameSpec };
 
+const autoRequestedWebRtcStreamKeys = new Set<string>();
+
 /**
  * Props for the main LiveStreamWindow discriminator component.
  * Extends base props with optional callbacks for stream-specific interactions.
@@ -135,7 +137,12 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
 
   useEffect(() => {
     const shouldAutoRequest = shouldAutoRequestWebRtc();
-    if (shouldAutoRequest) {
+    if (
+      shouldAutoRequest &&
+      webRtcStreamKey &&
+      !autoRequestedWebRtcStreamKeys.has(webRtcStreamKey)
+    ) {
+      autoRequestedWebRtcStreamKeys.add(webRtcStreamKey);
       requestWebRtcRetryForStream(webRtcStreamKey);
       setSelectedStartFrame(null);
     }

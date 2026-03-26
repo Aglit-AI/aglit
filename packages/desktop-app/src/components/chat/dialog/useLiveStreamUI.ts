@@ -22,6 +22,7 @@ import {
   getVisualFrames,
   hasUniqueStreamTargetTuple,
   isFileStream,
+  isStreamRunning,
   isTerminalStream,
   streamMatchesTargetTuple,
 } from '../../../stores/liveStreamStore';
@@ -130,6 +131,7 @@ export function useLiveStreamUI({
   const [startingPublicDesktopStream, setStartingPublicDesktopStream] = useState(false);
   const [publicDesktopStreamError, setPublicDesktopStreamError] = useState<string | null>(null);
   const publicDesktopAutostartSessionRef = useRef<string | null>(null);
+  const publicDesktopHydrationSessionRef = useRef<string | null>(null);
   const pendingDesktopOpenRef = useRef(false);
   const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipPersistedRestoreRef = useRef(false);
@@ -622,11 +624,23 @@ export function useLiveStreamUI({
     if (!targetSessionId) {
       return;
     }
-    if (desktopStream?.streamId) {
+    const desktopStreamFrameCount = desktopStream ? getVisualFrames(desktopStream).length : 0;
+    const hasRunningDesktopStream = Boolean(desktopStream && isStreamRunning(desktopStream));
+    const hasReadyDesktopStream = hasRunningDesktopStream && desktopStreamFrameCount > 0;
+    if (
+      hasRunningDesktopStream &&
+      !hasReadyDesktopStream &&
+      publicDesktopHydrationSessionRef.current !== targetSessionId
+    ) {
+      publicDesktopHydrationSessionRef.current = targetSessionId;
+      forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
+    }
+    if (hasReadyDesktopStream && desktopStream?.streamId) {
       if (!activeStreamId) {
         setActiveStreamId(desktopStream.streamId);
       }
       publicDesktopAutostartSessionRef.current = targetSessionId;
+      publicDesktopHydrationSessionRef.current = targetSessionId;
       return;
     }
     if (startingPublicDesktopStream) {
@@ -643,7 +657,11 @@ export function useLiveStreamUI({
     });
   }, [
     activeStreamId,
+    agentId,
     desktopStream?.streamId,
+    desktopStream?.status,
+    desktopStream?.frames,
+    forceHydrateLiveStreams,
     isPublicLayout,
     resolveStreamSessionId,
     setActiveStreamId,
@@ -659,7 +677,11 @@ export function useLiveStreamUI({
     }
 
     if (isPublicLayout) {
-      if (desktopStream?.streamId) {
+      if (
+        desktopStream?.streamId &&
+        isStreamRunning(desktopStream) &&
+        getVisualFrames(desktopStream).length > 0
+      ) {
         setActiveStreamId(desktopStream.streamId);
         setPublicDesktopStreamError(null);
         return;

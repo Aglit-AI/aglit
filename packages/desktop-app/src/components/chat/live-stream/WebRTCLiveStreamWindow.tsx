@@ -475,7 +475,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
-  if (!shouldUseDedicatedWebRtc || (fallbackToFrames && allowFrameFallback)) {
+  if (
+    !shouldUseDedicatedWebRtc ||
+    (allowFrameFallback &&
+      (fallbackToFrames || (Boolean(webRtcUnavailableMessage) && visualFrames.length > 0)))
+  ) {
     return <VisualLiveStreamWindow {...props} />;
   }
 

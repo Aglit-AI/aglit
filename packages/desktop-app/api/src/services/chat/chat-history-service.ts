@@ -2198,20 +2198,11 @@ export class ChatHistoryService {
         awaitingUserMessage: effectiveAwaitingUserMessage,
       });
     }
-    const totalToolExecutions = allToolExecutions.length;
-    const pagedToolExecutions = paginateFromNewest(allToolExecutions, {
-      limit: options.toolExecutionLimit,
-      offset: options.toolExecutionOffset,
-    });
-    const toolExecutions = options.includeToolExecutions
-      ? this.stripFullToolDataForProjection(pagedToolExecutions.items, options.includeFullToolData)
-      : [];
-
     // Always check allToolExecutions for paused action, even when not including full tool data
     // This ensures status is accurate for summary views that don't need full tool execution details
     let pausedAction: SessionPausedAction | null = null;
+    const resolvedApprovalTargetIds = new Set<string>();
     if (allToolExecutions.length > 0) {
-      const resolvedApprovalTargetIds = new Set<string>();
       for (const execution of allToolExecutions) {
         if (execution.toolName !== 'p1_approvals') {
           continue;
@@ -2302,6 +2293,71 @@ export class ChatHistoryService {
         }
       }
     }
+
+    if (allToolExecutions.length > 0) {
+      const activePendingApprovalId = pausedAction?.id ?? null;
+      const normalizeHistoricalApprovalState = (
+        execution: ToolExecutionRecord
+      ): ToolExecutionRecord => {
+        const isActivePendingApproval = activePendingApprovalId === execution.id;
+        if (isActivePendingApproval) {
+          return execution;
+        }
+
+        const metadata =
+          execution.metadata && typeof execution.metadata === 'object'
+            ? ({ ...(execution.metadata as Record<string, unknown>) } as Record<string, unknown>)
+            : undefined;
+        const normalizedApprovalStatus =
+          execution.approvalStatus === 'pending'
+            ? resolvedApprovalTargetIds.has(execution.id)
+              ? 'approved'
+              : undefined
+            : execution.approvalStatus;
+        const metadataApprovalStatus =
+          typeof metadata?.approvalStatus === 'string'
+            ? metadata.approvalStatus.trim().toLowerCase()
+            : '';
+        if (metadataApprovalStatus === 'pending' || metadataApprovalStatus === 'pending_approval') {
+          if (resolvedApprovalTargetIds.has(execution.id)) {
+            metadata!.approvalStatus = 'approved';
+          } else {
+            delete metadata!.approvalStatus;
+          }
+        }
+
+        const metadataStatus =
+          typeof metadata?.status === 'string' ? metadata.status.trim().toLowerCase() : '';
+        if (metadataStatus === 'pending' || metadataStatus === 'pending_approval') {
+          metadata!.status = execution.isError ? 'error' : 'completed';
+        }
+
+        const toolExecutionContext =
+          execution.toolExecutionContext &&
+          typeof execution.toolExecutionContext === 'object' &&
+          execution.toolExecutionContext.status === 'pending'
+            ? { ...execution.toolExecutionContext, status: 'completed' as const }
+            : execution.toolExecutionContext;
+
+        return {
+          ...execution,
+          approvalStatus: normalizedApprovalStatus,
+          metadata,
+          toolExecutionContext,
+        };
+      };
+
+      allToolExecutions = allToolExecutions.map(normalizeHistoricalApprovalState);
+    }
+
+    const totalToolExecutions = allToolExecutions.length;
+    const pagedToolExecutions = paginateFromNewest(allToolExecutions, {
+      limit: options.toolExecutionLimit,
+      offset: options.toolExecutionOffset,
+    });
+    const toolExecutions = options.includeToolExecutions
+      ? this.stripFullToolDataForProjection(pagedToolExecutions.items, options.includeFullToolData)
+      : [];
 
     // Use messages based on options
     const totalMessages = allMessages.length;

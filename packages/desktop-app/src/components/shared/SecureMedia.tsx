@@ -55,6 +55,24 @@ function isRemotePublicChat(): boolean {
   );
 }
 
+async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promise<string | null> {
+  const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!normalizedSessionId || !isRemotePublicChat()) {
+    return null;
+  }
+  const existingToken = getPublicChatSessionOwnerToken(normalizedSessionId);
+  if (existingToken) {
+    return existingToken;
+  }
+  try {
+    const { getChatAPI } = await import('../../api/chat-api');
+    await getChatAPI().checkAuth(normalizedSessionId);
+  } catch (error) {
+    console.warn('[SecureMedia] Failed to refresh public session owner token:', error);
+  }
+  return getPublicChatSessionOwnerToken(normalizedSessionId);
+}
+
 function extractSessionIdFromSessionAssetUrl(url: string): string | null {
   if (!url) {
     return null;
@@ -234,7 +252,7 @@ async function fetchWithSignedHeaders(
       ? extractSessionIdFromSessionAssetUrl(baseUrl)
       : null;
     const publicOwnerToken = publicOwnerSessionId
-      ? getPublicChatSessionOwnerToken(publicOwnerSessionId)
+      ? await ensurePublicOwnerTokenForSession(publicOwnerSessionId)
       : null;
     if (publicOwnerToken) {
       baseHeaders['x-aglit-session-owner'] = publicOwnerToken;
@@ -468,7 +486,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     ? extractSessionIdFromSessionAssetUrl(baseUrl)
     : null;
   const publicOwnerToken = publicOwnerSessionId
-    ? getPublicChatSessionOwnerToken(publicOwnerSessionId)
+    ? await ensurePublicOwnerTokenForSession(publicOwnerSessionId)
     : null;
   if (publicOwnerToken) {
     baseHeaders['x-aglit-session-owner'] = publicOwnerToken;

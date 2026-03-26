@@ -121,7 +121,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   };
   const lastVisibleFrameSrc = lastVisibleFramePath
     ? resolveSessionAssetSrc([lastVisibleFramePath], { hostFileContext })
-    : null;
+    : undefined;
+  const showFallbackFrame = Boolean(lastVisibleFrameSrc);
+  const showStatusOverlay = webRtcBootstrapping || !showFallbackFrame;
 
   return (
     <div
@@ -196,26 +198,27 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           </div>
         ) : (
           <div className="relative flex h-full w-full items-center justify-center">
-            {lastVisibleFrameSrc ? (
+            {showFallbackFrame ? (
               <>
                 <SecureImage
                   src={lastVisibleFrameSrc}
                   assetId={lastVisibleFramePath ?? undefined}
                   alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
-                  className="absolute inset-0 h-full w-full object-contain opacity-70"
+                  className="absolute inset-0 h-full w-full object-contain"
                   draggable={false}
                 />
-                <div className="absolute inset-0 bg-black/45" />
               </>
             ) : null}
-            <div className="relative z-10 flex items-center gap-2 text-slate-300">
-              {webRtcBootstrapping ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
-              <span className="text-xs">
-                {webRtcBootstrapping
-                  ? t('liveStream.visualWindow.connectingLiveStream')
-                  : (webRtcUnavailableMessage ?? 'Live stream unavailable.')}
-              </span>
-            </div>
+            {showStatusOverlay ? (
+              <div className="relative z-10 flex items-center gap-2 text-slate-300">
+                {webRtcBootstrapping ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
+                <span className="text-xs">
+                  {webRtcBootstrapping
+                    ? t('liveStream.visualWindow.connectingLiveStream')
+                    : (webRtcUnavailableMessage ?? 'Live stream unavailable.')}
+                </span>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

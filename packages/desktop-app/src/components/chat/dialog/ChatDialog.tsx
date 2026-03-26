@@ -3670,6 +3670,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [voiceStoreSessionId, hasOlderHistory, loadingOlderHistory, setTextTimelineHistoryState]);
 
   const voiceSessionId = voiceStoreSessionId;
+  const approvalDialogSessionId = sessionIdForStreams ?? voiceSessionId ?? null;
 
   useEffect(() => {
     if (!voiceSessionId) return;
@@ -3689,7 +3690,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setVoiceStoreMode(voiceSessionId, isVoiceMode);
   }, [isVoiceMode, voiceSessionId, setVoiceStoreMode]);
 
-  const voiceSessionKey = voiceSessionId ?? '';
+  const voiceSessionKey = approvalDialogSessionId ?? '';
   const voiceCommand = useVoiceSessionStore(
     state => state.sessions[voiceSessionKey]?.voiceCommand ?? null
   );
@@ -3766,7 +3767,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [updateLocalSessionContext]
   );
   useEffect(() => {
-    if (!voiceSessionId) {
+    if (!approvalDialogSessionId) {
       lastHandledApprovalDialogOpenRequestRef.current = 0;
       return;
     }
@@ -3782,7 +3783,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     clearDismissedApproval();
     setShowAvatarApprovalDialog(true);
   }, [
-    voiceSessionId,
+    approvalDialogSessionId,
     textTimelineApprovalDialogOpenRequestNonce,
     effectivePendingApproval,
     clearDismissedApproval,
@@ -5009,6 +5010,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showControls={true}
           borderless={false}
           className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
+          onClose={() => setIsSplitStreamPaneCollapsed(true)}
           onOpenStream={openLiveStreamWithTracking}
           availableVisualStreams={visualStreams}
         />

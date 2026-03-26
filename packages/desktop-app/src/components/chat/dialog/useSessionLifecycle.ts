@@ -155,10 +155,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         .updateConversation(normalized.id, conversationForState);
 
       const normalizedPausedAction = conversationForState.pausedAction ?? null;
-      const hasPendingApproval =
-        normalizedPausedAction?.status === 'pending' ||
-        conversationForState.sessionContext?.hasPendingApproval === true ||
-        (conversationForState.toolExecutions ?? []).some(execution => {
+      const hasPendingApprovalFromTools = (conversationForState.toolExecutions ?? []).some(
+        execution => {
           const approvalStatus =
             typeof execution.approvalStatus === 'string'
               ? execution.approvalStatus.trim().toLowerCase()
@@ -175,7 +173,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             metadataApprovalStatus === 'pending_approval' ||
             metadataApprovalStatus === 'awaiting_approval'
           );
-        });
+        }
+      );
+      const hasPendingApproval =
+        normalizedPausedAction?.status === 'pending' ||
+        conversationForState.sessionContext?.hasPendingApproval === true ||
+        (!options?.fromServer && hasPendingApprovalFromTools);
       const hasExecutingTool = (conversationForState.toolExecutions ?? []).some(execution => {
         const metadataStatus =
           typeof execution.metadata?.status === 'string'
@@ -183,15 +186,16 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             : '';
         return execution.metadata?.isExecuting === true || metadataStatus === 'executing';
       });
-      if (hasPendingApproval || hasExecutingTool) {
+      const provider =
+        normalizeProviderInput(
+          conversationForState.sessionContext?.providerSettings?.chatProvider ?? undefined
+        ) ?? undefined;
+      if (hasPendingApproval || hasExecutingTool || options?.fromServer) {
         markSessionActive(normalized.id, {
           agentId: conversationForState.agentId,
           agentName: conversationForState.agentName,
           title: conversationForState.title,
-          provider:
-            normalizeProviderInput(
-              conversationForState.sessionContext?.providerSettings?.chatProvider ?? undefined
-            ) ?? undefined,
+          provider,
           lastActivity: ensureDate(conversationForState.lastActivity).getTime(),
           isStreaming: hasExecutingTool && !hasPendingApproval,
           hasPendingApproval,

@@ -177,7 +177,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {showControls && onClose && (
           <button
             onClick={onClose}
-            className="stream-window-control-button rounded-full p-1"
+            className="stream-window-icon-button-plain rounded-full p-1"
             title={t('liveStream.windowHeader.close')}
           >
             <X className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />

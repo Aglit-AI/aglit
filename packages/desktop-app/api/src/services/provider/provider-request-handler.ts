@@ -2531,12 +2531,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       };
 
-      // Send start event immediately to keep UI responsive.
-      safeWrite({
-        type: 'start',
-        sessionId: actualSessionId,
-        agentId,
-      });
+      // Recovery/finalization steering reuses an existing visible session.
+      // Re-emitting a generic "start" event makes the web UI treat it like a
+      // brand-new session boot, which can remount live-stream UI and cause
+      // visible flicker/reset. Keep the fast-start path for normal invocations,
+      // but suppress it for recovery restarts.
+      if (!isRecoverySession) {
+        safeWrite({
+          type: 'start',
+          sessionId: actualSessionId,
+          agentId,
+        });
+      }
 
       if (!hidden && focusRequested) {
         try {
@@ -2575,9 +2581,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      perfLog(
-        `[PERF] Sent start SSE event after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
-      );
+      if (!isRecoverySession) {
+        perfLog(
+          `[PERF] Sent start SSE event after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
+        );
+      }
 
       verboseLog('ðŸš€ [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
       verboseLog('ðŸš€ [ProviderInvocationRouter] Session ID:', actualSessionId);
@@ -2712,10 +2720,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               sessionConfigWorkingDirectory = resolvedWorkingDirectory;
             }
           }
-          if (
-            typeof parsed.workspaceId === 'string' &&
-            parsed.workspaceId.trim().length > 0
-          ) {
+          if (typeof parsed.workspaceId === 'string' && parsed.workspaceId.trim().length > 0) {
             sessionAglitReferenceId = parsed.workspaceId.trim();
           }
         } catch {

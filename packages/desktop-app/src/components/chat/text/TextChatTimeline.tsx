@@ -1060,7 +1060,6 @@ interface TextChatTimelineProps {
   onToolDialogToggle?: (isOpen: boolean) => void;
   exampleCarouselVariant?: 'default' | 'compact';
   isDialogOpen?: boolean;
-  onOpenApprovalDialog?: () => void;
   onAssistantDialogOpen?: () => void;
   onOpenTodoDialog?: () => void;
   /** Hide prewarm greeting messages (e.g., smart summons). */
@@ -1468,7 +1467,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   onToolDialogToggle,
   exampleCarouselVariant,
   isDialogOpen,
-  onOpenApprovalDialog,
   onAssistantDialogOpen,
   onOpenTodoDialog,
   hidePrewarmGreeting = false,
@@ -1686,14 +1684,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
   const triggerStreamClick = useVoiceSessionStore(state => state.triggerStreamClick);
   const canRequestOlderHistory = Boolean(onLoadOlderHistory || sessionId);
-  const canOpenApprovalDialog = Boolean(onOpenApprovalDialog || sessionId);
+  const approvalDialogSessionId = session.id ?? sessionId ?? null;
+  const canOpenApprovalDialog = Boolean(approvalDialogSessionId);
   const handleOpenApprovalDialog = useCallback(() => {
-    if (onOpenApprovalDialog) {
-      onOpenApprovalDialog();
+    if (!approvalDialogSessionId) {
       return;
     }
-    requestTextTimelineApprovalDialogOpen(sessionId);
-  }, [onOpenApprovalDialog, requestTextTimelineApprovalDialogOpen, sessionId]);
+    requestTextTimelineApprovalDialogOpen(approvalDialogSessionId);
+  }, [approvalDialogSessionId, requestTextTimelineApprovalDialogOpen]);
 
   // ============================================================================
   // Derived state - timeline items and latest assistant message
