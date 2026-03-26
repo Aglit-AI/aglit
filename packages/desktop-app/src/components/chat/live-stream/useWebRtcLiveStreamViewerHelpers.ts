@@ -65,7 +65,6 @@ type StartFrameFallbackOptions = {
   setFallbackToFrames: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;
   streamType: string;
-  webRtcStateKey: string | null;
   windowId?: string | null;
   windowName?: string | null;
 };
@@ -81,7 +80,6 @@ export const startFrameFallbackForStream = async ({
   setFallbackToFrames,
   setWebRtcUnavailableMessage,
   streamType,
-  webRtcStateKey,
   windowId,
   windowName,
 }: StartFrameFallbackOptions): Promise<void> => {
@@ -92,10 +90,7 @@ export const startFrameFallbackForStream = async ({
     return;
   }
   setFallbackToFrames(true);
-  if (webRtcStateKey) {
-    const { disableWebRtcForStream } = await import('./webRtcLiveStreamState');
-    disableWebRtcForStream(webRtcStateKey);
-  }
+  setWebRtcUnavailableMessage(null);
   if (!sessionId || !agentId) {
     return;
   }

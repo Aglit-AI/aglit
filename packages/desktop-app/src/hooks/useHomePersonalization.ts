@@ -27,12 +27,13 @@ const shouldSkipRemoteChatSurfacePersonalization = (): boolean => {
 
 export function useHomePersonalization(
   workspaceId?: string | null,
-  options?: { scopeId?: string | null }
+  options?: { scopeId?: string | null; enabled?: boolean }
 ) {
   const [personalization, setPersonalization] = useState<HomePersonalization | null>(null);
+  const enabled = options?.enabled !== false;
 
   const refreshPersonalization = useCallback(async () => {
-    if (shouldSkipRemoteChatSurfacePersonalization()) {
+    if (!enabled || shouldSkipRemoteChatSurfacePersonalization()) {
       return;
     }
 
@@ -66,10 +67,10 @@ export function useHomePersonalization(
         console.warn('[useHomePersonalization] Failed to refresh personalization:', error);
       }
     }
-  }, [options?.scopeId, workspaceId]);
+  }, [enabled, options?.scopeId, workspaceId]);
 
   useEffect(() => {
-    if (shouldSkipRemoteChatSurfacePersonalization()) {
+    if (!enabled || shouldSkipRemoteChatSurfacePersonalization()) {
       return;
     }
 
@@ -90,7 +91,7 @@ export function useHomePersonalization(
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [refreshPersonalization]);
+  }, [enabled, refreshPersonalization]);
 
   return {
     personalization,

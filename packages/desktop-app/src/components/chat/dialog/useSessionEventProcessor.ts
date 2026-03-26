@@ -1,10 +1,10 @@
-import {
-  useEffect,
-  type Dispatch,
-  type SetStateAction,
-} from 'react';
+import { useEffect, type Dispatch, type SetStateAction } from 'react';
 
-import type { SessionConversation, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import type {
+  SessionConversation,
+  SessionPausedAction,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
@@ -46,18 +46,21 @@ export type UseSessionEventProcessorParams = {
   lastLiveEventSignatureRef: { current: Record<string, { signature: string; timestamp: number }> };
   serializeEvent: (event: { type: string }) => string | null;
   processStreamEventRef: {
-    current:
-    (event: { type: string }, options: { sessionId: string; markAsActive?: boolean }) => void
+    current: (
+      event: { type: string },
+      options: { sessionId: string; markAsActive?: boolean }
+    ) => void;
   };
   storeActiveSession:
     | {
-    pausedAction?: SessionPausedAction | null;
-    hasPendingApproval?: boolean;
-    status?: string;
-  }
+        pausedAction?: SessionPausedAction | null;
+        hasPendingApproval?: boolean;
+        status?: string;
+      }
     | null
     | undefined;
   wasResolvedApproval: (approvalId: string) => boolean;
+  resolvedApprovalVersion: number;
   setPendingToolApproval: Dispatch<SetStateAction<SessionPausedAction | null>>;
   isOpen: boolean;
   hydrateSession: (sessionId: string, options?: { force?: boolean }) => Promise<void>;
@@ -75,9 +78,6 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     storeSessionKey,
     agentId,
     resolvedAgent,
-    storeSessionEnded,
-    storeSessionStopped,
-    storeSessionActiveStatus,
     pendingToolApproval,
     sessionIdRef,
     initialSession,
@@ -88,6 +88,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     processStreamEventRef,
     storeActiveSession,
     wasResolvedApproval,
+    resolvedApprovalVersion,
     setPendingToolApproval,
     isOpen,
     hydrateSession,
@@ -143,9 +144,6 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     return () => {
       unsubscribed = true;
       window.clearInterval(interval);
-      if (sessionEventsManager.isTracking(targetSessionId)) {
-        sessionEventsManager.unsubscribeFromSession(targetSessionId);
-      }
     };
   }, [
     sessionId,
@@ -154,10 +152,6 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     agentId,
     resolvedAgent?.id,
     storeSessionKey,
-    storeSessionEnded,
-    storeSessionStopped,
-    storeSessionActiveStatus,
-    pendingToolApproval?.id,
   ]);
 
   useEffect(() => {
@@ -168,7 +162,9 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     }
 
     const processPendingEvents = () => {
-      const events = sessionEventsManager.getSessionEvents(targetSessionId) as Array<{ type: string }>;
+      const events = sessionEventsManager.getSessionEvents(targetSessionId) as Array<{
+        type: string;
+      }>;
       if (!events || events.length === 0) {
         return;
       }
@@ -351,6 +347,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     storeSessionKey,
     pendingToolApproval?.id,
     pendingToolApproval?.status,
+    resolvedApprovalVersion,
     wasResolvedApproval,
     hydrateSession,
     isOpen,
@@ -372,6 +369,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     clearPausedAction,
     initialSession?.id,
     pendingToolApproval?.id,
+    resolvedApprovalVersion,
     sessionId,
     storeActiveSession?.pausedAction?.id,
     storeSessionKey,

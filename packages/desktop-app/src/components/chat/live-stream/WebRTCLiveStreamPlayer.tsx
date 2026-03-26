@@ -107,7 +107,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onLoadedMetadata,
   zoom,
   lastVisibleFramePath,
-  latestAnnotationReason,
   showTimeline,
   visualFrames,
   onSelectFrame,
@@ -193,11 +192,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 autoPlay
                 onLoadedMetadata={onLoadedMetadata}
               />
-              {latestAnnotationReason && !isPreview ? (
-                <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
-                  {latestAnnotationReason}
-                </div>
-              ) : null}
             </div>
           </div>
         ) : (

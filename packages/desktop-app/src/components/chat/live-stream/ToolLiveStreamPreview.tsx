@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { LiveStream } from '@aglit-ai/types';
+import { LiveStream, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2, Terminal } from 'lucide-react';
 
@@ -11,6 +11,7 @@ import { SecureImage } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
+import { useTerminalStream } from './useTerminalStream';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
@@ -172,6 +173,38 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           if (score >= bestScore) {
             bestScore = score;
             bestMatch = stream;
+          }
+        }
+        return bestMatch;
+      },
+      [preferredSessionId, streamId]
+    )
+  );
+  const terminalChunkSnapshot = useLiveStreamStore(
+    useCallback(
+      state => {
+        if (!streamId) {
+          return null;
+        }
+        if (preferredSessionId) {
+          return state.terminalChunks[preferredSessionId]?.[streamId] ?? null;
+        }
+
+        let bestMatch: {
+          chunk: string;
+          revision: number;
+          timestamp: number;
+          sequence?: number;
+        } | null = null;
+        let bestTimestamp = -1;
+        for (const sessionChunks of Object.values(state.terminalChunks)) {
+          const candidate = sessionChunks?.[streamId];
+          if (!candidate) {
+            continue;
+          }
+          if (candidate.timestamp >= bestTimestamp) {
+            bestTimestamp = candidate.timestamp;
+            bestMatch = candidate;
           }
         }
         return bestMatch;
@@ -342,6 +375,20 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const displayFrameSrc = effectiveFrameSrc ?? stableVisualFrameSrc;
   const displayFrameAssetId = effectiveFrameAssetId ?? stableVisualAssetId;
   const displayTerminalFramePath = terminalFramePath ?? stableTerminalFramePath;
+  const shouldUseDirectTerminalStream = Boolean(
+    streamId &&
+    !displayFrameSrc &&
+    (liveStreamEntry?.appId === WELL_KNOWN_APP_IDS.TERMINAL ||
+      /^terminal[-:]/i.test(streamId) ||
+      !displayTerminalFramePath)
+  );
+  const directTerminalStream = useTerminalStream({
+    sessionId: preferredSessionId ?? '',
+    streamId: streamId ?? '',
+    terminalSessionId: streamId ?? null,
+    enabled: shouldUseDirectTerminalStream,
+    agentId: liveStreamEntry?.agentId ?? null,
+  });
 
   const terminalUrl = displayTerminalFramePath
     ? resolveAssetUrl
@@ -456,7 +503,28 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     };
   }, [displayTerminalFramePath, terminalUrl, logTerminalPreviewDebug]);
 
-  const hasTerminalContent = Boolean(displayTerminalFramePath) || terminalContent !== null;
+  const liveTerminalChunk =
+    typeof terminalChunkSnapshot?.chunk === 'string' && terminalChunkSnapshot.chunk.length > 0
+      ? terminalChunkSnapshot.chunk
+      : null;
+  const liveTerminalChunkRevision =
+    typeof terminalChunkSnapshot?.revision === 'number' ? terminalChunkSnapshot.revision : 0;
+  const directTerminalContent =
+    typeof directTerminalStream.content === 'string' && directTerminalStream.content.length > 0
+      ? capTerminalContentForVariant(directTerminalStream.content, 'compact')
+      : null;
+  const fallbackTerminalContent =
+    terminalContent !== null && terminalContent.length > 0
+      ? terminalContent
+      : directTerminalContent !== null
+        ? directTerminalContent
+        : liveTerminalChunk && hasVisibleTerminalText(liveTerminalChunk)
+          ? capTerminalContentForVariant(liveTerminalChunk, 'compact')
+          : null;
+  const hasTerminalContent =
+    Boolean(displayTerminalFramePath) ||
+    fallbackTerminalContent !== null ||
+    liveTerminalChunk !== null;
 
   const emptyLabel =
     typeof rawEmptyLabel === 'string'
@@ -588,10 +656,20 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                   {t('liveStream.preview.loadingTerminalContent')}
                 </span>
               </div>
-            ) : terminalContent !== null ? (
+            ) : fallbackTerminalContent !== null ? (
               <div className="relative h-48 min-h-[12rem]">
                 <TerminalStreamView
-                  content={terminalContent}
+                  content={fallbackTerminalContent}
+                  chunk={
+                    terminalContent !== null || directTerminalContent !== null
+                      ? liveTerminalChunk
+                      : null
+                  }
+                  chunkRevision={
+                    terminalContent !== null || directTerminalContent !== null
+                      ? liveTerminalChunkRevision
+                      : 0
+                  }
                   variant="compact"
                   title={streamLabel || t('liveStream.preview.terminalTitle')}
                   showHeader={!hideHeader}

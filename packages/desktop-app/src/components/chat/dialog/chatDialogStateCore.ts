@@ -76,7 +76,14 @@ export const normalizeApprovalStatus = (
     return undefined;
   }
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'pending' || normalized === 'approved' || normalized === 'rejected') {
+  if (
+    normalized === 'pending' ||
+    normalized === 'awaiting_approval' ||
+    normalized === 'pending_approval'
+  ) {
+    return 'pending';
+  }
+  if (normalized === 'approved' || normalized === 'rejected') {
     return normalized;
   }
   if (normalized === 'not_required') {

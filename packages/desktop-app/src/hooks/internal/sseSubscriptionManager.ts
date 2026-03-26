@@ -58,9 +58,11 @@ const normalizeApprovalStatus = (value: unknown): string | null => {
 const resolveIsPendingToolApproval = ({
   toolArgs,
   toolMeta,
+  toolData,
 }: {
   toolArgs: Record<string, any> | null | undefined;
   toolMeta: Record<string, any> | null | undefined;
+  toolData?: Record<string, any> | null | undefined;
 }): boolean => {
   const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
   const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
@@ -90,6 +92,16 @@ const resolveIsPendingToolApproval = ({
   }
 
   if (toolMeta?.pendingApproval === true || toolMeta?.isPendingApproval === true) {
+    return true;
+  }
+
+  const metadataStatus = toNonEmptyString(toolMeta?.status)?.toLowerCase() ?? null;
+  if (metadataStatus === 'pending' || metadataStatus === 'pending_approval') {
+    return true;
+  }
+
+  const responseStatus = toNonEmptyString(toolData?.response?.status)?.toLowerCase() ?? null;
+  if (responseStatus === 'pending_approval') {
     return true;
   }
 
@@ -1077,7 +1089,7 @@ class SSESubscriptionManager {
             return false;
           }
           const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
-          const { toolArgs, toolMeta, toolName, toolAction } =
+          const { toolData, toolArgs, toolMeta, toolName, toolAction } =
             resolvedToolData ?? resolveToolData(toolPayload);
           const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
           const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
@@ -1087,6 +1099,7 @@ class SSESubscriptionManager {
           const isPendingApproval = resolveIsPendingToolApproval({
             toolArgs,
             toolMeta,
+            toolData: toolData ?? undefined,
           });
           const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
           const isRequestClarification =
@@ -1110,6 +1123,7 @@ class SSESubscriptionManager {
           const isPendingApproval = resolveIsPendingToolApproval({
             toolArgs,
             toolMeta,
+            toolData: toolData ?? undefined,
           });
           if (isPendingApproval) {
             session.hasPendingApproval = true;
@@ -1382,6 +1396,7 @@ class SSESubscriptionManager {
         title: snapshot.title,
         provider: snapshot.provider,
         hasPendingApproval: snapshot.hasPendingApproval ?? false,
+        pausedAction: snapshot.pausedAction ?? null,
         prewarm: snapshot.prewarm ?? false,
       };
       if (session.hasPendingApproval) {

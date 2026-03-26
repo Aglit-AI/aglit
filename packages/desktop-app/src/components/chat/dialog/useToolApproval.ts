@@ -18,9 +18,11 @@ type ToolStartPayload = {
   pendingApproval?: boolean;
   isPendingApproval?: boolean;
   approvalStatus?: string;
+  status?: string;
   approvalRequest?: string;
   x_aglit_ai_approval_request?: string;
   displayName?: string;
+  response?: Record<string, unknown> | null;
 };
 
 const toObjectRecord = (value: unknown): Record<string, unknown> | null => {
@@ -127,14 +129,20 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
 
   const approvalStatusRaw =
     toNonEmptyString(payloadRecord.approvalStatus) ??
-    toNonEmptyString(metadataRecord.approvalStatus);
+    toNonEmptyString(metadataRecord.approvalStatus) ??
+    toNonEmptyString(payloadRecord.status) ??
+    toNonEmptyString(metadataRecord.status);
   const approvalStatus = approvalStatusRaw ? approvalStatusRaw.toLowerCase() : null;
   const hasExplicitPendingStatus =
-    approvalStatus === 'pending' || approvalStatus === 'awaiting_approval';
+    approvalStatus === 'pending' ||
+    approvalStatus === 'awaiting_approval' ||
+    approvalStatus === 'pending_approval';
   const hasResolvedApprovalStatus =
     approvalStatus === 'approved' ||
     approvalStatus === 'rejected' ||
     approvalStatus === 'not_required';
+  const responseRecord = toObjectRecord(payloadRecord.response);
+  const responseStatus = toNonEmptyString(responseRecord?.status)?.toLowerCase() ?? null;
   const hasApprovalRequest =
     resolveApprovalRequestText(payloadRecord, metadataRecord, argumentsRecord) !== null;
   const executeToolsParentExecutionId =
@@ -148,6 +156,7 @@ export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApproval
   const isPendingApproval =
     !isExecuteToolsChildCall &&
     (hasExplicitPendingStatus ||
+      responseStatus === 'pending_approval' ||
       payloadRecord.pendingApproval === true ||
       (payloadRecord as Record<string, unknown>).isPendingApproval === true ||
       metadataRecord.pendingApproval === true ||

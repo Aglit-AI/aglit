@@ -2,33 +2,72 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
+import type { LiveStream } from '@aglit-ai/types';
 import { Camera } from 'lucide-react';
 
+import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
+
 interface TerminalSnapshotPreviewProps {
-  reason?: string;
   commandCount?: number;
   windowId?: string;
+  streamLabel?: string | null;
+  streamIcon?: string | null;
+  streamId?: string | null;
+  streamSessionId?: string | null;
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+  resolveAssetUrl?: (path: string) => string;
 }
 
 export const TerminalSnapshotPreview = memo(
-  ({ reason, commandCount, windowId }: TerminalSnapshotPreviewProps) => {
+  ({
+    commandCount,
+    windowId,
+    streamLabel,
+    streamIcon,
+    streamId,
+    streamSessionId,
+    resolveStreamById,
+    resolveAssetUrl,
+  }: TerminalSnapshotPreviewProps) => {
     const { t } = useTypedTranslation();
+    const effectiveStreamId = streamId ?? windowId ?? null;
+    const metadataFooter =
+      commandCount !== undefined ? (
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+          {commandCount !== undefined ? (
+            <span>
+              {t('toolPreviews.terminal.commandsCapturedLabel')}
+              <span className="ml-1 text-slate-200">{commandCount}</span>
+            </span>
+          ) : null}
+        </div>
+      ) : null;
+
+    if (effectiveStreamId) {
+      return (
+        <div className="space-y-2">
+          <ToolLiveStreamPreview
+            title={t('toolPreviews.terminal.snapshot')}
+            streamLabel={streamLabel ?? undefined}
+            streamIcon={streamIcon ?? undefined}
+            streamId={effectiveStreamId}
+            streamSessionId={streamSessionId ?? undefined}
+            resolveStreamById={resolveStreamById}
+            resolveAssetUrl={resolveAssetUrl}
+            preferLiveStreamFrames
+            footer={metadataFooter}
+          />
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-3">
         <div className="flex items-center gap-2 text-violet-300">
           <Camera size={16} />
           <span className="font-medium">{t('toolPreviews.terminal.snapshot')}</span>
         </div>
-        {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
         <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-          {windowId && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">{t('toolPreviews.terminal.terminalLabel')}</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-                {windowId}
-              </code>
-            </div>
-          )}
           {commandCount !== undefined && (
             <div className="flex items-center gap-2 text-sm">
               <span className="text-slate-500">

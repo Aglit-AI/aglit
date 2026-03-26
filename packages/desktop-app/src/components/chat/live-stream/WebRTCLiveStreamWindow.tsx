@@ -33,7 +33,6 @@ import {
   getLatestAnnotation,
   getVisualFrames,
   isChromeAppId,
-  isPublicRemoteChat,
 } from './webRtcLiveStreamShared';
 
 const isMacPlatform = (): boolean => {
@@ -156,7 +155,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const showTimeline =
     !isPreview && visualFrames.length > 0 && typeof onChangeStartFrame === 'function';
-  const allowFrameFallback = status === 'running' && !isPublicRemoteChat();
+  const allowFrameFallback = status !== 'ended';
   const {
     fallbackToFrames,
     restartNonce,

@@ -11,6 +11,7 @@ import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceMod
 import {
   clearPublicChatApiKey,
   getPublicChatApiKey,
+  getPublicChatAuthSessionId,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
   setPublicChatApiKey,
@@ -80,9 +81,14 @@ export function RemoteWorkspacePage() {
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
+  const initialHasFastPublicAuthHint =
+    typeof window !== 'undefined' &&
+    Boolean(
+      getWorkspaceReferenceIdFromUrl() && (getPublicChatApiKey() || getPublicChatAuthSessionId())
+    );
 
-  const [isInitializing, setIsInitializing] = useState(true);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isInitializing, setIsInitializing] = useState(() => !initialHasFastPublicAuthHint);
+  const [isAuthenticated, setIsAuthenticated] = useState(() => initialHasFastPublicAuthHint);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +116,20 @@ export function RemoteWorkspacePage() {
     }
     return Boolean(workspaceReferenceId);
   }, [workspaceReferenceId]);
+
+  const hasFastPublicAuthHint = useMemo(() => {
+    if (!isPublicChatMode || !workspaceReferenceId) {
+      return false;
+    }
+    return Boolean(getPublicChatApiKey() || getPublicChatAuthSessionId());
+  }, [isPublicChatMode, workspaceReferenceId]);
+
+  useEffect(() => {
+    if (!hasFastPublicAuthHint) {
+      return;
+    }
+    setIsAuthenticated(true);
+  }, [hasFastPublicAuthHint]);
 
   useEffect(() => {
     if (!isPublicChatMode || typeof window === 'undefined') {
@@ -223,32 +243,80 @@ export function RemoteWorkspacePage() {
       const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
         ? remoteChatApiBasePath
         : `${window.location.origin}${remoteChatApiBasePath}`;
+      const publicApiKey = isPublicChatMode ? getPublicChatApiKey() : null;
       const apiHeaders: Record<string, string> | undefined = isPublicChatMode
         ? (() => {
-            const apiKey = getPublicChatApiKey();
-            return apiKey ? { 'x-api-key': apiKey } : undefined;
+            return publicApiKey ? { 'x-api-key': publicApiKey } : undefined;
           })()
         : { ...getRemoteUserAuthHeaders() };
-      const response = await requestChatApi({
-        baseUrl: resolvedBaseUrl,
-        endpoint: ChatApiEndpoint.CHECK_AUTH,
-        params: {},
-        query: {
-          workspaceId: workspaceReferenceId,
-          ...(requestedSessionId ? { sessionId: requestedSessionId } : {}),
-        },
-        context: isPublicChatMode ? routeScope : 'user',
-        headers: apiHeaders,
-        credentials: 'include',
-      });
-      setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));
+      const authenticateWithPublicApiKey = async (): Promise<{
+        handled: boolean;
+        ok: boolean;
+        payload: any;
+        status: number;
+      }> => {
+        if (!isPublicChatMode || !publicApiKey) {
+          return {
+            handled: false,
+            ok: false,
+            payload: null,
+            status: 0,
+          };
+        }
 
-      let payload: any = null;
-      try {
-        payload = await response.json();
-      } catch {
-        payload = null;
-      }
+        const bootstrapResponse = await requestChatApi({
+          baseUrl: resolvedBaseUrl,
+          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          params: {},
+          query: {
+            workspaceId: workspaceReferenceId,
+            ...(requestedSessionId ? { sessionId: requestedSessionId } : {}),
+          },
+          context: routeScope,
+          headers: { 'x-api-key': publicApiKey },
+          body: { apiKey: publicApiKey, cryptoEnabled: true },
+          credentials: 'include',
+        });
+
+        let bootstrapPayload: any = null;
+        try {
+          bootstrapPayload = await bootstrapResponse.json();
+        } catch {
+          bootstrapPayload = null;
+        }
+
+        if (
+          bootstrapPayload &&
+          typeof bootstrapPayload === 'object' &&
+          'aglitAccess' in bootstrapPayload
+        ) {
+          applyWorkspaceAccess((bootstrapPayload as { aglitAccess?: unknown }).aglitAccess);
+        }
+        await hydratePublicAuthPayload(bootstrapPayload, publicApiKey);
+
+        if (bootstrapResponse.ok && bootstrapPayload?.authenticated === true) {
+          setError(null);
+          setShowLoginDialog(false);
+          setIsAuthenticated(true);
+          return {
+            handled: true,
+            ok: true,
+            payload: bootstrapPayload,
+            status: bootstrapResponse.status,
+          };
+        }
+
+        if (bootstrapResponse.status === 401) {
+          clearPublicChatApiKey();
+        }
+
+        return {
+          handled: true,
+          ok: false,
+          payload: bootstrapPayload,
+          status: bootstrapResponse.status,
+        };
+      };
 
       const hydratePublicAuthPayload = async (
         authPayload: any,
@@ -290,6 +358,34 @@ export function RemoteWorkspacePage() {
         }
       };
 
+      if (isPublicChatMode && publicApiKey) {
+        const fastAuth = await authenticateWithPublicApiKey();
+        if (fastAuth.ok) {
+          return;
+        }
+      }
+
+      const response = await requestChatApi({
+        baseUrl: resolvedBaseUrl,
+        endpoint: ChatApiEndpoint.CHECK_AUTH,
+        params: {},
+        query: {
+          workspaceId: workspaceReferenceId,
+          ...(requestedSessionId ? { sessionId: requestedSessionId } : {}),
+        },
+        context: isPublicChatMode ? routeScope : 'user',
+        headers: apiHeaders,
+        credentials: 'include',
+      });
+      setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));
+
+      let payload: any = null;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+
       if (payload && typeof payload === 'object' && 'aglitAccess' in payload) {
         applyWorkspaceAccess((payload as { aglitAccess?: unknown }).aglitAccess);
       }
@@ -315,44 +411,10 @@ export function RemoteWorkspacePage() {
       }
 
       if (payload?.requiresApiKey === true || response.status === 401) {
-        if (isPublicChatMode) {
-          const apiKey = getPublicChatApiKey();
-          if (apiKey) {
-            const bootstrapResponse = await requestChatApi({
-              baseUrl: resolvedBaseUrl,
-              endpoint: ChatApiEndpoint.AUTHENTICATE,
-              params: {},
-              query: {
-                workspaceId: workspaceReferenceId,
-              },
-              context: routeScope,
-              headers: { 'x-api-key': apiKey },
-              body: { apiKey, cryptoEnabled: true },
-              credentials: 'include',
-            });
-            let bootstrapPayload: any = null;
-            try {
-              bootstrapPayload = await bootstrapResponse.json();
-            } catch {
-              bootstrapPayload = null;
-            }
-            if (
-              bootstrapPayload &&
-              typeof bootstrapPayload === 'object' &&
-              'aglitAccess' in bootstrapPayload
-            ) {
-              applyWorkspaceAccess((bootstrapPayload as { aglitAccess?: unknown }).aglitAccess);
-            }
-            await hydratePublicAuthPayload(bootstrapPayload, apiKey);
-            if (bootstrapResponse.ok && bootstrapPayload?.authenticated === true) {
-              setError(null);
-              setShowLoginDialog(false);
-              setIsAuthenticated(true);
-              return;
-            }
-            if (bootstrapResponse.status === 401) {
-              clearPublicChatApiKey();
-            }
+        if (isPublicChatMode && publicApiKey) {
+          const bootstrapResult = await authenticateWithPublicApiKey();
+          if (bootstrapResult.ok) {
+            return;
           }
         }
         setError(null);

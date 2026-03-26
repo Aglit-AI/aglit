@@ -23,6 +23,7 @@ import {
 import {
   getApiUrl,
   getPublicChatApiKey,
+  getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -52,6 +53,30 @@ function isRemotePublicChat(): boolean {
     pathname.startsWith('/remote-access/public') ||
     pathname.startsWith('/remote-access/workspace')
   );
+}
+
+function extractSessionIdFromSessionAssetUrl(url: string): string | null {
+  if (!url) {
+    return null;
+  }
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : URL_FALLBACK_BASE;
+    const parsed = new URL(url, base);
+    const match = parsed.pathname.match(/\/session-assets\/[^/]+\/([^/]+)/i);
+    if (!match || !match[1]) {
+      return null;
+    }
+    return decodeURIComponent(match[1]);
+  } catch {
+    const match = url.match(/\/session-assets\/[^/]+\/([^/?#]+)/i);
+    if (!match || !match[1]) {
+      return null;
+    }
+    return decodeURIComponent(match[1]);
+  }
 }
 
 /**
@@ -205,6 +230,15 @@ async function fetchWithSignedHeaders(
       ...authHeaders,
       ...(publicChatApiKey ? { 'x-api-key': publicChatApiKey } : {}),
     };
+    const publicOwnerSessionId = isRemotePublicChat()
+      ? extractSessionIdFromSessionAssetUrl(baseUrl)
+      : null;
+    const publicOwnerToken = publicOwnerSessionId
+      ? getPublicChatSessionOwnerToken(publicOwnerSessionId)
+      : null;
+    if (publicOwnerToken) {
+      baseHeaders['x-aglit-session-owner'] = publicOwnerToken;
+    }
 
     // Add session token if available
     if (sessionToken) {
@@ -410,6 +444,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   }
 
   const shouldSign = isRemoteUserChat();
+  const publicChatApiKey = isRemotePublicChat() ? getPublicChatApiKey() : null;
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
@@ -425,7 +460,19 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   // Build base headers - signing headers are generated per request attempt
   // so retries never reuse a nonce.
   const authHeaders = getRemoteUserAuthHeaders();
-  const baseHeaders: Record<string, string> = { ...authHeaders };
+  const baseHeaders: Record<string, string> = {
+    ...authHeaders,
+    ...(publicChatApiKey ? { 'x-api-key': publicChatApiKey } : {}),
+  };
+  const publicOwnerSessionId = isRemotePublicChat()
+    ? extractSessionIdFromSessionAssetUrl(baseUrl)
+    : null;
+  const publicOwnerToken = publicOwnerSessionId
+    ? getPublicChatSessionOwnerToken(publicOwnerSessionId)
+    : null;
+  if (publicOwnerToken) {
+    baseHeaders['x-aglit-session-owner'] = publicOwnerToken;
+  }
 
   // Add session token if available
   if (sessionToken) {

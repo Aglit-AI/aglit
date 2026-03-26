@@ -9,6 +9,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
+import { X } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { LiveStreamWindow } from '../chat/live-stream/LiveStreamWindow';
@@ -35,6 +36,7 @@ interface StreamDockAPI {
   ) => Promise<{ success: boolean }>;
   setStreamDockIgnoreMouse?: (ignore: boolean) => Promise<{ success: boolean }>;
   openStreamInMainApp?: (streamId: string) => Promise<{ success: boolean }>;
+  closeStreamDock?: () => Promise<{ success: boolean }>;
 }
 
 function getStreamDockAPI(): StreamDockAPI | null {
@@ -108,20 +110,40 @@ export function StreamDockApp() {
     return null;
   }
 
+  const handleCloseDock = () => {
+    const api = getStreamDockAPI();
+    void api?.closeStreamDock?.();
+  };
+
   // Show streams vertically stacked - floating style with header/footer
   // pt-8 adds space below the main window's header for dragging
   // The container itself is always click-through - only stream items capture clicks
   // overflow-y-auto enables scrolling when there are many streams
   return (
-    <div className="stream-dock-container w-full h-full flex flex-col gap-2 px-1 pt-8 pb-1 overflow-y-auto">
-      {streamIds.map(streamId => (
-        <MemoizedStreamDockItem
-          key={streamId}
-          sessionId={sessionId}
-          streamId={streamId}
-          directData={directStreamData[streamId]}
-        />
-      ))}
+    <div className="relative h-full w-full">
+      <button
+        type="button"
+        onClick={handleCloseDock}
+        onMouseEnter={() => setIgnoreMouse(false)}
+        onMouseLeave={() => setIgnoreMouse(true)}
+        className="absolute right-1 top-1 z-30 inline-flex h-6 w-6 items-center justify-center rounded-full border border-slate-700/80 bg-slate-950/85 text-slate-200 shadow-sm transition hover:border-slate-500 hover:bg-slate-900 hover:text-white"
+        aria-label="Close live streams"
+        title="Close live streams"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+      <div className="stream-dock-container h-full w-full overflow-y-auto px-1 pb-1 pt-8">
+        <div className="flex flex-col gap-2">
+          {streamIds.map(streamId => (
+            <MemoizedStreamDockItem
+              key={streamId}
+              sessionId={sessionId}
+              streamId={streamId}
+              directData={directStreamData[streamId]}
+            />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

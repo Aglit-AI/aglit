@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   getApiUrl,
+  getPublicChatApiKey,
+  getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -29,7 +31,7 @@ interface UseTerminalStreamParams {
   terminalSessionId?: string | null;
   metadata?: Record<string, unknown> | null;
   enabled?: boolean;
-  agentId: string;
+  agentId?: string | null;
   hideUserActionsFromAgent?: boolean;
 }
 
@@ -63,6 +65,19 @@ const getGlobalAgentId = (): string | null => {
     return metaContent.trim();
   }
   return null;
+};
+
+const isPublicRemoteTerminalSurface = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const pathname = window.location?.pathname ?? '';
+  return (
+    pathname === '/remote-access/public' ||
+    pathname.startsWith('/remote-access/public/') ||
+    pathname === '/remote-access/workspace' ||
+    pathname.startsWith('/remote-access/workspace/')
+  );
 };
 
 export const resolveTerminalSessionIdentifier = ({
@@ -252,6 +267,16 @@ export function useTerminalStream({
             Accept: 'text/event-stream',
             ...getRemoteUserAuthHeaders(),
           };
+          if (isPublicRemoteTerminalSurface()) {
+            const publicChatApiKey = getPublicChatApiKey();
+            if (publicChatApiKey && !headers['x-api-key']) {
+              headers['x-api-key'] = publicChatApiKey;
+            }
+            const ownerToken = getPublicChatSessionOwnerToken(sessionId);
+            if (ownerToken && !headers['x-aglit-session-owner']) {
+              headers['x-aglit-session-owner'] = ownerToken;
+            }
+          }
           const remoteSessionToken = getRemoteSessionToken();
           if (remoteSessionToken) {
             headers['X-Aglit-Remote-Session'] = remoteSessionToken;

@@ -154,6 +154,51 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         .getState()
         .updateConversation(normalized.id, conversationForState);
 
+      const normalizedPausedAction = conversationForState.pausedAction ?? null;
+      const hasPendingApproval =
+        normalizedPausedAction?.status === 'pending' ||
+        conversationForState.sessionContext?.hasPendingApproval === true ||
+        (conversationForState.toolExecutions ?? []).some(execution => {
+          const approvalStatus =
+            typeof execution.approvalStatus === 'string'
+              ? execution.approvalStatus.trim().toLowerCase()
+              : '';
+          const metadataApprovalStatus =
+            typeof execution.metadata?.approvalStatus === 'string'
+              ? execution.metadata.approvalStatus.trim().toLowerCase()
+              : '';
+          return (
+            approvalStatus === 'pending' ||
+            approvalStatus === 'pending_approval' ||
+            approvalStatus === 'awaiting_approval' ||
+            metadataApprovalStatus === 'pending' ||
+            metadataApprovalStatus === 'pending_approval' ||
+            metadataApprovalStatus === 'awaiting_approval'
+          );
+        });
+      const hasExecutingTool = (conversationForState.toolExecutions ?? []).some(execution => {
+        const metadataStatus =
+          typeof execution.metadata?.status === 'string'
+            ? execution.metadata.status.trim().toLowerCase()
+            : '';
+        return execution.metadata?.isExecuting === true || metadataStatus === 'executing';
+      });
+      if (hasPendingApproval || hasExecutingTool) {
+        markSessionActive(normalized.id, {
+          agentId: conversationForState.agentId,
+          agentName: conversationForState.agentName,
+          title: conversationForState.title,
+          provider:
+            normalizeProviderInput(
+              conversationForState.sessionContext?.providerSettings?.chatProvider ?? undefined
+            ) ?? undefined,
+          lastActivity: ensureDate(conversationForState.lastActivity).getTime(),
+          isStreaming: hasExecutingTool && !hasPendingApproval,
+          hasPendingApproval,
+          pausedAction: normalizedPausedAction,
+        });
+      }
+
       // Only update local state if this is the currently active session in this controller
       if (sessionIdRef.current === normalized.id) {
         setCurrentSession((prev: any) => {
@@ -170,25 +215,27 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
               conversationForState.messages ?? []
             );
             if (nextFinalMessageMs !== null) {
-              const prevHasTrailingThoughtAfterFinal = (prev.messages ?? []).some((message: any) => {
-                if (!message || message.role !== 'assistant') {
-                  return false;
+              const prevHasTrailingThoughtAfterFinal = (prev.messages ?? []).some(
+                (message: any) => {
+                  if (!message || message.role !== 'assistant') {
+                    return false;
+                  }
+                  const metadata = asRecord(message.metadata);
+                  const metadataMessageType =
+                    typeof metadata?.messageType === 'string'
+                      ? metadata.messageType.trim().toLowerCase()
+                      : '';
+                  const isThoughtMessage =
+                    message.messageType === 'thought' ||
+                    metadataMessageType === 'thought' ||
+                    metadata?.isReasoning === true;
+                  if (!isThoughtMessage) {
+                    return false;
+                  }
+                  const timestampMs = resolveTimestampMs(message.timestamp);
+                  return Number.isFinite(timestampMs) && timestampMs > nextFinalMessageMs;
                 }
-                const metadata = asRecord(message.metadata);
-                const metadataMessageType =
-                  typeof metadata?.messageType === 'string'
-                    ? metadata.messageType.trim().toLowerCase()
-                    : '';
-                const isThoughtMessage =
-                  message.messageType === 'thought' ||
-                  metadataMessageType === 'thought' ||
-                  metadata?.isReasoning === true;
-                if (!isThoughtMessage) {
-                  return false;
-                }
-                const timestampMs = resolveTimestampMs(message.timestamp);
-                return Number.isFinite(timestampMs) && timestampMs > nextFinalMessageMs;
-              });
+              );
               if (prevHasTrailingThoughtAfterFinal) {
                 return conversationForState;
               }

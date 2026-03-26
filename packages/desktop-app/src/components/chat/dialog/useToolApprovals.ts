@@ -1,6 +1,6 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
-import type { SessionPausedAction } from '@aglit-ai/types';
+import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import {
   approvePendingToolRequest,
@@ -31,6 +31,11 @@ type UseToolApprovalsParams = {
   toolApprovalTouchIdTtlMs: number;
   isStalePendingApprovalError: (value: unknown) => boolean;
   onApproveSuccess?: () => void;
+  updateToolExecutionRecord?: (
+    targetSessionId: string,
+    executionId: string,
+    updater: (previous?: ToolExecutionRecord) => ToolExecutionRecord | null
+  ) => void;
 };
 
 type ApprovalOptions = {
@@ -65,7 +70,95 @@ export const useToolApprovals = ({
   toolApprovalTouchIdTtlMs,
   isStalePendingApprovalError,
   onApproveSuccess,
+  updateToolExecutionRecord,
 }: UseToolApprovalsParams) => {
+  const resolveApprovalSessionId = useCallback(
+    (approval: SessionPausedAction | null | undefined): string | null => {
+      const candidates = [
+        approval?.sessionId ?? null,
+        currentSessionId ?? null,
+        storeSessionKey ?? null,
+        sessionId ?? null,
+      ];
+      for (const candidate of candidates) {
+        const normalized = typeof candidate === 'string' ? candidate.trim() : '';
+        if (normalized) {
+          return normalized;
+        }
+      }
+      return null;
+    },
+    [currentSessionId, sessionId, storeSessionKey]
+  );
+
+  const updateLocalApprovalExecution = useCallback(
+    (
+      approval: SessionPausedAction | null | undefined,
+      toolExecutionId: string,
+      nextApprovalStatus: 'pending' | 'approved' | 'rejected',
+      options?: { rejectionReason?: string }
+    ) => {
+      const targetSessionId = resolveApprovalSessionId(approval);
+      if (!targetSessionId || !updateToolExecutionRecord) {
+        return;
+      }
+
+      updateToolExecutionRecord(targetSessionId, toolExecutionId, previous => {
+        if (!previous) {
+          return null;
+        }
+
+        const previousMetadata =
+          previous.metadata && typeof previous.metadata === 'object' ? previous.metadata : {};
+        const nextMetadata: Record<string, unknown> = {
+          ...previousMetadata,
+          approvalStatus: nextApprovalStatus,
+          pendingApproval: nextApprovalStatus === 'pending',
+          isPendingApproval: nextApprovalStatus === 'pending',
+        };
+
+        if (nextApprovalStatus === 'approved') {
+          nextMetadata.isExecuting = true;
+          nextMetadata.status = 'executing';
+          delete nextMetadata.completedAt;
+          delete nextMetadata.errorMessage;
+          delete nextMetadata.reason;
+          delete nextMetadata.x_aglit_ai_rejection_reason;
+        } else if (nextApprovalStatus === 'rejected') {
+          nextMetadata.isExecuting = false;
+          nextMetadata.status = 'rejected';
+          nextMetadata.completedAt = new Date().toISOString();
+          if (options?.rejectionReason) {
+            nextMetadata.errorMessage = options.rejectionReason;
+            nextMetadata.reason = options.rejectionReason;
+            nextMetadata.x_aglit_ai_rejection_reason = options.rejectionReason;
+          }
+        } else {
+          nextMetadata.isExecuting = false;
+          nextMetadata.status = 'pending_approval';
+          delete nextMetadata.completedAt;
+        }
+
+        const nextResult =
+          nextApprovalStatus === 'rejected'
+            ? {
+                ...(previous.result && typeof previous.result === 'object' ? previous.result : {}),
+                error: options?.rejectionReason ?? 'Rejected by user',
+              }
+            : previous.result;
+
+        return {
+          ...previous,
+          result: nextResult,
+          isError: nextApprovalStatus === 'rejected' ? true : previous.isError,
+          approvalStatus: nextApprovalStatus,
+          metadata: nextMetadata,
+        };
+      });
+    },
+    [resolveApprovalSessionId, updateToolExecutionRecord]
+  );
+
   const handleApproveTool = useCallback(
     async (toolExecutionId: string, options?: ApprovalOptions) => {
       const approval = options?.pendingApproval ?? pendingToolApproval;
@@ -129,6 +222,14 @@ export const useToolApprovals = ({
         setPendingToolApproval(prev =>
           prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' as const } : prev
         );
+        updateLocalApprovalExecution(approval, toolExecutionId, 'approved');
+        if (approval.sessionId) {
+          clearPausedAction(approval.sessionId);
+        } else if (currentSessionId) {
+          clearPausedAction(currentSessionId);
+        } else if (storeSessionKey) {
+          clearPausedAction(storeSessionKey);
+        }
 
         const approveResult = (await approvePendingToolRequest({
           toolExecutionId,
@@ -163,10 +264,6 @@ export const useToolApprovals = ({
         } else if (storeSessionKey) {
           clearPausedAction(storeSessionKey);
         }
-
-        if (!silent) {
-          info('Tool approved. Executing…');
-        }
       } catch (error) {
         if (isStalePendingApprovalError(error)) {
           console.warn(
@@ -183,6 +280,7 @@ export const useToolApprovals = ({
         if (!silent) {
           showError('Unable to approve tool. Please try again.');
         }
+        updateLocalApprovalExecution(approval, toolExecutionId, 'pending');
         setPendingToolApproval(prev =>
           prev && prev.id === toolExecutionId ? { ...prev, status: 'pending' as const } : prev
         );
@@ -211,6 +309,7 @@ export const useToolApprovals = ({
       showError,
       info,
       onApproveSuccess,
+      updateLocalApprovalExecution,
     ]
   );
 
@@ -243,6 +342,9 @@ export const useToolApprovals = ({
       }
 
       setRejectingToolId(toolExecutionId);
+      updateLocalApprovalExecution(approval, toolExecutionId, 'rejected', {
+        rejectionReason: reason?.trim() || 'Rejected by user',
+      });
       const clearResolvedRejectionState = () => {
         setPendingToolApproval(null);
         rememberResolvedApproval(toolExecutionId);
@@ -295,6 +397,7 @@ export const useToolApprovals = ({
         }
         console.error('❌ Failed to reject tool', error);
         showError('Unable to reject tool. Please try again.');
+        updateLocalApprovalExecution(approval, toolExecutionId, 'pending');
         setRejectingToolId(null);
         return false;
       }
@@ -312,6 +415,7 @@ export const useToolApprovals = ({
       isStalePendingApprovalError,
       info,
       showError,
+      updateLocalApprovalExecution,
     ]
   );
 

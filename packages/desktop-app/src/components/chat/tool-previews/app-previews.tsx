@@ -6,19 +6,31 @@ import type { LiveStream } from '@aglit-ai/types';
 import { AppWindow, MousePointer, Scroll, Type } from 'lucide-react';
 
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
+import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { ScreenshotPreview } from './screenshot-preview';
 
 interface AppViewPreviewProps {
   appId?: string;
   appName?: string;
+  appIcon?: string;
   reason?: string;
   screenshotUrl?: string;
   windowTitle?: string;
 }
 
 export const AppViewPreview = memo(
-  ({ appId, appName, reason, screenshotUrl, windowTitle }: AppViewPreviewProps) => {
+  ({ appId, appName, appIcon, reason, screenshotUrl, windowTitle }: AppViewPreviewProps) => {
     const { t } = useTypedTranslation();
+    const previewIcon = appIcon ? (
+      <ToolPillIcon
+        src={appIcon}
+        sizeClassName="h-4 w-4"
+        className="rounded-sm"
+        fallback={<AppWindow size={16} />}
+      />
+    ) : (
+      <AppWindow size={16} />
+    );
     return (
       <ScreenshotPreview
         title={
@@ -26,7 +38,7 @@ export const AppViewPreview = memo(
             ? t('toolPreviews.app.viewAppWithName', { name: appName })
             : t('toolPreviews.app.viewApp')
         }
-        icon={<AppWindow size={16} />}
+        icon={previewIcon}
         reason={reason}
         screenshotUrl={screenshotUrl}
       >

@@ -44,6 +44,7 @@ import {
   // System (todos + wait)
   AddTodosRequest,
   AddTodosResponse,
+  BrowserAttachDebuggerResponse,
   BrowserCloseTabRequest,
   BrowserCloseTabResponse,
   BrowserListBrowsersRequest,
@@ -239,20 +240,50 @@ const extractScreenshotUrl = (
   result: unknown,
   metadata?: Record<string, unknown>
 ): string | undefined => {
+  const resolveCandidate = (candidate: unknown): string | undefined => {
+    if (typeof candidate !== 'string') {
+      return undefined;
+    }
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    if (
+      /^data:image\//i.test(trimmed) ||
+      /^https?:\/\//i.test(trimmed) ||
+      trimmed.startsWith('/')
+    ) {
+      return trimmed;
+    }
+    return resolveSessionAssetSrc([trimmed]) ?? undefined;
+  };
+
   if (metadata) {
+    const metadataResult =
+      metadata.result && typeof metadata.result === 'object'
+        ? (metadata.result as Record<string, unknown>)
+        : undefined;
+    const beforeFrame = metadata.beforeFrame as Record<string, unknown> | undefined;
+    const afterFrame = metadata.afterFrame as Record<string, unknown> | undefined;
+    const latestFrame = metadata.latestFrame as Record<string, unknown> | undefined;
     const candidates = [
+      afterFrame?.path,
+      latestFrame?.path,
+      beforeFrame?.path,
+      metadata.capturePath,
       metadata.screenshotPath,
       metadata.latestScreenshot,
       metadata.sessionAssetUri,
       metadata.thumbnailPath,
+      metadataResult?.capturePath,
+      metadataResult?.sessionAssetUri,
+      metadataResult?.screenshotPath,
       (metadata._meta as Record<string, unknown>)?.screenshotPath,
       (metadata._meta as Record<string, unknown>)?.sessionAssetUri,
     ];
     for (const candidate of candidates) {
-      if (typeof candidate === 'string' && candidate.trim()) {
-        const resolved = resolveSessionAssetSrc([candidate]);
-        if (resolved) return resolved;
-      }
+      const resolved = resolveCandidate(candidate);
+      if (resolved) return resolved;
     }
   }
 
@@ -279,10 +310,8 @@ const extractScreenshotUrl = (
     ];
 
     for (const candidate of resultCandidates) {
-      if (typeof candidate === 'string' && candidate.trim()) {
-        const resolved = resolveSessionAssetSrc([candidate]);
-        if (resolved) return resolved;
-      }
+      const resolved = resolveCandidate(candidate);
+      if (resolved) return resolved;
     }
   }
 
@@ -1006,9 +1035,14 @@ function FormattedToolRequestAndResponseComponent({
           if (windowId) {
             return (
               <TerminalSnapshotPreview
-                reason={args.x_aglit_ai_tool_reason}
                 commandCount={meta?.commandCount as number | undefined}
                 windowId={windowId}
+                streamLabel={previewStreamLabel}
+                streamIcon={previewStreamIcon}
+                streamId={previewStreamId}
+                streamSessionId={previewStreamSessionId}
+                resolveStreamById={effectiveResolveStreamById}
+                resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
               />
             );
           }
@@ -1071,6 +1105,57 @@ function FormattedToolRequestAndResponseComponent({
           return <BrowserNavigateRequest args={args} />;
         case 'execute_javascript':
           return renderBrowserExecuteJavascript();
+        case 'attach_debugger': {
+          const frameSrc =
+            previewFrame && typeof previewFrame.path === 'string'
+              ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+              : undefined;
+          const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, execution.metadata);
+          const attachAppId =
+            (previewMeta?.appId as string | undefined) ||
+            (previewMeta?.desktopAppleBundleId as string | undefined) ||
+            (previewMeta?.browserBundleId as string | undefined) ||
+            (previewStream?.appId as string | undefined) ||
+            undefined;
+          const attachAppName =
+            (previewMeta?.appName as string | undefined) ||
+            (previewMeta?.displayName as string | undefined) ||
+            previewStream?.appName ||
+            undefined;
+          const attachWindowTitle =
+            (previewMeta?.title as string | undefined) ||
+            (previewMeta?.windowName as string | undefined) ||
+            previewStream?.windowName ||
+            undefined;
+          const attachReason =
+            (args.x_aglit_ai_tool_reason as string | undefined) ||
+            (previewMeta?.toolReason as string | undefined) ||
+            undefined;
+          const attachAppIcon =
+            (previewMeta?.appIcon as string | undefined) || previewStream?.appIcon || undefined;
+
+          if (showResponse) {
+            return (
+              <BrowserAttachDebuggerResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+
+          return (
+            <AppViewPreview
+              appId={attachAppId}
+              appIcon={attachAppIcon}
+              appName={attachAppName}
+              reason={attachReason}
+              screenshotUrl={screenshotUrl}
+              windowTitle={attachWindowTitle}
+            />
+          );
+        }
         case 'list_windows':
           if (showResponse) {
             return (

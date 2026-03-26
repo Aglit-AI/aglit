@@ -17,6 +17,7 @@ import {
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
+import { ToolPillIcon } from '../../../shared/ToolPillIcon';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
@@ -108,6 +109,83 @@ export const BrowserNavigateWithNetworkLogsResponse = memo(
 );
 BrowserNavigateWithNetworkLogsResponse.displayName = 'BrowserNavigateWithNetworkLogsResponse';
 
+// p1_browser (action=attach_debugger)
+export const BrowserAttachDebuggerResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+  const result = extractTypedOutput<{
+    success?: boolean;
+    action?: string;
+    sessionId?: string;
+    windowId?: string;
+    runtime?: string;
+    url?: string | null;
+    title?: string | null;
+    capturePath?: string | null;
+    traceZipPath?: string | null;
+    pageHtmlPath?: string | null;
+    consoleLogsPath?: string | null;
+    networkRequestsPath?: string | null;
+    appIcon?: string | null;
+  }>(_meta?.result, _meta);
+  const afterFrame = _meta?.afterFrame as CapturedFrame | undefined;
+  const framePath = afterFrame?.path;
+  const appIcon =
+    (typeof result?.appIcon === 'string' && result.appIcon.trim().length > 0
+      ? result.appIcon.trim()
+      : null) ??
+    (typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0 ? _meta.appIcon : null);
+  const screenshotUrl =
+    (framePath ? resolveSessionAssetSrc([framePath]) : null) ??
+    (result?.capturePath
+      ? (resolveSessionAssetSrc([result.capturePath]) ?? result.capturePath)
+      : null) ??
+    undefined;
+
+  return (
+    <div className="space-y-1.5">
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
+        {appIcon ? (
+          <ToolPillIcon
+            src={appIcon}
+            sizeClassName="h-3.5 w-3.5"
+            className="rounded-sm"
+            fallback={isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+          />
+        ) : isError ? (
+          <XCircle size={12} />
+        ) : (
+          <CheckCircle2 size={12} />
+        )}
+        <span className="font-medium text-xs">Attach debugger</span>
+      </div>
+      <KeyValueGrid
+        rows={[
+          { label: 'Window', value: result?.windowId ?? _meta?.windowId, mono: true },
+          { label: 'Runtime', value: result?.runtime ?? 'electron-automation' },
+          { label: 'Session', value: result?.sessionId ?? _meta?.sessionId, mono: true },
+          { label: 'Title', value: result?.title ?? _meta?.title },
+          { label: 'URL', value: result?.url ?? _meta?.url },
+          { label: 'Capture', value: result?.capturePath, mono: true },
+          { label: 'Trace', value: result?.traceZipPath, mono: true },
+          { label: 'Console', value: result?.consoleLogsPath, mono: true },
+        ]}
+      />
+      {screenshotUrl && (
+        <div className="rounded overflow-hidden border border-slate-700/60">
+          <SecureImage
+            src={screenshotUrl}
+            alt="Attached app screenshot"
+            className="w-full h-auto max-h-[140px] object-contain bg-slate-900"
+            loading="lazy"
+          />
+        </div>
+      )}
+    </div>
+  );
+});
+BrowserAttachDebuggerResponse.displayName = 'BrowserAttachDebuggerResponse';
+
 // p1_browser (action=execute_javascript)
 export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
@@ -185,7 +263,9 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
   };
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
         <span className="font-medium text-xs">{t('toolResponse.javascriptResult')}</span>
       </div>
@@ -303,9 +383,13 @@ export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponsePro
   const tabList = tabs || [];
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Layers size={12} />}
-        <span className="font-medium text-xs">{t('toolResponse.tabCount', { count: tabList.length })}</span>
+        <span className="font-medium text-xs">
+          {t('toolResponse.tabCount', { count: tabList.length })}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
@@ -370,7 +454,9 @@ export const BrowserListWindowsResponse = memo(({ isError, _meta }: ToolResponse
 
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Layers size={12} />}
         <span className="font-medium text-xs">Browser Windows</span>
       </div>
@@ -467,7 +553,9 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
 
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <FileCheck size={12} />}
         <span className="font-medium text-xs">
           {isError ? t('toolResponse.uploadFailed') : t('toolResponse.fileUploadedToInput')}
@@ -585,7 +673,9 @@ export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolRespo
   const tabIndex = args.tabIndex as number | undefined;
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
         <span className="font-medium text-xs">
           {tabIndex !== undefined
@@ -698,7 +788,9 @@ export const BrowserSwitchTabResponse = memo(({ args, isError, _meta }: ToolResp
   const title = _meta?.title as string | undefined;
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <ArrowRight size={12} />}
         <span className="font-medium text-xs">
           {tabIndex !== undefined
@@ -773,9 +865,13 @@ export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolRespons
   } = result || {};
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <List size={12} />}
-        <span className="font-medium text-xs">{t('toolResponse.browserSessionCount', { count })}</span>
+        <span className="font-medium text-xs">
+          {t('toolResponse.browserSessionCount', { count })}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
@@ -877,9 +973,13 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
   const logs = result?.logs || [];
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <FileText size={12} />}
-        <span className="font-medium text-xs">{t('toolResponse.logCount', { count: logs.length })}</span>
+        <span className="font-medium text-xs">
+          {t('toolResponse.logCount', { count: logs.length })}
+        </span>
       </div>
       <KeyValueGrid
         rows={[
@@ -996,7 +1096,9 @@ export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolRespons
   };
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Download size={12} />}
         <span className="font-medium text-xs">
           {isError ? t('toolResponse.downloadFailed') : t('toolResponse.downloadStarted')}

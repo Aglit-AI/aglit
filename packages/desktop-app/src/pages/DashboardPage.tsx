@@ -90,6 +90,7 @@ import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
+import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 
 type AgentConfig = Agent | ApiAgent;
@@ -121,6 +122,13 @@ const isDefaultWorkspaceOnlyAgent = (
   }
   const normalizedName = agent.name?.trim().toLowerCase() || '';
   return agent.id === ROOT_AGENT_ID || normalizedName === 'lucas';
+};
+
+const isPageActiveForPolling = (): boolean => {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return true;
+  }
+  return document.visibilityState === 'visible' && window.document.hasFocus();
 };
 
 const hasTaskCategory = (task: Record<string, unknown>, category: string): boolean =>
@@ -458,7 +466,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const { data: tasks = [], refetch: refetchTasks } = useTasks();
   const forcedReferenceId = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -490,6 +497,8 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     selectedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
+  const shouldLoadPersonalTasks = !isRemoteScopedLocation() && selectedWorkspace.kind === 'default';
+  const { data: tasks = [] } = useTasks({ enabled: shouldLoadPersonalTasks });
   const referencesBySlug = useMemo(
     () => createReferencesBySlug(availableWorkspaceReferences),
     [availableWorkspaceReferences]
@@ -589,8 +598,11 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const personalizationReferenceId =
     selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : null;
   const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
+  const personalizationEnabled = !isRemoteScopedLocation() && selectedWorkspace.kind === 'default';
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
-    useHomePersonalization(personalizationReferenceId);
+    useHomePersonalization(personalizationReferenceId, {
+      enabled: personalizationEnabled,
+    });
   const theme = selectedWorkspace.kind === 'default' ? homePersonalization?.theme : undefined;
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
@@ -816,6 +828,10 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
 
     // Use setTimeout to defer the status checks after the initial render
     const deferredCheck = () => {
+      if (!isPageActiveForPolling()) {
+        return;
+      }
+
       const checkRemoteStatus = async () => {
         try {
           const result = await executeTool({
@@ -876,9 +892,18 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     // Set up recurring checks every 30 seconds
     const interval = setInterval(deferredCheck, 30000);
 
+    const handlePageResume = () => {
+      deferredCheck();
+    };
+
+    window.addEventListener('focus', handlePageResume);
+    document.addEventListener('visibilitychange', handlePageResume);
+
     return () => {
       clearTimeout(initialCheckTimer);
       clearInterval(interval);
+      window.removeEventListener('focus', handlePageResume);
+      document.removeEventListener('visibilitychange', handlePageResume);
     };
   }, [agents.length, isScopedRemoteWorkspace, scopedAgents]);
 
@@ -1073,8 +1098,8 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     }
 
     if (isScopedRemoteWorkspace && pendingNavigation.session?.id) {
-      setCurrentView('chat');
       navigateToRemoteScopedChatSession(pendingNavigation.session.id, { mode: 'text' });
+      setCurrentView('chat');
       consumeNavigation();
       return;
     }
@@ -1282,8 +1307,13 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         if (isScopedRemoteWorkspace) {
           const taskSessionId = getTaskRunSessionIdFromRunResponse(runResult);
           if (taskSessionId) {
-            setCurrentView('chat');
+            markOptimisticRemoteSessionActive(
+              taskSessionId,
+              selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID,
+              taskEntry.taskName
+            );
             navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
+            setCurrentView('chat');
           } else {
             console.warn('[DashboardPage] Task launch did not return a sessionId', {
               taskId: resolvedTaskId,
@@ -1299,15 +1329,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         setRunningTaskId(current => (current === taskEntry.id ? null : current));
       }
     },
-    [
-      isScopedRemoteWorkspace,
-      refetchTasks,
-      runTaskMutation,
-      selectedWorkspace,
-      setCurrentView,
-      t,
-      toast,
-    ]
+    [isScopedRemoteWorkspace, runTaskMutation, selectedWorkspace, setCurrentView, t, toast]
   );
   const handleOpenTaskSettings = useCallback((taskId: string) => {
     setActiveTaskSettingsTaskId(taskId);

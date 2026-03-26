@@ -380,8 +380,8 @@ export const resolveToolPresentationModel = ({
     pendingApproval?.tool?.presentation ??
     createToolPresentation({
       toolName: rawToolName,
-      resolvedToolId: rawToolName,
-      displayName: customToolName ?? rawToolName,
+      resolvedToolId: schemaActionPresentation?.resolvedToolId ?? rawToolName,
+      displayName: customToolName ?? schemaActionPresentation?.displayName ?? rawToolName,
       actionLabel: schemaActionPresentation?.actionLabel,
       appIcon: schemaActionPresentation?.appIcon,
     });

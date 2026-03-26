@@ -45,6 +45,7 @@ import {
 } from '../../../utils/aglitWorkspace';
 import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
+import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
@@ -611,6 +612,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isConnectionDegraded,
     pendingToolApproval,
     setPendingToolApproval,
+    resolvedApprovalVersion,
     rememberResolvedApproval,
     wasResolvedApproval,
     locallyAborted,
@@ -964,10 +966,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return false;
     }
 
-    if (hasPendingApprovalSignal) {
-      return false;
-    }
-
     const hasMeaningfulLocalOutput =
       typeof streamingOutput === 'string' &&
       streamingOutput.trim().length > 0 &&
@@ -1009,7 +1007,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     storeSessionStopped,
     storeSessionKey,
     storeActiveSession?.status,
-    hasPendingApprovalSignal,
     storeActiveSession?.isStreaming,
     storeActiveSession?.streamingOutput,
     storeActiveSession?.streamingUpdatedAt,
@@ -1022,7 +1019,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   useEffect(() => {
-    if (!storeActiveSession?.isStreaming || hasPendingApprovalSignal || isStoppedSession) {
+    if (!storeActiveSession?.isStreaming || isStoppedSession) {
       return;
     }
     const interval = window.setInterval(() => {
@@ -1031,10 +1028,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return () => {
       window.clearInterval(interval);
     };
-  }, [hasPendingApprovalSignal, isStoppedSession, storeActiveSession?.isStreaming]);
+  }, [isStoppedSession, storeActiveSession?.isStreaming]);
 
   useEffect(() => {
-    if (!storeSessionKey || !storeActiveSession?.isStreaming || hasPendingApprovalSignal) {
+    if (!storeSessionKey || !storeActiveSession?.isStreaming) {
       return;
     }
     const streamingLastActivity =
@@ -1905,6 +1902,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     processStreamEventRef,
     storeActiveSession,
     wasResolvedApproval,
+    resolvedApprovalVersion,
     setPendingToolApproval,
     isOpen,
     hydrateSession,
@@ -2229,6 +2227,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onApproveSuccess: () => {
       sessionEndedRef.current = false;
     },
+    updateToolExecutionRecord,
   });
   useEffect(() => {
     handleApproveToolRef.current = handleApproveTool;
@@ -3183,7 +3182,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             agentId,
             agentName: resolvedAgentName,
             lastActivity: Date.now(),
-            isStreaming: false,
             hasPendingApproval: false,
           });
         }
@@ -3271,7 +3269,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               agentId,
               agentName: resolvedAgentName,
               lastActivity: Date.now(),
-              isStreaming: false,
               hasPendingApproval: true,
             });
           }
@@ -3289,7 +3286,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               agentId,
               agentName: resolvedAgentName,
               lastActivity: Date.now(),
-              isStreaming: false,
               hasPendingApproval: false,
             });
           }
@@ -4338,6 +4334,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           if (!allowed) {
             return false;
           }
+        }
+        if (isRemoteScopedLocation()) {
+          return true;
         }
         if (!biometricToolApprovalEnabled || !shouldRequireTouchId()) {
           return true;

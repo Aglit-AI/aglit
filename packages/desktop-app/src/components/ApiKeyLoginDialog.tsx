@@ -10,6 +10,7 @@ import {
   clearPublicChatApiKey,
   getPublicChatApiKey,
   getRemoteUserAuthHeaders,
+  getScopedPackageResourceUrl,
   setDesktopDirectUrl,
   setPublicChatApiKey,
   setPublicChatAuthSessionId,
@@ -174,7 +175,17 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         : null;
     return activeAccess ?? fallbackAccess;
   }, [activeWorkspaceAccess, bootstrappedWorkspaceAccess, workspaceId]);
+  const isWorkspaceScopedLink = useMemo(() => Boolean(workspaceId), [workspaceId]);
   const companyScopedEmailDomainHint = useMemo(() => {
+    const allowedPatterns = Array.isArray(workspaceAccessHint?.remoteAccessAllowedEmailPatterns)
+      ? workspaceAccessHint.remoteAccessAllowedEmailPatterns
+      : [];
+    const explicitDomainPattern = allowedPatterns
+      .map(pattern => (typeof pattern === 'string' ? pattern.trim().toLowerCase() : ''))
+      .find(pattern => /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i.test(pattern));
+    if (explicitDomainPattern) {
+      return explicitDomainPattern.slice(2);
+    }
     const companyId =
       typeof workspaceAccessHint?.companyId === 'string'
         ? workspaceAccessHint.companyId.trim().toLowerCase()
@@ -190,23 +201,41 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     }
     return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(companyId) ? companyId : null;
   }, [workspaceAccessHint]);
+  const companyScopedEmailLabel = useMemo(() => {
+    const companyName =
+      typeof workspaceAccessHint?.companyName === 'string'
+        ? workspaceAccessHint.companyName.trim()
+        : typeof workspaceAccessHint?.displayName === 'string'
+          ? workspaceAccessHint.displayName.trim()
+          : '';
+    if (!companyScopedEmailDomainHint) {
+      return companyName || null;
+    }
+    if (companyName) {
+      return `${companyName} (@${companyScopedEmailDomainHint})`;
+    }
+    return `@${companyScopedEmailDomainHint}`;
+  }, [companyScopedEmailDomainHint, workspaceAccessHint]);
   const emailPromptText = useMemo(() => {
     if (authMode !== 'email') {
       return t('dialogs.apiKeyLogin.description');
     }
-    if (isWorkspaceSurface && companyScopedEmailDomainHint) {
+    if (isWorkspaceScopedLink && companyScopedEmailDomainHint) {
+      if (companyScopedEmailLabel) {
+        return `Use your ${companyScopedEmailLabel} email to access this workspace. We will send a one-time verification code.`;
+      }
       return `Use your @${companyScopedEmailDomainHint} email to access this workspace. We will send a one-time verification code.`;
     }
-    return isWorkspaceSurface
+    return isWorkspaceScopedLink
       ? 'Use your workplace email to access this workspace. We will send a one-time verification code.'
       : 'Use your email to continue. We will send a one-time verification code.';
-  }, [authMode, companyScopedEmailDomainHint, isWorkspaceSurface, t]);
+  }, [authMode, companyScopedEmailDomainHint, companyScopedEmailLabel, isWorkspaceScopedLink, t]);
   const emailPlaceholder = useMemo(() => {
     if (companyScopedEmailDomainHint) {
       return `name@${companyScopedEmailDomainHint}`;
     }
-    return isWorkspaceSurface ? 'allen@aglit.ai' : 'name@example.com';
-  }, [companyScopedEmailDomainHint, isWorkspaceSurface]);
+    return isWorkspaceScopedLink ? 'allen@aglit.ai' : 'name@example.com';
+  }, [companyScopedEmailDomainHint, isWorkspaceScopedLink]);
   const validateCompanyScopedEmail = useCallback(
     (rawEmail: string): string | null => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
@@ -223,8 +252,18 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   );
   const companyLogoSrc = useMemo(() => {
     const raw = workspaceAccessHint?.companyLogoUrl;
-    return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
-  }, [workspaceAccessHint]);
+    const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      return null;
+    }
+    if (normalizedWorkspaceId) {
+      return getScopedPackageResourceUrl(
+        `/system/package-resources/references/${encodeURIComponent(normalizedWorkspaceId)}/icon`,
+        normalizedWorkspaceId
+      );
+    }
+    return raw.trim();
+  }, [workspaceAccessHint, workspaceId]);
   const apiKeyFromQuery = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;

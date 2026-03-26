@@ -13,6 +13,7 @@ import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit
 
 import { getChatAPI } from '../api/chat-api';
 import { typedApi } from '../api/desktop-api';
+import { maybeRecoverMacOSPermissionFromToolError } from '../utils/desktopPermissionRecovery';
 
 // =============================================================================
 // Tool Execution Types
@@ -330,6 +331,7 @@ export async function executeTool<
       } else {
         console.error(`❌ [executeTool] Tool error for ${toolName}:`, errorText);
       }
+      void maybeRecoverMacOSPermissionFromToolError(toolName, errorText);
       return {
         success: false,
         error: errorText,

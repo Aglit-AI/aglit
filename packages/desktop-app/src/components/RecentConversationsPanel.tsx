@@ -29,6 +29,7 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
+import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { resolveToolReason } from './chat/utils/toolReason';
 import { SecureImage } from './shared/SecureMedia';
@@ -113,6 +114,13 @@ const isPublicChannelValue = (value?: string | null): boolean => {
   return (
     normalized === 'publicchat' || normalized === 'public' || normalized === 'remotepublicchat'
   );
+};
+
+const isPageActiveForRecentConversationPolling = (): boolean => {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return true;
+  }
+  return document.visibilityState === 'visible' && window.document.hasFocus();
 };
 
 const resolveConversationChannel = (
@@ -784,8 +792,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => Object.entries(activeSessionsMap),
     [activeSessionsMap]
   );
-  const hasRealUserMessage = React.useCallback(
+  const shouldDisplayActiveSession = React.useCallback(
     (sessionId: string): boolean => {
+      if (isTaskBackedSessionId(sessionId)) {
+        return true;
+      }
       const conversation = conversations[sessionId];
       return Boolean(
         conversation?.messages?.some(message => message.role === 'user' && message.hidden !== true)
@@ -799,9 +810,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         if (session.prewarm === true) {
           return false;
         }
-        return hasRealUserMessage(sessionId);
+        return shouldDisplayActiveSession(sessionId);
       }),
-    [streamingSessionEntries, hasRealUserMessage]
+    [streamingSessionEntries, shouldDisplayActiveSession]
   );
 
   const runningSessionEntries = React.useMemo(
@@ -873,6 +884,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
     const interval = window.setInterval(() => {
+      if (!isPageActiveForRecentConversationPolling()) {
+        return;
+      }
       void fetchSummaries(requestedLimit);
     }, 5000);
     return () => {
@@ -885,6 +899,27 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     requestedLimit,
     runningSessionEntries.length,
   ]);
+
+  React.useEffect(() => {
+    if (!includeRecentHistory) {
+      return;
+    }
+
+    const handlePageResume = () => {
+      if (!isPageActiveForRecentConversationPolling()) {
+        return;
+      }
+      void fetchSummaries(requestedLimit);
+    };
+
+    window.addEventListener('focus', handlePageResume);
+    document.addEventListener('visibilitychange', handlePageResume);
+
+    return () => {
+      window.removeEventListener('focus', handlePageResume);
+      document.removeEventListener('visibilitychange', handlePageResume);
+    };
+  }, [fetchSummaries, includeRecentHistory, requestedLimit]);
 
   // Track previous active session count to detect when sessions complete
   const prevActiveCountRef = React.useRef<number>(0);

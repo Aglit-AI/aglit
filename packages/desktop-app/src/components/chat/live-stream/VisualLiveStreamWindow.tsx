@@ -1785,7 +1785,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       <div className="relative flex items-center gap-1">
         <button
           onClick={() => setShowTypePanel(value => !value)}
-          className="stream-window-control-button rounded p-1 text-xs font-semibold"
+          className="stream-window-icon-button-plain rounded p-1 text-xs font-semibold"
           title={t('liveStream.visualWindow.typeAndKeysTitle')}
         >
           <Keyboard className="h-4 w-4" />
@@ -2170,12 +2170,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                       transform: 'translate(-50%, -50%)',
                     }}
                   />
-                )}
-                {/* Action description overlay */}
-                {currentAction?.toolReason && !isPreview && (
-                  <div className="stream-window-panel absolute bottom-3 left-3 z-20 rounded-md px-3 py-1.5 text-xs">
-                    {currentAction.toolReason}
-                  </div>
                 )}
               </div>
             </div>

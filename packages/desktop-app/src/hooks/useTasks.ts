@@ -44,6 +44,7 @@ export type RunTaskResponse = {
   success: boolean;
   taskId: string;
   runId: string;
+  sessionId?: string;
   run?: TaskRunDetail;
 };
 export type CreateTaskRequest = ApiCreateTaskRequest;
@@ -124,6 +125,18 @@ const normalizeTaskRunDetail = (run: ApiTaskRunDetail): TaskRunDetail => ({
   ...(normalizeTaskRun(run) as TaskRunDetail),
   logs: (run as any).logs ?? [],
 });
+
+const readOptionalSessionId = (value: unknown): string | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const candidate = (value as { sessionId?: unknown }).sessionId;
+  if (typeof candidate !== 'string') {
+    return undefined;
+  }
+  const trimmed = candidate.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
 
 export function useTasks(options?: { enabled?: boolean; live?: boolean }) {
   const live = options?.live === true;
@@ -333,6 +346,7 @@ export function useRunTask() {
         success: true,
         taskId,
         runId: String(result.data.runId),
+        sessionId: readOptionalSessionId(result.data),
         run: result.data.run
           ? normalizeTaskRunDetail(result.data.run as ApiTaskRunDetail)
           : undefined,

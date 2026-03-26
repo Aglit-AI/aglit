@@ -92,6 +92,7 @@ import {
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
+import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 
 const readTaskPreviewString = (
@@ -242,25 +243,6 @@ const removeOptimisticRemoteUserMessage = (sessionId: string, clientMessageId: s
   storeState.updateConversation(sessionId, {
     ...existingConversation,
     messages: filteredMessages,
-  });
-};
-
-const markOptimisticRemoteSessionActive = (
-  sessionId: string,
-  agentId: string,
-  agentName?: string | null
-) => {
-  if (!sessionId || !agentId) {
-    return;
-  }
-  const storeState = useSessionStreamingStore.getState();
-  storeState.clearLocalStoppedSession(sessionId);
-  storeState.markSessionActive(sessionId, {
-    agentId,
-    agentName: agentName?.trim() || agentId,
-    lastActivity: Date.now(),
-    isStreaming: true,
-    prewarm: false,
   });
 };
 
@@ -558,7 +540,6 @@ const INITIAL_SUGGESTION_BATCH_COUNT = 2;
 const SUGGESTION_BATCH_PHOTO_COUNT = 4;
 const MAX_SUGGESTION_RAIL_ITEMS = 36;
 const EXAMPLE_PHRASE_ROTATION_INTERVAL_MS = 9000;
-const MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS = 6;
 const MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS = 72;
 const MAX_RAIL_EXAMPLE_PHRASE_CHARS = 80;
 
@@ -810,9 +791,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? queryValue.trim()
       : null;
   }, [activeWorkspaceAccess?.workspaceId]);
-  const { data: tasks = [], refetch: refetchTasks } = useTasks();
-  const runTaskMutation = useRunTask();
-  const updateTaskMutation = useUpdateTask();
   const {
     canShowWorkspaceSelector,
     references,
@@ -822,6 +800,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
+  const shouldLoadPersonalTasks = !isRemoteScopedLocation() && selectedWorkspace.kind === 'default';
+  const { data: tasks = [] } = useTasks({ enabled: shouldLoadPersonalTasks });
+  const runTaskMutation = useRunTask();
+  const updateTaskMutation = useUpdateTask();
   const referencesBySlug = React.useMemo(() => createReferencesBySlug(references), [references]);
   const workspaceReferenceResources = useWorkspaceReferenceResources(
     selectedWorkspace.kind === 'reference'
@@ -1090,7 +1072,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const [personalizedGlintDailyChecked, setPersonalizedGlintDailyChecked] =
     usePendingBooleanOverride(personalizedGlintDailyEnabled, updateTaskMutation.isPending);
-  const useWorkspaceTaskRailOnly = selectedWorkspace.kind === 'reference';
+  const useWorkspaceTaskRailOnly =
+    Boolean(forcedReferenceId) || selectedWorkspace.kind === 'reference';
   const [draft, setDraft] = React.useState('');
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
   const [initializingSession, setInitializingSession] = React.useState(false);
@@ -1107,9 +1090,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
   const personalizationReferenceId =
     selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : null;
+  const personalizationEnabled = !isRemoteScopedLocation() && selectedWorkspace.kind === 'default';
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
-    useHomePersonalization(personalizationReferenceId);
+    useHomePersonalization(personalizationReferenceId, {
+      enabled: personalizationEnabled,
+    });
   const { personalization: myraPersonalization } = useHomePersonalization(undefined, {
+    enabled: personalizationEnabled,
     scopeId:
       selectedWorkspace.kind === 'default' && agentId !== MYRA_PERSONALIZATION_AGENT_ID
         ? MYRA_PERSONALIZATION_AGENT_ID
@@ -1395,8 +1382,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 if (isRemoteWorkspace) {
                   const taskSessionId = getTaskRunSessionIdFromRunResponse(runResult);
                   if (taskSessionId) {
-                    setCurrentView('chat');
+                    markOptimisticRemoteSessionActive(
+                      taskSessionId,
+                      agentId,
+                      taskName || agentDisplayName
+                    );
                     navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
+                    setCurrentView('chat');
                   } else {
                     console.warn('[NewChatPage] Task launch did not return a sessionId', {
                       taskId: resolvedTaskId,
@@ -1423,7 +1415,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }),
     [
       runTaskMutation,
-      refetchTasks,
       setCurrentView,
       selectedWorkspace,
       showError,
@@ -1512,7 +1503,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return workspacePhraseItems;
     }
 
-    const basePhrases = agentExamplePhrases.slice(0, MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS);
+    const basePhrases = agentExamplePhrases;
     const seen = new Set(basePhrases.map(phrase => phrase.trim().toLowerCase()));
     const collectUniqueProviderPhrases = (phrases: readonly string[]): string[] =>
       phrases.filter(phrase => {
@@ -1526,11 +1517,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         seen.add(normalized);
         return true;
       });
-    const extraProviderPhrases = collectUniqueProviderPhrases(
-      agentExamplePhrases.slice(MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS)
-    );
     const extraCliPhrases = collectUniqueProviderPhrases(detectedCliExamplePhrases);
-    const phrases = [...basePhrases, ...extraProviderPhrases, ...extraCliPhrases];
+    const phrases = [...basePhrases, ...extraCliPhrases];
     return phrases.map((phrase, index) => {
       const providerOverride = resolveProviderOverrideFromPhrase(phrase);
       return {

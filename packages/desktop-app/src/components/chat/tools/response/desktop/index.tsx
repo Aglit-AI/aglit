@@ -419,7 +419,7 @@ export const DesktopGetDisplaysResponse = memo(({ isError, _meta }: ToolResponse
 });
 DesktopGetDisplaysResponse.displayName = 'DesktopGetDisplaysResponse';
 
-// p1_desktop_list_open_applications
+// p1_desktop action=list_apps
 export const DesktopListOpenApplicationsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const result = extractTypedOutput<{ applications?: unknown[] }>(_meta?.result, _meta);
@@ -695,6 +695,9 @@ function formatBoundsObject(bounds: Record<string, unknown> | undefined): string
 export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = props.args.action as string | undefined;
+  if (action === 'list_apps') {
+    return <DesktopListOpenApplicationsResponse {...props} />;
+  }
   if (action === 'view') {
     return <DesktopViewResponse {...props} />;
   }

@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertTriangle, Loader2, Wrench } from 'lucide-react';
@@ -9,10 +9,11 @@ import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
 } from '../../../utils/annotationMetadata';
+import { maybeRecoverMacOSPermissionFromToolError } from '../../../utils/desktopPermissionRecovery';
 import { SecureImage } from '../../shared/SecureMedia';
+import { doesExecutionMatchPendingApproval } from '../shared/toolPresentationModel';
 import { canonicalizeToolIdentifier } from '../toolIdentifiers';
 import { flattenStructuredData } from '../utils/flattenStructuredData';
-import { doesExecutionMatchPendingApproval } from '../shared/toolPresentationModel';
 import type {
   GetToolExpandedPlainText,
   GetToolResultAnnotation,
@@ -395,6 +396,22 @@ export const ToolItem: React.FC<ToolItemProps> = ({
     onApproveTool &&
     onRejectTool
   );
+
+  useEffect(() => {
+    if (!execution.isError) {
+      return;
+    }
+
+    const errorMessage =
+      resultPreview?.trim() ||
+      rawExpandedText?.trim() ||
+      (typeof rejectionMessage === 'string' ? rejectionMessage.trim() : '');
+    if (!errorMessage) {
+      return;
+    }
+
+    void maybeRecoverMacOSPermissionFromToolError(execution.toolName || '', errorMessage);
+  }, [execution.isError, execution.toolName, rawExpandedText, rejectionMessage, resultPreview]);
 
   return (
     <div className={containerClass}>

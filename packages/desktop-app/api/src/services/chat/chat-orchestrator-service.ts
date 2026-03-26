@@ -3268,17 +3268,7 @@ export class ChatOrchestratorService {
     );
 
     const hostHomeDir = os.homedir();
-    const cleanupCallbacks: Array<() => Promise<void>> = [];
     const terminateCallbacks: Array<(signal?: NodeJS.Signals) => Promise<void>> = [];
-
-    // Only stop streams for non-sub-invocations. Sub-invocations (e.g., image analysis)
-    // share the session ID with the main invocation, so stopping streams would kill
-    // streams that the main invocation is still using.
-    if (!request.isSubInvocation) {
-      cleanupCallbacks.push(async () => {
-        await this.stopStreamsForSession(agentId, sessionId);
-      });
-    }
 
     const terminalProfileSummary = await this.buildTerminalProfileSummary(agentConfig, sessionPath);
     let effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
@@ -3718,11 +3708,7 @@ export class ChatOrchestratorService {
       displayCommand,
       stdinContent,
       closeStdinImmediately,
-      cleanupFn: async () => {
-        for (const cleanupCallback of cleanupCallbacks) {
-          await cleanupCallback();
-        }
-      },
+      cleanupFn: async () => {},
       terminateFn: async (signal?: NodeJS.Signals) => {
         for (const terminateCallback of terminateCallbacks) {
           await terminateCallback(signal);

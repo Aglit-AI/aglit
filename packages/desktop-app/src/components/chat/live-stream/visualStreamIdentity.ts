@@ -51,6 +51,9 @@ export const isWindowsPlatform = (): boolean => {
   return /win/i.test(platform) || /windows/i.test(userAgent);
 };
 
+const hasWebRtcViewerSupport = (): boolean =>
+  typeof window !== 'undefined' && typeof window.RTCPeerConnection === 'function';
+
 const hasNativeDesktopWindowTarget = (windowId: string | null | undefined): boolean => {
   if (typeof windowId !== 'string') {
     return false;
@@ -78,6 +81,7 @@ export const shouldUseDedicatedWebRtcVisualStream = ({
   streamType: VisualStreamType;
   windowId?: string | null;
 }): boolean =>
+  hasWebRtcViewerSupport() &&
   variant === 'full' &&
   Boolean(sessionId) &&
   Boolean(streamId) &&

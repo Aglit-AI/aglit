@@ -201,6 +201,56 @@ describe('DesktopChatHeader', () => {
     await cleanup();
   });
 
+  it('applies the autopilot flare when autopilot is available but disabled in default mode', async () => {
+    const onAutopilotToggle = jest.fn();
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        onAutopilotToggle={onAutopilotToggle}
+        autopilotEnabled={false}
+        sessionId="session-1"
+      />
+    );
+
+    const autopilotButton = host.querySelector('button[aria-label="Autopilot is off"]');
+    expect(autopilotButton?.className).toContain('autopilot-attention-flare');
+
+    await cleanup();
+  });
+
+  it('applies the enhanced enabled styling when autopilot is on', async () => {
+    const onAutopilotToggle = jest.fn();
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        onAutopilotToggle={onAutopilotToggle}
+        autopilotEnabled={true}
+        sessionId="session-1"
+      />
+    );
+
+    const autopilotButton = host.querySelector('button[aria-label="Autopilot is on"]');
+    expect(autopilotButton?.className).toContain('autopilot-enabled-state');
+
+    await cleanup();
+  });
+
   it('prefers an explicit chat subtitle over chat title and agent description', async () => {
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader

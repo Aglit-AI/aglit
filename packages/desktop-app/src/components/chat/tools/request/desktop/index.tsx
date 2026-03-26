@@ -36,11 +36,13 @@ export const DesktopClickRequest = memo(({ args }: ToolRequestProps) => {
   return (
     <div className="space-y-1.5">
       <RequestHeader
-        title={`${clickType === 'double'
-          ? t('toolRequest.doubleClick')
-          : clickType === 'right'
-            ? t('toolRequest.rightClick')
-            : t('toolRequest.click')}${appId ? ` ${t('toolRequest.clickInApp', { appId })}` : ''}`}
+        title={`${
+          clickType === 'double'
+            ? t('toolRequest.doubleClick')
+            : clickType === 'right'
+              ? t('toolRequest.rightClick')
+              : t('toolRequest.click')
+        }${appId ? ` ${t('toolRequest.clickInApp', { appId })}` : ''}`}
         reason={reason}
       />
       {x !== undefined && y !== undefined && (
@@ -138,7 +140,9 @@ export const DesktopScreenshotRequest = memo(({ args }: ToolRequestProps) => {
   return (
     <div className="space-y-1.5">
       <RequestHeader
-        title={appId ? t('toolRequest.screenshotApp', { appId }) : t('toolRequest.screenshotDesktop')}
+        title={
+          appId ? t('toolRequest.screenshotApp', { appId }) : t('toolRequest.screenshotDesktop')
+        }
         reason={reason}
       />
     </div>
@@ -227,7 +231,7 @@ export const DesktopGetDisplaysRequest = memo(({ args }: ToolRequestProps) => {
 });
 DesktopGetDisplaysRequest.displayName = 'DesktopGetDisplaysRequest';
 
-// p1_desktop_list_open_applications
+// p1_desktop action=list_apps
 export const DesktopListOpenApplicationsRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
@@ -376,6 +380,9 @@ DesktopAppRequest.displayName = 'DesktopAppRequest';
 export const DesktopWindowRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string | undefined;
+  if (action === 'list_apps') {
+    return <DesktopListOpenApplicationsRequest args={args} />;
+  }
   if (action === 'view') {
     return <DesktopViewRequest args={args} />;
   }

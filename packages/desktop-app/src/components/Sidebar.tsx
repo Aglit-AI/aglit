@@ -110,6 +110,41 @@ export const Sidebar = memo(function Sidebar({
     checkAuth,
   } = useAuth();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
+  const [shouldMountRecentConversations, setShouldMountRecentConversations] = React.useState(
+    () => !remoteScoped
+  );
+
+  React.useEffect(() => {
+    if (shouldMountRecentConversations) {
+      return;
+    }
+
+    let timeoutId: number | null = null;
+    let idleId: number | null = null;
+    const mountPanel = () => {
+      setShouldMountRecentConversations(true);
+    };
+
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(
+        () => {
+          mountPanel();
+        },
+        { timeout: 1200 }
+      ) as unknown as number;
+    } else {
+      timeoutId = window.setTimeout(mountPanel, 350);
+    }
+
+    return () => {
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+  }, [shouldMountRecentConversations]);
   const subscriptionPlanLabel = React.useMemo(() => {
     switch (toPlanCardId(subscription.plan)) {
       case 'Pro':
@@ -150,11 +185,14 @@ export const Sidebar = memo(function Sidebar({
 
   // Refresh agent statuses when agent IDs change (not when entire agents array changes)
   React.useEffect(() => {
+    if (remoteScoped) {
+      return;
+    }
     if (agentIds.length > 0 && agentIdsKey !== lastRefreshedAgentsRef.current) {
       lastRefreshedAgentsRef.current = agentIdsKey;
       useAgentStatusStore.getState().refreshAllAgents(agentIds);
     }
-  }, [agentIds, agentIdsKey]);
+  }, [agentIds, agentIdsKey, remoteScoped]);
   const {
     isOpen: showUserModal,
     defaultTab: settingsEntry,
@@ -1006,11 +1044,13 @@ export const Sidebar = memo(function Sidebar({
               collapsed ? 'mt-3 opacity-95' : 'mt-3.5 opacity-100'
             }`}
           >
-            <RecentConversationsPanel
-              compact={collapsed}
-              hideHeader={collapsed || !developerModeEnabled}
-              onConversationClick={handleRecentConversationClick}
-            />
+            {shouldMountRecentConversations ? (
+              <RecentConversationsPanel
+                compact={collapsed}
+                hideHeader={collapsed || !developerModeEnabled}
+                onConversationClick={handleRecentConversationClick}
+              />
+            ) : null}
           </div>
 
           {!remoteScoped ? (

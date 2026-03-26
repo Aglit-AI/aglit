@@ -150,7 +150,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {showControls && onFocus && (
           <button
             onClick={onFocus}
-            className="stream-window-control-button rounded-full p-1"
+            className="stream-window-icon-button-plain rounded-full p-1"
             title={t('liveStream.windowHeader.focusWindow')}
           >
             <Focus className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />

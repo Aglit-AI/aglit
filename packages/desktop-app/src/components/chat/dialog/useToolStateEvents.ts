@@ -89,7 +89,9 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         const currentLastActivity =
           currentSession?.lastActivity instanceof Date ? currentSession.lastActivity.getTime() : 0;
         const storeLastActivity =
-          typeof storeActiveSession?.lastActivity === 'number' ? storeActiveSession.lastActivity : 0;
+          typeof storeActiveSession?.lastActivity === 'number'
+            ? storeActiveSession.lastActivity
+            : 0;
         const latestKnownActivity = Math.max(currentLastActivity, storeLastActivity);
         const isStaleEvent =
           latestKnownActivity > 0 &&
@@ -141,7 +143,9 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
               typeof rawGreeting === 'string' && rawGreeting.trim().length > 0
                 ? rawGreeting.trim()
                 : null;
-            const rawExamples = Array.isArray((toolArgs as { examplePhrases?: unknown })?.examplePhrases)
+            const rawExamples = Array.isArray(
+              (toolArgs as { examplePhrases?: unknown })?.examplePhrases
+            )
               ? ((toolArgs as { examplePhrases?: unknown }).examplePhrases as unknown[])
               : [];
             const examplePhrases = isRequestClarification
@@ -175,7 +179,11 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
               sessionEndedRef.current = false;
             }
             setPendingToolApproval((prev: any) => {
-              if (prev && prev.id === pendingApproval.id && prev.status === pendingApproval.status) {
+              if (
+                prev &&
+                prev.id === pendingApproval.id &&
+                prev.status === pendingApproval.status
+              ) {
                 return prev;
               }
               const previousIsExecuteToolsWrapper = isExecuteToolsPendingApproval(prev);
@@ -191,7 +199,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             });
             markSessionActive(trackedSessionId, {
               lastActivity: Date.now(),
-              isStreaming: false,
               hasPendingApproval: true,
             });
             showToolApprovalNotification(pendingApproval.id, trackedSessionId);
@@ -292,7 +299,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           updateAwaitingUserMessageState(trackedSessionId);
           markSessionActive(trackedSessionId, {
             lastActivity: Date.now(),
-            isStreaming: false,
             hasPendingApproval: false,
           });
           setSlowTextFillerPending(false);
@@ -363,7 +369,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           clearPausedAction(trackedSessionId);
           markSessionActive(trackedSessionId, {
             lastActivity: Date.now(),
-            isStreaming: false,
             hasPendingApproval: false,
           });
         }

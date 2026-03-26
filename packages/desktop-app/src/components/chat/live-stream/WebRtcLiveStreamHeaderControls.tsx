@@ -49,7 +49,7 @@ export function WebRtcLiveStreamHeaderControls({
         onClick={() => {
           setShowTypePanel(value => !value);
         }}
-        className="stream-window-control-button rounded p-1 text-xs font-semibold"
+        className="stream-window-icon-button-plain rounded p-1 text-xs font-semibold"
         title={t('liveStream.visualWindow.typeAndKeysTitle')}
       >
         <Keyboard className="h-4 w-4" />

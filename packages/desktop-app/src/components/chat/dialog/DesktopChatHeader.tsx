@@ -208,14 +208,13 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     typeof onOpenPermissionsDialog === 'function' ||
     typeof onOpenIntelligenceDialog === 'function' ||
     typeof onReportIssue === 'function';
-  const autopilotFlareClass = isWindowed && !autopilotEnabled ? 'autopilot-attention-flare' : '';
+  const autopilotFlareClass = !autopilotEnabled ? 'autopilot-attention-flare' : '';
+  const autopilotEnabledClass = autopilotEnabled ? 'autopilot-enabled-state' : '';
   const autopilotButtonClass = `group cursor-pointer flex-shrink-0 inline-flex items-center gap-2 overflow-hidden rounded-full border ${
-    isWindowed ? 'px-2.5 py-1.5 text-[10px]' : 'px-2 py-1 text-[9px]'
-  } font-semibold uppercase tracking-[0.22em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
-    autopilotEnabled
-      ? 'chat-dialog-action-theme text-white shadow-[0_0_28px_rgb(var(--aglit-theme-primary-rgb,56_189_248)/0.22),inset_0_1px_0_rgba(255,255,255,0.16)]'
-      : 'chat-dialog-action-theme text-white'
-  } ${autopilotFlareClass}`;
+    isWindowed ? 'px-3 py-1.5 text-[11px]' : 'px-2.5 py-1.5 text-[10px]'
+  } font-semibold uppercase tracking-[0.22em] transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50 ${
+    autopilotEnabled ? 'chat-dialog-action-theme text-white' : 'chat-dialog-action-theme text-white'
+  } ${autopilotFlareClass} ${autopilotEnabledClass}`;
   const whiteForegroundStyle = useMemo(
     () =>
       ({
@@ -224,9 +223,9 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
       }) satisfies React.CSSProperties,
     [noDrag]
   );
-  const autopilotSignalClass = `h-2 w-2 rounded-full ${
+  const autopilotSignalClass = `${autopilotEnabled ? 'h-2.5 w-2.5 autopilot-enabled-signal' : 'h-2 w-2'} rounded-full ${
     autopilotEnabled
-      ? 'bg-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+      ? 'bg-cyan-100'
       : 'bg-slate-500 group-hover:bg-[rgb(var(--aglit-theme-primary-rgb,186_230_253))]'
   }`;
   const resolvedMetadataTooltip = useMemo(() => {

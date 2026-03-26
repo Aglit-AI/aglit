@@ -141,12 +141,27 @@ const preprocessHtmlImageTags = (content: string): string => {
  * This allows the markdown parser to recognize them as images.
  */
 const preprocessSessionAssetUris = (content: string): string => {
-  // Match bare session asset URIs that aren't already in markdown image syntax
-  // Negative lookbehind (?<!...) to avoid matching URIs already in ![](...)
-  // Matches: aglit-ai://session/... or aglit-ai-dev://session/...
-  const sessionUriPattern = /(?<!\]\()aglit-ai(?:-dev)?:\/\/session\/[^\s)>\]]+/g;
+  const lines = content.split('\n');
+  let insideFence = false;
 
-  return content.replace(sessionUriPattern, match => `![](${match})`);
+  return lines
+    .map(line => {
+      if (/^\s*```/.test(line)) {
+        insideFence = !insideFence;
+        return line;
+      }
+      if (insideFence) {
+        return line;
+      }
+
+      const trimmed = line.trim();
+      if (!/^aglit-ai(?:-dev)?:\/\/session\/[^\s)>\]]+$/.test(trimmed)) {
+        return line;
+      }
+
+      return line.replace(trimmed, `![](${trimmed})`);
+    })
+    .join('\n');
 };
 
 // Initialize mermaid with dark theme

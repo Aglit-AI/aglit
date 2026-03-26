@@ -229,6 +229,14 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     }
 
     const normalizedOffset = Math.max(0, Math.trunc(offset ?? 0));
+    const isBackgroundRefresh =
+      normalizedOffset === 0 &&
+      typeof document !== 'undefined' &&
+      typeof window !== 'undefined' &&
+      (document.visibilityState !== 'visible' || !window.document.hasFocus());
+    if (isBackgroundRefresh) {
+      return;
+    }
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const now = Date.now();
     if (

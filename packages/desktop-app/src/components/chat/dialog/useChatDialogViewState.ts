@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { SessionConversation, SessionPausedAction, SessionTodoItem, ToolExecutionRecord } from '@aglit-ai/types';
+import type {
+  SessionConversation,
+  SessionPausedAction,
+  SessionTodoItem,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import { isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
-import { sseSubscriptionManager, type SSEConnectionState } from '../../../hooks/internal/sseSubscriptionManager';
+import {
+  sseSubscriptionManager,
+  type SSEConnectionState,
+} from '../../../hooks/internal/sseSubscriptionManager';
 
 type UseChatDialogViewStateParams = {
   autoLaunch: boolean;
@@ -14,7 +22,10 @@ type UseChatDialogViewStateParams = {
   sessionContext?: string | null;
   agentId: string;
   autoApproveToolsOverride?: boolean;
-  areEquivalentTextChatFillerPhrases: (current: string | null | undefined, marker: string | null | undefined) => boolean;
+  areEquivalentTextChatFillerPhrases: (
+    current: string | null | undefined,
+    marker: string | null | undefined
+  ) => boolean;
 };
 
 const approvalNotificationCacheGlobalKey = '__aglit_tool_approval_notification_cache__';
@@ -88,7 +99,9 @@ export const useChatDialogViewState = ({
     return trimmed.length > 0 ? trimmed : null;
   }, [sessionContext])();
 
-  const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(forkSessionId ?? null);
+  const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(
+    forkSessionId ?? null
+  );
   const [streamingOutput, setStreamingOutput] = useState('');
   const [slowTextFillerText, setSlowTextFillerText] = useState('');
   const streamingBufferRef = useRef('');
@@ -153,6 +166,7 @@ export const useChatDialogViewState = ({
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const resolvedApprovalIdsRef = useRef<string[]>([]);
   const resolvedApprovalIdSetRef = useRef<Set<string>>(new Set());
+  const [resolvedApprovalVersion, setResolvedApprovalVersion] = useState(0);
   const rememberResolvedApproval = useCallback((id: string) => {
     if (!id) {
       return;
@@ -168,6 +182,7 @@ export const useChatDialogViewState = ({
         resolvedApprovalIdSetRef.current.delete(removed);
       }
     }
+    setResolvedApprovalVersion(version => version + 1);
   }, []);
   const wasResolvedApproval = useCallback(
     (id: string) => resolvedApprovalIdSetRef.current.has(id),
@@ -190,7 +205,9 @@ export const useChatDialogViewState = ({
   const previousIsOpenRef = useRef(false);
   const sessionResetOpenRef = useRef(false);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
-  const [historyPaginationBySession, setHistoryPaginationBySession] = useState<Record<string, any>>({});
+  const [historyPaginationBySession, setHistoryPaginationBySession] = useState<Record<string, any>>(
+    {}
+  );
   const activeStreamIdRef = useRef<string | null>(null);
   const activeStreamControllerRef = useRef<AbortController | null>(null);
   const sessionStreamRecoveryAttemptAtRef = useRef<Record<string, number>>({});
@@ -497,6 +514,7 @@ export const useChatDialogViewState = ({
     isConnectionDegraded,
     pendingToolApproval,
     setPendingToolApproval,
+    resolvedApprovalVersion,
     rememberResolvedApproval,
     wasResolvedApproval,
     locallyAborted,
