@@ -144,6 +144,44 @@ class TestListTabsTool extends BaseBrowserTool {
   }
 }
 
+class TestListWindowsTool extends BaseBrowserTool {
+  get id(): string {
+    return 'p1_browser_list_windows';
+  }
+
+  get name(): string {
+    return 'p1_browser_list_windows';
+  }
+
+  get shortDescription(): string {
+    return 'Test list windows browser tool';
+  }
+
+  get categories(): string[] {
+    return ['Browser'];
+  }
+
+  get providerId(): string {
+    return 'system';
+  }
+
+  protected async executeWithBrowser(_args: Record<string, any>): Promise<BrowserToolRunResult> {
+    const result: CallToolResult = {
+      content: [],
+      isError: false,
+      _meta: {
+        action: 'list_windows',
+      },
+    };
+
+    return {
+      result,
+      sessionId: 'session-list-windows',
+      skipAutomaticCapture: true,
+    };
+  }
+}
+
 describe('BaseBrowserTool extension stream metadata', () => {
   beforeEach(() => {
     (getWindowById as jest.Mock).mockReset();
@@ -421,6 +459,62 @@ describe('BaseBrowserTool extension stream metadata', () => {
       expect(meta.appId).toBe('com.google.Chrome');
       expect(metadata.displayName).toBe('Browser');
       expect(metadata.actionLabel).toBe('List Tabs');
+      expect(String(metadata.appIcon)).toContain('google.com/s2/favicons');
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
+
+  it('uses browser-specific presentation for list_windows actions', async () => {
+    const annotateStreamAction = jest.fn().mockResolvedValue(undefined);
+    const getLatestVisualFrameForIdentity = jest.fn().mockResolvedValue({ frame: null });
+    const ensureDesktopStreamStarted = jest.fn().mockResolvedValue(undefined);
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation(token => {
+      if (token === LiveStreamControllerService) {
+        return {
+          annotateStreamAction,
+          getLatestVisualFrameForIdentity,
+        } as unknown as LiveStreamControllerService;
+      }
+      if (token === DesktopService) {
+        return { ensureDesktopStreamStarted } as unknown as DesktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const browserService = {
+      isExtensionSession: jest.fn(() => false),
+      resolveExtensionStreamWindowId: jest.fn(),
+      getExtensionStreamId: jest.fn(),
+      getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
+      getSessionInfo: jest.fn(() => ({
+        sessionId: 'session-list-windows',
+        agentId: 'agent-4',
+        isActive: true,
+        browserType: 'chrome',
+      })),
+      getSession: jest.fn(() => undefined),
+      toSharedPath: jest.fn(),
+      triggerBackgroundCapture: jest.fn(),
+      captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),
+    } as unknown as BrowserService;
+
+    const tool = new TestListWindowsTool(browserService);
+    const context = {
+      agentId: 'agent-4',
+      sessionId: 'session-list-windows',
+    } as ToolExecutionContext;
+
+    try {
+      (getAppIconBase64 as jest.Mock).mockResolvedValue(undefined);
+
+      const result = await tool.execute({ agentId: 'agent-4' }, context);
+
+      expect(annotateStreamAction).toHaveBeenCalledTimes(0);
+      const metadata = result.metadata as Record<string, unknown>;
+
+      expect(metadata.displayName).toBe('Chrome');
+      expect(metadata.actionLabel).toBe('List Browser Windows');
       expect(String(metadata.appIcon)).toContain('google.com/s2/favicons');
     } finally {
       resolveSpy.mockRestore();

@@ -5,6 +5,12 @@ $defs:
       action:
         type: string
         const: list_windows
+        x_aglit_ai_action_presentation:
+          list_windows:
+            default:
+              displayName: Browser
+              actionLabel: List Browser Windows
+              resolvedToolId: p1_browser
     required:
       - action
     additionalProperties: true
