@@ -10,11 +10,16 @@ import type { AglitWidgetDataDocument, AglitWidgetDefinition } from '@aglit-ai/t
 
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
-import { getManagedResourcesSnapshot } from '../services/package/managed-aglit-pointer-service';
+import {
+  getManagedResourcesSnapshot,
+  invalidateManagedResourcesSnapshotCache,
+} from '../services/package/managed-aglit-pointer-service';
 import {
   createRemotePackageArtifactZip,
   resolveRemoteZipPackageRoots,
 } from '../services/package/remote-workspace-package-cache';
+import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
@@ -60,6 +65,26 @@ const COMPANY_NAME_OVERRIDES_BY_ID: Record<string, string> = {
 const PRIMARY_ASSISTANT_NAME_OVERRIDES_BY_SLUG: Record<string, string> = {
   'handshake-aglit': 'Handy',
 };
+
+async function refreshManagedToolRuntimeCaches(
+  storageManager: FileStorageManager,
+  reason: string
+): Promise<void> {
+  try {
+    const localToolsProvider =
+      container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
+    const toolsProvider = container.resolve<ToolsProviderService>(ToolsProviderService);
+    invalidateManagedResourcesSnapshotCache(storageManager);
+    localToolsProvider.reloadActionToolRoots(reason);
+    toolsProvider.invalidateToolCache();
+    await toolsProvider.refreshToolCache();
+  } catch (error) {
+    console.warn(
+      `[PackageResourcesRouter] Failed to refresh managed tool runtime caches (${reason}):`,
+      error
+    );
+  }
+}
 
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
@@ -6200,6 +6225,7 @@ export function createPackageResourcesRouter(
           const references = await listReferences(storageManager, {
             requestedFilters: extractRequestedReferenceFilters(requestBody),
           });
+          await refreshManagedToolRuntimeCaches(storageManager, 'package-references-sync-server');
           res.json({
             success: true,
             fetched: result.fetched,
@@ -6481,6 +6507,7 @@ export function createPackageResourcesRouter(
           context.packageRoot,
           actor
         );
+        await refreshManagedToolRuntimeCaches(storageManager, 'package-references-import');
 
         res.json({
           success: true,
@@ -6736,6 +6763,7 @@ export function createPackageResourcesRouter(
           context.packageRoot,
           actor
         );
+        await refreshManagedToolRuntimeCaches(storageManager, 'package-references-create');
 
         res.status(existing ? 200 : 201).json({
           success: true,
@@ -6843,6 +6871,7 @@ export function createPackageResourcesRouter(
               refreshReference(storageManager, record, { applyUpdates, actor })
             )
           );
+          await refreshManagedToolRuntimeCaches(storageManager, 'package-references-refresh-all');
           res.json({
             success: true,
             results,
@@ -6871,6 +6900,7 @@ export function createPackageResourcesRouter(
         }
 
         const result = await refreshReference(storageManager, record, { applyUpdates, actor });
+        await refreshManagedToolRuntimeCaches(storageManager, 'package-references-refresh-one');
         res.json({
           success: true,
           result,
@@ -8073,6 +8103,7 @@ export function createPackageResourcesRouter(
         }
 
         await storageManager.delete(PACKAGE_TRACKING_DATABASE, key);
+        await refreshManagedToolRuntimeCaches(storageManager, 'package-references-delete');
 
         res.json({
           success: true,

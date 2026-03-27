@@ -911,8 +911,27 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   ): string | null {
     return (
       this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir) ||
-      this.resolveActionToolContractPathForRoot(toolsRoot, toolDir)
+      this.resolveActionToolContractPathForRoot(toolsRoot, toolDir) ||
+      this.resolveActionToolSpecPathForRoot(toolsRoot, toolDir)
     );
+  }
+
+  private resolveActionToolSpecPathForRoot(toolsRoot: string, toolDir: string): string | null {
+    const directPath = path.join(toolsRoot, toolDir, 'spec.openapi.json');
+    if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
+      return directPath;
+    }
+
+    const peerDistRoot = this.getPeerDistToolsPath(toolsRoot);
+    if (!peerDistRoot) {
+      return null;
+    }
+
+    const peerDistPath = path.join(peerDistRoot, toolDir, 'spec.openapi.json');
+    if (fs.existsSync(peerDistPath) && fs.statSync(peerDistPath).isFile()) {
+      return peerDistPath;
+    }
+    return null;
   }
 
   private resolveActionToolMetadataPathForDirectory(toolDirectory: string): string | null {
@@ -1115,6 +1134,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         `${path.sep}packages${path.sep}default-workspace${path.sep}src${path.sep}tools${path.sep}app-tools${path.sep}`
       ) ||
       normalized.includes(
+        `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}src${path.sep}tools${path.sep}app-tools${path.sep}`
+      ) ||
+      normalized.includes(
         `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}tools${path.sep}app-tools${path.sep}`
       )
     ) {
@@ -1123,6 +1145,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (
       normalized.includes(
         `${path.sep}packages${path.sep}default-workspace${path.sep}src${path.sep}tools${path.sep}device-tools${path.sep}`
+      ) ||
+      normalized.includes(
+        `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}src${path.sep}tools${path.sep}device-tools${path.sep}`
       ) ||
       normalized.includes(
         `${path.sep}packages${path.sep}default-workspace${path.sep}dist${path.sep}tools${path.sep}device-tools${path.sep}`
@@ -1267,6 +1292,163 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
   }
 
+  private resolveSpecSchemaReference(
+    specRaw: Record<string, unknown>,
+    reference: string | undefined
+  ): ExtendedJSONSchema | undefined {
+    if (typeof reference !== 'string' || !reference.trim().startsWith('#/')) {
+      return undefined;
+    }
+
+    const segments = reference
+      .trim()
+      .slice(2)
+      .split('/')
+      .map(segment => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+
+    let current: unknown = specRaw;
+    for (const segment of segments) {
+      if (!current || typeof current !== 'object' || Array.isArray(current)) {
+        return undefined;
+      }
+      current = (current as Record<string, unknown>)[segment];
+    }
+
+    if (!current || typeof current !== 'object' || Array.isArray(current)) {
+      return undefined;
+    }
+
+    return current as ExtendedJSONSchema;
+  }
+
+  private buildActionToolMetadataFromSpec(
+    toolId: string,
+    toolDirectory: string,
+    specPath: string
+  ): ActionToolMetadata | null {
+    try {
+      const specRaw = JSON.parse(fs.readFileSync(specPath, 'utf-8')) as Record<string, unknown>;
+      const info =
+        specRaw.info && typeof specRaw.info === 'object'
+          ? (specRaw.info as Record<string, unknown>)
+          : {};
+
+      const inputSchemaRef =
+        typeof specRaw['x-tool-input-schema'] === 'string'
+          ? specRaw['x-tool-input-schema'].trim()
+          : '';
+      const outputSchemaRef =
+        typeof specRaw['x-tool-output-schema'] === 'string'
+          ? specRaw['x-tool-output-schema'].trim()
+          : '';
+      const inputSchema = ensureCustomWebActionRequiredSchema(
+        toolId,
+        this.resolveSpecSchemaReference(specRaw, inputSchemaRef)
+      );
+      const outputSchema = ensureObjectSchema(
+        this.resolveSpecSchemaReference(specRaw, outputSchemaRef)
+      );
+
+      const categories = Array.isArray(specRaw['x-tool-categories'])
+        ? specRaw['x-tool-categories'].map((entry: unknown) => String(entry).trim()).filter(Boolean)
+        : ['Web'];
+      const autoExecuteRaw = specRaw['x_aglit_ai_autoexecute'];
+      const isReadOnly =
+        typeof autoExecuteRaw === 'boolean'
+          ? autoExecuteRaw
+          : Array.isArray(autoExecuteRaw)
+            ? autoExecuteRaw.map((entry: unknown) => String(entry).trim()).filter(Boolean)
+            : undefined;
+      const entryPoint = fs.existsSync(path.join(toolDirectory, 'main.ts')) ? 'main.ts' : 'main.js';
+      const sessionId = this.inferActionToolSessionIdFromDirectory(toolDirectory);
+
+      return {
+        name:
+          (typeof specRaw['x-tool-name'] === 'string' && specRaw['x-tool-name'].trim()) ||
+          (typeof info.title === 'string' && info.title.trim()) ||
+          toolId,
+        description:
+          (typeof info.description === 'string' && info.description.trim()) ||
+          `Action tool for ${toolId}.`,
+        categories: categories.length > 0 ? categories : ['Web'],
+        type: 'script',
+        sessionId,
+        storagePath: `${sessionId}/${toolId}`,
+        inputSchema,
+        outputSchema,
+        entryPoint,
+        language: entryPoint.endsWith('.ts') ? 'typescript' : 'javascript',
+        ...(typeof specRaw['x-tool-website'] === 'string' && specRaw['x-tool-website'].trim()
+          ? { website: specRaw['x-tool-website'].trim() }
+          : {}),
+        ...(typeof specRaw['x-tool-app-id'] === 'string' && specRaw['x-tool-app-id'].trim()
+          ? { appId: specRaw['x-tool-app-id'].trim() }
+          : {}),
+        ...(typeof specRaw['x-tool-app-icon'] === 'string' && specRaw['x-tool-app-icon'].trim()
+          ? { appIcon: specRaw['x-tool-app-icon'].trim() }
+          : {}),
+        ...(normalizeActionToolMetadataRecord(specRaw['x-tool-metadata'])
+          ? { metadata: normalizeActionToolMetadataRecord(specRaw['x-tool-metadata']) }
+          : {}),
+        ...(Array.isArray(specRaw['x-tool-sample-utterances'])
+          ? {
+              sampleUtterances: specRaw['x-tool-sample-utterances']
+                .map((entry: unknown): SampleUtteranceConfig | null => {
+                  if (typeof entry === 'string') {
+                    const utterance = entry.trim();
+                    return utterance ? { utterance } : null;
+                  }
+                  if (
+                    entry &&
+                    typeof entry === 'object' &&
+                    typeof (entry as Record<string, unknown>).utterance === 'string'
+                  ) {
+                    const utterance = String((entry as Record<string, unknown>).utterance).trim();
+                    if (!utterance) return null;
+                    const fixedInputs =
+                      (entry as Record<string, unknown>).fixedInputs &&
+                      typeof (entry as Record<string, unknown>).fixedInputs === 'object' &&
+                      !Array.isArray((entry as Record<string, unknown>).fixedInputs)
+                        ? ((entry as Record<string, unknown>).fixedInputs as Record<
+                            string,
+                            unknown
+                          >)
+                        : undefined;
+                    return fixedInputs ? { utterance, fixedInputs } : { utterance };
+                  }
+                  return null;
+                })
+                .filter((entry: SampleUtteranceConfig | null): entry is SampleUtteranceConfig =>
+                  Boolean(entry)
+                ),
+            }
+          : {}),
+        ...(normalizeIsReadOnlySetting(isReadOnly) !== undefined
+          ? { isReadOnly: normalizeIsReadOnlySetting(isReadOnly) }
+          : {}),
+        ...(typeof specRaw['x-tool-requires-auth'] === 'boolean'
+          ? { requiresAuth: specRaw['x-tool-requires-auth'] }
+          : {}),
+        ...(typeof specRaw['x-tool-oauth-provider-id'] === 'string' &&
+        specRaw['x-tool-oauth-provider-id'].trim()
+          ? { oauthProviderId: specRaw['x-tool-oauth-provider-id'].trim() }
+          : {}),
+        ...(typeof specRaw['x-tool-dependency-alias'] === 'string' &&
+        specRaw['x-tool-dependency-alias'].trim()
+          ? { dependencyAlias: specRaw['x-tool-dependency-alias'].trim() }
+          : {}),
+        ...(specRaw['x-tool-dependencies'] &&
+        typeof specRaw['x-tool-dependencies'] === 'object' &&
+        !Array.isArray(specRaw['x-tool-dependencies'])
+          ? { dependencies: specRaw['x-tool-dependencies'] as Record<string, unknown> }
+          : {}),
+      };
+    } catch (error) {
+      console.warn(`[ACTION-TOOLS] Failed to build metadata from spec for ${toolId}:`, error);
+      return null;
+    }
+  }
+
   private loadActionToolMetadata(
     toolId: string,
     toolDirectory: string
@@ -1284,14 +1466,27 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     const contractPath = this.resolveActionToolContractPathForDirectory(toolDirectory);
-    if (!contractPath) {
+    if (contractPath) {
+      const metadata = this.buildActionToolMetadataFromContracts(
+        toolId,
+        toolDirectory,
+        contractPath
+      );
+      if (!metadata) {
+        return null;
+      }
+      return { metadata, sourcePath: contractPath };
+    }
+
+    const specPath = this.resolveActionToolSpecPathForDirectory(toolDirectory);
+    if (!specPath) {
       return null;
     }
-    const metadata = this.buildActionToolMetadataFromContracts(toolId, toolDirectory, contractPath);
+    const metadata = this.buildActionToolMetadataFromSpec(toolId, toolDirectory, specPath);
     if (!metadata) {
       return null;
     }
-    return { metadata, sourcePath: contractPath };
+    return { metadata, sourcePath: specPath };
   }
 
   private async refreshActionToolsCacheIfStale(): Promise<void> {

@@ -1740,6 +1740,10 @@ export async function getManagedResourcesSnapshot(
   return snapshot;
 }
 
+export function invalidateManagedResourcesSnapshotCache(storageManager: FileStorageManager): void {
+  snapshotCache.delete(storageManager);
+}
+
 export async function isManagedAgentId(
   storageManager: FileStorageManager,
   agentId: string
