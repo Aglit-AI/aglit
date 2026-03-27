@@ -154,8 +154,8 @@ export function GlassSelectMenu<T extends string = string>({
           setIsOpen(open => !open);
         }}
         className={[
-          'group inline-flex min-w-0 items-center gap-2 rounded-lg border border-white/12 bg-slate-950/92 px-3 py-2 text-left text-sm text-slate-100 shadow-[0_18px_42px_-30px_rgba(15,23,42,1)] backdrop-blur-xl transition',
-          'hover:border-sky-300/30 hover:bg-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/35 disabled:cursor-not-allowed disabled:opacity-60',
+          'group inline-flex min-w-0 items-center gap-2 rounded-lg border border-white/18 bg-[linear-gradient(180deg,rgba(2,6,23,0.96),rgba(2,6,23,0.92))] px-3 py-2 text-left text-sm text-slate-100 shadow-[0_18px_42px_-30px_rgba(15,23,42,1),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl transition',
+          'hover:border-sky-300/35 hover:bg-[linear-gradient(180deg,rgba(2,6,23,0.98),rgba(2,6,23,0.94))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/35 disabled:cursor-not-allowed disabled:opacity-60',
           buttonClassName ?? '',
         ]
           .filter(Boolean)
@@ -178,7 +178,7 @@ export function GlassSelectMenu<T extends string = string>({
               id={menuId}
               role="listbox"
               className={[
-                'max-h-[min(24rem,calc(100vh-24px))] overflow-y-auto rounded-xl border border-white/12 bg-slate-950/97 p-1.5 shadow-[0_26px_90px_-30px_rgba(15,23,42,1)] backdrop-blur-xl',
+                'max-h-[min(24rem,calc(100vh-24px))] overflow-y-auto rounded-xl border border-white/18 bg-[linear-gradient(180deg,rgba(2,6,23,0.985),rgba(2,6,23,0.95))] p-1.5 shadow-[0_26px_90px_-30px_rgba(15,23,42,1),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl',
                 menuClassName ?? '',
               ]
                 .filter(Boolean)

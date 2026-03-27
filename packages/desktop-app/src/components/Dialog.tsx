@@ -12,6 +12,8 @@ type DialogLayoutContextValue = {
   isCompact: boolean;
 };
 
+const liquidGlassTextClassName = 'aglit-liquid-glass-text';
+
 const DialogLayoutContext = createContext<DialogLayoutContextValue>({ isCompact: false });
 
 export function useDialogLayout(): DialogLayoutContextValue {
@@ -152,11 +154,17 @@ export const Dialog = memo(function Dialog({
             </span>
           ) : null}
           <div className="flex flex-col gap-1">
-            <h2 className="text-sm sm:text-lg font-semibold leading-tight text-slate-50">
+            <h2
+              className={`${liquidGlassTextClassName} text-sm sm:text-lg font-semibold leading-tight text-slate-50`}
+            >
               {title}
             </h2>
             {description ? (
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">{description}</p>
+              <p
+                className={`${liquidGlassTextClassName} text-xs sm:text-sm text-slate-100/90 leading-relaxed`}
+              >
+                {description}
+              </p>
             ) : null}
           </div>
         </div>
@@ -211,13 +219,13 @@ export const Dialog = memo(function Dialog({
             <div
               className={`${contentScrollable ? 'overflow-y-auto' : 'overflow-hidden'} flex-1 min-h-0 ${
                 contentClassName ?? 'px-4 py-4 sm:px-6 sm:py-6'
-              }`.trim()}
+              } ${liquidGlassTextClassName}`.trim()}
             >
               {children}
             </div>
             {footer ? (
               <div
-                className={`flex-shrink-0 border-t border-slate-700/70 bg-slate-900/95 ${
+                className={`flex-shrink-0 border-t border-slate-700/70 bg-slate-900/95 ${liquidGlassTextClassName} ${
                   footerClassName ?? ''
                 }`.trim()}
               >

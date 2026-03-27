@@ -179,6 +179,13 @@ body,
   color: rgb(var(--aglit-theme-primary-rgb, 186 230 253) / 0.98);
 }
 
+.aglit-liquid-glass-text {
+  text-shadow:
+    0 0 3px rgb(2 6 23 / 0.82),
+    0 0 14px rgb(2 6 23 / 0.42),
+    0 0 24px rgb(2 6 23 / 0.28);
+}
+
 .aglit-accent-link {
   color: rgb(var(--aglit-theme-primary-rgb, 125 211 252) / 0.92);
   transition:

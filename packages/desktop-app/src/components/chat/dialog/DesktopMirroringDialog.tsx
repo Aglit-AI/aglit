@@ -127,7 +127,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     <div
       className={`${
         useUniversalWindowedSizing ? 'absolute inset-0' : 'fixed inset-0'
-      } z-50 flex items-center justify-center bg-slate-950/62 backdrop-blur-[3px] pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pointer-events-auto`}
+      } z-50 flex items-center justify-center bg-slate-950/78 backdrop-blur-[6px] pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pointer-events-auto`}
       onClick={onClose}
       onMouseDown={onClose}
     >

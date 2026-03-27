@@ -4,6 +4,8 @@ import { memo, useEffect, useRef } from 'react';
 
 import { X } from 'lucide-react';
 
+const liquidGlassTextClassName = 'aglit-liquid-glass-text';
+
 export const anchoredDialogTopSectionClassName = 'border-b border-white/[0.06] bg-slate-950/45';
 export const anchoredDialogFooterSectionClassName = 'border-t border-white/[0.06] bg-slate-900/98';
 export const anchoredDialogSecondaryButtonClassName =
@@ -135,13 +137,13 @@ export const AnchoredDialog = memo(function AnchoredDialog({
             <X className="h-4 w-4" />
           </button>
           <div
-            className={`dashboard-title pr-10 font-semibold text-white ${compact ? 'text-sm' : 'text-lg'}`}
+            className={`${liquidGlassTextClassName} dashboard-title pr-10 font-semibold text-white ${compact ? 'text-sm' : 'text-lg'}`}
           >
             {title}
           </div>
           {description ? (
             <div
-              className={`mt-1 text-slate-300 ${compact ? 'text-[11px] leading-4' : 'text-xs leading-5'}`}
+              className={`${liquidGlassTextClassName} mt-1 text-slate-100/90 ${compact ? 'text-[11px] leading-4' : 'text-xs leading-5'}`}
             >
               {description}
             </div>
@@ -150,11 +152,13 @@ export const AnchoredDialog = memo(function AnchoredDialog({
         </div>
       ) : null}
       {resolvedContent ? (
-        <div className={bodyClassName ?? 'px-4 py-4'}>{resolvedContent}</div>
+        <div className={`${liquidGlassTextClassName} ${bodyClassName ?? 'px-4 py-4'}`.trim()}>
+          {resolvedContent}
+        </div>
       ) : null}
       {resolvedFooter ? (
         <div
-          className={`${uniformSurface ? '' : anchoredDialogFooterSectionClassName} px-4 py-4 ${footerClassName ?? ''}`.trim()}
+          className={`${liquidGlassTextClassName} ${uniformSurface ? '' : anchoredDialogFooterSectionClassName} px-4 py-4 ${footerClassName ?? ''}`.trim()}
         >
           {resolvedFooter}
         </div>
