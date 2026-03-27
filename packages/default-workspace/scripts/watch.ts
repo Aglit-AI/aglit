@@ -78,8 +78,8 @@ async function buildAndDeploy(): Promise<void> {
       console.log('✅ Types unchanged, skipping types build.');
     }
 
-    // Build default-workspace
-    await runCommand('pnpm', ['run', 'build'], rootDir);
+    // Build default-workspace into dist-dev for local development.
+    await runCommand('pnpm', ['run', 'build:dev'], rootDir);
 
     console.log('📦 Deploying to local KV...');
 

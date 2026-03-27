@@ -2,8 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_WORKSPACE_PACKAGE } from '../dist/src/manifest.js';
 import { assertExportSanity } from '../../template-workspace/scripts/export-sanity-checks.ts';
+import { resolveBuildDistRoot, resolveDistDirName } from './dist-paths.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,27 +26,16 @@ async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Prom
   await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
 }
 
-async function removeDeployArtifacts(distRoot: string): Promise<void> {
-  const deployOnlyPaths = ['archives', 'tmp-kv'];
-
-  await Promise.all(
-    deployOnlyPaths.map(async entry => {
-      const targetPath = path.join(distRoot, entry);
-      await fs.rm(targetPath, { recursive: true, force: true });
-    })
-  );
-}
-
 async function run(): Promise<void> {
   const outputRootArg = process.argv[2];
+  const distDirName = resolveDistDirName();
+  const distRoot = resolveBuildDistRoot();
   const outputRoot = outputRootArg
     ? path.resolve(process.cwd(), outputRootArg)
-    : path.resolve(__dirname, '../dist/defaults');
-  const distRoot = path.resolve(__dirname, '../dist');
-
-  // Keep deploy-only archives/KV temp files out of regular build output so the
-  // desktop package does not accidentally ship multi-GB publish artifacts.
-  await removeDeployArtifacts(distRoot);
+    : path.join(distRoot, 'defaults');
+  const { DEFAULT_WORKSPACE_PACKAGE } = (await import(
+    `../${distDirName}/src/manifest.js`
+  )) as typeof import('../dist/src/manifest.js');
 
   const { resources } = DEFAULT_WORKSPACE_PACKAGE;
   const primaryAssistant = resources.agents.find(

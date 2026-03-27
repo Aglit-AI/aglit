@@ -463,6 +463,8 @@
       "!node_modules/@aglit-ai/default-workspace/dist/tools/**/action-schemas.generated.json",
       "!node_modules/@aglit-ai/default-workspace/dist/archives/**",
       "!node_modules/@aglit-ai/default-workspace/dist/tmp-kv/**",
+      "!node_modules/@aglit-ai/default-workspace/dist-deploy/**",
+      "!node_modules/@aglit-ai/default-workspace/dist-dev-deploy/**",
       "!**/.env",
       "!**/.env.*",
       "!**/*.md",

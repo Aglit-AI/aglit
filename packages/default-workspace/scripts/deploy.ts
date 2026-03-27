@@ -4,10 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 import crypto from 'node:crypto';
+import { resolveBuildDistRoot, resolveDeployDistRoot, resolveDistDirName } from './dist-paths.ts';
 
 /**
  * Build ZIP archives for all default workspace agents.
- * Archives are written to dist/archives/{agentId}.zip and uploaded to the
+ * Archives are written to {distDir}/archives/{agentId}.zip and uploaded to the
  * agent-store KV so the store can serve them without fallbacks.
  */
 
@@ -15,7 +16,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 const monorepoRoot = path.resolve(projectRoot, '..', '..');
-const distRoot = path.join(projectRoot, 'dist');
+const distDirName = resolveDistDirName();
+const buildDistRoot = resolveBuildDistRoot();
+const deployDistRoot = resolveDeployDistRoot();
 
 // Load environment variables from .env files (for Cloudflare credentials)
 function loadEnvFiles() {
@@ -41,7 +44,7 @@ function loadEnvFiles() {
   }
 }
 loadEnvFiles();
-const archivesRoot = path.join(distRoot, 'archives');
+const archivesRoot = path.join(deployDistRoot, 'archives');
 const SYSTEM_OWNER_ID = '00000000-0000-0000-0000-000000000000';
 const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
 const AGENT_INFO_PREFIX = 'agent-info:';
@@ -64,12 +67,12 @@ async function runCommand(command: string, args: string[], cwd: string): Promise
 }
 
 async function ensureBuilt() {
-  const distIndex = path.join(projectRoot, 'dist', 'src', 'index.js');
+  const distIndex = path.join(buildDistRoot, 'src', 'index.js');
   if (fs.existsSync(distIndex)) {
     return;
   }
-  console.log('🔨 Building default-workspace (dist missing)...');
-  await runCommand('pnpm', ['run', 'build'], projectRoot);
+  console.log(`🔨 Building default-workspace (${distDirName} missing)...`);
+  await runCommand('pnpm', ['run', IS_DEV ? 'build:dev' : 'build'], projectRoot);
 }
 
 function ensureDir(dir: string) {
@@ -110,7 +113,7 @@ function readAgentStoreNamespaceId(): string {
 const uploadKv = async (namespaceId: string, key: string, value: Buffer | string) => {
   // Avoid direct Cloudflare API calls in this repo (requires static API tokens).
   // Use Wrangler instead, relying on `wrangler login` locally or CI-managed auth.
-  const tmpRoot = path.join(distRoot, 'tmp-kv');
+  const tmpRoot = path.join(deployDistRoot, 'tmp-kv');
   ensureDir(tmpRoot);
 
   const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
@@ -188,7 +191,9 @@ const extractScenarioArtifacts = (
 
 async function main() {
   await ensureBuilt();
-  const mod = (await import('../dist/src/index.js')) as typeof import('../dist/src/index.js');
+  const mod = (await import(
+    `../${distDirName}/src/index.js`
+  )) as typeof import('../dist/src/index.js');
   const { DEFAULT_WORKSPACE_AGENTS, buildAgentArchive, extractPublishableInfo } = mod;
 
   ensureDir(archivesRoot);
