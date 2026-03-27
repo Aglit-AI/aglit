@@ -128,7 +128,7 @@ const extractSessionIdFromSessionAssetPath = (path: string): string | null => {
 
 const appendSessionOwnerTokenIfNeeded = (path: string): string => {
   const mode = getRemoteChatMode();
-  if (mode !== 'public' && mode !== 'workspace') {
+  if (mode !== 'public') {
     return path;
   }
 

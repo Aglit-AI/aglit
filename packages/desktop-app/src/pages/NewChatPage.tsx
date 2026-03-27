@@ -1371,6 +1371,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 const runResult = await runTaskMutation.mutateAsync({
                   taskId: resolvedTaskId,
                   triggerSource: 'manual',
+                  ...(selectedWorkspace.kind === 'reference'
+                    ? {
+                        workspaceId: selectedWorkspace.workspaceId,
+                        defaultWorkspaceId: selectedWorkspace.workspaceId,
+                      }
+                    : {}),
                   ...(isRemoteWorkspace
                     ? {
                         executionContext: {

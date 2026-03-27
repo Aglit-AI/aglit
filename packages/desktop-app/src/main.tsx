@@ -38,11 +38,12 @@ const hasWorkspaceReferenceId = startupSearchParams.get('workspaceId')?.trim().l
 const isRemoteWorkspaceMode =
   hasWorkspaceReferenceId || startupSearchParams.get('surface')?.trim().toLowerCase() === 'home';
 if (hasWorkspaceReferenceId && !chatMode) {
-  (window as any).__CHAT_MODE__ = 'public';
-  chatMode = 'public';
+  (window as any).__CHAT_MODE__ = 'workspace';
+  chatMode = 'workspace';
 }
 const isRemoteChatMode =
   chatMode === 'public' ||
+  chatMode === 'workspace' ||
   chatMode === 'user' ||
   isTwoFactorMode ||
   window.location.pathname.startsWith('/public-') ||

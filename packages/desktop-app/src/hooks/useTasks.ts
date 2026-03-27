@@ -319,12 +319,16 @@ export function useRunTask() {
       parameters,
       arguments: toolArguments,
       executionContext,
+      workspaceId,
+      defaultWorkspaceId,
     }: {
       taskId: string;
       triggerSource?: 'manual' | 'scenario';
       parameters?: Record<string, unknown>;
       arguments?: Record<string, unknown>;
       executionContext?: Record<string, unknown>;
+      workspaceId?: string;
+      defaultWorkspaceId?: string;
     }): Promise<RunTaskResponse> => {
       const result = await executeTool({
         toolName: 'p1_task',
@@ -335,6 +339,8 @@ export function useRunTask() {
           ...(parameters ? { parameters } : {}),
           ...(toolArguments ? { arguments: toolArguments } : {}),
           ...(executionContext ? { executionContext } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: Run task now',
         hiddenFromConversation: false,

@@ -23,7 +23,7 @@ import {
 import {
   getWebRtcErrorMessage,
   isHardWebRtcPollingFailure,
-  isPublicRemoteChat,
+  isScopedRemoteChat,
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
   isUsablePeerConnection,
@@ -77,7 +77,7 @@ export const useWebRtcLiveStreamViewer = ({
   const { hasFocus, isVisible, isIdle } = useRendererCoolingMode(ACTIVE_RECONNECT_IDLE_TIMEOUT_MS);
   const appendScopedAgentId = useCallback(
     (path: string): string => {
-      if (!isPublicRemoteChat()) {
+      if (!isScopedRemoteChat()) {
         return path;
       }
       const scopedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
@@ -268,7 +268,7 @@ export const useWebRtcLiveStreamViewer = ({
     const sessionPathBase = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
 
     try {
-      if (isPublicRemoteChat()) {
+      if (isScopedRemoteChat()) {
         try {
           await getChatAPI().checkAuth(sessionId);
         } catch (ownerTokenError) {
@@ -305,7 +305,7 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       webRtcSessionIdRef.current = webrtcSessionId;
-      if (typeof window !== 'undefined' && !isRemoteUserChat() && !isPublicRemoteChat()) {
+      if (typeof window !== 'undefined' && !isRemoteUserChat() && !isScopedRemoteChat()) {
         const eventDetail = {
           type: 'remote_desktop_webrtc_request',
           data: {

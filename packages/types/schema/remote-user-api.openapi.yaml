@@ -283,6 +283,9 @@ paths:
   /chats/{sessionId}/remote-camera/stop:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-camera~1stop'
 
+  /chats/{sessionId}/live-streams/desktop/stop:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1live-streams~1desktop~1stop'
+
   /chats/remote-desktop/webrtc/sessions:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1remote-desktop~1webrtc~1sessions'
 

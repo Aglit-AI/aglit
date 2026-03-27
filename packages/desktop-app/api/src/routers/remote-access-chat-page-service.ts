@@ -374,7 +374,10 @@ const loadRemoteChatIndexHtml = async (
         // load modules from the live dev server and receive HMR updates.
         return absolutizeViteDevPaths(viteHtml, viteOrigin);
       } catch (error) {
-        console.warn(`⚠️ [${contextLabel}] Failed to reach Vite dev server at ${viteOrigin}:`, error);
+        console.warn(
+          `⚠️ [${contextLabel}] Failed to reach Vite dev server at ${viteOrigin}:`,
+          error
+        );
       }
     }
   }
@@ -416,7 +419,7 @@ export async function renderChatPage({
         ? '/remote-access/workspace'
         : '/remote-access/public';
   const apiBasePath = `${basePath}/api`;
-  const chatMode = scope === 'user' ? 'user' : 'public';
+  const chatMode = scope === 'user' ? 'user' : scope === 'workspace' ? 'workspace' : 'public';
 
   const bootstrapStyle = `
     <style id="remote-chat-bootstrap-style">
@@ -454,8 +457,7 @@ export async function renderChatPage({
   const serializedBasePath = safeJsonForScript(basePath);
   const serializedApiBasePath = safeJsonForScript(apiBasePath);
   const serializedAglitAccess = safeJsonForScript(aglitAccess);
-  const disableCloudflareAnalytics =
-    process.env.NODE_ENV !== 'production' ? 'true' : 'false';
+  const disableCloudflareAnalytics = process.env.NODE_ENV !== 'production' ? 'true' : 'false';
 
   // Bootstrap script MUST be injected into <head> BEFORE the React bundle loads
   // to set __CHAT_MODE__ before agentStore.ts module initialization runs.
@@ -475,7 +477,7 @@ export async function renderChatPage({
         window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = true;
       }
       (function() {
-        if (window.__CHAT_MODE__ !== 'public') {
+        if (window.__CHAT_MODE__ !== 'public' && window.__CHAT_MODE__ !== 'workspace') {
           return;
         }
 
@@ -852,8 +854,7 @@ export async function render2FAPage({
   const serializedExternalPublicKey = externalPublicKey
     ? JSON.stringify(externalPublicKey).replace(/</g, '\\u003c')
     : 'null';
-  const disableCloudflareAnalytics =
-    process.env.NODE_ENV !== 'production' ? 'true' : 'false';
+  const disableCloudflareAnalytics = process.env.NODE_ENV !== 'production' ? 'true' : 'false';
 
   // Bootstrap script for 2FA page - sets mode to 'two-factor' so main.tsx can route appropriately
   const injectedHeadScript = `

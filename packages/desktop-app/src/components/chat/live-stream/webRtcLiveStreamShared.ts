@@ -69,6 +69,21 @@ export const isMacPlatform = (): boolean => {
 export const isPublicRemoteChat = (): boolean =>
   typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
 
+export const isWorkspaceRemoteChat = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  const scope = (window as any).__REMOTE_CHAT_SCOPE__;
+  return (
+    scope === 'workspace' ||
+    pathname === '/remote-access/workspace' ||
+    pathname.startsWith('/remote-access/workspace/')
+  );
+};
+
+export const isScopedRemoteChat = (): boolean => isPublicRemoteChat() || isWorkspaceRemoteChat();
+
 export const fixedDesktopModifierKeyRows = (platform: 'mac' | 'windows') => {
   if (platform === 'mac') {
     return [

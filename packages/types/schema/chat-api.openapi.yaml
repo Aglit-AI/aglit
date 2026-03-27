@@ -1001,6 +1001,48 @@ paths:
                   success:
                     type: boolean
 
+  /chats/{sessionId}/live-streams/desktop/stop:
+    post:
+      operationId: stopDesktopLiveStream
+      summary: Stop desktop live stream
+      description: |
+        Stop a running desktop display stream when the client intentionally
+        switches to a more specific app/window stream.
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Desktop stream ID to stop
+                reason:
+                  type: string
+                  description: Reason for stopping
+                agentId:
+                  type: string
+                  description: Agent that owns the stream
+              required: [streamId]
+      responses:
+        '200':
+          description: Desktop live stream stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
   # ---------------------------------------------------------------------------
   # Remote Desktop WebRTC Signaling
   # ---------------------------------------------------------------------------

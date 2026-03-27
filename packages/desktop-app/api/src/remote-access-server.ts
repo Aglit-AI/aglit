@@ -27,6 +27,7 @@ import { createSubdomainResolver } from './middleware/subdomain-resolver-middlew
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
 import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
+import { createRemoteAccessWorkspaceChatRouters } from './routers/remote-access-workspace-chat-router.js';
 import {
   createRemoteAccessUserChatRouters,
   requireTwoFactorSession,
@@ -957,9 +958,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
-    createRemoteAccessPublicChatRouters({ scope: 'public' });
+    createRemoteAccessPublicChatRouters();
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceChatApiRouter } =
-    createRemoteAccessPublicChatRouters({ scope: 'workspace' });
+    createRemoteAccessWorkspaceChatRouters();
   const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
     createRemoteAccessUserChatRouters();
 
@@ -2190,9 +2191,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const isPublicScope =
-        typeof req.baseUrl === 'string' &&
-        (req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public) ||
-          req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX));
+        typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
       // In public reference-scoped mode, stream frames can be generated for the concrete workspace
       // agent while the resolved auth scope is reference-scoped. In that case, authorize against the
       // requested asset agent and enforce ownership via sessionOwnerToken below.
@@ -2579,9 +2578,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
       const isPublicScope =
-        typeof req.baseUrl === 'string' &&
-        (req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public) ||
-          req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX));
+        typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
 
       if (isPublicScope) {
         const requestedSessionId =
@@ -3579,7 +3576,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   try {
     validateChatApiRoutes(userChatApiRouter, 'user', '/remote-access/user/api');
     validateChatApiRoutes(publicChatApiRouter, 'public', '/remote-access/public/api');
-    validateChatApiRoutes(workspaceChatApiRouter, 'public', '/remote-access/workspace/api');
+    validateChatApiRoutes(workspaceChatApiRouter, 'workspace', '/remote-access/workspace/api');
   } catch (error) {
     // In production, fail hard. In development, log a warning.
     const isDev = process.env.NODE_ENV !== 'production';

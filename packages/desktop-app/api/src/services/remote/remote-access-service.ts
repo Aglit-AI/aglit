@@ -1557,26 +1557,64 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     const ownerMap = this.publicChatSessionOwners.get(trimmedAgentId);
-    if (!ownerMap) {
-      return false;
+    if (ownerMap) {
+      const owner = ownerMap.get(trimmedSessionId);
+      if (owner) {
+        if (owner.expiresAt <= Date.now()) {
+          ownerMap.delete(trimmedSessionId);
+        } else if (owner.ownerToken === trimmedOwnerToken) {
+          owner.lastUsedAt = Date.now();
+          return true;
+        }
+      }
+    } else {
+      console.warn('[RemoteAccessService] validatePublicChatSessionOwner: no owner map for agent', {
+        agentId: trimmedAgentId,
+        sessionId: trimmedSessionId,
+        knownAgents: Array.from(this.publicChatSessionOwners.keys()),
+      });
     }
 
-    const owner = ownerMap.get(trimmedSessionId);
-    if (!owner) {
-      return false;
+    // Public remote pages can legitimately render assets for the same chat session under a
+    // different execution agent (for example root-agent generated tool evidence). In that case,
+    // accept the session owner token if it matches the same session across any agent owner map.
+    for (const [ownerAgentId, agentOwnerMap] of this.publicChatSessionOwners.entries()) {
+      if (ownerAgentId === trimmedAgentId) {
+        continue;
+      }
+      const crossAgentOwner = agentOwnerMap.get(trimmedSessionId);
+      if (!crossAgentOwner) {
+        continue;
+      }
+      if (crossAgentOwner.expiresAt <= Date.now()) {
+        agentOwnerMap.delete(trimmedSessionId);
+        continue;
+      }
+      if (crossAgentOwner.ownerToken !== trimmedOwnerToken) {
+        continue;
+      }
+      crossAgentOwner.lastUsedAt = Date.now();
+      console.warn(
+        '[RemoteAccessService] validatePublicChatSessionOwner: accepted cross-agent token',
+        {
+          requestedAgentId: trimmedAgentId,
+          ownerAgentId,
+          sessionId: trimmedSessionId,
+        }
+      );
+      return true;
     }
 
-    if (owner.expiresAt <= Date.now()) {
-      ownerMap.delete(trimmedSessionId);
-      return false;
-    }
-
-    if (owner.ownerToken !== trimmedOwnerToken) {
-      return false;
-    }
-
-    owner.lastUsedAt = Date.now();
-    return true;
+    console.warn('[RemoteAccessService] validatePublicChatSessionOwner: token mismatch', {
+      requestedAgentId: trimmedAgentId,
+      sessionId: trimmedSessionId,
+      ownerMapHasSession: ownerMap?.has(trimmedSessionId) ?? false,
+      knownAgents: Array.from(this.publicChatSessionOwners.keys()),
+      crossAgentAgentsWithSession: Array.from(this.publicChatSessionOwners.entries())
+        .filter(([id, map]) => id !== trimmedAgentId && map.has(trimmedSessionId))
+        .map(([id]) => id),
+    });
+    return false;
   }
 
   revokePublicChatSessionOwner(agentId: string, sessionId: string): boolean {

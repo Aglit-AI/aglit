@@ -13,6 +13,7 @@ import {
 } from './middleware/remote-api-access-security-middleware.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
+import { createRemoteAccessWorkspaceChatRouters } from './routers/remote-access-workspace-chat-router.js';
 import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { FileStorageManager } from './services/core/file-storage-manager.js';
@@ -297,7 +298,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
     createRemoteAccessPublicChatRouters();
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceChatApiRouter } =
-    createRemoteAccessPublicChatRouters({ scope: 'workspace' });
+    createRemoteAccessWorkspaceChatRouters();
   const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
     createRemoteAccessUserChatRouters();
 

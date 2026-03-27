@@ -916,6 +916,9 @@ paths:
                   success:
                     type: boolean
 
+  /chats/{sessionId}/live-streams/desktop/stop:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1live-streams~1desktop~1stop'
+
   # ---------------------------------------------------------------------------
   # Remote Desktop WebRTC Signaling
   # ---------------------------------------------------------------------------

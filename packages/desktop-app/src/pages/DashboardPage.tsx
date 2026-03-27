@@ -1296,6 +1296,12 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         const runResult = await runTaskMutation.mutateAsync({
           taskId: resolvedTaskId,
           triggerSource: 'manual',
+          ...(selectedWorkspace.kind === 'reference'
+            ? {
+                workspaceId: selectedWorkspace.workspaceId,
+                defaultWorkspaceId: selectedWorkspace.workspaceId,
+              }
+            : {}),
           ...(isScopedRemoteWorkspace
             ? {
                 executionContext: {

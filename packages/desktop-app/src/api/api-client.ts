@@ -167,9 +167,17 @@ class ApiClient {
 
   private shouldAttachPublicChatKey(resolvedPath: string): boolean {
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
-    const isPublicChatMode =
-      typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
-    if (isPublicChatMode && !normalized.startsWith('/remote-access/user')) {
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+    const isLegacyPublicChatMode =
+      typeof window !== 'undefined' &&
+      (((window as any).__CHAT_MODE__ === 'public' &&
+        !(
+          window.location.pathname === '/remote-access/workspace' ||
+          window.location.pathname.startsWith('/remote-access/workspace/')
+        )) ||
+        pathname === '/remote-access/public' ||
+        pathname.startsWith('/remote-access/public/'));
+    if (isLegacyPublicChatMode && !normalized.startsWith('/remote-access/user')) {
       return true;
     }
     return (
@@ -208,7 +216,8 @@ class ApiClient {
     // In remote/public chat, suppress agent list fetch spam (simple flag)
     if (
       typeof window !== 'undefined' &&
-      (window as any).__CHAT_MODE__ === 'public' &&
+      ((window as any).__CHAT_MODE__ === 'public' ||
+        (window as any).__CHAT_MODE__ === 'workspace') &&
       request.method?.toUpperCase() === 'GET' &&
       request.path?.startsWith('/agents')
     ) {
@@ -362,20 +371,26 @@ class ApiClient {
         }
       }
 
+      const isWorkspaceRemotePath =
+        typeof window !== 'undefined' &&
+        (window.location.pathname === '/remote-access/workspace' ||
+          window.location.pathname.startsWith('/remote-access/workspace/'));
+      const normalizedResolvedPath = resolvedPath.startsWith('/')
+        ? resolvedPath
+        : `/${resolvedPath}`;
       const isPublicChatMode =
         typeof window !== 'undefined' &&
-        ((window as any).__CHAT_MODE__ === 'public' || isPublicRemotePath);
+        (((window as any).__CHAT_MODE__ === 'public' &&
+          !isWorkspaceRemotePath &&
+          !normalizedResolvedPath.startsWith('/remote-access/workspace')) ||
+          normalizedResolvedPath.startsWith('/remote-access/public'));
       const publicChatApiKey = getPublicChatApiKey();
       const publicChatSessionId = getPublicChatAuthSessionId();
       const hasPublicSymmetricKey =
         isPublicChatMode && publicChatSessionId ? await hasCryptoKey(publicChatSessionId) : false;
-      const normalizedResolvedPath = resolvedPath.startsWith('/')
-        ? resolvedPath
-        : `/${resolvedPath}`;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
-        normalizedResolvedPath === '/remote-access/public/api/chats/auth' ||
-        normalizedResolvedPath === '/remote-access/workspace/api/chats/auth';
+        normalizedResolvedPath === '/remote-access/public/api/chats/auth';
       const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
       const ownerTokenForSession = chatSessionId
         ? getPublicChatSessionOwnerToken(chatSessionId)

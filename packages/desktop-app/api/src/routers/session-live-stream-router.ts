@@ -9,6 +9,7 @@ import { TerminalService } from '../services/core/terminal/terminal-automation-s
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
+import { PathManager } from '../utils/path-manager';
 
 export interface SessionLiveStreamRouterDependencies {
   liveStreamEventStore: LiveStreamEventStore;
@@ -300,29 +301,45 @@ const candidateAgentsForSession = (
 ): string[] => {
   const normalizedRequestedAgentId = normalizeAgentId(requestedAgentId);
   const candidates: string[] = [normalizedRequestedAgentId];
-  if (!storageManager) {
-    return candidates;
+  const candidateRoots = new Set<string>();
+
+  if (storageManager) {
+    try {
+      candidateRoots.add(storageManager.getFullFilePath(['agents'], { ensureParent: false }));
+    } catch {
+      // Fall back to PathManager discovery below.
+    }
   }
 
   try {
-    const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
-    if (!fs.existsSync(agentsRoot)) {
-      return candidates;
-    }
+    candidateRoots.add(path.join(PathManager.getUserDataPath(), 'agents'));
+  } catch {
+    // Ignore fallback path resolution failures.
+  }
 
-    const discoveredAgents = fs
-      .readdirSync(agentsRoot, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && entry.name && !entry.name.startsWith('.'))
-      .map(entry => entry.name)
-      .sort((a, b) => a.localeCompare(b));
-
-    for (const discoveredAgentId of discoveredAgents) {
-      if (discoveredAgentId === normalizedRequestedAgentId) {
+  try {
+    for (const agentsRoot of candidateRoots) {
+      if (!agentsRoot || !fs.existsSync(agentsRoot)) {
         continue;
       }
-      const sessionPath = path.join(agentsRoot, discoveredAgentId, 'sessions', sessionId);
-      if (fs.existsSync(sessionPath)) {
-        candidates.push(discoveredAgentId);
+
+      const discoveredAgents = fs
+        .readdirSync(agentsRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && entry.name && !entry.name.startsWith('.'))
+        .map(entry => entry.name)
+        .sort((a, b) => a.localeCompare(b));
+
+      for (const discoveredAgentId of discoveredAgents) {
+        if (
+          discoveredAgentId === normalizedRequestedAgentId ||
+          candidates.includes(discoveredAgentId)
+        ) {
+          continue;
+        }
+        const sessionPath = path.join(agentsRoot, discoveredAgentId, 'sessions', sessionId);
+        if (fs.existsSync(sessionPath)) {
+          candidates.push(discoveredAgentId);
+        }
       }
     }
   } catch (error) {

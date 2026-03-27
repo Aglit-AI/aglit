@@ -111,6 +111,9 @@ export function RemoteWorkspacePage() {
     if ((window as any).__CHAT_MODE__ === 'public') {
       return true;
     }
+    if ((window as any).__CHAT_MODE__ === 'workspace') {
+      return true;
+    }
     if ((window as any).__REMOTE_CHAT_SCOPE__ === 'workspace') {
       return true;
     }
@@ -187,7 +190,7 @@ export function RemoteWorkspacePage() {
     if (typeof window === 'undefined' || !isPublicChatMode) {
       return;
     }
-    (window as any).__CHAT_MODE__ = 'public';
+    (window as any).__CHAT_MODE__ = routeScope === 'workspace' ? 'workspace' : 'public';
     (window as any).__REMOTE_CHAT_SCOPE__ = routeScope;
     (window as any).__REMOTE_CHAT_API_BASE_PATH__ = remoteChatApiBasePath;
     if (window.location?.origin) {
@@ -246,6 +249,13 @@ export function RemoteWorkspacePage() {
       const publicApiKey = isPublicChatMode ? getPublicChatApiKey() : null;
       const apiHeaders: Record<string, string> | undefined = isPublicChatMode
         ? (() => {
+            const remoteUserHeaders = getRemoteUserAuthHeaders();
+            if (routeScope === 'workspace') {
+              return {
+                ...remoteUserHeaders,
+                ...(publicApiKey ? { 'x-api-key': publicApiKey } : {}),
+              };
+            }
             return publicApiKey ? { 'x-api-key': publicApiKey } : undefined;
           })()
         : { ...getRemoteUserAuthHeaders() };
@@ -274,7 +284,7 @@ export function RemoteWorkspacePage() {
           },
           context: routeScope,
           headers: { 'x-api-key': publicApiKey },
-          body: { apiKey: publicApiKey, cryptoEnabled: true },
+          body: { apiKey: publicApiKey, cryptoEnabled: routeScope !== 'workspace' },
           credentials: 'include',
         });
 
@@ -331,7 +341,7 @@ export function RemoteWorkspacePage() {
             : null;
         if (sessionId) {
           setPublicChatAuthSessionId(sessionId);
-          if (authPayload.cryptoEnabled === true) {
+          if (routeScope !== 'workspace' && authPayload.cryptoEnabled === true) {
             const apiKey = (apiKeyOverride ?? getPublicChatApiKey())?.trim();
             if (apiKey) {
               try {
@@ -346,6 +356,7 @@ export function RemoteWorkspacePage() {
           }
         }
         if (
+          routeScope !== 'workspace' &&
           typeof authPayload.sessionOwnerSessionId === 'string' &&
           authPayload.sessionOwnerSessionId.trim().length > 0 &&
           typeof authPayload.sessionOwnerToken === 'string' &&

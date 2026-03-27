@@ -318,6 +318,9 @@ const detectContext = (): ChatContext => {
   if (chatMode === 'public') {
     return 'public-remote';
   }
+  if (chatMode === 'workspace') {
+    return 'public-remote';
+  }
   if (chatMode === 'user' || chatMode === 'two-factor') {
     return 'user-remote';
   }
@@ -621,7 +624,7 @@ const refreshPublicAuthSession = async (
     response = await fetch(authUrl, {
       method: 'POST',
       headers: authHeaders,
-      body: JSON.stringify({ apiKey, cryptoEnabled: true }),
+      body: JSON.stringify({ apiKey, cryptoEnabled: !isWorkspaceScopedPublicRemote() }),
       credentials: 'include',
     });
   } catch (error) {
@@ -649,13 +652,16 @@ const refreshPublicAuthSession = async (
   }
 
   setPublicChatAuthSessionId(sessionId);
-  try {
-    await storeApiKey(sessionId, apiKey);
-  } catch (error) {
-    console.warn('[ChatAPI] Failed to store refreshed public chat API key:', error);
+  if (!isWorkspaceScopedPublicRemote()) {
+    try {
+      await storeApiKey(sessionId, apiKey);
+    } catch (error) {
+      console.warn('[ChatAPI] Failed to store refreshed public chat API key:', error);
+    }
   }
 
   if (
+    !isWorkspaceScopedPublicRemote() &&
     payload &&
     typeof payload.sessionOwnerSessionId === 'string' &&
     payload.sessionOwnerSessionId.trim().length > 0 &&
@@ -677,6 +683,9 @@ const attemptPublicAuthRecovery = async (
 };
 
 const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<boolean> => {
+  if (isWorkspaceScopedPublicRemote()) {
+    return true;
+  }
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
   if (!normalizedSessionId) {
     return false;
@@ -751,6 +760,7 @@ const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<
       }
     }
     if (
+      !isWorkspaceScopedPublicRemote() &&
       payload &&
       typeof payload.sessionOwnerSessionId === 'string' &&
       payload.sessionOwnerSessionId.trim().length > 0 &&
@@ -811,9 +821,13 @@ const buildHeaders = async (
     const isAuthPath = isPublicAuthPath(_path);
     const sessionIdFromPath = extractSessionIdFromPath(_path);
     const sessionId = options?.sessionId?.trim() || sessionIdFromPath || null;
-    const ownerToken = sessionId ? getPublicChatSessionOwnerToken(sessionId) : null;
+    const ownerToken =
+      !isWorkspaceScopedPublicRemote() && sessionId
+        ? getPublicChatSessionOwnerToken(sessionId)
+        : null;
     const authSessionId = getPublicChatAuthSessionId();
-    const hasSymmetricKey = authSessionId ? await hasCryptoKey(authSessionId) : false;
+    const hasSymmetricKey =
+      !isWorkspaceScopedPublicRemote() && authSessionId ? await hasCryptoKey(authSessionId) : false;
     const shouldAttachApiKey = !hasSymmetricKey || isAuthPath || !ownerToken;
     if (shouldAttachApiKey) {
       const apiKey = getPublicChatApiKey();
@@ -913,7 +927,12 @@ const makeRequest = async <T>(
     payload = undefined;
   }
 
-  if (context === 'public-remote' && publicAuthSessionId && payload !== undefined) {
+  if (
+    context === 'public-remote' &&
+    !isWorkspaceScopedPublicRemote() &&
+    publicAuthSessionId &&
+    payload !== undefined
+  ) {
     try {
       if (await hasCryptoKey(publicAuthSessionId)) {
         payload = await encryptSymmetricBody(publicAuthSessionId, payload);
@@ -1270,7 +1289,11 @@ export class ChatAPI {
     if (response.success && response.sessionId) {
       this.sessionId = response.sessionId;
       this.agentId = normalizedAgentId;
-      if (this.context === 'public-remote' && response.sessionOwnerToken) {
+      if (
+        this.context === 'public-remote' &&
+        !isWorkspaceScopedPublicRemote() &&
+        response.sessionOwnerToken
+      ) {
         setPublicChatSessionOwnerToken(response.sessionId, response.sessionOwnerToken);
       }
     }
@@ -1524,7 +1547,8 @@ export class ChatAPI {
    * Used for hydrating live stream state when loading a session.
    *
    * Context-aware routing:
-   * - Public chat: uses GET_LIVE_STREAM_STATE_PUBLIC (no agentId, returns state.json)
+   * - Public chat: prefers /session-live-streams/{agentId}/{sessionId} for merged
+   *   events/snapshots and falls back to state.json when agent context is unavailable
    * - Desktop/User: uses GET_SESSION_LIVE_STREAMS (agentId in path, returns events/snapshots)
    *
    * @returns { events: LiveStream[], snapshots: Record<string, LiveStream> } or null
@@ -1535,16 +1559,53 @@ export class ChatAPI {
     options?: LiveStreamSnapshotQueryOptions
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
     if (this.context === 'public-remote') {
-      // Public chat: use state.json endpoint (agent determined by API key)
-      const path = this.getRoutePath(ChatApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
+      const params = new URLSearchParams();
+      if (typeof options?.tail === 'number' && Number.isFinite(options.tail) && options.tail > 0) {
+        params.set('tail', String(Math.floor(options.tail)));
+      }
+      if (
+        typeof options?.since === 'number' &&
+        Number.isFinite(options.since) &&
+        options.since > 0
+      ) {
+        params.set('since', String(Math.floor(options.since)));
+      }
+      if (typeof options?.includeSnapshots === 'boolean') {
+        params.set('includeSnapshots', options.includeSnapshots ? 'true' : 'false');
+      }
+
+      const targetAgentId = agentId ?? this.agentId;
+      if (targetAgentId && targetAgentId.trim().length > 0) {
+        const basePath = `/session-live-streams/${encodeURIComponent(targetAgentId.trim())}/${encodeURIComponent(sessionId)}`;
+        const path = params.size > 0 ? `${basePath}?${params.toString()}` : basePath;
+
+        try {
+          return await makeRequest<{ events?: any[]; snapshots?: Record<string, any> }>(
+            this.context,
+            'GET',
+            path,
+            undefined,
+            { sessionId }
+          );
+        } catch (error) {
+          console.warn('[ChatAPI] Failed to fetch merged public live stream snapshots:', error);
+        }
+      }
+
+      const statePath = this.getRoutePath(ChatApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
         sessionId,
       });
 
       try {
-        // state.json format - convert to snapshots format
-        const state = await makeRequest<Record<string, any>>(this.context, 'GET', path, undefined, {
-          sessionId,
-        });
+        const state = await makeRequest<Record<string, any>>(
+          this.context,
+          'GET',
+          statePath,
+          undefined,
+          {
+            sessionId,
+          }
+        );
         return { events: [], snapshots: state };
       } catch {
         return null;
@@ -1616,7 +1677,7 @@ export class ChatAPI {
       const response = await makeRequest<AuthCheckResponse>(this.context, 'GET', pathWithSession);
       if (this.context === 'public-remote' && response.sessionId) {
         setPublicChatAuthSessionId(response.sessionId);
-        if (response.cryptoEnabled) {
+        if (!isWorkspaceScopedPublicRemote() && response.cryptoEnabled) {
           const apiKey = getPublicChatApiKey();
           if (apiKey) {
             try {
@@ -1626,7 +1687,11 @@ export class ChatAPI {
             }
           }
         }
-        if (response.sessionOwnerSessionId && response.sessionOwnerToken) {
+        if (
+          !isWorkspaceScopedPublicRemote() &&
+          response.sessionOwnerSessionId &&
+          response.sessionOwnerToken
+        ) {
           setPublicChatSessionOwnerToken(
             response.sessionOwnerSessionId,
             response.sessionOwnerToken
@@ -1657,11 +1722,11 @@ export class ChatAPI {
     const path = this.appendAgentIdParam(basePath);
     const response = await makeRequest<AuthCheckResponse>(this.context, 'POST', path, {
       apiKey,
-      cryptoEnabled: true,
+      cryptoEnabled: !isWorkspaceScopedPublicRemote(),
     });
     if (response.sessionId) {
       setPublicChatAuthSessionId(response.sessionId);
-      if (response.cryptoEnabled) {
+      if (!isWorkspaceScopedPublicRemote() && response.cryptoEnabled) {
         try {
           await storeApiKey(response.sessionId, apiKey);
         } catch (error) {

@@ -1677,6 +1677,43 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const stopDesktopLiveStreamHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
+      const reason =
+        typeof req.body?.reason === 'string' && req.body.reason.trim().length > 0
+          ? req.body.reason.trim()
+          : undefined;
+      const requestedAgentId =
+        typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
+          ? req.body.agentId.trim()
+          : '';
+
+      if (!sessionId || !streamId || !requestedAgentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId, streamId, and agentId are required',
+        });
+      }
+      if (!desktopService) {
+        return res.status(503).json({
+          success: false,
+          error: 'DesktopService is not available',
+        });
+      }
+
+      await desktopService.stopDesktopStream(requestedAgentId, sessionId, streamId, reason);
+      return res.json({ success: true });
+    } catch (error: any) {
+      console.error('❌ [DesktopChat] Failed to stop desktop live stream:', error);
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to stop desktop live stream',
+      });
+    }
+  };
+
   const createRemoteDesktopWebRtcSessionHandler = async (req: Request, res: Response) => {
     try {
       const { sessionId } = req.params;
@@ -1795,10 +1832,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const { sessionId, webrtcSessionId } = req.params;
     const from = req.body?.from === 'host' ? 'host' : 'viewer';
     const candidate = req.body?.candidate;
-    if (!sessionId || !webrtcSessionId || candidate === undefined) {
+    if (!sessionId || !webrtcSessionId) {
       return res.status(400).json({
         success: false,
-        error: 'sessionId, webrtcSessionId, and candidate are required',
+        error: 'sessionId and webrtcSessionId are required',
+      });
+    }
+    if (candidate === undefined) {
+      console.warn(
+        `⚠️ [ChatsRouter] Ignoring WebRTC ICE request with missing candidate for ${sessionId}/${webrtcSessionId}`
+      );
+      return res.json({
+        success: true,
+        sessionId: webrtcSessionId,
+        updatedAt: Date.now(),
+        ignored: true,
       });
     }
 
@@ -1871,6 +1919,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/remote-camera/stop',
       method: 'POST',
       handler: stopRemoteCameraHandler,
+    },
+    {
+      path: '/:sessionId/live-streams/desktop/stop',
+      method: 'POST',
+      handler: stopDesktopLiveStreamHandler,
     },
     {
       path: '/:sessionId/remote-desktop/webrtc/sessions',

@@ -7,6 +7,7 @@ import {
   type RemoteDesktopWebRtcSessionTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-service.js';
 import { DesktopService } from '../services/core/desktop-automation-service.js';
+import { StreamStateRepository } from '../services/live-stream/stream-state-repository.js';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];
@@ -17,6 +18,7 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
 const getDesktopService = () => container.resolve(DesktopService);
+const getStreamStateRepository = () => container.resolve(StreamStateRepository);
 
 const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | undefined => {
   if (!body || typeof body !== 'object') {
@@ -65,6 +67,94 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
   };
 };
 
+const deriveRequestedStreamId = (body: unknown): string => {
+  if (!body || typeof body !== 'object') {
+    return '';
+  }
+
+  const payload = body as Record<string, unknown>;
+  const explicitStreamId =
+    typeof payload.streamId === 'string' && payload.streamId.trim().length > 0
+      ? payload.streamId.trim()
+      : '';
+  if (explicitStreamId) {
+    return explicitStreamId;
+  }
+
+  const streamType =
+    payload.streamType === 'desktop' ||
+    payload.streamType === 'app' ||
+    payload.streamType === 'browser'
+      ? payload.streamType
+      : undefined;
+  const windowId =
+    typeof payload.windowId === 'string' && payload.windowId.trim().length > 0
+      ? payload.windowId.trim()
+      : '';
+  const displayId =
+    typeof payload.displayId === 'number' && Number.isFinite(payload.displayId)
+      ? payload.displayId
+      : null;
+
+  if (streamType === 'desktop') {
+    if (displayId != null) {
+      return `display-${displayId}`;
+    }
+    if (windowId) {
+      return windowId;
+    }
+  }
+
+  if ((streamType === 'app' || streamType === 'browser') && windowId) {
+    return windowId;
+  }
+
+  if (windowId) {
+    return windowId;
+  }
+
+  return '';
+};
+
+const resolveStreamUpdatedAt = (stream: Record<string, unknown>): number => {
+  const updatedAt = typeof stream.updatedAt === 'number' ? stream.updatedAt : 0;
+  const timestamp = typeof stream.timestamp === 'number' ? stream.timestamp : 0;
+  return Math.max(updatedAt, timestamp);
+};
+
+const deriveRequestedStreamIdFromState = (agentId: string, chatSessionId: string): string => {
+  const state = getStreamStateRepository().loadStateWithFrames(agentId, chatSessionId);
+  const runningStreams = Object.values(state).filter((entry): entry is Record<string, unknown> => {
+    return (
+      Boolean(entry) &&
+      typeof entry === 'object' &&
+      typeof entry.streamId === 'string' &&
+      entry.streamId.trim().length > 0 &&
+      entry.status === 'running'
+    );
+  });
+
+  if (runningStreams.length === 0) {
+    return '';
+  }
+
+  const preferredStream =
+    [...runningStreams].sort((a, b) => {
+      const aAppId = typeof a.appId === 'string' ? a.appId : '';
+      const bAppId = typeof b.appId === 'string' ? b.appId : '';
+      const aIsDesktop = aAppId === 'desktop';
+      const bIsDesktop = bAppId === 'desktop';
+      if (aIsDesktop !== bIsDesktop) {
+        return aIsDesktop ? 1 : -1;
+      }
+      return resolveStreamUpdatedAt(b) - resolveStreamUpdatedAt(a);
+    })[0] ?? null;
+
+  return preferredStream && typeof preferredStream.streamId === 'string'
+    ? preferredStream.streamId.trim()
+    : '';
+};
+
 export function addRemoteDesktopWebRtcRoutes(
   router: Router,
   options: RemoteDesktopWebRtcSubrouterOptions
@@ -84,7 +174,15 @@ export function addRemoteDesktopWebRtcRoutes(
     async (req: RemoteAccessRequest, res: Response) => {
       try {
         const chatSessionId = req.params?.sessionId;
-        const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
+        const requestAgentId =
+          typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+            ? req.query.agentId.trim()
+            : req.agentId;
+        const streamId =
+          deriveRequestedStreamId(req.body) ||
+          (chatSessionId && requestAgentId
+            ? deriveRequestedStreamIdFromState(requestAgentId, chatSessionId)
+            : '');
 
         if (!chatSessionId) {
           return res.status(400).json({ success: false, error: 'Session ID is required' });
@@ -218,14 +316,25 @@ export function addRemoteDesktopWebRtcRoutes(
       const from = req.body?.from === 'host' ? 'host' : 'viewer';
       const candidate = req.body?.candidate;
 
-      if (!chatSessionId || !webrtcSessionId || candidate === undefined) {
+      if (!chatSessionId || !webrtcSessionId) {
         return res.status(400).json({
           success: false,
-          error: 'sessionId, webrtcSessionId, and candidate are required',
+          error: 'sessionId and webrtcSessionId are required',
         });
       }
       if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
         return;
+      }
+      if (candidate === undefined) {
+        console.warn(
+          `⚠️ [${logPrefix}] Ignoring WebRTC ICE request with missing candidate for ${chatSessionId}/${webrtcSessionId}`
+        );
+        return res.json({
+          success: true,
+          sessionId: webrtcSessionId,
+          updatedAt: Date.now(),
+          ignored: true,
+        });
       }
 
       const webrtc = getRemoteDesktopWebRtcService();

@@ -3704,6 +3704,45 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           return;
         }
 
+        const normalizedEvents = Array.isArray(payload.events)
+          ? payload.events
+              .filter((event): event is LiveStream =>
+                Boolean(
+                  event &&
+                  typeof event === 'object' &&
+                  typeof (event as LiveStream).streamId === 'string' &&
+                  typeof (event as LiveStream).appId === 'string' &&
+                  typeof (event as LiveStream).appName === 'string'
+                )
+              )
+              .map(event => ({
+                ...event,
+                sessionId:
+                  typeof event.sessionId === 'string' && event.sessionId.trim().length > 0
+                    ? event.sessionId
+                    : normalizedSessionId,
+                agentId:
+                  typeof event.agentId === 'string' && event.agentId.trim().length > 0
+                    ? event.agentId
+                    : (normalizedAgentId ?? ''),
+              }))
+          : [];
+        if (normalizedEvents.length > 0) {
+          useLiveStreamStore
+            .getState()
+            .hydrateStreams(normalizedSessionId, normalizedEvents, normalizedAgentId);
+          console.log('[RemoteChatPage] Hydrated live stream events from API', {
+            sessionId: normalizedSessionId,
+            streamCount: normalizedEvents.length,
+            attempt,
+            streams: normalizedEvents.map(stream => ({
+              streamId: stream.streamId,
+              status: stream.status,
+              frameCount: Array.isArray(stream.frames) ? stream.frames.length : 0,
+            })),
+          });
+        }
+
         const snapshotList = payload.snapshots ? Object.values(payload.snapshots) : [];
         const normalizedSnapshots = snapshotList
           .map(snapshot => normalizeStreamSnapshot(snapshot as PersistedStreamSnapshot))

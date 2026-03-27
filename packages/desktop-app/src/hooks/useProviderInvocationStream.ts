@@ -158,9 +158,18 @@ export async function streamProviderInvocation(
     let requestBody: any = { ...body, streamId };
     const isUserRemote = isRemoteUserChat();
     const publicAuthSessionId = getPublicChatAuthSessionId();
+    const isWorkspaceScopedPublicRemote =
+      typeof window !== 'undefined' &&
+      (((window as any).__REMOTE_CHAT_SCOPE__ as string | undefined) === 'workspace' ||
+        window.location.pathname === '/remote-access/workspace' ||
+        window.location.pathname.startsWith('/remote-access/workspace/'));
 
     // Encrypt request body for remote sessions (required by server middleware)
-    if (publicAuthSessionId && (await hasCryptoKey(publicAuthSessionId))) {
+    if (
+      !isWorkspaceScopedPublicRemote &&
+      publicAuthSessionId &&
+      (await hasCryptoKey(publicAuthSessionId))
+    ) {
       try {
         requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
       } catch (encryptError) {
@@ -250,6 +259,7 @@ export async function streamProviderInvocation(
             }
           } else if (
             isEncryptedStream &&
+            !isWorkspaceScopedPublicRemote &&
             publicAuthSessionId &&
             isSymmetricEncryptedPayload(event)
           ) {
@@ -288,6 +298,7 @@ export async function streamProviderInvocation(
             }
           } else if (
             isEncryptedStream &&
+            !isWorkspaceScopedPublicRemote &&
             publicAuthSessionId &&
             isSymmetricEncryptedPayload(event)
           ) {

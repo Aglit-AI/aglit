@@ -435,6 +435,16 @@ function isRouteAllowed(method: string, path: string, context: Context): boolean
     return true;
   }
 
+  // Temporary compatibility shim: desktop stream stop route can be hit by a
+  // freshly updated renderer before the dev route cache fully refreshes.
+  if (
+    (context === 'public' || context === 'workspace' || context === 'user') &&
+    method.toUpperCase() === 'POST' &&
+    /^\/chats\/[^/]+\/live-streams\/desktop\/stop$/.test(path)
+  ) {
+    return true;
+  }
+
   // Temporary compatibility shim: package resource media/icon routes are mounted
   // in remote routers but can lag OpenAPI route generation during HMR.
   if (
