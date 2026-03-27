@@ -1,4 +1,6 @@
+import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import { IDesktopAutomation, AutomationMethod, KeyModifierState } from '../IDesktopAutomation';
@@ -84,7 +86,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarm();
     try {
-      await this.runSwift(buildMouseClickStatements(x, y, clickType, holdMs), 3000);
+      await this.runJxaMouseClick(x, y, clickType, holdMs);
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Click failed at ${x},${y}:`, error);
       throw error;
@@ -1680,90 +1682,99 @@ JSON.stringify(result);
     clickType?: ClickType
   ): Promise<{ success: boolean; error?: string }> {
     this.ensureMacPlatform();
-
-    const isRight = clickType === 'right';
-    const isDouble = clickType === 'double';
-
-    const script = `
-      ObjC.import('Cocoa');
-      ObjC.import('CoreGraphics');
-      ObjC.import('Foundation');
-
-      const stdoutHandle = $.NSFileHandle.fileHandleWithStandardOutput;
-      function writeResult(result) {
-        const text = JSON.stringify(result) + '\\n';
-        const data = $(text).dataUsingEncoding($.NSUTF8StringEncoding);
-        stdoutHandle.writeData(data);
-      }
-
-      const pid = ${pid};
-      const x = ${x};
-      const y = ${y};
-      const isRight = ${isRight};
-      const clickCount = ${isDouble ? 2 : 1};
-      function sleepSeconds(sec) {
-        if (!sec || sec <= 0) return;
-        $.NSThread.sleepForTimeInterval(sec);
-      }
-
-      try {
-        const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
-        const point = $.CGPointMake(x, y);
-        const mouseButton = isRight ? $.kCGMouseButtonRight : $.kCGMouseButtonLeft;
-        const downType = isRight ? $.kCGEventRightMouseDown : $.kCGEventLeftMouseDown;
-        const upType = isRight ? $.kCGEventRightMouseUp : $.kCGEventLeftMouseUp;
-
-        for (let i = 0; i < clickCount; i++) {
-          const mouseDown = $.CGEventCreateMouseEvent(eventSource, downType, point, mouseButton);
-          const mouseUp = $.CGEventCreateMouseEvent(eventSource, upType, point, mouseButton);
-
-          if (!mouseDown || !mouseUp) {
-            throw new Error('Failed to create mouse event');
-          }
-
-          $.CGEventSetIntegerValueField(mouseDown, $.kCGMouseEventClickState, i + 1);
-          $.CGEventSetIntegerValueField(mouseUp, $.kCGMouseEventClickState, i + 1);
-
-          // Post to HID event tap (global) - CGEventPostToPid is not available
-          $.CGEventPost($.kCGHIDEventTap, mouseDown);
-          sleepSeconds(0.03); // 30ms between down and up
-          $.CGEventPost($.kCGHIDEventTap, mouseUp);
-
-          // Release events
-          $.CFRelease(mouseDown);
-          $.CFRelease(mouseUp);
-
-          if (i < clickCount - 1) {
-            sleepSeconds(0.05); // 50ms between clicks
-          }
-        }
-
-        if (eventSource) {
-          $.CFRelease(eventSource);
-        }
-
-        writeResult({ success: true });
-      } catch (e) {
-        writeResult({ success: false, error: String(e) });
-      }
-    `;
-
     try {
-      const { stdout } = await execAsync(
-        `osascript -l JavaScript -e '${script.replace(/'/g, "'\"'\"'")}'`,
-        { timeout: 5000 }
-      );
-
-      try {
-        return JSON.parse(stdout.trim());
-      } catch {
-        return { success: true };
-      }
+      await this.runJxaMouseClick(x, y, clickType ?? 'left', 0);
+      return { success: true };
     } catch (error: any) {
       return {
         success: false,
-        error: error.message || String(error),
+        error:
+          error?.message || `Background click failed for pid ${pid}: ${String(error ?? 'unknown')}`,
       };
+    }
+  }
+
+  private async runJxaMouseClick(
+    x: number,
+    y: number,
+    clickType: ClickType = 'left',
+    holdMs: number = 0
+  ): Promise<void> {
+    const scriptPath = path.join(os.tmpdir(), `aglit-macos-click-${Date.now()}.jxa`);
+    const isRight = clickType === 'right';
+    const isDouble = clickType === 'double';
+    const holdSeconds = Math.max(0, holdMs) / 1000;
+    const script = `
+ObjC.import('CoreGraphics');
+ObjC.import('Foundation');
+
+const point = $.CGPointMake(${x}, ${y});
+const isRight = ${isRight};
+const clickCount = ${isDouble ? 2 : 1};
+const holdSeconds = ${holdSeconds};
+
+function sleepSeconds(sec) {
+  if (!sec || sec <= 0) return;
+  $.NSThread.sleepForTimeInterval(sec);
+}
+
+const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
+if (!eventSource) {
+  throw new Error('Unable to create mouse event source');
+}
+
+$.CGWarpMouseCursorPosition(point);
+sleepSeconds(0.03);
+
+  const moveEvent = $.CGEventCreateMouseEvent(
+    eventSource,
+    $.kCGEventMouseMoved,
+    point,
+    isRight ? $.kCGMouseButtonRight : $.kCGMouseButtonLeft
+  );
+  if (moveEvent) {
+    $.CGEventPost($.kCGHIDEventTap, moveEvent);
+  }
+
+  const mouseButton = isRight ? $.kCGMouseButtonRight : $.kCGMouseButtonLeft;
+  const downType = isRight ? $.kCGEventRightMouseDown : $.kCGEventLeftMouseDown;
+  const upType = isRight ? $.kCGEventRightMouseUp : $.kCGEventLeftMouseUp;
+
+  for (let i = 0; i < clickCount; i++) {
+    const clickState = i + 1;
+    const mouseDown = $.CGEventCreateMouseEvent(eventSource, downType, point, mouseButton);
+    const mouseUp = $.CGEventCreateMouseEvent(eventSource, upType, point, mouseButton);
+    if (!mouseDown || !mouseUp) {
+      throw new Error('Failed to create mouse event');
+    }
+
+    $.CGEventSetIntegerValueField(mouseDown, $.kCGMouseEventClickState, clickState);
+    $.CGEventSetIntegerValueField(mouseUp, $.kCGMouseEventClickState, clickState);
+    $.CGEventPost($.kCGHIDEventTap, mouseDown);
+    if (holdSeconds > 0) {
+      sleepSeconds(holdSeconds);
+    } else {
+      sleepSeconds(0.03);
+    }
+    $.CGEventPost($.kCGHIDEventTap, mouseUp);
+
+    if (i < clickCount - 1) {
+      sleepSeconds(0.05);
+    }
+  }
+`;
+
+    try {
+      fs.writeFileSync(scriptPath, script, 'utf8');
+      await execAsync(`osascript -l JavaScript "${scriptPath}"`, {
+        timeout: 7000 + Math.max(0, holdMs),
+      });
+    } finally {
+      try {
+        fs.unlinkSync(scriptPath);
+      } catch {
+        // ignore cleanup failure
+      }
     }
   }
 

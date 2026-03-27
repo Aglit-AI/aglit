@@ -3487,7 +3487,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   async executeJavaScript(
     windowId: string,
     code: string,
-    options?: { tabId?: number }
+    options?: { tabId?: number; frameUrlIncludes?: string }
   ): Promise<BrowserProviderJavaScriptResult> {
     const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
     const electronAutomationTarget = this.isElectronAutomationWindowTarget(trimmedWindowId);
@@ -3544,7 +3544,75 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             playwrightSession.page = targetPage;
           }
 
-          const returnValue = await targetPage.evaluate(
+          const normalizedFrameUrlIncludes =
+            typeof options?.frameUrlIncludes === 'string' ? options.frameUrlIncludes.trim() : '';
+          const targetExecutionContext = (() => {
+            if (!normalizedFrameUrlIncludes) {
+              return targetPage.mainFrame();
+            }
+
+            const loweredNeedle = normalizedFrameUrlIncludes.toLowerCase();
+            const frames = targetPage.frames();
+            const matchedFrame = frames.find(frame => {
+              try {
+                const frameUrl = frame.url().toLowerCase();
+                const frameName = frame.name().toLowerCase();
+                return frameUrl.includes(loweredNeedle) || frameName.includes(loweredNeedle);
+              } catch {
+                return false;
+              }
+            });
+
+            if (matchedFrame) {
+              return matchedFrame;
+            }
+
+            const nonMainFrames = frames.filter(frame => frame !== targetPage.mainFrame());
+            if (nonMainFrames.length === 1) {
+              return nonMainFrames[0];
+            }
+
+            return null;
+          })();
+
+          if (!targetExecutionContext) {
+            if (
+              normalizedFrameUrlIncludes &&
+              this.isElectronAutomationRuntime(playwrightSession.runtime)
+            ) {
+              const electronFrameResult = await this.executeElectronAutomationFrameJavaScript(
+                playwrightSession,
+                executableCode,
+                normalizedFrameUrlIncludes
+              );
+              if (electronFrameResult) {
+                playwrightSession.lastActivity = Date.now();
+                return electronFrameResult;
+              }
+            }
+
+            const availableFrames = targetPage.frames().map(frame => {
+              try {
+                return {
+                  name: frame.name(),
+                  url: frame.url(),
+                };
+              } catch {
+                return {
+                  name: '',
+                  url: '',
+                };
+              }
+            });
+            return {
+              success: false,
+              error:
+                `No frame matched frameUrlIncludes "${normalizedFrameUrlIncludes}". ` +
+                `Available frames: ${JSON.stringify(availableFrames)}`,
+            };
+          }
+
+          const returnValue = await targetExecutionContext.evaluate(
             ({ script }) => {
               const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
               const fn = new AsyncFunction(script);

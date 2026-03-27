@@ -137,6 +137,97 @@ export class BrowserProvider {
     return trimmed;
   }
 
+  private resolvePreviewBrowserType(
+    args: Record<string, any>,
+    sessionId?: string
+  ): 'chrome' | 'safari' | 'firefox' | 'edge' | null {
+    const browserTypeFromArgs =
+      typeof args.browserType === 'string' ? args.browserType.trim().toLowerCase() : '';
+    if (
+      browserTypeFromArgs === 'chrome' ||
+      browserTypeFromArgs === 'safari' ||
+      browserTypeFromArgs === 'firefox' ||
+      browserTypeFromArgs === 'edge'
+    ) {
+      return browserTypeFromArgs;
+    }
+
+    const effectiveSessionId =
+      this.normalizePreviewString(sessionId) ?? this.normalizePreviewString(args.sessionId);
+    const sessionInfo =
+      effectiveSessionId && typeof this.browserService.getSessionInfo === 'function'
+        ? this.browserService.getSessionInfo(effectiveSessionId)
+        : null;
+    const browserTypeFromSession =
+      typeof sessionInfo?.browserType === 'string'
+        ? sessionInfo.browserType.trim().toLowerCase()
+        : '';
+    if (
+      browserTypeFromSession === 'chrome' ||
+      browserTypeFromSession === 'safari' ||
+      browserTypeFromSession === 'firefox' ||
+      browserTypeFromSession === 'edge'
+    ) {
+      return browserTypeFromSession;
+    }
+
+    const appIdFromArgs =
+      this.normalizePreviewString(args.appId) ?? this.normalizePreviewString(args.bundleId);
+    const normalizedAppId = appIdFromArgs?.toLowerCase() ?? '';
+    if (normalizedAppId.includes('safari')) {
+      return 'safari';
+    }
+    if (normalizedAppId.includes('firefox')) {
+      return 'firefox';
+    }
+    if (normalizedAppId.includes('edge')) {
+      return 'edge';
+    }
+    if (normalizedAppId.includes('chrome')) {
+      return 'chrome';
+    }
+
+    return null;
+  }
+
+  private buildBrowserListingPreview(
+    args: Record<string, any>,
+    sessionId?: string
+  ): Record<string, any> | null {
+    const browserType = this.resolvePreviewBrowserType(args, sessionId);
+    const browserDisplayName =
+      browserType === 'safari'
+        ? 'Safari'
+        : browserType === 'firefox'
+          ? 'Firefox'
+          : browserType === 'edge'
+            ? 'Edge'
+            : browserType === 'chrome'
+              ? 'Chrome'
+              : null;
+    const browserIconUrl =
+      browserType === 'safari'
+        ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.apple.com%2Fsafari'
+        : browserType === 'firefox'
+          ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.mozilla.org%2Ffirefox'
+          : browserType === 'edge'
+            ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.microsoft.com%2Fedge'
+            : browserType === 'chrome'
+              ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome'
+              : null;
+
+    if (!browserDisplayName && !browserIconUrl) {
+      return null;
+    }
+
+    return {
+      displayName: browserDisplayName ?? 'Browser',
+      appName: browserDisplayName ?? 'Browser',
+      actionLabel: 'List Browser Windows',
+      ...(browserIconUrl ? { appIcon: browserIconUrl } : {}),
+    };
+  }
+
   private async buildAttachDebuggerPreview(
     args: Record<string, any>,
     sessionId?: string
@@ -1299,6 +1390,12 @@ export class BrowserProvider {
       const attachPreview = await this.buildAttachDebuggerPreview(safeArgs, sessionId);
       if (attachPreview) {
         return attachPreview;
+      }
+    }
+    if (action === 'list_windows') {
+      const listingPreview = this.buildBrowserListingPreview(safeArgs, sessionId);
+      if (listingPreview) {
+        return listingPreview;
       }
     }
     const pageContext = await this.resolveBrowserPreviewPageContext(safeArgs, sessionId);

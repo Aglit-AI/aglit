@@ -1572,9 +1572,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     const appIdCandidates: unknown[] = [
       meta.appId,
       meta.electronAutomationBundleId,
-      meta.electronAutomationAppId,
       args?.electronAutomationBundleId,
-      args?.electronAutomationAppId,
     ];
 
     for (const candidate of appIdCandidates) {

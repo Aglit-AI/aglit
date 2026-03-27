@@ -706,7 +706,7 @@ async function runElectronAutomationSmoke(
 
   const attachArgs = {
     action: 'attach_debugger' as const,
-    electronAutomationAppId: target.automationAppId,
+    windowId,
   };
   const attachOptions = {
     sessionId,

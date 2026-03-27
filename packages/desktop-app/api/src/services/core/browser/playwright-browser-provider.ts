@@ -19,6 +19,7 @@ import * as path from 'path';
 import type { Browser, BrowserContext, CDPSession, ElectronApplication, Page } from 'playwright';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
+import { WebSocket } from 'undici';
 import { APP_SCHEME } from '../../../config/app-scheme';
 import { PathManager } from '../../../utils/path-manager';
 import { AgentManagementService } from '../../agent/agent-management-service';
@@ -29,6 +30,7 @@ import { SessionManager } from '../session-manager';
 import { WindowManagementService } from '../window';
 import { CdpBrowserAutomationService } from './cdp-browser-automation-service';
 import type {
+  BrowserProviderJavaScriptResult,
   BrowserProviderPageInfo,
   BrowserProviderScreenshotOptions,
   BrowserProviderScreenshotResult,
@@ -195,13 +197,13 @@ export interface BrowserSecurityOptions {
   startInFocus?: boolean;
   forkProfile?: boolean; // If true, clone profile data to isolated session directory
   displayNumber?: number; // Which display/screen to open the window on (0 = primary, 1 = secondary, etc.)
-  electronAutomationAppId?: string; // Target app identifier for electron-automation runtime
-  selfAutomationAppId?: string; // Legacy alias for electronAutomationAppId
+  automationAppId?: string; // Internal app identifier for electron-automation runtime recovery/bootstrap
   initialCookies?: BrowserCookieDefinition[];
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge'; // Browser type for desktop automation (OSA)
   tabId?: number; // Optional tab ID for extension sessions
   openInNewTab?: boolean; // For extension navigation: open a new tab instead of reusing active
   openInBackground?: boolean; // For extension open_tab/new-tab navigation: do not steal focus
+  allowElectronRelaunchRecovery?: boolean; // For explicit window attaches, fail instead of relaunching the target app
 }
 
 export interface ElectronLogEntry {
@@ -247,8 +249,7 @@ export interface BrowserSession {
   profileForked?: boolean;
   sessionProfilePath?: string;
   profileSourcePath?: string;
-  electronAutomationAppId?: string;
-  selfAutomationAppId?: string;
+  automationAppId?: string;
   lastActivity: number;
 }
 
@@ -313,6 +314,14 @@ interface ElectronAutomationConfig {
   pid?: number;
   token?: string;
   appId?: string;
+}
+
+interface ElectronAutomationTargetDescriptor {
+  id?: string;
+  type?: string;
+  title?: string;
+  url?: string;
+  webSocketDebuggerUrl?: string;
 }
 
 export interface NetworkLogEntry {
@@ -605,7 +614,7 @@ export class PlaywrightBrowserProvider {
     return trimmed;
   }
 
-  private isElectronAutomationRuntime(runtime: BrowserRuntime | undefined): boolean {
+  protected isElectronAutomationRuntime(runtime: BrowserRuntime | undefined): boolean {
     return runtime === 'electron-automation' || runtime === 'aglit-self';
   }
 
@@ -2360,7 +2369,7 @@ export class PlaywrightBrowserProvider {
 
     const profileInitialCookies = this.extractProfileCookies(loadedBrowserProfile);
 
-    const electronAutomationAppId = this.isElectronAutomationRuntime(runtime)
+    const automationAppId = this.isElectronAutomationRuntime(runtime)
       ? await this.resolveElectronAutomationAppId(normalizedBrowserId, options)
       : undefined;
 
@@ -2373,7 +2382,8 @@ export class PlaywrightBrowserProvider {
         timeoutMs,
         allowedOrigins,
         sessionPath,
-        appId: electronAutomationAppId ?? 'default',
+        appId: automationAppId ?? 'default',
+        allowRelaunchRecovery: options.allowElectronRelaunchRecovery,
       });
     }
 
@@ -2737,8 +2747,8 @@ export class PlaywrightBrowserProvider {
     windowId: string,
     options?: BrowserSecurityOptions
   ): Promise<string> {
-    if (options?.selfAutomationAppId) {
-      return PathManager.normalizeElectronAutomationAppId(options.selfAutomationAppId);
+    if (options?.automationAppId) {
+      return PathManager.normalizeElectronAutomationAppId(options.automationAppId);
     }
 
     const normalizedWindowId = windowId?.toLowerCase?.() ?? '';
@@ -2793,6 +2803,148 @@ export class PlaywrightBrowserProvider {
     } catch (error) {
       console.warn('⚠️ [BrowserService] Failed to read electron-automation config:', error);
       return null;
+    }
+  }
+
+  protected async executeElectronAutomationFrameJavaScript(
+    session: BrowserSession,
+    code: string,
+    frameUrlIncludes: string
+  ): Promise<BrowserProviderJavaScriptResult | null> {
+    if (!this.isElectronAutomationRuntime(session.runtime)) {
+      return null;
+    }
+
+    const needle =
+      typeof frameUrlIncludes === 'string' ? frameUrlIncludes.trim().toLowerCase() : '';
+    if (!needle) {
+      return null;
+    }
+
+    const config =
+      (session.automationAppId
+        ? this.readElectronAutomationConfig(session.automationAppId)
+        : null) ??
+      (typeof session.debuggingPort === 'number' && session.debuggingPort > 0
+        ? {
+            port: session.debuggingPort,
+            host: '127.0.0.1',
+          }
+        : null);
+    if (!config) {
+      return null;
+    }
+
+    const listUrl = `http://${config.host}:${config.port}/json/list`;
+    let socket: WebSocket | null = null;
+    try {
+      const targetListResponse = await fetch(listUrl);
+      if (!targetListResponse.ok) {
+        return {
+          success: false,
+          error: `Failed to enumerate electron automation targets: HTTP ${targetListResponse.status}`,
+        };
+      }
+
+      const targetList = (await targetListResponse.json()) as ElectronAutomationTargetDescriptor[];
+      const matchedTarget = targetList.find(target => {
+        const targetUrl = typeof target.url === 'string' ? target.url.toLowerCase() : '';
+        const targetTitle = typeof target.title === 'string' ? target.title.toLowerCase() : '';
+        return targetUrl.includes(needle) || targetTitle.includes(needle);
+      });
+      if (!matchedTarget?.webSocketDebuggerUrl) {
+        return {
+          success: false,
+          error:
+            `No electron automation target matched "${frameUrlIncludes}". ` +
+            `Available targets: ${JSON.stringify(
+              targetList.map(target => ({
+                type: target.type,
+                title: target.title,
+                url: target.url,
+              }))
+            )}`,
+        };
+      }
+
+      socket = new WebSocket(matchedTarget.webSocketDebuggerUrl);
+      let nextMessageId = 0;
+      const pending = new Map<
+        number,
+        {
+          resolve: (value: any) => void;
+          reject: (error: Error) => void;
+        }
+      >();
+
+      const waitForOpen = new Promise<void>((resolve, reject) => {
+        socket!.onopen = () => resolve();
+        socket!.onerror = event => {
+          reject(
+            new Error(
+              event instanceof ErrorEvent
+                ? event.message
+                : 'Failed to open electron automation target websocket'
+            )
+          );
+        };
+      });
+
+      socket.onmessage = event => {
+        try {
+          const payload = JSON.parse(String(event.data));
+          if (typeof payload?.id === 'number' && pending.has(payload.id)) {
+            const entry = pending.get(payload.id)!;
+            pending.delete(payload.id);
+            if (payload.error) {
+              entry.reject(new Error(payload.error.message || 'CDP target evaluation failed'));
+            } else {
+              entry.resolve(payload.result);
+            }
+          }
+        } catch (error) {
+          // Ignore malformed event payloads from unrelated target notifications.
+        }
+      };
+
+      const send = async (method: string, params: Record<string, unknown> = {}): Promise<any> => {
+        const messageId = ++nextMessageId;
+        const response = new Promise<any>((resolve, reject) => {
+          pending.set(messageId, { resolve, reject });
+        });
+        socket!.send(JSON.stringify({ id: messageId, method, params }));
+        return await response;
+      };
+
+      await waitForOpen;
+      await send('Runtime.enable');
+
+      const expression = `(() => {
+        const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+        const fn = new AsyncFunction(${JSON.stringify(code)});
+        return fn();
+      })()`;
+      const evaluation = await send('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+
+      return {
+        success: true,
+        returnValue: evaluation?.result?.value,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      try {
+        socket?.close();
+      } catch {
+        // Best-effort cleanup only.
+      }
     }
   }
 
@@ -3577,13 +3729,16 @@ export class PlaywrightBrowserProvider {
       return null;
     }
 
-    const aliases = this.getElectronAutomationAliases(appId, bundleId);
-    const existingConfig = this.readElectronAutomationConfig(appId);
-    const allowTargetRestart = Boolean(existingConfig && typeof existingConfig.pid === 'number');
     const executablePath = await this.resolveMacExecutablePathForBundleId(bundleId);
     if (!executablePath || !fs.existsSync(executablePath)) {
       return null;
     }
+    const aliases = this.getElectronAutomationAliases(appId, bundleId);
+    const existingConfig = this.readElectronAutomationConfig(appId);
+    const runningTargetPids = await this.listPidsForExecutablePath(executablePath);
+    const allowTargetRestart =
+      Boolean(existingConfig && typeof existingConfig.pid === 'number') ||
+      runningTargetPids.length > 0;
 
     const host = '127.0.0.1';
     const candidatePorts: number[] = [];
@@ -3670,6 +3825,7 @@ export class PlaywrightBrowserProvider {
     allowedOrigins?: string[] | null;
     sessionPath: string;
     appId: string;
+    allowRelaunchRecovery?: boolean;
   }): Promise<BrowserSession> {
     let config = this.readElectronAutomationConfig(params.appId);
     const configPidAlive = this.isProcessAlive(config?.pid);
@@ -3755,9 +3911,10 @@ export class PlaywrightBrowserProvider {
     const playwrightModule = await this.getPlaywrightModuleSafe();
     const chromiumLauncher = playwrightModule.chromium;
     const canBootstrapKnownConfig = this.canBootstrapKnownElectronAutomationConfig(params.appId);
+    const allowRelaunchRecovery = params.allowRelaunchRecovery !== false;
     let attemptedBootstrapRecovery = false;
     const maybeBootstrapKnownConfig = async (reason: string): Promise<boolean> => {
-      if (!canBootstrapKnownConfig || attemptedBootstrapRecovery) {
+      if (!canBootstrapKnownConfig || !allowRelaunchRecovery || attemptedBootstrapRecovery) {
         return false;
       }
       attemptedBootstrapRecovery = true;
@@ -3778,7 +3935,7 @@ export class PlaywrightBrowserProvider {
       return true;
     };
 
-    if (canBootstrapKnownConfig) {
+    if (canBootstrapKnownConfig && allowRelaunchRecovery) {
       const updatedAtMs = this.parseElectronAutomationUpdatedAtMs(config);
       const ageMs = updatedAtMs > 0 ? Date.now() - updatedAtMs : Number.POSITIVE_INFINITY;
       if (ageMs > 15_000) {
@@ -3913,8 +4070,7 @@ export class PlaywrightBrowserProvider {
       profileSourcePath: undefined,
       networkBlockingEnabled: false,
       networkBlockingAllowedOrigins: null,
-      electronAutomationAppId: params.appId,
-      selfAutomationAppId: params.appId,
+      automationAppId: params.appId,
       lastActivity: Date.now(),
     };
 
@@ -4121,10 +4277,9 @@ app.on('window-all-closed', () => {
       startInFocus: session.startInFocus,
     };
 
-    const electronAutomationAppId = session.electronAutomationAppId ?? session.selfAutomationAppId;
-    if (this.isElectronAutomationRuntime(session.runtime) && electronAutomationAppId) {
-      recoveryOptions.electronAutomationAppId = electronAutomationAppId;
-      recoveryOptions.selfAutomationAppId = electronAutomationAppId;
+    const automationAppId = session.automationAppId;
+    if (this.isElectronAutomationRuntime(session.runtime) && automationAppId) {
+      recoveryOptions.automationAppId = automationAppId;
     }
 
     try {
@@ -8204,6 +8359,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
               throwIfAbortRequested();
               await activeCdpSession.send('Input.dispatchKeyEvent', params);
             },
+            dispatchText: async textChunk => {
+              if (!textChunk) {
+                return;
+              }
+              throwIfAbortRequested();
+              await activeCdpSession.send('Input.insertText', { text: textChunk });
+            },
           });
           typingMethod = 'playwright-cdp-dispatch';
         } catch (cdpTypingError) {
@@ -9086,7 +9248,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       if (this.isElectronAutomationRuntime(session.runtime)) {
         const preferred = this.selectPreferredElectronAutomationPage(
           [session.context],
-          session.electronAutomationAppId
+          session.automationAppId
         );
         if (preferred && preferred.page !== session.page) {
           const targetUrl = safePageUrl(preferred.page) ?? 'unknown';

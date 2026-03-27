@@ -210,7 +210,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     windowId: string,
     code: string,
     maxWaitMs: number = 30000,
-    tabId?: number
+    tabId?: number,
+    frameUrlIncludes?: string
   ): Promise<any> {
     const transformed = transformAsyncScript(code, maxWaitMs);
 
@@ -218,6 +219,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       // No async, execute directly
       return await this.browserService.executeJavaScript(windowId, transformed.initScript, {
         tabId,
+        frameUrlIncludes,
       });
     }
 
@@ -227,6 +229,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       transformed.initScript,
       {
         tabId,
+        frameUrlIncludes,
       }
     );
     if (!initResult.success) {
@@ -242,7 +245,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       const pollResult = await this.browserService.executeJavaScript(
         windowId,
         transformed.pollScript,
-        { tabId }
+        { tabId, frameUrlIncludes }
       );
 
       if (pollResult.success && pollResult.returnValue) {
@@ -396,6 +399,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     const agentId = this.resolveAgentId(args, context);
     const sessionId = context?.sessionId;
     const code = args.code;
+    const frameUrlIncludes =
+      typeof args?.frameUrlIncludes === 'string' && args.frameUrlIncludes.trim().length > 0
+        ? args.frameUrlIncludes.trim()
+        : undefined;
     const startTime = Date.now();
 
     console.log(
@@ -412,7 +419,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       windowId,
       code,
       maxWaitMs ?? 30000,
-      tabId
+      tabId,
+      frameUrlIncludes
     );
 
     const executionTime = Date.now() - startTime;
@@ -439,6 +447,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           action: 'execute_javascript',
           windowId,
           tabId,
+          ...(frameUrlIncludes ? { frameUrlIncludes } : {}),
           agentId,
         },
       };
@@ -554,6 +563,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         toolReason: annotationText,
         windowId,
         tabId,
+        ...(frameUrlIncludes ? { frameUrlIncludes } : {}),
         agentId,
         executionTime,
         success: true,

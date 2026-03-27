@@ -1,0 +1,60 @@
+const { ReadableStream } = require('node:stream/web');
+const { MessageChannel, MessagePort } = require('node:worker_threads');
+
+if (!global.ReadableStream) {
+  global.ReadableStream = ReadableStream;
+}
+if (!global.MessagePort) {
+  global.MessagePort = MessagePort;
+}
+if (!global.MessageChannel) {
+  global.MessageChannel = MessageChannel;
+}
+
+const { DesktopViewTool } = require('./view-application');
+
+const makeWindow = (overrides = {}) => ({
+  id: 1,
+  title: 'Window',
+  appId: 'com.meridian.desktop',
+  ownerName: 'Meridian',
+  bounds: { x: 0, y: 0, width: 1200, height: 800 },
+  isFrontmost: false,
+  ...overrides,
+});
+
+describe('DesktopViewTool', () => {
+  it('fails fast on the prioritized window instead of cascading across all app windows', async () => {
+    const desktopService = {
+      checkPlatformSupported: jest.fn(),
+      getWindows: jest
+        .fn()
+        .mockResolvedValue([
+          makeWindow({ id: 101, title: 'Frontmost', isFrontmost: true }),
+          makeWindow({ id: 202, title: 'Second', isFrontmost: false }),
+          makeWindow({ id: 303, title: 'Third', isFrontmost: false }),
+        ]),
+    };
+
+    const tool = new DesktopViewTool(desktopService);
+    tool.getAppNameFromBundleId = jest.fn().mockResolvedValue('Meridian');
+    tool.resolveIncludeFlag = jest.fn().mockReturnValue(false);
+    tool.prepareWindowForCapture = jest.fn().mockResolvedValue(undefined);
+    tool.tryReuseLiveStreamWindowCapture = jest.fn().mockResolvedValue(null);
+    tool.captureWindowScreenshot = jest.fn().mockRejectedValue(new Error('capture failed'));
+    tool.markAppStreamError = jest.fn().mockResolvedValue(undefined);
+
+    const result = await tool.execute(
+      { action: 'view', appId: 'com.meridian.desktop' },
+      { agentId: 'agent', sessionId: 'session' }
+    );
+
+    expect(result.isError).toBe(true);
+    expect(tool.captureWindowScreenshot).toHaveBeenCalledTimes(1);
+    expect(tool.captureWindowScreenshot.mock.calls[0][0].id).toBe(101);
+
+    const errorMeta = result._meta?.error;
+    expect(errorMeta.failures).toHaveLength(1);
+    expect(errorMeta.failures[0].windowId).toBe(101);
+  });
+});

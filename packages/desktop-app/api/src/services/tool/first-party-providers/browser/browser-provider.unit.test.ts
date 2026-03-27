@@ -980,6 +980,7 @@ describe('BrowserProvider getToolPreview', () => {
     pageInfo?: { url?: string; title?: string } | null;
     tabs?: Array<{ id: number; url?: string; title?: string }>;
     pageInfoError?: Error;
+    sessionInfo?: { browserType?: string } | null;
   }) => {
     const browserSessionTool = createFakeTool('p1_browser');
     const browserActionTool = createFakeTool('p1_browser_action');
@@ -1003,6 +1004,7 @@ describe('BrowserProvider getToolPreview', () => {
 
     const browserService = {
       getPageInfo,
+      getSessionInfo: jest.fn().mockReturnValue(options?.sessionInfo ?? null),
     } as unknown as BrowserService;
 
     const browserProfileService = {
@@ -1093,6 +1095,32 @@ describe('BrowserProvider getToolPreview', () => {
       tabName: 'Hacker News',
       windowName: 'Hacker News',
       title: 'Hacker News',
+    });
+
+    resolveSpy.mockRestore();
+  });
+
+  it('returns browser-specific preview metadata for list_windows', async () => {
+    const { provider, resolveSpy } = createProviderForPreview({
+      sessionInfo: {
+        browserType: 'chrome',
+      },
+    });
+
+    const preview = await provider.getToolPreview(
+      'p1_browser',
+      {
+        action: 'list_windows',
+      },
+      'browser-session-1'
+    );
+
+    expect(preview).toEqual({
+      displayName: 'Chrome',
+      appName: 'Chrome',
+      actionLabel: 'List Browser Windows',
+      appIcon:
+        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome',
     });
 
     resolveSpy.mockRestore();

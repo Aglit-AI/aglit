@@ -1343,14 +1343,27 @@ exit(1)
         });
       }
 
+      let screenX = x;
+      let screenY = y;
+      if (session?.windowId) {
+        const windowInfo = await this.windowManager.getWindowById(session.windowId, {
+          includeOffScreen: true,
+        });
+        const bounds = windowInfo?.bounds;
+        if (bounds) {
+          screenX = Math.round(bounds.x + x);
+          screenY = Math.round(bounds.y + y);
+        }
+      }
+
       // Use Swift/CoreGraphics for clicking
       const clickType = options?.clickType || 'left';
-      const script = this.buildClickScript(x, y, clickType);
+      const script = this.buildClickScript(screenX, screenY, clickType);
       await this.runSwiftScript(script);
 
       return {
         success: true,
-        clickedAt: { x, y },
+        clickedAt: { x: screenX, y: screenY },
       };
     } catch (error) {
       return {

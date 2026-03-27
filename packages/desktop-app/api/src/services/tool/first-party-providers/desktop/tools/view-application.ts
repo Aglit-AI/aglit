@@ -458,9 +458,13 @@ export class DesktopViewTool extends BaseDesktopTool {
         screenshot: WindowScreenshotCapture;
       }> = [];
       const failures: Array<{ windowId: number; title: string; reason: string }> = [];
+      const captureTargets = prioritizedWindows.slice(0, 1);
 
-      // Capture only the top-priority window to keep latency low
-      for (const [index, window] of prioritizedWindows.entries()) {
+      // Capture only the top-priority window to keep latency low.
+      // If that one fails, return the failure and let callers choose another
+      // window explicitly from availableWindows instead of cascading through all
+      // windows for the app.
+      for (const [index, window] of captureTargets.entries()) {
         const windowStart = performance.now();
         try {
           const prepareStart = performance.now();
@@ -546,7 +550,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             `[Perf] Total window capture took ${(performance.now() - windowStart).toFixed(0)}ms`
           );
 
-          break; // Only capture top window
+          break;
         } catch (error: any) {
           console.warn(
             `⚠️ [DesktopView] Failed to capture window ${window.id} for ${appName}:`,

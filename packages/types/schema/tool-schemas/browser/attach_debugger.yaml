@@ -7,8 +7,6 @@ $defs:
         const: attach_debugger
       windowId:
         type: string
-      electronAutomationAppId:
-        type: string
     required:
       - action
     additionalProperties: true
