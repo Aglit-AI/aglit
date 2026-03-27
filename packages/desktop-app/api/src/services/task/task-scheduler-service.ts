@@ -13,7 +13,14 @@ import {
   TimeBasedTrigger,
 } from '@aglit-ai/types';
 
-import { resumePausedSession } from '../chat/chat-orchestrator-service';
+import {
+  getActiveProviderInvocations,
+  recordSessionActivity,
+  registerProviderInvocation,
+  resumePausedSession,
+  setSessionAutoApproveTools,
+  unregisterProviderInvocation,
+} from '../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
@@ -1073,6 +1080,7 @@ export class TaskSchedulerService {
       console.error('⚠️ [TaskScheduler] Failed to update nextRunAt:', error);
     }
 
+    this.unregisterSyntheticTaskSession(taskSessionId);
     this.cancelRequested.delete(task.id);
     return {
       runId,
@@ -1249,6 +1257,12 @@ export class TaskSchedulerService {
         const seededSessionId =
           getSessionIdFromToolResult(seedResult) ?? ensuredTaskSessionId ?? context.sessionId;
         ensuredTaskSessionId = seededSessionId;
+        this.ensureTaskSessionRegistered(task, context, {
+          agentId: seedAgentId,
+          sessionId: seededSessionId,
+          autoApproveTools: taskExecution.autoApproveTools,
+        });
+        setSessionAutoApproveTools(seededSessionId, taskExecution.autoApproveTools);
 
         const seedIsError = isToolError(seedResult);
         if (seedIsError) {
@@ -1396,6 +1410,14 @@ export class TaskSchedulerService {
         coerceOptionalString(toolArgs.agent_id) ??
         'root-agent';
       autopilotSessionId = sessionId;
+      this.ensureTaskSessionRegistered(task, context, {
+        agentId: chatAgentId,
+        sessionId: sessionId ?? ensuredTaskSessionId,
+        autoApproveTools: taskExecution.autoApproveTools,
+      });
+      if (sessionId) {
+        setSessionAutoApproveTools(sessionId, taskExecution.autoApproveTools);
+      }
 
       if (!sessionId) {
         autopilotEnforcementError =
@@ -1465,6 +1487,17 @@ export class TaskSchedulerService {
       resultIsError || Boolean(autopilotEnforcementError) || awaitFinalMessageTimedOut;
 
     const finishedAt = new Date().toISOString();
+    const postToolAgentId =
+      getAgentIdFromToolResult(result) ??
+      executionContext.agentId ??
+      coerceOptionalString(toolArgs.agentId) ??
+      coerceOptionalString(toolArgs.agent_id) ??
+      undefined;
+    this.ensureTaskSessionRegistered(task, context, {
+      agentId: postToolAgentId,
+      sessionId: autopilotSessionId ?? ensuredTaskSessionId,
+      autoApproveTools: taskExecution.autoApproveTools,
+    });
     context.nodes[node.id] = {
       ...context.nodes[node.id],
       finishedAt,
@@ -1531,6 +1564,7 @@ export class TaskSchedulerService {
     message: string,
     metadata?: Record<string, unknown>
   ): void {
+    recordSessionActivity(context.sessionId);
     const entry: TaskRunLogEntry = {
       timestamp: new Date().toISOString(),
       level,
@@ -1538,5 +1572,60 @@ export class TaskSchedulerService {
       ...(metadata ? { metadata } : {}),
     };
     context.logs.push(entry);
+  }
+
+  private ensureTaskSessionRegistered(
+    task: Task,
+    context: WorkflowContext,
+    options?: {
+      agentId?: string;
+      sessionId?: string;
+      autoApproveTools?: boolean;
+    }
+  ): void {
+    const sessionId = coerceOptionalString(options?.sessionId) ?? context.sessionId;
+    if (!sessionId || sessionId === 'hidden') {
+      return;
+    }
+
+    const existing = getActiveProviderInvocations(true).find(
+      entry => entry.sessionId === sessionId
+    );
+    if (existing && existing.streamId !== sessionId) {
+      return;
+    }
+
+    const startTime = Date.parse(context.triggeredAt);
+    registerProviderInvocation(
+      sessionId,
+      {
+        agentId:
+          coerceOptionalString(options?.agentId) ??
+          coerceOptionalString(context.runtime?.toolExecutionContext?.agentId) ??
+          'root-agent',
+        sessionId,
+        startTime: Number.isFinite(startTime) ? startTime : Date.now(),
+        lastActivity: Date.now(),
+        title: task.name,
+        provider: 'task',
+        autoApproveTools:
+          typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : undefined,
+        status: 'active',
+      },
+      { persist: false }
+    );
+  }
+
+  private unregisterSyntheticTaskSession(sessionId: string): void {
+    if (!sessionId) {
+      return;
+    }
+    const existing = getActiveProviderInvocations(true).find(
+      entry => entry.sessionId === sessionId
+    );
+    if (!existing || existing.streamId !== sessionId) {
+      return;
+    }
+    unregisterProviderInvocation(sessionId, { persist: false });
   }
 }

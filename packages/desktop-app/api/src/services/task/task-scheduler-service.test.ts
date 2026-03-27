@@ -10,6 +10,9 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { TaskSchedulerService } =
   require('./task-scheduler-service') as typeof import('./task-scheduler-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const chatOrchestratorModule =
+  require('../chat/chat-orchestrator-service') as typeof import('../chat/chat-orchestrator-service');
 
 type PrivateTaskSchedulerService = TaskSchedulerService & {
   toolsProviderService: {
@@ -51,12 +54,13 @@ const createService = (): PrivateTaskSchedulerService => {
     parseInboundMessage: jest.fn(() => null),
     resolveSessionForInbound: jest.fn(() => null),
     bindInboundToSession: jest.fn(),
-    buildChatPromptForInbound: jest.fn((inbound, prompt) =>
-      `slack:${String(inbound?.text || '')}${prompt ? `\\n${prompt}` : ''}`
+    buildChatPromptForInbound: jest.fn(
+      (inbound, prompt) => `slack:${String(inbound?.text || '')}${prompt ? `\\n${prompt}` : ''}`
     ),
   };
   (service as any).runningTasks = new Set<string>();
   (service as any).runningTaskKeys = new Set<string>();
+  (service as any).cancelRequested = new Set<string>();
   service.appendLog = jest.fn();
   service.ensureNotCancelled = jest.fn();
   return service;
@@ -218,7 +222,8 @@ describe('TaskSchedulerService chat task session routing', () => {
       'p1_chat',
       expect.objectContaining({
         action: 'send_message',
-        message: 'This request came from Slack.\\n\\nSlack message:\\nCan you summarize this thread?',
+        message:
+          'This request came from Slack.\\n\\nSlack message:\\nCan you summarize this thread?',
       }),
       expect.any(Object)
     );
@@ -254,5 +259,75 @@ describe('TaskSchedulerService chat task session routing', () => {
       { source: 'slack_webhook' }
     );
     expect(service.taskService.listTasks).not.toHaveBeenCalled();
+  });
+
+  it('restores synthetic task session state after seeding a non-chat task session', async () => {
+    const service = createService();
+    const registerSpy = jest.spyOn(chatOrchestratorModule, 'registerProviderInvocation');
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'task-meridian-smoke-test-on-demand-run-123',
+          agentId: 'import9b4f348eb0_meridian-lucas',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'meridian-smoke-test-on-demand',
+      name: 'Meridian Regression Testing',
+      trigger: [],
+    } as any;
+    const node = {
+      id: 'tool-1',
+      type: 'call-tool',
+      config: {
+        toolId: 'custom_meridian_app',
+        metadata: {
+          taskExecution: {
+            autoApproveTools: true,
+          },
+        },
+      },
+    } as any;
+    const context = {
+      taskId: 'meridian-smoke-test-on-demand',
+      taskName: 'Meridian Regression Testing',
+      runId: 'run-123',
+      sessionId: 'task-meridian-smoke-test-on-demand-run-123',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      runtime: {
+        toolExecutionContext: {
+          agentId: 'import9b4f348eb0_meridian-lucas',
+        },
+      },
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(registerSpy).toHaveBeenCalledWith(
+      'task-meridian-smoke-test-on-demand-run-123',
+      expect.objectContaining({
+        agentId: 'import9b4f348eb0_meridian-lucas',
+        sessionId: 'task-meridian-smoke-test-on-demand-run-123',
+        title: 'Meridian Regression Testing',
+        provider: 'task',
+        autoApproveTools: true,
+        status: 'active',
+      }),
+      { persist: false }
+    );
   });
 });

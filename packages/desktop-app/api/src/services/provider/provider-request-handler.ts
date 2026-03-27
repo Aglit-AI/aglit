@@ -73,6 +73,7 @@ import {
   clearFinalizedFlag,
   emitEventToSession,
   getActiveProviderInvocations,
+  getProviderInvocationEntry,
   ProviderInvocationHandle,
   resumePausedSession,
   registerProviderInvocation,
@@ -2042,13 +2043,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           i => i.sessionId === sessionId && i.status === 'active'
         );
         if (existing) {
-          if (query) {
-            await queueFollowUpMessage(sessionId, query, 'text_barge_in');
+          const existingEntry = getProviderInvocationEntry(existing.streamId);
+          const isPlaceholderEntry =
+            !!existingEntry &&
+            !existingEntry.writeEvent &&
+            !existingEntry.terminate &&
+            !existingEntry.pid;
+          if (isPlaceholderEntry) {
+            console.warn(
+              `ℹ️ [ProviderInvocationRouter] Clearing placeholder session entry before starting provider session ${sessionId}`
+            );
+            unregisterProviderInvocation(existing.streamId, { persist: false });
+          } else {
+            if (query) {
+              await queueFollowUpMessage(sessionId, query, 'text_barge_in');
+            }
+            console.warn(
+              `âš ï¸ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
+            );
+            if (await handleReconnection({ req, res, sessionId, agentId })) return;
           }
-          console.warn(
-            `âš ï¸ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
-          );
-          if (await handleReconnection({ req, res, sessionId, agentId })) return;
         }
       }
 

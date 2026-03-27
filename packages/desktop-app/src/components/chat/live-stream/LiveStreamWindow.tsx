@@ -115,19 +115,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     windowId: event.windowId,
   });
   const shouldAutoRequestWebRtc = useCallback((): boolean => {
-    if (!eligibleForDedicatedWebRtcViewer || variant !== 'full') {
-      return false;
-    }
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    const chatMode = (window as any).__CHAT_MODE__;
-    const pathname = window.location.pathname ?? '';
-    const isPublicRemoteContext =
-      chatMode === 'public' ||
-      pathname === '/remote-access/public' ||
-      pathname.startsWith('/remote-access/public/');
-    return isPublicRemoteContext && window.innerWidth >= 1024;
+    return eligibleForDedicatedWebRtcViewer && variant === 'full';
   }, [eligibleForDedicatedWebRtcViewer, variant]);
   const [webRtcRequested, setWebRtcRequested] = useState(() => shouldAutoRequestWebRtc());
 

@@ -4495,6 +4495,7 @@ const resetMacPermissionsOnDevStart = async (): Promise<void> => {
       'ai.aglit.desktop',
       'ai.aglit.desktop.dev',
       'com.github.Electron',
+      'screen-capture-helper',
     ]
       .map(value => (typeof value === 'string' ? value.trim() : ''))
       .filter(Boolean)
@@ -7534,8 +7535,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     const devFrontendPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
     const serverPort = process.env.SERVER_PORT || '49117';
     const devURL =
-      process.env.VITE_DEV_SERVER_URL ||
-      `http://${devFrontendHost}:${devFrontendPort}`;
+      process.env.VITE_DEV_SERVER_URL || `http://${devFrontendHost}:${devFrontendPort}`;
     const devFallbackUrl = `http://127.0.0.1:${serverPort}`;
 
     // Wait for frontend server to be available

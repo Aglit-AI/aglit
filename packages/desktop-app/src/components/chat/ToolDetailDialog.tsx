@@ -5,13 +5,14 @@ import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { memo, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import {
-  LiveStream,
-  SessionPausedAction,
-  ToolExecutionRecord,
-} from '@aglit-ai/types';
+import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { Code2, FileText, Image } from 'lucide-react';
 
+import { useLiveStreamStore } from '../../stores/liveStreamStore';
+import {
+  type ToolPresentationModel,
+  useToolPresentationStore,
+} from '../../stores/toolPresentationStore';
 import { AnchoredDialog } from '../AnchoredDialog';
 import { SecureImage } from '../shared/SecureMedia';
 import {
@@ -20,14 +21,12 @@ import {
   hasMeaningfulFormattedRequest,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
-import { ToolPillDisplay } from './shared/ToolPillDisplay';
-import { buildExecuteToolsChildren, executeToolsChildRequiresApproval } from './shared/executeToolsModel';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
+import { ToolPillDisplay } from './shared/ToolPillDisplay';
 import {
-  type ToolPresentationModel,
-  useToolPresentationStore,
-} from '../../stores/toolPresentationStore';
-import { useLiveStreamStore } from '../../stores/liveStreamStore';
+  buildExecuteToolsChildren,
+  executeToolsChildRequiresApproval,
+} from './shared/executeToolsModel';
 
 interface ToolDetailDialogProps {
   /** Tool execution record - required for completed tools, derived from pending approval for approvals */
@@ -46,6 +45,10 @@ interface ToolDetailDialogProps {
     streamIcon: string | null;
     /** Stream ID - allows resolving frames from the stream when frameSrc is not available */
     streamId?: string | null;
+    /** Session ID hint for resolving the stream */
+    streamSessionId?: string | null;
+    /** Explicit terminal session/window identifier for live PTY previews */
+    terminalSessionId?: string | null;
   } | null;
   /** Approval handlers */
   onApprove?: () => void;
@@ -67,10 +70,7 @@ interface ToolDetailDialogProps {
 
 type TabType = 'request' | 'response';
 
-const hasNonDevRenderableResultContent = (
-  result: unknown,
-  isError: boolean
-): boolean => {
+const hasNonDevRenderableResultContent = (result: unknown, isError: boolean): boolean => {
   if (typeof result === 'string') {
     return result.trim().length > 0;
   }
@@ -264,7 +264,9 @@ function ToolDetailDialogComponent({
     return [] as ToolExecutionRecord[];
   }, [execution, pendingApproval]);
   const visibleExecuteToolsChildren = useMemo(() => {
-    const nonHiddenChildren = executeToolsChildren.filter(child => !isToolExecutionHiddenFromPill(child));
+    const nonHiddenChildren = executeToolsChildren.filter(
+      child => !isToolExecutionHiddenFromPill(child)
+    );
     if (!isApprovalMode) {
       return nonHiddenChildren;
     }
@@ -480,7 +482,9 @@ function ToolDetailDialogComponent({
       developerModeEnabled ||
       hasNonDevRenderableResultContent(responseExecution?.result, responseIsError));
   const hasRequestTab =
-    hasStreamPreview || detailHasRenderableRequestContent || (developerModeEnabled && detailHasArguments);
+    hasStreamPreview ||
+    detailHasRenderableRequestContent ||
+    (developerModeEnabled && detailHasArguments);
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
@@ -592,13 +596,7 @@ function ToolDetailDialogComponent({
     ) {
       setFormattedTabsReady(prev => ({ ...prev, response: true }));
     }
-  }, [
-    formattedTabsReady.response,
-    activeTab,
-    viewMode,
-    showFormattedResponse,
-    responseExecution,
-  ]);
+  }, [formattedTabsReady.response, activeTab, viewMode, showFormattedResponse, responseExecution]);
 
   useEffect(() => {
     if (!allowStreamPreview && viewMode === 'stream') {
@@ -803,6 +801,8 @@ function ToolDetailDialogComponent({
                             }
                             streamIcon={streamPreview?.streamIcon ?? undefined}
                             streamId={streamPreview?.streamId}
+                            streamSessionId={streamPreview?.streamSessionId ?? derivedSessionId}
+                            terminalSessionId={streamPreview?.terminalSessionId}
                             resolveStreamById={effectiveResolveStreamById}
                             resolveAssetUrl={resolveAssetUrl}
                             preferLiveStreamFrames
@@ -862,6 +862,8 @@ function ToolDetailDialogComponent({
                             }
                             streamIcon={streamPreview?.streamIcon ?? undefined}
                             streamId={streamPreview?.streamId}
+                            streamSessionId={streamPreview?.streamSessionId ?? derivedSessionId}
+                            terminalSessionId={streamPreview?.terminalSessionId}
                             resolveStreamById={effectiveResolveStreamById}
                             resolveAssetUrl={resolveAssetUrl}
                             preferLiveStreamFrames

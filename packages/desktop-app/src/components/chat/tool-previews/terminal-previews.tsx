@@ -10,6 +10,7 @@ import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 interface TerminalSnapshotPreviewProps {
   commandCount?: number;
   windowId?: string;
+  terminalSessionId?: string | null;
   streamLabel?: string | null;
   streamIcon?: string | null;
   streamId?: string | null;
@@ -22,6 +23,7 @@ export const TerminalSnapshotPreview = memo(
   ({
     commandCount,
     windowId,
+    terminalSessionId,
     streamLabel,
     streamIcon,
     streamId,
@@ -52,6 +54,7 @@ export const TerminalSnapshotPreview = memo(
             streamIcon={streamIcon ?? undefined}
             streamId={effectiveStreamId}
             streamSessionId={streamSessionId ?? undefined}
+            terminalSessionId={terminalSessionId ?? windowId ?? undefined}
             resolveStreamById={resolveStreamById}
             resolveAssetUrl={resolveAssetUrl}
             preferLiveStreamFrames

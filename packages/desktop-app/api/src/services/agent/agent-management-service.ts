@@ -9273,7 +9273,6 @@ try {
     // causing us to execute the tool here even though executeAgentTool will also execute it.
     const hasExecutionOwnerPollerBeforeConsume =
       this.toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
-    const hasActiveExecutionBeforeConsume = this.isToolExecutionActive(toolExecutionId);
 
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
@@ -9285,7 +9284,7 @@ try {
     if (!entry || entry.agentId !== agentId) {
       if (fallbackToolInfo && fallbackToolInfo.toolName && fallbackToolInfo.sessionId) {
         // If an active poller exists, it will handle the execution - don't double execute via fallback
-        if (hasExecutionOwnerPollerBeforeConsume && hasActiveExecutionBeforeConsume) {
+        if (hasExecutionOwnerPollerBeforeConsume) {
           console.log(
             `⏭️ [AgentManagementService] Pending approval not found but active poller exists, skipping fallback execution:`,
             {
@@ -9349,10 +9348,10 @@ try {
     const toolTimeoutSeconds =
       toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
     const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
-    // Do not apply Gemini timing smoothing after an explicit user approval.
-    // Once the user has approved a paused tool, the correct behavior is to
-    // execute and surface completion as soon as possible.
-    const geminiMinimumToolDurationMs = 0;
+    const geminiMinimumToolDurationMs = this.resolveGeminiMinimumToolDurationMs({
+      providerHint: agentConfig?.providerSettings?.chatProvider,
+      sessionPath,
+    });
 
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
@@ -9368,23 +9367,14 @@ try {
         sseResponseWritableEnded: sseResponse?.writableEnded,
         timeoutSeconds: toolTimeoutSeconds ?? null,
         hasExecutionOwnerPoller: hasExecutionOwnerPollerBeforeConsume,
-        hasActiveExecution: hasActiveExecutionBeforeConsume,
-        skipExecution: hasExecutionOwnerPollerBeforeConsume && hasActiveExecutionBeforeConsume,
+        skipExecution: hasExecutionOwnerPollerBeforeConsume,
       }
     );
 
-    // If the original execution owner exists at all, approval must only resolve the waiter.
-    // The approve endpoint must not also execute the tool in-process, or the browser/public
-    // path can race the resumed waiter and execute the tool twice.
-    //
-    // The only time this approval path should execute the tool directly is when there is no
-    // execution owner anymore (for example after restart/recovery). Presence of a poller is
-    // enough to treat the original request as the single owner, regardless of whether it had
-    // already registered the active execution slot at this exact instant.
-    //
-    // NOTE: We use hasExecutionOwnerPollerBeforeConsume which was checked BEFORE
-    // consumePendingApproval to avoid races where the poller unregisters after being notified.
-    if (hasExecutionOwnerPollerBeforeConsume && hasActiveExecutionBeforeConsume) {
+    // If the original execution owner is actively polling, skip execution here.
+    // NOTE: We use hasExecutionOwnerPollerBeforeConsume which was checked BEFORE consumePendingApproval
+    // to avoid race conditions where the poller unregisters after being notified
+    if (hasExecutionOwnerPollerBeforeConsume) {
       verboseLog(
         '⏭️ [AgentManagementService] Skipping tool execution - active poller will handle it:',
         { toolExecutionId, toolName: resolvedToolId }
@@ -9392,17 +9382,6 @@ try {
       // Return a placeholder result - the actual result will be handled by executeAgentTool
       return {
         content: [{ type: 'text', text: 'Tool execution delegated to polling handler' }],
-        isError: false,
-      };
-    }
-
-    if (hasExecutionOwnerPollerBeforeConsume && !hasActiveExecutionBeforeConsume) {
-      verboseLog(
-        '⏭️ [AgentManagementService] Approval waiter exists; deferring execution to the original request instead of fallback execution:',
-        { toolExecutionId, toolName: resolvedToolId, sessionId }
-      );
-      return {
-        content: [{ type: 'text', text: 'Tool approval resolved for original request owner' }],
         isError: false,
       };
     }

@@ -894,6 +894,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     return lastLiveStreamMapRef.current ?? null;
   }, [liveStreamMapRaw]);
+  const sessionStateReconcileAttemptAtRef = useRef<Record<string, number>>({});
 
   const updateStreamingOutput = useCallback(
     (updater: (prev: string) => string) => {
@@ -1409,6 +1410,115 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       markSessionEnded,
       liveStreamHydrationTail: LIVE_STREAM_HYDRATION_TAIL,
     });
+
+  useEffect(() => {
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
+    if (!isOpen || !targetSessionId) {
+      return;
+    }
+    if (storeActiveSession || storeSessionEnded || storeSessionStopped) {
+      delete sessionStateReconcileAttemptAtRef.current[targetSessionId];
+      return;
+    }
+    const sessionForRecovery =
+      currentSession?.id === targetSessionId
+        ? currentSession
+        : initialSession?.id === targetSessionId
+          ? initialSession
+          : null;
+    if (!sessionForRecovery) {
+      return;
+    }
+    const hasPendingApprovalFromConversation =
+      sessionForRecovery.pausedAction?.status === 'pending' ||
+      sessionForRecovery.sessionContext?.hasPendingApproval === true ||
+      (sessionForRecovery.toolExecutions ?? []).some(execution => {
+        const approvalStatus =
+          typeof execution.approvalStatus === 'string'
+            ? execution.approvalStatus.trim().toLowerCase()
+            : '';
+        const metadataApprovalStatus =
+          typeof execution.metadata?.approvalStatus === 'string'
+            ? execution.metadata.approvalStatus.trim().toLowerCase()
+            : '';
+        return (
+          approvalStatus === 'pending' ||
+          approvalStatus === 'pending_approval' ||
+          approvalStatus === 'awaiting_approval' ||
+          metadataApprovalStatus === 'pending' ||
+          metadataApprovalStatus === 'pending_approval' ||
+          metadataApprovalStatus === 'awaiting_approval'
+        );
+      });
+    const hasExecutingToolFromConversation = (sessionForRecovery.toolExecutions ?? []).some(
+      execution => {
+        const metadataStatus =
+          typeof execution.metadata?.status === 'string'
+            ? execution.metadata.status.trim().toLowerCase()
+            : '';
+        return execution.metadata?.isExecuting === true || metadataStatus === 'executing';
+      }
+    );
+    const shouldRecover =
+      isConnectionDegraded ||
+      hasPendingApprovalFromConversation ||
+      hasExecutingToolFromConversation ||
+      liveStreamsRunning;
+    if (!shouldRecover) {
+      return;
+    }
+    const lastAttemptAt = sessionStateReconcileAttemptAtRef.current[targetSessionId] ?? 0;
+    if (Date.now() - lastAttemptAt < 4000) {
+      return;
+    }
+    sessionStateReconcileAttemptAtRef.current[targetSessionId] = Date.now();
+    console.warn('[ChatDialogController] Reconciling dropped active session state', {
+      sessionId: targetSessionId,
+      isConnectionDegraded,
+      hasPendingApprovalFromConversation,
+      hasExecutingToolFromConversation,
+      liveStreamsRunning,
+    });
+    markSessionActive(targetSessionId, {
+      agentId: sessionForRecovery.agentId,
+      agentName: sessionForRecovery.agentName,
+      title: sessionForRecovery.title,
+      provider:
+        normalizeProviderInput(sessionForRecovery.sessionContext?.providerSettings?.chatProvider) ??
+        undefined,
+      lastActivity: ensureDate(sessionForRecovery.lastActivity).getTime(),
+      isStreaming: hasExecutingToolFromConversation && !hasPendingApprovalFromConversation,
+      hasPendingApproval: hasPendingApprovalFromConversation,
+      pausedAction: sessionForRecovery.pausedAction ?? null,
+    });
+    hydrateSessionRequestRef.current(targetSessionId);
+    if (sessionForRecovery.agentId) {
+      void hydrateSessionLiveStreams(sessionForRecovery.agentId, targetSessionId, { force: true });
+      void sessionEventsManager
+        .forceReconnect(targetSessionId, sessionForRecovery.agentId)
+        .catch((error: unknown) => {
+          console.warn('[ChatDialogController] Failed to reconnect dropped session state', {
+            sessionId: targetSessionId,
+            agentId: sessionForRecovery.agentId,
+            error,
+          });
+        });
+    }
+  }, [
+    currentSession,
+    hydrateSessionLiveStreams,
+    initialSession,
+    isConnectionDegraded,
+    isOpen,
+    liveStreamsRunning,
+    markSessionActive,
+    sessionId,
+    storeActiveSession,
+    storeSessionEnded,
+    storeSessionKey,
+    storeSessionStopped,
+  ]);
 
   useEffect(() => {
     const nextSessionId = resolveSessionIdForRef({
@@ -4095,7 +4205,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
-    isPublicLayout: isDesktopSplitLayout,
+    isPublicLayout,
     windowed,
     allowSessionActions,
     fallbackSessionId: sessionId ?? null,
@@ -4125,26 +4235,38 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleCloseLiveStream();
   }, [activeStreamId, handleCloseLiveStream, trackChatInteraction]);
 
+  const publicPaneStream = activeStream ?? publicSelectedVisualStream;
+  const isDesktopStreamSelectedForPublicPane = Boolean(
+    desktopStream?.streamId && publicPaneStream?.streamId === desktopStream.streamId
+  );
+  const isDesktopStreamVisibleInPublicPane = Boolean(
+    isDesktopStreamSelectedForPublicPane && (!isDesktopSplitLayout || shouldUseDesktopSplitLayout)
+  );
   const handleOpenComputerWithSplitReveal = useCallback(async () => {
     if (isDesktopSplitLayout) {
-      if (shouldUseDesktopSplitLayout) {
+      if (isDesktopStreamVisibleInPublicPane) {
         setIsSplitStreamPaneCollapsed(true);
         return;
       }
-      setIsSplitStreamPaneCollapsed(false);
+      if (!shouldUseDesktopSplitLayout) {
+        setIsSplitStreamPaneCollapsed(false);
+        if (isDesktopStreamSelectedForPublicPane) {
+          return;
+        }
+      }
     }
     await handleOpenComputer();
-  }, [handleOpenComputer, isDesktopSplitLayout, shouldUseDesktopSplitLayout]);
-  const publicPaneStream = activeStream ?? publicSelectedVisualStream;
-  const isPublicPaneShowingDesktopStream =
-    publicPaneStream?.streamId != null &&
-    desktopStream?.streamId != null &&
-    publicPaneStream.streamId === desktopStream.streamId;
+  }, [
+    handleOpenComputer,
+    isDesktopSplitLayout,
+    isDesktopStreamSelectedForPublicPane,
+    isDesktopStreamVisibleInPublicPane,
+    shouldUseDesktopSplitLayout,
+  ]);
   const isPublicComputerButtonActive = isSplitLayoutEnabled
     ? isDesktopSplitLayout
-      ? shouldUseDesktopSplitLayout &&
-        (startingPublicDesktopStream || isPublicPaneShowingDesktopStream || desktopStream != null)
-      : Boolean(desktopStream?.streamId && activeStreamId === desktopStream.streamId)
+      ? isDesktopStreamVisibleInPublicPane || startingPublicDesktopStream
+      : Boolean(startingPublicDesktopStream || desktopStream?.streamId)
     : false;
 
   const splitLayoutSessionKey = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;

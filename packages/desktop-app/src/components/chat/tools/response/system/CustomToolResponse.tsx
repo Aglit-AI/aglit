@@ -1,3 +1,6 @@
+import { SecureImage } from '@/components/shared/SecureMedia';
+import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
+
 import { memo, useMemo, useState } from 'react';
 
 import {
@@ -81,6 +84,17 @@ const toAttachmentLabel = (value: unknown): string | null => {
     toNonEmptyString(record.path) ??
     null
   );
+};
+
+const resolveCustomToolImageSrc = (value: unknown): string | null => {
+  const direct = toNonEmptyString(value);
+  if (!direct) {
+    return null;
+  }
+  if (/^https?:\/\//i.test(direct) || /^data:image\//i.test(direct) || direct.startsWith('/')) {
+    return direct;
+  }
+  return resolveSessionAssetSrc([direct]) ?? null;
 };
 
 /** Collapsible tool card for describe results */
@@ -219,9 +233,15 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
         ? (invokeData as Record<string, unknown>)
         : null;
     const invokeResponseText =
+      toNonEmptyString(invokeDataRecord?.inspectionSummary) ??
       toNonEmptyString(invokeDataRecord?.response) ??
       toNonEmptyString(invokeDataRecord?.message) ??
       toNonEmptyString(invokeDataRecord?.text);
+    const previewImageSrc =
+      resolveCustomToolImageSrc(invokeDataRecord?.screenshotSessionAssetUri) ??
+      resolveCustomToolImageSrc(invokeDataRecord?.sessionAssetUri) ??
+      resolveCustomToolImageSrc(invokeDataRecord?.capturePath) ??
+      resolveCustomToolImageSrc(invokeDataRecord?.screenshotPath);
     const attachmentCandidates = Array.isArray(invokeDataRecord?.attachments)
       ? (invokeDataRecord?.attachments as unknown[])
       : Array.isArray(invokeDataRecord?.assets)
@@ -257,6 +277,16 @@ export const CustomToolResponse = memo(({ args, result, isError, _meta }: ToolRe
           <pre className="text-[10px] text-slate-300 whitespace-pre-wrap break-words">
             {invokeResponseText}
           </pre>
+        )}
+
+        {previewImageSrc && (
+          <div className="rounded overflow-hidden border border-slate-700/60 bg-slate-900/70">
+            <SecureImage
+              src={previewImageSrc}
+              alt={`${toolName ?? 'Custom tool'} screenshot`}
+              className="w-full h-auto max-h-[220px] object-contain bg-slate-950"
+            />
+          </div>
         )}
 
         {attachmentLabels.length > 0 && (

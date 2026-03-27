@@ -2522,15 +2522,21 @@ export class WindowRecordingService {
   private throwPermissionAwareCaptureError(context: string, error: unknown): void {
     const status = this.getScreenRecordingStatus();
     const message = error instanceof Error ? error.message : String(error);
+    const helperTccDenied =
+      /declined tccs/i.test(message) || /screen capture.*denied/i.test(message);
     if (
-      status !== 'unknown' &&
-      status !== 'granted' &&
-      /screen capture helper timed out|capture timed out/i.test(message)
+      (status !== 'unknown' &&
+        status !== 'granted' &&
+        /screen capture helper timed out|capture timed out/i.test(message)) ||
+      helperTccDenied
     ) {
-      void this.requestScreenRecordingPermission();
+      void this.requestScreenRecordingPermission({ forceOpenSettings: helperTccDenied });
       throw new Error(
-        `Screen recording permission is "${status}" (required for ${context}). ` +
-          'Open System Settings → Privacy & Security → Screen Recording, enable "Aglit AI", then restart the desktop app.'
+        helperTccDenied
+          ? `ScreenCaptureKit helper was denied screen recording access while capturing ${context}. ` +
+              'Open System Settings → Privacy & Security → Screen Recording, enable both "Aglit AI" and "screen-capture-helper" if shown, then restart the desktop app. In dev, you may also need to reset TCC for "screen-capture-helper".'
+          : `Screen recording permission is "${status}" (required for ${context}). ` +
+              'Open System Settings → Privacy & Security → Screen Recording, enable "Aglit AI", then restart the desktop app.'
       );
     }
   }
@@ -2568,7 +2574,9 @@ export class WindowRecordingService {
    * Request screen recording permission from macOS.
    * Opens System Settings if permission can't be granted directly.
    */
-  private async requestScreenRecordingPermission(): Promise<void> {
+  private async requestScreenRecordingPermission(options?: {
+    forceOpenSettings?: boolean;
+  }): Promise<void> {
     if (process.platform !== 'darwin') {
       return;
     }
@@ -2578,8 +2586,9 @@ export class WindowRecordingService {
       return;
     }
 
+    const forceOpenSettings = options?.forceOpenSettings === true;
     const status = this.getScreenRecordingStatus();
-    if (status === 'granted') {
+    if (status === 'granted' && !forceOpenSettings) {
       return;
     }
 
@@ -2588,6 +2597,7 @@ export class WindowRecordingService {
     try {
       // Try to request permission via systemPreferences API
       if (
+        !forceOpenSettings &&
         this.systemPreferences &&
         typeof this.systemPreferences.askForMediaAccess === 'function'
       ) {

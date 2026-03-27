@@ -188,6 +188,29 @@ export class ToolExecutionStreamingInterceptor {
     return typeof actionSource === 'string' && actionSource.toLowerCase() === 'user';
   }
 
+  private shouldSuppressStreaming(source?: Record<string, unknown> | null): boolean {
+    if (!source || typeof source !== 'object') {
+      return false;
+    }
+
+    const directFlag = source.live_stream;
+    if (directFlag === false || directFlag === 0 || directFlag === 'false' || directFlag === '0') {
+      return true;
+    }
+
+    const camelFlag = source.liveStream;
+    if (camelFlag === false || camelFlag === 0 || camelFlag === 'false' || camelFlag === '0') {
+      return true;
+    }
+
+    const emitFlag = source.emitLiveStream;
+    if (emitFlag === false || emitFlag === 0 || emitFlag === 'false' || emitFlag === '0') {
+      return true;
+    }
+
+    return false;
+  }
+
   private get desktopService(): DesktopService {
     return container.resolve(DesktopService);
   }
@@ -223,6 +246,10 @@ export class ToolExecutionStreamingInterceptor {
     context?: ToolExecutionContext
   ): Promise<void> {
     if (!context?.sessionId || !context?.agentId) {
+      return;
+    }
+
+    if (this.shouldSuppressStreaming(args)) {
       return;
     }
 
@@ -292,6 +319,12 @@ export class ToolExecutionStreamingInterceptor {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     if (!context?.sessionId || !context?.agentId) {
+      return result;
+    }
+
+    const resultMeta =
+      (result as { _meta?: Record<string, unknown> | null } | null)?._meta ?? undefined;
+    if (this.shouldSuppressStreaming(resultMeta)) {
       return result;
     }
 

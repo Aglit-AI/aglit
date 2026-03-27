@@ -468,6 +468,21 @@ export class DesktopService {
     return this.activeDesktopStreams.has(key) && this.desktopStreamCaptureTargets.has(key);
   }
 
+  private hasDesktopStreamStateForAnyAgent(sessionId: string, streamId: string): boolean {
+    const suffix = `:${sessionId}:${streamId}`;
+    for (const key of this.activeDesktopStreams) {
+      if (key.endsWith(suffix)) {
+        return true;
+      }
+    }
+    for (const key of this.desktopStreamCaptureTargets.keys()) {
+      if (key.endsWith(suffix)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private toSessionAssetUri(hostPath: string | null | undefined): string | undefined {
     if (!hostPath) {
       return undefined;
@@ -1326,7 +1341,9 @@ export class DesktopService {
 
       // Don't restart streams that were explicitly stopped
       const wasExplicitlyStopped =
-        !this.activeDesktopStreams.has(key) && !this.desktopStreamCaptureTargets.has(key);
+        !this.activeDesktopStreams.has(key) &&
+        !this.desktopStreamCaptureTargets.has(key) &&
+        !this.hasDesktopStreamStateForAnyAgent(sessionId, streamId);
       if (wasExplicitlyStopped) {
         console.log(`[DesktopService] Skipping capture for stopped desktop stream: ${streamId}`);
         return null;
@@ -1390,7 +1407,9 @@ export class DesktopService {
 
       // Don't restart streams that were explicitly stopped
       const wasExplicitlyStopped =
-        !this.activeDesktopStreams.has(key) && !this.desktopStreamCaptureTargets.has(key);
+        !this.activeDesktopStreams.has(key) &&
+        !this.desktopStreamCaptureTargets.has(key) &&
+        !this.hasDesktopStreamStateForAnyAgent(sessionId, streamId);
       if (wasExplicitlyStopped) {
         console.log(`[DesktopService] Skipping capture for stopped app stream: ${streamId}`);
         return null;

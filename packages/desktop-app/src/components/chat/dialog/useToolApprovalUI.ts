@@ -12,26 +12,15 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type {
-  LiveStream,
-  SessionPausedAction,
-  ToolExecutionRecord,
-  VisualFrame,
-} from '@aglit-ai/types';
+import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { createToolPresentation, deriveStreamTitle, getToolSchema } from '@aglit-ai/types';
-import {
-  deriveStreamTargetHints,
-  findStreamForToolPreview,
-  getStreamTitle,
-  hasUniqueStreamTargetTuple,
-  streamMatchesTargetTuple,
-} from '../../../stores/liveStreamStore';
+import { deriveStreamTargetHints, getStreamTitle } from '../../../stores/liveStreamStore';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import {
   computeClickOverlay,
   deriveOverlayFromAnnotations,
-  isRenderablePreviewFramePath,
+  resolveToolPreviewFrame,
 } from '../utils/toolPreview';
 import { resolvePendingApprovalRequest } from '../utils/toolReason';
 
@@ -83,6 +72,8 @@ interface UseToolApprovalUIResult {
     streamLabel: string | null;
     streamIcon: string | null;
     streamId: string | null;
+    streamSessionId: string | null;
+    terminalSessionId: string | null;
   } | null;
   suppressPendingApproval: (approvalId: string) => void;
   handleAvatarApproveTool: () => void;
@@ -97,23 +88,6 @@ const toIdentifierString = (value: unknown): string | undefined => {
 
 const isClickToolIdentifier = (id: string): boolean =>
   id.includes('_click') || id.endsWith('click') || id.includes('pointer');
-
-const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
-  if (!stream?.frames || stream.frames.length === 0) {
-    return null;
-  }
-  for (let i = stream.frames.length - 1; i >= 0; i -= 1) {
-    const frame = stream.frames[i];
-    if (
-      frame &&
-      frame.type === 'visual' &&
-      isRenderablePreviewFramePath((frame as VisualFrame).path)
-    ) {
-      return frame as VisualFrame;
-    }
-  }
-  return null;
-};
 
 export function useToolApprovalUI({
   pendingToolApproval,
@@ -397,16 +371,13 @@ export function useToolApprovalUI({
     if (!normalizedToolId) {
       return null;
     }
-    const targetSessionId = approvalSource.sessionId ?? sessionIdForStreams;
-    if (!targetSessionId) {
-      return null;
-    }
     const toolMeta =
       approvalSource.tool && typeof approvalSource.tool === 'object'
         ? ((approvalSource.tool as Record<string, unknown>).metadata as
             | Record<string, unknown>
             | undefined)
         : undefined;
+    const targetSessionId = approvalSource.sessionId ?? sessionIdForStreams;
     const hints = deriveStreamTargetHints(args, [toolMeta]);
     const pausedStreamId = toIdentifierString(approvalSource.streamId);
     const streamIdFromArgs =
@@ -414,24 +385,21 @@ export function useToolApprovalUI({
         ? ((args.streamId ?? args.streamID) as string)
         : undefined;
     const explicitStreamId = pausedStreamId || streamIdFromArgs || hints.streamId || null;
-    const hasUniqueTuple = hasUniqueStreamTargetTuple(hints);
-
-    let stream: LiveStream | null = null;
-    if (explicitStreamId) {
-      const directStream =
-        getStreamFromStore(targetSessionId, explicitStreamId) ??
-        liveStreams.find(entry => entry.streamId === explicitStreamId) ??
-        null;
-      stream =
-        directStream && (!hasUniqueTuple || streamMatchesTargetTuple(directStream, hints))
-          ? directStream
-          : null;
-    }
-    if (!stream && liveStreams.length > 0) {
-      stream = findStreamForToolPreview(normalizedToolId, liveStreams, hints);
-    }
-
-    const frame = stream ? getLatestVisualFrameEntry(stream) : null;
+    const previewResolution = resolveToolPreviewFrame({
+      normalizedToolId,
+      args,
+      metadata: toolMeta,
+      executionId: approvalSource.id,
+      streams: liveStreams,
+      resolveStreamById: explicitStreamId
+        ? streamId =>
+            (targetSessionId ? getStreamFromStore(targetSessionId, streamId) : null) ??
+            liveStreams.find(entry => entry.streamId === streamId) ??
+            null
+        : undefined,
+    });
+    const stream = previewResolution.stream;
+    const frame = previewResolution.frame;
     const trimLabel = (value: unknown): string | null => {
       if (typeof value !== 'string') {
         return null;
@@ -472,33 +440,41 @@ export function useToolApprovalUI({
             })()
           : getStreamTitle(stream)
         : frame
-          ? fallbackStreamLabel
+          ? (previewResolution.metadataLabel ?? fallbackStreamLabel)
           : null;
-    const streamIcon =
-      (isBrowserTabPreview ? trimLabel(toolMeta?.appIcon) : null) ??
-      stream?.appIcon ??
-      approvalSource.appIcon ??
-      null;
-    const resolvedStreamId = stream?.streamId ?? explicitStreamId ?? null;
-    if (!stream || !frame) {
+    const streamIcon = previewResolution.streamIcon ?? approvalSource.appIcon ?? null;
+    const resolvedStreamId = previewResolution.streamId ?? explicitStreamId ?? null;
+    const resolvedStreamSessionId = targetSessionId ?? stream?.sessionId ?? null;
+    const resolvedTerminalSessionId = normalizedToolId.startsWith('p1_terminal')
+      ? (toIdentifierString(toolMeta?.terminalSessionId) ??
+        toIdentifierString(toolMeta?.windowId) ??
+        toIdentifierString(args.windowId) ??
+        null)
+      : null;
+    if (!frame) {
       return {
         frameSrc: null,
         overlay: null,
         streamLabel,
         streamIcon,
         streamId: resolvedStreamId,
+        streamSessionId: resolvedStreamSessionId,
+        terminalSessionId: resolvedTerminalSessionId,
       };
     }
     const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
-    const overlay = isClickToolIdentifier(normalizedToolId)
-      ? (computeClickOverlay(args, frame) ?? deriveOverlayFromAnnotations(stream, frame))
-      : null;
+    const overlay =
+      stream && isClickToolIdentifier(normalizedToolId)
+        ? (computeClickOverlay(args, frame) ?? deriveOverlayFromAnnotations(stream, frame))
+        : null;
     return {
       frameSrc,
       overlay,
       streamLabel,
       streamIcon,
       streamId: resolvedStreamId,
+      streamSessionId: resolvedStreamSessionId,
+      terminalSessionId: resolvedTerminalSessionId,
     };
   }, [
     effectivePendingApproval,

@@ -59,6 +59,42 @@ describe('resolveToolPreviewFrame', () => {
     expect(result.metadataLabel).toBe('Browser');
   });
 
+  it('uses beforeFrame metadata when present', () => {
+    const framePath = path.join(os.tmpdir(), 'before-frame.png');
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_browser_attach_debugger',
+      args: {},
+      metadata: {
+        beforeFrame: {
+          path: framePath,
+        },
+        appName: 'Meridian',
+      },
+      streams: [],
+    });
+
+    expect(result.frame?.path).toBe(framePath);
+    expect(result.metadataLabel).toBe('Meridian');
+  });
+
+  it('uses nested preview frame metadata when present', () => {
+    const framePath = 'data:image/webp;base64,preview-frame';
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_browser_attach_debugger',
+      args: {},
+      metadata: {
+        preview: {
+          frame: {
+            path: framePath,
+          },
+        },
+      },
+      streams: [],
+    });
+
+    expect(result.frame?.path).toBe(framePath);
+  });
+
   it('ignores terminal ansi metadata paths for image previews', () => {
     const framePath = path.join(os.tmpdir(), 'frame.ansi');
     const result = resolveToolPreviewFrame({
@@ -208,7 +244,9 @@ describe('resolveToolPreviewFrame', () => {
       updatedAt: 300,
       timestamp: 300,
       status: 'running',
-      frames: [{ type: 'visual', path: path.join(os.tmpdir(), 'browser-icon.png'), timestamp: 300 }],
+      frames: [
+        { type: 'visual', path: path.join(os.tmpdir(), 'browser-icon.png'), timestamp: 300 },
+      ],
     } as any;
 
     const result = resolveToolPreviewFrame({

@@ -123,7 +123,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     ? resolveSessionAssetSrc([lastVisibleFramePath], { hostFileContext })
     : undefined;
   const showFallbackFrame = Boolean(lastVisibleFrameSrc);
-  const showStatusOverlay = webRtcBootstrapping || !showFallbackFrame;
+  const showStatusOverlay = !showFallbackFrame;
 
   return (
     <div

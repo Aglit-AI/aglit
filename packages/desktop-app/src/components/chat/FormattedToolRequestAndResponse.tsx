@@ -1037,6 +1037,9 @@ function FormattedToolRequestAndResponseComponent({
               <TerminalSnapshotPreview
                 commandCount={meta?.commandCount as number | undefined}
                 windowId={windowId}
+                terminalSessionId={
+                  (meta?.terminalSessionId as string | undefined) ?? windowId ?? undefined
+                }
                 streamLabel={previewStreamLabel}
                 streamIcon={previewStreamIcon}
                 streamId={previewStreamId}

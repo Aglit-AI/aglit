@@ -209,9 +209,12 @@ export class DesktopClickTool extends BaseDesktopTool {
       let latestScreenshotMetadata: LatestScreenshotMetadata | null = null;
       if (!treatInputAsScreen) {
         latestScreenshotMetadata =
-          (normalizedWindowId !== undefined
+          normalizedWindowId !== undefined
             ? await this.getLatestScreenshotMetadataForWindow(context, appId, normalizedWindowId)
-            : null) ?? (await this.getLatestScreenshotMetadata(context));
+            : null;
+        if (!latestScreenshotMetadata && isDesktopTarget) {
+          latestScreenshotMetadata = await this.getLatestScreenshotMetadata(context);
+        }
         if (latestScreenshotMetadata) {
           const metadataScope =
             latestScreenshotMetadata.windowId !== undefined &&

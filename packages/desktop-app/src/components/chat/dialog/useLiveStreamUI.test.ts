@@ -3,7 +3,7 @@ import {
   persistLastLiveStreamId,
   resolveOpenStreamState,
   resolvePendingStreamActivation,
-} from './useLiveStreamUI';
+} from './useLiveStreamUIHelpers';
 
 describe('useLiveStreamUI helper logic', () => {
   beforeEach(() => {

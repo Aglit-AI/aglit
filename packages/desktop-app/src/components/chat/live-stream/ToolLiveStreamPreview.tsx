@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { LiveStream, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import { LiveStream } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2, Terminal } from 'lucide-react';
 
@@ -11,29 +11,17 @@ import { SecureImage } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
+import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
 import { useTerminalStream } from './useTerminalStream';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
-// ANSI/terminal cleaning patterns (control chars); rule disabled intentionally.
-// eslint-disable-next-line no-control-regex
-const OSC_SEQUENCE_REGEX = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
-// eslint-disable-next-line no-control-regex
-const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
-// eslint-disable-next-line no-control-regex
-const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
-
-const hasVisibleTerminalText = (value: string): boolean => {
-  if (!value) return false;
-  // Strip ANSI CSI sequences, OSC sequences, and low ASCII control characters.
-  // This helps detect frames that "exist" but render blank (e.g., clear-screen only).
-  const withoutOsc = value.replace(OSC_SEQUENCE_REGEX, '');
-  const withoutCsi = withoutOsc.replace(CSI_SEQUENCE_REGEX, '');
-  const withoutEsc = withoutCsi.replace(ESC_SEQUENCE_REGEX, '');
-  const withoutControls = withoutEsc.replace(CONTROL_CHARS_REGEX, '');
-  return withoutControls.trim().length > 0;
+const normalizeTerminalIdentifier = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 };
 
 interface ToolLiveStreamPreviewProps {
@@ -54,6 +42,8 @@ interface ToolLiveStreamPreviewProps {
   streamId?: string | null;
   /** Session ID hint for disambiguating repeated stream IDs across sessions */
   streamSessionId?: string | null;
+  /** Explicit terminal session/window identifier for live PTY previews */
+  terminalSessionId?: string | null;
   /** Function to resolve stream by ID */
   resolveStreamById?: (id: string) => LiveStream | null;
   /** Function to resolve asset URLs */
@@ -80,6 +70,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   maxHeight,
   streamId,
   streamSessionId,
+  terminalSessionId,
   resolveStreamById,
   resolveAssetUrl,
   preferLiveStreamFrames = false,
@@ -262,8 +253,8 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     setStableTerminalFramePath(null);
     setStableVisualFrameSrc(null);
     setStableVisualAssetId(null);
-    setTerminalContent(null);
-    setTerminalLoading(false);
+    setArchivedTerminalContent(null);
+    setArchivedTerminalLoading(false);
   }, [streamId, preferredSessionId]);
 
   // Resolve frame from live stream (reactive store entry first, then resolver fallback).
@@ -375,17 +366,20 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const displayFrameSrc = effectiveFrameSrc ?? stableVisualFrameSrc;
   const displayFrameAssetId = effectiveFrameAssetId ?? stableVisualAssetId;
   const displayTerminalFramePath = terminalFramePath ?? stableTerminalFramePath;
+  const explicitTerminalSessionId =
+    normalizeTerminalIdentifier(terminalSessionId) ??
+    normalizeTerminalIdentifier(liveStreamEntry?.windowId) ??
+    null;
+  const hasTerminalLikeStreamId = typeof streamId === 'string' && /^terminal[-:]/i.test(streamId);
   const shouldUseDirectTerminalStream = Boolean(
-    streamId &&
+    preferredSessionId &&
     !displayFrameSrc &&
-    (liveStreamEntry?.appId === WELL_KNOWN_APP_IDS.TERMINAL ||
-      /^terminal[-:]/i.test(streamId) ||
-      !displayTerminalFramePath)
+    (explicitTerminalSessionId !== null || hasTerminalLikeStreamId)
   );
   const directTerminalStream = useTerminalStream({
     sessionId: preferredSessionId ?? '',
     streamId: streamId ?? '',
-    terminalSessionId: streamId ?? null,
+    terminalSessionId: explicitTerminalSessionId,
     enabled: shouldUseDirectTerminalStream,
     agentId: liveStreamEntry?.agentId ?? null,
   });
@@ -396,9 +390,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       : displayTerminalFramePath
     : null;
 
-  // Load terminal ANSI content
-  const [terminalContent, setTerminalContent] = useState<string | null>(null);
-  const [terminalLoading, setTerminalLoading] = useState(false);
+  // Archived ANSI frames are a replay fallback; live PTY/store content remains primary.
+  const [archivedTerminalContent, setArchivedTerminalContent] = useState<string | null>(null);
+  const [archivedTerminalLoading, setArchivedTerminalLoading] = useState(false);
   const [isImageLoading, setIsImageLoading] = useState(false);
   const [hasLoadedImage, setHasLoadedImage] = useState(false);
   const lastDisplayedFrameSrcRef = useRef<string | null>(null);
@@ -421,41 +415,45 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   }, [displayFrameSrc, hasLoadedImage]);
 
   useEffect(() => {
-    if (!displayTerminalFramePath && !terminalContent) {
+    if (!displayTerminalFramePath && !archivedTerminalContent && !shouldUseDirectTerminalStream) {
       return;
     }
     logTerminalPreviewDebug('display-source', {
       displayTerminalFramePath,
       terminalUrl,
-      hasTerminalContent: terminalContent !== null,
-      terminalContentLength: terminalContent?.length ?? 0,
-      terminalLoading,
+      hasArchivedTerminalContent: archivedTerminalContent !== null,
+      archivedTerminalContentLength: archivedTerminalContent?.length ?? 0,
+      archivedTerminalLoading,
+      shouldUseDirectTerminalStream,
+      explicitTerminalSessionId,
       hasVisualFrame: Boolean(displayFrameSrc),
     });
   }, [
-    displayTerminalFramePath,
-    terminalUrl,
-    terminalContent,
-    terminalLoading,
+    archivedTerminalContent,
+    archivedTerminalLoading,
     displayFrameSrc,
+    displayTerminalFramePath,
+    explicitTerminalSessionId,
     logTerminalPreviewDebug,
+    shouldUseDirectTerminalStream,
+    terminalUrl,
   ]);
 
   useEffect(() => {
     if (!displayTerminalFramePath) {
       // Stream may be temporarily unavailable; keep last content to avoid flicker.
-      setTerminalLoading(false);
+      setArchivedTerminalLoading(false);
       return;
     }
 
     if (!terminalUrl) {
-      setTerminalLoading(false);
+      setArchivedTerminalLoading(false);
       // Keep last content to avoid flicker.
       return;
     }
 
     const controller = new AbortController();
-    setTerminalLoading(true);
+    setArchivedTerminalLoading(true);
     fetch(terminalUrl, { signal: controller.signal })
       .then(res => {
         if (!res.ok) throw new Error(`Failed to load terminal content: ${res.status}`);
@@ -468,7 +466,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         // Avoid flicker/blanking: keep prior content if the latest frame is empty (can happen while
         // the .ansi asset is still being written), or if it contains only control codes (renders blank).
         // Also don't clear on transient fetch issues.
-        setTerminalContent(prev => {
+        setArchivedTerminalContent(prev => {
           const normalized = capTerminalContentForVariant(
             typeof content === 'string' ? content : '',
             'compact'
@@ -483,7 +481,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           contentLength: content.length,
           hasVisibleText: hasVisibleTerminalText(content),
         });
-        setTerminalLoading(false);
+        setArchivedTerminalLoading(false);
       })
       .catch(err => {
         if ((err as any)?.name === 'AbortError') {
@@ -495,7 +493,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           error: err instanceof Error ? err.message : String(err),
         });
         // Keep the last successfully loaded terminal content to prevent the preview from going blank.
-        setTerminalLoading(false);
+        setArchivedTerminalLoading(false);
       });
 
     return () => {
@@ -513,18 +511,19 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     typeof directTerminalStream.content === 'string' && directTerminalStream.content.length > 0
       ? capTerminalContentForVariant(directTerminalStream.content, 'compact')
       : null;
-  const fallbackTerminalContent =
-    terminalContent !== null && terminalContent.length > 0
-      ? terminalContent
-      : directTerminalContent !== null
-        ? directTerminalContent
-        : liveTerminalChunk && hasVisibleTerminalText(liveTerminalChunk)
-          ? capTerminalContentForVariant(liveTerminalChunk, 'compact')
-          : null;
+  const terminalPreviewState = resolveTerminalPreviewContent({
+    archivedContent:
+      archivedTerminalContent !== null && archivedTerminalContent.length > 0
+        ? archivedTerminalContent
+        : null,
+    directContent: directTerminalContent,
+    liveChunk: liveTerminalChunk,
+    liveChunkRevision: liveTerminalChunkRevision,
+  });
   const hasTerminalContent =
     Boolean(displayTerminalFramePath) ||
-    fallbackTerminalContent !== null ||
-    liveTerminalChunk !== null;
+    shouldUseDirectTerminalStream ||
+    terminalPreviewState.hasRenderableContent;
 
   const emptyLabel =
     typeof rawEmptyLabel === 'string'
@@ -649,33 +648,25 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           </div>
         ) : hasTerminalContent ? (
           <div className="w-full">
-            {terminalLoading && terminalContent === null ? (
+            {archivedTerminalLoading && !terminalPreviewState.hasRenderableContent ? (
               <div className="flex items-center justify-center gap-2 py-8">
                 <Loader2 size={16} className="animate-spin text-slate-400" />
                 <span className="text-sm text-slate-400">
                   {t('liveStream.preview.loadingTerminalContent')}
                 </span>
               </div>
-            ) : fallbackTerminalContent !== null ? (
+            ) : terminalPreviewState.primaryContent !== null ? (
               <div className="relative h-48 min-h-[12rem]">
                 <TerminalStreamView
-                  content={fallbackTerminalContent}
-                  chunk={
-                    terminalContent !== null || directTerminalContent !== null
-                      ? liveTerminalChunk
-                      : null
-                  }
-                  chunkRevision={
-                    terminalContent !== null || directTerminalContent !== null
-                      ? liveTerminalChunkRevision
-                      : 0
-                  }
+                  content={terminalPreviewState.primaryContent}
+                  chunk={terminalPreviewState.incrementalChunk}
+                  chunkRevision={terminalPreviewState.incrementalChunkRevision}
                   variant="compact"
                   title={streamLabel || t('liveStream.preview.terminalTitle')}
                   showHeader={!hideHeader}
                   autoScroll={true}
                 />
-                {terminalLoading ? (
+                {archivedTerminalLoading ? (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-[1px]">
                     <div className="flex items-center gap-2 rounded-md border border-slate-700/60 bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200">
                       <Loader2 size={14} className="animate-spin text-slate-200/80" />

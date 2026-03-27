@@ -275,10 +275,17 @@ const coerceVisualFrame = (value: unknown): VisualFrame | null => {
   return frame;
 };
 
-const METADATA_FRAME_KEYS = ['afterFrame', 'latestFrame', 'frame', 'visualFrame'] as const;
+const METADATA_FRAME_KEYS = [
+  'beforeFrame',
+  'afterFrame',
+  'latestFrame',
+  'frame',
+  'visualFrame',
+] as const;
 const METADATA_PATH_KEYS = [
   'latestFramePath',
   'framePath',
+  'previewImageUrl',
   'screenshotPath',
   'thumbnailPath',
   'sessionAssetUri',
@@ -292,6 +299,22 @@ const resolveFrameFromMetadata = (metadata?: Record<string, any>): VisualFrame |
     const frame = coerceVisualFrame(metadata[key]);
     if (frame) {
       return frame;
+    }
+  }
+  const nestedPreview = metadata.preview;
+  if (nestedPreview && typeof nestedPreview === 'object') {
+    const previewRecord = nestedPreview as Record<string, unknown>;
+    const nestedFrame = coerceVisualFrame(previewRecord.frame);
+    if (nestedFrame) {
+      return nestedFrame;
+    }
+    const previewImageUrl = isRenderablePreviewFramePath(previewRecord.imageUrl)
+      ? previewRecord.imageUrl
+      : null;
+    if (previewImageUrl) {
+      const timestamp =
+        toTimestampNumber(metadata.timestamp) ?? toTimestampNumber(previewRecord.timestamp);
+      return buildVisualFrameFromPath(previewImageUrl, timestamp);
     }
   }
   for (const key of METADATA_PATH_KEYS) {
@@ -593,7 +616,10 @@ export const resolveToolPreviewFrame = ({
 
   if (!resolvedStream && streams.length > 0) {
     const executionMatchedStream = findStreamByExecutionId(streams, executionId);
-    if (executionMatchedStream && (!hasUniqueTuple || streamMatchesTargetTuple(executionMatchedStream, hints))) {
+    if (
+      executionMatchedStream &&
+      (!hasUniqueTuple || streamMatchesTargetTuple(executionMatchedStream, hints))
+    ) {
       resolvedStream = executionMatchedStream;
       resolvedStreamId = executionMatchedStream.streamId ?? resolvedStreamId;
     }
@@ -661,8 +687,8 @@ export const resolveToolPreviewFrame = ({
     frame,
     streamId: resolvedStreamId ?? resolvedStream.streamId ?? metadataStreamId ?? null,
     streamIcon: shouldPreferMetadataIcon
-      ? metadataIcon ?? resolvedStream.appIcon ?? null
-      : resolvedStream.appIcon ?? metadataIcon ?? null,
+      ? (metadataIcon ?? resolvedStream.appIcon ?? null)
+      : (resolvedStream.appIcon ?? metadataIcon ?? null),
     metadataLabel,
   };
 };

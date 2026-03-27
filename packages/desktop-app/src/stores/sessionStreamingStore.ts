@@ -156,6 +156,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     },
     markSessionActive: (sessionId: string, metadata) => {
       if (!sessionId) return;
+      if (sseSubscriptionManager.hasLocalStoppedSession(sessionId)) {
+        return;
+      }
       const now = Date.now();
       set(state => {
         const existing = state.activeSessions[sessionId];
@@ -201,7 +204,37 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (!sessionId) {
         return;
       }
-      // Delegate to SSE manager for persistent local override
+      set(state => {
+        const existing = state.activeSessions[sessionId];
+        const nextEnded = { ...state.endedSessions };
+        if (!options?.suppressEnded) {
+          nextEnded[sessionId] = true;
+        }
+        return {
+          ...state,
+          activeSessions: {
+            ...state.activeSessions,
+            [sessionId]: {
+              startedAt: existing?.startedAt ?? Date.now(),
+              agentId: existing?.agentId,
+              agentName: existing?.agentName,
+              title: existing?.title,
+              provider: existing?.provider,
+              lastActivity: Date.now(),
+              streamId: existing?.streamId ?? null,
+              recentStopAt: Date.now(),
+              status: 'stopped',
+              streamingOutput: existing?.streamingOutput ?? null,
+              streamingUpdatedAt: Date.now(),
+              isStreaming: false,
+              hasPendingApproval: false,
+              prewarm: existing?.prewarm ?? false,
+              pausedAction: null,
+            },
+          },
+          endedSessions: nextEnded,
+        };
+      });
       sseSubscriptionManager.markSessionStoppedLocally(sessionId, options);
     },
 
@@ -232,6 +265,23 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (!sessionId) {
         return;
       }
+      set(state => {
+        const existing = state.activeSessions[sessionId];
+        if (!existing) {
+          return state;
+        }
+        return {
+          ...state,
+          activeSessions: {
+            ...state.activeSessions,
+            [sessionId]: {
+              ...existing,
+              status: 'active',
+              recentStopAt: undefined,
+            },
+          },
+        };
+      });
       sseSubscriptionManager.clearLocalStoppedSession(sessionId);
     },
 

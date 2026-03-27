@@ -9,6 +9,19 @@ import { KeyValueGrid } from '../../browserPreviewUtils';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
+const normalizeMenuPath = (value: unknown): string[] => {
+  if (Array.isArray(value)) {
+    return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+  }
+  if (typeof value === 'string') {
+    return value
+      .split('>')
+      .map(entry => entry.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
 // p1_desktop_view
 export const DesktopViewRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
@@ -263,12 +276,12 @@ DesktopMenuStructureRequest.displayName = 'DesktopMenuStructureRequest';
 export const DesktopSelectMenuRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
-  const menuPath = args.menuPath as string[] | undefined;
+  const menuPath = normalizeMenuPath(args.menuPath);
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
       <RequestHeader title={t('toolRequest.selectMenu')} reason={reason} />
-      {menuPath && menuPath.length > 0 && (
+      {menuPath.length > 0 && (
         <div className="text-[10px] text-slate-400">{menuPath.join(' → ')}</div>
       )}
       {appId && (

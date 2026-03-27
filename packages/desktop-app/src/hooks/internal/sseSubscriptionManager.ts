@@ -565,6 +565,10 @@ class SSESubscriptionManager {
     return this.sessions.get(sessionId);
   }
 
+  hasLocalStoppedSession(sessionId: string): boolean {
+    return this.localStoppedSessions.has(sessionId);
+  }
+
   /**
    * Get all sessions as a Record (for components that need map access)
    */

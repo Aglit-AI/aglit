@@ -37,6 +37,19 @@ interface CapturedFrame {
   streamId?: string;
 }
 
+const normalizeMenuPath = (value: unknown): string[] => {
+  if (Array.isArray(value)) {
+    return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+  }
+  if (typeof value === 'string') {
+    return value
+      .split('>')
+      .map(entry => entry.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
 // Helper to get frame from meta (prefer beforeFrame for action tools)
 function getFramePath(meta?: Record<string, unknown>, preferBefore = false): string | null {
   if (!meta) return null;
@@ -468,7 +481,7 @@ DesktopMenuStructureResponse.displayName = 'DesktopMenuStructureResponse';
 // p1_desktop_select_menu
 export const DesktopSelectMenuResponse = memo(({ args, isError }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const menuPath = args.menuPath as string[] | undefined;
+  const menuPath = normalizeMenuPath(args.menuPath);
   return (
     <div className="space-y-1.5">
       <div
@@ -477,7 +490,7 @@ export const DesktopSelectMenuResponse = memo(({ args, isError }: ToolResponsePr
         {isError ? <XCircle size={12} /> : <Menu size={12} />}
         <span className="font-medium text-xs">{t('toolResponse.menuSelected')}</span>
       </div>
-      {menuPath && menuPath.length > 0 && (
+      {menuPath.length > 0 && (
         <div className="text-[10px] text-slate-400">{menuPath.join(' → ')}</div>
       )}
     </div>

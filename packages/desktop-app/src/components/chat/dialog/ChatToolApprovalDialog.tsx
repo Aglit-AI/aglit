@@ -16,6 +16,8 @@ type ToolApprovalPreview = {
   streamLabel: string | null;
   streamIcon: string | null;
   streamId: string | null;
+  streamSessionId: string | null;
+  terminalSessionId: string | null;
 };
 
 type RequestToolRejection = (
@@ -131,6 +133,8 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
               streamLabel: approvalPreview.streamLabel,
               streamIcon: approvalPreview.streamIcon,
               streamId: approvalPreview.streamId,
+              streamSessionId: approvalPreview.streamSessionId,
+              terminalSessionId: approvalPreview.terminalSessionId,
             }
           : null
       }
