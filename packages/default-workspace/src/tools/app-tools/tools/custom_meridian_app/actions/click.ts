@@ -15,7 +15,7 @@ export const runClickAction = async <Input>({
   const clickResult = await clickElement(input);
   return {
     success: !clickResult.error,
-    clickedElement: clickResult.clicked,
+    clickedAt: clickResult.clicked,
     error: clickResult.error,
   };
 };

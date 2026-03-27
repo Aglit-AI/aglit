@@ -1,10 +1,8 @@
 type ViewResult = {
   windowId?: string;
-  elements: unknown[];
-  chatInput?: unknown;
-  sendButton?: unknown;
-  indexPath?: string;
-  indexUri?: string;
+  screenshotPath?: string;
+  screenshotSessionAssetUri?: string;
+  inspectionSummary?: string;
 };
 
 type ViewActionArgs<Input> = {
@@ -20,11 +18,8 @@ export const runViewAction = async <Input>({
   return {
     success: true,
     windowId: viewResult.windowId,
-    elements: viewResult.elements.slice(0, 50),
-    chatInput: viewResult.chatInput,
-    sendButton: viewResult.sendButton,
-    indexPath: viewResult.indexPath,
-    indexUri: viewResult.indexUri,
-    elementCount: viewResult.elements.length,
+    screenshotPath: viewResult.screenshotPath,
+    screenshotSessionAssetUri: viewResult.screenshotSessionAssetUri,
+    inspectionSummary: viewResult.inspectionSummary,
   };
 };

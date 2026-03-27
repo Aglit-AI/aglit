@@ -104,11 +104,12 @@ export const APP_TOOL_OUTPUT_SCHEMA: Record<string, unknown> = {
     windowId: { type: 'string' },
     indexPath: {
       type: 'string',
-      description: 'Path to the latest vision index.json for clickable elements.',
+      description: 'Path to the latest vision index.json captured alongside the app view.',
     },
     indexUri: {
       type: 'string',
-      description: 'Session asset URI for the latest vision index.json.',
+      description:
+        'Session asset URI for the latest vision index.json captured alongside the app view.',
     },
     view: {
       type: 'object',

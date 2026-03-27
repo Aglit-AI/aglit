@@ -3,6 +3,7 @@ type SendResult = {
   message?: string;
   aiReply?: string;
   error?: string;
+  [key: string]: unknown;
 };
 
 type SendMessageActionArgs<Input> = {
@@ -15,10 +16,10 @@ export const runSendMessageAction = async <Input>({
   sendMessage,
 }: SendMessageActionArgs<Input>): Promise<Record<string, unknown>> => {
   const sendResult = await sendMessage(input);
+  const { sent, message, ...rest } = sendResult;
   return {
-    success: sendResult.sent,
-    sentMessage: sendResult.message,
-    aiReply: sendResult.aiReply,
-    error: sendResult.error,
+    success: sent,
+    sentMessage: message,
+    ...rest,
   };
 };
