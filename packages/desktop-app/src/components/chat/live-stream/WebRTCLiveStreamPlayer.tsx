@@ -61,6 +61,8 @@ type WebRTCLiveStreamPlayerProps = {
   lastVisibleFramePath?: string | null;
   latestAnnotationReason?: string | null;
   showTimeline: boolean;
+  framesVisible: boolean;
+  onToggleFramesVisible?: () => void;
   visualFrames: VisualFrame[];
   onSelectFrame?: (timestamp: number) => void;
   onSelectLive?: () => void;
@@ -108,6 +110,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   zoom,
   lastVisibleFramePath,
   showTimeline,
+  framesVisible,
+  onToggleFramesVisible,
   visualFrames,
   onSelectFrame,
   onSelectLive,
@@ -123,7 +127,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     ? resolveSessionAssetSrc([lastVisibleFramePath], { hostFileContext })
     : undefined;
   const showFallbackFrame = Boolean(lastVisibleFrameSrc);
-  const showStatusOverlay = !showFallbackFrame;
+  const showStatusOverlay = !isPreview && !showFallbackFrame;
 
   return (
     <div
@@ -149,6 +153,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           stream={stream}
           rightContent={rightContent}
           onFocus={onFocus}
+          framesVisible={framesVisible}
+          onToggleFramesVisible={onToggleFramesVisible}
         />
       )}
 

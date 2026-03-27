@@ -1,8 +1,3 @@
-import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-
-import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
-import { extractNumericId } from './visualStreamIdentity';
-
 export type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
   allowFrameFallback: boolean;
@@ -70,18 +65,9 @@ type StartFrameFallbackOptions = {
 };
 
 export const startFrameFallbackForStream = async ({
-  agentId,
   allowFrameFallback,
-  appId,
-  browserInteractionWindowId,
-  browserTabId,
-  desktopDisplayId,
-  sessionId,
   setFallbackToFrames,
   setWebRtcUnavailableMessage,
-  streamType,
-  windowId,
-  windowName,
 }: StartFrameFallbackOptions): Promise<void> => {
   if (!allowFrameFallback) {
     setWebRtcUnavailableMessage(
@@ -90,64 +76,5 @@ export const startFrameFallbackForStream = async ({
     return;
   }
   setFallbackToFrames(true);
-  setWebRtcUnavailableMessage(null);
-  if (!sessionId || !agentId) {
-    return;
-  }
-
-  try {
-    if (streamType === 'desktop' || appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-      await p1_desktopTools.desktop(
-        {
-          action: 'view',
-          appId: 'desktop',
-          ...(desktopDisplayId != null ? { display: desktopDisplayId } : { display: 1 }),
-          visionMode: 'skip',
-          fast: true,
-          streamTransport: 'frames',
-        } as any,
-        'UI: Restart desktop stream in frame mode after WebRTC failure',
-        { agentId, sessionId, source: 'user', userInitiated: true }
-      );
-      return;
-    }
-
-    if (streamType === 'app' && appId) {
-      const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
-      await p1_desktopTools.desktop(
-        {
-          action: 'view',
-          appId,
-          ...(numericWindowId != null ? { windowId: numericWindowId } : {}),
-          windowTitle: windowName || undefined,
-          visionMode: 'skip',
-          fast: true,
-          streamTransport: 'frames',
-        } as any,
-        'UI: Restart app stream in frame mode after WebRTC failure',
-        { agentId, sessionId, source: 'user', userInitiated: true }
-      );
-      return;
-    }
-
-    if (streamType === 'browser') {
-      const browserViewArgs: Record<string, unknown> = { action: 'view' };
-      if (browserInteractionWindowId) {
-        browserViewArgs.windowId = browserInteractionWindowId;
-      }
-      if (browserTabId != null) {
-        browserViewArgs.tabId = browserTabId;
-      }
-      await p1_browserTools.browser(
-        browserViewArgs as any,
-        'UI: Restart browser stream in frame mode after WebRTC failure',
-        { agentId, sessionId, source: 'user', userInitiated: true }
-      );
-    }
-  } catch (error) {
-    console.warn(
-      '[WebRTCLiveStreamWindow] Failed to restart frame stream after WebRTC failure:',
-      error
-    );
-  }
+  setWebRtcUnavailableMessage('Live connection unavailable. Showing the latest frame.');
 };

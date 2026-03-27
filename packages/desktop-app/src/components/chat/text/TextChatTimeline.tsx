@@ -1736,6 +1736,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     onToggleMessageCollapsed,
   } = controller;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const timelineContentRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
   const olderHistoryRestoreRef = useRef<{
     previousScrollHeight: number;
@@ -1813,6 +1814,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const [isAtBottom, setIsAtBottom] = useState(true);
   const isAtBottomRef = useRef(true);
   const scrollUpdateFrameRef = useRef<number | null>(null);
+  const contentResizeFrameRef = useRef<number | null>(null);
   const olderHistoryLoadPendingRef = useRef(false);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [assistantDialogPayload, setAssistantDialogPayload] =
@@ -2781,6 +2783,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         cancelAnimationFrame(scrollUpdateFrameRef.current);
         scrollUpdateFrameRef.current = null;
       }
+      if (contentResizeFrameRef.current !== null) {
+        cancelAnimationFrame(contentResizeFrameRef.current);
+        contentResizeFrameRef.current = null;
+      }
     };
   }, []);
 
@@ -2884,6 +2890,55 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     isAtBottom,
     isStreaming,
     effectiveLoadingOlderHistory,
+    scrollToTimelineEnd,
+    showThinkingBanner,
+    streamingPreviewVisible,
+  ]);
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const content = timelineContentRef.current;
+    if (!container || !content || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      if (
+        !isAtBottomRef.current ||
+        effectiveLoadingOlderHistory ||
+        olderHistoryRestoreRef.current?.pending
+      ) {
+        return;
+      }
+      if (contentResizeFrameRef.current !== null) {
+        return;
+      }
+      contentResizeFrameRef.current = requestAnimationFrame(() => {
+        contentResizeFrameRef.current = null;
+        if (
+          !scrollContainerRef.current ||
+          !isAtBottomRef.current ||
+          effectiveLoadingOlderHistory ||
+          olderHistoryRestoreRef.current?.pending
+        ) {
+          return;
+        }
+        scrollToTimelineEnd(
+          showThinkingBanner || streamingPreviewVisible || isStreaming ? 'auto' : 'smooth'
+        );
+      });
+    });
+
+    observer.observe(content);
+    return () => {
+      observer.disconnect();
+      if (contentResizeFrameRef.current !== null) {
+        cancelAnimationFrame(contentResizeFrameRef.current);
+        contentResizeFrameRef.current = null;
+      }
+    };
+  }, [
+    effectiveLoadingOlderHistory,
+    isStreaming,
     scrollToTimelineEnd,
     showThinkingBanner,
     streamingPreviewVisible,
@@ -3255,7 +3310,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ref={attachScrollContainer}
         className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
-        <div className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}>
+        <div
+          ref={timelineContentRef}
+          className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}
+        >
           {effectiveLoadingOlderHistory ? (
             <div className={`pb-3 flex w-full justify-center ${timelineMessagePaddingClass}`}>
               <div className="chat-dialog-chip-theme rounded-full border px-3 py-1 text-[11px] font-medium">

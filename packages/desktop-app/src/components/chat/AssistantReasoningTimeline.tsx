@@ -684,16 +684,16 @@ export const AssistantReasoningTimeline = memo(
 
     return (
       <div ref={setRefs} className={containerClassName}>
-        <div className="relative rounded-[18px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.34),rgba(2,6,23,0.34))] px-2 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[14px] sm:px-2.5 sm:py-2.5">
-          <div className="relative pl-4 sm:pl-5">
+        <div className="relative">
+          <div className="pointer-events-none absolute bottom-2 left-2 top-2 w-px -translate-x-1/2 bg-sky-300/15" />
           {rows.map(row => {
             const isMessage = row.kind === 'message';
             const isFinalRow = isMessage ? row.isFinal : false;
             const timestampLabel = formatTimestamp(row.timestamp);
             if (isMessage) {
               return (
-                <div key={row.key} className="relative pb-6 last:pb-2 pl-1 sm:pl-1.5">
-                  <span className="pointer-events-none absolute left-0 top-3 -translate-y-1/2 inline-flex h-4 w-4 items-center justify-center">
+                <div key={row.key} className="relative pb-6 pl-6 last:pb-2">
+                  <span className="pointer-events-none absolute left-2 top-3 -translate-x-1/2 -translate-y-1/2 inline-flex h-4 w-4 items-center justify-center">
                     <span
                       className={`h-2.5 w-2.5 rounded-full border-2 ${
                         isMessage && isFinalRow
@@ -702,7 +702,7 @@ export const AssistantReasoningTimeline = memo(
                       }`}
                     />
                   </span>
-                  <div className="ml-6 rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.38),rgba(2,6,23,0.34))] px-3 py-2.5 text-sm text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px]">
+                  <div className="rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.38),rgba(2,6,23,0.34))] px-3 py-2.5 text-sm text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px]">
                     <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <MarkdownRenderer
@@ -750,7 +750,6 @@ export const AssistantReasoningTimeline = memo(
               />
             );
           })}
-          </div>
         </div>
       </div>
     );

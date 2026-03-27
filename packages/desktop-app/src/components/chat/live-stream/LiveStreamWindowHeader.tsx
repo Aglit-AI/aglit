@@ -3,7 +3,16 @@ import { useTypedTranslation } from '@/i18n';
 import { type ReactNode, memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { Apple, ExternalLink, Focus, Monitor, Settings, X } from 'lucide-react';
+import {
+  Apple,
+  ExternalLink,
+  Focus,
+  Monitor,
+  PanelBottom,
+  PanelBottomClose,
+  Settings,
+  X,
+} from 'lucide-react';
 
 import { LiveStreamDebugButton } from './LiveStreamDebugger';
 import type { LiveStreamWindowVariant } from './live-stream-props';
@@ -40,6 +49,10 @@ export interface LiveStreamWindowHeaderProps {
   onFocus?: () => void;
   /** Callback when open button is clicked (for file streams - opens file in editor) */
   onOpenInEditor?: () => void;
+  /** Whether the audit frame strip is currently visible */
+  framesVisible?: boolean;
+  /** Callback when the audit frame strip visibility is toggled */
+  onToggleFramesVisible?: () => void;
 }
 
 const WindowsPlatformIcon = ({ className }: { className?: string }) => (
@@ -59,7 +72,7 @@ const WindowsPlatformIcon = ({ className }: { className?: string }) => (
 
 /**
  * Simplified header for LiveStreamWindow variants.
- * Shows app name with window title below, status indicator, and control buttons.
+ * Shows app name with window title below and window controls.
  */
 export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   title,
@@ -76,10 +89,11 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   browserProfileId,
   onFocus,
   onOpenInEditor,
+  framesVisible = true,
+  onToggleFramesVisible,
 }: LiveStreamWindowHeaderProps) {
   const { t } = useTypedTranslation();
   const isPreview = variant === 'preview';
-  const isRunning = status === 'running';
   const isError = status === 'error';
 
   // Parse title into appId and windowTitle if not explicitly provided
@@ -134,19 +148,37 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         )}
       </div>
 
-      {/* Right side: status indicator + controls */}
+      {/* Right side: controls */}
       <div className="flex shrink-0 items-center gap-1">
-        {isRunning && (
-          <span
-            className={`${isPreview ? 'h-1.5 w-1.5' : 'h-1.5 w-1.5'} rounded-full bg-green-500 animate-pulse`}
-          />
-        )}
         {isError && (
           <span
             className={`${isPreview ? 'h-1.5 w-1.5' : 'h-1.5 w-1.5'} rounded-full bg-red-500`}
           />
         )}
         {rightContent}
+        {showControls && onToggleFramesVisible && (
+          <button
+            onClick={onToggleFramesVisible}
+            className="stream-window-icon-button-plain rounded-full p-1"
+            title={
+              framesVisible
+                ? t('liveStream.windowHeader.hideFrames')
+                : t('liveStream.windowHeader.showFrames')
+            }
+            aria-pressed={framesVisible}
+            aria-label={
+              framesVisible
+                ? t('liveStream.windowHeader.hideFrames')
+                : t('liveStream.windowHeader.showFrames')
+            }
+          >
+            {framesVisible ? (
+              <PanelBottom className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
+            ) : (
+              <PanelBottomClose className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
+            )}
+          </button>
+        )}
         {showControls && onFocus && (
           <button
             onClick={onFocus}

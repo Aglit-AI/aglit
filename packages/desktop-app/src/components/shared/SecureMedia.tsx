@@ -41,6 +41,18 @@ const SECURE_ASSET_CACHE_LIMIT = 100;
 const secureAssetDataUrlCache = new Map<string, string>();
 const inflightSecureAssetFetches = new Map<string, Promise<string>>();
 const URL_FALLBACK_BASE = 'http://aglit.local';
+const ASSET_PROCESSING_STATUS = 202;
+const DEFAULT_ASSET_RETRY_DELAY_MS = 1000;
+
+class AssetStillProcessingError extends Error {
+  retryAfterMs: number;
+
+  constructor(retryAfterMs: number) {
+    super('Asset is still being prepared');
+    this.name = 'AssetStillProcessingError';
+    this.retryAfterMs = retryAfterMs;
+  }
+}
 
 function isRemotePublicChat(): boolean {
   if (typeof window === 'undefined') {
@@ -203,6 +215,27 @@ function setCachedAssetDataUrl(cacheKey: string | undefined, dataUrl: string) {
   }
 }
 
+function isSuccessfulAssetResponse(response: Response | null): response is Response {
+  return !!response && response.ok && response.status !== ASSET_PROCESSING_STATUS;
+}
+
+async function throwForProcessingAssetResponse(response: Response): Promise<never> {
+  const retryAfterHeader = response.headers.get('retry-after');
+  const retryAfterSeconds =
+    typeof retryAfterHeader === 'string' && retryAfterHeader.trim().length > 0
+      ? Number.parseInt(retryAfterHeader, 10)
+      : null;
+  const retryAfterMs =
+    Number.isFinite(retryAfterSeconds) && (retryAfterSeconds as number) > 0
+      ? (retryAfterSeconds as number) * 1000
+      : DEFAULT_ASSET_RETRY_DELAY_MS;
+  throw new AssetStillProcessingError(retryAfterMs);
+}
+
+function isAssetStillProcessingError(error: unknown): error is AssetStillProcessingError {
+  return error instanceof AssetStillProcessingError;
+}
+
 /**
  * Fetch an image/video URL with signed headers and return a data URL.
  * Uses data URLs instead of blob URLs for better iOS WKWebView compatibility.
@@ -306,7 +339,10 @@ async function fetchWithSignedHeaders(
       let response: Response | null = null;
 
       // Fetch with signed headers, retrying on 202 (asset still preparing)
-      while (attempt === 0 || (response && response.status === 202 && attempt < maxRetries)) {
+      while (
+        attempt === 0 ||
+        (response && response.status === ASSET_PROCESSING_STATUS && attempt < maxRetries)
+      ) {
         if (attempt > 0) {
           await sleep(baseDelayMs * attempt);
         }
@@ -319,14 +355,14 @@ async function fetchWithSignedHeaders(
           credentials: 'include',
         });
 
-        if (response.status !== 202) {
+        if (response.status !== ASSET_PROCESSING_STATUS) {
           break;
         }
 
         attempt += 1;
       }
 
-      if (response && response.ok) {
+      if (isSuccessfulAssetResponse(response)) {
         finalResponse = response;
         lastUrlUsed = targetUrl;
         break;
@@ -345,6 +381,10 @@ async function fetchWithSignedHeaders(
     if (!finalResponse) {
       console.error('[SecureMedia] Fetch failed: no response received', { url: lastUrlUsed });
       throw new Error('Failed to fetch: no response received');
+    }
+
+    if (finalResponse.status === ASSET_PROCESSING_STATUS) {
+      await throwForProcessingAssetResponse(finalResponse);
     }
 
     if (!finalResponse.ok) {
@@ -370,15 +410,20 @@ async function fetchWithSignedHeaders(
     }
 
     if (contentType.includes('application/json')) {
+      const jsonText = await finalResponse.text();
       try {
-        const clone = finalResponse.clone();
-        const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
+        const envelope = JSON.parse(jsonText) as EncryptedPayloadEnvelope;
         if (isEncryptedEnvelope(envelope)) {
           return await decryptBinaryEnvelope(envelope, lastUrlUsed);
         }
       } catch (parseError) {
         console.warn('[SecureMedia] JSON parse failed while probing encrypted media:', parseError);
       }
+      console.error('[SecureMedia] Expected media response but received JSON', {
+        url: lastUrlUsed,
+        responseBodyPreview: jsonText ? '[redacted]' : '(empty)',
+      });
+      throw new Error('Expected media response but received JSON');
     }
 
     const blob = await finalResponse.blob();
@@ -531,7 +576,10 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     let response: Response | null = null;
 
     // Fetch with signed headers, retrying on 202 while asset is still being prepared
-    while (attempt === 0 || (response && response.status === 202 && attempt < maxRetries)) {
+    while (
+      attempt === 0 ||
+      (response && response.status === ASSET_PROCESSING_STATUS && attempt < maxRetries)
+    ) {
       if (attempt > 0) {
         await sleep(baseDelayMs * attempt);
       }
@@ -543,14 +591,14 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
         credentials: 'include',
       });
 
-      if (response.status !== 202) {
+      if (response.status !== ASSET_PROCESSING_STATUS) {
         break;
       }
 
       attempt += 1;
     }
 
-    if (response && response.ok) {
+    if (isSuccessfulAssetResponse(response)) {
       finalResponse = response;
       lastUrlUsed = targetUrl;
       break;
@@ -567,6 +615,10 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
 
   if (!finalResponse) {
     throw new Error('Failed to fetch: no response received');
+  }
+
+  if (finalResponse.status === ASSET_PROCESSING_STATUS) {
+    await throwForProcessingAssetResponse(finalResponse);
   }
 
   if (!finalResponse.ok) {
@@ -669,7 +721,10 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     let response: Response | null = null;
 
     // Fetch with signed headers, retrying on 202 while asset is still being prepared
-    while (attempt === 0 || (response && response.status === 202 && attempt < maxRetries)) {
+    while (
+      attempt === 0 ||
+      (response && response.status === ASSET_PROCESSING_STATUS && attempt < maxRetries)
+    ) {
       if (attempt > 0) {
         await sleep(baseDelayMs * attempt);
       }
@@ -681,14 +736,14 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
         credentials: 'include',
       });
 
-      if (response.status !== 202) {
+      if (response.status !== ASSET_PROCESSING_STATUS) {
         break;
       }
 
       attempt += 1;
     }
 
-    if (response && response.ok) {
+    if (isSuccessfulAssetResponse(response)) {
       finalResponse = response;
       lastUrlUsed = targetUrl;
       break;
@@ -707,6 +762,10 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     throw new Error('Failed to fetch: no response received');
   }
 
+  if (finalResponse.status === ASSET_PROCESSING_STATUS) {
+    await throwForProcessingAssetResponse(finalResponse);
+  }
+
   if (!finalResponse.ok) {
     throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
   }
@@ -721,9 +780,9 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   }
 
   if (contentType.includes('application/json')) {
+    const jsonText = await finalResponse.text();
     try {
-      const clone = finalResponse.clone();
-      const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
+      const envelope = JSON.parse(jsonText) as EncryptedPayloadEnvelope;
       if (isEncryptedEnvelope(envelope)) {
         const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
         return dataUrlToArrayBuffer(dataUrl);
@@ -731,6 +790,7 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     } catch (parseError) {
       console.warn('[SecureMedia] JSON parse failed while probing encrypted binary:', parseError);
     }
+    throw new Error('Expected binary response but received JSON');
   }
 
   return finalResponse.arrayBuffer();
@@ -1020,6 +1080,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   ref
 ) {
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
+  const [retryNonce, setRetryNonce] = useState(0);
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
   const currentAssetKeyRef = useRef<string | undefined>(undefined);
@@ -1034,10 +1095,16 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   }, []);
 
   useEffect(() => {
+    let retryTimeout: number | null = null;
+
     if (!src) {
       setDataSrc(undefined);
       currentUrlRef.current = undefined;
-      return;
+      return () => {
+        if (retryTimeout !== null) {
+          window.clearTimeout(retryTimeout);
+        }
+      };
     }
 
     const cacheKey = getAssetCacheKey(src, assetId);
@@ -1068,7 +1135,11 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       setDataSrc(src);
       lastGoodSrcRef.current = src;
       onSignedUrlReady?.(src);
-      return;
+      return () => {
+        if (retryTimeout !== null) {
+          window.clearTimeout(retryTimeout);
+        }
+      };
     }
 
     fetchWithSignedHeaders(src, { assetId: cacheKey })
@@ -1080,6 +1151,18 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         }
       })
       .catch(async error => {
+        if (isAssetStillProcessingError(error)) {
+          if (mountedRef.current && currentUrlRef.current === src) {
+            setDataSrc(lastGoodSrcRef.current);
+            retryTimeout = window.setTimeout(() => {
+              if (!mountedRef.current || currentUrlRef.current !== src) {
+                return;
+              }
+              setRetryNonce(current => current + 1);
+            }, error.retryAfterMs);
+          }
+          return;
+        }
         console.warn('[SecureImage] Failed to fetch with signed headers:', error);
         try {
           const signedUrl = await signUrl(src);
@@ -1099,7 +1182,12 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           setDataSrc(lastGoodSrcRef.current ?? src);
         }
       });
-  }, [src, assetId, onSignedUrlReady]);
+    return () => {
+      if (retryTimeout !== null) {
+        window.clearTimeout(retryTimeout);
+      }
+    };
+  }, [src, assetId, onSignedUrlReady, retryNonce]);
 
   // Show last good src while loading to prevent flash
   const displaySrc = dataSrc ?? lastGoodSrcRef.current;

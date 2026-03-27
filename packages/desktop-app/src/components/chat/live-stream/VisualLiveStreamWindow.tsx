@@ -464,6 +464,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // State for frame playback
   const [showAllFrames] = useState(false);
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
+  const [framesVisible, setFramesVisible] = useState(false);
 
   // Thumbnail natural sizes for click indicator positioning
   const thumbnailSizeMap = useRef<Map<number, { naturalWidth: number; naturalHeight: number }>>(
@@ -1991,8 +1992,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   };
 
   // Show timeline in full variant with multiple frames, or with a Live slot that can switch back to WebRTC.
-  const showTimeline =
-    !isPreview && (hasMultipleFrames || (canSwitchToLiveWebRtc && filteredFrames.length > 0));
+  const canToggleFramesVisible =
+    !isPreview &&
+    (hasMultipleFrames || (filteredFrames.length > 0 && canSwitchToLiveWebRtc) || !framesVisible);
+  const showTimeline = canToggleFramesVisible && framesVisible;
 
   return (
     <div
@@ -2021,6 +2024,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           stream={event}
           rightContent={headerRightContent}
           onFocus={canFocusWindow ? handleFocusWindow : undefined}
+          framesVisible={framesVisible}
+          onToggleFramesVisible={
+            canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
+          }
         />
       )}
 
@@ -2113,7 +2120,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     });
                   }}
                 />
-                {showFramePendingOverlay ? (
+                {showFramePendingOverlay && !isPreview ? (
                   <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
                     <div className="stream-window-panel flex items-center rounded-md px-2 py-2 text-xs">
                       <Loader2 className="h-4 w-4 animate-spin text-slate-200/85" />
@@ -2196,7 +2203,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               <Loader2 className="stream-window-muted-text mt-4 h-6 w-6 animate-spin" />
             )}
           </div>
-        ) : hasOnlyEmptyVisualFrames ? (
+        ) : hasOnlyEmptyVisualFrames || isPreview ? (
           <div className="h-full w-full bg-black" />
         ) : isRunning ? (
           <div className="flex h-full w-full items-center justify-center">

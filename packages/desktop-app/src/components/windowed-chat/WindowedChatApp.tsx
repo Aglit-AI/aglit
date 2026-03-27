@@ -99,6 +99,7 @@ export function WindowedChatApp() {
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const [preloadedSession, setPreloadedSession] = useState<P1ChatConversation | null>(null);
+  const [sessionPreloadReady, setSessionPreloadReady] = useState(true);
   const sessionIdRef = useRef<string | null>(null);
   const initialSessionRef = useMemo(
     () =>
@@ -123,11 +124,13 @@ export function WindowedChatApp() {
 
     if (!agentId || !sessionId) {
       setPreloadedSession(null);
+      setSessionPreloadReady(true);
       return () => {
         cancelled = true;
       };
     }
 
+    setSessionPreloadReady(false);
     setPreloadedSession(prev => (prev?.id === sessionId ? prev : null));
 
     logWindowedChatDebug('preloading conversation', {
@@ -174,15 +177,12 @@ export function WindowedChatApp() {
         if (result.success && conversation?.id === sessionId) {
           setPreloadedSession(conversation);
         }
+        setSessionPreloadReady(true);
       })
       .catch(error => {
         if (!cancelled) {
           console.warn('[WindowedChat] Failed to preload conversation:', error);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          // no-op: preload is best-effort and intentionally non-blocking
+          setSessionPreloadReady(true);
         }
       });
 
@@ -430,9 +430,10 @@ export function WindowedChatApp() {
   }, [agentId, modeInitialized, sessionId]);
 
   // Loading state - wait only for identity/mode initialization from onInit.
-  // Conversation preload should run in the background and must not block first paint.
+  // Existing sessions should not mount ChatDialog until the first preload resolves,
+  // otherwise the timeline can boot against an empty placeholder and appear blank.
   // Uses inline styles to ensure visibility even if Tailwind CSS hasn't loaded.
-  if (!agentId || !modeInitialized) {
+  if (!agentId || !modeInitialized || (Boolean(sessionId) && !sessionPreloadReady)) {
     return (
       <div
         style={{

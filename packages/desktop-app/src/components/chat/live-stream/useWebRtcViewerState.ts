@@ -15,6 +15,16 @@ type UseWebRtcViewerStateOptions = {
 };
 
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
+  const shouldSuspendForBackground = (() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+    const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+    if (typeof mobileState === 'string') {
+      return true;
+    }
+    return Boolean((window as { electronAPI?: unknown }).electronAPI);
+  })();
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
   const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
@@ -23,7 +33,11 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     isWebRtcDisabledForStream(getWebRtcLiveStreamKey(sessionId, streamId))
   );
   const [webRtcClientActive, setWebRtcClientActive] = useState(() => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    if (
+      shouldSuspendForBackground &&
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden'
+    ) {
       return false;
     }
     if (typeof window !== 'undefined') {
@@ -89,8 +103,13 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
 
     const computeIsActive = (): boolean => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      const mobileActive = typeof mobileState === 'string' ? mobileState === 'active' : true;
-      return document.visibilityState !== 'hidden' && mobileActive;
+      if (typeof mobileState === 'string') {
+        return mobileState === 'active';
+      }
+      if (!shouldSuspendForBackground) {
+        return true;
+      }
+      return document.visibilityState !== 'hidden';
     };
 
     const updateActiveState = () => {

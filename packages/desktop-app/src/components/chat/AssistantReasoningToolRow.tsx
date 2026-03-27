@@ -13,10 +13,8 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
-import { isToolExecutionHiddenFromPill, ToolExecutionPill } from './shared/ToolExecutionPill';
-import {
-  buildToolPillExecutions,
-} from './shared/executeToolsModel';
+import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
+import { buildToolPillExecutions } from './shared/executeToolsModel';
 
 export type ToolSegment = {
   key: string;
@@ -105,6 +103,11 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   pendingToolApproval,
   isApproving,
 }) => {
+  const summaryRef = useRef<HTMLDivElement | null>(null);
+  const reasoningRef = useRef<HTMLParagraphElement | null>(null);
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const timestampRef = useRef<HTMLSpanElement | null>(null);
+  const [stackSummary, setStackSummary] = useState(false);
   const toolPillEntries = useMemo(
     () =>
       buildToolPillExecutions([row.tool], row.timestamp, {
@@ -116,6 +119,51 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
   const hasFormatted = hasFormattedView(row.tool);
   const previewMinHeight = row.stream?.appId === TERMINAL_APP_ID ? 240 : 200;
+  const cleanedTimestampLabel = timestampLabel.replace(/,/g, '');
+
+  useEffect(() => {
+    const measure = () => {
+      const containerWidth = summaryRef.current?.clientWidth ?? 0;
+      const pillWidth = pillRef.current?.offsetWidth ?? 0;
+      const timestampWidth = timestampRef.current?.offsetWidth ?? 0;
+      if (!containerWidth) {
+        return;
+      }
+
+      const hasPill = toolPillEntries.length > 0;
+      const horizontalGapCount = (hasPill ? 1 : 0) + 1;
+      const gapWidth = horizontalGapCount * 8;
+      const minInlineReasoningWidth = 200;
+      const availableReasoningWidth = containerWidth - pillWidth - timestampWidth - gapWidth;
+      const shouldStack = availableReasoningWidth < minInlineReasoningWidth;
+      setStackSummary(current => (current === shouldStack ? current : shouldStack));
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      measure();
+    });
+
+    if (summaryRef.current) {
+      observer.observe(summaryRef.current);
+    }
+    if (reasoningRef.current) {
+      observer.observe(reasoningRef.current);
+    }
+    if (pillRef.current) {
+      observer.observe(pillRef.current);
+    }
+    if (timestampRef.current) {
+      observer.observe(timestampRef.current);
+    }
+
+    return () => observer.disconnect();
+  }, [cleanedTimestampLabel, row.text, toolPillEntries.length]);
 
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
@@ -170,66 +218,78 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
       : 'border-sky-300/80 bg-slate-950/70';
 
   return (
-    <div className="relative pb-6 pl-1 last:pb-2 sm:pl-1.5">
-      <span className="pointer-events-none absolute left-0 top-3 inline-flex h-4 w-4 -translate-y-1/2 items-center justify-center">
+    <div className="relative pb-6 pl-6 last:pb-2">
+      <span className="pointer-events-none absolute left-2 top-3 inline-flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center">
         <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
       </span>
-      <div className="ml-6 rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.38),rgba(2,6,23,0.34))] px-3 py-2.5 text-[11px] text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px] sm:text-xs">
-        <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 text-[11px] italic leading-relaxed text-slate-300 sm:text-xs">
+      <div className="rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.38),rgba(2,6,23,0.34))] px-3 py-2.5 text-[11px] text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px] sm:text-xs">
+        <div
+          ref={summaryRef}
+          className={
+            stackSummary
+              ? 'flex flex-col items-start gap-1.5'
+              : 'flex items-center gap-2 overflow-hidden'
+          }
+        >
+          <p
+            ref={reasoningRef}
+            className={
+              stackSummary
+                ? 'w-full text-[11px] italic leading-relaxed text-slate-300 sm:text-xs'
+                : 'min-w-0 flex-1 text-[11px] italic leading-relaxed text-slate-300 sm:text-xs'
+            }
+          >
             {row.text}
           </p>
-          <span className="shrink-0 text-right text-[8px] text-slate-500 leading-tight">
-            {(() => {
-              // Split into date and time parts, keep time+AM/PM together
-              const clean = timestampLabel.replace(/,/g, '');
-              const parts = clean.split(' ');
-              const timeIdx = parts.findIndex(p => p.includes(':'));
-              if (timeIdx > 0) {
-                const dateParts = parts.slice(0, timeIdx).join(' ');
-                const timeParts = parts.slice(timeIdx).join(' ');
-                return (
-                  <>
-                    <span className="block">{dateParts}</span>
-                    <span className="block">{timeParts}</span>
-                  </>
-                );
+          {toolPillEntries.length > 0 && (
+            <div
+              ref={pillRef}
+              className={
+                stackSummary
+                  ? 'w-full flex flex-wrap items-start gap-1.5'
+                  : 'flex shrink-0 items-center gap-1.5 self-center'
               }
-              return clean;
-            })()}
+            >
+              {toolPillEntries.map((entry, index) => {
+                const metadata =
+                  entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
+                    ? (entry.pillTool.metadata as Record<string, unknown>)
+                    : null;
+                const isChildApproving =
+                  Boolean(isApproving) ||
+                  (typeof metadata?.executeToolsParentExecutionId === 'string' &&
+                    row.tool.id === metadata.executeToolsParentExecutionId) ||
+                  (typeof metadata?.parentExecutionId === 'string' &&
+                    row.tool.id === metadata.parentExecutionId);
+                const nestedExecutionId =
+                  typeof metadata?.nestedExecutionId === 'string' ? metadata.nestedExecutionId : '';
+                return (
+                  <ToolExecutionPill
+                    key={`${row.tool.id || row.tool.toolUseId || row.tool.toolName || 'tool-row'}-${nestedExecutionId || entry.pillTool.id || entry.pillTool.toolUseId || entry.pillTool.toolName || index}-${index}`}
+                    tool={entry.pillTool}
+                    toolIndex={entry.sourceToolIndex}
+                    pendingToolApproval={pendingToolApproval}
+                    isApproving={isChildApproving}
+                    executeToolsChildren={entry.executeToolsChildren}
+                    onToolClick={onToolClick}
+                    visualState={{ isError: row.isError, timedOut: row.timedOut }}
+                  />
+                );
+              })}
+            </div>
+          )}
+          <span
+            ref={timestampRef}
+            className={
+              stackSummary
+                ? 'w-full text-[8px] leading-tight text-slate-500'
+                : 'shrink-0 self-center whitespace-nowrap text-right text-[8px] leading-tight text-slate-500'
+            }
+          >
+            {cleanedTimestampLabel}
           </span>
         </div>
-        {toolPillEntries.length > 0 && (
-          <div className="flex flex-col items-start gap-0">
-            {toolPillEntries.map((entry, index) => {
-              const metadata =
-                entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
-                  ? (entry.pillTool.metadata as Record<string, unknown>)
-                  : null;
-              const isChildApproving =
-                Boolean(isApproving) ||
-                (typeof metadata?.executeToolsParentExecutionId === 'string' &&
-                  row.tool.id === metadata.executeToolsParentExecutionId) ||
-                (typeof metadata?.parentExecutionId === 'string' &&
-                  row.tool.id === metadata.parentExecutionId);
-              const nestedExecutionId =
-                typeof metadata?.nestedExecutionId === 'string' ? metadata.nestedExecutionId : '';
-              return (
-                <ToolExecutionPill
-                  key={`${row.tool.id || row.tool.toolUseId || row.tool.toolName || 'tool-row'}-${nestedExecutionId || entry.pillTool.id || entry.pillTool.toolUseId || entry.pillTool.toolName || index}-${index}`}
-                  tool={entry.pillTool}
-                  toolIndex={entry.sourceToolIndex}
-                  pendingToolApproval={pendingToolApproval}
-                  isApproving={isChildApproving}
-                  executeToolsChildren={entry.executeToolsChildren}
-                  onToolClick={onToolClick}
-                  visualState={{ isError: row.isError, timedOut: row.timedOut }}
-                />
-              );
-            })}
-          </div>
-        )}
-        {previewNode}
+        {previewNode ? <div className="mt-2">{previewNode}</div> : null}
       </div>
     </div>
   );

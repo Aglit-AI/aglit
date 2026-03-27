@@ -1,7 +1,10 @@
 import { memo, useCallback } from 'react';
 
+import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
+import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { LiveStreamWindow } from './LiveStreamWindow';
 import { PREVIEW_COMPACT_HEIGHT, PREVIEW_MAX_WIDTH_COMPACT } from './live-stream-props';
 
@@ -37,6 +40,18 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const displayAppName = appName || 'Live Stream';
   const secondaryLabel = tabName || windowName;
   const displayWindowName = secondaryLabel && secondaryLabel !== appName ? secondaryLabel : null;
+  const isVisualPreviewStream =
+    liveEntry.appId !== WELL_KNOWN_APP_IDS.TERMINAL &&
+    liveEntry.appId !== WELL_KNOWN_APP_IDS.FILE &&
+    liveEntry.appId !== WELL_KNOWN_APP_IDS.MUSIC &&
+    liveEntry.appId !== SKETCH_APP_ID;
+  const hasPreviewFrame = Array.isArray(liveEntry.frames)
+    ? liveEntry.frames.some(
+        frame =>
+          frame.type === 'visual' && typeof frame.path === 'string' && frame.path.trim().length > 0
+      )
+    : false;
+  const showPreviewFrame = !isVisualPreviewStream || hasPreviewFrame;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
@@ -51,30 +66,32 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       style={{ maxWidth }}
     >
       {/* Preview container - fixed size, clips the scaled content */}
-      <div
-        className="stream-preview-frame relative flex-shrink-0 overflow-hidden rounded"
-        style={{ width: previewWidth, height: previewHeight }}
-      >
-        {/* Scaled inner container - rendered larger then scaled down */}
+      {showPreviewFrame ? (
         <div
-          className="absolute top-0 left-0 origin-top-left overflow-hidden"
-          style={{
-            width: INNER_WIDTH,
-            height: INNER_HEIGHT,
-            transform: `scale(${scale})`,
-            transformOrigin: 'top left',
-          }}
+          className="stream-preview-frame relative flex-shrink-0 overflow-hidden rounded"
+          style={{ width: previewWidth, height: previewHeight }}
         >
-          <LiveStreamWindow
-            event={liveEntry}
-            variant="preview"
-            fitPreviewToContent
-            showControls={false}
-            borderless
-            className="w-full h-full"
-          />
+          {/* Scaled inner container - rendered larger then scaled down */}
+          <div
+            className="absolute top-0 left-0 origin-top-left overflow-hidden"
+            style={{
+              width: INNER_WIDTH,
+              height: INNER_HEIGHT,
+              transform: `scale(${scale})`,
+              transformOrigin: 'top left',
+            }}
+          >
+            <LiveStreamWindow
+              event={liveEntry}
+              variant="preview"
+              fitPreviewToContent
+              showControls={false}
+              borderless
+              className="w-full h-full"
+            />
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Labels on the right */}
       <div className="flex-1 min-w-0 flex flex-col items-start">

@@ -194,17 +194,22 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     };
 
     const resolvePriorityIdentityKey = (stream: LiveStream): string | null => {
+      const appKey = resolveAppIdentity(stream);
+      const streamFamily = isDesktopStream(stream)
+        ? 'desktop'
+        : isBrowserLikeStream(stream)
+          ? 'browser'
+          : 'app';
       const tabKey = resolveTabIdentity(stream);
       if (tabKey) {
-        return `tab:${tabKey}`;
+        return `${streamFamily}:tab:${tabKey}`;
       }
       const windowKey = resolveWindowIdentity(stream);
       if (windowKey) {
-        return windowKey;
+        return `${streamFamily}:${windowKey}`;
       }
-      const appKey = resolveAppIdentity(stream);
       if (appKey) {
-        return `app:${appKey}`;
+        return `${streamFamily}:app:${appKey}`;
       }
       return null;
     };

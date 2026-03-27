@@ -5325,7 +5325,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       agentId={agentId ?? null}
       allowSessionActions={allowSessionActions}
       showInfo={showInfo}
-      executeTool={executeTool}
       ensureSessionId={ensureSessionForVoice}
       onClose={closeLiveStreamWithTracking}
       onOpenStream={openLiveStreamWithTracking}

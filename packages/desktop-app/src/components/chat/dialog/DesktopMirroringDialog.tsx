@@ -1,10 +1,11 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { InferToolOutput, LiveStream, ToolInput, TypedToolId } from '@aglit-ai/types';
+import type { LiveStream } from '@aglit-ai/types';
 
-import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
+import { apiClient } from '../../../api/api-client';
+import { getChatAPI } from '../../../api/chat-api';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import {
@@ -23,9 +24,6 @@ type DesktopMirroringDialogProps = {
   agentId: string | null;
   allowSessionActions: boolean;
   showInfo: (message: string) => void;
-  executeTool: <TToolId extends TypedToolId, TArgs extends ToolInput<TToolId>>(
-    options: ExecuteToolOptions<TToolId, TArgs>
-  ) => Promise<ToolExecutionResult<InferToolOutput<TToolId, TArgs>>>;
   onClose: () => void;
   onOpenStream: (sessionId: string, streamId: string, source: string) => void;
   useUniversalWindowedSizing: boolean;
@@ -42,7 +40,6 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   agentId,
   allowSessionActions,
   showInfo,
-  executeTool,
   onClose,
   onOpenStream,
   useUniversalWindowedSizing,
@@ -51,6 +48,46 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(targetSessionId);
   const [startingDesktop, setStartingDesktop] = useState(false);
   const [desktopStartStatus, setDesktopStartStatus] = useState<string | null>(null);
+  const desktopPlaceholderStream = useMemo(() => {
+    const targetSession = resolvedSessionId ?? targetSessionId ?? null;
+    const hasVisualFrame = (stream: LiveStream): boolean =>
+      Array.isArray(stream.frames) &&
+      stream.frames.some(
+        frame =>
+          frame?.type === 'visual' && typeof frame.path === 'string' && frame.path.trim().length > 0
+      );
+
+    const candidates = visualStreams.filter(stream => {
+      if (!hasVisualFrame(stream)) {
+        return false;
+      }
+      const streamId = typeof stream.streamId === 'string' ? stream.streamId : '';
+      const isDesktopCandidate = stream.appId === 'desktop' || streamId.startsWith('display-');
+      if (!isDesktopCandidate) {
+        return false;
+      }
+      if (targetSession && stream.sessionId && stream.sessionId !== targetSession) {
+        return false;
+      }
+      return true;
+    });
+
+    return (
+      [...candidates].sort((a, b) => {
+        const aTs = Math.max(a.updatedAt ?? 0, a.timestamp ?? 0);
+        const bTs = Math.max(b.updatedAt ?? 0, b.timestamp ?? 0);
+        return bTs - aTs;
+      })[0] ?? null
+    );
+  }, [resolvedSessionId, targetSessionId, visualStreams]);
+  const displayStream = activeStream ?? desktopPlaceholderStream;
+  const isResolvedSessionId = useCallback((value: string | null | undefined): value is string => {
+    if (typeof value !== 'string') {
+      return false;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 && !trimmed.startsWith('pending-session-');
+  }, []);
 
   useEffect(() => {
     setResolvedSessionId(targetSessionId);
@@ -63,39 +100,53 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       showInfo(t('chat.desktopMirroring.desktopAccessUnavailable'));
       return;
     }
-    const sessionId = resolvedSessionId ?? (ensureSessionId ? await ensureSessionId() : null);
-    if (!sessionId) {
+    const sessionIdCandidate =
+      resolvedSessionId ?? (ensureSessionId ? await ensureSessionId() : null);
+    if (!isResolvedSessionId(sessionIdCandidate)) {
       setDesktopStartStatus(t('chat.desktopMirroring.noActiveSessionOpenComputer'));
       showInfo(t('chat.desktopMirroring.noActiveSessionOpenComputer'));
       return;
     }
+    const sessionId = sessionIdCandidate;
     if (resolvedSessionId !== sessionId) {
       setResolvedSessionId(sessionId);
     }
     setStartingDesktop(true);
     if (isPublicLayout) {
+      try {
+        await getChatAPI().checkAuth(sessionId);
+      } catch (error) {
+        console.warn('[DesktopMirroringDialog] Failed to refresh public auth before start:', error);
+      }
       requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
     }
     try {
-      const result = await executeTool({
-        toolName: 'p1_desktop',
-        args: {
-          action: 'view',
-          appId: 'desktop',
-          display: 1,
-          visionMode: 'skip',
-          fast: true,
-          ...(isPublicLayout ? { streamTransport: 'webrtc' } : {}),
+      const result = await apiClient.call<{
+        success?: boolean;
+        error?: string;
+        streamId?: string;
+      }>({
+        method: 'POST',
+        path: `/chats/${encodeURIComponent(sessionId)}/live-streams/desktop/start`,
+        body: {
+          agentId: agentId ?? undefined,
+          displayId: 1,
+          streamTransport: 'webrtc',
+          reason: 'UI: Start desktop stream (dialog)',
         },
-        agentId: agentId ?? undefined,
-        sessionId,
-        x_aglit_ai_tool_reason: 'UI: Start desktop stream (dialog)',
-        userInitiated: true,
       });
-      if (!result.success) {
+      if (!result?.success) {
         setDesktopStartStatus(result.error || t('chat.desktopMirroring.unableStartDesktopStream'));
         showInfo(result.error || t('chat.desktopMirroring.unableStartDesktopStream'));
       } else {
+        onOpenStream(
+          sessionId,
+          result.streamId && result.streamId.trim().length > 0 ? result.streamId : 'display-1',
+          'desktop_mirroring_dialog_start'
+        );
+        if (result.streamId) {
+          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, result.streamId));
+        }
         setDesktopStartStatus(t('chat.desktopMirroring.waitingForDesktopStream'));
       }
     } catch (error) {
@@ -109,10 +160,11 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     agentId,
     allowSessionActions,
     ensureSessionId,
-    executeTool,
+    isResolvedSessionId,
     isPublicLayout,
     resolvedSessionId,
     showInfo,
+    onOpenStream,
     t,
   ]);
 
@@ -157,9 +209,9 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
             useUniversalWindowedSizing && !isPublicLayout ? 'rounded-none border-0 shadow-none' : ''
           }`}
         >
-          {activeStream ? (
+          {displayStream ? (
             <LiveStreamWindow
-              event={activeStream}
+              event={displayStream}
               attachmentSessionId={attachmentSessionId ?? undefined}
               variant="full"
               onClose={onClose}

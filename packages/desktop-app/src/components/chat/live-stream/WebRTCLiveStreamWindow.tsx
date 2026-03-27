@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
@@ -95,6 +95,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const { t } = useTypedTranslation();
 
   const isPreview = variant === 'preview';
+  const [framesVisible, setFramesVisible] = useState(false);
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
@@ -153,8 +154,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
   );
 
-  const showTimeline =
-    !isPreview && visualFrames.length > 0 && typeof onChangeStartFrame === 'function';
+  const canToggleFramesVisible =
+    !isPreview &&
+    typeof onChangeStartFrame === 'function' &&
+    (visualFrames.length > 0 || !framesVisible);
+  const showTimeline = canToggleFramesVisible && framesVisible;
   const allowFrameFallback = status !== 'ended';
   const {
     fallbackToFrames,
@@ -530,6 +534,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       onSelectLive={() => onChangeStartFrame?.(null)}
       formatTimestamp={formatTimestamp}
       footerText={footerText}
+      framesVisible={framesVisible}
+      onToggleFramesVisible={
+        canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
+      }
     />
   );
 });

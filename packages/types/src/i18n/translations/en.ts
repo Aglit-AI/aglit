@@ -5533,6 +5533,8 @@ export const en = {
         openInEditor: 'Open in editor',
         settings: 'Settings',
         close: 'Close',
+        showFrames: 'Show audit frames',
+        hideFrames: 'Hide audit frames',
       },
       terminalWindow: {
         sendWithModifier: 'Send {{modifier}}+{{text}}',

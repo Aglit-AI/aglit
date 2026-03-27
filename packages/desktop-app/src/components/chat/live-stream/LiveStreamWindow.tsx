@@ -60,9 +60,50 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   availableVisualStreams,
 }: LiveStreamWindowProps) {
   const { appId } = event;
-  const visualStreamType = getVisualStreamType(appId);
+  const liveTargetEvent = useLiveStreamStore(
+    useCallback(
+      state => {
+        const normalizedSessionId =
+          typeof event.sessionId === 'string' ? event.sessionId.trim() : '';
+        if (normalizedSessionId.length > 0) {
+          const sessionStreams = state.streams[normalizedSessionId];
+          if (!sessionStreams) {
+            return null;
+          }
+
+          const exactStreamId =
+            event.streamId != null ? (sessionStreams[String(event.streamId)] ?? null) : null;
+          if (exactStreamId) {
+            return exactStreamId;
+          }
+
+          return findBestMatchingLiveStreamAcrossSessions(
+            { [normalizedSessionId]: sessionStreams },
+            {
+              sessionId: normalizedSessionId,
+              streamId: event.streamId,
+              appId: event.appId,
+              windowId: event.windowId,
+              tabId: event.tabId,
+            }
+          );
+        }
+
+        return findBestMatchingLiveStreamAcrossSessions(state.streams, {
+          sessionId: event.sessionId,
+          streamId: event.streamId,
+          appId: event.appId,
+          windowId: event.windowId,
+          tabId: event.tabId,
+        });
+      },
+      [event.appId, event.sessionId, event.streamId, event.windowId, event.tabId]
+    )
+  );
+  const effectiveLiveEvent = liveTargetEvent ?? event;
+  const effectiveVisualStreamType = getVisualStreamType(effectiveLiveEvent.appId);
   const latestVisualFrameTimestamp = useMemo(() => {
-    const frames = event.frames;
+    const frames = effectiveLiveEvent.frames;
     if (!frames || frames.length === 0) {
       return null;
     }
@@ -76,43 +117,31 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       }
     }
     return latestTimestamp;
-  }, [event.frames]);
+  }, [effectiveLiveEvent.frames]);
   const defaultStartFrame =
     startFrame ??
     (variant === 'full' &&
-    event.status !== 'running' &&
-    (visualStreamType === 'desktop' || visualStreamType === 'app' || visualStreamType === 'browser')
+    effectiveLiveEvent.status !== 'running' &&
+    (effectiveVisualStreamType === 'desktop' ||
+      effectiveVisualStreamType === 'app' ||
+      effectiveVisualStreamType === 'browser')
       ? latestVisualFrameTimestamp
       : null);
   const [selectedStartFrame, setSelectedStartFrame] = useState<StartFrameSpec | null>(
     defaultStartFrame
   );
-  const liveTargetEvent = useLiveStreamStore(
-    useCallback(
-      state =>
-        findBestMatchingLiveStreamAcrossSessions(state.streams, {
-          sessionId: event.sessionId,
-          streamId: event.streamId,
-          appId: event.appId,
-          windowId: event.windowId,
-          tabId: event.tabId,
-        }),
-      [event.appId, event.sessionId, event.streamId, event.windowId, event.tabId]
-    )
-  );
-  const effectiveLiveEvent = liveTargetEvent ?? event;
   const webRtcStreamKey = getWebRtcLiveStreamKey(
     effectiveLiveEvent.sessionId ?? event.sessionId,
     effectiveLiveEvent.streamId ?? event.streamId
   );
   const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
-    appId: event.appId,
+    appId: effectiveLiveEvent.appId,
     variant,
-    status: event.status,
-    sessionId: event.sessionId,
-    streamId: event.streamId,
-    streamType: visualStreamType,
-    windowId: event.windowId,
+    status: effectiveLiveEvent.status,
+    sessionId: effectiveLiveEvent.sessionId,
+    streamId: effectiveLiveEvent.streamId,
+    streamType: effectiveVisualStreamType,
+    windowId: effectiveLiveEvent.windowId,
   });
   const shouldAutoRequestWebRtc = useCallback((): boolean => {
     return eligibleForDedicatedWebRtcViewer && variant === 'full';
@@ -121,7 +150,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
 
   useEffect(() => {
     setSelectedStartFrame(defaultStartFrame);
-  }, [defaultStartFrame, event.streamId]);
+  }, [defaultStartFrame, effectiveLiveEvent.streamId]);
 
   useEffect(() => {
     const shouldAutoRequest = shouldAutoRequestWebRtc();
@@ -135,7 +164,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       setSelectedStartFrame(null);
     }
     setWebRtcRequested(shouldAutoRequest);
-  }, [event.streamId, shouldAutoRequestWebRtc, webRtcStreamKey]);
+  }, [effectiveLiveEvent.streamId, shouldAutoRequestWebRtc, webRtcStreamKey]);
 
   const handleChangeStartFrame = useCallback(
     (nextStartFrame: StartFrameSpec | null) => {

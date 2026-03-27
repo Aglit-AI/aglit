@@ -16,6 +16,7 @@ import {
 } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
+import { getChatAPI } from '../../../api/chat-api';
 import { apiClient } from '../../../api/api-client';
 import { useTypedTranslation } from '../../../i18n';
 import {
@@ -29,7 +30,6 @@ import {
   streamMatchesTargetTuple,
 } from '../../../stores/liveStreamStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
-import { executeTool } from '../../../hooks/useToolsAPI';
 import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
@@ -114,6 +114,13 @@ export function useLiveStreamUI({
   showInfo,
   forceHydrateLiveStreams,
 }: UseLiveStreamUIOptions): UseLiveStreamUIResult {
+  const isResolvedSessionId = useCallback((value: string | null | undefined): value is string => {
+    if (typeof value !== 'string') {
+      return false;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 && !trimmed.startsWith('pending-session-');
+  }, []);
   const { t } = useTypedTranslation();
   const streamMessages = useMemo(
     () => ({
@@ -643,6 +650,12 @@ export function useLiveStreamUI({
       reason: string;
       announceErrors?: boolean;
     }): Promise<boolean> => {
+      if (!isResolvedSessionId(targetSessionId)) {
+        if (announceErrors) {
+          showInfo(streamMessages.noActiveSessionOpenComputer);
+        }
+        return false;
+      }
       if (!allowSessionActions) {
         if (isPublicLayout) {
           setPublicDesktopStreamError(streamMessages.desktopAccessUnavailable);
@@ -656,29 +669,33 @@ export function useLiveStreamUI({
       if (isPublicLayout) {
         setStartingPublicDesktopStream(true);
         setPublicDesktopStreamError(null);
+        try {
+          await getChatAPI().checkAuth(targetSessionId);
+        } catch (error) {
+          console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
+        }
         requestWebRtcRetryForStream(
           getWebRtcLiveStreamKey(targetSessionId, desktopStream?.streamId ?? 'display-1')
         );
       }
 
       try {
-        const result = await executeTool({
-          toolName: 'p1_desktop',
-          args: {
-            action: 'view',
-            appId: 'desktop',
-            display: 1,
-            visionMode: 'skip',
-            fast: true,
-            ...(isPublicLayout ? { streamTransport: 'webrtc' } : {}),
+        const result = await apiClient.call<{
+          success?: boolean;
+          error?: string;
+          streamId?: string;
+        }>({
+          method: 'POST',
+          path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/start`,
+          body: {
+            agentId: agentId ?? undefined,
+            displayId: 1,
+            streamTransport: 'webrtc',
+            reason,
           },
-          agentId: agentId ?? undefined,
-          sessionId: targetSessionId,
-          x_aglit_ai_tool_reason: reason,
-          userInitiated: announceErrors,
         });
 
-        if (!result.success) {
+        if (!result?.success) {
           const message = result.error || streamMessages.unableStartDesktopStream;
           if (isPublicLayout) {
             setPublicDesktopStreamError(message);
@@ -687,6 +704,10 @@ export function useLiveStreamUI({
             showInfo(message);
           }
           return false;
+        }
+
+        if (result.streamId) {
+          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, result.streamId));
         }
 
         if (isPublicLayout) {
@@ -714,7 +735,9 @@ export function useLiveStreamUI({
       desktopStream?.streamId,
       isPublicLayout,
       showInfo,
+      isResolvedSessionId,
       streamMessages.desktopAccessUnavailable,
+      streamMessages.noActiveSessionOpenComputer,
       streamMessages.unableStartDesktopStream,
       streamMessages.unableStartDesktopStreamAskAgent,
     ]
@@ -797,27 +820,9 @@ export function useLiveStreamUI({
       if (!activeStreamId) {
         setActiveStreamId(desktopStream.streamId);
       }
-      publicDesktopAutostartSessionRef.current = targetSessionId;
       publicDesktopHydrationSessionRef.current = targetSessionId;
       publicDesktopStopKeyRef.current = null;
-      return;
     }
-    if (hasPreferredNonDesktopStream && !desktopStreamPinned) {
-      publicDesktopAutostartSessionRef.current = targetSessionId;
-      return;
-    }
-    if (startingPublicDesktopStream) {
-      return;
-    }
-    if (publicDesktopAutostartSessionRef.current === targetSessionId) {
-      return;
-    }
-    publicDesktopAutostartSessionRef.current = targetSessionId;
-    void startDesktopStream({
-      targetSessionId,
-      reason: 'UI: Auto-start remote workspace desktop stream',
-      announceErrors: false,
-    });
   }, [
     activeStreamId,
     activeStream,
@@ -832,8 +837,6 @@ export function useLiveStreamUI({
     preferredPublicVisualStream,
     resolveStreamSessionId,
     setActiveStreamId,
-    startDesktopStream,
-    startingPublicDesktopStream,
     stopDesktopLiveStream,
   ]);
 

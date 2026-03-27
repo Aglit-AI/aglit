@@ -135,10 +135,27 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
     return null;
   }
   return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`,
+    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon?logo=${encodeURIComponent(rawLogo)}`,
     workspaceId
   );
 };
+
+const DefaultWorkspaceIcon = ({ className }: { className: string }) => (
+  <span
+    aria-hidden="true"
+    className={className}
+    style={{
+      WebkitMaskImage: 'url(/logo-icon.png)',
+      maskImage: 'url(/logo-icon.png)',
+      WebkitMaskRepeat: 'no-repeat',
+      maskRepeat: 'no-repeat',
+      WebkitMaskPosition: 'center',
+      maskPosition: 'center',
+      WebkitMaskSize: 'contain',
+      maskSize: 'contain',
+    }}
+  />
+);
 
 export function WorkspaceSelector({
   workspaces,
@@ -217,20 +234,7 @@ export function WorkspaceSelector({
             className="h-[18px] w-[18px] shrink-0 rounded object-contain"
           />
         ) : (
-          <span
-            aria-hidden="true"
-            className="h-[18px] w-[18px] shrink-0 bg-white"
-            style={{
-              WebkitMaskImage: 'url(/logo-icon.png)',
-              maskImage: 'url(/logo-icon.png)',
-              WebkitMaskRepeat: 'no-repeat',
-              maskRepeat: 'no-repeat',
-              WebkitMaskPosition: 'center',
-              maskPosition: 'center',
-              WebkitMaskSize: 'contain',
-              maskSize: 'contain',
-            }}
-          />
+          <DefaultWorkspaceIcon className="h-[18px] w-[18px] shrink-0 bg-white" />
         )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-400">
@@ -250,25 +254,30 @@ export function WorkspaceSelector({
       {isOpen ? (
         <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
           <div className="pointer-events-none absolute inset-x-4 top-0 h-16 rounded-full bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.16),transparent_68%)]" />
-          <div className="relative flex items-start justify-between gap-3 px-2 pb-2 pt-1">
-            <p className="flex-1 text-[11px] leading-4 text-slate-300/72">
+          <div className="relative px-2 pb-2 pt-1">
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
+                Workspaces
+              </div>
+              {onRefresh ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onRefresh();
+                  }}
+                  disabled={refreshing}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-200/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition hover:border-white/16 hover:bg-white/[0.09] hover:text-white disabled:cursor-wait disabled:opacity-70"
+                  aria-label="Refresh Aglit workspaces"
+                >
+                  <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
+                  Refresh
+                </button>
+              ) : null}
+            </div>
+            <p className="mt-2 text-[11px] leading-4 text-slate-300/72">
               Choose a workspace. A workspace contains a grouping of agents, tasks, tools, and
               security profiles.
             </p>
-            {onRefresh ? (
-              <button
-                type="button"
-                onClick={() => {
-                  void onRefresh();
-                }}
-                disabled={refreshing}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-200/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition hover:border-white/16 hover:bg-white/[0.09] hover:text-white disabled:cursor-wait disabled:opacity-70"
-                aria-label="Refresh Aglit workspaces"
-              >
-                <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-                Refresh
-              </button>
-            ) : null}
           </div>
           <div className="relative max-h-[24rem] overflow-y-auto pr-1">
             {sections.map(section => (
@@ -301,10 +310,7 @@ export function WorkspaceSelector({
                             className="h-5 w-5 shrink-0 rounded object-contain"
                           />
                         ) : (
-                          <span
-                            aria-hidden="true"
-                            className="h-5 w-5 shrink-0 rounded-[10px] border border-white/10 bg-[linear-gradient(135deg,rgba(125,211,252,0.16),rgba(15,23,42,0.14))]"
-                          />
+                          <DefaultWorkspaceIcon className="h-5 w-5 shrink-0 bg-slate-100" />
                         )}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200/70">
