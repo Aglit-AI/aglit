@@ -15,9 +15,10 @@ describe('custom_web_google_sheets spec', () => {
     const spec = loadSpecSource();
 
     expect(spec).toContain('"x-aglit-action-contract-source": "google-discovery"');
-    expect(spec).toContain('"sheets.spreadsheets.create"');
-    expect(spec).toContain('"sheets.spreadsheets.batchUpdate"');
-    expect(spec).toContain('"sheets.spreadsheets.values.update"');
+    expect(spec).toContain('"sheet_create"');
+    expect(spec).toContain('"sheet_batch_update"');
+    expect(spec).toContain('"sheet_values_update"');
+    expect(spec).toContain('"sheet_create": "sheets.spreadsheets.create"');
   });
 
   it('exposes verbatim per-action path/body schema from discovery', () => {

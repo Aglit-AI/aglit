@@ -24,13 +24,14 @@ describe('custom_web_google_sheets spec', () => {
       spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.enum ?? [];
 
     expect(actionEnum).toEqual(
-      expect.arrayContaining([
-        'sheets.spreadsheets.create',
-        'sheets.spreadsheets.batchUpdate',
-        'sheets.spreadsheets.values.update',
-      ])
+      expect.arrayContaining(['sheet_create', 'sheet_batch_update', 'sheet_values_update'])
     );
     expect(spec?.['x-aglit-action-contract-source']).toBe('google-discovery');
+    expect(
+      spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
+        'x_aglit_ai_action_aliases'
+      ]?.sheet_create
+    ).toBe('sheets.spreadsheets.create');
   });
 
   it('exposes verbatim per-action path/body schema from discovery', () => {
