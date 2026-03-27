@@ -384,7 +384,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
                 }
               : undefined,
           headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
-          body: { apiKey: trimmedKey, cryptoEnabled: true },
+          body: { apiKey: trimmedKey, cryptoEnabled: routeScope !== 'workspace' },
           credentials: 'include',
         });
         setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));
@@ -399,7 +399,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         if (response.ok) {
           if (responseBody?.sessionId && typeof responseBody.sessionId === 'string') {
             setPublicChatAuthSessionId(responseBody.sessionId);
-            if (responseBody.cryptoEnabled) {
+            if (routeScope !== 'workspace' && responseBody.cryptoEnabled) {
               await storeApiKey(responseBody.sessionId, trimmedKey);
             }
           }
