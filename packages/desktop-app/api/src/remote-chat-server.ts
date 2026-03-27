@@ -326,6 +326,25 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     });
   };
 
+  const redirectWorkspaceScopedPublicAlias = (req: any, res: any, next: NextFunction) => {
+    const rawUrl = req.originalUrl || req.url || '';
+    try {
+      const parsed = new URL(rawUrl, 'http://localhost');
+      const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || '';
+      if (!workspaceId) {
+        return next();
+      }
+      return res.redirect(
+        307,
+        rawUrl.replace(/^\/remote-access\/public(?=\/|$)/, '/remote-access/workspace')
+      );
+    } catch {
+      return next();
+    }
+  };
+
+  app.get('/remote-access/public', redirectWorkspaceScopedPublicAlias);
+  app.use('/remote-access/public', redirectWorkspaceScopedPublicAlias);
   app.use('/remote-access/public/api', publicChatApiRouter);
   app.use('/remote-access/public', publicChatStaticRouter);
   app.get('/chats', remoteChatSecurity, servePublicChatPage);
