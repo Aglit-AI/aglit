@@ -33,6 +33,7 @@ import {
   updateSessionProfiles,
   updateSessionTitle,
 } from '../chat/chat-history-service';
+import { persistSessionAgentSnapshot } from '../chat/session-agent-snapshot';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
@@ -6781,6 +6782,7 @@ try {
         createdAt: existing?.createdAt ?? timestamp,
         updatedAt: timestamp,
       };
+      nextConfig.agentFilePath = await persistSessionAgentSnapshot(sessionPath, agentConfig);
 
       await writeSessionConfigFile(configPath, nextConfig);
     } catch (error) {

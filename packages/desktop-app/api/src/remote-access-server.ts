@@ -63,11 +63,7 @@ import { PushNotificationService } from './services/remote/push-notification-ser
 import { SystemSettingsService } from './services/system-settings-service.js';
 import { PausedToolService } from './services/agent/paused-tool-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
-import {
-  validateChatApiRoutes,
-  createRouteValidationMiddleware,
-  initializeRouteCache,
-} from './utils/chat-api-route-validator.js';
+import { validateChatApiRoutes } from './utils/chat-api-route-validator.js';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
 
@@ -1246,37 +1242,51 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return headers;
   };
 
-  // Initialize route validation cache at startup
-  initializeRouteCache();
   const workspaceRoutePrefixes = ['/system/package-resources', '/system/package-resources/'];
 
-  // Public Chat API - with runtime route validation
-  app.use(
-    '/remote-access/public/api',
-    requireApiKey,
-    createRouteValidationMiddleware('workspace', {
-      onlyPathPrefixes: workspaceRoutePrefixes,
-    }),
-    createRouteValidationMiddleware('public', {
-      skipPathPrefixes: workspaceRoutePrefixes,
-    }),
-    publicChatApiRouter
-  );
+  const redirectWorkspaceScopedPublicAlias: RequestHandler = (req, res, next) => {
+    const rawUrl = req.originalUrl || req.url || '';
+    let requestedReferenceId = extractExpectedAglitReferenceId(req);
+
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl, 'http://localhost');
+        if (!requestedReferenceId) {
+          const workspaceId = parsed.searchParams.get('workspaceId');
+          requestedReferenceId =
+            typeof workspaceId === 'string' && workspaceId.trim().length > 0
+              ? workspaceId.trim()
+              : undefined;
+        }
+      } catch {
+        // Fall back to Express-parsed query values below.
+      }
+    }
+
+    if (!requestedReferenceId) {
+      return next();
+    }
+
+    const workspaceUrl = rawUrl.replace(
+      /^\/remote-access\/public(?=\/|$)/,
+      '/remote-access/workspace'
+    );
+    if (workspaceUrl === rawUrl) {
+      return next();
+    }
+
+    return res.redirect(307, workspaceUrl);
+  };
+
+  // Public Chat API
+  app.get('/remote-access/public', redirectWorkspaceScopedPublicAlias);
+  app.use('/remote-access/public', redirectWorkspaceScopedPublicAlias);
+  app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
   // Static chat pages must render even before an API key is provided so the user can submit one.
   app.use('/remote-access/public', publicChatStaticRouter);
 
   // Workspace Chat API - dedicated workspace context and path
-  app.use(
-    '/remote-access/workspace/api',
-    requireApiKey,
-    createRouteValidationMiddleware('workspace', {
-      onlyPathPrefixes: workspaceRoutePrefixes,
-    }),
-    createRouteValidationMiddleware('public', {
-      skipPathPrefixes: workspaceRoutePrefixes,
-    }),
-    workspaceChatApiRouter
-  );
+  app.use('/remote-access/workspace/api', requireApiKey, workspaceChatApiRouter);
   // Static workspace chat pages should render before auth so the login UI can be shown.
   app.use('/remote-access/workspace', workspaceChatStaticRouter);
 
@@ -1474,8 +1484,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   );
 
   // Emergency kill switch for authenticated Anywhere Access users.
-  // This route intentionally sits before route-validation middleware so mobile clients can
-  // trigger the switch even though this endpoint is not part of chat-api.openapi.yaml.
+  // This route intentionally sits outside the documented chat API surface.
   app.post(
     '/remote-access/user/api/system/emergency-kill-switch',
     ensureAnywhereAccessEnabled,
@@ -1527,18 +1536,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   );
 
-  // User Chat API - with runtime route validation
-  app.use(
-    '/remote-access/user/api',
-    ensureAnywhereAccessEnabled,
-    createRouteValidationMiddleware('workspace', {
-      onlyPathPrefixes: workspaceRoutePrefixes,
-    }),
-    createRouteValidationMiddleware('user', {
-      skipPathPrefixes: workspaceRoutePrefixes,
-    }),
-    userChatApiRouter
-  );
+  // User Chat API
+  app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userChatApiRouter);
   app.use('/remote-access/user', ensureAnywhereAccessEnabled, userChatStaticRouter);
 
   // Route chat pages to the appropriate scope
@@ -2304,7 +2303,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       collectFromCollection(mapping?.browserSnapshotsBySession);
       collectFromCollection(mapping?.terminalSnapshotsBySession);
 
-      if (allowedSessionIds.size > 0 && !allowedSessionIds.has(requestedSessionId)) {
+      if (
+        !isPublicScope &&
+        allowedSessionIds.size > 0 &&
+        !allowedSessionIds.has(requestedSessionId)
+      ) {
         return res.status(403).json({
           error: 'Forbidden',
           message: 'Requested session asset is not available for this remote chat session',
@@ -3574,9 +3577,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Validate that all registered routes are documented in the OpenAPI schema
   // This fails at startup if there are undocumented routes
   try {
-    validateChatApiRoutes(userChatApiRouter, 'user', '/remote-access/user/api');
-    validateChatApiRoutes(publicChatApiRouter, 'public', '/remote-access/public/api');
-    validateChatApiRoutes(workspaceChatApiRouter, 'workspace', '/remote-access/workspace/api');
+    validateChatApiRoutes(userChatApiRouter, 'user');
+    validateChatApiRoutes(publicChatApiRouter, 'public');
+    validateChatApiRoutes(workspaceChatApiRouter, 'workspace', {
+      onlyPathPrefixes: workspaceRoutePrefixes,
+    });
+    validateChatApiRoutes(workspaceChatApiRouter, 'public', {
+      skipPathPrefixes: workspaceRoutePrefixes,
+    });
   } catch (error) {
     // In production, fail hard. In development, log a warning.
     const isDev = process.env.NODE_ENV !== 'production';

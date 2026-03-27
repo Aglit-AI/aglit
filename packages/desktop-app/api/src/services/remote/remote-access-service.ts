@@ -1638,7 +1638,41 @@ export class RemoteAccessService extends EventEmitter {
    * Returns null if the session doesn't exist or doesn't have crypto enabled.
    */
   getPublicChatSessionCrypto(agentId: string, sessionId: string): SymmetricSessionCrypto | null {
-    const session = this.validatePublicChatSession(agentId, sessionId);
+    let session = this.validatePublicChatSession(agentId, sessionId);
+
+    if (!session) {
+      const trimmedAgentId = agentId?.trim();
+      const trimmedSessionId = sessionId?.trim();
+      if (trimmedAgentId && trimmedSessionId) {
+        for (const [candidateAgentId, sessionMap] of this.publicChatSessions.entries()) {
+          if (candidateAgentId === trimmedAgentId) {
+            continue;
+          }
+          const candidateSession = sessionMap.get(trimmedSessionId);
+          if (!candidateSession) {
+            continue;
+          }
+          if (candidateSession.expiresAt <= Date.now()) {
+            sessionMap.delete(trimmedSessionId);
+            continue;
+          }
+          const now = Date.now();
+          candidateSession.lastUsedAt = now;
+          candidateSession.expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+          session = {
+            authMode: candidateSession.authMode,
+            apiKey: candidateSession.apiKey ?? null,
+            authenticatedEmail: candidateSession.authenticatedEmail ?? null,
+            expiresAt: candidateSession.expiresAt,
+            cryptoEnabled: candidateSession.cryptoEnabled,
+            keyHint: candidateSession.keyHint,
+            aglitAccess: candidateSession.aglitAccess ?? null,
+          };
+          break;
+        }
+      }
+    }
+
     if (!session || !session.cryptoEnabled || session.authMode !== 'api_key' || !session.apiKey) {
       return null;
     }

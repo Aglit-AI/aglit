@@ -18,6 +18,7 @@ import type { WarmSessionManager } from '../core/warm-session-manager';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type { SystemSettingsService } from '../system-settings-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
+import { persistSessionAgentSnapshot } from './session-agent-snapshot';
 import { writeSessionConfigFile } from './session-config-utils';
 import { ensureSessionTimeline } from './session-timeline-log';
 import { perfLog } from '../../utils/perf-log';
@@ -338,6 +339,9 @@ export async function initializeAgentSession(
     await fs.mkdir(sessionPath, { recursive: true });
 
     ensureSessionTimeline(sessionPath);
+    const agentFilePath = resolvedAgentConfig
+      ? await persistSessionAgentSnapshot(sessionPath, resolvedAgentConfig)
+      : null;
 
     const resolvedStartDirectory = resolveStartDirectory(resolvedAgentConfig?.startDirectory);
     const resolvedTerminalProfileId = await resolveAgentTerminalProfileId(
@@ -370,6 +374,7 @@ export async function initializeAgentSession(
       createdAt: now,
       updatedAt: now,
       context: sessionContext,
+      ...(agentFilePath ? { agentFilePath } : {}),
       ...(normalizedAglitReferenceId ? { workspaceId: normalizedAglitReferenceId } : {}),
       userInitiated: userInitiated === true,
       ...(typeof autoApproveTools === 'boolean' ? { autoApproveTools } : {}),

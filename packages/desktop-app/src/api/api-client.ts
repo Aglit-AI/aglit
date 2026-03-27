@@ -41,6 +41,7 @@ import {
  */
 class ApiClient {
   private ipcCache: IpcCache = new IpcCache();
+  private static readonly PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
   private async refreshPublicSessionOwnerToken(
     sessionId: string,
     requestHeaders?: Record<string, string>,
@@ -407,6 +408,13 @@ class ApiClient {
         headers['x-api-key'] = publicChatApiKey;
       }
       if (isPublicChatMode) {
+        if (
+          publicChatSessionId &&
+          !hasHeader(headers, ApiClient.PUBLIC_CHAT_SESSION_HEADER) &&
+          this.shouldAttachPublicChatKey(resolvedPath)
+        ) {
+          headers[ApiClient.PUBLIC_CHAT_SESSION_HEADER] = publicChatSessionId;
+        }
         if (chatSessionId && !hasHeader(headers, 'x-aglit-session-owner')) {
           if (ownerTokenForSession) {
             headers['x-aglit-session-owner'] = ownerTokenForSession;

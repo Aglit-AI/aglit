@@ -19,6 +19,7 @@ import {
   ensureRemoteAgentContext,
   getApiUrl,
   getPublicChatSessionOwnerToken,
+  readMetaContent,
 } from '../config/api';
 
 // App scheme from environment, defaults to aglit-ai-dev in development.
@@ -114,6 +115,53 @@ const getRemoteChatAssetPrefix = (): string => {
     return REMOTE_ACCESS_PREFIXES.user;
   }
   return '';
+};
+
+const getCurrentRemoteAssetAgentId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injected =
+    typeof (window as any).__AGENT_ID__ === 'string' ? (window as any).__AGENT_ID__ : null;
+  const meta = readMetaContent('aglit-remote-agent-id');
+  const candidate = typeof injected === 'string' && injected.trim().length > 0 ? injected : meta;
+  if (typeof candidate !== 'string') {
+    return null;
+  }
+  const trimmed = candidate.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const rescopeRemoteSessionAssetAgent = (value: string): string => {
+  if (!isRemoteChatMode()) {
+    return value;
+  }
+
+  const currentAgentId = getCurrentRemoteAssetAgentId();
+  if (!currentAgentId) {
+    return value;
+  }
+
+  const match = value.match(
+    /^((?:\/remote-access\/(?:public|workspace|user)(?:\/api)?)?)\/session-assets\/([^/]+)\/([^/]+)(\/.+)?$/i
+  );
+  if (!match) {
+    return value;
+  }
+
+  const [, prefix = '', sourceAgentId, sessionId, suffix = ''] = match;
+  let decodedSourceAgentId = sourceAgentId;
+  try {
+    decodedSourceAgentId = decodeURIComponent(sourceAgentId);
+  } catch {
+    decodedSourceAgentId = sourceAgentId;
+  }
+
+  if (!decodedSourceAgentId || decodedSourceAgentId === currentAgentId) {
+    return value;
+  }
+
+  return `${prefix}/session-assets/${encodeURIComponent(currentAgentId)}/${sessionId}${suffix}`;
 };
 
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
@@ -291,12 +339,14 @@ export function buildSessionAssetUrl(
     effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
     effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
   ) {
-    return appendSessionOwnerTokenIfNeeded(effectiveCandidate);
+    return appendSessionOwnerTokenIfNeeded(rescopeRemoteSessionAssetAgent(effectiveCandidate));
   }
 
   // If it starts with /, treat it as a relative path
   if (effectiveCandidate.startsWith('/')) {
-    return appendSessionOwnerTokenIfNeeded(ensureLeadingSlash(effectiveCandidate));
+    return appendSessionOwnerTokenIfNeeded(
+      rescopeRemoteSessionAssetAgent(ensureLeadingSlash(effectiveCandidate))
+    );
   }
 
   return undefined;

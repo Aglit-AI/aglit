@@ -46,6 +46,16 @@ const readSessionConfig = async (
   return JSON.parse(raw) as Record<string, any>;
 };
 
+const readSessionAgentSnapshot = async (
+  root: string,
+  agentId: string,
+  sessionId: string
+): Promise<Record<string, any>> => {
+  const agentPath = path.join(root, 'agents', agentId, 'sessions', sessionId, 'agent.json');
+  const raw = await fsPromises.readFile(agentPath, 'utf-8');
+  return JSON.parse(raw) as Record<string, any>;
+};
+
 describe('initializeAgentSession', () => {
   let root: string;
 
@@ -206,10 +216,17 @@ describe('initializeAgentSession', () => {
     expect(sessionConfig.providerSource).toBe('session');
     expect(sessionConfig.context).toBe('write an email');
     expect(sessionConfig.userInitiated).toBe(true);
+    expect(sessionConfig.agentFilePath).toBe(
+      path.join(root, 'agents', 'agent-xyz', 'sessions', result.body.sessionId, 'agent.json')
+    );
 
     expect(sessionConfig.toolIds).toEqual(
       expect.arrayContaining(['custom_tool_1', 'custom_tool_2', ...ALWAYS_ENABLED_TOOL_IDS])
     );
+
+    const agentSnapshot = await readSessionAgentSnapshot(root, 'agent-xyz', result.body.sessionId);
+    expect(agentSnapshot.id).toBe('agent-xyz');
+    expect(agentSnapshot.version).toBe(11);
   });
 
   it('persists the resolved agent start directory for repo-root sessions', async () => {

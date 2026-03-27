@@ -30,6 +30,7 @@ import { inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { DefaultAgentService } from '../agent/default-agent-service';
 import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
+import { PausedToolService } from '../agent/paused-tool-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
@@ -547,6 +548,7 @@ export class ChatHistoryService {
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject('LiveStreamControllerService')
     private liveStreamController: LiveStreamController,
+    @inject(PausedToolService) private pausedToolService: PausedToolService,
     @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
     @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
   ) {}
@@ -2201,6 +2203,7 @@ export class ChatHistoryService {
     // Always check allToolExecutions for paused action, even when not including full tool data
     // This ensures status is accurate for summary views that don't need full tool execution details
     let pausedAction: SessionPausedAction | null = null;
+    const livePausedAction = this.pausedToolService.getSessionPausedAction(sessionId);
     const resolvedApprovalTargetIds = new Set<string>();
     if (allToolExecutions.length > 0) {
       for (const execution of allToolExecutions) {
@@ -2292,6 +2295,12 @@ export class ChatHistoryService {
           }
         }
       }
+    }
+
+    if (livePausedAction) {
+      pausedAction = livePausedAction;
+    } else {
+      pausedAction = null;
     }
 
     if (allToolExecutions.length > 0) {
@@ -4305,6 +4314,7 @@ export interface SessionConfigProfiles {
 export interface SessionConfigPayload {
   providerSettings?: ProviderModelSettings;
   agentVersion?: number | string | null;
+  agentFilePath?: string | null;
   createdAt?: string;
   updatedAt?: string;
   prewarmed?: boolean;

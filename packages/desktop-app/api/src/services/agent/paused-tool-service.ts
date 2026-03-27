@@ -684,6 +684,18 @@ export class PausedToolService {
     return filtered;
   }
 
+  getSessionPausedAction(sessionId: string | undefined): SessionPausedAction | null {
+    if (!sessionId) {
+      return null;
+    }
+    const latestPendingEntry =
+      Array.from(this.pendingApprovals.values())
+        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending')
+        .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
+      null;
+    return latestPendingEntry ? this.toSessionPausedAction(latestPendingEntry) : null;
+  }
+
   /** Debug: list all pending approvals regardless of session */
   listAllPendingApprovals(): PendingApprovalEntry[] {
     return Array.from(this.pendingApprovals.values()).filter(entry => entry.status === 'pending');

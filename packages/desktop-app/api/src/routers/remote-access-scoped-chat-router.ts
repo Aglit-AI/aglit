@@ -37,6 +37,7 @@ import {
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
+const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
 const REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT = 500;
 
 // Nonce tracking for replay prevention
@@ -165,6 +166,18 @@ const sanitizeHeaderValue = (value: unknown): string | null => {
   }
 
   return null;
+};
+
+const getPublicChatSessionIdFromRequest = (req: RemoteAccessRequest): string | null => {
+  const headerSessionId = sanitizeHeaderValue(req.headers?.[PUBLIC_CHAT_SESSION_HEADER]);
+  if (headerSessionId) {
+    return headerSessionId;
+  }
+
+  const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+  return typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
+    ? cookieSessionIdRaw.trim()
+    : null;
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -386,11 +399,7 @@ async function resolveSessionApiKey(
       ? (req.headers['x-aglit-user-email'] as string).trim().toLowerCase()
       : null;
 
-  const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
-  const cookieSessionId =
-    typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
-      ? cookieSessionIdRaw.trim()
-      : null;
+  const cookieSessionId = getPublicChatSessionIdFromRequest(req);
 
   const host = req.get('Host') ?? undefined;
   let cryptoEnabled = false;
@@ -921,11 +930,7 @@ function publicChatCryptoMiddleware(
     return next();
   }
 
-  const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
-  const sessionId =
-    typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
-      ? cookieSessionIdRaw.trim()
-      : null;
+  const sessionId = getPublicChatSessionIdFromRequest(req);
 
   if (!sessionId) {
     return next();
@@ -3321,6 +3326,46 @@ export function createRemoteAccessScopedChatRouters(
     logPrefix: 'PublicChat',
     getAgentId: req => req.agentId,
   });
+
+  apiRouter.post(
+    '/chats/:sessionId/live-streams/desktop/start',
+    remoteChatSecurity,
+    scopedPublicChatCryptoMiddleware,
+    withMetrics('POST /chats/:sessionId/live-streams/desktop/start', async (req, res) => {
+      const sessionId =
+        typeof req.params?.sessionId === 'string' ? req.params.sessionId.trim() : '';
+      const requestedAgentId =
+        typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
+          ? req.body.agentId.trim()
+          : req.agentId;
+
+      if (!sessionId) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId is required',
+        });
+      }
+      if (!requestedAgentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+      }
+      if (!requireSessionOwnerForScope(req, res, sessionId)) {
+        return;
+      }
+
+      req.body = {
+        ...(req.body && typeof req.body === 'object' ? req.body : {}),
+        agentId: requestedAgentId,
+      };
+      await proxyDesktopSessionRequest(
+        req,
+        res,
+        `/chats/${encodeURIComponent(sessionId)}/live-streams/desktop/start`
+      );
+    })
+  );
 
   apiRouter.post(
     '/chats/:sessionId/live-streams/desktop/stop',

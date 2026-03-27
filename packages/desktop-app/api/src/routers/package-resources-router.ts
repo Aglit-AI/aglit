@@ -7558,7 +7558,7 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.type(mimeType).send(buffer);
       },

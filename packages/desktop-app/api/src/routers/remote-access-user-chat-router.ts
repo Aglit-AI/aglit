@@ -2155,6 +2155,43 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     handleStopChat
   );
 
+  apiRouter.post(
+    '/chats/:sessionId/live-streams/desktop/start',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('POST /chats/:sessionId/live-streams/desktop/start', async (req, res) => {
+      const sessionId =
+        typeof req.params?.sessionId === 'string' ? req.params.sessionId.trim() : '';
+      const requestedAgentId =
+        typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
+          ? req.body.agentId.trim()
+          : req.agentId;
+
+      if (!sessionId) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId is required',
+        });
+      }
+      if (!requestedAgentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+      }
+
+      req.body = {
+        ...(req.body && typeof req.body === 'object' ? req.body : {}),
+        agentId: requestedAgentId,
+      };
+      await proxyDesktopSessionRequest(
+        req,
+        res,
+        `/chats/${encodeURIComponent(sessionId)}/live-streams/desktop/start`
+      );
+    })
+  );
+
   // Initialize a new chat session - proxies to main server's /agents/:agentId/sessions/init
   apiRouter.post(
     '/chats/init',

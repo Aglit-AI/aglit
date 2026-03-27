@@ -12,6 +12,7 @@ import {
 import { resolveSharedCliPaths } from './container-paths';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
+import { persistSessionAgentSnapshot } from '../chat/session-agent-snapshot';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { clearSessionTimeline, hasSessionTimelineEntries } from '../chat/session-timeline-log';
 import { SessionManager } from './session-manager';
@@ -1112,6 +1113,21 @@ export class WarmSessionManager {
     const updatedAtIso = new Date().toISOString();
     const normalizedModel =
       typeof lastModel === 'string' && lastModel.trim().length > 0 ? lastModel.trim() : null;
+    const existingAgentFilePath =
+      typeof existingConfig.agentFilePath === 'string' &&
+      existingConfig.agentFilePath.trim().length > 0
+        ? existingConfig.agentFilePath.trim()
+        : null;
+    let agentFilePath = existingAgentFilePath;
+    if (!agentFilePath) {
+      const agentManagementService = this.resolveAgentManagementService();
+      const agentConfig = agentManagementService
+        ? await agentManagementService.getAgent(agentId)
+        : null;
+      if (agentConfig) {
+        agentFilePath = await persistSessionAgentSnapshot(workingDirectory, agentConfig);
+      }
+    }
 
     const finalizedConfig: Record<string, unknown> = {
       ...existingConfig,
@@ -1132,6 +1148,7 @@ export class WarmSessionManager {
       createdAt: createdAtIso,
       updatedAt: updatedAtIso,
       prewarmed: false,
+      ...(agentFilePath ? { agentFilePath } : {}),
     };
 
     if (record.agentVersion !== undefined) {
@@ -1165,6 +1182,7 @@ export class WarmSessionManager {
       updatedAt?: string;
       agentVersion?: string | number | null;
       context?: string | null;
+      agentFilePath?: string | null;
     } = {};
 
     try {
@@ -1183,6 +1201,20 @@ export class WarmSessionManager {
       createdAt: createdAtIso,
       updatedAt: nowIso,
     };
+    if (typeof existing.agentFilePath === 'string' && existing.agentFilePath.trim().length > 0) {
+      config.agentFilePath = existing.agentFilePath.trim();
+    } else {
+      const agentManagementService = this.resolveAgentManagementService();
+      const agentConfig = agentManagementService
+        ? await agentManagementService.getAgent(record.agentId)
+        : null;
+      if (agentConfig) {
+        config.agentFilePath = await persistSessionAgentSnapshot(
+          record.workingDirectory,
+          agentConfig
+        );
+      }
+    }
 
     // Build providerSettings object
     let chatProvider: string | null | undefined;

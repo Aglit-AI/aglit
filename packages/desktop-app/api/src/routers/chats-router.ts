@@ -1714,6 +1714,80 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const startDesktopLiveStreamHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const requestedAgentId =
+        typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
+          ? req.body.agentId.trim()
+          : '';
+      const displayId =
+        typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
+          ? req.body.displayId
+          : null;
+      const streamTransport = req.body?.streamTransport === 'frames' ? 'frames' : 'webrtc';
+
+      if (!sessionId || !requestedAgentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId and agentId are required',
+        });
+      }
+      if (!desktopService) {
+        return res.status(503).json({
+          success: false,
+          error: 'DesktopService is not available',
+        });
+      }
+
+      const resolvedDisplayId = displayId ?? 1;
+      const streamId = `display-${resolvedDisplayId}`;
+      const label = `Desktop #${resolvedDisplayId}`;
+      const captureTarget = { type: 'display' as const, displayId: resolvedDisplayId };
+
+      await desktopService.ensureDesktopStreamStarted({
+        agentId: requestedAgentId,
+        sessionId,
+        streamId,
+        label,
+        streamType: 'desktop',
+        captureTarget,
+        alwaysOn: true,
+      });
+
+      const interactiveResult = await desktopService.startInteractiveCapture({
+        agentId: requestedAgentId,
+        sessionId,
+        streamId,
+        streamType: 'desktop',
+        captureTarget,
+        streamTransport,
+        label,
+        intervalMs: 66,
+      });
+
+      if (!interactiveResult.success) {
+        return res.status(500).json({
+          success: false,
+          error: interactiveResult.message || 'Failed to start desktop live stream',
+        });
+      }
+
+      return res.json({
+        success: true,
+        streamId,
+        displayId: resolvedDisplayId,
+        streamTransport,
+      });
+    } catch (error: any) {
+      console.error('❌ [DesktopChat] Failed to start desktop live stream:', error);
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to start desktop live stream',
+      });
+    }
+  };
+
   const createRemoteDesktopWebRtcSessionHandler = async (req: Request, res: Response) => {
     try {
       const { sessionId } = req.params;
@@ -1919,6 +1993,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/remote-camera/stop',
       method: 'POST',
       handler: stopRemoteCameraHandler,
+    },
+    {
+      path: '/:sessionId/live-streams/desktop/start',
+      method: 'POST',
+      handler: startDesktopLiveStreamHandler,
     },
     {
       path: '/:sessionId/live-streams/desktop/stop',
