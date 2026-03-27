@@ -192,8 +192,6 @@ describe('First-party tool schema coverage', () => {
       'p1_desktop_input',
       'p1_desktop_key',
       'p1_desktop_menu_structure',
-      'p1_desktop_screenshot',
-
       // Legacy file tools - not yet consolidated to schema
       'p1_file_image_analyze',
       'p1_file_session_write',

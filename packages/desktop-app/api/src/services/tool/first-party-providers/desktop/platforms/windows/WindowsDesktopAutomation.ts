@@ -1601,8 +1601,8 @@ $result | ConvertTo-Json -Compress
       });
 
       for (const window of windows) {
-        const bundleMatch = (window.appId || '').toLowerCase().includes(normalized);
-        const nameMatch = (window.appName || '').toLowerCase().includes(normalized);
+        const bundleMatch = (window.appId || '').toLowerCase() === normalized;
+        const nameMatch = (window.appName || '').toLowerCase() === normalized;
         if (bundleMatch || nameMatch) {
           const parsed = this.parseWindowId(window.id);
           if (parsed !== null) {

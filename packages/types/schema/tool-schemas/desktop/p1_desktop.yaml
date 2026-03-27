@@ -14,6 +14,7 @@ p1_desktop:
     - restart_capture_helper
     - accessibility
     - get_cursor_position
+    - resolve_app
   inputSchema:
     oneOf:
       - $ref: ./list.yaml#/$defs/P1DesktopListInput
@@ -37,6 +38,7 @@ p1_desktop:
       - $ref: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorInput
       - $ref: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionInput
       - $ref: ./list_apps.yaml#/$defs/P1DesktopListAppsInput
+      - $ref: ./resolve_app.yaml#/$defs/P1DesktopResolveAppInput
     discriminator:
       propertyName: action
       mapping:
@@ -61,6 +63,7 @@ p1_desktop:
         move_cursor: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorInput
         get_cursor_position: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionInput
         list_apps: ./list_apps.yaml#/$defs/P1DesktopListAppsInput
+        resolve_app: ./resolve_app.yaml#/$defs/P1DesktopResolveAppInput
   outputSchema:
     oneOf:
       - $ref: ./list.yaml#/$defs/P1DesktopListOutput
@@ -84,6 +87,7 @@ p1_desktop:
       - $ref: ./move_cursor.yaml#/$defs/P1DesktopMoveCursorOutput
       - $ref: ./get_cursor_position.yaml#/$defs/P1DesktopGetCursorPositionOutput
       - $ref: ./list_apps.yaml#/$defs/P1DesktopListAppsOutput
+      - $ref: ./resolve_app.yaml#/$defs/P1DesktopResolveAppOutput
       - $ref: ./error.yaml#/$defs/P1DesktopErrorOutput
     discriminator:
       propertyName: action

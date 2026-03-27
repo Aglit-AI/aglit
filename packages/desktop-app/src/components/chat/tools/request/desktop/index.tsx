@@ -145,7 +145,7 @@ export const DesktopCloseRequest = memo(({ args }: ToolRequestProps) => {
 });
 DesktopCloseRequest.displayName = 'DesktopCloseRequest';
 
-// p1_desktop_screenshot
+// p1_desktop action=screenshot
 export const DesktopScreenshotRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;

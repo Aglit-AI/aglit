@@ -1,5 +1,5 @@
 /**
- * E2E tests for Desktop Screenshot Tool (p1_desktop_screenshot)
+ * E2E tests for the p1_desktop screenshot action
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -25,7 +25,7 @@ const TEST_APP = (() => {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
+describe('Desktop screenshot action (p1_desktop) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -113,12 +113,9 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
       }
       expect(screenshotResult.response).toContain('Captured');
 
-      await harness.executeTool(
-        'p1_desktop',
-        { action: 'close', appId: resolvedAppId },
-        agentId,
-        { sessionId }
-      );
+      await harness.executeTool('p1_desktop', { action: 'close', appId: resolvedAppId }, agentId, {
+        sessionId,
+      });
     },
     TEST_TIMEOUT_MS
   );

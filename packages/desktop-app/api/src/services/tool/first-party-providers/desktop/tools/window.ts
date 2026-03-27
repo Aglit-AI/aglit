@@ -4,7 +4,7 @@ import { CallToolResult } from '@aglit-ai/types';
 
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { BaseDesktopTool } from '../base-desktop-tool';
+import { BaseDesktopTool, extractReasonFromArgs } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
 import { DesktopClickTool } from './click';
 import { DesktopCloseTool } from './close';
@@ -16,7 +16,6 @@ import { GetDisplaysTool } from './get-displays';
 import { ListOpenApplicationsTool } from './list-open-applications';
 import { MoveCursorTool } from './move-cursor';
 import { DesktopOpenApplicationTool } from './open-application';
-import { DesktopScreenshotTool } from './screenshot';
 import { DesktopScrollTool } from './scroll';
 import { DesktopSelectMenuItemTool } from './select-menu-item';
 import { DesktopSetBoundsTool } from './set-window-bounds';
@@ -159,7 +158,8 @@ type DesktopWindowAction =
   // App actions (merged from p1_desktop_app)
   | 'open'
   | 'focus'
-  | 'list_apps';
+  | 'list_apps'
+  | 'resolve_app';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
@@ -266,11 +266,7 @@ const matchesAppSelector = (
     return false;
   }
 
-  return targetCandidates.some(target =>
-    haystacks.some(
-      candidate => candidate === target || candidate.includes(target) || target.includes(candidate)
-    )
-  );
+  return targetCandidates.some(target => haystacks.some(candidate => candidate === target));
 };
 
 const AGLIT_APP_ID = 'ai.aglit.desktop';
@@ -304,7 +300,6 @@ const isAglitWindow = (win: {
 
 export class DesktopWindowTool extends BaseDesktopTool {
   private readonly viewTool: DesktopViewTool;
-  private readonly screenshotTool: DesktopScreenshotTool;
   private readonly setBoundsTool: DesktopSetBoundsTool;
   private readonly closeTool: DesktopCloseTool;
   private readonly menuTool: DesktopMenuStructureTool;
@@ -329,7 +324,6 @@ export class DesktopWindowTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
     this.viewTool = new DesktopViewTool(desktopService);
-    this.screenshotTool = new DesktopScreenshotTool(desktopService);
     this.setBoundsTool = new DesktopSetBoundsTool(desktopService);
     this.closeTool = new DesktopCloseTool(desktopService);
     this.menuTool = new DesktopMenuStructureTool(desktopService);
@@ -365,7 +359,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, key, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps. appId is platform-specific: macOS uses bundle ID, while Windows/Linux use process name or executable path. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
+    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, key, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps, resolve_app. appId is platform-specific: macOS uses bundle ID, while Windows/Linux use process name or executable path. Use resolve_app or list_apps when you need the exact platform app identifier. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
   }
 
   get categories(): string[] {
@@ -489,6 +483,216 @@ export class DesktopWindowTool extends BaseDesktopTool {
     }
   }
 
+  private async executeScreenshotAction(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    try {
+      const appId = normalizeAppId(args.appId);
+      if (!appId) {
+        return this.createErrorResult('appId is required for screenshot action');
+      }
+
+      const reason = extractReasonFromArgs(args, 'Screenshot requested');
+      const format: 'png' | 'jpg' | 'webp' = args.format || 'png';
+      const filename = typeof args.filename === 'string' ? args.filename : undefined;
+      const normalizedWindowId = normalizeWindowId(args.windowId);
+
+      if (!normalizedWindowId) {
+        return this.createErrorResult('windowId is required for screenshot action');
+      }
+      const numericWindowId = Number.parseInt(normalizedWindowId, 10);
+      if (!Number.isFinite(numericWindowId)) {
+        return this.createErrorResult('windowId must be a valid numeric window identifier');
+      }
+
+      const appName = await this.getAppNameFromBundleId(appId);
+      const targetWindow = await this.desktopService.getWindowById(numericWindowId, appId);
+      if (!targetWindow) {
+        return this.formatErrorResult('Window not found', {
+          appId,
+          windowId: normalizedWindowId,
+          appName,
+        });
+      }
+
+      const capture = await this.captureWindowScreenshot(targetWindow, context, {
+        appName,
+        appId,
+        format,
+        filename,
+        recordLatest: true,
+      });
+
+      const screenshotPath = capture?.screenshotPath;
+      if (!capture || !screenshotPath) {
+        return this.formatErrorResult(
+          `No visible windows found for ${appName || appId}. Ensure the application is open and Screen Recording permission is enabled for Aglit AI, then try again.`,
+          {
+            appId,
+            appName,
+            windowId: normalizedWindowId,
+            desktopAppleBundleId: appId,
+          }
+        );
+      }
+
+      const summaryLines = [
+        `📷 **${reason}**`,
+        `✅ Captured "${capture.windowTitle || 'Untitled'}" from ${capture.appName} (${appId}).`,
+        `**Bounds:** x:${capture.bounds.x}, y:${capture.bounds.y}, width:${capture.bounds.width}, height:${capture.bounds.height}`,
+        `**Screenshot:** \`${screenshotPath}\``,
+        'Use this screenshot to verify the current UI state before taking additional actions.',
+      ];
+
+      const captureTimestamp = new Date();
+      const timestampIso = captureTimestamp.toISOString();
+      const streamLabel = timestampIso.substring(11, 19);
+      const metadata = {
+        action: 'visual_analysis',
+        visualTarget: 'app',
+        reason,
+        appId,
+        appName: capture.appName,
+        windowId: capture.windowId,
+        windowTitle: capture.windowTitle,
+        bounds: capture.bounds,
+        format: capture.format,
+        screenshotPath,
+        desktopAppleBundleId: appId,
+        timestamp: timestampIso,
+        streamLabel,
+      };
+
+      const baseResult = this.formatSuccessResult(summaryLines.join('\n'), undefined, metadata);
+      const content = Array.isArray(baseResult.content) ? [...baseResult.content] : [];
+      const screenshotSessionUri =
+        capture.screenshotSessionAssetUri ??
+        this.toSessionAssetUri(screenshotPath) ??
+        screenshotPath;
+      content.push({
+        type: 'resource_link',
+        name: capture.windowTitle || capture.appName || 'Screenshot',
+        uri: screenshotSessionUri,
+        description: capture.windowTitle || capture.appName || 'Application screenshot',
+        _meta: {
+          'x-type-subtype': 'image',
+          sessionAssetUri: screenshotSessionUri,
+          screenshotPath,
+          desktopAppleBundleId: appId,
+          appId,
+          appName: capture.appName,
+          windowId: capture.windowId,
+        },
+      });
+
+      return {
+        ...baseResult,
+        content,
+      };
+    } catch (error: any) {
+      console.error('❌ [DesktopWindow] Screenshot action failed:', error);
+      const message =
+        error?.message && typeof error.message === 'string'
+          ? error.message
+          : 'Failed to capture screenshot';
+      return this.formatErrorResult(message, {
+        appId: args?.appId,
+        desktopAppleBundleId: args?.appId,
+      });
+    }
+  }
+
+  private async executeResolveAppAction(args: Record<string, any>): Promise<CallToolResult> {
+    try {
+      const requestedAppName = normalizeAppName(args.appName) ?? normalizeAppId(args.appId);
+      const requestedWindowId = normalizeWindowId(args.windowId);
+      if (!requestedAppName) {
+        return this.createErrorResult('appName is required for resolve_app action');
+      }
+
+      const targetCandidates = buildAppSelectorCandidates(requestedAppName);
+      if (targetCandidates.length === 0) {
+        return this.createErrorResult(`Could not derive lookup tokens from "${requestedAppName}".`);
+      }
+
+      const runningApps = (await this.desktopService.listRunningApplications()) ?? [];
+      const allWindows = await this.desktopService.getWindows();
+      const matchedWindows = allWindows.filter(window =>
+        matchesAppSelector(targetCandidates, window.ownerName, window.appId)
+      );
+      const matchedApps = runningApps.filter(app =>
+        matchesAppSelector(targetCandidates, app.name, app.appId)
+      );
+
+      if (matchedApps.length === 0 && matchedWindows.length === 0) {
+        return this.createErrorResult(
+          `No application matched "${requestedAppName}". Use p1_desktop action="list_apps" to inspect available app identifiers.`
+        );
+      }
+
+      let matchedApp = matchedApps.slice().sort((a, b) => {
+        if (a.frontmost !== b.frontmost) {
+          return a.frontmost ? -1 : 1;
+        }
+        if ((a.hidden ?? false) !== (b.hidden ?? false)) {
+          return a.hidden ? 1 : -1;
+        }
+        return a.name.localeCompare(b.name);
+      })[0];
+
+      const requestedNumericId =
+        requestedWindowId !== undefined ? Number.parseInt(requestedWindowId, 10) : Number.NaN;
+      if (Number.isFinite(requestedNumericId)) {
+        const requestedWindow = matchedWindows.find(window => {
+          const numericId = this.resolveWindowNumericId(window);
+          return numericId === requestedNumericId;
+        });
+        if (requestedWindow) {
+          matchedApp =
+            matchedApps.find(app => app.appId === requestedWindow.appId) ??
+            matchedApps.find(app => app.name === requestedWindow.ownerName) ??
+            matchedApp;
+        }
+      }
+
+      const resolvedAppId = matchedApp?.appId ?? matchedWindows[0]?.appId;
+      const windowsSource = resolvedAppId
+        ? matchedWindows.filter(window => window.appId === resolvedAppId)
+        : matchedWindows;
+
+      const windows = windowsSource.map(window => ({
+        windowId: window.id !== undefined ? String(window.id) : undefined,
+        title: window.title ?? undefined,
+        bounds: window.bounds ?? undefined,
+        isFrontmost: window.isFrontmost ?? false,
+      }));
+
+      const output = {
+        success: true,
+        action: 'resolve_app',
+        requestedAppName,
+        appName: matchedApp?.name ?? matchedWindows[0]?.ownerName ?? requestedAppName,
+        appId: resolvedAppId,
+        frontmost: matchedApp?.frontmost ?? matchedWindows.some(window => window.isFrontmost),
+        hidden: matchedApp?.hidden ?? false,
+        windows,
+      };
+
+      const result = this.createSuccessResult(output);
+      return {
+        ...result,
+        _meta: {
+          ...(result._meta ?? {}),
+          ...output,
+        },
+      };
+    } catch (error: any) {
+      console.error('❌ [DesktopWindow] resolve_app failed:', error);
+      return this.createErrorResult(error?.message || 'Failed to resolve application identifier');
+    }
+  }
+
   validateArgs(args: any): void {
     const action = args?.action as DesktopWindowAction | undefined;
     if (!action) {
@@ -504,6 +708,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
       'get_cursor_position',
       'get_displays',
       'list_apps',
+      'resolve_app',
       'start_recording',
       'stop_recording',
       'restart_capture_helper',
@@ -679,10 +884,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
       }
 
       case 'screenshot': {
-        const screenshotResult = await this.screenshotTool.execute(
-          { ...args, action: undefined },
-          context
-        );
+        const screenshotResult = await this.executeScreenshotAction(args, context);
         const meta = extractMetaPayload(screenshotResult);
         const fallbackMeta = (screenshotResult._meta ?? {}) as Record<string, any>;
         return attachResult(screenshotResult, {
@@ -845,6 +1047,18 @@ export class DesktopWindowTool extends BaseDesktopTool {
 
       case 'list_apps': {
         return this.listAppsTool.execute({}, context);
+      }
+
+      case 'resolve_app': {
+        const resolveResult = await this.executeResolveAppAction(args);
+        const meta = extractMetaPayload(resolveResult);
+        return attachResult(resolveResult, {
+          success: !resolveResult.isError,
+          operation: 'app_resolved',
+          appId: meta.appId ?? undefined,
+          appName: meta.appName ?? undefined,
+          windows: meta.windows ?? undefined,
+        });
       }
 
       default:

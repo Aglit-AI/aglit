@@ -287,7 +287,7 @@ export const DesktopCloseResponse = memo(({ args, isError }: ToolResponseProps) 
 });
 DesktopCloseResponse.displayName = 'DesktopCloseResponse';
 
-// p1_desktop_screenshot
+// p1_desktop action=screenshot
 export const DesktopScreenshotResponse = memo(({ isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const framePath = getFramePath(_meta);

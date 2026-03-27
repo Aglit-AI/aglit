@@ -95,7 +95,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       }
       if (appId) {
         const targetAppId = (targetWindow.appId || '').toLowerCase();
-        if (!targetAppId.includes(appId.toLowerCase())) {
+        if (targetAppId !== appId.toLowerCase()) {
           return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
             appId,
             appName,
@@ -224,7 +224,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
     return windows.filter(window => {
       const owner = window.ownerName?.toLowerCase() ?? '';
       const bundle = window.appId?.toLowerCase() ?? '';
-      return owner.includes(normalizedTarget) || bundle.includes(normalizedTarget);
+      return owner === normalizedTarget || bundle === normalizedTarget;
     });
   }
 
@@ -235,7 +235,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
     const normalizedTarget = appId.trim().toLowerCase();
     return windows.filter(window => {
       const bundle = window.appId?.toLowerCase() ?? '';
-      return bundle === normalizedTarget || bundle.includes(normalizedTarget);
+      return bundle === normalizedTarget;
     });
   }
 

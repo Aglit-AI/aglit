@@ -1,0 +1,54 @@
+$defs:
+  P1DesktopResolveAppInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: resolve_app
+        x_aglit_ai_action_presentation:
+          resolve_app:
+            darwin:
+              displayName: Apps
+              actionLabel: Resolve App ID
+              resolvedToolId: p1_desktop
+              appIcon: /icons/activity-monitor-app-macos.svg
+              appId: com.apple.ActivityMonitor
+              desktopAppleBundleId: com.apple.ActivityMonitor
+            win32:
+              displayName: Apps
+              actionLabel: Resolve App ID
+              resolvedToolId: p1_desktop
+              appIcon: /icons/task-manager-windows.svg
+            default:
+              displayName: Apps
+              actionLabel: Resolve App ID
+              resolvedToolId: p1_desktop
+      appName:
+        type: string
+        description: Human-readable application name to resolve to a platform app identifier.
+      windowId:
+        oneOf:
+          - type: string
+          - type: integer
+        description: Optional window identifier used to disambiguate between multiple matching app variants.
+    required:
+      - action
+      - appName
+    additionalProperties: true
+  P1DesktopResolveAppOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: resolve_app
+      success:
+        type: boolean
+      appName:
+        type: string
+      appId:
+        type: string
+        description: Platform-specific application identifier. macOS uses bundle id; Windows/Linux use process/app identifiers.
+    required:
+      - action
+      - success
+    additionalProperties: true
