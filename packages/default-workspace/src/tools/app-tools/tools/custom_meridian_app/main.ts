@@ -6,15 +6,15 @@
  * Actions:
  * - view: View the app UI and capture a screenshot
  * - open: Open the Meridian AI app
- * - ask_meridian: Focus Meridian input and submit a message quickly (no reply wait)
- * - send_message: Type a message into the chat, send it, and return the AI's reply
+ * - ask_meridian: Ask Meridian a question and return a screenshot plus the AI's reply
+ * - send_message: Lower-level send action that uses the same reply flow
  * - get_chat_history: Get the full chat history from the current session
  * - export_csv: Export the current sheet/data as CSV (with formulas)
  * - click: Click at explicit coordinates
  * - type: Type text into the app
  *
- * The send_message action now waits for and returns the AI's response by default.
- * Use waitForReply: false to send without waiting, or replyTimeoutMs to adjust timeout.
+ * The ask_meridian path is the primary simple contract: message in, screenshot plus reply out.
+ * Use replyTimeoutMs to adjust how long reply collection waits before timing out.
  */
 import os from 'node:os';
 import path from 'node:path';
@@ -86,8 +86,6 @@ type ScreenshotSize = {
 
 type ViewResult = {
   windowId?: string;
-  windowBounds?: WindowBounds;
-  screenshotSize?: ScreenshotSize;
   screenshotPath?: string;
   screenshotSessionAssetUri?: string;
   inspectionSummary?: string;
@@ -182,6 +180,9 @@ type MeridianAppOutput = {
   windowId?: string;
   previousWindowId?: string;
   browserSessionId?: string;
+  screenshotPath?: string;
+  screenshotSessionAssetUri?: string;
+  inspectionSummary?: string;
   sentMessage?: string;
   aiReply?: string; // The AI's response to the sent message
   chatHistory?: ChatMessage[]; // Full chat history
@@ -193,8 +194,12 @@ type MeridianAppOutput = {
   error?: string;
 };
 
-// Bundle ID for Meridian AI desktop app
-const APP_ID = 'com.meridian.desktop';
+const MERIDIAN_APP_NAME = 'Meridian';
+const MERIDIAN_PRIMARY_APP_ID = 'com.meridian.desktop';
+const MERIDIAN_STAGING_APP_ID = 'com.meridian.desktop.staging';
+const MERIDIAN_APP_IDS = [MERIDIAN_PRIMARY_APP_ID, MERIDIAN_STAGING_APP_ID] as const;
+const meridianAppIdCache = new Map<string, string>();
+let lastResolvedMeridianAppId = MERIDIAN_PRIMARY_APP_ID;
 
 const DEFAULT_WAIT_MS = 500;
 const MAX_WAIT_MS = 10000;
@@ -235,6 +240,76 @@ const toWindowBounds = (value: unknown): WindowBounds | undefined => {
     return undefined;
   }
   return { x, y, width, height };
+};
+
+const listMeridianRunningApps = async (): Promise<Array<{ appId?: string; appName?: string }>> => {
+  const listAppsResponse = await runTool({
+    toolName: 'p1_desktop',
+    args: {
+      action: 'list_apps',
+      live_stream: false,
+    },
+    reason: 'List running desktop applications to resolve the active Meridian app id',
+  });
+
+  const listAppsResult = unwrapToolResult(listAppsResponse) || {};
+  const apps = Array.isArray(listAppsResult.apps)
+    ? listAppsResult.apps
+    : Array.isArray(listAppsResult.applications)
+      ? listAppsResult.applications
+      : [];
+
+  return apps.map((app: Record<string, unknown>) => ({
+    appId: parseString(app.appId),
+    appName: parseString(app.name),
+  }));
+};
+
+const resolveMeridianAppId = async (windowId?: string): Promise<string> => {
+  const cacheKey = windowId ? `window:${windowId}` : 'default';
+  const cached = meridianAppIdCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const resolveResponse = await runTool({
+      toolName: 'p1_desktop',
+      args: {
+        action: 'resolve_app',
+        appName: MERIDIAN_APP_NAME,
+        live_stream: false,
+        ...(windowId ? { windowId } : {}),
+      },
+      reason: 'Resolve the active Meridian desktop app id',
+    });
+
+    const resolveResult = unwrapToolResult(resolveResponse) || {};
+    const resolvedAppId = parseString(resolveResult.appId);
+    if (resolvedAppId) {
+      meridianAppIdCache.set(cacheKey, resolvedAppId);
+      if (windowId) {
+        meridianAppIdCache.set(`window:${windowId}`, resolvedAppId);
+      }
+      lastResolvedMeridianAppId = resolvedAppId;
+      return resolvedAppId;
+    }
+  } catch {
+    // Fall through to the running-app fallback.
+  }
+
+  try {
+    const runningApps = await listMeridianRunningApps();
+    const fallbackAppId =
+      runningApps.find(
+        app =>
+          app.appId && MERIDIAN_APP_IDS.includes(app.appId as (typeof MERIDIAN_APP_IDS)[number])
+      )?.appId || lastResolvedMeridianAppId;
+    meridianAppIdCache.set(cacheKey, fallbackAppId);
+    return fallbackAppId;
+  } catch {
+    return lastResolvedMeridianAppId;
+  }
 };
 
 const resolveScreenshotSize = (value: unknown): ScreenshotSize | undefined => {
@@ -316,11 +391,13 @@ const resolveMeridianWindowIdFromDesktopView = async (
     return options.windowId;
   }
 
+  const appId = await resolveMeridianAppId(options.windowId);
+
   const listResponse = await runTool({
     toolName: 'p1_desktop',
     args: {
       action: 'list',
-      appId: APP_ID,
+      appId,
       live_stream: false,
     },
     reason: 'Resolve the live Meridian window id without triggering screenshot capture',
@@ -354,11 +431,12 @@ const resolveMeridianWindowIdFromDesktopView = async (
 };
 
 const listMeridianWindowIds = async (): Promise<string[]> => {
+  const appId = await resolveMeridianAppId();
   const listResponse = await runTool({
     toolName: 'p1_desktop',
     args: {
       action: 'list',
-      appId: APP_ID,
+      appId,
       live_stream: false,
     },
     reason: 'List Meridian OS windows',
@@ -382,13 +460,14 @@ const openNewWindow = async (
     input.windowId ||
     (await resolveMeridianWindowIdFromDesktopView({ windowId: input.windowId })) ||
     undefined;
+  const appId = await resolveMeridianAppId(previousWindowId);
   const beforeWindowIds = new Set(await listMeridianWindowIds());
 
   await runTool({
     toolName: 'p1_desktop',
     args: {
       action: 'select_menu',
-      appId: APP_ID,
+      appId,
       live_stream: false,
       menuPath: ['File', 'New Window'],
       ...(previousWindowId ? { windowId: previousWindowId } : {}),
@@ -980,11 +1059,12 @@ const waitForMeridianReplySafely = async (
 };
 
 const readMeridianOcrText = async (windowId?: string): Promise<string> => {
+  const appId = await resolveMeridianAppId(windowId);
   const ocrResponse = await runTool({
     toolName: 'p1_desktop',
     args: {
       action: 'view',
-      appId: APP_ID,
+      appId,
       include_ocr: true,
       live_stream: false,
       ...(windowId ? { windowId } : {}),
@@ -1086,7 +1166,10 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
     session,
     'Capture Meridian UI via the attached browser debugger'
   );
-  const browserMeta = await executeMeridianBrowserScript<{ title?: string; href?: string }>(
+  const browserMeta: { title?: string; href?: string } = await executeMeridianBrowserScript<{
+    title?: string;
+    href?: string;
+  }>(
     session,
     `(() => ({
       title: document.title || '',
@@ -1112,7 +1195,6 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
 
   return {
     windowId: session.windowId,
-    screenshotSize: browserView.screenshotSize,
     screenshotPath: browserView.frame.localPath,
     screenshotSessionAssetUri: browserView.frame.sessionAssetUri,
     inspectionSummary,
@@ -1123,12 +1205,13 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
  * Extract chat messages from the app UI using accessibility/OCR
  */
 const extractChatHistory = async (input: MeridianAppInput): Promise<ChatMessage[]> => {
+  const appId = await resolveMeridianAppId(input.windowId);
   // Use p1_desktop with OCR to read the chat content
   const ocrResponse = await runTool({
     toolName: 'p1_desktop',
     args: {
       action: 'view',
-      appId: APP_ID,
+      appId,
       include_ocr: true,
       live_stream: false,
       ...(input.windowId ? { windowId: input.windowId } : {}),
@@ -1196,6 +1279,9 @@ const sendMessage = async (
   error?: string;
   windowId?: string;
   browserSessionId?: string;
+  screenshotPath?: string;
+  screenshotSessionAssetUri?: string;
+  inspectionSummary?: string;
   evidence?: ToolEvidence;
 }> => {
   if (!input.message) {
@@ -1300,6 +1386,16 @@ const sendMessage = async (
     afterSessionAssetUri: afterSendView.frame.sessionAssetUri,
     afterLocalPath: afterSendView.frame.localPath,
   };
+  const inspectionSummary = [
+    session.windowId
+      ? `Captured Meridian window ${session.windowId} after sending a message.`
+      : 'Captured Meridian after sending a message.',
+    afterSendView.frame.sessionAssetUri || afterSendView.frame.localPath
+      ? 'Included the post-send browser screenshot.'
+      : 'No post-send browser screenshot was available.',
+  ]
+    .filter((value): value is string => Boolean(value))
+    .join(' ');
 
   // Wait for AI reply if requested
   if (input.waitForReply !== false) {
@@ -1323,6 +1419,9 @@ const sendMessage = async (
         aiReply: reply,
         windowId: session.windowId,
         browserSessionId: session.browserSessionId,
+        screenshotPath: afterSendView.frame.localPath,
+        screenshotSessionAssetUri: afterSendView.frame.sessionAssetUri,
+        inspectionSummary,
         evidence,
       };
     }
@@ -1332,6 +1431,9 @@ const sendMessage = async (
       error: 'Timed out waiting for AI reply',
       windowId: session.windowId,
       browserSessionId: session.browserSessionId,
+      screenshotPath: afterSendView.frame.localPath,
+      screenshotSessionAssetUri: afterSendView.frame.sessionAssetUri,
+      inspectionSummary,
       evidence,
     };
   }
@@ -1347,30 +1449,38 @@ const sendMessage = async (
     message: input.message,
     windowId: session.windowId,
     browserSessionId: session.browserSessionId,
+    screenshotPath: afterSendView.frame.localPath,
+    screenshotSessionAssetUri: afterSendView.frame.sessionAssetUri,
+    inspectionSummary,
     evidence,
   };
 };
 
 /**
- * Ask Meridian quickly: target the input and submit without waiting for a reply.
+ * Ask Meridian with the simple contract: optional windowId, screenshot evidence, and AI reply.
  */
 const askMeridian = async (
   input: MeridianAppInput
-): Promise<{ sent: boolean; message?: string; error?: string }> => {
+): Promise<{
+  sent: boolean;
+  message?: string;
+  aiReply?: string;
+  error?: string;
+  windowId?: string;
+  browserSessionId?: string;
+  screenshotPath?: string;
+  screenshotSessionAssetUri?: string;
+  inspectionSummary?: string;
+  evidence?: ToolEvidence;
+}> => {
   if (!input.message) {
     return { sent: false, error: 'message is required for ask_meridian action' };
   }
 
-  const sendResult = await sendMessage({
+  return sendMessage({
     ...input,
-    waitForReply: false,
+    waitForReply: true,
   });
-
-  return {
-    sent: sendResult.sent,
-    message: sendResult.message,
-    error: sendResult.error,
-  };
 };
 
 /**
@@ -1381,11 +1491,8 @@ const exportCsv = async (
   input: MeridianAppInput
 ): Promise<{ csvData?: string; csvPath?: string; error?: string }> => {
   // Ensure app is open and focused
-  await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'open', appId: APP_ID },
-    reason: 'Ensure Meridian AI app is open for export',
-  });
+  await openApp(input);
+  const appId = await resolveMeridianAppId(input.windowId);
   await sleep(DEFAULT_WAIT_MS);
 
   // Try keyboard shortcut for export (Cmd+Shift+E is common)
@@ -1400,7 +1507,7 @@ const exportCsv = async (
         command: true,
         shift: true,
       },
-      appId: APP_ID,
+      appId,
       ...(input.windowId ? { windowId: input.windowId } : {}),
     },
     reason: 'Trigger export via keyboard shortcut',
@@ -1412,7 +1519,7 @@ const exportCsv = async (
     toolName: 'p1_desktop',
     args: {
       action: 'view',
-      appId: APP_ID,
+      appId,
       include_ocr: true,
     },
     reason: 'Check for export dialog',
@@ -1441,7 +1548,7 @@ const exportCsv = async (
           action: 'click',
           x: bounds[0] + bounds[2] / 2,
           y: bounds[1] + bounds[3] / 2,
-          appId: APP_ID,
+          appId,
         },
         reason: 'Click CSV export option',
       });
@@ -1463,7 +1570,7 @@ const exportCsv = async (
           action: 'click',
           x: formulaOption.b[0] + formulaOption.b[2] / 2,
           y: formulaOption.b[1] + formulaOption.b[3] / 2,
-          appId: APP_ID,
+          appId,
         },
         reason: 'Enable include formulas option',
       });
@@ -1477,7 +1584,7 @@ const exportCsv = async (
     args: {
       action: 'type',
       text: '',
-      appId: APP_ID,
+      appId,
       submit_command: true,
     },
     reason: 'Confirm export',
@@ -1515,13 +1622,16 @@ const clickElement = async (
     };
   }
 
+  const appId = await resolveMeridianAppId(input.windowId);
+
   await runTool({
     toolName: 'p1_desktop',
     args: {
       action: 'click',
       x: input.x,
       y: input.y,
-      appId: APP_ID,
+      appId,
+      ...(input.windowId ? { windowId: input.windowId } : {}),
     },
     reason: `Click at (${input.x}, ${input.y})`,
   });
@@ -1541,12 +1651,15 @@ const typeText = async (input: MeridianAppInput): Promise<{ typed?: string; erro
     return { error: 'text is required for type action' };
   }
 
+  const appId = await resolveMeridianAppId(input.windowId);
+
   await runTool({
     toolName: 'p1_desktop',
     args: {
       action: 'type',
       text: input.text,
-      appId: APP_ID,
+      appId,
+      ...(input.windowId ? { windowId: input.windowId } : {}),
       ...(input.submit ? { submit_command: true } : {}),
     },
     reason: `Type text: ${input.text.slice(0, 30)}${input.text.length > 30 ? '...' : ''}`,
@@ -1573,7 +1686,7 @@ async function main(): Promise<void> {
   let output: MeridianAppOutput = {
     success: false,
     action: input.action,
-    appId: APP_ID,
+    appId: MERIDIAN_PRIMARY_APP_ID,
   };
 
   try {
@@ -1640,6 +1753,8 @@ async function main(): Promise<void> {
     output.error = error instanceof Error ? error.message : String(error);
   }
 
+  output.appId = await resolveMeridianAppId(output.windowId).catch(() => output.appId);
+
   outputJson(output);
   process.exit(output.success ? 0 : 1);
 }
@@ -1650,7 +1765,7 @@ main().catch(error => {
       {
         success: false,
         action: 'unknown',
-        appId: APP_ID,
+        appId: MERIDIAN_PRIMARY_APP_ID,
         error: error instanceof Error ? error.message : String(error),
       },
       null,
