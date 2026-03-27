@@ -1,4 +1,4 @@
-import { SESSION_ASSET_SCHEME } from '../../utils/sessionAssetUtils';
+import { SESSION_ASSET_SCHEME } from '@/components/shared/SecureMedia';
 import type { TranslationKey } from '@aglit-ai/types';
 
 export type SessionType = 'browser' | 'terminal' | 'desktop';

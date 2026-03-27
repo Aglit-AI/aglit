@@ -93,19 +93,7 @@ function getChatRoutePattern(
 }
 
 function getScopedAglitReferenceId(): string | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const value = params.get('workspaceId');
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return value.trim();
-    }
-  } catch {
-    /* ignore */
-  }
-  return null;
+  return getRemoteWorkspaceIdFromLocation();
 }
 
 function withScopedAglitReferenceId(path: string): string {
@@ -137,7 +125,7 @@ function isWorkspaceScopedPublicRemote(): boolean {
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   return (
-    pathname === '/remote-access/workspace' || pathname.startsWith('/remote-access/workspace/')
+    pathname === '/remote-access/workspaces' || pathname.startsWith('/remote-access/workspaces/')
   );
 }
 
@@ -150,6 +138,7 @@ import {
   getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
+  getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
   setPublicChatAuthSessionId,
@@ -355,7 +344,7 @@ const detectContext = (): ChatContext => {
     if (typeof hasRemoteBase === 'string') {
       if (
         hasRemoteBase.includes('/remote-access/public') ||
-        hasRemoteBase.includes('/remote-access/workspace')
+        hasRemoteBase.includes('/remote-access/workspaces')
       ) {
         return 'public-remote';
       }
@@ -366,7 +355,10 @@ const detectContext = (): ChatContext => {
   if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
     return 'public-remote';
   }
-  if (pathname === '/remote-access/workspace' || pathname.startsWith('/remote-access/workspace/')) {
+  if (
+    pathname === '/remote-access/workspaces' ||
+    pathname.startsWith('/remote-access/workspaces/')
+  ) {
     return 'public-remote';
   }
   if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
@@ -460,7 +452,7 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
   const baseUrlHasRemotePrefix =
     baseUrl.includes('/remote-access/user/api') ||
     baseUrl.includes('/remote-access/public/api') ||
-    baseUrl.includes('/remote-access/workspace/api');
+    baseUrl.includes('/remote-access/workspaces/api');
 
   // If base URL already has the prefix, don't add it again
   if (baseUrlHasRemotePrefix) {
@@ -517,9 +509,9 @@ const parseResponsePayload = async (
         return true;
       }
       return (
-        responseUrl.pathname === '/remote-access/workspace' ||
-        responseUrl.pathname.startsWith('/remote-access/workspace/') ||
-        responseUrl.pathname.startsWith('/remote-access/workspace/api/')
+        responseUrl.pathname === '/remote-access/workspaces' ||
+        responseUrl.pathname.startsWith('/remote-access/workspaces/') ||
+        responseUrl.pathname.startsWith('/remote-access/workspaces/api/')
       );
     } catch {
       return isWorkspaceScopedPublicRemote();
@@ -580,7 +572,7 @@ const isPublicAuthPath = (path: string): boolean => {
     normalizedPath === '/chats/auth' ||
     normalizedPath.endsWith('/chats/auth') ||
     normalizedPath === '/remote-access/public/api/chats/auth' ||
-    normalizedPath === '/remote-access/workspace/api/chats/auth'
+    normalizedPath === '/remote-access/workspaces/api/chats/auth'
   );
 };
 

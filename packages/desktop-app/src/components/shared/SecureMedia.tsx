@@ -20,14 +20,20 @@ import {
   useState,
 } from 'react';
 
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
+
 import {
+  API_CONFIG,
+  ensureRemoteAgentContext,
   getApiUrl,
   getPublicChatApiKey,
   getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  getResolvedRemoteAccessScope,
   isRemoteUserChat,
+  readMetaContent,
 } from '../../config/api';
 import {
   type EncryptedPayloadEnvelope,
@@ -43,6 +49,13 @@ const inflightSecureAssetFetches = new Map<string, Promise<string>>();
 const URL_FALLBACK_BASE = 'http://aglit.local';
 const ASSET_PROCESSING_STATUS = 202;
 const DEFAULT_ASSET_RETRY_DELAY_MS = 1000;
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
+
+export const APP_SCHEME =
+  import.meta.env.VITE_APP_SCHEME || (import.meta.env.DEV ? 'aglit-ai-dev' : 'aglit-ai');
+export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;
+const SESSION_ASSET_SCHEME_PROD = 'aglit-ai://session/';
+const SESSION_ASSET_SCHEME_DEV = 'aglit-ai-dev://session/';
 
 class AssetStillProcessingError extends Error {
   retryAfterMs: number;
@@ -63,9 +76,205 @@ function isRemotePublicChat(): boolean {
   return (
     chatMode === 'public' ||
     pathname.startsWith('/remote-access/public') ||
-    pathname.startsWith('/remote-access/workspace')
+    pathname.startsWith('/remote-access/workspaces')
   );
 }
+
+type RemoteMediaScope = 'public' | 'workspace' | 'user' | null;
+type SessionAssetHostFileContext = {
+  agentId?: string | null;
+  sessionId?: string | null;
+};
+
+function getRemoteMediaScope(): RemoteMediaScope {
+  return getResolvedRemoteAccessScope();
+}
+
+const isRemoteChatMode = (): boolean => getRemoteMediaScope() !== null;
+
+const getRemoteSessionAssetPrefix = (): string => {
+  const scope = getRemoteMediaScope();
+  return scope ? REMOTE_ACCESS_PREFIXES[scope] : '';
+};
+
+export const isAnySessionAssetUri = (uri: string): boolean =>
+  uri.startsWith(SESSION_ASSET_SCHEME_PROD) || uri.startsWith(SESSION_ASSET_SCHEME_DEV);
+
+export const stripAnySessionAssetScheme = (uri: string): string | undefined => {
+  if (uri.startsWith(SESSION_ASSET_SCHEME_PROD)) {
+    return uri.slice(SESSION_ASSET_SCHEME_PROD.length);
+  }
+  if (uri.startsWith(SESSION_ASSET_SCHEME_DEV)) {
+    return uri.slice(SESSION_ASSET_SCHEME_DEV.length);
+  }
+  return undefined;
+};
+
+const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
+
+const absoluteSessionPathToSessionAssets = (value: string): string | undefined => {
+  const normalized = value.replace(/\\/g, '/');
+  const markerIndex = normalized.indexOf('/agents/');
+  if (markerIndex < 0) {
+    return undefined;
+  }
+
+  const tail = normalized.slice(markerIndex + 1);
+  const segments = tail.split('/').filter(Boolean);
+  if (segments.length < 5 || segments[0] !== 'agents' || segments[2] !== 'sessions') {
+    return undefined;
+  }
+
+  const [, agentId, , sessionId, ...rest] = segments;
+  if (!agentId || !sessionId || rest.length === 0) {
+    return undefined;
+  }
+
+  return `${getRemoteSessionAssetPrefix()}/session-assets/${encodeURIComponent(
+    agentId
+  )}/${encodeURIComponent(sessionId)}/${rest.map(part => encodeURIComponent(part)).join('/')}`;
+};
+
+const getCurrentRemoteAssetAgentId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injected =
+    typeof (window as any).__AGENT_ID__ === 'string' ? (window as any).__AGENT_ID__ : null;
+  const meta = readMetaContent('aglit-remote-agent-id');
+  const candidate = typeof injected === 'string' && injected.trim().length > 0 ? injected : meta;
+  return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : null;
+};
+
+const rescopeRemoteSessionAssetAgent = (value: string): string => {
+  if (!isRemoteChatMode()) {
+    return value;
+  }
+
+  const currentAgentId = getCurrentRemoteAssetAgentId();
+  if (!currentAgentId) {
+    return value;
+  }
+
+  const match = value.match(
+    /^((?:\/remote-access\/(?:public|workspace|user)(?:\/api)?)?)\/session-assets\/([^/]+)\/([^/]+)(\/.+)?$/i
+  );
+  if (!match) {
+    return value;
+  }
+
+  const [, prefix = '', sourceAgentId, sessionId, suffix = ''] = match;
+  let decodedSourceAgentId = sourceAgentId;
+  try {
+    decodedSourceAgentId = decodeURIComponent(sourceAgentId);
+  } catch {
+    decodedSourceAgentId = sourceAgentId;
+  }
+
+  if (!decodedSourceAgentId || decodedSourceAgentId === currentAgentId) {
+    return value;
+  }
+
+  return `${prefix}/session-assets/${encodeURIComponent(currentAgentId)}/${sessionId}${suffix}`;
+};
+
+const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
+
+export function resolveScopedSecureMediaUrl(url: string | undefined): string | undefined {
+  if (!url) {
+    return url;
+  }
+
+  const scope = getRemoteMediaScope();
+  if (!scope) {
+    return url;
+  }
+
+  const apiPrefix = REMOTE_ACCESS_PREFIXES[scope];
+  const pagePrefix = apiPrefix.replace(/\/api$/, '');
+
+  const rewritePath = (pathname: string): string => {
+    if (/^\/remote-access\/(?:public|workspace|user)\/api\/session-assets\//.test(pathname)) {
+      return pathname.replace(/^\/remote-access\/(?:public|workspace|user)\/api/, apiPrefix);
+    }
+    if (/^\/remote-access\/(?:public|workspace|user)\/session-assets\//.test(pathname)) {
+      return pathname.replace(/^\/remote-access\/(?:public|workspace|user)/, pagePrefix);
+    }
+    if (pathname.startsWith('/api/session-assets/')) {
+      return `${apiPrefix}${pathname}`;
+    }
+    if (pathname.startsWith('/session-assets/')) {
+      return `${apiPrefix}${pathname}`;
+    }
+    return pathname;
+  };
+
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE;
+    const parsed = new URL(url, base);
+    const rewrittenPath = rewritePath(parsed.pathname);
+    if (rewrittenPath === parsed.pathname) {
+      return url;
+    }
+    parsed.pathname = rewrittenPath;
+    return parsed.origin === base && !/^https?:\/\//i.test(url)
+      ? `${parsed.pathname}${parsed.search}${parsed.hash}`
+      : parsed.toString();
+  } catch {
+    return rewritePath(url);
+  }
+}
+
+const appendSessionOwnerTokenIfNeeded = (path: string): string => {
+  if (getRemoteMediaScope() !== 'public') {
+    return path;
+  }
+
+  const sessionId = extractSessionIdFromSessionAssetUrl(path);
+  if (!sessionId) {
+    return path;
+  }
+
+  const ownerToken = getPublicChatSessionOwnerToken(sessionId);
+  if (!ownerToken) {
+    return path;
+  }
+
+  const [pathAndQuery, hash] = path.split('#', 2);
+  const [base, queryString] = pathAndQuery.split('?', 2);
+  const params = new URLSearchParams(queryString ?? '');
+  if (!params.has(SESSION_OWNER_QUERY_PARAM)) {
+    params.set(SESSION_OWNER_QUERY_PARAM, ownerToken);
+  }
+
+  const suffix = params.toString();
+  const rebuilt = suffix ? `${base}?${suffix}` : base;
+  return hash ? `${rebuilt}#${hash}` : rebuilt;
+};
+
+const parseSessionAssetUri = (uri: string): string | undefined => {
+  const relative = stripAnySessionAssetScheme(uri);
+  if (relative === undefined) {
+    return undefined;
+  }
+
+  const segments = relative.split('/').filter(Boolean);
+  if (segments.length < 4) {
+    return undefined;
+  }
+
+  const [scope, agentId, sessionsLabel, sessionId, ...rest] = segments;
+  if (scope !== 'agents' || sessionsLabel !== 'sessions') {
+    return undefined;
+  }
+
+  const basePath = `${getRemoteSessionAssetPrefix()}/session-assets/${encodeURIComponent(
+    agentId
+  )}/${encodeURIComponent(sessionId)}`;
+  return rest.length > 0
+    ? `${basePath}/${rest.map(part => encodeURIComponent(part)).join('/')}`
+    : basePath;
+};
 
 async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promise<string | null> {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
@@ -109,16 +318,274 @@ function extractSessionIdFromSessionAssetUrl(url: string): string | null {
   }
 }
 
+const normalizeCandidate = (candidate: string): string => {
+  if (
+    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
+    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`) ||
+    candidate.startsWith('/remote-access/public/session-assets/') ||
+    candidate.startsWith('/remote-access/workspaces/session-assets/') ||
+    candidate.startsWith('/remote-access/user/session-assets/') ||
+    candidate.startsWith('/api/session-assets/') ||
+    candidate.startsWith('/session-assets/')
+  ) {
+    return resolveScopedSecureMediaUrl(candidate) ?? candidate;
+  }
+
+  if (isAnySessionAssetUri(candidate)) {
+    const parsed = parseSessionAssetUri(candidate);
+    return parsed ?? candidate;
+  }
+
+  const parsedAbsoluteSessionPath = absoluteSessionPathToSessionAssets(candidate);
+  if (parsedAbsoluteSessionPath) {
+    return parsedAbsoluteSessionPath;
+  }
+
+  return candidate;
+};
+
+const isLikelyHostFilePath = (value: string): boolean => {
+  if (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')) {
+    return true;
+  }
+  return /^\/(?:Users|home|var|tmp|private|Volumes|mnt|opt|Library)\//.test(value);
+};
+
+const absoluteHostFilePathToSessionAssets = (
+  value: string,
+  hostFileContext?: SessionAssetHostFileContext
+): string | undefined => {
+  if (!isLikelyHostFilePath(value) || isRemoteChatMode()) {
+    return undefined;
+  }
+
+  const agentId =
+    typeof hostFileContext?.agentId === 'string' ? hostFileContext.agentId.trim() : '';
+  const sessionId =
+    typeof hostFileContext?.sessionId === 'string' ? hostFileContext.sessionId.trim() : '';
+  if (!agentId || !sessionId) {
+    return undefined;
+  }
+
+  return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+    sessionId
+  )}/host-file?path=${encodeURIComponent(value)}`;
+};
+
+export function buildSessionAssetUrl(
+  candidate: string | null | undefined,
+  options?: { hostFileContext?: SessionAssetHostFileContext }
+): string | undefined {
+  if (!candidate || typeof candidate !== 'string') {
+    return undefined;
+  }
+
+  const normalized = normalizeCandidate(candidate.trim());
+  const hostFilePath = absoluteHostFilePathToSessionAssets(normalized, options?.hostFileContext);
+  const effectiveCandidate = hostFilePath ?? normalized;
+
+  if (
+    effectiveCandidate.startsWith('/session-assets/') ||
+    effectiveCandidate.startsWith('/api/session-assets/') ||
+    effectiveCandidate.startsWith('/remote-access/public/session-assets/') ||
+    effectiveCandidate.startsWith('/remote-access/workspaces/session-assets/') ||
+    effectiveCandidate.startsWith('/remote-access/user/session-assets/') ||
+    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
+    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
+  ) {
+    const scoped = resolveScopedSecureMediaUrl(effectiveCandidate) ?? effectiveCandidate;
+    return appendSessionOwnerTokenIfNeeded(rescopeRemoteSessionAssetAgent(scoped));
+  }
+
+  if (effectiveCandidate.startsWith('/')) {
+    const normalizedPath = ensureLeadingSlash(effectiveCandidate);
+    return appendSessionOwnerTokenIfNeeded(
+      rescopeRemoteSessionAssetAgent(resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath)
+    );
+  }
+
+  return undefined;
+}
+
+const isElectronEnvironment = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+
+const getPortForProtocol = (protocol: string, explicitPort?: string): string => {
+  if (explicitPort && explicitPort.length > 0) {
+    return explicitPort;
+  }
+  return protocol === 'https:' ? '443' : '80';
+};
+
+const parsedApiBaseUrl = (() => {
+  try {
+    const value = API_CONFIG.BASE_URL;
+    if (typeof value !== 'string' || value.length === 0 || !/^https?:\/\//i.test(value)) {
+      return null;
+    }
+    return new URL(value);
+  } catch {
+    return null;
+  }
+})();
+
+const isSameOriginAsApi = (): boolean => {
+  if (typeof window === 'undefined' || !parsedApiBaseUrl) {
+    return false;
+  }
+  const { hostname, port, protocol } = window.location;
+  return (
+    parsedApiBaseUrl.hostname === hostname &&
+    getPortForProtocol(parsedApiBaseUrl.protocol, parsedApiBaseUrl.port) ===
+      getPortForProtocol(protocol, port) &&
+    parsedApiBaseUrl.protocol === protocol
+  );
+};
+
+const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
+  const startsWithSessionAsset =
+    path.startsWith('/session-assets/') ||
+    path.startsWith('/api/session-assets/') ||
+    path.startsWith('/remote-access/public/session-assets/') ||
+    path.startsWith('/remote-access/workspaces/session-assets/') ||
+    path.startsWith('/remote-access/user/session-assets/') ||
+    path.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
+    path.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
+    path.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`);
+  if (!startsWithSessionAsset) {
+    return false;
+  }
+
+  if (isElectronEnvironment) {
+    const protocol = typeof window !== 'undefined' ? window.location.protocol : undefined;
+    if (protocol === 'file:' || !isSameOriginAsApi()) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const rewriteForBrowserCsp = (src: string): string => {
+  if (typeof src !== 'string' || !/^https?:\/\//i.test(src)) {
+    return src;
+  }
+
+  if (typeof window === 'undefined' || typeof window.location === 'undefined') {
+    return src;
+  }
+
+  const { protocol: pageProtocol, hostname: pageHostname } = window.location;
+
+  try {
+    const url = new URL(src);
+    const sameHost = url.hostname === pageHostname;
+    const samePort =
+      (url.port || (url.protocol === 'https:' ? '443' : url.protocol === 'http:' ? '80' : '')) ===
+      (window.location.port ||
+        (pageProtocol === 'https:' ? '443' : pageProtocol === 'http:' ? '80' : ''));
+    const sameOrigin = sameHost && samePort;
+    const isLocalHost = LOCAL_HOSTNAMES.has(url.hostname);
+    const matchesApiHost =
+      !!parsedApiBaseUrl &&
+      parsedApiBaseUrl.hostname === url.hostname &&
+      parsedApiBaseUrl.protocol === 'http:';
+
+    if (sameOrigin) {
+      const relativePath = `${url.pathname}${url.search}${url.hash}`;
+      return relativePath.startsWith('/') ? relativePath : `/${relativePath}`;
+    }
+
+    if (
+      url.protocol === 'http:' &&
+      pageProtocol === 'https:' &&
+      (isLocalHost || sameHost || matchesApiHost)
+    ) {
+      const relativePath = `${url.pathname}${url.search}${url.hash}`;
+      return relativePath.startsWith('/') ? relativePath : `/${relativePath}`;
+    }
+
+    return src;
+  } catch {
+    return src;
+  }
+};
+
+const toAbsolutePath = (path: string): string => {
+  if (/^https?:\/\//i.test(path)) {
+    return rewriteForBrowserCsp(path);
+  }
+
+  if (shouldPreferRelativeSessionAssetPath(path)) {
+    return rewriteForBrowserCsp(path);
+  }
+
+  if (isElectronEnvironment && path.startsWith('/')) {
+    const protocol = typeof window !== 'undefined' ? window.location.protocol : undefined;
+    if (protocol === 'file:' || !isSameOriginAsApi()) {
+      return getApiUrl(path);
+    }
+    return rewriteForBrowserCsp(path);
+  }
+
+  return rewriteForBrowserCsp(getApiUrl(path));
+};
+
+export const resolveSessionAssetSrc = (
+  candidates: Array<string | null | undefined>,
+  options?: { cacheBust?: boolean; hostFileContext?: SessionAssetHostFileContext }
+): string | undefined => {
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'string') {
+      continue;
+    }
+
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      continue;
+    }
+
+    if (trimmed.startsWith('blob:') || trimmed.startsWith('data:')) {
+      return trimmed;
+    }
+
+    let resolved: string;
+    if (/^https?:\/\//i.test(trimmed)) {
+      resolved = rewriteForBrowserCsp(resolveScopedSecureMediaUrl(trimmed) ?? trimmed);
+    } else {
+      const built = buildSessionAssetUrl(trimmed, options);
+      if (!built) {
+        continue;
+      }
+      resolved = toAbsolutePath(built);
+    }
+
+    resolved = ensureRemoteAgentContext(resolved);
+
+    if (isRemoteChatMode()) {
+      const joiner = resolved.includes('?') ? '&' : '?';
+      resolved = `${resolved}${joiner}cache=swr`;
+    }
+
+    return resolved;
+  }
+  return undefined;
+};
+
 /**
  * Check if a URL needs secure fetching (is a remote session asset URL).
  * Only returns true when we're in a remote session context that requires signing.
  */
 function urlNeedsSecureFetch(url: string): boolean {
   if (!url) return false;
+  const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
 
   // Check if this is a session asset or API URL that might need signing
   const isSecurePath =
-    url.includes('/session-assets/') || url.includes('/remote-access/') || url.includes('/api/');
+    normalizedUrl.includes('/session-assets/') ||
+    normalizedUrl.includes('/remote-access/') ||
+    normalizedUrl.includes('/api/');
 
   if (!isSecurePath) return false;
 
@@ -154,7 +621,7 @@ function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): st
     }
     let pathname = parsed.pathname || '';
     // Strip remote-access prefixes to stabilize the cache key
-    pathname = pathname.replace(/^\/remote-access\/(public|user)\//, '/');
+    pathname = pathname.replace(/^\/remote-access\/(public|workspace|user)\//, '/');
     const sessionIndex = pathname.indexOf('/session-assets/');
     if (sessionIndex >= 0) {
       pathname = pathname.slice(sessionIndex);
@@ -245,11 +712,12 @@ async function fetchWithSignedHeaders(
   url: string,
   options?: { assetId?: string }
 ): Promise<string> {
+  const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
   const shouldSign = isRemoteUserChat();
   const publicChatApiKey = isRemotePublicChat() ? getPublicChatApiKey() : null;
   const sessionToken = getRemoteSessionToken();
-  const cacheKey = getAssetCacheKey(url, options?.assetId);
-  const enableCache = urlNeedsSecureFetch(url) && !!cacheKey;
+  const cacheKey = getAssetCacheKey(normalizedUrl, options?.assetId);
+  const enableCache = urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
 
   if (enableCache && cacheKey) {
     const cached = getCachedAssetDataUrl(cacheKey);
@@ -264,7 +732,7 @@ async function fetchWithSignedHeaders(
 
   const fetchPromise = (async () => {
     // Build the full URL
-    const baseUrl = url.startsWith('http') ? url : getApiUrl(url);
+    const baseUrl = normalizedUrl.startsWith('http') ? normalizedUrl : getApiUrl(normalizedUrl);
     const addCacheBuster = (target: string) =>
       `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
     const needsCacheBuster = baseUrl.includes('/session-assets/');
@@ -497,9 +965,10 @@ function toArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
  * @returns The text content, or throws on failure
  */
 export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
+  const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
   // If URL doesn't need secure fetch, use simple fetch
-  if (!urlNeedsSecureFetch(url)) {
-    const response = await fetch(url);
+  if (!urlNeedsSecureFetch(normalizedUrl)) {
+    const response = await fetch(normalizedUrl);
     if (!response.ok) {
       throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
     }
@@ -511,7 +980,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
-  const baseUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const baseUrl = normalizedUrl.startsWith('http') ? normalizedUrl : getApiUrl(normalizedUrl);
   const addCacheBuster = (target: string) =>
     `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
   const needsCacheBuster = baseUrl.includes('/session-assets/');
@@ -655,9 +1124,10 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
  * @returns The binary content as ArrayBuffer, or throws on failure
  */
 export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<ArrayBuffer> {
+  const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
   // If URL doesn't need secure fetch, use simple fetch
-  if (!urlNeedsSecureFetch(url)) {
-    const response = await fetch(url);
+  if (!urlNeedsSecureFetch(normalizedUrl)) {
+    const response = await fetch(normalizedUrl);
     if (!response.ok) {
       throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
     }
@@ -668,7 +1138,7 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
-  const baseUrl = url.startsWith('http') ? url : getApiUrl(url);
+  const baseUrl = normalizedUrl.startsWith('http') ? normalizedUrl : getApiUrl(normalizedUrl);
   const addCacheBuster = (target: string) =>
     `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
   const needsCacheBuster = baseUrl.includes('/session-assets/');
@@ -1096,8 +1566,9 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
   useEffect(() => {
     let retryTimeout: number | null = null;
+    const resolvedSrc = resolveScopedSecureMediaUrl(src) ?? src;
 
-    if (!src) {
+    if (!resolvedSrc) {
       setDataSrc(undefined);
       currentUrlRef.current = undefined;
       return () => {
@@ -1107,16 +1578,16 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       };
     }
 
-    const cacheKey = getAssetCacheKey(src, assetId);
+    const cacheKey = getAssetCacheKey(resolvedSrc, assetId);
     const isSameAsset = cacheKey && cacheKey === currentAssetKeyRef.current;
     if (dataSrc && isSameAsset) {
-      currentUrlRef.current = src;
+      currentUrlRef.current = resolvedSrc;
       currentAssetKeyRef.current = cacheKey;
       return;
     }
 
-    const needsSecureFetch = urlNeedsSecureFetch(src);
-    currentUrlRef.current = src;
+    const needsSecureFetch = urlNeedsSecureFetch(resolvedSrc);
+    currentUrlRef.current = resolvedSrc;
     currentAssetKeyRef.current = cacheKey;
 
     // If we already have a cached data URL for this asset, reuse it immediately
@@ -1132,9 +1603,9 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
     // Check if URL needs secure fetching
     if (!needsSecureFetch) {
-      setDataSrc(src);
-      lastGoodSrcRef.current = src;
-      onSignedUrlReady?.(src);
+      setDataSrc(resolvedSrc);
+      lastGoodSrcRef.current = resolvedSrc;
+      onSignedUrlReady?.(resolvedSrc);
       return () => {
         if (retryTimeout !== null) {
           window.clearTimeout(retryTimeout);
@@ -1142,9 +1613,9 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       };
     }
 
-    fetchWithSignedHeaders(src, { assetId: cacheKey })
+    fetchWithSignedHeaders(resolvedSrc, { assetId: cacheKey })
       .then(dataUrl => {
-        if (mountedRef.current && currentUrlRef.current === src) {
+        if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
           setDataSrc(dataUrl);
           lastGoodSrcRef.current = dataUrl;
           onSignedUrlReady?.(dataUrl);
@@ -1152,10 +1623,10 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       })
       .catch(async error => {
         if (isAssetStillProcessingError(error)) {
-          if (mountedRef.current && currentUrlRef.current === src) {
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
             setDataSrc(lastGoodSrcRef.current);
             retryTimeout = window.setTimeout(() => {
-              if (!mountedRef.current || currentUrlRef.current !== src) {
+              if (!mountedRef.current || currentUrlRef.current !== resolvedSrc) {
                 return;
               }
               setRetryNonce(current => current + 1);
@@ -1165,8 +1636,12 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         }
         console.warn('[SecureImage] Failed to fetch with signed headers:', error);
         try {
-          const signedUrl = await signUrl(src);
-          if (mountedRef.current && currentUrlRef.current === src && hasUrlSignature(signedUrl)) {
+          const signedUrl = await signUrl(resolvedSrc);
+          if (
+            mountedRef.current &&
+            currentUrlRef.current === resolvedSrc &&
+            hasUrlSignature(signedUrl)
+          ) {
             setDataSrc(signedUrl);
             lastGoodSrcRef.current = signedUrl;
             onSignedUrlReady?.(signedUrl);
@@ -1178,8 +1653,8 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
             signError
           );
         }
-        if (mountedRef.current && currentUrlRef.current === src) {
-          setDataSrc(lastGoodSrcRef.current ?? src);
+        if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+          setDataSrc(lastGoodSrcRef.current ?? resolvedSrc);
         }
       });
     return () => {

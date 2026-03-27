@@ -6,10 +6,11 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import { ChatTimeline } from './ChatTimeline';
 
-jest.mock('../../utils/sessionAssetUtils', () => ({
+jest.mock('@/components/shared/SecureMedia', () => ({
   SESSION_ASSET_SCHEME: 'aglit-ai',
   buildSessionAssetUrl: (value: string) => value,
   resolveSessionAssetSrc: (paths: string[]) => (paths.length > 0 ? paths[0] : null),
+  SecureImage: (props: { alt?: string }) => <img alt={props.alt ?? ''} />,
 }));
 
 jest.mock('../../utils/debugFlags', () => ({
@@ -42,10 +43,6 @@ jest.mock('./AssistantReasoningTimeline', () => ({
 
 jest.mock('./ToolDetailDialog', () => ({
   ToolDetailDialog: () => <div>ToolDetailDialog</div>,
-}));
-
-jest.mock('../shared/SecureMedia', () => ({
-  SecureImage: (props: { alt?: string }) => <img alt={props.alt ?? ''} />,
 }));
 
 // Mock the stores used by useTextChatTimelineController

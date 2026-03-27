@@ -151,7 +151,7 @@ describe('ChatAPI.initSession', () => {
   });
 
   test('public-remote: appends workspaceId query param from URL context', async () => {
-    window.history.replaceState({}, '', '/remote-access/public?workspaceId=aglref_demo_123');
+    window.history.replaceState({}, '', '/remote-access/public?workspaceId=ws_demo_123');
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse({
         status: 200,
@@ -164,7 +164,7 @@ describe('ChatAPI.initSession', () => {
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toContain('/remote-access/public/api/chats/init');
-    expect(String(url)).toContain('workspaceId=aglref_demo_123');
+    expect(String(url)).toContain('workspaceId=ws_demo_123');
     expect(String(url)).not.toContain('agentId=');
   });
 
@@ -194,12 +194,12 @@ describe('ChatAPI stream URL routing', () => {
 
   test('workspace-scoped public links can resolve active sessions stream', () => {
     (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
-    window.history.replaceState({}, '', '/remote-access/public?workspaceId=aglref_demo_123');
+    window.history.replaceState({}, '', '/remote-access/public?workspaceId=ws_demo_123');
 
     const api = new ChatAPI({ context: 'public-remote', agentId: 'root-agent' });
     const url = api.getActiveSessionsStreamUrl();
-    expect(url).toContain('https://example.com/remote-access/workspace/api/chats/active');
-    expect(url).toContain('workspaceId=aglref_demo_123');
+    expect(url).toContain('https://example.com/remote-access/workspaces/api/chats/active');
+    expect(url).toContain('workspaceId=ws_demo_123');
     expect(url).not.toContain('/remote-access/public/api/');
   });
 });

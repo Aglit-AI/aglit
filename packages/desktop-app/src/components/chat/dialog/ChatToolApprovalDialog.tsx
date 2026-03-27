@@ -1,8 +1,9 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { memo, useCallback } from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 
 type TrackChatInteraction = (

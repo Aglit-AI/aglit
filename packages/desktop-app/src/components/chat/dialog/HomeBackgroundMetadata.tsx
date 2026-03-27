@@ -1,10 +1,11 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { useState } from 'react';
 
 import type { HomeBackgroundPersonalization } from '@aglit-ai/types';
 import { Image as ImageIcon, MapPin, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, SecureVideo } from '../../shared/SecureMedia';
 
 const toResolvedAssetUrl = (raw?: string | null): string | null => {

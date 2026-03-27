@@ -1,13 +1,13 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
-import { createRoot } from 'react-dom/client';
-
 import type { ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it, jest } from '@jest/globals';
 
 import { FileSearchRequest } from '../../request/file';
 import { FileSearchResponse } from './index';
 
-jest.mock('../../../../../utils/sessionAssetUtils', () => ({
+jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: () => null,
 }));
 
@@ -50,9 +50,7 @@ const sampleSessionSearchResponse = {
 };
 
 const expectedSearchPathsIcon =
-  process.platform === 'win32'
-    ? '/icons/file-explorer-windows.svg'
-    : '/icons/finder-app-macos.png';
+  process.platform === 'win32' ? '/icons/file-explorer-windows.svg' : '/icons/finder-app-macos.png';
 
 const renderPreview = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -76,7 +74,9 @@ const renderPreview = async (element: ReactElement) => {
 
 describe('FileSearchPathsPreview', () => {
   it('renders a sample search_paths request with the Finder icon', async () => {
-    const { host, cleanup } = await renderPreview(<FileSearchRequest args={sampleSearchPathsRequestArgs} />);
+    const { host, cleanup } = await renderPreview(
+      <FileSearchRequest args={sampleSearchPathsRequestArgs} />
+    );
 
     expect(host.textContent).toContain(sampleSearchPathsRequestArgs.file_pattern);
 
@@ -101,7 +101,9 @@ describe('FileSearchPathsPreview', () => {
   });
 
   it('redacts session paths in search request text', async () => {
-    const { host, cleanup } = await renderPreview(<FileSearchRequest args={sampleSessionSearchArgs} />);
+    const { host, cleanup } = await renderPreview(
+      <FileSearchRequest args={sampleSessionSearchArgs} />
+    );
 
     expect(host.textContent).toContain('[session]/tool-use/files');
     expect(host.textContent).not.toContain('/agents/root-agent/sessions/session-123');

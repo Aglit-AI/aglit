@@ -1,5 +1,5 @@
 import { SecureImage } from '@/components/shared/SecureMedia';
-import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import { memo, useMemo, useState } from 'react';
 

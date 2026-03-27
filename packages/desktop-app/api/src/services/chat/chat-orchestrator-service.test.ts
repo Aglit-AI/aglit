@@ -137,6 +137,9 @@ describe('chat-orchestrator invokeSession', () => {
   });
 
   afterEach(() => {
+    delete process.env.SERVER_HOST;
+    delete process.env.SERVER_PORT;
+    delete process.env.PORT;
     jest.restoreAllMocks();
   });
 
@@ -233,6 +236,89 @@ describe('chat-orchestrator invokeSession', () => {
       ])
     ).resolves.toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses 127.0.0.1 for internal session invocation when SERVER_HOST is wildcard', async () => {
+    process.env.SERVER_HOST = '0.0.0.0';
+    process.env.SERVER_PORT = '49117';
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'session_stop' })}\n\n`));
+        controller.close();
+      },
+    });
+
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    await expect(
+      orchestrator.invokeSession({
+        agentId: 'root-agent',
+        sessionId: 'test-session',
+        query: 'hello',
+        provider: 'gemini',
+      })
+    ).resolves.toBe(true);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:49117/chats/stream?agentId=root-agent',
+      expect.objectContaining({
+        method: 'POST',
+      })
+    );
+  });
+
+  it('uses the normalized internal server URL for hidden session invocation', async () => {
+    process.env.SERVER_HOST = '::';
+    process.env.PORT = '49222';
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              type: 'message_added',
+              message: {
+                role: 'assistant',
+                content: 'hidden response',
+              },
+            })}\n\n`
+          )
+        );
+        controller.close();
+      },
+    });
+
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    await expect(
+      orchestrator.invokeSessionHidden({
+        agentId: 'root-agent',
+        sessionId: 'hidden-session',
+        query: 'classify this',
+        provider: 'gemini',
+      })
+    ).resolves.toEqual({
+      success: true,
+      response: 'hidden response',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:49222/chats/stream?agentId=root-agent',
+      expect.objectContaining({
+        method: 'POST',
+      })
+    );
   });
 });
 

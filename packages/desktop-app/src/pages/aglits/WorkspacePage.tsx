@@ -1410,7 +1410,6 @@ export function WorkspacePage() {
   const buildDemoUrlForReference = useCallback(
     (workspaceId: string, options?: { apiKey?: string; demoFor?: string }) => {
       const params = new URLSearchParams();
-      params.set('workspaceId', workspaceId);
       if (demoAccountHash) {
         params.set('hash', demoAccountHash);
       }
@@ -1420,7 +1419,8 @@ export function WorkspacePage() {
       if (options?.demoFor?.trim()) {
         params.set('for', options.demoFor.trim());
       }
-      return `${demoOrigin.replace(/\/$/, '')}/remote-access/public?${params.toString()}`;
+      const query = params.toString();
+      return `${demoOrigin.replace(/\/$/, '')}/remote-access/workspaces/${encodeURIComponent(workspaceId)}${query ? `?${query}` : ''}`;
     },
     [demoAccountHash, demoOrigin]
   );

@@ -4,7 +4,7 @@ import {
   type HomePersonalizationPlayMusicDetail,
 } from '@/components/chat/dialog/homePersonalizationEvents';
 import { SecureAudio, SecureImage } from '@/components/shared/SecureMedia';
-import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import React from 'react';
 
@@ -82,6 +82,8 @@ type RenderedRailItem = {
   item: AglitCardRailItem;
   key: string;
 };
+
+type WheelLikeEvent = Pick<WheelEvent, 'shiftKey' | 'deltaX' | 'deltaY' | 'deltaMode'>;
 
 const resolveCardMediaUrl = (...candidates: Array<string | undefined>): string | undefined => {
   for (const candidate of candidates) {
@@ -1037,7 +1039,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     autoScrollResumeAtRef.current = Date.now() + 1400;
   }, []);
   const getWheelScrollDelta = React.useCallback(
-    (event: React.WheelEvent<HTMLDivElement>) => {
+    (event: WheelLikeEvent) => {
       if (event.shiftKey) {
         return event.deltaY;
       }
@@ -1072,6 +1074,48 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     []
   );
 
+  React.useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) {
+      return;
+    }
+
+    const handleWheel = (event: WheelEvent) => {
+      const maxScrollLeft = container.scrollWidth - container.clientWidth;
+      if (maxScrollLeft <= 0) {
+        return;
+      }
+      const scrollDelta = getWheelScrollDelta(event);
+      if (scrollDelta === 0) {
+        return;
+      }
+      if (
+        (scrollDelta < 0 && container.scrollLeft <= 0) ||
+        (scrollDelta > 0 && container.scrollLeft >= maxScrollLeft)
+      ) {
+        return;
+      }
+      const pixelDelta =
+        event.deltaMode === 1
+          ? scrollDelta * 40
+          : event.deltaMode === 2
+            ? scrollDelta * 400
+            : scrollDelta;
+      if (pixelDelta === 0) {
+        return;
+      }
+      autoScrollResumeAtRef.current = Date.now() + 1800;
+      container.scrollLeft += pixelDelta;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+    };
+  }, [getWheelScrollDelta]);
+
   if (visibleItems.length === 0) {
     return null;
   }
@@ -1090,40 +1134,6 @@ export const AglitCardRail = React.memo(function AglitCardRail({
       onPointerMove={trackInteraction}
       onPointerUp={event => endInteraction(event)}
       onPointerCancel={event => endInteraction(event)}
-      onWheel={event => {
-        const container = scrollRef.current;
-        if (!container) {
-          return;
-        }
-        const maxScrollLeft = container.scrollWidth - container.clientWidth;
-        if (maxScrollLeft <= 0) {
-          return;
-        }
-        const scrollDelta = getWheelScrollDelta(event);
-        if (scrollDelta === 0) {
-          return;
-        }
-        if (
-          (scrollDelta < 0 && container.scrollLeft <= 0) ||
-          (scrollDelta > 0 && container.scrollLeft >= maxScrollLeft)
-        ) {
-          return;
-        }
-        // Normalize deltaMode: 0=pixels (default), 1=lines (~40px), 2=pages
-        const pixelDelta =
-          event.deltaMode === 1
-            ? scrollDelta * 40
-            : event.deltaMode === 2
-              ? scrollDelta * 400
-              : scrollDelta;
-        if (pixelDelta === 0) {
-          return;
-        }
-        autoScrollResumeAtRef.current = Date.now() + 1800;
-        container.scrollLeft += pixelDelta;
-        event.preventDefault();
-        event.stopPropagation();
-      }}
     >
       <div
         ref={trackRef}

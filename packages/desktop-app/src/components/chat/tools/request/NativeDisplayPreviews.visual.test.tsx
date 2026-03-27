@@ -19,7 +19,7 @@ import { resolveToolAppIcon } from '../../shared/toolPresentationModel';
 const mockRootReactPath = path.resolve(__dirname, '../../../../../../../node_modules/react');
 jest.mock('react', () => jest.requireActual(mockRootReactPath));
 
-jest.mock('../../../../utils/sessionAssetUtils', () => ({
+jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>
     candidates.find((candidate): candidate is string => typeof candidate === 'string') ?? null,
 }));

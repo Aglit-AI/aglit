@@ -105,18 +105,8 @@ const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
     'view_r2',
     'view_zero_trust',
   ],
-  seed_custom_web_cnn: [
-    'latest_news',
-    'get_news_stores',
-    'get_news_article',
-    'get_news_articles',
-  ],
-  seed_custom_web_bbc: [
-    'latest_news',
-    'get_news_stores',
-    'get_news_article',
-    'get_news_articles',
-  ],
+  seed_custom_web_cnn: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
+  seed_custom_web_bbc: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   seed_custom_web_reuters: [
     'latest_news',
     'get_news_stores',
@@ -689,8 +679,8 @@ describe('global-skills-service seed skills', () => {
       getPackageResourcesPath(),
       JSON.stringify(
         {
-          'reference:aglref_fixture': {
-            id: 'aglref_fixture',
+          'reference:ws_fixture': {
+            id: 'ws_fixture',
             slug: 'fixture-aglit',
             displayName: 'Fixture Aglit',
             sourceType: 'local_path',
@@ -730,7 +720,7 @@ describe('global-skills-service seed skills', () => {
       expect(managed?.readOnly).toBe(true);
       expect(managed?.managedSource).toEqual(
         expect.objectContaining({
-          workspaceId: 'aglref_fixture',
+          workspaceId: 'ws_fixture',
           resourceType: 'skill',
         })
       );

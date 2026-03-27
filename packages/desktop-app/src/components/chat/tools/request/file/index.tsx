@@ -1,18 +1,18 @@
 /**
  * File tool request components
  */
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
 import { ShieldAlert } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
-import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
-import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { SecureImage } from '../../../../shared/SecureMedia';
+import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { RequestHeader } from '../../components/BaseToolPreview';
+import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolRequestProps } from '../../shared';
 
 function formatPath(path: string | undefined): string {
@@ -72,89 +72,93 @@ function resolvePreviewImageUrl(candidates: Array<string | undefined>): string |
 }
 
 // p1_file_view
-export const FileViewRequest = memo(({ args, result, _meta, agentId, sessionId }: ToolRequestProps) => {
-  const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const displayFilePath = redactSessionPathForDisplay(filePath);
-  const lineRangeStart =
-    typeof args.line_range_start === 'number' ? args.line_range_start : undefined;
-  const lineRangeEnd = typeof args.line_range_end === 'number' ? args.line_range_end : undefined;
-  const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const resultMeta =
-    result && typeof result === 'object' && '_meta' in result && result._meta
-      ? (result._meta as Record<string, unknown>)
-      : undefined;
-  const assetMetadata =
-    _meta?.assetEvent &&
-    typeof _meta.assetEvent === 'object' &&
-    'metadata' in _meta.assetEvent &&
-    _meta.assetEvent.metadata &&
-    typeof _meta.assetEvent.metadata === 'object'
-      ? (_meta.assetEvent.metadata as Record<string, unknown>)
-      : undefined;
-  const previewCandidates = [
-    typeof args.imagePath === 'string' ? args.imagePath : undefined,
-    typeof args.filePath === 'string' ? args.filePath : undefined,
-    typeof args.sessionAssetUri === 'string' ? args.sessionAssetUri : undefined,
-    typeof args.sessionReadPath === 'string' ? args.sessionReadPath : undefined,
-    typeof args.latestFramePath === 'string' ? args.latestFramePath : undefined,
-    typeof assetMetadata?.imagePath === 'string' ? assetMetadata.imagePath : undefined,
-    typeof assetMetadata?.sessionAssetUri === 'string' ? assetMetadata.sessionAssetUri : undefined,
-    typeof _meta?.imagePath === 'string' ? _meta.imagePath : undefined,
-    typeof _meta?.sessionAssetUri === 'string' ? _meta.sessionAssetUri : undefined,
-    typeof _meta?.sessionReadPath === 'string' ? _meta.sessionReadPath : undefined,
-    typeof resultMeta?.imagePath === 'string' ? resultMeta.imagePath : undefined,
-    typeof resultMeta?.sessionAssetUri === 'string' ? resultMeta.sessionAssetUri : undefined,
-    typeof resultMeta?.sessionReadPath === 'string' ? resultMeta.sessionReadPath : undefined,
-    filePath,
-  ];
-  const previewMimeType =
-    (typeof args.mimeType === 'string' ? args.mimeType : undefined) ??
-    (typeof _meta?.mimeType === 'string' ? _meta.mimeType : undefined) ??
-    (typeof resultMeta?.mimeType === 'string' ? resultMeta.mimeType : undefined);
-  const hostContextAgentId =
-    (typeof agentId === 'string' && agentId.trim().length > 0
-      ? agentId.trim()
-      : typeof _meta?.agentId === 'string' && _meta.agentId.trim().length > 0
-        ? _meta.agentId.trim()
-        : typeof args.agentId === 'string' && args.agentId.trim().length > 0
-          ? args.agentId.trim()
-          : null) ?? null;
-  const hostContextSessionId =
-    (typeof sessionId === 'string' && sessionId.trim().length > 0
-      ? sessionId.trim()
-      : typeof _meta?.sessionId === 'string' && _meta.sessionId.trim().length > 0
-        ? _meta.sessionId.trim()
-        : typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
-          ? args.sessionId.trim()
-          : null) ?? null;
-  const hostFileContext =
-    hostContextAgentId && hostContextSessionId
-      ? {
-          agentId: hostContextAgentId,
-          sessionId: hostContextSessionId,
-        }
-      : undefined;
-  const previewUrl = resolveFilePreviewUrlWithContext(previewCandidates, hostFileContext);
-  const metadataRows = [
-    { label: 'Start', value: lineRangeStart },
-    { label: 'End', value: lineRangeEnd },
-    { label: 'Window', value: windowId, mono: true },
-  ].filter(row => row.value !== undefined && row.value !== null);
-  return (
-    <div className="space-y-2">
-      <FilePreviewSurface filePath={filePath} sourceUrl={previewUrl} mimeType={previewMimeType} />
-      {displayFilePath && (
-        <div
-          className="overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-slate-300 font-mono"
-          title={displayFilePath}
-        >
-          {formatPath(displayFilePath)}
-        </div>
-      )}
-      {metadataRows.length > 0 ? <KeyValueGrid rows={metadataRows} /> : null}
-    </div>
-  );
-});
+export const FileViewRequest = memo(
+  ({ args, result, _meta, agentId, sessionId }: ToolRequestProps) => {
+    const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+    const displayFilePath = redactSessionPathForDisplay(filePath);
+    const lineRangeStart =
+      typeof args.line_range_start === 'number' ? args.line_range_start : undefined;
+    const lineRangeEnd = typeof args.line_range_end === 'number' ? args.line_range_end : undefined;
+    const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
+    const resultMeta =
+      result && typeof result === 'object' && '_meta' in result && result._meta
+        ? (result._meta as Record<string, unknown>)
+        : undefined;
+    const assetMetadata =
+      _meta?.assetEvent &&
+      typeof _meta.assetEvent === 'object' &&
+      'metadata' in _meta.assetEvent &&
+      _meta.assetEvent.metadata &&
+      typeof _meta.assetEvent.metadata === 'object'
+        ? (_meta.assetEvent.metadata as Record<string, unknown>)
+        : undefined;
+    const previewCandidates = [
+      typeof args.imagePath === 'string' ? args.imagePath : undefined,
+      typeof args.filePath === 'string' ? args.filePath : undefined,
+      typeof args.sessionAssetUri === 'string' ? args.sessionAssetUri : undefined,
+      typeof args.sessionReadPath === 'string' ? args.sessionReadPath : undefined,
+      typeof args.latestFramePath === 'string' ? args.latestFramePath : undefined,
+      typeof assetMetadata?.imagePath === 'string' ? assetMetadata.imagePath : undefined,
+      typeof assetMetadata?.sessionAssetUri === 'string'
+        ? assetMetadata.sessionAssetUri
+        : undefined,
+      typeof _meta?.imagePath === 'string' ? _meta.imagePath : undefined,
+      typeof _meta?.sessionAssetUri === 'string' ? _meta.sessionAssetUri : undefined,
+      typeof _meta?.sessionReadPath === 'string' ? _meta.sessionReadPath : undefined,
+      typeof resultMeta?.imagePath === 'string' ? resultMeta.imagePath : undefined,
+      typeof resultMeta?.sessionAssetUri === 'string' ? resultMeta.sessionAssetUri : undefined,
+      typeof resultMeta?.sessionReadPath === 'string' ? resultMeta.sessionReadPath : undefined,
+      filePath,
+    ];
+    const previewMimeType =
+      (typeof args.mimeType === 'string' ? args.mimeType : undefined) ??
+      (typeof _meta?.mimeType === 'string' ? _meta.mimeType : undefined) ??
+      (typeof resultMeta?.mimeType === 'string' ? resultMeta.mimeType : undefined);
+    const hostContextAgentId =
+      (typeof agentId === 'string' && agentId.trim().length > 0
+        ? agentId.trim()
+        : typeof _meta?.agentId === 'string' && _meta.agentId.trim().length > 0
+          ? _meta.agentId.trim()
+          : typeof args.agentId === 'string' && args.agentId.trim().length > 0
+            ? args.agentId.trim()
+            : null) ?? null;
+    const hostContextSessionId =
+      (typeof sessionId === 'string' && sessionId.trim().length > 0
+        ? sessionId.trim()
+        : typeof _meta?.sessionId === 'string' && _meta.sessionId.trim().length > 0
+          ? _meta.sessionId.trim()
+          : typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
+            ? args.sessionId.trim()
+            : null) ?? null;
+    const hostFileContext =
+      hostContextAgentId && hostContextSessionId
+        ? {
+            agentId: hostContextAgentId,
+            sessionId: hostContextSessionId,
+          }
+        : undefined;
+    const previewUrl = resolveFilePreviewUrlWithContext(previewCandidates, hostFileContext);
+    const metadataRows = [
+      { label: 'Start', value: lineRangeStart },
+      { label: 'End', value: lineRangeEnd },
+      { label: 'Window', value: windowId, mono: true },
+    ].filter(row => row.value !== undefined && row.value !== null);
+    return (
+      <div className="space-y-2">
+        <FilePreviewSurface filePath={filePath} sourceUrl={previewUrl} mimeType={previewMimeType} />
+        {displayFilePath && (
+          <div
+            className="overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-slate-300 font-mono"
+            title={displayFilePath}
+          >
+            {formatPath(displayFilePath)}
+          </div>
+        )}
+        {metadataRows.length > 0 ? <KeyValueGrid rows={metadataRows} /> : null}
+      </div>
+    );
+  }
+);
 FileViewRequest.displayName = 'FileViewRequest';
 
 // p1_file_write
@@ -387,13 +391,7 @@ FileAnnotateRequest.displayName = 'FileAnnotateRequest';
 
 // p1_file_search
 export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
-  const queryCandidates = [
-    args.pattern,
-    args.query,
-    args.file_pattern,
-    args.glob,
-    args.path,
-  ];
+  const queryCandidates = [args.pattern, args.query, args.file_pattern, args.glob, args.path];
   const query = queryCandidates.find(
     candidate => typeof candidate === 'string' && candidate.trim().length > 0
   ) as string | undefined;

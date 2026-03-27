@@ -1,4 +1,5 @@
 // Additional system request components - inline for efficiency
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -29,6 +30,8 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { SecureImage } from '../../../../shared/SecureMedia';
+import { normalizeToolIdentifier } from '../../../toolIdentifiers';
 import {
   BaseRequestPreview,
   CodeBlock,
@@ -36,9 +39,6 @@ import {
   RequestHeader,
 } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
-import { SecureImage } from '../../../../shared/SecureMedia';
-import { normalizeToolIdentifier } from '../../../toolIdentifiers';
 
 export { AddTodosRequest } from './AddTodosRequest';
 export { ViewTodosRequest } from './ViewTodosRequest';
@@ -164,7 +164,10 @@ const resolveUpdateHomeBackgroundPreview = ({
   args,
   agentId,
   sessionId,
-}: Pick<ToolRequestProps, 'args' | 'agentId' | 'sessionId'>): UpdateHomeBackgroundPreview | null => {
+}: Pick<
+  ToolRequestProps,
+  'args' | 'agentId' | 'sessionId'
+>): UpdateHomeBackgroundPreview | null => {
   const items = Array.isArray(args.items) ? args.items : [];
   if (items.length === 0) {
     return null;
@@ -186,7 +189,7 @@ const resolveUpdateHomeBackgroundPreview = ({
       ? 'video'
       : declaredMediaType === 'image'
         ? 'image'
-        : inferMediaTypeFromPath(thumbnailFilePath ?? filePath ?? assetUrl) ?? 'image';
+        : (inferMediaTypeFromPath(thumbnailFilePath ?? filePath ?? assetUrl) ?? 'image');
 
   const hostFileContext =
     typeof agentId === 'string' &&
@@ -343,7 +346,7 @@ export const ExecuteToolsRequest = memo(({ args, _meta }: ToolRequestProps) => {
       ? _meta.approvalStatus.trim().toLowerCase()
       : typeof (args as Record<string, unknown>).approvalStatus === 'string'
         ? ((args as Record<string, unknown>).approvalStatus as string).trim().toLowerCase()
-      : '';
+        : '';
   const pendingApprovalOnlyCalls = callRecords.filter(
     call => call.requiresApproval === true || call.requires_approval === true
   );

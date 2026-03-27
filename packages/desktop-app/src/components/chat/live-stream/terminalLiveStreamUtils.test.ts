@@ -1,9 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-jest.mock('../../../utils/sessionAssetUtils', () => ({
+jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: jest.fn(() => null),
-}));
-jest.mock('../../shared/SecureMedia', () => ({
   fetchTextWithSignedHeaders: jest.fn(),
 }));
 

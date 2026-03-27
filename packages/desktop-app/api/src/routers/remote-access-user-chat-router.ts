@@ -2062,7 +2062,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const originalUrl = req.originalUrl || req.url || '';
         const workspaceUrl = originalUrl.replace(
           /^\/remote-access\/user(?=\/|$)/,
-          '/remote-access/workspace'
+          '/remote-access/workspaces'
         );
         return res.redirect(307, workspaceUrl);
       }

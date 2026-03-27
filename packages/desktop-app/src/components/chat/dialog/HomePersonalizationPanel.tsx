@@ -1,5 +1,6 @@
 import { chatAPI } from '@/api/chat-api';
 import { AnchoredDialog, anchoredDialogTopSectionClassName } from '@/components/AnchoredDialog';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useRendererCoolingMode } from '@/hooks/useRendererCoolingMode';
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
@@ -12,7 +13,6 @@ import type { HomePersonalization } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { MapPin, Music4, Pause, Play, StepForward, X } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
 import { sanitizeDisplayLocationLabel } from './HomeBackgroundMetadata';
 import {

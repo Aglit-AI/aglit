@@ -4,12 +4,12 @@ import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
-jest.mock('../../../../../utils/sessionAssetUtils', () => ({
+import { ExecuteToolsRequest } from './index';
+
+jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>
     candidates.find((candidate): candidate is string => typeof candidate === 'string') ?? null,
 }));
-
-import { ExecuteToolsRequest } from './index';
 
 const renderRequest = async (element: ReactElement) => {
   const host = document.createElement('div');

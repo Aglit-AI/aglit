@@ -1,4 +1,6 @@
 /* eslint-disable max-lines */
+import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type {
@@ -11,7 +13,6 @@ import { Bot, MessageCircle, Paperclip, User } from 'lucide-react';
 
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
-import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';

@@ -10,6 +10,7 @@ import {
   clearPublicChatApiKey,
   getPublicChatApiKey,
   getRemoteUserAuthHeaders,
+  getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
   setDesktopDirectUrl,
   setPublicChatApiKey,
@@ -100,19 +101,19 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     }
     const pathname = window.location.pathname || '';
     return (
-      pathname === '/remote-access/workspace' || pathname.startsWith('/remote-access/workspace/')
+      pathname === '/remote-access/workspaces' || pathname.startsWith('/remote-access/workspaces/')
     );
   }, []);
 
   const remoteChatApiBasePath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return isWorkspaceSurface ? '/remote-access/workspace/api' : '/remote-access/public/api';
+      return isWorkspaceSurface ? '/remote-access/workspaces/api' : '/remote-access/public/api';
     }
     const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
-    return isWorkspaceSurface ? '/remote-access/workspace/api' : '/remote-access/public/api';
+    return isWorkspaceSurface ? '/remote-access/workspaces/api' : '/remote-access/public/api';
   }, [isWorkspaceSurface]);
 
   const isPublicChatMode = useMemo(() => {
@@ -128,8 +129,8 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     }
     const pathname = window.location.pathname || '';
     if (
-      pathname === '/remote-access/workspace' ||
-      pathname.startsWith('/remote-access/workspace/')
+      pathname === '/remote-access/workspaces' ||
+      pathname.startsWith('/remote-access/workspaces/')
     ) {
       return 'workspace';
     }
@@ -147,11 +148,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     if (typeof window === 'undefined') {
       return null;
     }
-    const value = new URLSearchParams(window.location.search).get('workspaceId');
-    if (!value || value.trim().length === 0) {
-      return null;
-    }
-    return value.trim();
+    return getRemoteWorkspaceIdFromLocation();
   }, []);
   const bootstrappedWorkspaceAccess = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -379,8 +376,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           query:
             typeof window !== 'undefined'
               ? {
-                  workspaceId:
-                    new URLSearchParams(window.location.search).get('workspaceId') || undefined,
+                  workspaceId: getRemoteWorkspaceIdFromLocation() || undefined,
                 }
               : undefined,
           headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },

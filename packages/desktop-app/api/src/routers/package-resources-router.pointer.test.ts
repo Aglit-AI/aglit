@@ -70,8 +70,8 @@ const { TaskService } = require('../services/task/task-service') as {
   TaskService: typeof import('../services/task/task-service').TaskService;
 };
 
-const GENERATED_REFERENCE_KEY_PATTERN = /^reference:aglref_[a-f0-9]{32}$/;
-const GENERATED_REFERENCE_ID_PATTERN = /^aglref_[a-f0-9]{32}$/;
+const GENERATED_REFERENCE_KEY_PATTERN = /^reference:ws_[a-f0-9]{32}$/;
+const GENERATED_REFERENCE_ID_PATTERN = /^ws_[a-f0-9]{32}$/;
 
 const createFixturePackage = (options?: {
   plainTasks?: boolean;
@@ -549,9 +549,9 @@ describe('package-resources router pointer mode', () => {
       origin: 'server' as const,
     };
 
-    await storage.put('package-resources', 'reference:aglref_team_alpha', {
+    await storage.put('package-resources', 'reference:ws_team_alpha', {
       ...baseRecord,
-      id: 'aglref_team_alpha',
+      id: 'ws_team_alpha',
       slug: 'alpha-workspace',
       displayName: 'Alpha Workspace',
       scopeType: 'team',
@@ -560,9 +560,9 @@ describe('package-resources router pointer mode', () => {
       organizationId: 'org-meridian',
       teamId: 'team-alpha',
     });
-    await storage.put('package-resources', 'reference:aglref_team_beta', {
+    await storage.put('package-resources', 'reference:ws_team_beta', {
       ...baseRecord,
-      id: 'aglref_team_beta',
+      id: 'ws_team_beta',
       slug: 'beta-workspace',
       displayName: 'Beta Workspace',
       scopeType: 'team',
@@ -571,33 +571,33 @@ describe('package-resources router pointer mode', () => {
       organizationId: 'org-meridian',
       teamId: 'team-beta',
     });
-    await storage.put('package-resources', 'reference:aglref_unscoped', {
+    await storage.put('package-resources', 'reference:ws_unscoped', {
       ...baseRecord,
-      id: 'aglref_unscoped',
+      id: 'ws_unscoped',
       slug: 'unscoped-workspace',
       displayName: 'Unscoped Workspace',
     });
 
     const scopedResponse = await request(app).get(
-      '/system/package-resources/references?workspaceId=aglref_team_alpha&teamId=team-alpha'
+      '/system/package-resources/references?workspaceId=ws_team_alpha&teamId=team-alpha'
     );
     expect(scopedResponse.status).toBe(200);
     expect(scopedResponse.body?.success).toBe(true);
     expect(scopedResponse.body?.references).toEqual([
       expect.objectContaining({
-        id: 'aglref_team_alpha',
+        id: 'ws_team_alpha',
         teamId: 'team-alpha',
       }),
     ]);
 
     const workspaceOnlyResponse = await request(app).get(
-      '/system/package-resources/references?workspaceId=aglref_unscoped'
+      '/system/package-resources/references?workspaceId=ws_unscoped'
     );
     expect(workspaceOnlyResponse.status).toBe(200);
     expect(workspaceOnlyResponse.body?.success).toBe(true);
     expect(workspaceOnlyResponse.body?.references).toEqual([
       expect.objectContaining({
-        id: 'aglref_unscoped',
+        id: 'ws_unscoped',
       }),
     ]);
   });
@@ -1000,8 +1000,8 @@ describe('package-resources router pointer mode', () => {
     const nowIso = new Date().toISOString();
     const sharedPrefix = 'import_conflict_';
 
-    await storage.put('package-resources', 'reference:aglref_conflict_a', {
-      id: 'aglref_conflict_a',
+    await storage.put('package-resources', 'reference:ws_conflict_a', {
+      id: 'ws_conflict_a',
       slug: 'aglit-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
@@ -1024,8 +1024,8 @@ describe('package-resources router pointer mode', () => {
         customTools: 1,
       },
     });
-    await storage.put('package-resources', 'reference:aglref_conflict_b', {
-      id: 'aglref_conflict_b',
+    await storage.put('package-resources', 'reference:ws_conflict_b', {
+      id: 'ws_conflict_b',
       slug: 'aglit-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
@@ -1057,8 +1057,8 @@ describe('package-resources router pointer mode', () => {
     expect(response.body.conflicts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          keptReferenceId: 'aglref_conflict_a',
-          discardedReferenceId: 'aglref_conflict_b',
+          keptReferenceId: 'ws_conflict_a',
+          discardedReferenceId: 'ws_conflict_b',
         }),
       ])
     );
@@ -1084,8 +1084,8 @@ describe('package-resources router pointer mode', () => {
     const packagePath = createFixturePackage();
     const nowIso = new Date().toISOString();
 
-    await storage.put('package-resources', 'reference:aglref_new', {
-      id: 'aglref_new',
+    await storage.put('package-resources', 'reference:ws_new', {
+      id: 'ws_new',
       slug: 'meridian-ai-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
@@ -1108,8 +1108,8 @@ describe('package-resources router pointer mode', () => {
         customTools: 1,
       },
     });
-    await storage.put('package-resources', 'reference:aglref_old', {
-      id: 'aglref_old',
+    await storage.put('package-resources', 'reference:ws_old', {
+      id: 'ws_old',
       slug: 'meridian-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
@@ -1142,7 +1142,7 @@ describe('package-resources router pointer mode', () => {
       expect.objectContaining({
         id: expect.stringMatching(/^import_new_/),
         source: expect.objectContaining({
-          workspaceId: 'aglref_new',
+          workspaceId: 'ws_new',
         }),
       })
     );
@@ -1257,8 +1257,8 @@ describe('package-resources router pointer mode', () => {
         )
       );
 
-      await storage.put('package-resources', 'reference:aglref_meridian_legacy', {
-        id: 'aglref_meridian_legacy',
+      await storage.put('package-resources', 'reference:ws_meridian_legacy', {
+        id: 'ws_meridian_legacy',
         slug: 'meridian-ai-workspace',
         displayName: 'Meridian',
         sourceType: 'local_path',
@@ -1296,7 +1296,7 @@ describe('package-resources router pointer mode', () => {
       expect(response.body.references).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            id: 'aglref_meridian_legacy',
+            id: 'ws_meridian_legacy',
             slug: 'meridian-ai-workspace',
             companyName: 'Meridian AI',
             companyLogoUrl: 'assets/company-logo.png',
@@ -1305,7 +1305,7 @@ describe('package-resources router pointer mode', () => {
       );
 
       const iconResponse = await request(app).get(
-        '/system/package-resources/references/aglref_meridian_legacy/icon'
+        '/system/package-resources/references/ws_meridian_legacy/icon'
       );
       expect(iconResponse.status).toBe(200);
       expect(iconResponse.headers['content-type']).toMatch(/^image\//);
@@ -1676,12 +1676,12 @@ describe('package-resources router pointer mode', () => {
           success: true,
           effectiveReferences: [
             {
-              id: 'aglref_server_pkg',
+              id: 'ws_server_pkg',
               scopeType: 'company',
               scopeId: 'meridian.ai',
               sourceType: 'zip_url',
               source:
-                'https://app.aglit.ai/api/users/me/aglits/references/aglref_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/aglits/references/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
               slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
@@ -1723,10 +1723,10 @@ describe('package-resources router pointer mode', () => {
         expect(syncResponse.body.references).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              id: 'aglref_server_pkg',
+              id: 'ws_server_pkg',
               sourceType: 'zip_url',
               sourceReference:
-                'https://app.aglit.ai/api/users/me/aglits/references/aglref_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/aglits/references/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
               scopeType: 'company',
               scopeId: 'meridian.ai',
             }),
@@ -1739,7 +1739,7 @@ describe('package-resources router pointer mode', () => {
         expect(listResponse.body.references).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              id: 'aglref_server_pkg',
+              id: 'ws_server_pkg',
               sourceType: 'zip_url',
             }),
           ])
@@ -1784,12 +1784,12 @@ describe('package-resources router pointer mode', () => {
             success: true,
             effectiveReferences: [
               {
-                id: 'aglref_server_pkg_fallback',
+                id: 'ws_server_pkg_fallback',
                 scopeType: 'company',
                 scopeId: 'meridian.ai',
                 sourceType: 'zip_url',
                 source:
-                  'https://app.aglit.ai/api/users/me/aglits/references/aglref_server_pkg_fallback/artifact?scopeType=company&scopeId=meridian.ai',
+                  'https://app.aglit.ai/api/users/me/aglits/references/ws_server_pkg_fallback/artifact?scopeType=company&scopeId=meridian.ai',
                 slug: 'meridian-ai-workspace',
                 displayName: 'Meridian Package',
                 version: '1.0.0',
@@ -1833,7 +1833,7 @@ describe('package-resources router pointer mode', () => {
         expect(syncResponse.body.references).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              id: 'aglref_server_pkg_fallback',
+              id: 'ws_server_pkg_fallback',
               sourceType: 'zip_url',
             }),
           ])
@@ -1878,7 +1878,7 @@ describe('package-resources router pointer mode', () => {
               scopeId: 'meridian.ai',
               sourceType: 'zip_url',
               source:
-                'https://app.aglit.ai/api/users/me/aglits/references/aglref_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/aglits/references/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
               slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
@@ -1935,7 +1935,7 @@ describe('package-resources router pointer mode', () => {
               importPrefix: firstReference.importPrefix,
               sourceType: 'zip_url',
               sourceReference:
-                'https://app.aglit.ai/api/users/me/aglits/references/aglref_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/aglits/references/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
             }),
           ])
         );
@@ -1948,7 +1948,7 @@ describe('package-resources router pointer mode', () => {
             ? listResponse.body.references.filter(
                 (entry: any) =>
                   entry.sourceReference ===
-                  'https://app.aglit.ai/api/users/me/aglits/references/aglref_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai'
+                  'https://app.aglit.ai/api/users/me/aglits/references/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai'
               )
             : []
         ).toHaveLength(1);
@@ -2253,8 +2253,8 @@ describe('package-resources router pointer mode', () => {
     );
 
     const nowIso = new Date().toISOString();
-    await storage.put('package-resources', 'reference:aglref_local_company_only', {
-      id: 'aglref_local_company_only',
+    await storage.put('package-resources', 'reference:ws_local_company_only', {
+      id: 'ws_local_company_only',
       slug: 'aglit-local',
       displayName: 'Aglit Local',
       sourceType: 'local_path',
@@ -2287,7 +2287,7 @@ describe('package-resources router pointer mode', () => {
 
     try {
       const response = await request(app).get(
-        '/system/package-resources/references/aglref_local_company_only/resources'
+        '/system/package-resources/references/ws_local_company_only/resources'
       );
       expect(response.status).toBe(200);
       expect(response.body?.success).toBe(true);
@@ -2596,7 +2596,7 @@ describe('package-resources router pointer mode', () => {
           success: true,
           effectiveReferences: [
             {
-              id: 'aglref_server_pkg_auto',
+              id: 'ws_server_pkg_auto',
               scopeType: 'company',
               scopeId: 'aglit.ai',
               sourceType: 'package',
@@ -2630,7 +2630,7 @@ describe('package-resources router pointer mode', () => {
         fetchMock.mock.calls.some(call => String(call[0] || '').includes('/users/me/aglits'))
       ).toBe(false);
 
-      const stored = await storage.get('package-resources', 'reference:aglref_server_pkg_auto');
+      const stored = await storage.get('package-resources', 'reference:ws_server_pkg_auto');
       expect(stored).toBeNull();
     } finally {
       (global as any).fetch = originalFetch;
@@ -2655,8 +2655,8 @@ describe('package-resources router pointer mode', () => {
     );
 
     const nowIso = new Date().toISOString();
-    await storage.put('package-resources', 'reference:aglref_internal_local', {
-      id: 'aglref_internal_local',
+    await storage.put('package-resources', 'reference:ws_internal_local', {
+      id: 'ws_internal_local',
       slug: 'aglit-workspace',
       packageName: '@aglit-ai/aglit-workspace',
       sourceType: 'package',
@@ -2686,7 +2686,7 @@ describe('package-resources router pointer mode', () => {
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
     expect(response.body.references).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: 'aglref_internal_local' })])
+      expect.arrayContaining([expect.objectContaining({ id: 'ws_internal_local' })])
     );
   });
 

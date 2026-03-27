@@ -1,3 +1,5 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
@@ -46,7 +48,6 @@ import {
 import { getAssetPath } from '../../../utils/assets';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';

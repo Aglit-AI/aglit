@@ -255,6 +255,13 @@ function extractOptionalQueryString(value: unknown): string | null {
 }
 
 function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
+  const fromParams = extractOptionalQueryString(
+    (req.params as Record<string, unknown> | undefined)?.workspaceId
+  );
+  if (fromParams) {
+    return fromParams;
+  }
+
   const fromQuery = extractOptionalQueryString(req.query?.workspaceId);
   if (fromQuery) {
     return fromQuery;
@@ -276,8 +283,39 @@ function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
       if (fromReferer) {
         return fromReferer;
       }
+      const fromRefererPath = refererUrl.pathname.match(/^\/remote-access\/workspaces\/([^/?#]+)/);
+      if (fromRefererPath?.[1]) {
+        try {
+          return decodeURIComponent(fromRefererPath[1]).trim() || null;
+        } catch {
+          return fromRefererPath[1].trim() || null;
+        }
+      }
     } catch {
       // Ignore malformed referer.
+    }
+  }
+
+  const originalUrl =
+    typeof req.originalUrl === 'string'
+      ? req.originalUrl
+      : typeof req.url === 'string'
+        ? req.url
+        : '';
+  if (originalUrl) {
+    const match = originalUrl.match(/^\/remote-access\/workspaces\/([^/?#]+)/);
+    if (match?.[1]) {
+      try {
+        const decoded = decodeURIComponent(match[1]).trim();
+        if (decoded) {
+          return decoded;
+        }
+      } catch {
+        const trimmed = match[1].trim();
+        if (trimmed) {
+          return trimmed;
+        }
+      }
     }
   }
 

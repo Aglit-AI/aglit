@@ -118,15 +118,15 @@ describe('remote-api-access-security-middleware demo fallback', () => {
   it('allows demo fallback requests with workspaceId even when agent is not published', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
     (mockStorageManager.get as any).mockResolvedValue({
-      id: 'aglref_demo_123',
+      id: 'ws_demo_123',
       enabled: true,
       primaryAssistantAgentId: 'longitude-labs-agent',
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?workspaceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=ws_demo_123',
       headers: { host: 'u123456789ab.demo.aglit.ai' },
-      query: { workspaceId: 'aglref_demo_123' },
+      query: { workspaceId: 'ws_demo_123' },
     });
 
     expect(next).toHaveBeenCalledTimes(1);
@@ -137,19 +137,19 @@ describe('remote-api-access-security-middleware demo fallback', () => {
   it('allows demo fallback when original host is demo but forwarded host is backend target', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
     (mockStorageManager.get as any).mockResolvedValue({
-      id: 'aglref_demo_123',
+      id: 'ws_demo_123',
       enabled: true,
       primaryAssistantAgentId: 'longitude-labs-agent',
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?workspaceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=ws_demo_123',
       headers: {
         host: 'localhost:49218',
         'x-forwarded-host': 'localhost:49218',
         'x-aglit-original-host': 'u123456789ab.demo.aglit.ai',
       },
-      query: { workspaceId: 'aglref_demo_123' },
+      query: { workspaceId: 'ws_demo_123' },
     });
 
     expect(next).toHaveBeenCalledTimes(1);
@@ -161,17 +161,17 @@ describe('remote-api-access-security-middleware demo fallback', () => {
   it('prefers demo fallback for workspaceId on localhost when subdomain resolves non-public agent', async () => {
     (mockGetResolvedAgentId as any).mockResolvedValue('some-non-public-agent');
     (mockStorageManager.get as any).mockResolvedValue({
-      id: 'aglref_demo_123',
+      id: 'ws_demo_123',
       enabled: true,
       primaryAssistantAgentId: 'longitude-labs-agent',
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?workspaceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=ws_demo_123',
       headers: {
         host: 'localhost:49218',
       },
-      query: { workspaceId: 'aglref_demo_123' },
+      query: { workspaceId: 'ws_demo_123' },
     });
 
     expect(next).toHaveBeenCalledTimes(1);
@@ -181,11 +181,11 @@ describe('remote-api-access-security-middleware demo fallback', () => {
 
   it('still blocks unpublished agent when agentId is explicitly provided', async () => {
     const { res, next } = await invoke({
-      originalUrl: '/?agentId=root-agent&workspaceId=aglref_demo_123',
+      originalUrl: '/?agentId=root-agent&workspaceId=ws_demo_123',
       headers: { host: 'demo.aglit.ai' },
       query: {
         agentId: 'root-agent',
-        workspaceId: 'aglref_demo_123',
+        workspaceId: 'ws_demo_123',
       },
     });
 
@@ -198,9 +198,9 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
 
     const { res, next } = await invoke({
-      originalUrl: '/?workspaceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=ws_demo_123',
       headers: { host: 'example.com' },
-      query: { workspaceId: 'aglref_demo_123' },
+      query: { workspaceId: 'ws_demo_123' },
     });
 
     expect(next).not.toHaveBeenCalled();
@@ -211,7 +211,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
   it('validates reference-scoped api keys on demo fallback routes', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
     (mockStorageManager.get as any).mockResolvedValue({
-      id: 'aglref_demo_123',
+      id: 'ws_demo_123',
       enabled: true,
       primaryAssistantAgentId: 'longitude-labs-agent',
     });
@@ -223,12 +223,12 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     const { req, res, next } = await invoke({
       method: 'POST',
       path: '/chats/auth',
-      originalUrl: '/chats/auth?workspaceId=aglref_demo_123',
+      originalUrl: '/chats/auth?workspaceId=ws_demo_123',
       headers: {
         host: 'u123456789ab.demo.aglit.ai',
         'x-api-key': 'sk_demo_reference_key',
       },
-      query: { workspaceId: 'aglref_demo_123' },
+      query: { workspaceId: 'ws_demo_123' },
       body: { apiKey: 'sk_demo_reference_key' },
     });
 
@@ -238,7 +238,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
       expect.objectContaining({
         agentId: 'longitude-labs-agent',
         apiKey: 'sk_demo_reference_key',
-        expectedReferenceId: 'aglref_demo_123',
+        expectedReferenceId: 'ws_demo_123',
       })
     );
     expect(res.status).not.toHaveBeenCalledWith(401);
@@ -247,7 +247,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
   it('rejects invalid reference-scoped api keys on demo fallback routes', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
     (mockStorageManager.get as any).mockResolvedValue({
-      id: 'aglref_demo_123',
+      id: 'ws_demo_123',
       enabled: true,
       primaryAssistantAgentId: 'longitude-labs-agent',
     });
@@ -259,12 +259,12 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     const { res, next } = await invoke({
       method: 'POST',
       path: '/chats/auth',
-      originalUrl: '/chats/auth?workspaceId=aglref_demo_123',
+      originalUrl: '/chats/auth?workspaceId=ws_demo_123',
       headers: {
         host: 'u123456789ab.demo.aglit.ai',
         'x-api-key': 'sk_invalid_reference_key',
       },
-      query: { workspaceId: 'aglref_demo_123' },
+      query: { workspaceId: 'ws_demo_123' },
       body: { apiKey: 'sk_invalid_reference_key' },
     });
 
@@ -276,14 +276,14 @@ describe('remote-api-access-security-middleware demo fallback', () => {
   it('falls back to root-agent when the reference has no primary assistant configured', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
     (mockStorageManager.get as any).mockResolvedValue({
-      id: 'aglref_demo_123',
+      id: 'ws_demo_123',
       enabled: true,
     });
 
     const { req, next } = await invoke({
-      originalUrl: '/?workspaceId=aglref_demo_123',
+      originalUrl: '/?workspaceId=ws_demo_123',
       headers: { host: 'localhost:49218' },
-      query: { workspaceId: 'aglref_demo_123' },
+      query: { workspaceId: 'ws_demo_123' },
     });
 
     expect(next).toHaveBeenCalledTimes(1);

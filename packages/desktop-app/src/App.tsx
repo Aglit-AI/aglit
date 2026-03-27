@@ -471,8 +471,8 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     (((window as any).__CHAT_MODE__ === 'public' ||
       window.location.pathname === '/remote-access/public' ||
       window.location.pathname.startsWith('/remote-access/public/') ||
-      window.location.pathname === '/remote-access/workspace' ||
-      window.location.pathname.startsWith('/remote-access/workspace/')) ??
+      window.location.pathname === '/remote-access/workspaces' ||
+      window.location.pathname.startsWith('/remote-access/workspaces/')) ??
       false);
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);

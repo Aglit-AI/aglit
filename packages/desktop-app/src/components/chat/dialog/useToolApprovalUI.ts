@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { createToolPresentation, deriveStreamTitle, getToolSchema } from '@aglit-ai/types';
 import { deriveStreamTargetHints, getStreamTitle } from '../../../stores/liveStreamStore';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import {
   computeClickOverlay,

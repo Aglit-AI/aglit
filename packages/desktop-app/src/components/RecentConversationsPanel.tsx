@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import React, { memo } from 'react';
@@ -28,7 +29,6 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
-import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { resolveToolReason } from './chat/utils/toolReason';

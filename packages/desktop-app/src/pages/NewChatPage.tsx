@@ -11,7 +11,8 @@ import {
   SKETCH_WINDOW_NAME,
   createSketchCanvasId,
 } from '@/components/chat/sketch/sketchConstants';
-import { getScopedPackageResourceUrl } from '@/config/api';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { getRemoteWorkspaceIdFromLocation, getScopedPackageResourceUrl } from '@/config/api';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
@@ -91,7 +92,6 @@ import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
 } from '../utils/remoteScopedNavigation';
-import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 
@@ -786,10 +786,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (typeof window === 'undefined') {
       return null;
     }
-    const queryValue = new URLSearchParams(window.location.search).get('workspaceId');
-    return typeof queryValue === 'string' && queryValue.trim().length > 0
-      ? queryValue.trim()
-      : null;
+    return getRemoteWorkspaceIdFromLocation();
   }, [activeWorkspaceAccess?.workspaceId]);
   const {
     canShowWorkspaceSelector,

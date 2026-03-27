@@ -1,20 +1,19 @@
-import path from 'node:path';
-
 import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
+import path from 'node:path';
+
+import { CustomToolRequest, hasRenderableCustomToolRequest } from './CustomToolRequest';
 
 const mockRootReactPath = path.resolve(__dirname, '../../../../../../../../node_modules/react');
 jest.mock('react', () => jest.requireActual(mockRootReactPath));
 
-jest.mock('../../../../../utils/sessionAssetUtils', () => ({
+jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>
     candidates.find((candidate): candidate is string => typeof candidate === 'string') ?? null,
 }));
-
-import { CustomToolRequest, hasRenderableCustomToolRequest } from './CustomToolRequest';
 
 const renderRequest = async (element: ReactElement) => {
   const host = document.createElement('div');

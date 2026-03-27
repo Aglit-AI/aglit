@@ -280,8 +280,8 @@ const isWorkspaceScopedRequest = (req: RemoteAccessRequest): boolean => {
   const baseUrl = typeof req.baseUrl === 'string' ? req.baseUrl : '';
   const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : '';
   return (
-    baseUrl.startsWith('/remote-access/workspace') ||
-    originalUrl.startsWith('/remote-access/workspace')
+    baseUrl.startsWith('/remote-access/workspaces') ||
+    originalUrl.startsWith('/remote-access/workspaces')
   );
 };
 
@@ -458,6 +458,24 @@ const extractExpectedAglitReferenceId = (
   req: RemoteAccessRequest,
   body?: unknown
 ): string | undefined => {
+  const readPathnameValue = (pathname: string): string | undefined => {
+    const match = pathname.match(/^\/remote-access\/workspaces\/([^/?#]+)/);
+    if (!match?.[1]) {
+      return undefined;
+    }
+    try {
+      const decoded = decodeURIComponent(match[1]).trim();
+      return decoded.length > 0 ? decoded : undefined;
+    } catch {
+      const trimmed = match[1].trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    }
+  };
+
+  if (typeof req.params?.workspaceId === 'string' && req.params.workspaceId.trim().length > 0) {
+    return req.params.workspaceId.trim();
+  }
+
   const rawQuery = req.query?.workspaceId;
   const queryValue = Array.isArray(rawQuery) ? rawQuery[0] : rawQuery;
   if (typeof queryValue === 'string' && queryValue.trim().length > 0) {
@@ -472,6 +490,35 @@ const extractExpectedAglitReferenceId = (
     (body as { workspaceId: string }).workspaceId.trim().length > 0
   ) {
     return (body as { workspaceId: string }).workspaceId.trim();
+  }
+
+  const refererHeader = req.headers?.referer;
+  if (typeof refererHeader === 'string') {
+    try {
+      const refererUrl = new URL(refererHeader);
+      const fromReferer = readPathnameValue(refererUrl.pathname);
+      if (fromReferer) {
+        return fromReferer;
+      }
+    } catch {
+      // Ignore malformed referer.
+    }
+  }
+
+  const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : req.url;
+  if (typeof originalUrl === 'string' && originalUrl.length > 0) {
+    try {
+      const parsed = new URL(originalUrl, 'http://localhost');
+      const fromPath = readPathnameValue(parsed.pathname);
+      if (fromPath) {
+        return fromPath;
+      }
+    } catch {
+      const fromPath = readPathnameValue(originalUrl);
+      if (fromPath) {
+        return fromPath;
+      }
+    }
   }
 
   return undefined;
@@ -1614,93 +1661,97 @@ export function createRemoteAccessScopedChatRouters(
     })
   );
 
-  staticRouter.get('/', remoteChatSecurity, async (req: RemoteAccessRequest, res: Response) => {
-    const host = req.get('Host');
-    console.log(`💬 [PublicChat] Chat page request from: ${host}`);
+  staticRouter.get(
+    ['/', '/:workspaceId'],
+    remoteChatSecurity,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const host = req.get('Host');
+      console.log(`💬 [PublicChat] Chat page request from: ${host}`);
 
-    try {
-      const agentId = req.agentId!;
-      const agent = req.agent!;
-      const host = req.get('Host') ?? undefined;
-      const { chatConfig, fullAgentConfig } =
-        await RemoteAccessChatPageService.loadChatResources(agentId);
-      const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
-        req,
-        chatConfig
-      );
-      const workspaceAuthenticatedEmail =
-        isWorkspaceScope && typeof req.remoteUser?.email === 'string'
-          ? req.remoteUser.email.trim().toLowerCase()
-          : null;
-
-      const { apiKey, sessionId } = await resolveSessionApiKey(req, res);
-      const session = sessionId
-        ? getRemoteAccessService().validatePublicChatSession(agentId, sessionId)
-        : null;
-      let aglitAccess: AglitReferenceAccess | null = referenceAccess;
-
-      if (workspaceAuthenticatedEmail) {
-        aglitAccess = referenceAccess;
-      } else if (authMode === 'api_key' && apiKey) {
-        const validation = await validatePublicChatApiKey(
-          agentId,
-          apiKey,
-          extractExpectedAglitReferenceId(req)
+      try {
+        const agentId = req.agentId!;
+        const agent = req.agent!;
+        const host = req.get('Host') ?? undefined;
+        const { chatConfig, fullAgentConfig } =
+          await RemoteAccessChatPageService.loadChatResources(agentId);
+        const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
+          req,
+          chatConfig
         );
-        if (!validation.isValid) {
-          const remoteAccessService = getRemoteAccessService();
+        const workspaceAuthenticatedEmail =
+          isWorkspaceScope && typeof req.remoteUser?.email === 'string'
+            ? req.remoteUser.email.trim().toLowerCase()
+            : null;
+
+        const { apiKey, sessionId } = await resolveSessionApiKey(req, res);
+        const session = sessionId
+          ? getRemoteAccessService().validatePublicChatSession(agentId, sessionId)
+          : null;
+        let aglitAccess: AglitReferenceAccess | null = referenceAccess;
+
+        if (workspaceAuthenticatedEmail) {
+          aglitAccess = referenceAccess;
+        } else if (authMode === 'api_key' && apiKey) {
+          const validation = await validatePublicChatApiKey(
+            agentId,
+            apiKey,
+            extractExpectedAglitReferenceId(req)
+          );
+          if (!validation.isValid) {
+            const remoteAccessService = getRemoteAccessService();
+            if (sessionId) {
+              remoteAccessService.revokePublicChatSession(agentId, sessionId);
+            }
+            RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Invalid API key',
+            });
+          }
+          aglitAccess = validation.aglitAccess ?? referenceAccess ?? null;
+        } else if (authMode === 'api_key' && !apiKey) {
+          console.log('🔐 [PublicChat] No API key provided; page will render login prompt.');
+        } else if (
+          authMode === 'email' &&
+          session &&
+          (session.authMode !== 'email' ||
+            !session.authenticatedEmail ||
+            !isAllowedEmailForPatterns(session.authenticatedEmail, allowedEmailPatterns))
+        ) {
           if (sessionId) {
-            remoteAccessService.revokePublicChatSession(agentId, sessionId);
+            getRemoteAccessService().revokePublicChatSession(agentId, sessionId);
           }
           RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-          return res.status(401).json({
-            error: 'Unauthorized',
-            message: 'Invalid API key',
+        }
+
+        // Note: We intentionally do NOT set activeSessionId here.
+        // The sessionId from resolveSessionApiKey is the AUTH session ID (cookie-based),
+        // not a conversation session ID. Setting it would cause the client to try to
+        // load a non-existent conversation. Conversation sessions are created via
+        // POST /chats/init and managed by the client.
+
+        const renderAgent = fullAgentConfig ?? agent;
+        await RemoteAccessChatPageService.renderChatPage({
+          agentId,
+          agent: renderAgent,
+          chatConfig,
+          res,
+          scope: pageScope,
+          aglitAccess,
+        });
+      } catch (error) {
+        console.error('❌ [PublicChat] Error serving chat page:', error);
+        if (error instanceof Error && error.message === 'Failed to load chat interface') {
+          res.status(500).send('Failed to load chat interface');
+        } else {
+          res.status(500).json({
+            error: 'chat_render_failed',
+            message: 'Failed to render chat page',
           });
         }
-        aglitAccess = validation.aglitAccess ?? referenceAccess ?? null;
-      } else if (authMode === 'api_key' && !apiKey) {
-        console.log('🔐 [PublicChat] No API key provided; page will render login prompt.');
-      } else if (
-        authMode === 'email' &&
-        session &&
-        (session.authMode !== 'email' ||
-          !session.authenticatedEmail ||
-          !isAllowedEmailForPatterns(session.authenticatedEmail, allowedEmailPatterns))
-      ) {
-        if (sessionId) {
-          getRemoteAccessService().revokePublicChatSession(agentId, sessionId);
-        }
-        RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-      }
-
-      // Note: We intentionally do NOT set activeSessionId here.
-      // The sessionId from resolveSessionApiKey is the AUTH session ID (cookie-based),
-      // not a conversation session ID. Setting it would cause the client to try to
-      // load a non-existent conversation. Conversation sessions are created via
-      // POST /chats/init and managed by the client.
-
-      const renderAgent = fullAgentConfig ?? agent;
-      await RemoteAccessChatPageService.renderChatPage({
-        agentId,
-        agent: renderAgent,
-        chatConfig,
-        res,
-        scope: pageScope,
-        aglitAccess,
-      });
-    } catch (error) {
-      console.error('❌ [PublicChat] Error serving chat page:', error);
-      if (error instanceof Error && error.message === 'Failed to load chat interface') {
-        res.status(500).send('Failed to load chat interface');
-      } else {
-        res.status(500).json({
-          error: 'chat_render_failed',
-          message: 'Failed to render chat page',
-        });
       }
     }
-  });
+  );
 
   // Stop a running chat session
   apiRouter.post(

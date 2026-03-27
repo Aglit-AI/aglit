@@ -1,3 +1,5 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import * as THREE from 'three';
@@ -5,8 +7,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 
 type ModelKind = 'gltf' | 'stl' | 'fbx';
 

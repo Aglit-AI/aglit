@@ -546,7 +546,7 @@ const ALLOWED_WEBSOCKET_PATHS = new Set([
   '/voice/ws',
   '/remote-access/user/api/voice/ws',
   '/remote-access/public/api/voice/ws',
-  '/remote-access/workspace/api/voice/ws',
+  '/remote-access/workspaces/api/voice/ws',
 ]);
 
 /**
@@ -2775,13 +2775,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     !url.searchParams.get('agentId')?.trim() &&
     (url.pathname === '/remote-access/user' || url.pathname.startsWith('/remote-access/user/'));
   if (isWorkspaceAliasRequest) {
-    url.pathname = url.pathname.replace('/remote-access/user', '/remote-access/workspace');
+    url.pathname = url.pathname.replace('/remote-access/user', '/remote-access/workspaces');
   }
   const isAuthRequest =
     url.pathname === '/remote-access/user/api/chats/auth' ||
-    url.pathname === '/remote-access/workspace/api/chats/auth';
+    url.pathname === '/remote-access/workspaces/api/chats/auth';
   const isRemoteUserPath = url.pathname.startsWith('/remote-access/user');
-  const isWorkspacePath = url.pathname.startsWith('/remote-access/workspace');
+  const isWorkspacePath = url.pathname.startsWith('/remote-access/workspaces');
   const userChatMatch = url.pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?$/);
   if (userChatMatch) {
     const agentIdFromPath = decodeURIComponent(userChatMatch[1] ?? '').trim();
@@ -2844,11 +2844,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     '/remote-access/user/api/chats/search',
     '/remote-access/user/api/chats/stream',
     '/remote-access/user/api/chats/active',
-    '/remote-access/workspace/api/chats',
-    '/remote-access/workspace/api/chats/auth',
-    '/remote-access/workspace/api/chats/search',
-    '/remote-access/workspace/api/chats/stream',
-    '/remote-access/workspace/api/chats/active',
+    '/remote-access/workspaces/api/chats',
+    '/remote-access/workspaces/api/chats/auth',
+    '/remote-access/workspaces/api/chats/search',
+    '/remote-access/workspaces/api/chats/stream',
+    '/remote-access/workspaces/api/chats/active',
   ]);
   const isAgentOptional = agentOptionalPaths.has(url.pathname);
   const shouldIgnoreAgentCookieForRouting = isAgentOptional;
@@ -3215,7 +3215,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   if (
     (url.pathname === '/remote-access/user/api/chats/auth' ||
-      url.pathname === '/remote-access/workspace/api/chats/auth') &&
+      url.pathname === '/remote-access/workspaces/api/chats/auth') &&
     !agentId
   ) {
     const authMethod = c.req.raw.method.toUpperCase();

@@ -14,7 +14,7 @@ jest.mock('@/i18n', () => ({
   }),
 }));
 
-jest.mock('../../../../../utils/sessionAssetUtils', () => ({
+jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: () => null,
 }));
 

@@ -829,11 +829,11 @@ function createImportPrefixFromReferenceId(workspaceId: string): string {
 }
 
 function createGeneratedReferenceId(): string {
-  return `aglref_${randomUUID().replace(/-/g, '')}`;
+  return `ws_${randomUUID().replace(/-/g, '')}`;
 }
 
 function createDeterministicReferenceIdFromSeed(seed: string): string {
-  return `aglref_${createHash('sha256').update(seed).digest('hex').slice(0, 32)}`;
+  return `ws_${createHash('sha256').update(seed).digest('hex').slice(0, 32)}`;
 }
 
 function expandHomePath(inputPath: string): string {

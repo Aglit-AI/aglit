@@ -728,6 +728,29 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     ).toBe(false);
   });
 
+  it('never requires approval for p1_custom describe', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+
+    expect(
+      service.toolRequiresApproval(
+        { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+        p1CustomTool,
+        'p1_custom',
+        'all',
+        {
+          action: 'describe',
+          search: 'chatgpt',
+        }
+      )
+    ).toBe(false);
+  });
+
   it('never requires approval for execute_tools child p1_custom get_schema', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
@@ -738,6 +761,22 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
       args: {
         action: 'get_schema',
         x_aglit_tool_name: 'custom_web_google_sheets',
+      },
+    });
+
+    expect(requiresApproval).toBe(false);
+  });
+
+  it('never requires approval for execute_tools child p1_custom describe', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    const requiresApproval = await service.executeToolsChildRequiresApproval({
+      agentId: 'root-agent',
+      toolName: 'p1_custom',
+      args: {
+        action: 'describe',
+        search: 'chatgpt',
       },
     });
 

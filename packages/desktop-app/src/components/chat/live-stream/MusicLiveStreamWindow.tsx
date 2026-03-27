@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -6,7 +7,6 @@ import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import { Pause, Play } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureAudio } from '../../shared/SecureMedia';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowBaseProps } from './live-stream-props';

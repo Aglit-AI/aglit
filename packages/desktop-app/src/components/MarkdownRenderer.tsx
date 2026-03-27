@@ -1,3 +1,5 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
@@ -13,7 +15,6 @@ import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
 
 import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
-import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 import { Dialog } from './Dialog';
 import { cn } from './layouts/typography';
 import { SecureImage } from './shared/SecureMedia';

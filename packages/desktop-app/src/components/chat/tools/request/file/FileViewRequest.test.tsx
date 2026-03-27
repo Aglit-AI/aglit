@@ -5,11 +5,8 @@ import { FileViewRequest } from './index';
 
 const mockResolveSessionAssetSrc = jest.fn();
 
-jest.mock('../../../../../utils/sessionAssetUtils', () => ({
+jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (...args: unknown[]) => mockResolveSessionAssetSrc(...args),
-}));
-
-jest.mock('../../../../shared/SecureMedia', () => ({
   SecureImage: ({ src, alt, className }: { src?: string; alt?: string; className?: string }) => (
     <img src={src} alt={alt ?? ''} className={className} />
   ),
@@ -27,7 +24,9 @@ describe('FileViewRequest image preview', () => {
   });
 
   it('does not render preview when resolver returns a raw host URL', () => {
-    mockResolveSessionAssetSrc.mockReturnValue('http://localhost:5173/Users/allen/Pictures/test.jpeg');
+    mockResolveSessionAssetSrc.mockReturnValue(
+      'http://localhost:5173/Users/allen/Pictures/test.jpeg'
+    );
 
     const { container } = render(
       <FileViewRequest
@@ -66,7 +65,9 @@ describe('FileViewRequest image preview', () => {
   });
 
   it('does not render preview for unresolved Windows absolute paths', () => {
-    mockResolveSessionAssetSrc.mockReturnValue('http://localhost:5173/C:/Users/allen/Pictures/test.jpeg');
+    mockResolveSessionAssetSrc.mockReturnValue(
+      'http://localhost:5173/C:/Users/allen/Pictures/test.jpeg'
+    );
 
     const { container } = render(
       <FileViewRequest
@@ -90,8 +91,7 @@ describe('FileViewRequest image preview', () => {
       <FileViewRequest
         args={{
           action: 'view',
-          file_path:
-            '/Users/allen/Library/Application Support/data.full-response.json',
+          file_path: '/Users/allen/Library/Application Support/data.full-response.json',
         }}
         agentId="root-agent"
         sessionId="session-123"

@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -5,7 +6,6 @@ import { memo } from 'react';
 import { CheckCircle, ExternalLink, XCircle } from 'lucide-react';
 
 import { openExternalUrl } from '../../../../../utils/externalLinks';
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 

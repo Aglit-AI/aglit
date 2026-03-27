@@ -75,8 +75,8 @@ const isPublicRemoteTerminalSurface = (): boolean => {
   return (
     pathname === '/remote-access/public' ||
     pathname.startsWith('/remote-access/public/') ||
-    pathname === '/remote-access/workspace' ||
-    pathname.startsWith('/remote-access/workspace/')
+    pathname === '/remote-access/workspaces' ||
+    pathname.startsWith('/remote-access/workspaces/')
   );
 };
 

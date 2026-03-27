@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -30,7 +31,6 @@ import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { signUrl } from '../../../utils/requestSigning';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';

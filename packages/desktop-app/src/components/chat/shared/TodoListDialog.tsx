@@ -4,6 +4,7 @@
  * Extracted from ChatInputPanel to reduce prop count.
  * Displays the session todo list in a dialog.
  */
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
@@ -39,7 +40,6 @@ import {
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import {
   AnchoredDialog,
   anchoredDialogPrimaryButtonClassName,
@@ -875,7 +875,9 @@ export const TodoListDialog = memo(function TodoListDialog({
                   </div>
                 </div>
               ) : (
-                <div className={`${glassSurfaceClassName} px-3 py-8 text-center text-[11px] text-slate-300/80`}>
+                <div
+                  className={`${glassSurfaceClassName} px-3 py-8 text-center text-[11px] text-slate-300/80`}
+                >
                   <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.16),transparent_34%)]" />
                   <div className="relative">{t('chat.noTasksYet')}</div>
                 </div>

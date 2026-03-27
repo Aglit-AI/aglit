@@ -1,9 +1,10 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { memo, useEffect, useState } from 'react';
 
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { AnchoredDialog } from '../../../../AnchoredDialog';
-import { AttachmentPill } from '../../../shared/AttachmentPill';
 import { SecureImage } from '../../../../shared/SecureMedia';
+import { AttachmentPill } from '../../../shared/AttachmentPill';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
@@ -276,13 +277,7 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
         previewKeys: preview ? Object.keys(preview).slice(0, 20) : [],
       })}`
     );
-  }, [
-    _meta,
-    args,
-    messagePreview,
-    preview,
-    resolvedPreviewAssets.length,
-  ]);
+  }, [_meta, args, messagePreview, preview, resolvedPreviewAssets.length]);
 
   const renderAssetPills = (assets: ResolvedPreviewAsset[]) => (
     <div className="space-y-1">
@@ -372,9 +367,7 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
                   </pre>
                 </div>
               ) : null}
-              {resolvedPreviewAssets.length > 0
-                ? renderAssetPills(resolvedPreviewAssets)
-                : null}
+              {resolvedPreviewAssets.length > 0 ? renderAssetPills(resolvedPreviewAssets) : null}
             </div>
           </div>
         </div>

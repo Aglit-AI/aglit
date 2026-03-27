@@ -289,7 +289,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     [
       '/remote-access/public/assets',
       '/remote-access/user/assets',
-      '/remote-access/workspace/assets',
+      '/remote-access/workspaces/assets',
     ].forEach(mountPoint => {
       app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
     });
@@ -334,14 +334,41 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       if (!workspaceId) {
         return next();
       }
+      if (!rawUrl.includes('/api')) {
+        parsed.searchParams.delete('workspaceId');
+        const query = parsed.searchParams.toString();
+        return res.redirect(
+          307,
+          `/remote-access/workspaces/${encodeURIComponent(workspaceId)}${query ? `?${query}` : ''}${parsed.hash}`
+        );
+      }
       return res.redirect(
         307,
-        rawUrl.replace(/^\/remote-access\/public(?=\/|$)/, '/remote-access/workspace')
+        rawUrl.replace(/^\/remote-access\/public(?=\/|$)/, '/remote-access/workspaces')
       );
     } catch {
       return next();
     }
   };
+
+  app.get('/remote-access/workspace', (req, res) =>
+    res.redirect(
+      308,
+      (req.originalUrl || req.url || '').replace(
+        /^\/remote-access\/workspace(?=\/|$)/,
+        '/remote-access/workspaces'
+      )
+    )
+  );
+  app.use('/remote-access/workspace', (req, res) =>
+    res.redirect(
+      308,
+      (req.originalUrl || req.url || '').replace(
+        /^\/remote-access\/workspace(?=\/|$)/,
+        '/remote-access/workspaces'
+      )
+    )
+  );
 
   app.get('/remote-access/public', redirectWorkspaceScopedPublicAlias);
   app.use('/remote-access/public', redirectWorkspaceScopedPublicAlias);
@@ -360,15 +387,15 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       }
       return res.redirect(
         307,
-        rawUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/remote-access/workspace')
+        rawUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/remote-access/workspaces')
       );
     } catch {
       return next();
     }
   };
 
-  app.use('/remote-access/workspace/api', workspaceChatApiRouter);
-  app.use('/remote-access/workspace', workspaceChatStaticRouter);
+  app.use('/remote-access/workspaces/api', workspaceChatApiRouter);
+  app.use('/remote-access/workspaces', workspaceChatStaticRouter);
 
   app.get('/remote-access/user', redirectWorkspaceScopedUserAlias);
   app.use('/remote-access/user', redirectWorkspaceScopedUserAlias);
@@ -489,7 +516,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   };
 
   proxyApprovalRoute('/remote-access/public/api');
-  proxyApprovalRoute('/remote-access/workspace/api');
+  proxyApprovalRoute('/remote-access/workspaces/api');
   proxyApprovalRoute('/remote-access/user/api');
 
   const attachAgentContextFromParams = (req: any, _res: any, next: NextFunction) => {

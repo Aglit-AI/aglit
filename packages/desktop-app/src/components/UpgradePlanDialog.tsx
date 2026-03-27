@@ -20,7 +20,7 @@ import analyticsService from '../analytics';
 import { typedApi } from '../api/desktop-api';
 import { useAuth } from '../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../hooks/useUser';
-import { PLAN_CARD_HIERARCHY, toPlanCardId, type PlanCardId } from '../utils/subscriptionPlans';
+import { PLAN_CARD_HIERARCHY, type PlanCardId, toPlanCardId } from '../utils/subscriptionPlans';
 import { Dialog } from './Dialog';
 import { GradientButton } from './GradientButton';
 
@@ -251,7 +251,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       features: [
         t('common.plans.enterpriseBasic.features.allBusiness'),
         t('common.plans.enterpriseBasic.features.starterTasks'),
-        t('common.plans.enterpriseBasic.features.resellRights'),
+        t('common.plans.enterpriseBasic.features.customIntegrations'),
         t('common.plans.enterpriseBasic.features.selfHosting'),
       ],
       icon: <Building className="h-6 w-6" />,
@@ -266,6 +266,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       description: t('common.plans.enterprisePro.description'),
       features: [
         t('common.plans.enterprisePro.features.allEnterpriseBasic'),
+        t('common.plans.enterprisePro.features.redistributeRights'),
         t('common.plans.enterprisePro.features.dedicatedRemoteDesktops'),
         t('common.plans.enterprisePro.features.prioritySupport'),
         t('common.plans.enterprisePro.features.higherSupport'),
@@ -279,7 +280,10 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   ];
 
   const renderedPlans = useMemo(
-    () => (visiblePlanIdSet ? availablePlans.filter(plan => visiblePlanIdSet.has(plan.id)) : availablePlans),
+    () =>
+      visiblePlanIdSet
+        ? availablePlans.filter(plan => visiblePlanIdSet.has(plan.id))
+        : availablePlans,
     [availablePlans, visiblePlanIdSet]
   );
 
@@ -472,23 +476,13 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         setCheckoutPlan(null);
       }
     },
-    [
-      logUpgradeDialog,
-      openExternalUrl,
-      t,
-      trackSubscriptionFunnel,
-    ]
+    [logUpgradeDialog, openExternalUrl, t, trackSubscriptionFunnel]
   );
 
   const handleEnterpriseProInquiry = useCallback(async () => {
     const subject = encodeURIComponent('Enterprise Pro Inquiry');
     const body = encodeURIComponent(
-      [
-        'Hi Aglit team,',
-        '',
-        "I'm interested in Enterprise Pro for my workspace.",
-        '',
-      ].join('\n')
+      ['Hi Aglit team,', '', "I'm interested in Enterprise Pro for my workspace.", ''].join('\n')
     );
     const opened = await openExternalUrl(`mailto:support@aglit.ai?subject=${subject}&body=${body}`);
     trackSubscriptionFunnel('enterprise_inquiry_started', {
@@ -505,7 +499,8 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       return null;
     }
     const buttonLabel =
-      children ?? (isEnterpriseProUser ? t('common.plans.addMoreSeats') : t('common.plans.updatePlan'));
+      children ??
+      (isEnterpriseProUser ? t('common.plans.addMoreSeats') : t('common.plans.updatePlan'));
     const ButtonIcon = isEnterpriseProUser ? UserPlus : Crown;
     return (
       <GradientButton
@@ -655,7 +650,10 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                         </div>
                         <ul className="mb-3 flex-1 space-y-2">
                           {plan.features.map((feature, index) => (
-                            <li key={index} className="flex items-start gap-2 text-[11px] sm:text-xs">
+                            <li
+                              key={index}
+                              className="flex items-start gap-2 text-[11px] sm:text-xs"
+                            >
                               <Check className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-green-400" />
                               <span className="leading-4.5 text-blue-100/80">{feature}</span>
                             </li>
@@ -799,7 +797,9 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
 
         <div className="mt-5 shrink-0 border-t border-blue-400/20 pt-4">
           <div className="flex items-center justify-between gap-4 sm:flex-row">
-            <div className="text-xs text-blue-100/60">{t('common.plans.dialog.questionsContact')}</div>
+            <div className="text-xs text-blue-100/60">
+              {t('common.plans.dialog.questionsContact')}
+            </div>
             <button
               type="button"
               onClick={() => closeDialog('footer_cancel')}

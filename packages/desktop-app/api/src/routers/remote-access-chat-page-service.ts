@@ -416,7 +416,7 @@ export async function renderChatPage({
     scope === 'user'
       ? '/remote-access/user'
       : scope === 'workspace'
-        ? '/remote-access/workspace'
+        ? '/remote-access/workspaces'
         : '/remote-access/public';
   const apiBasePath = `${basePath}/api`;
   const chatMode = scope === 'user' ? 'user' : scope === 'workspace' ? 'workspace' : 'public';

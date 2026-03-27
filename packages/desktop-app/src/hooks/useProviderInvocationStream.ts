@@ -161,8 +161,8 @@ export async function streamProviderInvocation(
     const isWorkspaceScopedPublicRemote =
       typeof window !== 'undefined' &&
       (((window as any).__REMOTE_CHAT_SCOPE__ as string | undefined) === 'workspace' ||
-        window.location.pathname === '/remote-access/workspace' ||
-        window.location.pathname.startsWith('/remote-access/workspace/'));
+        window.location.pathname === '/remote-access/workspaces' ||
+        window.location.pathname.startsWith('/remote-access/workspaces/'));
 
     // Encrypt request body for remote sessions (required by server middleware)
     if (

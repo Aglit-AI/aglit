@@ -8,7 +8,7 @@ import {
 describe('aglitWorkspaceModel primary assistant resolution', () => {
   it('resolves an imported scoped assistant from primaryAssistantAgentId originalId', () => {
     const reference = {
-      id: 'aglref_cf676e1914e9',
+      id: 'ws_cf676e1914e9',
       slug: 'aglit-workspace',
       displayName: 'Aglit',
       companyId: 'aglit.ai',
@@ -22,7 +22,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
         id: 'importcf676e1914_aglit-cloudflare-security-agent',
         name: 'Ethan',
         managedSource: {
-          workspaceId: 'aglref_cf676e1914e9',
+          workspaceId: 'ws_cf676e1914e9',
           resourceType: 'agent',
           originalId: 'aglit-cloudflare-security-agent',
           resourceId: 'importcf676e1914_aglit-cloudflare-security-agent',
@@ -33,7 +33,7 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
         name: 'Lucas (Aglit)',
         shortDescription: 'Aglit engineering assistant.',
         managedSource: {
-          workspaceId: 'aglref_cf676e1914e9',
+          workspaceId: 'ws_cf676e1914e9',
           resourceType: 'agent',
           originalId: 'aglit-lucas-agent',
           resourceId: 'importcf676e1914_aglit-lucas-agent',

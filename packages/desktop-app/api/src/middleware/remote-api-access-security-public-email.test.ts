@@ -70,7 +70,7 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
   beforeEach(() => {
     jest.clearAllMocks();
     (mockStorageManager.get as any).mockResolvedValue({
-      id: 'aglref_workspace_1',
+      id: 'ws_workspace_1',
       enabled: true,
       primaryAssistantAgentId: 'importanthropic-agent',
     });
@@ -87,14 +87,14 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
     const req: any = {
       method: 'POST',
       path: '/chats/auth',
-      originalUrl: '/chats/auth?workspaceId=aglref_workspace_1',
+      originalUrl: '/chats/auth?workspaceId=ws_workspace_1',
       headers: {
         host: 'localhost:49218',
         'x-cloudflare-oauth-email': 'allen@aglit.ai',
         'x-aglit-auth-mode': 'oauth',
       },
       query: {
-        workspaceId: 'aglref_workspace_1',
+        workspaceId: 'ws_workspace_1',
       },
       params: {},
       cookies: {},
@@ -128,12 +128,12 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
     const req: any = {
       method: 'GET',
       path: '/chats',
-      originalUrl: '/chats?workspaceId=aglref_workspace_1',
+      originalUrl: '/chats?workspaceId=ws_workspace_1',
       headers: {
         host: 'localhost:49218',
       },
       query: {
-        workspaceId: 'aglref_workspace_1',
+        workspaceId: 'ws_workspace_1',
       },
       params: {},
       cookies: {},

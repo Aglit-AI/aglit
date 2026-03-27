@@ -1,6 +1,6 @@
 import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { hasVisibleTerminalText, isPromptLikeTerminalLine } from './terminalTextUtils';
 

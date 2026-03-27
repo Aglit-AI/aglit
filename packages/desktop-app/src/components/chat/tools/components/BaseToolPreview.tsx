@@ -1,11 +1,12 @@
 /**
  * Base components for tool previews - shared across many tools
  */
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { memo } from 'react';
 
 import { CheckCircle2, Clock, Loader2, Play, XCircle } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../shared/SecureMedia';
 
 interface BaseRequestProps {
@@ -35,12 +36,14 @@ export const RequestHeader = memo(({ title, reason }: RequestHeaderProps) => {
 RequestHeader.displayName = 'RequestHeader';
 
 /** Base request preview - simplified request content without redundant glyph chrome */
-export const BaseRequestPreview = memo(({ icon: _icon, title, reason, children }: BaseRequestProps) => (
-  <div className="space-y-1.5">
-    <RequestHeader title={title} reason={reason} />
-    {children}
-  </div>
-));
+export const BaseRequestPreview = memo(
+  ({ icon: _icon, title, reason, children }: BaseRequestProps) => (
+    <div className="space-y-1.5">
+      <RequestHeader title={title} reason={reason} />
+      {children}
+    </div>
+  )
+);
 BaseRequestPreview.displayName = 'BaseRequestPreview';
 
 interface BaseResponseProps {

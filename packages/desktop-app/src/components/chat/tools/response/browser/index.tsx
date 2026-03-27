@@ -1,4 +1,5 @@
 // Additional browser response components - inline for efficiency
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -15,7 +16,6 @@ import {
   XCircle,
 } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolPillIcon } from '../../../shared/ToolPillIcon';
 import { KeyValueGrid } from '../../browserPreviewUtils';

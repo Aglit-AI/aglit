@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
@@ -15,7 +16,6 @@ import {
 
 import { typedApi } from '../../api/desktop-api';
 import { p1_profileTools } from '../../generated/tool-client';
-import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';
 import { SecureImage, SecureVideo } from './SecureMedia';

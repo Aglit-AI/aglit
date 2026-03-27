@@ -1,6 +1,6 @@
 // Additional system response components - inline for efficiency
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
-import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
 
 import { memo } from 'react';
 

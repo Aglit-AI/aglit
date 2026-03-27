@@ -742,8 +742,8 @@ class SessionEventsManager {
           (((window as any).__CHAT_MODE__ === 'public' ||
             window.location.pathname === '/remote-access/public' ||
             window.location.pathname.startsWith('/remote-access/public/') ||
-            window.location.pathname === '/remote-access/workspace' ||
-            window.location.pathname.startsWith('/remote-access/workspace/')) ??
+            window.location.pathname === '/remote-access/workspaces' ||
+            window.location.pathname.startsWith('/remote-access/workspaces/')) ??
             false);
 
         const ensurePublicOwnerToken = async (forceRefresh = false): Promise<void> => {

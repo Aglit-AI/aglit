@@ -9,6 +9,8 @@ import { HomeAgentCard } from '@/components/home/HomeAgentCard';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
 import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog';
 import { SecureImage } from '@/components/shared/SecureMedia';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import {
   type Task as UITask,
@@ -39,7 +41,6 @@ import {
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
-import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import {
@@ -480,11 +481,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       return null;
     }
 
-    const queryValue = new URLSearchParams(window.location.search).get('workspaceId');
-    if (typeof queryValue === 'string' && queryValue.trim().length > 0) {
-      return queryValue.trim();
-    }
-    return null;
+    return getRemoteWorkspaceIdFromLocation();
   }, []);
   const isScopedRemoteWorkspace = forcedReferenceId !== null;
   const hideRemoteHomeExtras = isRemoteScopedLocation();

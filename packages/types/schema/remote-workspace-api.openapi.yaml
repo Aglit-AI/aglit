@@ -24,7 +24,7 @@ info:
     - Workspace reference sync trigger (user scope)
 
 servers:
-  - url: http://127.0.0.1:{port}/remote-access/workspace/api
+  - url: http://127.0.0.1:{port}/remote-access/workspaces/api
     description: Workspace Remote Access
     variables:
       port:

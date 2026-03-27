@@ -1,3 +1,5 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { type Ref, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
@@ -10,7 +12,6 @@ import type {
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { resolveToolPresentationModel } from '../../stores/toolPresentationStore';
-import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../MarkdownRenderer';
 import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { stripPastedTags } from './PastedContentInput';

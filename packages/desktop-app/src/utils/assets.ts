@@ -9,8 +9,8 @@ function getRemoteScopePrefix(): string | null {
   if (pathname.startsWith('/remote-access/public')) {
     return '/remote-access/public';
   }
-  if (pathname.startsWith('/remote-access/workspace')) {
-    return '/remote-access/workspace';
+  if (pathname.startsWith('/remote-access/workspaces')) {
+    return '/remote-access/workspaces';
   }
   if (pathname.startsWith('/remote-access/user')) {
     return '/remote-access/user';
@@ -18,7 +18,7 @@ function getRemoteScopePrefix(): string | null {
 
   const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
   if (remoteScope === 'workspace') {
-    return '/remote-access/workspace';
+    return '/remote-access/workspaces';
   }
 
   const chatMode = (window as any).__CHAT_MODE__;

@@ -1,6 +1,7 @@
 /**
  * File tool response components
  */
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -16,10 +17,9 @@ import {
   XCircle,
 } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
-import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { KeyValueGrid } from '../../browserPreviewUtils';
+import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 import { Model3DPreview } from './Model3DPreview';
 
@@ -54,7 +54,9 @@ function resolveSearchPathsIcon(): string {
       };
     };
     const browserPlatform = (
-      runtimeNavigator.userAgentData?.platform || runtimeNavigator.platform || ''
+      runtimeNavigator.userAgentData?.platform ||
+      runtimeNavigator.platform ||
+      ''
     ).toLowerCase();
     if (browserPlatform.includes('win')) {
       return '/icons/file-explorer-windows.svg';

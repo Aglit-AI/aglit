@@ -225,7 +225,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
       fullAgentConfig: null,
     });
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
-      workspaceId: 'aglref_workspace_1',
+      workspaceId: 'ws_workspace_1',
       slug: 'anthropic',
       companyId: 'anthropic.com',
       remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
@@ -236,9 +236,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     const { apiRouter } = createRemoteAccessPublicChatRouters();
     app.use('/api', apiRouter);
 
-    const authCheckResponse = await request(app).get(
-      '/api/chats/auth?workspaceId=aglref_workspace_1'
-    );
+    const authCheckResponse = await request(app).get('/api/chats/auth?workspaceId=ws_workspace_1');
 
     expect(authCheckResponse.status).toBe(401);
     expect(authCheckResponse.body).toEqual(
@@ -251,7 +249,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     );
 
     const requestCodeResponse = await request(app)
-      .post('/api/chats/auth?workspaceId=aglref_workspace_1')
+      .post('/api/chats/auth?workspaceId=ws_workspace_1')
       .send({
         email: 'person@anthropic.com',
         requestCode: true,

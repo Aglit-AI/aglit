@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -13,7 +14,6 @@ import {
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';

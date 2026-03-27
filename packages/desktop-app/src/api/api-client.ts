@@ -173,8 +173,8 @@ class ApiClient {
       typeof window !== 'undefined' &&
       (((window as any).__CHAT_MODE__ === 'public' &&
         !(
-          window.location.pathname === '/remote-access/workspace' ||
-          window.location.pathname.startsWith('/remote-access/workspace/')
+          window.location.pathname === '/remote-access/workspaces' ||
+          window.location.pathname.startsWith('/remote-access/workspaces/')
         )) ||
         pathname === '/remote-access/public' ||
         pathname.startsWith('/remote-access/public/'));
@@ -183,7 +183,7 @@ class ApiClient {
     }
     return (
       normalized.startsWith('/remote-access/public') ||
-      normalized.startsWith('/remote-access/workspace')
+      normalized.startsWith('/remote-access/workspaces')
     );
   }
 
@@ -362,8 +362,8 @@ class ApiClient {
         typeof window !== 'undefined' &&
         (window.location.pathname === '/remote-access/public' ||
           window.location.pathname.startsWith('/remote-access/public/') ||
-          window.location.pathname === '/remote-access/workspace' ||
-          window.location.pathname.startsWith('/remote-access/workspace/'));
+          window.location.pathname === '/remote-access/workspaces' ||
+          window.location.pathname.startsWith('/remote-access/workspaces/'));
       const isUserRemoteChat = !isPublicRemotePath && isRemoteUserChat();
       if (isUserRemoteChat) {
         const clientInstanceId = getRemoteSessionClientId();
@@ -374,8 +374,8 @@ class ApiClient {
 
       const isWorkspaceRemotePath =
         typeof window !== 'undefined' &&
-        (window.location.pathname === '/remote-access/workspace' ||
-          window.location.pathname.startsWith('/remote-access/workspace/'));
+        (window.location.pathname === '/remote-access/workspaces' ||
+          window.location.pathname.startsWith('/remote-access/workspaces/'));
       const normalizedResolvedPath = resolvedPath.startsWith('/')
         ? resolvedPath
         : `/${resolvedPath}`;
@@ -383,7 +383,7 @@ class ApiClient {
         typeof window !== 'undefined' &&
         (((window as any).__CHAT_MODE__ === 'public' &&
           !isWorkspaceRemotePath &&
-          !normalizedResolvedPath.startsWith('/remote-access/workspace')) ||
+          !normalizedResolvedPath.startsWith('/remote-access/workspaces')) ||
           normalizedResolvedPath.startsWith('/remote-access/public'));
       const publicChatApiKey = getPublicChatApiKey();
       const publicChatSessionId = getPublicChatAuthSessionId();

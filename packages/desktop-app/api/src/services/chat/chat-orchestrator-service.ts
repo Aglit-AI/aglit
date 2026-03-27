@@ -272,6 +272,16 @@ const MAX_FINALIZED_SESSIONS = 1000;
 const MAX_CLARIFICATION_SESSIONS = 1000;
 
 const INTERNAL_FETCH_DISPATCHER = new Agent({ bodyTimeout: 0 });
+const getInternalServerPort = (): string => process.env.SERVER_PORT || process.env.PORT || '49117';
+const getInternalServerHost = (): string => {
+  const configuredHost = (process.env.SERVER_HOST || '').trim();
+  if (configuredHost && configuredHost !== '0.0.0.0' && configuredHost !== '::') {
+    return configuredHost;
+  }
+  return '127.0.0.1';
+};
+const getInternalServerUrl = (): string =>
+  `http://${getInternalServerHost()}:${getInternalServerPort()}`;
 
 // Throttle map for emitEventToSession miss logs (sessionId → last log timestamp)
 const emitMissThrottle = new Map<string, number>();
@@ -2548,11 +2558,9 @@ export async function invokeSessionHidden(
     isSubInvocation = true,
   } = options;
 
-  const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-
   try {
     const response = await fetch(
-      `http://localhost:${internalPort}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
+      `${getInternalServerUrl()}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
       {
         method: 'POST',
         headers: {
@@ -2762,11 +2770,9 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     prewarm = false,
   } = options;
 
-  const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-
   try {
     const response = await fetch(
-      `http://localhost:${internalPort}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
+      `${getInternalServerUrl()}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
       {
         method: 'POST',
         headers: {

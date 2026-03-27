@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,7 +17,6 @@ import {
 } from 'lucide-react';
 
 import { p1_fileTools } from '../../../generated/tool-client';
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureAudio, SecureImage, SecureTrack, SecureVideo } from '../../shared/SecureMedia';
 import { Model3DPreview } from '../tools/response/file/Model3DPreview';
 import { CodePreview } from './CodePreview';
@@ -1363,9 +1363,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       <div
         className={`${isPreview ? 'cursor-pointer flex flex-col w-full h-full' : 'min-h-0 flex-1'} overflow-hidden`}
         style={{
-          ...(isPreview
-            ? { height: `${previewBodyHeight}px` }
-            : { height: '100%', minHeight: 0 }),
+          ...(isPreview ? { height: `${previewBodyHeight}px` } : { height: '100%', minHeight: 0 }),
           ...(isPreview && fileCategory !== 'model3d'
             ? {
                 display: 'flex',

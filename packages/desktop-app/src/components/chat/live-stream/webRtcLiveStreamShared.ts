@@ -77,8 +77,8 @@ export const isWorkspaceRemoteChat = (): boolean => {
   const scope = (window as any).__REMOTE_CHAT_SCOPE__;
   return (
     scope === 'workspace' ||
-    pathname === '/remote-access/workspace' ||
-    pathname.startsWith('/remote-access/workspace/')
+    pathname === '/remote-access/workspaces' ||
+    pathname.startsWith('/remote-access/workspaces/')
   );
 };
 

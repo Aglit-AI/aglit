@@ -1,3 +1,4 @@
+import { buildSessionAssetUrl } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -26,6 +27,7 @@ import { getChatAPI } from '../api/chat-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
+import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
   clearPublicChatApiKey,
   clearPublicChatAuthSessionId,
@@ -36,6 +38,7 @@ import {
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  getRemoteWorkspaceIdFromLocation,
   setPublicChatApiKey,
   setPublicChatAuthSessionId,
   setRemoteSessionId,
@@ -65,7 +68,6 @@ import {
   storeKeyPair,
 } from '../utils/requestSigning';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
-import { buildSessionAssetUrl } from '../utils/sessionAssetUtils';
 import { deleteApiKey, hasCryptoKey, storeApiKey } from '../utils/symmetricCrypto';
 
 // Use LiveStream directly - unified type with required identity fields
@@ -737,8 +739,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     if (typeof window === 'undefined') {
       return null;
     }
-    const value = new URLSearchParams(window.location.search).get('workspaceId');
-    return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+    return getRemoteWorkspaceIdFromLocation();
   }, []);
   const { selectedWorkspace: remoteWorkspace } = useWorkspace({
     forcedReferenceId: scopedWorkspaceId,
@@ -780,7 +781,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       if (apiBasePath.includes('/remote-access/public')) {
         return 'public';
       }
-      if (apiBasePath.includes('/remote-access/workspace')) {
+      if (apiBasePath.includes('/remote-access/workspaces')) {
         return 'public';
       }
     }
@@ -792,7 +793,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     if (path.includes('/remote-access/public')) {
       return 'public';
     }
-    if (path.includes('/remote-access/workspace')) {
+    if (path.includes('/remote-access/workspaces')) {
       return 'public';
     }
 
@@ -1642,7 +1643,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         const scope = (window as any).__REMOTE_CHAT_SCOPE__;
         if (
           scope === 'workspace' ||
-          window.location?.pathname?.includes('/remote-access/workspace')
+          window.location?.pathname?.includes('/remote-access/workspaces')
         ) {
           return REMOTE_ACCESS_PREFIXES.workspace;
         }
@@ -1670,7 +1671,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       return `${remoteChatApiBasePath}/chats/auth`;
     }
     const params = new URLSearchParams(window.location.search);
-    const scopedWorkspaceId = params.get('workspaceId')?.trim();
+    const scopedWorkspaceId = getRemoteWorkspaceIdFromLocation();
     const scopedSessionId = params.get('sessionId')?.trim();
     const authQuery = new URLSearchParams();
     if (scopedWorkspaceId) {
@@ -4207,10 +4208,11 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       if (!normalizedPath) {
         return null;
       }
+      const scopedPath = resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath;
       try {
-        return new URL(normalizedPath, window.location.origin).toString();
+        return new URL(scopedPath, window.location.origin).toString();
       } catch {
-        return normalizedPath;
+        return scopedPath;
       }
     },
     [liveStreamMap, sessionIdParam]

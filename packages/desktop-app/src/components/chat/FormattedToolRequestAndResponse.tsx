@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useMemo } from 'react';
@@ -15,7 +16,6 @@ import {
 } from '@aglit-ai/types';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
-import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { resolveTodoAction } from './shared/todoActions';
 import {
   AppClickPreview,

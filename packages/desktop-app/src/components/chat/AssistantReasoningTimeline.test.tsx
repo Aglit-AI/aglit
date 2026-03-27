@@ -11,7 +11,7 @@ jest.mock('../MarkdownRenderer', () => ({
   default: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-jest.mock('../../utils/sessionAssetUtils', () => ({
+jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (paths: string[]) => (paths.length > 0 ? paths[0] : null),
 }));
 

@@ -68,7 +68,7 @@ import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
 
 const REMOTE_ACCESS_WORKSPACE_API_PREFIX =
-  (REMOTE_ACCESS_PREFIXES as Record<string, string>).workspace ?? '/remote-access/workspace/api';
+  (REMOTE_ACCESS_PREFIXES as Record<string, string>).workspace ?? '/remote-access/workspaces/api';
 
 let cachedChatHistoryService: ChatHistoryService | null = null;
 let sessionsServiceResolutionLogged = false;
@@ -375,6 +375,23 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return trimmed.length > 0 ? trimmed : undefined;
     };
 
+    const readPathnameValue = (pathname: string): string | undefined => {
+      const match = pathname.match(/^\/remote-access\/workspaces\/([^/?#]+)/);
+      if (!match) {
+        return undefined;
+      }
+      try {
+        return readValue(decodeURIComponent(match[1]));
+      } catch {
+        return readValue(match[1]);
+      }
+    };
+
+    const fromParams = readValue(req?.params?.workspaceId);
+    if (fromParams) {
+      return fromParams;
+    }
+
     const fromQuery = readValue(req?.query?.workspaceId);
     if (fromQuery) {
       return fromQuery;
@@ -402,8 +419,33 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         if (fromReferer) {
           return fromReferer;
         }
+        const fromRefererPath = readPathnameValue(parsed.pathname);
+        if (fromRefererPath) {
+          return fromRefererPath;
+        }
       } catch {
         // Ignore malformed referer.
+      }
+    }
+
+    const originalUrl =
+      typeof req?.originalUrl === 'string'
+        ? req.originalUrl
+        : typeof req?.url === 'string'
+          ? req.url
+          : '';
+    if (originalUrl) {
+      try {
+        const parsed = new URL(originalUrl, 'http://localhost');
+        const fromPath = readPathnameValue(parsed.pathname);
+        if (fromPath) {
+          return fromPath;
+        }
+      } catch {
+        const fromPath = readPathnameValue(originalUrl);
+        if (fromPath) {
+          return fromPath;
+        }
       }
     }
 
@@ -647,7 +689,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const isPublicChatAuthRoute =
       typeof req.baseUrl === 'string' &&
       (req.baseUrl.startsWith('/remote-access/public/api') ||
-        req.baseUrl.startsWith('/remote-access/workspace/api')) &&
+        req.baseUrl.startsWith('/remote-access/workspaces/api')) &&
       typeof req.path === 'string' &&
       req.path.startsWith('/chats/auth');
 
@@ -1194,7 +1236,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       [
         '/remote-access/public/assets',
-        '/remote-access/workspace/assets',
+        '/remote-access/workspaces/assets',
         '/remote-access/user/assets',
       ].forEach(mountPoint => {
         app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
@@ -1244,6 +1286,18 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const workspaceRoutePrefixes = ['/system/package-resources', '/system/package-resources/'];
 
+  const redirectLegacyWorkspaceRoute: RequestHandler = (req, res, next) => {
+    const rawUrl = req.originalUrl || req.url || '';
+    const nextUrl = rawUrl.replace(
+      /^\/remote-access\/workspace(?=\/|$)/,
+      '/remote-access/workspaces'
+    );
+    if (!rawUrl || nextUrl === rawUrl) {
+      return next();
+    }
+    return res.redirect(308, nextUrl);
+  };
+
   const redirectWorkspaceScopedPublicAlias: RequestHandler = (req, res, next) => {
     const rawUrl = req.originalUrl || req.url || '';
     let requestedReferenceId = extractExpectedAglitReferenceId(req);
@@ -1267,16 +1321,29 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return next();
     }
 
-    const workspaceUrl = rawUrl.replace(
+    let workspaceUrl = rawUrl.replace(
       /^\/remote-access\/public(?=\/|$)/,
-      '/remote-access/workspace'
+      '/remote-access/workspaces'
     );
+    if (!rawUrl.includes('/api')) {
+      try {
+        const parsed = new URL(rawUrl, 'http://localhost');
+        parsed.searchParams.delete('workspaceId');
+        const query = parsed.searchParams.toString();
+        workspaceUrl = `/remote-access/workspaces/${encodeURIComponent(requestedReferenceId)}${query ? `?${query}` : ''}${parsed.hash}`;
+      } catch {
+        workspaceUrl = `/remote-access/workspaces/${encodeURIComponent(requestedReferenceId)}`;
+      }
+    }
     if (workspaceUrl === rawUrl) {
       return next();
     }
 
     return res.redirect(307, workspaceUrl);
   };
+
+  app.get('/remote-access/workspace', redirectLegacyWorkspaceRoute);
+  app.use('/remote-access/workspace', redirectLegacyWorkspaceRoute);
 
   // Public Chat API
   app.get('/remote-access/public', redirectWorkspaceScopedPublicAlias);
@@ -1286,9 +1353,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/remote-access/public', publicChatStaticRouter);
 
   // Workspace Chat API - dedicated workspace context and path
-  app.use('/remote-access/workspace/api', requireApiKey, workspaceChatApiRouter);
+  app.use('/remote-access/workspaces/api', requireApiKey, workspaceChatApiRouter);
   // Static workspace chat pages should render before auth so the login UI can be shown.
-  app.use('/remote-access/workspace', workspaceChatStaticRouter);
+  app.use('/remote-access/workspaces', workspaceChatStaticRouter);
 
   app.use(createRemoteAccessWebhookRouter());
 
@@ -1332,7 +1399,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     const workspaceUrl = rawUrl.replace(
       /^\/remote-access\/user(?=\/|$)/,
-      '/remote-access/workspace'
+      '/remote-access/workspaces'
     );
     if (workspaceUrl === rawUrl) {
       return next();
@@ -1621,12 +1688,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         if (path.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX)) return false;
         // Don't proxy static assets - they're served by express.static from dist/assets
         if (path.startsWith('/remote-access/public/assets/')) return false;
-        if (path.startsWith('/remote-access/workspace/assets/')) return false;
+        if (path.startsWith('/remote-access/workspaces/assets/')) return false;
         if (path.startsWith('/remote-access/user/assets/')) return false;
         return (
           path.startsWith('/remote-access/user') ||
           path.startsWith('/remote-access/public') ||
-          path.startsWith('/remote-access/workspace')
+          path.startsWith('/remote-access/workspaces')
         );
       };
 
@@ -2754,7 +2821,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   withChatApiPrefixes(prefix => {
     if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
       // Workspace mode uses the dedicated workspace API router; do not mount
-      // legacy invocation proxies under /remote-access/workspace/api.
+      // legacy invocation proxies under /remote-access/workspaces/api.
       return;
     }
 
@@ -3118,7 +3185,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   withChatApiPrefixes(prefix => {
     if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
       // Workspace mode uses the dedicated workspace API router; do not mount
-      // legacy session proxy routes under /remote-access/workspace/api.
+      // legacy session proxy routes under /remote-access/workspaces/api.
       return;
     }
 
@@ -3658,7 +3725,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
           pathname === '/voice/ws' ||
           pathname.startsWith('/remote-access/user/api/voice/ws') ||
           pathname.startsWith('/remote-access/public/api/voice/ws') ||
-          pathname.startsWith('/remote-access/workspace/api/voice/ws')
+          pathname.startsWith('/remote-access/workspaces/api/voice/ws')
         ) {
           // For remote access paths, validate the remote session token
           const isRemotePath = pathname.startsWith('/remote-access/');

@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ChatApiEndpoint, REMOTE_ACCESS_PREFIXES, requestChatApi } from '@aglit-ai/types';
-import { Loader2 } from 'lucide-react';
+import { ChevronLeft, Loader2 } from 'lucide-react';
 
 import App from '../App';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
@@ -13,6 +13,7 @@ import {
   getPublicChatApiKey,
   getPublicChatAuthSessionId,
   getRemoteUserAuthHeaders,
+  getRemoteWorkspaceIdFromLocation,
   setDesktopDirectUrl,
   setPublicChatApiKey,
   setPublicChatAuthSessionId,
@@ -43,17 +44,12 @@ const getWorkspaceReferenceIdFromUrl = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const raw = new URLSearchParams(window.location.search).get('workspaceId');
-  if (!raw) {
-    return null;
-  }
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  return getRemoteWorkspaceIdFromLocation();
 };
 
 const getInitialRemoteViewFromUrl = (): View => {
   if (typeof window === 'undefined') {
-    return 'new-chat';
+    return 'home';
   }
   const params = new URLSearchParams(window.location.search);
   const sessionId = params.get('sessionId')?.trim();
@@ -61,7 +57,10 @@ const getInitialRemoteViewFromUrl = (): View => {
     return 'chat';
   }
   const normalized = params.get('surface')?.trim().toLowerCase();
-  return normalized === 'home' ? 'home' : 'new-chat';
+  if (normalized === 'new-chat') {
+    return 'new-chat';
+  }
+  return 'home';
 };
 
 const getSessionIdFromUrl = (): string | null => {
@@ -74,6 +73,32 @@ const getSessionIdFromUrl = (): string | null => {
   }
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+
+const getRemoteWorkspaceBackTarget = (): string => {
+  if (typeof window === 'undefined') {
+    return '/new-chat';
+  }
+
+  const fallback = '/new-chat';
+  const referrer = typeof document.referrer === 'string' ? document.referrer.trim() : '';
+  if (!referrer) {
+    return fallback;
+  }
+
+  try {
+    const referrerUrl = new URL(referrer);
+    if (referrerUrl.origin !== window.location.origin) {
+      return fallback;
+    }
+    if (referrerUrl.pathname.startsWith('/aglits')) {
+      return `${referrerUrl.pathname}${referrerUrl.search}${referrerUrl.hash}`;
+    }
+  } catch {
+    return fallback;
+  }
+
+  return fallback;
 };
 
 export function RemoteWorkspacePage() {
@@ -96,13 +121,20 @@ export function RemoteWorkspacePage() {
   const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
+  const backTarget = useMemo(() => getRemoteWorkspaceBackTarget(), []);
   const routeScope = useMemo<'public' | 'workspace'>(() => {
     if (typeof window === 'undefined') {
-      return 'public';
+      return workspaceReferenceId ? 'workspace' : 'public';
     }
     const pathname = window.location.pathname || '';
-    return pathname.startsWith('/remote-access/workspace') ? 'workspace' : 'public';
-  }, []);
+    if (
+      pathname.startsWith('/remote-access/workspaces') ||
+      pathname.startsWith('/remote-access/workspaces/')
+    ) {
+      return 'workspace';
+    }
+    return workspaceReferenceId ? 'workspace' : 'public';
+  }, [workspaceReferenceId]);
 
   const isPublicChatMode = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -482,6 +514,31 @@ export function RemoteWorkspacePage() {
     void runAuthCheck();
   }, [runAuthCheck]);
 
+  const handleBack = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const referrer = typeof document.referrer === 'string' ? document.referrer.trim() : '';
+    if (referrer) {
+      try {
+        const referrerUrl = new URL(referrer);
+        if (
+          referrerUrl.origin === window.location.origin &&
+          referrerUrl.pathname.startsWith('/aglits') &&
+          window.history.length > 1
+        ) {
+          window.history.back();
+          return;
+        }
+      } catch {
+        // Fall through to explicit navigation.
+      }
+    }
+
+    window.location.assign(backTarget);
+  }, [backTarget]);
+
   if (error && !showLoginDialog) {
     return (
       <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-slate-950 px-6 text-slate-100">
@@ -495,6 +552,16 @@ export function RemoteWorkspacePage() {
 
   return (
     <div className="safe-area-container flex h-screen min-h-screen w-full flex-col bg-slate-950">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-start p-4 sm:p-5">
+        <button
+          type="button"
+          onClick={handleBack}
+          className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-950/85 px-3 py-2 text-sm font-medium text-slate-100 shadow-lg shadow-black/20 backdrop-blur hover:border-slate-600 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400/60"
+        >
+          <ChevronLeft className="h-4 w-4" />
+          <span>Back</span>
+        </button>
+      </div>
       <ApiKeyLoginDialog
         isOpen={showLoginDialog}
         onSuccess={handleLoginSuccess}

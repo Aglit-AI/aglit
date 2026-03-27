@@ -1,4 +1,4 @@
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import { extractTypedOutput } from './shared';
 

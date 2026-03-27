@@ -470,7 +470,6 @@ export const en = {
           addSeatsCta: 'Add {{count}} Seat',
           addSeatsCta_other: 'Add {{count}} Seats',
           features: {
-            resellRights: 'Resell & embed rights',
             selfHosting: 'Self-hosting & on-prem',
             starterTasks: '3 starter agents',
             allBusiness: 'Everything in Business',
@@ -492,6 +491,7 @@ export const en = {
           addSeatsCta_other: 'Add {{count}} Seats',
           features: {
             allEnterpriseBasic: 'Everything in Enterprise Basic',
+            redistributeRights: 'Right to redistribute',
             dedicatedRemoteDesktops: 'Dedicated remote desktops',
             higherSupport: 'Higher-touch support SLA',
             technicalAccountManager: 'Technical account manager',

@@ -1,3 +1,4 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -15,7 +16,6 @@ import { TabContent } from '../../components/layouts/TabContent';
 import { type ToolExecutionResult, p1_profileTools } from '../../generated/tool-client';
 import type { ApiAgent } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
-import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 
 // Helper functions for tool type checking
 function isCustomTool(target: MCPTool): boolean {
