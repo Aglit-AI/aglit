@@ -13,7 +13,7 @@ import productWebhooksTasksScreenshot from '../assets/product-webhooks-tasks.png
 import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
 import { Apple, Sparkles, Windows } from '../components/icons';
-import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
+import { APP_CHAT_BASE_URL } from '../config';
 import {
   consumeOAuthState,
   consumeXRequestTokenSecret,
@@ -25,6 +25,7 @@ import {
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import { type TranslationKey, useTypedTranslation } from '../i18n';
+import { webPublicApiClient } from '../lib/publicApiClient';
 import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import {
   type DesktopPlatform,
@@ -41,6 +42,7 @@ const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const TRY_DEMO_INTENT_STORAGE_KEY = 'aglit_try_demo_intent';
+const REMOTE_DESKTOP_HOME_PATH = '/remote-access/user/desktop?surface=home';
 const HERO_BENEFIT_KEYS = [
   'webApp.marketing.heroBenefits.explicitApprovals',
   'webApp.marketing.heroBenefits.scopedAccess',
@@ -318,15 +320,7 @@ function MarketingHomePage() {
 
     void (async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/users/me/demo-eligibility`, {
-          method: 'GET',
-          credentials: 'include',
-        });
-        if (!response.ok) {
-          throw new Error(`Eligibility check failed (${response.status})`);
-        }
-
-        const payload = (await response.json()) as { eligible?: boolean };
+        const payload = await webPublicApiClient.invoke('/users/me/demo-eligibility', {});
         if (cancelled) {
           return;
         }
@@ -379,9 +373,9 @@ function MarketingHomePage() {
       return;
     }
     try {
-      const targetOrigin = new URL(APP_CHAT_BASE_URL).origin;
-      if (window.location.origin !== targetOrigin) {
-        window.location.replace(APP_CHAT_BASE_URL);
+      const targetUrl = new URL(REMOTE_DESKTOP_HOME_PATH, APP_CHAT_BASE_URL);
+      if (window.location.href !== targetUrl.toString()) {
+        window.location.replace(targetUrl.toString());
       }
     } catch {
       // ignore malformed URL
@@ -474,74 +468,51 @@ function MarketingHomePage() {
 
           // Call create-with-oauth with Apple provider
           const redirectUri = getAppleOAuthRedirectUri();
-          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({
-              provider: 'apple',
-              identityToken: appleIdToken,
-              authorizationCode: appleCode || undefined,
-              redirectUri,
-              firstName: appleFirstName || undefined,
-              lastName: appleLastName || undefined,
-            }),
+          const data = await webPublicApiClient.invoke('/users/create-with-oauth', {
+            provider: 'apple',
+            identityToken: appleIdToken,
+            authorizationCode: appleCode || undefined,
+            redirectUri,
+            firstName: appleFirstName || undefined,
+            lastName: appleLastName || undefined,
           });
-
-          if (response.ok) {
-            const data = await response.json();
-            if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
-              alert(data.seatWarning);
-            }
-
-            if (data.sessionId && typeof window !== 'undefined') {
-              const isAppHost = window.location.hostname === 'app.aglit.ai';
-              try {
-                const syncPayload = {
-                  sessionId: data.sessionId,
-                  csrfToken: data.csrfToken,
-                  accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
-                  refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
-                  accessTokenExpiresAt:
-                    typeof data.accessTokenExpiresAt === 'string'
-                      ? data.accessTokenExpiresAt
-                      : null,
-                };
-
-                if (isAppHost) {
-                  ensureHostSessionCookies({
-                    sessionId: data.sessionId,
-                    csrfToken: data.csrfToken,
-                    accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
-                    refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
-                    accessTokenExpiresAt:
-                      typeof data.accessTokenExpiresAt === 'string'
-                        ? data.accessTokenExpiresAt
-                        : null,
-                  });
-                }
-
-                await fetch(
-                  isAppHost
-                    ? USER_SESSION_SYNC_PATH
-                    : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
-                  {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify(syncPayload),
-                  }
-                );
-              } catch (syncError) {
-                console.warn('Failed to sync session cookie:', syncError);
-              }
-            }
-            navigate('/', { replace: true });
-            await checkAuth();
-          } else {
-            console.error('Apple OAuth failed:', await response.text());
-            navigate('/', { replace: true });
+          if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
+            alert(data.seatWarning);
           }
+
+          if (data.sessionId && typeof window !== 'undefined') {
+            const isAppHost = window.location.hostname === 'app.aglit.ai';
+            try {
+              const syncPayload = {
+                sessionId: data.sessionId,
+                csrfToken: data.csrfToken,
+                accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                accessTokenExpiresAt:
+                  typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
+              };
+
+              if (isAppHost) {
+                ensureHostSessionCookies(syncPayload);
+              }
+
+              await fetch(
+                isAppHost
+                  ? USER_SESSION_SYNC_PATH
+                  : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'include',
+                  body: JSON.stringify(syncPayload),
+                }
+              );
+            } catch (syncError) {
+              console.warn('Failed to sync session cookie:', syncError);
+            }
+          }
+          navigate('/', { replace: true });
+          await checkAuth();
         } catch (error) {
           console.error('Apple OAuth callback error:', error);
           navigate('/', { replace: true });
@@ -595,62 +566,49 @@ function MarketingHomePage() {
             return;
           }
 
-          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({
-              provider: 'x',
-              oauthToken,
-              oauthVerifier,
-              oauthTokenSecret,
-            }),
+          const data = await webPublicApiClient.invoke('/users/create-with-oauth', {
+            provider: 'x',
+            oauthToken,
+            oauthVerifier,
+            oauthTokenSecret,
           });
-
-          if (response.ok) {
-            const data = await response.json();
-            if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
-              alert(data.seatWarning);
-            }
-
-            if (data.sessionId && typeof window !== 'undefined') {
-              const isAppHost = window.location.hostname === 'app.aglit.ai';
-              try {
-                const syncPayload = {
-                  sessionId: data.sessionId,
-                  csrfToken: data.csrfToken,
-                  accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
-                  refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
-                  accessTokenExpiresAt:
-                    typeof data.accessTokenExpiresAt === 'string'
-                      ? data.accessTokenExpiresAt
-                      : null,
-                };
-
-                if (isAppHost) {
-                  ensureHostSessionCookies(syncPayload);
-                }
-
-                await fetch(
-                  isAppHost
-                    ? USER_SESSION_SYNC_PATH
-                    : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
-                  {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify(syncPayload),
-                  }
-                );
-              } catch (syncError) {
-                console.warn('Failed to sync session cookie:', syncError);
-              }
-            }
-            navigate('/', { replace: true });
-            await checkAuth();
-          } else {
-            console.error('X OAuth failed:', await response.text());
+          if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
+            alert(data.seatWarning);
           }
+
+          if (data.sessionId && typeof window !== 'undefined') {
+            const isAppHost = window.location.hostname === 'app.aglit.ai';
+            try {
+              const syncPayload = {
+                sessionId: data.sessionId,
+                csrfToken: data.csrfToken,
+                accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                accessTokenExpiresAt:
+                  typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
+              };
+
+              if (isAppHost) {
+                ensureHostSessionCookies(syncPayload);
+              }
+
+              await fetch(
+                isAppHost
+                  ? USER_SESSION_SYNC_PATH
+                  : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'include',
+                  body: JSON.stringify(syncPayload),
+                }
+              );
+            } catch (syncError) {
+              console.warn('Failed to sync session cookie:', syncError);
+            }
+          }
+          navigate('/', { replace: true });
+          await checkAuth();
         } catch (error) {
           console.error('X OAuth callback error:', error);
         }
@@ -694,66 +652,50 @@ function MarketingHomePage() {
 
           // Exchange code for tokens (Google flow)
           const redirectUri = getOAuthRedirectUri();
-          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ provider: 'google', authorizationCode: code, redirectUri }),
+          const data = await webPublicApiClient.invoke('/users/create-with-oauth', {
+            provider: 'google',
+            authorizationCode: code,
+            redirectUri,
           });
-
-          if (response.ok) {
-            const data = await response.json();
-            if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
-              alert(data.seatWarning);
-            }
-
-            if (data.sessionId && typeof window !== 'undefined') {
-              const isAppHost = window.location.hostname === 'app.aglit.ai';
-              try {
-                const syncPayload = {
-                  sessionId: data.sessionId,
-                  csrfToken: data.csrfToken,
-                  accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
-                  refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
-                  accessTokenExpiresAt:
-                    typeof data.accessTokenExpiresAt === 'string'
-                      ? data.accessTokenExpiresAt
-                      : null,
-                };
-
-                if (isAppHost) {
-                  ensureHostSessionCookies({
-                    sessionId: data.sessionId,
-                    csrfToken: data.csrfToken,
-                    accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
-                    refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
-                    accessTokenExpiresAt:
-                      typeof data.accessTokenExpiresAt === 'string'
-                        ? data.accessTokenExpiresAt
-                        : null,
-                  });
-                }
-
-                await fetch(
-                  isAppHost
-                    ? USER_SESSION_SYNC_PATH
-                    : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
-                  {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify(syncPayload),
-                  }
-                );
-              } catch (syncError) {
-                console.warn('Failed to sync session cookie:', syncError);
-              }
-            }
-            navigate('/', { replace: true });
-
-            // Trigger auth check
-            await checkAuth();
+          if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
+            alert(data.seatWarning);
           }
+
+          if (data.sessionId && typeof window !== 'undefined') {
+            const isAppHost = window.location.hostname === 'app.aglit.ai';
+            try {
+              const syncPayload = {
+                sessionId: data.sessionId,
+                csrfToken: data.csrfToken,
+                accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+                refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+                accessTokenExpiresAt:
+                  typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
+              };
+
+              if (isAppHost) {
+                ensureHostSessionCookies(syncPayload);
+              }
+
+              await fetch(
+                isAppHost
+                  ? USER_SESSION_SYNC_PATH
+                  : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'include',
+                  body: JSON.stringify(syncPayload),
+                }
+              );
+            } catch (syncError) {
+              console.warn('Failed to sync session cookie:', syncError);
+            }
+          }
+          navigate('/', { replace: true });
+
+          // Trigger auth check
+          await checkAuth();
         } catch (error) {
           console.error('OAuth callback error:', error);
         }
@@ -770,6 +712,22 @@ function MarketingHomePage() {
     });
     signIn();
   }, [signIn]);
+
+  const handleLoginClick = useCallback(() => {
+    trackEvent('login_click', {
+      provider: user ? 'existing_session' : 'google',
+      surface: 'marketing_nav',
+    });
+    if (user) {
+      try {
+        window.location.assign(new URL(REMOTE_DESKTOP_HOME_PATH, APP_CHAT_BASE_URL).toString());
+        return;
+      } catch {
+        // Fall through to auth flow if URL construction fails.
+      }
+    }
+    signIn();
+  }, [signIn, user]);
 
   const handleDownloadFor = useCallback(async (platform: DesktopPlatform) => {
     trackEvent('download_click', {
@@ -908,15 +866,7 @@ function MarketingHomePage() {
       setDemoRequestSuccess(null);
 
       try {
-        const response = await fetch(`${API_BASE_URL}/demo-requests`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: normalizedEmail }),
-        });
-
-        if (!response.ok) {
-          throw new Error(`Request failed (${response.status})`);
-        }
+        await webPublicApiClient.invoke('/demo-requests', { email: normalizedEmail });
 
         trackEvent('request_demo_submit', {
           surface: 'marketing_nav',
@@ -988,12 +938,20 @@ function MarketingHomePage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={openTryDemoModal}
+                onClick={handleLoginClick}
                 data-analytics-skip="true"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
               >
+                Login
+              </button>
+              <button
+                type="button"
+                onClick={openTryDemoModal}
+                data-analytics-skip="true"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-500/60 bg-slate-900/55 px-3.5 py-2 text-xs font-semibold text-slate-100 transition-all hover:border-slate-300/70 hover:bg-slate-800/70"
+              >
                 <Sparkles className="h-3.5 w-3.5" />
-                Try a Demo
+                Try Enterprise Demo
               </button>
             </div>
           )}

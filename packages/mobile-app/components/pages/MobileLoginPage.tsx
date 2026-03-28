@@ -22,6 +22,16 @@ export function MobileLoginPage() {
       termsLabel={t('settings.terms')}
       privacyLabel={t('settings.privacy')}
       googleLabel={t('common.auth.signInWithGoogle')}
+      emailLabel="Continue with Email"
+      emailPlaceholder="allen@aglit.ai"
+      verificationCodePlaceholder="6-digit code"
+      requestEmailCodeLabel="Email me a code"
+      verifyEmailCodeLabel="Sign in with code"
+      requestDemoAccessLabel="Request to be added"
+      emailBackLabel="Back"
+      emailCodeSentLabel="Check your inbox for the 6-digit code."
+      emailIneligibleLabel="Your company is currently not eligible. Would you like to request to be added?"
+      emailDemoRequestSuccessLabel="Thanks - we received your demo request and will reach out soon."
       xLabel="Continue with X"
       facebookLabel="Continue with Facebook"
       appleLabel={t('common.auth.signInWithApple')}

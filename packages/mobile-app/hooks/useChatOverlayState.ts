@@ -106,12 +106,6 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   const { agentId: baseAgentId } = parseCompositeAgentId(agentId);
   params.set('agentId', baseAgentId);
   const options = normalizeChatOptions(sessionIdOrOptions);
-  console.log('[buildRemoteChatPath] options:', {
-    agentId: baseAgentId,
-    sessionId: options.sessionId,
-    context: options.context?.slice(0, 50),
-    examplePhraseFilter: options.examplePhraseFilter,
-  });
   if (options.sessionId && options.sessionId.trim().length > 0) {
     params.set('sessionId', options.sessionId.trim());
   }
@@ -120,9 +114,7 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   }
   appendContextParams(params, options);
   params.set('client', 'mobile');
-  const path = `/remote-access/user?${params.toString()}`;
-  console.log('[buildRemoteChatPath] result:', path);
-  return path;
+  return `/remote-access/user?${params.toString()}`;
 };
 
 const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
@@ -197,11 +189,6 @@ export function useChatOverlayState({
   );
 
   const chatSource = useMemo(() => {
-    console.log(
-      '[chatSource] computing, renderedChat:',
-      renderedChatTarget?.agentId,
-      renderedChatTarget?.sessionId
-    );
     if (!renderedChatTarget || !hasSession) {
       return null;
     }
@@ -227,7 +214,6 @@ export function useChatOverlayState({
       }
       source = { uri, headers };
     }
-    console.log('[chatSource] Fallback to URL loading:', source.uri);
     return source;
   }, [
     renderedChatTarget?.agentId,
@@ -337,13 +323,7 @@ export function useChatOverlayState({
       return;
     }
     openBuilderChat(warmingChatTarget);
-  }, [
-    activeChat,
-    activeRemoteDeviceId,
-    loadedChatTargetKey,
-    openBuilderChat,
-    warmingChatTarget,
-  ]);
+  }, [activeChat, activeRemoteDeviceId, loadedChatTargetKey, openBuilderChat, warmingChatTarget]);
 
   useEffect(() => {
     if (Platform.OS !== 'android') {

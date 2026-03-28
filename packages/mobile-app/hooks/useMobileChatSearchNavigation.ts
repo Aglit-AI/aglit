@@ -6,6 +6,7 @@ import { useMobileChatHistoryStateStore } from '../stores/mobile-chat-history-st
 import { useMobileMainSectionStore } from '../stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 import { useMobileChatSearchStore } from '../stores/mobile-chat-search-store';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 type AnalyticsValue = string | number | boolean | null | undefined;
 
@@ -47,6 +48,7 @@ type UseMobileChatSearchNavigationProps = {
   accessTokenVersion: number;
   remoteSessionCookieResetKey: number;
   activeRemoteDeviceId: string | null;
+  activeRemoteDeviceShared: boolean;
   fetchChatPreviewDataUrl: (value: string) => Promise<string | null>;
   previewDebug: (message: string, details?: Record<string, unknown>) => void;
 };
@@ -73,6 +75,7 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
     accessTokenVersion,
     remoteSessionCookieResetKey,
     activeRemoteDeviceId,
+    activeRemoteDeviceShared,
     fetchChatPreviewDataUrl,
     previewDebug,
   } = props;
@@ -85,6 +88,7 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
   const setIsSearching = useMobileChatSearchStore(state => state.setIsSearching);
   const setSearchQuery = useMobileChatSearchStore(state => state.setSearchQuery);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
 
   const searchChats = useCallback(
     async (query: string) => {
@@ -106,7 +110,10 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
 
       try {
         const searchUrl = appendRemoteAccessDeviceId(
-          `${apiBaseUrl}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`
+          publicApiClient.resolveUrl('/users/me/chats/search', {
+            q: query,
+            limit: 20,
+          })
         );
         const response = await fetchWithRetry(
           searchUrl,
@@ -156,13 +163,13 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
       }
     },
     [
-      apiBaseUrl,
       appendRemoteAccessDeviceId,
       buildAuthHeaders,
       decryptResponseData,
       fetchWithRetry,
       hasSession,
       logAppEvent,
+      publicApiClient,
       refreshAccessTokenSafely,
       setIsSearching,
       setSearchResults,
@@ -266,12 +273,14 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
       accessTokenVersion,
       remoteSessionCookieResetKey,
       activeRemoteDeviceId,
+      activeRemoteDeviceShared,
       fetchChatPreviewDataUrl,
       previewDebug,
     });
   }, [
     accessTokenVersion,
     activeRemoteDeviceId,
+    activeRemoteDeviceShared,
     clearSearch,
     closeNavDrawer,
     fetchChatPreviewDataUrl,

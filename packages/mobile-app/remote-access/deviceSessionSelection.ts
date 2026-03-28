@@ -2,6 +2,7 @@ export type RemoteDesktopDevice = {
   deviceId: string;
   deviceName: string;
   enabled?: boolean;
+  shared?: boolean;
   registeredAt?: string;
   lastSeen?: string;
   lastUpdated?: string;

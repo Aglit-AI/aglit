@@ -87,29 +87,6 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
-      if (parsed.type === 'console') {
-        const level = parsed.level || 'log';
-        const message = parsed.message || '';
-        const prefix = '[WebView]';
-        switch (level) {
-          case 'error':
-            console.error(prefix, message);
-            break;
-          case 'warn':
-            console.warn(prefix, message);
-            break;
-          case 'info':
-            console.info(prefix, message);
-            break;
-          case 'debug':
-            console.debug(prefix, message);
-            break;
-          default:
-            console.log(prefix, message);
-        }
-        return;
-      }
-
       if (parsed.type === 'remoteSessionCookiesCleared') {
         setRemoteSessionCookieResetKey(0);
         return;

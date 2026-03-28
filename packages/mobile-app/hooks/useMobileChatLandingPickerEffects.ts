@@ -90,6 +90,6 @@ export function useMobileChatLandingPickerEffects(props: any) {
       return;
     }
     setShowChatLandingAglitPicker(false);
-    setChatLandingPickerTab('workspaces');
+    setChatLandingPickerTab('computers');
   }, [selectedMainSection, setChatLandingPickerTab, setShowChatLandingAglitPicker]);
 }

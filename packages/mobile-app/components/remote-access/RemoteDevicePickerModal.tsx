@@ -163,6 +163,7 @@ type RemoteDevicePickerModalProps = {
   onClose: () => void;
   onPressDevice: (device: RemoteDevicePickerEntry, isLinked: boolean) => void;
   onDeleteDevice: (deviceId: string) => void;
+  onOpenComputerSetup: () => void;
   styles: any;
 };
 
@@ -176,6 +177,7 @@ export function RemoteDevicePickerModal({
   onClose,
   onPressDevice,
   onDeleteDevice,
+  onOpenComputerSetup,
   styles,
 }: RemoteDevicePickerModalProps): React.JSX.Element {
   const allowDelete = mode === 'switch';
@@ -200,7 +202,14 @@ export function RemoteDevicePickerModal({
                 </View>
               ) : devices.length === 0 ? (
                 <View style={styles.devicePickerEmpty}>
-                  <Text style={styles.devicePickerEmptyText}>No computers available.</Text>
+                  <Text style={styles.devicePickerEmptyText}>No computers registered.</Text>
+                  <TouchableOpacity
+                    style={styles.devicePickerEmptyLinkButton}
+                    onPress={onOpenComputerSetup}
+                    activeOpacity={0.82}
+                  >
+                    <Text style={styles.devicePickerEmptyLink}>Tap here to set one up.</Text>
+                  </TouchableOpacity>
                 </View>
               ) : (
                 <ScrollView

@@ -46,6 +46,7 @@ export function MobileNavigationDrawerPanel(props: any) {
     clearSearch,
     isSearching,
     isLoadingMoreChats,
+    activeRemoteDeviceShared,
     resolveConversationPreviewFramePath,
     previewDebug,
     openConversationChat,
@@ -79,6 +80,7 @@ export function MobileNavigationDrawerPanel(props: any) {
       onClearSearch={clearSearch}
       isSearching={isSearching}
       isLoadingMoreChats={isLoadingMoreChats}
+      activeRemoteDeviceShared={activeRemoteDeviceShared}
       activeSessions={activeSessions}
       resolveConversationPreviewFramePath={resolveConversationPreviewFramePath}
       resolveConversationPreviewParts={resolveConversationPreviewParts}

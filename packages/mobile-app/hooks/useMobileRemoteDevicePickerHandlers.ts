@@ -106,14 +106,22 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
       linkedDeviceIds,
       onPressDevice: handleDevicePickerPress,
       onDeleteDevice: handleDevicePickerDelete,
+      onOpenComputerSetup: () => {
+        setShowDevicePicker(false);
+        InteractionManager.runAfterInteractions(() => {
+          openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+        });
+      },
     });
   }, [
     devices,
     handleDevicePickerDelete,
     handleDevicePickerPress,
     linkedDeviceIds,
+    openTwoFactorDialogForDevice,
     remoteDevicesLoading,
     setDialogData,
+    setShowDevicePicker,
     styles,
   ]);
 

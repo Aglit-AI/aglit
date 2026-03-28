@@ -4,6 +4,7 @@ import type { ComputerMetricsSnapshot, ComputerMetricsToolResult } from '@aglit-
 
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 type FetchRetryOptions = {
   attempts?: number;
@@ -65,6 +66,7 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
     apiBaseUrl,
     buildAuthHeaders,
   } = props;
+  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
   const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
   const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
     state => state.setDrawerState
@@ -187,7 +189,7 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
       }
 
       const fallbackResponse = await fetchWithRetry(
-        `${apiBaseUrl}/users/me/computer-metrics`,
+        publicApiClient.resolveUrl('/users/me/computer-metrics', {}),
         () => {
           return {
             method: 'GET',
@@ -224,11 +226,11 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
     }, [
       activeRemoteDeviceIdRef,
       appendRemoteAccessDeviceId,
-      apiBaseUrl,
       buildAuthHeaders,
       buildSignedRequest,
       decryptResponseData,
       fetchWithRetry,
+      publicApiClient,
       refreshAccessTokenSafely,
       remoteAccessApiUrl,
       resolveAgentTarget,

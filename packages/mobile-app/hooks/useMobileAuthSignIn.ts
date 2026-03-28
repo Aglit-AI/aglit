@@ -1,16 +1,19 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Device from 'expo-device';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
+import type { CreateUserWithOAuthRequest } from '@aglit-ai/types';
+import type { PublicApiRouteInput, PublicApiRoutePath } from '@aglit-ai/public-api-client';
 import {
   buildXPkceAuthorizeUrl,
   createOAuthNonce,
   createXPkceCodeChallenge,
   createXPkceCodeVerifier,
 } from '../utils/xOauth';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 const isLocalApiBaseUrl = (value: string): boolean => {
   try {
@@ -34,6 +37,11 @@ const isNetworkFetchError = (error: unknown): boolean => {
   }
   return error.name === 'TypeError' || /network request failed/i.test(error.message);
 };
+
+type EmailAuthPath =
+  | '/auth/email/request-code'
+  | '/auth/email/verify-code'
+  | '/auth/email/demo-eligibility';
 
 type GoogleSignInResult = {
   serverAuthCode: string | null;
@@ -87,6 +95,7 @@ export function useMobileAuthSignIn(props: any) {
     accessExpiryRef,
     csrfTokenRef,
     oauthProviderRef,
+    refreshTokenRef,
     setAuthError,
     setIsSigningIn,
     setUserEmail,
@@ -101,6 +110,7 @@ export function useMobileAuthSignIn(props: any) {
     pendingXOAuthRequestRef,
     csrfTokenStorageKey,
     oauthProviderStorageKey,
+    refreshTokenStorageKey,
     xOauthRequestStorageKey,
     googleOauthRedirectUri,
     facebookOauthRedirectUri,
@@ -116,6 +126,21 @@ export function useMobileAuthSignIn(props: any) {
     createNativeFacebookOAuthState,
     buildNativeFacebookOAuthAuthorizeUrl,
   } = props;
+  const [emailAddress, setEmailAddress] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
+  const [isEmailLoginVisible, setIsEmailLoginVisible] = useState(false);
+  const [isEmailCodeSent, setIsEmailCodeSent] = useState(false);
+  const [isEmailIneligible, setIsEmailIneligible] = useState(false);
+  const [hasRequestedDemoAccess, setHasRequestedDemoAccess] = useState(false);
+  const resolvePublicApiUrl = useCallback(
+    <Path extends PublicApiRoutePath>(
+      path: Path,
+      input: PublicApiRouteInput<Path>,
+      baseUrlOverride?: string
+    ): string =>
+      createMobilePublicApiClient(baseUrlOverride?.trim() || apiBaseUrl).resolveUrl(path, input),
+    [apiBaseUrl]
+  );
 
   const readResponseMessage = useCallback(async (response: Response): Promise<string> => {
     const rawText = await response.text();
@@ -131,6 +156,189 @@ export function useMobileAuthSignIn(props: any) {
     }
   }, []);
 
+  const clearStoredRefreshToken = useCallback(async () => {
+    refreshTokenRef.current = null;
+    await SecureStore.deleteItemAsync(refreshTokenStorageKey);
+  }, [refreshTokenRef, refreshTokenStorageKey]);
+
+  const handleEmailLoginStart = useCallback(() => {
+    setAuthError(null);
+    setIsEmailLoginVisible(true);
+  }, [setAuthError]);
+
+  const handleEmailLoginDismiss = useCallback(() => {
+    setIsEmailLoginVisible(false);
+    setIsEmailCodeSent(false);
+    setIsEmailIneligible(false);
+    setHasRequestedDemoAccess(false);
+    setVerificationCode('');
+    setAuthError(null);
+  }, [setAuthError]);
+
+  const handleEmailAddressChange = useCallback((value: string) => {
+    setEmailAddress(value);
+    setIsEmailCodeSent(false);
+    setIsEmailIneligible(false);
+    setHasRequestedDemoAccess(false);
+    setVerificationCode('');
+  }, []);
+
+  const handleEmailVerificationCodeChange = useCallback((value: string) => {
+    const normalized = value.replace(/\D+/g, '').slice(0, 6);
+    setVerificationCode(normalized);
+  }, []);
+
+  const fetchEmailAuth = useCallback(
+    async (path: EmailAuthPath, payload: Record<string, unknown>) => {
+      const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+      return await publicApiClient.invoke(path, payload as never);
+    },
+    [apiBaseUrl]
+  );
+
+  const submitDemoRequest = useCallback(
+    async (normalizedEmail: string): Promise<void> => {
+      const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+      await publicApiClient.invoke('/demo-requests', { email: normalizedEmail });
+    },
+    [apiBaseUrl]
+  );
+
+  const handleRequestEmailCode = useCallback(async () => {
+    const normalizedEmail = emailAddress.trim().toLowerCase();
+    if (!normalizedEmail) {
+      setAuthError('Email is required.');
+      return;
+    }
+
+    try {
+      setAuthError(null);
+      setIsSigningIn(true);
+      setIsEmailIneligible(false);
+      setHasRequestedDemoAccess(false);
+      const eligibilityPayload = await fetchEmailAuth('/auth/email/demo-eligibility', {
+        email: normalizedEmail,
+      });
+      if (eligibilityPayload.eligible !== true) {
+        setEmailAddress(normalizedEmail);
+        setIsEmailCodeSent(false);
+        setVerificationCode('');
+        setIsEmailIneligible(true);
+        logAppEvent('signin_email_ineligible', {});
+        return;
+      }
+
+      await fetchEmailAuth('/auth/email/request-code', { email: normalizedEmail });
+
+      setEmailAddress(normalizedEmail);
+      setIsEmailIneligible(false);
+      setIsEmailCodeSent(true);
+      setVerificationCode('');
+      logAppEvent('signin_email_code_requested', {});
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Unable to send verification code.');
+      logAppEvent('signin_failed', {
+        provider: 'email',
+        reason: error instanceof Error ? error.name : 'unknown',
+      });
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [emailAddress, fetchEmailAuth, logAppEvent, setAuthError, setIsSigningIn]);
+
+  const handleRequestDemoAccess = useCallback(async () => {
+    const normalizedEmail = emailAddress.trim().toLowerCase();
+    if (!normalizedEmail) {
+      setAuthError('Email is required.');
+      return;
+    }
+
+    try {
+      setAuthError(null);
+      setIsSigningIn(true);
+      await submitDemoRequest(normalizedEmail);
+      setHasRequestedDemoAccess(true);
+      logAppEvent('request_demo_submit', {
+        surface: 'mobile_email_ineligible',
+        status: 'success',
+      });
+    } catch (error) {
+      setAuthError(
+        error instanceof Error ? error.message : 'Failed to submit your request. Please try again.'
+      );
+      logAppEvent('request_demo_submit', {
+        surface: 'mobile_email_ineligible',
+        status: 'error',
+      });
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [emailAddress, logAppEvent, setAuthError, setIsSigningIn, submitDemoRequest]);
+
+  const handleVerifyEmailCode = useCallback(async () => {
+    const normalizedEmail = emailAddress.trim().toLowerCase();
+    const normalizedCode = verificationCode.trim();
+    if (!normalizedEmail || !normalizedCode) {
+      setAuthError('Email and code are required.');
+      return;
+    }
+
+    try {
+      setAuthError(null);
+      setIsSigningIn(true);
+      const payload = await fetchEmailAuth('/auth/email/verify-code', {
+        email: normalizedEmail,
+        code: normalizedCode,
+      });
+
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
+      }
+
+      await clearStoredRefreshToken();
+      oauthProviderRef.current = 'email';
+      await SecureStore.setItemAsync(oauthProviderStorageKey, 'email');
+      await applyAuthPayload(payload);
+      setHasSession(true);
+      setIsRestoringSession(false);
+      setUserEmail(normalizedEmail);
+      setEmailAddress(normalizedEmail);
+      setVerificationCode('');
+      setIsEmailCodeSent(false);
+      setIsEmailIneligible(false);
+      setHasRequestedDemoAccess(false);
+      setIsEmailLoginVisible(false);
+      setAuthError(null);
+      logAppEvent('signin_completed', { provider: 'email' });
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Unable to verify code.');
+      logAppEvent('signin_failed', {
+        provider: 'email',
+        reason: error instanceof Error ? error.name : 'unknown',
+      });
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [
+    applyAuthPayload,
+    clearStoredRefreshToken,
+    csrfTokenRef,
+    csrfTokenStorageKey,
+    emailAddress,
+    fetchEmailAuth,
+    logAppEvent,
+    oauthProviderRef,
+    oauthProviderStorageKey,
+    readResponseMessage,
+    setAuthError,
+    setHasSession,
+    setIsRestoringSession,
+    setIsSigningIn,
+    setUserEmail,
+    verificationCode,
+  ]);
+
   const finalizeWithAuthorizationCode = useCallback(
     async (
       authorizationCode: string,
@@ -138,9 +346,6 @@ export function useMobileAuthSignIn(props: any) {
         includeWebRedirectUri?: boolean;
       }
     ) => {
-      console.log('[auth] finalizeWithAuthorizationCode starting...');
-      console.log('[auth] API_BASE_URL:', apiBaseUrl);
-
       const oauthRequest: Record<string, unknown> = {
         provider: 'google',
         authorizationCode,
@@ -150,9 +355,8 @@ export function useMobileAuthSignIn(props: any) {
         oauthRequest.redirectUri = googleOauthRedirectUri;
       }
 
-      console.log('[auth] Making OAuth exchange request...');
       const exchangeResponse = await fetchWithRetry(
-        `${apiBaseUrl}/users/create-with-oauth`,
+        resolvePublicApiUrl('/users/create-with-oauth', oauthRequest as CreateUserWithOAuthRequest),
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
@@ -161,15 +365,12 @@ export function useMobileAuthSignIn(props: any) {
         }),
         {
           onRetry: async (attempt: number, res: Response | undefined) => {
-            console.log(`[auth] OAuth exchange retry attempt ${attempt}, status: ${res?.status}`);
             if (res?.status === 401) {
               await refreshAccessTokenSafely();
             }
           },
         }
       );
-
-      console.log('[auth] OAuth exchange response received, status:', exchangeResponse.status);
 
       if (!exchangeResponse.ok) {
         const reason = await exchangeResponse.text();
@@ -178,14 +379,10 @@ export function useMobileAuthSignIn(props: any) {
       }
 
       const payload = await exchangeResponse.json();
-      console.log('[auth] OAuth exchange successful, applying auth payload...');
 
       if (payload.csrfToken) {
         csrfTokenRef.current = payload.csrfToken;
         await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
-        console.log('[auth] CSRF token extracted and stored');
-      } else {
-        console.warn('[auth] No CSRF token found in OAuth response');
       }
 
       oauthProviderRef.current = 'google';
@@ -193,11 +390,9 @@ export function useMobileAuthSignIn(props: any) {
       await applyAuthPayload(payload);
       scheduleRefresh(accessExpiryRef.current);
       setAuthError(null);
-      console.log('[auth] OAuth exchange completed, auth state updated.');
     },
     [
       accessExpiryRef,
-      apiBaseUrl,
       applyAuthPayload,
       buildAuthHeaders,
       csrfTokenRef,
@@ -225,7 +420,7 @@ export function useMobileAuthSignIn(props: any) {
       };
 
       const exchangeResponse = await fetchWithRetry(
-        `${apiBaseUrl}/users/create-with-oauth`,
+        resolvePublicApiUrl('/users/create-with-oauth', oauthRequest as CreateUserWithOAuthRequest),
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
@@ -268,7 +463,6 @@ export function useMobileAuthSignIn(props: any) {
     },
     [
       accessExpiryRef,
-      apiBaseUrl,
       applyAuthPayload,
       buildAuthHeaders,
       csrfTokenRef,
@@ -277,6 +471,7 @@ export function useMobileAuthSignIn(props: any) {
       fetchWithRetry,
       oauthProviderRef,
       oauthProviderStorageKey,
+      resolvePublicApiUrl,
       refreshAccessTokenSafely,
       scheduleRefresh,
       setAuthError,
@@ -298,7 +493,16 @@ export function useMobileAuthSignIn(props: any) {
     }) => {
       const exchangeApiBaseUrl = params.apiBaseUrlOverride?.trim() || apiBaseUrl;
       const exchangeResponse = await fetchWithRetry(
-        `${exchangeApiBaseUrl}/users/create-with-oauth`,
+        resolvePublicApiUrl(
+          '/users/create-with-oauth',
+          {
+            provider: 'x',
+            oauthToken: params.oauthToken,
+            oauthVerifier: params.oauthVerifier,
+            oauthTokenSecret: params.oauthTokenSecret,
+          },
+          exchangeApiBaseUrl
+        ),
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
@@ -378,7 +582,16 @@ export function useMobileAuthSignIn(props: any) {
     }) => {
       const exchangeApiBaseUrl = params.apiBaseUrlOverride?.trim() || apiBaseUrl;
       const exchangeResponse = await fetchWithRetry(
-        `${exchangeApiBaseUrl}/users/create-with-oauth`,
+        resolvePublicApiUrl(
+          '/users/create-with-oauth',
+          {
+            provider: 'x',
+            authorizationCode: params.authorizationCode,
+            redirectUri: xOauthRedirectUri,
+            codeVerifier: params.codeVerifier,
+          },
+          exchangeApiBaseUrl
+        ),
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
@@ -493,7 +706,7 @@ export function useMobileAuthSignIn(props: any) {
         lastName: params.lastName,
       };
       const exchangeResponse = await fetchWithRetry(
-        `${apiBaseUrl}/users/create-with-oauth`,
+        resolvePublicApiUrl('/users/create-with-oauth', oauthRequest as CreateUserWithOAuthRequest),
         () => ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
@@ -783,21 +996,15 @@ export function useMobileAuthSignIn(props: any) {
   ]);
 
   const handleAppleSignIn = useCallback(async () => {
-    console.log('[auth] handleAppleSignIn called');
-    console.log('[auth] Platform.OS:', Platform.OS);
-
     if (Platform.OS !== 'ios') {
-      console.log('[auth] Apple Sign In rejected: not iOS');
       setAuthError('Apple Sign In is only available on iOS. Please use Google Sign In.');
       logAppEvent('signin_failed', { provider: 'apple', reason: 'unsupported_platform' });
       return;
     }
 
     const isAvailable = await AppleAuthentication.isAvailableAsync();
-    console.log('[auth] AppleAuthentication.isAvailableAsync:', isAvailable);
 
     if (!isAvailable) {
-      console.log('[auth] Apple Sign In rejected: not available');
       setAuthError('Apple Sign In is not available on this device.');
       logAppEvent('signin_failed', { provider: 'apple', reason: 'not_available' });
       return;
@@ -807,21 +1014,12 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(null);
       setIsSigningIn(true);
       logAppEvent('signin_started', { provider: 'apple' });
-      console.log('[auth] Calling AppleAuthentication.signInAsync...');
 
       const credential = await AppleAuthentication.signInAsync({
         requestedScopes: [
           AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
           AppleAuthentication.AppleAuthenticationScope.EMAIL,
         ],
-      });
-
-      console.log('[auth] AppleAuthentication.signInAsync returned');
-      console.log('[auth] Apple Sign In response', {
-        user: credential.user,
-        email: credential.email,
-        hasIdentityToken: !!credential.identityToken,
-        hasAuthorizationCode: !!credential.authorizationCode,
       });
 
       if (!credential.identityToken) {
@@ -917,7 +1115,7 @@ export function useMobileAuthSignIn(props: any) {
       let clientConfigError: unknown = null;
       try {
         clientConfigResponse = await fetchWithRetry(
-          `${apiBaseUrl}/users/oauth/x/client-config`,
+          resolvePublicApiUrl('/users/oauth/x/client-config', {}),
           () => ({
             method: 'GET',
             headers: buildAuthHeaders(),
@@ -982,7 +1180,9 @@ export function useMobileAuthSignIn(props: any) {
       let requestTokenResponse: Response;
       try {
         requestTokenResponse = await fetchWithRetry(
-          `${apiBaseUrl}/users/oauth/x/request-token?callbackUrl=${encodeURIComponent(xOauthRedirectUri)}`,
+          resolvePublicApiUrl('/users/oauth/x/request-token', {
+            callbackUrl: xOauthRedirectUri,
+          }),
           () => ({
             method: 'GET',
             headers: buildAuthHeaders(),
@@ -1067,9 +1267,22 @@ export function useMobileAuthSignIn(props: any) {
   ]);
 
   return {
+    emailAddress,
     handleSignIn,
+    handleEmailAddressChange,
+    handleEmailLoginDismiss,
+    handleEmailLoginStart,
+    handleEmailVerificationCodeChange,
     handleFacebookSignIn,
     handleAppleSignIn,
+    handleRequestDemoAccess,
+    handleRequestEmailCode,
+    handleVerifyEmailCode,
     handleXSignIn,
+    isEmailCodeSent,
+    hasRequestedDemoAccess,
+    isEmailIneligible,
+    isEmailLoginVisible,
+    verificationCode,
   };
 }

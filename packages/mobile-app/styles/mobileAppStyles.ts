@@ -58,7 +58,7 @@ export const mobileAppStyles = StyleSheet.create({
     paddingBottom: 8,
   },
   topBarSpacer: {
-    height: 48,
+    height: 44,
   },
   topBarBrandWrapper: {
     flex: 1,
@@ -167,6 +167,10 @@ export const mobileAppStyles = StyleSheet.create({
     paddingBottom: Platform.OS === 'android' ? 24 : 48,
     gap: 16,
   },
+  unauthenticatedContent: {
+    justifyContent: 'center',
+    paddingTop: 16,
+  },
   mainScrollView: {
     flex: 1,
   },
@@ -227,13 +231,13 @@ export const mobileAppStyles = StyleSheet.create({
     alignItems: 'center',
   },
   logoBadgeHero: {
-    gap: 10,
+    gap: 8,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.25)',
     backgroundColor: 'rgba(15,23,42,0.65)',
-    paddingVertical: 8,
-    paddingHorizontal: 18,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
   },
   logoBadgeTopBar: {
     gap: 6,
@@ -248,8 +252,8 @@ export const mobileAppStyles = StyleSheet.create({
     tintColor: '#f8fafc',
   },
   logoBadgeLogoHero: {
-    width: 22,
-    height: 22,
+    width: 18,
+    height: 18,
     opacity: 0.92,
   },
   logoBadgeLogoTopBar: {
@@ -263,8 +267,8 @@ export const mobileAppStyles = StyleSheet.create({
   },
   logoBadgeTextHero: {
     color: '#38bdf8',
-    fontSize: 12,
-    letterSpacing: 4,
+    fontSize: 10,
+    letterSpacing: 3,
   },
   logoBadgeTextTopBar: {
     color: '#38bdf8',
@@ -294,8 +298,9 @@ export const mobileAppStyles = StyleSheet.create({
   },
   requirementNote: {
     color: '#94a3b8',
-    fontSize: 12,
-    lineHeight: 18,
+    marginTop: -4,
+    fontSize: 11,
+    lineHeight: 16,
     textAlign: 'center',
     maxWidth: 320,
   },
@@ -386,6 +391,105 @@ export const mobileAppStyles = StyleSheet.create({
     color: '#1f1f1f',
     fontWeight: '600',
     fontSize: 15,
+  },
+  emailButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    alignSelf: 'stretch',
+    backgroundColor: '#111111',
+    shadowColor: '#111111',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+    overflow: 'hidden',
+  },
+  emailButtonDisabled: {
+    opacity: 0.7,
+  },
+  emailButtonContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+  },
+  emailButtonLabel: {
+    color: '#f8fafc',
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  emailLoginCard: {
+    gap: 10,
+    alignSelf: 'stretch',
+    padding: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(125,211,252,0.22)',
+    backgroundColor: 'rgba(15,23,42,0.72)',
+  },
+  emailLoginInput: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.65)',
+    backgroundColor: 'rgba(2,6,23,0.65)',
+    color: '#e2e8f0',
+    fontSize: 14,
+  },
+  emailCodeSentText: {
+    color: '#cbd5e1',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  emailEligibilityText: {
+    color: '#f8fafc',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  emailDemoRequestSuccessText: {
+    color: '#86efac',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  emailLoginActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  emailLoginActionSpacer: {
+    flex: 1,
+  },
+  emailLoginPrimaryButton: {
+    flex: 1,
+    borderRadius: 14,
+    backgroundColor: '#ffffff',
+    overflow: 'hidden',
+  },
+  emailLoginPrimaryButtonContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  emailLoginPrimaryButtonLabel: {
+    color: '#111111',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  emailLoginBackButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+  },
+  emailLoginBackButtonLabel: {
+    color: '#7dd3fc',
+    fontSize: 13,
+    fontWeight: '600',
   },
   xButton: {
     flexDirection: 'row',
@@ -1034,6 +1138,35 @@ export const mobileAppStyles = StyleSheet.create({
   },
   chatLandingPickerHeaderText: {
     flex: 1,
+  },
+  chatLandingPickerBreadcrumbRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 10,
+  },
+  chatLandingPickerBreadcrumbButton: {
+    borderRadius: 999,
+    paddingHorizontal: 2,
+    paddingVertical: 2,
+  },
+  chatLandingPickerBreadcrumbText: {
+    color: '#64748b',
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: DESKTOP_TITLE_FONT_FAMILY,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+  },
+  chatLandingPickerBreadcrumbTextActive: {
+    color: '#bae6fd',
+  },
+  chatLandingPickerBreadcrumbTextDisabled: {
+    color: 'rgba(100,116,139,0.56)',
+  },
+  chatLandingPickerBreadcrumbSeparator: {
+    color: '#475569',
   },
   chatLandingPickerSubtitle: {
     marginTop: 4,
@@ -1804,42 +1937,6 @@ export const mobileAppStyles = StyleSheet.create({
   },
   homeTaskRunButtonDisabled: {
     opacity: 0.6,
-  },
-  homeSelectedComputerFooterContainer: {
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingTop: 8,
-    paddingBottom: Platform.OS === 'android' ? 8 : 12,
-  },
-  homeSelectedComputerRow: {
-    width: '100%',
-    alignSelf: 'center',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(186,230,253,0.18)',
-    backgroundColor: 'rgba(7,18,34,0.56)',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-    gap: 4,
-  },
-  homeSelectedComputerMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    maxWidth: '100%',
-    gap: 6,
-  },
-  homeSelectedComputerLabel: {
-    color: '#94a3b8',
-    fontSize: 11,
-    fontWeight: '600',
-    textAlign: 'center',
-    flexShrink: 1,
-  },
-  homeSelectedComputerSwitchLink: {
-    color: '#7dd3fc',
-    fontSize: 11,
-    fontWeight: '600',
   },
   metricsColumn: {
     gap: 10,
@@ -2977,6 +3074,14 @@ export const mobileAppStyles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 13,
     textAlign: 'center',
+  },
+  devicePickerEmptyLinkButton: {
+    marginTop: 8,
+  },
+  devicePickerEmptyLink: {
+    color: '#7dd3fc',
+    fontFamily: DESKTOP_TITLE_FONT_FAMILY,
+    fontWeight: '700',
   },
   confirmDialog: {
     backgroundColor: '#0f172a',

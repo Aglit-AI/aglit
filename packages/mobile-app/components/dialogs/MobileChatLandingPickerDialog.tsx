@@ -28,10 +28,8 @@ export function MobileChatLandingPickerDialog() {
         void dialogData.refresh();
       }}
       onSelect={dialogData.selectWorkspace}
-      onSelectDevice={(device, isLinked) => {
-        setVisible(false);
-        dialogData.selectDevice(device, isLinked);
-      }}
+      onSelectDevice={dialogData.selectDevice}
+      onOpenComputerSetup={dialogData.openComputerSetup}
     />
   );
 }

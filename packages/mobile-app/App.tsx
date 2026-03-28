@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScrollView as ScrollViewType } from 'react-native';
 import {
   ActivityIndicator,
@@ -216,14 +216,11 @@ configureMobileNotificationSetup();
 
 function AppContent(): React.JSX.Element {
   const { t } = useTypedTranslation();
-  const renderCount = useRef(0);
   const accessTokenRef = useRef<string | null>(null);
   const [accessTokenVersion, setAccessTokenVersion] = useState(0);
-  renderCount.current += 1;
-  console.log(`[app] render #${renderCount.current}`);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
-  const oauthProviderRef = useRef<'google' | 'apple' | 'facebook' | 'x'>('google');
+  const oauthProviderRef = useRef<'google' | 'apple' | 'facebook' | 'x' | 'email'>('google');
   const csrfTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<(() => Promise<void> | void) | undefined>(undefined);
@@ -360,9 +357,7 @@ function AppContent(): React.JSX.Element {
   const [chatLandingSubmitting, setChatLandingSubmitting] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
 
-  const [selectedChatLandingAglitId, setSelectedChatLandingAglitId] = useState(
-    DEFAULT_CHAT_LANDING_AGLIT_ID
-  );
+  const [selectedChatLandingAglitId, setSelectedChatLandingAglitId] = useState('');
   const hasUserSelectedChatLandingAglitRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
@@ -540,6 +535,15 @@ function AppContent(): React.JSX.Element {
   useEffect(() => {
     remoteDevicesRef.current = remoteDevices;
   }, [remoteDevices]);
+  const activeRemoteDeviceShared = useMemo(() => {
+    const activeDeviceId = activeRemoteDeviceId?.trim();
+    if (!activeDeviceId) {
+      return false;
+    }
+    return remoteDevices.some(
+      device => device.deviceId === activeDeviceId && device.shared === true
+    );
+  }, [activeRemoteDeviceId, remoteDevices]);
   useMobileProviderSettings({
     apiBaseUrl: API_BASE_URL,
     hasSession,
@@ -692,9 +696,22 @@ function AppContent(): React.JSX.Element {
     clearAuthState,
     handleAccountDeleted,
     handleSignIn,
+    emailAddress,
     handleFacebookSignIn,
     handleAppleSignIn,
+    handleRequestDemoAccess,
+    handleEmailAddressChange,
+    handleEmailLoginDismiss,
+    handleEmailLoginStart,
+    handleEmailVerificationCodeChange,
+    handleRequestEmailCode,
+    handleVerifyEmailCode,
     handleXSignIn,
+    isEmailCodeSent,
+    hasRequestedDemoAccess,
+    isEmailIneligible,
+    isEmailLoginVisible,
+    verificationCode,
   } = useAuthSession({
     accessTokenRef,
     setAccessTokenVersion,
@@ -820,6 +837,9 @@ function AppContent(): React.JSX.Element {
     logAppEvent,
     hasSession,
     isRestoringSession,
+    selectedMainSection,
+    remoteDevicesLoading,
+    remoteDevicesCount: remoteDevices.length,
     suppressAutoTwoFactorDialogRef,
     signingKeysRef,
     encryptionKeysRef,
@@ -970,6 +990,7 @@ function AppContent(): React.JSX.Element {
     accessTokenVersion,
     remoteSessionCookieResetKey,
     activeRemoteDeviceId,
+    activeRemoteDeviceShared,
     fetchChatPreviewDataUrl,
     previewDebug,
   });
@@ -1175,9 +1196,7 @@ function AppContent(): React.JSX.Element {
   const {
     devicePickerDevices,
     linkedDeviceIds,
-    canSwitchComputers,
     currentComputerName,
-    hasPersistentComputerFooter,
     chatLandingTopBarLogoUri,
     chatLandingTopBarLogoSource,
     openWorkspaceComputerPicker,
@@ -1200,6 +1219,7 @@ function AppContent(): React.JSX.Element {
     remoteDevicesLoading,
     selectedChatLandingAglitId: selectedChatLandingAglit.id ?? '',
     refreshChatLandingAglits,
+    openTwoFactorDialogForDevice,
   });
   const agentsSectionTitle = t('home.agentsSection.title');
   const { deleteRemoteDevice, tryReuseServerSessionForDevice } =
@@ -1363,6 +1383,19 @@ function AppContent(): React.JSX.Element {
     isSigningIn,
     isAppleAuthAvailable,
     onSignIn: handleSignIn,
+    isEmailLoginVisible,
+    isEmailCodeSent,
+    isEmailIneligible,
+    hasRequestedDemoAccess,
+    emailAddress,
+    verificationCode,
+    onShowEmailLogin: handleEmailLoginStart,
+    onHideEmailLogin: handleEmailLoginDismiss,
+    onEmailAddressChange: handleEmailAddressChange,
+    onVerificationCodeChange: handleEmailVerificationCodeChange,
+    onRequestEmailCode: handleRequestEmailCode,
+    onVerifyEmailCode: handleVerifyEmailCode,
+    onRequestDemoAccess: handleRequestDemoAccess,
     onXSignIn: handleXSignIn,
     onFacebookSignIn: handleFacebookSignIn,
     onAppleSignIn: handleAppleSignIn,
@@ -1402,10 +1435,6 @@ function AppContent(): React.JSX.Element {
     agentsError,
     chatsError,
     openTwoFactorDialogForDevice,
-    hasPersistentComputerFooter,
-    currentComputerName,
-    canSwitchComputers,
-    openWorkspaceComputerPicker,
   });
 
   useHomePageState({
@@ -1429,10 +1458,6 @@ function AppContent(): React.JSX.Element {
     openAgentChat,
     homeBuildShortcuts,
     buildCardSize,
-    hasPersistentComputerFooter,
-    currentComputerName,
-    canSwitchComputers,
-    openWorkspaceComputerPicker,
     chatsError,
   });
 
@@ -1499,7 +1524,7 @@ function AppContent(): React.JSX.Element {
           currentComputerName={currentComputerName}
           isRestoringSession={isRestoringSession}
           onOpenNav={openNavDrawer}
-          onOpenWorkspacePicker={() => openWorkspaceComputerPicker('workspaces')}
+          onOpenWorkspacePicker={() => openWorkspaceComputerPicker('computers')}
           onOpenAccount={openAccountDrawer}
           accountAccessibilityLabel={t('webApp.appPortal.openAccountSettings')}
           authError={authError}

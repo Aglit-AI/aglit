@@ -4,6 +4,7 @@ import { GoogleSignin } from '@react-native-google-signin/google-signin';
 
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileAccountActions(props: any) {
   const {
@@ -21,6 +22,7 @@ export function useMobileAccountActions(props: any) {
     state => state.setDrawerState
   );
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
 
   const handleSignOut = useCallback(async () => {
     try {
@@ -60,7 +62,9 @@ export function useMobileAccountActions(props: any) {
     setIsDeletingAccount(true);
     try {
       const response = await fetchWithRetry(
-        `${apiBaseUrl}/users/me/delete-account`,
+        publicApiClient.resolveUrl('/users/me/delete-account', {
+          reason: 'mobile-app-request',
+        }),
         () => ({
           method: 'POST',
           headers: {
@@ -115,9 +119,9 @@ export function useMobileAccountActions(props: any) {
       setIsDeletingAccount(false);
     }
   }, [
-    apiBaseUrl,
     buildAuthHeaders,
     clearAuthState,
+    publicApiClient,
     fetchWithRetry,
     hasSession,
     isDeletingAccount,

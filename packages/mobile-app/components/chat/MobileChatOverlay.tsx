@@ -23,7 +23,6 @@ export function MobileChatOverlay(props: any) {
     onSetLoadedChatTargetKey,
     onSetChatReady,
     webViewRetryTimeoutRef,
-    chatTransitionStartedAtRef,
     renderChatLoadingScreen,
   } = props;
 
@@ -104,19 +103,6 @@ export function MobileChatOverlay(props: any) {
               textZoom={100}
               pullToRefreshEnabled={false}
               allowsBackForwardNavigationGestures={false}
-              onLoadStart={syntheticEvent => {
-                const { nativeEvent } = syntheticEvent;
-                const transitionElapsedMs =
-                  typeof chatTransitionStartedAtRef.current === 'number'
-                    ? Date.now() - chatTransitionStartedAtRef.current
-                    : null;
-                console.log('[chat] WebView load start', {
-                  url: nativeEvent.url,
-                  targetKey: renderedChatTargetKey,
-                  hasInitialSessionSnapshot,
-                  transitionElapsedMs,
-                });
-              }}
               onShouldStartLoadWithRequest={request => {
                 const url = request?.url ?? '';
                 if (!url) {
@@ -127,18 +113,15 @@ export function MobileChatOverlay(props: any) {
                   return false;
                 }
                 if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
-                  console.log('[chatWebView] blocked navigation to unsupported scheme', url);
                   return false;
                 }
                 if (Platform.OS === 'android' && url.startsWith('intent://')) {
-                  console.log('[chatWebView] blocked intent:// navigation', url);
                   return false;
                 }
                 if (url.startsWith('about:blank')) {
                   return true;
                 }
                 if (!/^https?:/i.test(url)) {
-                  console.log('[chatWebView] allowing custom scheme navigation', url);
                   return true;
                 }
                 return true;
@@ -153,10 +136,6 @@ export function MobileChatOverlay(props: any) {
                 if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
-                console.log('[chat] WebView error forcing ready state', {
-                  url: nativeEvent?.url,
-                  code: nativeEvent?.code,
-                });
                 onSetChatReady(true);
               }}
               onHttpError={syntheticEvent => {
@@ -166,10 +145,6 @@ export function MobileChatOverlay(props: any) {
                 if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
-                console.log('[chat] WebView HTTP error forcing ready state', {
-                  url: nativeEvent?.url,
-                  statusCode: nativeEvent?.statusCode,
-                });
                 onSetChatReady(true);
               }}
               onLoadEnd={syntheticEvent => {
@@ -178,12 +153,6 @@ export function MobileChatOverlay(props: any) {
                   clearTimeout(webViewRetryTimeoutRef.current);
                   webViewRetryTimeoutRef.current = null;
                 }
-                console.log(
-                  'WebView loaded:',
-                  nativeEvent.url,
-                  'success:',
-                  nativeEvent.loading === false
-                );
                 if (
                   nativeEvent.loading === false &&
                   renderedChatTargetKey &&
@@ -191,16 +160,6 @@ export function MobileChatOverlay(props: any) {
                   nativeEvent.url.length > 0 &&
                   !nativeEvent.url.startsWith('about:blank')
                 ) {
-                  const transitionElapsedMs =
-                    typeof chatTransitionStartedAtRef.current === 'number'
-                      ? Date.now() - chatTransitionStartedAtRef.current
-                      : null;
-                  console.log('[chat] WebView load end', {
-                    url: nativeEvent.url,
-                    targetKey: renderedChatTargetKey,
-                    hasInitialSessionSnapshot,
-                    transitionElapsedMs,
-                  });
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                   if (!hasInitialSessionSnapshot) {
                     onSetChatReady(true);

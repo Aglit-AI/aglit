@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -56,6 +57,7 @@ export function ChatLandingAglitPickerModal({
   onRefresh,
   onSelect,
   onSelectDevice,
+  onOpenComputerSetup,
 }: {
   visible: boolean;
   styles: Record<string, any>;
@@ -73,17 +75,60 @@ export function ChatLandingAglitPickerModal({
   onRefresh: () => void;
   onSelect: (id: string) => void;
   onSelectDevice: (device: PickerDevice, isLinked: boolean) => void;
+  onOpenComputerSetup: () => void;
 }) {
+  const isWorkspaceTab = tab === 'workspaces';
+  const sectionSignature = useMemo(
+    () =>
+      sections
+        .map(section => `${section.key}:${section.options.map(option => option.id).join(',')}`)
+        .join('|'),
+    [sections]
+  );
+  const [pendingComputerName, setPendingComputerName] = useState<string | null>(null);
+  const [switchingDeviceId, setSwitchingDeviceId] = useState<string | null>(null);
+  const [switchingSectionSignature, setSwitchingSectionSignature] = useState<string>('');
+
+  useEffect(() => {
+    if (!visible) {
+      setPendingComputerName(null);
+      setSwitchingDeviceId(null);
+      setSwitchingSectionSignature('');
+      return;
+    }
+    if (!switchingDeviceId) {
+      setPendingComputerName(null);
+    }
+  }, [switchingDeviceId, visible]);
+
+  useEffect(() => {
+    if (!switchingDeviceId) {
+      return;
+    }
+    if (sectionSignature !== switchingSectionSignature) {
+      setSwitchingDeviceId(null);
+      setSwitchingSectionSignature('');
+      return;
+    }
+    const timeout = setTimeout(() => {
+      setSwitchingDeviceId(null);
+      setSwitchingSectionSignature('');
+    }, 900);
+    return () => clearTimeout(timeout);
+  }, [sectionSignature, switchingDeviceId, switchingSectionSignature]);
+
+  const selectedComputerName = pendingComputerName ?? currentComputerName;
+  const hasSelectedComputer = Boolean(pendingComputerName || activeDeviceId);
+  const workspaceLoading = Boolean(switchingDeviceId && isWorkspaceTab);
+  const tabSubtitle = isWorkspaceTab
+    ? selectedComputerName
+      ? `Choose a workspace on ${selectedComputerName}.`
+      : 'Select a computer first to view its workspaces.'
+    : 'Choose a computer, then pick one of its workspaces.';
+
   if (!visible) {
     return null;
   }
-
-  const isWorkspaceTab = tab === 'workspaces';
-  const tabSubtitle = isWorkspaceTab
-    ? 'Choose a workspace. A workspace contains a grouping of agents, tasks, tools, and security profiles.'
-    : currentComputerName
-      ? `Connected to ${currentComputerName}.`
-      : 'Choose a computer for this workspace.';
 
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
@@ -93,7 +138,53 @@ export function ChatLandingAglitPickerModal({
             <View style={styles.chatLandingPickerSheet}>
               <View style={styles.chatLandingPickerHeader}>
                 <View style={styles.chatLandingPickerHeaderText}>
-                  <Text style={styles.chatLandingPickerTitle}>Workspace & computer</Text>
+                  <Text style={styles.chatLandingPickerTitle}>Computer and workspace</Text>
+                  <View style={styles.chatLandingPickerBreadcrumbRow}>
+                    <TouchableOpacity
+                      style={styles.chatLandingPickerBreadcrumbButton}
+                      onPress={() => onTabChange('computers')}
+                      activeOpacity={0.82}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show all computers"
+                    >
+                      <Text
+                        style={[
+                          styles.chatLandingPickerBreadcrumbText,
+                          !isWorkspaceTab && styles.chatLandingPickerBreadcrumbTextActive,
+                        ]}
+                      >
+                        Computer
+                      </Text>
+                    </TouchableOpacity>
+                    <ChevronRight
+                      size={14}
+                      color="#475569"
+                      strokeWidth={2.1}
+                      style={styles.chatLandingPickerBreadcrumbSeparator}
+                    />
+                    <TouchableOpacity
+                      style={styles.chatLandingPickerBreadcrumbButton}
+                      onPress={() => {
+                        if (hasSelectedComputer) {
+                          onTabChange('workspaces');
+                        }
+                      }}
+                      disabled={!hasSelectedComputer}
+                      activeOpacity={0.82}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show workspaces for the selected computer"
+                    >
+                      <Text
+                        style={[
+                          styles.chatLandingPickerBreadcrumbText,
+                          isWorkspaceTab && styles.chatLandingPickerBreadcrumbTextActive,
+                          !hasSelectedComputer && styles.chatLandingPickerBreadcrumbTextDisabled,
+                        ]}
+                      >
+                        Workspace
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                   <Text style={styles.chatLandingPickerSubtitle}>{tabSubtitle}</Text>
                 </View>
                 {isWorkspaceTab ? (
@@ -116,53 +207,33 @@ export function ChatLandingAglitPickerModal({
                   </TouchableOpacity>
                 ) : null}
               </View>
-              <View style={styles.chatLandingPickerTabsRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.chatLandingPickerTabButton,
-                    isWorkspaceTab && styles.chatLandingPickerTabButtonActive,
-                  ]}
-                  onPress={() => onTabChange('workspaces')}
-                  activeOpacity={0.88}
-                  accessibilityRole="button"
-                  accessibilityLabel="Show workspaces"
-                >
-                  <Text
-                    style={[
-                      styles.chatLandingPickerTabButtonText,
-                      isWorkspaceTab && styles.chatLandingPickerTabButtonTextActive,
-                    ]}
-                  >
-                    Workspaces
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.chatLandingPickerTabButton,
-                    !isWorkspaceTab && styles.chatLandingPickerTabButtonActive,
-                  ]}
-                  onPress={() => onTabChange('computers')}
-                  activeOpacity={0.88}
-                  accessibilityRole="button"
-                  accessibilityLabel="Show computers"
-                >
-                  <Text
-                    style={[
-                      styles.chatLandingPickerTabButtonText,
-                      !isWorkspaceTab && styles.chatLandingPickerTabButtonTextActive,
-                    ]}
-                  >
-                    Computers
-                  </Text>
-                </TouchableOpacity>
-              </View>
               <ScrollView
                 style={styles.chatLandingPickerList}
                 contentContainerStyle={styles.chatLandingPickerListContent}
                 showsVerticalScrollIndicator={false}
               >
-                {isWorkspaceTab
-                  ? sections.map(section => (
+                {isWorkspaceTab ? (
+                  !hasSelectedComputer ? (
+                    <View style={styles.devicePickerEmpty}>
+                      <Text style={styles.devicePickerEmptyText}>
+                        Select a computer to view its workspaces.
+                      </Text>
+                    </View>
+                  ) : workspaceLoading ? (
+                    <View style={styles.devicePickerEmpty}>
+                      <ActivityIndicator size="small" color="#38bdf8" />
+                      <Text style={styles.devicePickerEmptyText}>
+                        Loading workspaces for {selectedComputerName || 'this computer'}…
+                      </Text>
+                    </View>
+                  ) : sections.length === 0 ? (
+                    <View style={styles.devicePickerEmpty}>
+                      <Text style={styles.devicePickerEmptyText}>
+                        No workspaces available for this computer.
+                      </Text>
+                    </View>
+                  ) : (
+                    sections.map(section => (
                       <View key={section.key} style={styles.chatLandingPickerSection}>
                         <Text style={styles.chatLandingPickerSectionLabel}>{section.label}</Text>
                         <View style={styles.chatLandingPickerSectionOptions}>
@@ -217,7 +288,8 @@ export function ChatLandingAglitPickerModal({
                         </View>
                       </View>
                     ))
-                  : null}
+                  )
+                ) : null}
                 {!isWorkspaceTab ? (
                   remoteDevicesLoading ? (
                     <View style={styles.devicePickerEmpty}>
@@ -226,12 +298,21 @@ export function ChatLandingAglitPickerModal({
                     </View>
                   ) : devices.length === 0 ? (
                     <View style={styles.devicePickerEmpty}>
-                      <Text style={styles.devicePickerEmptyText}>No computers available.</Text>
+                      <Text style={styles.devicePickerEmptyText}>No computers registered.</Text>
+                      <TouchableOpacity
+                        style={styles.devicePickerEmptyLinkButton}
+                        onPress={onOpenComputerSetup}
+                        activeOpacity={0.82}
+                      >
+                        <Text style={styles.devicePickerEmptyLink}>Tap here to set one up.</Text>
+                      </TouchableOpacity>
                     </View>
                   ) : (
                     <View style={styles.chatLandingPickerSectionOptions}>
                       {devices.map(device => {
-                        const isSelected = device.deviceId === activeDeviceId;
+                        const isSelected =
+                          device.deviceId === switchingDeviceId ||
+                          device.deviceId === activeDeviceId;
                         const isLinked = !!linkedDeviceIds[device.deviceId];
                         const deviceLabel = device.deviceName?.trim() || 'Computer';
                         return (
@@ -241,7 +322,22 @@ export function ChatLandingAglitPickerModal({
                               styles.chatLandingPickerOption,
                               isSelected && styles.chatLandingPickerOptionActive,
                             ]}
-                            onPress={() => onSelectDevice(device, isLinked)}
+                            onPress={() => {
+                              if (!isLinked) {
+                                onClose();
+                                onSelectDevice(device, isLinked);
+                                return;
+                              }
+                              if (device.deviceId === activeDeviceId) {
+                                onTabChange('workspaces');
+                                return;
+                              }
+                              setPendingComputerName(deviceLabel);
+                              setSwitchingDeviceId(device.deviceId);
+                              setSwitchingSectionSignature(sectionSignature);
+                              onSelectDevice(device, isLinked);
+                              onTabChange('workspaces');
+                            }}
                             activeOpacity={0.88}
                           >
                             <View

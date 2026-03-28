@@ -31,6 +31,7 @@ import { useMobileMainSectionStore } from '../../stores/mobile-main-section-stor
 import { useMobileNavDrawerStore } from '../../stores/mobile-nav-drawer-store';
 import { useMobileAuthSignIn } from '../useMobileAuthSignIn';
 import { useMobileBootstrapAndWebViewRuntime } from '../useMobileBootstrapAndWebViewRuntime';
+import { createMobilePublicApiClient } from '../../lib/publicApiClient';
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
@@ -47,6 +48,7 @@ const X_OAUTH_REQUEST_STORAGE_KEY = 'aglit_x_oauth_request';
 
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000;
 const REFRESH_MARGIN_MS = 60 * 1000;
+const mobilePublicApiClient = createMobilePublicApiClient(API_BASE_URL);
 
 const clampExpiryToFallbackWindow = (expiresAt: number | null): number | null => {
   if (typeof expiresAt !== 'number' || Number.isNaN(expiresAt)) {
@@ -173,7 +175,9 @@ export function useAuthSession(props: any) {
     logAppEvent,
   } = props;
   const setShowAccountDrawer = useMobileAccountDrawerStore(state => state.setShowAccountDrawer);
-  const resetSelectedMainSection = useMobileMainSectionStore(state => state.resetSelectedMainSection);
+  const resetSelectedMainSection = useMobileMainSectionStore(
+    state => state.resetSelectedMainSection
+  );
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
 
   const updateAccessToken = useCallback(
@@ -290,6 +294,13 @@ export function useAuthSession(props: any) {
 
   const applyAuthPayload = useCallback(
     async (payload: any) => {
+      const hasCookieBackedSession =
+        Boolean(payload?.sessionId) &&
+        Boolean(
+          (typeof payload?.csrfToken === 'string' && payload.csrfToken.length > 0) ||
+          csrfTokenRef.current
+        );
+
       if (payload.userEmail || payload.user?.email) {
         const email = payload.userEmail ?? payload.user?.email ?? null;
         setUserEmail(email ?? null);
@@ -300,13 +311,17 @@ export function useAuthSession(props: any) {
 
       if (payload.refreshToken === null) {
         refreshTokenRef.current = null;
-        setHasSession(false);
-        setIsRestoringSession(false);
         await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
         refreshTokenRef.current = payload.refreshToken;
         setHasSession(true);
         await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
+      }
+
+      if (hasCookieBackedSession && !payload.refreshToken) {
+        setHasSession(true);
+      } else if (payload.refreshToken === null) {
+        setHasSession(false);
       }
 
       if (payload.accessToken !== undefined) {
@@ -326,6 +341,7 @@ export function useAuthSession(props: any) {
     },
     [
       accessExpiryRef,
+      csrfTokenRef,
       clampExpiryToFallbackWindow,
       refreshTokenRef,
       REFRESH_TOKEN_STORAGE_KEY,
@@ -347,7 +363,7 @@ export function useAuthSession(props: any) {
 
       let delay = FALLBACK_ACCESS_TOKEN_TTL_MS - REFRESH_MARGIN_MS;
       const expiresAt =
-        typeof maybeExpiresAt === 'number' ? maybeExpiresAt : accessExpiryRef.current ?? null;
+        typeof maybeExpiresAt === 'number' ? maybeExpiresAt : (accessExpiryRef.current ?? null);
       if (expiresAt && !Number.isNaN(expiresAt)) {
         delay = Math.max(5000, expiresAt - Date.now() - REFRESH_MARGIN_MS);
       }
@@ -384,16 +400,23 @@ export function useAuthSession(props: any) {
         setTimeout(() => reject(new Error('Token refresh timeout')), 10000)
       );
 
-      const fetchPromise = fetchWithRetry(`${API_BASE_URL}/users/refresh-token`, () => ({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
-        credentials: 'include',
-        body: JSON.stringify({
+      const fetchPromise = fetchWithRetry(
+        mobilePublicApiClient.resolveUrl('/users/refresh-token', {
           refreshToken,
           provider: oauthProviderRef.current,
           userEmail: userEmail ?? undefined,
         }),
-      }));
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({
+            refreshToken,
+            provider: oauthProviderRef.current,
+            userEmail: userEmail ?? undefined,
+          }),
+        })
+      );
 
       const response = await Promise.race([fetchPromise, timeout]);
 
@@ -534,53 +557,85 @@ export function useAuthSession(props: any) {
     csrfTokenRef,
   });
 
-  const { handleSignIn, handleFacebookSignIn, handleAppleSignIn, handleXSignIn } =
-    useMobileAuthSignIn({
-      apiBaseUrl: API_BASE_URL,
-      buildAuthHeaders,
-      fetchWithRetry,
-      refreshAccessTokenSafely,
-      applyAuthPayload,
-      scheduleRefresh,
-      accessExpiryRef,
-      csrfTokenRef,
-      oauthProviderRef,
-      setAuthError,
-      setIsSigningIn,
-      setUserEmail,
-      setHasSession,
-      setIsRestoringSession,
-      finalizeWithAuthorizationCodeRef,
-      finalizeWithFacebookAuthorizationCodeRef,
-      finalizeWithXOAuth1Ref,
-      finalizeWithXAuthorizationCodeRef,
-      pendingGoogleBrowserOAuthStateRef,
-      pendingFacebookBrowserOAuthStateRef,
-      pendingXOAuthRequestRef,
-      csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
-      oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
-      xOauthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
-      googleOauthRedirectUri: GOOGLE_OAUTH_REDIRECT_URI,
-      facebookOauthRedirectUri: FACEBOOK_OAUTH_REDIRECT_URI,
-      facebookAppId: FACEBOOK_APP_ID,
-      appleOauthRedirectUri: APPLE_OAUTH_REDIRECT_URI,
-      xOauthRedirectUri: X_OAUTH_REDIRECT_URI,
-      googleNativeCallbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
-      googleStrictAndroidNativeAuth: GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
-      logAppEvent,
-      describeGoogleSignInError,
-      createNativeGoogleOAuthState,
-      buildNativeGoogleOAuthAuthorizeUrl,
-      createNativeFacebookOAuthState,
-      buildNativeFacebookOAuthAuthorizeUrl,
-    });
+  const {
+    emailAddress,
+    handleSignIn,
+    handleEmailAddressChange,
+    handleEmailLoginDismiss,
+    handleEmailLoginStart,
+    handleEmailVerificationCodeChange,
+    handleFacebookSignIn,
+    handleAppleSignIn,
+    handleRequestDemoAccess,
+    handleRequestEmailCode,
+    handleVerifyEmailCode,
+    handleXSignIn,
+    isEmailCodeSent,
+    hasRequestedDemoAccess,
+    isEmailIneligible,
+    isEmailLoginVisible,
+    verificationCode,
+  } = useMobileAuthSignIn({
+    apiBaseUrl: API_BASE_URL,
+    buildAuthHeaders,
+    fetchWithRetry,
+    refreshAccessTokenSafely,
+    applyAuthPayload,
+    scheduleRefresh,
+    accessExpiryRef,
+    csrfTokenRef,
+    oauthProviderRef,
+    refreshTokenRef,
+    setAuthError,
+    setIsSigningIn,
+    setUserEmail,
+    setHasSession,
+    setIsRestoringSession,
+    finalizeWithAuthorizationCodeRef,
+    finalizeWithFacebookAuthorizationCodeRef,
+    finalizeWithXOAuth1Ref,
+    finalizeWithXAuthorizationCodeRef,
+    pendingGoogleBrowserOAuthStateRef,
+    pendingFacebookBrowserOAuthStateRef,
+    pendingXOAuthRequestRef,
+    csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
+    oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
+    refreshTokenStorageKey: REFRESH_TOKEN_STORAGE_KEY,
+    xOauthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
+    googleOauthRedirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+    facebookOauthRedirectUri: FACEBOOK_OAUTH_REDIRECT_URI,
+    facebookAppId: FACEBOOK_APP_ID,
+    appleOauthRedirectUri: APPLE_OAUTH_REDIRECT_URI,
+    xOauthRedirectUri: X_OAUTH_REDIRECT_URI,
+    googleNativeCallbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
+    googleStrictAndroidNativeAuth: GOOGLE_STRICT_ANDROID_NATIVE_AUTH,
+    logAppEvent,
+    describeGoogleSignInError,
+    createNativeGoogleOAuthState,
+    buildNativeGoogleOAuthAuthorizeUrl,
+    createNativeFacebookOAuthState,
+    buildNativeFacebookOAuthAuthorizeUrl,
+  });
 
   return {
     clearAuthState,
     handleAccountDeleted,
+    emailAddress,
     handleSignIn,
+    handleEmailAddressChange,
+    handleEmailLoginDismiss,
+    handleEmailLoginStart,
+    handleEmailVerificationCodeChange,
     handleFacebookSignIn,
     handleAppleSignIn,
+    handleRequestDemoAccess,
+    handleRequestEmailCode,
+    handleVerifyEmailCode,
     handleXSignIn,
+    isEmailCodeSent,
+    hasRequestedDemoAccess,
+    isEmailIneligible,
+    isEmailLoginVisible,
+    verificationCode,
   };
 }

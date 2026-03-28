@@ -240,8 +240,6 @@ export function useAnywhereAccessVerification(props: any) {
       if (existingToken) {
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
-      console.log('[2FA] Requesting challenge from:', authUrl);
-
       const requestResetChallenge = async (): Promise<boolean> => {
         const resetHeaders = {
           ...headers,
@@ -308,7 +306,6 @@ export function useAnywhereAccessVerification(props: any) {
 
       const payload = await response.json().catch(() => null);
       applyChallengeTargetFromPayload(payload, 'requestTwoFactorChallenge');
-      console.log('[2FA] Auth response:', payload);
 
       if (payload?.authenticated) {
         logAppEvent('two_factor_already_authenticated', {
@@ -332,9 +329,6 @@ export function useAnywhereAccessVerification(props: any) {
 
           if (targetDeviceId && payloadSessionId && payloadSessionToken) {
             if (!hasReusableDeviceKeys || forceNewChallengeRef.current) {
-              console.log(
-                '[2FA] Add-device flow authenticated without reusable device keys; forcing new challenge'
-              );
               forceNewChallengeRef.current = false;
               const forcedChallengeCreated = await requestResetChallenge();
               if (forcedChallengeCreated) {
@@ -383,9 +377,6 @@ export function useAnywhereAccessVerification(props: any) {
             return;
           }
 
-          console.log(
-            '[2FA] Add-device flow received authenticated response; forcing new challenge'
-          );
           const forcedChallengeCreated = await requestResetChallenge();
           if (forcedChallengeCreated) {
             return;
@@ -399,9 +390,6 @@ export function useAnywhereAccessVerification(props: any) {
             linkedTargetSession?.sessionId &&
             linkedTargetSession?.sessionToken
           ) {
-            console.log(
-              '[2FA] Add-device flow falling back to cached linked session after challenge reset failed'
-            );
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
             applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
             forceNewChallengeRef.current = false;
@@ -422,24 +410,18 @@ export function useAnywhereAccessVerification(props: any) {
         const serverSessionId = payload.sessionId;
 
         if (payload?.requiresTwoFactor === false && !serverSessionId) {
-          console.log('[2FA] 2FA not required for this session; completing setup.');
           forceNewChallengeRef.current = false;
           handleAnywhereAccessComplete();
           return;
         }
 
         if (forceNewChallengeRef.current) {
-          console.log(
-            '[2FA] Force new challenge flag set - corrupt keys were detected, requesting fresh 2FA'
-          );
           forceNewChallengeRef.current = false;
         } else if (signingKeysRef.current && encryptionKeysRef.current) {
-          console.log('[2FA] Already authenticated with device keys');
           handleAnywhereAccessComplete();
           return;
         }
 
-        console.log('[2FA] Requesting new challenge (keys missing, mismatched, or corrupt)');
         if (await requestResetChallenge()) {
           return;
         }
@@ -575,20 +557,11 @@ export function useAnywhereAccessVerification(props: any) {
         !!existingEncryptionKeys?.privateKeyBase64 &&
         !!existingEncryptionKeys?.publicKeyBase64 &&
         !forceNewChallengeRef.current;
-      console.log(`[2FA] ${shouldReuseKeys ? 'Reusing' : 'Generating'} native crypto keys...`);
       const signingKeys = shouldReuseKeys ? existingSigningKeys : generateEd25519KeyPair();
       const signingKeyAlgorithm = shouldReuseKeys
         ? (existingSigningKeys?.algorithm ?? inferredAlgorithm ?? 'Ed25519')
         : 'Ed25519';
       const encryptionKeys = shouldReuseKeys ? existingEncryptionKeys : generateECDHKeyPair();
-      console.log('[2FA] Keys ready:', {
-        reusedKeys: shouldReuseKeys,
-        signingPrivateKeyLength: signingKeys.privateKeyBase64.length,
-        signingPublicKeyLength: signingKeys.publicKeyBase64.length,
-        encryptionPrivateKeyLength: encryptionKeys.privateKeyBase64.length,
-        encryptionPublicKeyLength: encryptionKeys.publicKeyBase64.length,
-      });
-
       const authUrl = targetDeviceId
         ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
         : `${REMOTE_ACCESS_API_URL}/chats/auth`;
@@ -602,7 +575,6 @@ export function useAnywhereAccessVerification(props: any) {
         encryptionPublicKey: encryptionKeys.publicKeyBase64,
       };
 
-      console.log('[2FA] Verifying code...');
       const response = await fetch(authUrl, {
         method: 'POST',
         headers: {
@@ -624,11 +596,6 @@ export function useAnywhereAccessVerification(props: any) {
           bodyPreview: rawText.slice(0, 200),
         });
       }
-      console.log('[2FA] Verify response:', {
-        status: response.status,
-        authenticated: payload?.authenticated,
-        requiresTwoFactor: payload?.requiresTwoFactor,
-      });
       if (payload?.requiresTwoFactor && payload?.challenge) {
         applyChallengeTargetFromPayload(payload, 'verifyTwoFactorCode');
         setTwoFactorChallenge(payload.challenge);
@@ -670,7 +637,6 @@ export function useAnywhereAccessVerification(props: any) {
       const sessionToken = String(payload.sessionToken);
       const serverPublicKey = String(payload.serverEncryptionPublicKey);
 
-      console.log('[2FA] Verification successful, storing keys...');
       const isAddFlow = twoFactorFlowRef.current === 'add';
 
       const shouldActivateSession =
@@ -717,18 +683,8 @@ export function useAnywhereAccessVerification(props: any) {
           publicKeyBase64: encryptionKeys.publicKeyBase64,
           serverPublicKeyBase64: serverPublicKey,
         };
-        console.log('[2FA] Deriving AES key:', {
-          privateKeyLength: encryptionKeys.privateKeyBase64.length,
-          serverPublicKeyLength: serverPublicKey.length,
-        });
         derivedAesKeyRef.current = deriveAESKey(encryptionKeys.privateKeyBase64, serverPublicKey);
-        console.log('[2FA] AES key derived successfully');
       }
-      console.log('[2FA] Stored device keys:', {
-        hasSessionToken: !!sessionToken,
-        hasSigningKeys: !!signingKeysRef.current,
-        hasEncryptionKeys: !!encryptionKeysRef.current,
-      });
 
       const persistTasks: Array<Promise<void>> = [];
       if (shouldActivateSession) {
@@ -757,7 +713,6 @@ export function useAnywhereAccessVerification(props: any) {
       if (sharedKeychainModule && shouldUpdateEncryptionContext) {
         try {
           await sharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);
-          console.log('[2FA] Stored encryption key in shared keychain for NotificationService');
         } catch (err) {
           console.warn('[2FA] Failed to store encryption key in shared keychain:', err);
         }
@@ -820,7 +775,6 @@ export function useAnywhereAccessVerification(props: any) {
         console.warn('[2FA] Failed to update push registration with encryption key:', error);
       }
 
-      console.log('[2FA] Setup complete');
       logAppEvent('two_factor_verify_succeeded', {
         flow: twoFactorFlowRef.current,
         has_target_device: Boolean(targetDeviceId),
@@ -911,19 +865,7 @@ export function useAnywhereAccessVerification(props: any) {
       !isDialogForConnectionLost &&
       !twoFactorError;
 
-    console.log('[2FA-Effect] Running:', {
-      showAnywhereAccessDialog,
-      autoTwoFactorRequested: autoTwoFactorRequestedRef.current,
-      hasTwoFactorChallenge: !!twoFactorChallenge,
-      isTwoFactorLoading,
-      isDialogForDesktopUnreachable,
-      isDialogForConnectionLost,
-      hasTwoFactorError: !!twoFactorError,
-      shouldRequest,
-    });
-
     if (shouldRequest) {
-      console.log('[2FA-Effect] Calling requestTwoFactorChallenge');
       autoTwoFactorRequestedRef.current = true;
       void requestTwoFactorChallenge();
     }

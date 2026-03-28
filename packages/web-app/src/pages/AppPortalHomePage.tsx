@@ -42,7 +42,7 @@ import {
   Wrench,
   X,
 } from '../components/icons';
-import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
+import { APP_CHAT_BASE_URL } from '../config';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import {
   consumeOAuthState,
@@ -64,6 +64,7 @@ import {
   setLanguagePreference,
   useTypedTranslation,
 } from '../i18n';
+import { webPublicApiClient } from '../lib/publicApiClient';
 import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
@@ -174,8 +175,15 @@ type BuildShortcut = {
 
 export function AppPortalHomePage() {
   const navigate = useNavigate();
-  const { user, isLoading: authLoading, signIn, signInWithX, signInWithApple, signOut, checkAuth } =
-    useAuth();
+  const {
+    user,
+    isLoading: authLoading,
+    signIn,
+    signInWithX,
+    signInWithApple,
+    signOut,
+    checkAuth,
+  } = useAuth();
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [openScenarioMenu, setOpenScenarioMenu] = useState<{
@@ -216,9 +224,7 @@ export function AppPortalHomePage() {
 
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | 'x' | null>(
-    null
-  );
+  const [signingInProvider, setSigningInProvider] = useState<'google' | 'apple' | 'x' | null>(null);
   const oauthProcessingRef = useRef(false);
 
   // Subscribe to active sessions stream for real-time status
@@ -1343,28 +1349,14 @@ export function AppPortalHomePage() {
             return;
           }
 
-          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({
-              provider: 'apple',
-              identityToken: appleIdToken,
-              authorizationCode: appleCode || undefined,
-              redirectUri: 'https://app.aglit.ai/auth/apple/callback',
-              firstName: appleFirstName || undefined,
-              lastName: appleLastName || undefined,
-            }),
+          const data = await webPublicApiClient.invoke('/users/create-with-oauth', {
+            provider: 'apple',
+            identityToken: appleIdToken,
+            authorizationCode: appleCode || undefined,
+            redirectUri: 'https://app.aglit.ai/auth/apple/callback',
+            firstName: appleFirstName || undefined,
+            lastName: appleLastName || undefined,
           });
-
-          if (!response.ok) {
-            const message = await response.text();
-            setAuthError(message || t('webApp.appPortal.errors.appleSignInFailed'));
-            oauthProcessingRef.current = false;
-            return;
-          }
-
-          const data = await response.json();
 
           if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
             alert(data.seatWarning);
@@ -1441,21 +1433,7 @@ export function AppPortalHomePage() {
             oauthTokenSecret,
           };
 
-          const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify(oauthRequest),
-          });
-
-          if (!response.ok) {
-            const message = await response.text();
-            setAuthError(message || t('webApp.appPortal.errors.signInGeneric'));
-            oauthProcessingRef.current = false;
-            return;
-          }
-
-          const data = await response.json();
+          const data = await webPublicApiClient.invoke('/users/create-with-oauth', oauthRequest);
 
           if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
             alert(data.seatWarning);
@@ -1478,7 +1456,9 @@ export function AppPortalHomePage() {
               }
 
               await fetch(
-                isAppHost ? USER_SESSION_SYNC_PATH : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+                isAppHost
+                  ? USER_SESSION_SYNC_PATH
+                  : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
                 {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -1511,7 +1491,6 @@ export function AppPortalHomePage() {
       oauthProcessingRef.current = true;
 
       try {
-
         const isNativeFlow = typeof state === 'string' && state.includes('::native::');
         const savedState = consumeOAuthState();
 
@@ -1541,21 +1520,7 @@ export function AppPortalHomePage() {
           redirectUri,
         };
 
-        const response = await fetch(`${API_BASE_URL}/users/create-with-oauth`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify(oauthRequest),
-        });
-
-        if (!response.ok) {
-          const message = await response.text();
-          setAuthError(message || t('webApp.appPortal.errors.googleSignInFailed'));
-          oauthProcessingRef.current = false;
-          return;
-        }
-
-        const data = await response.json();
+        const data = await webPublicApiClient.invoke('/users/create-with-oauth', oauthRequest);
 
         if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
           alert(data.seatWarning);
@@ -1700,32 +1665,13 @@ export function AppPortalHomePage() {
 
     setIsDeletingAccount(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/users/me/delete-account`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ reason: 'web-app-request' }),
-      });
-
-      const contentType = response.headers.get('content-type') || '';
       let message = t('webApp.appPortal.deleteAccountSuccess');
 
-      if (contentType.includes('application/json')) {
-        const data = await response.json();
-        if (typeof data?.message === 'string' && data.message.trim().length > 0) {
-          message = data.message;
-        }
-        if (!response.ok) {
-          throw new Error(data?.error || message);
-        }
-      } else {
-        const text = await response.text();
-        if (text) {
-          message = text;
-        }
-        if (!response.ok) {
-          throw new Error(message || `HTTP ${response.status}`);
-        }
+      const data = await webPublicApiClient.invoke('/users/me/delete-account', {
+        reason: 'web-app-request',
+      });
+      if (typeof data?.message === 'string' && data.message.trim().length > 0) {
+        message = data.message;
       }
 
       alert(message);
@@ -1764,16 +1710,10 @@ export function AppPortalHomePage() {
     setProviderSettingsError(null);
 
     try {
-      const fetchOptions = {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include' as RequestCredentials,
-      };
-
       // Fetch settings and models in parallel
       const [settingsResponse, modelsResponse] = await Promise.all([
-        fetch(`${API_BASE_URL}/users/me/provider-settings`, fetchOptions),
-        fetch(`${API_BASE_URL}/users/me/provider-models`, fetchOptions),
+        webPublicApiClient.request('/users/me/provider-settings', {}),
+        webPublicApiClient.request('/users/me/provider-models', {}),
       ]);
 
       if (!settingsResponse.ok) {
@@ -1828,11 +1768,8 @@ export function AppPortalHomePage() {
           visionModel: settings.visionModel !== undefined ? settings.visionModel : visionModelName,
         };
 
-        const response = await fetch(`${API_BASE_URL}/users/me/provider-settings`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ providerSettings }),
+        const response = await webPublicApiClient.request('/users/me/provider-settings', {
+          providerSettings,
         });
 
         if (!response.ok) {

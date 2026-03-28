@@ -177,6 +177,13 @@ const getWorkspaceScopeFallback = (workspace: any): string => {
 };
 
 const getPreferredWorkspaceId = (options: readonly any[], defaultWorkspaceId: string): string => {
+  const firstManagedWorkspace = options.find(
+    option => option.id !== defaultWorkspaceId && option.kind === 'reference'
+  );
+  if (firstManagedWorkspace?.id) {
+    return firstManagedWorkspace.id;
+  }
+
   return (
     options.find(option => option.id === defaultWorkspaceId)?.id || options[0]?.id || 'default'
   );

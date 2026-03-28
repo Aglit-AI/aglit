@@ -33,6 +33,7 @@ export type ChatLandingPickerDialogData = {
   refresh: () => Promise<void>;
   selectWorkspace: (id: string) => void;
   selectDevice: (device: RemoteDevicePickerEntry, isLinked: boolean) => void;
+  openComputerSetup: () => void;
 };
 
 type ChatLandingPickerState = {
@@ -48,7 +49,7 @@ type ChatLandingPickerState = {
 
 export const useChatLandingPickerStateStore = create<ChatLandingPickerState>(set => ({
   showChatLandingAglitPicker: false,
-  chatLandingPickerTab: 'workspaces',
+  chatLandingPickerTab: 'computers',
   chatLandingAglitRefreshing: false,
   dialogData: {
     styles: mobileAppStyles,
@@ -62,6 +63,7 @@ export const useChatLandingPickerStateStore = create<ChatLandingPickerState>(set
     refresh: async () => {},
     selectWorkspace: () => {},
     selectDevice: () => {},
+    openComputerSetup: () => {},
   },
   setShowChatLandingAglitPicker: value => set({ showChatLandingAglitPicker: value }),
   setChatLandingPickerTab: value =>

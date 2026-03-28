@@ -27,6 +27,8 @@ export type AuthPayload = {
   accessTokenExpiresAt?: number | string | null;
   refreshToken?: string | null;
   csrfToken?: string | null;
+  sessionId?: string | null;
+  authMethod?: string | null;
   user?: { email?: string | null };
   userEmail?: string | null;
 };
@@ -123,6 +125,13 @@ export type ConversationSummary = components['schemas']['RemoteConversationSumma
     recentPreviewLatestMessage?: string;
     recentPreviewLatestKind?: string;
     recentPreviewLatestIsReasoning?: boolean;
+    remoteAuth?: {
+      authMode?: 'api_key' | 'email' | 'user';
+      apiKeyId?: string;
+      apiKeyName?: string;
+      apiKeyHint?: string;
+      userEmail?: string;
+    };
     [key: string]: unknown;
   };
 };
@@ -144,4 +153,3 @@ export type RecentConversationPreviewParts = {
   latestIsReasoning: boolean;
   fallbackText: string | null;
 };
-

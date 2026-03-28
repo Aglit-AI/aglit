@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import type { ImageSourcePropType } from 'react-native';
+import { InteractionManager, type ImageSourcePropType } from 'react-native';
 import type { ChatLandingAglitOption } from '../types/mobileApp';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
@@ -38,7 +38,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     remoteDevices,
     remoteSessionByDevice,
     activeRemoteDeviceId,
-    hasSession,
     chatLandingAglitSections,
     chatLandingAglitOptions,
     selectedChatLandingAglit,
@@ -53,6 +52,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     remoteDevicesLoading,
     selectedChatLandingAglitId,
     refreshChatLandingAglits,
+    openTwoFactorDialogForDevice,
   } = props;
   const devicePickerMode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
   const setDevicePickerMode = useRemoteDevicePickerStateStore(state => state.setDevicePickerMode);
@@ -82,7 +82,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     }
     return linked;
   }, [remoteSessionByDevice]);
-  const canSwitchComputers = remoteDevices.length > 1;
   const activeRemoteDeviceName = useMemo(() => {
     const activeId = activeRemoteDeviceId?.trim();
     if (!activeId) {
@@ -92,14 +91,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     const name = activeDevice?.deviceName?.trim();
     return name && name.length > 0 ? name : null;
   }, [activeRemoteDeviceId, remoteDevices]);
-  const currentComputerName = useMemo(() => {
-    const fallbackName = remoteDevices[0]?.deviceName?.trim();
-    return (
-      activeRemoteDeviceName ?? (fallbackName && fallbackName.length > 0 ? fallbackName : null)
-    );
-  }, [activeRemoteDeviceName, remoteDevices]);
-  const hasPersistentComputerFooter =
-    hasSession && (Boolean(currentComputerName) || canSwitchComputers);
+  const currentComputerName = activeRemoteDeviceName;
 
   const chatLandingPickerSections = useMemo(
     () =>
@@ -209,6 +201,12 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       currentComputerName,
       refresh: refreshChatLandingAglits,
       selectWorkspace: handleSelectChatLandingAglit,
+      openComputerSetup: () => {
+        setShowChatLandingAglitPicker(false);
+        InteractionManager.runAfterInteractions(() => {
+          openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+        });
+      },
     });
   }, [
     activeRemoteDeviceId,
@@ -217,6 +215,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     devicePickerDevices,
     handleSelectChatLandingAglit,
     linkedDeviceIds,
+    openTwoFactorDialogForDevice,
     refreshChatLandingAglits,
     remoteDevicesLoading,
     selectedChatLandingAglitId,
@@ -227,9 +226,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   return {
     devicePickerDevices,
     linkedDeviceIds,
-    canSwitchComputers,
     currentComputerName,
-    hasPersistentComputerFooter,
     chatLandingPickerSections,
     chatLandingTopBarLogoUri,
     chatLandingTopBarLogoSource,

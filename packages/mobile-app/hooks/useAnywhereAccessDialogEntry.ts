@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import * as Device from 'expo-device';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
@@ -18,6 +18,9 @@ export function useAnywhereAccessDialogEntry(props: any) {
     logAppEvent,
     hasSession,
     isRestoringSession,
+    selectedMainSection,
+    remoteDevicesLoading,
+    remoteDevicesCount,
     suppressAutoTwoFactorDialogRef,
     signingKeysRef,
     encryptionKeysRef,
@@ -45,6 +48,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
   const setChatHistoryDrawerInputState = useMobileChatHistoryStateStore(
     state => state.setDrawerInputState
   );
+  const autoPromptedForNoDevicesRef = useRef(false);
 
   const pickPreferredRemoteDeviceId = useCallback(
     (excludeId?: string | null): string | null => {
@@ -215,6 +219,12 @@ export function useAnywhereAccessDialogEntry(props: any) {
     Boolean(derivedAesKeyRef.current);
   const needsRemoteAuthRepair =
     hasSession && !isRestoringSession && hasAnyRemoteAuthArtifact && !hasCompleteRemoteAuthState;
+  const shouldAutoOpenNoDevicesSetup =
+    hasSession &&
+    !isRestoringSession &&
+    !remoteDevicesLoading &&
+    remoteDevicesCount === 0 &&
+    selectedMainSection === 'chat';
 
   useEffect(() => {
     setChatHistoryDrawerInputState({
@@ -245,6 +255,12 @@ export function useAnywhereAccessDialogEntry(props: any) {
   }, [needsRemoteAuthRepair, needsSetupDialog, suppressAutoTwoFactorDialogRef]);
 
   useEffect(() => {
+    if (!hasSession || selectedMainSection !== 'chat' || remoteDevicesCount > 0) {
+      autoPromptedForNoDevicesRef.current = false;
+    }
+  }, [hasSession, remoteDevicesCount, selectedMainSection]);
+
+  useEffect(() => {
     if (
       needsRemoteAuthRepair &&
       !openedAnywhereAccessDialogRef.current &&
@@ -258,6 +274,24 @@ export function useAnywhereAccessDialogEntry(props: any) {
     needsRemoteAuthRepair,
     openTwoFactorDialogForDevice,
     openedAnywhereAccessDialogRef,
+    suppressAutoTwoFactorDialogRef,
+  ]);
+
+  useEffect(() => {
+    if (
+      shouldAutoOpenNoDevicesSetup &&
+      !autoPromptedForNoDevicesRef.current &&
+      !openedAnywhereAccessDialogRef.current &&
+      !suppressAutoTwoFactorDialogRef.current
+    ) {
+      autoPromptedForNoDevicesRef.current = true;
+      openedAnywhereAccessDialogRef.current = true;
+      openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+    }
+  }, [
+    openTwoFactorDialogForDevice,
+    openedAnywhereAccessDialogRef,
+    shouldAutoOpenNoDevicesSetup,
     suppressAutoTwoFactorDialogRef,
   ]);
 

@@ -117,7 +117,10 @@ export function MobileAppShell(props: {
           ref={mainScrollViewRef}
           style={styles.mainScrollView}
           scrollEnabled={mainScrollEnabled}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            !hasSession ? styles.unauthenticatedContent : null,
+          ]}
           refreshControl={
             hasSession ? (
               <RefreshControl

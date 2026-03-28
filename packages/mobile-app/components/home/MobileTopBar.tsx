@@ -35,7 +35,7 @@ export function MobileTopBar({
     if (!trimmed) {
       return null;
     }
-    const maxChars = 24;
+    const maxChars = 18;
     if (trimmed.length <= maxChars) {
       return trimmed;
     }
@@ -63,7 +63,7 @@ export function MobileTopBar({
           onPress={onOpenWorkspacePicker}
           activeOpacity={0.88}
           accessibilityRole="button"
-          accessibilityLabel="Select workspace and computer"
+          accessibilityLabel="Select computer and workspace"
         >
           <Image
             source={logoSource}
@@ -75,7 +75,7 @@ export function MobileTopBar({
           />
           <View style={styles.topBarAglitSelectorText}>
             <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
-              {topBarComputerName ? `${badgeTitle} * ${topBarComputerName}` : badgeTitle}
+              {topBarComputerName || badgeTitle}
             </Text>
             <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
               {badgeSubtitle}

@@ -10,7 +10,6 @@ import { MobileHomeAgentsSection } from '../home/MobileHomeAgentsSection';
 import { MobileHomeBuildSection } from '../home/MobileHomeBuildSection';
 import { MobileHomeTasksSection } from '../home/MobileHomeTasksSection';
 import { MobileHomeWidgetsSection } from '../home/MobileHomeWidgetsSection';
-import { MobileSelectedComputerFooter } from '../home/MobileSelectedComputerFooter';
 import { VoiceBarsIcon } from '../icons/VoiceBarsIcon';
 import { MobileDesktopStatusBanner } from './MobileDesktopStatusBanner';
 
@@ -42,10 +41,6 @@ export function MobileHomePage() {
     openAgentChat,
     homeBuildShortcuts,
     buildCardSize,
-    hasPersistentComputerFooter,
-    currentComputerName,
-    canSwitchComputers,
-    openWorkspaceComputerPicker,
     chatsError,
   } = state;
 
@@ -119,16 +114,6 @@ export function MobileHomePage() {
         sectionMaxWidth={sectionMaxWidth}
         homeBuildShortcuts={homeBuildShortcuts}
         buildCardSize={buildCardSize}
-      />
-
-      <MobileSelectedComputerFooter
-        styles={styles}
-        t={t}
-        hasPersistentComputerFooter={hasPersistentComputerFooter}
-        currentComputerName={currentComputerName}
-        canSwitchComputers={canSwitchComputers}
-        onSwitchComputers={() => openWorkspaceComputerPicker('computers')}
-        maxWidth={sectionMaxWidth}
       />
     </>
   );

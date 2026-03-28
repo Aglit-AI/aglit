@@ -49,26 +49,16 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
   });
 
   useEffect(() => {
-    console.log('[PushNotifications] useEffect triggered', {
-      hasSession,
-      userEmail: userEmail?.substring(0, 5) + '...',
-      accessTokenVersion,
-      hasAccessToken: !!accessTokenRef.current,
-    });
-
     if (!hasSession || !userEmail) {
-      console.log('[PushNotifications] Skipping - no session or email');
       pushRegistrationStateRef.current.completedKey = null;
       return;
     }
 
     const registrationKey = `${userEmail}::${Platform.OS}`;
     if (pushRegistrationStateRef.current.inFlight) {
-      console.log('[PushNotifications] Skipping - registration already in flight');
       return;
     }
     if (pushRegistrationStateRef.current.completedKey === registrationKey) {
-      console.log('[PushNotifications] Skipping - already registered for current session');
       return;
     }
 
@@ -107,7 +97,6 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
         const accessToken = accessTokenRef.current;
 
         if (!accessToken) {
-          console.log('[PushNotifications] No access token, skipping registration');
           return;
         }
 
@@ -116,7 +105,6 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           appVersion,
         });
         if (!registration) {
-          console.log('[PushNotifications] Could not get push token');
           setNotificationsEnabled(false);
           return;
         }
@@ -138,13 +126,6 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           }
         }
 
-        console.log('[PushNotifications] Registering token with backend:', {
-          tokenPreview: registration.token.substring(0, 20) + '...',
-          platform: registration.platform,
-          hasStoredToken: !!storedRegistration,
-          storedTokenPreview: storedRegistration?.token?.substring(0, 20),
-        });
-
         const success = await registerDeviceWithBackendWithContext({
           registration,
           accessToken,
@@ -157,7 +138,6 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           await SecureStore.setItemAsync(pushTokenStorageKey, JSON.stringify(registration));
           setNotificationsEnabled(true);
           pushRegistrationStateRef.current.completedKey = registrationKey;
-          console.log('[PushNotifications] Successfully registered device');
         } else {
           console.warn('[PushNotifications] Backend registration failed');
           setNotificationsEnabled(true);

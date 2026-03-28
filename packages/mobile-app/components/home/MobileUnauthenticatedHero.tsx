@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Platform, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 type MobileUnauthenticatedHeroProps = {
@@ -14,6 +14,19 @@ type MobileUnauthenticatedHeroProps = {
   isSigningIn: boolean;
   isAppleAuthAvailable: boolean;
   onSignIn: () => void;
+  isEmailLoginVisible: boolean;
+  isEmailCodeSent: boolean;
+  isEmailIneligible: boolean;
+  hasRequestedDemoAccess: boolean;
+  emailAddress: string;
+  verificationCode: string;
+  onShowEmailLogin: () => void;
+  onHideEmailLogin: () => void;
+  onEmailAddressChange: (value: string) => void;
+  onVerificationCodeChange: (value: string) => void;
+  onRequestEmailCode: () => void;
+  onVerifyEmailCode: () => void;
+  onRequestDemoAccess: () => void;
   onXSignIn: () => void;
   onFacebookSignIn: () => void;
   onAppleSignIn: () => void;
@@ -22,6 +35,16 @@ type MobileUnauthenticatedHeroProps = {
   termsLabel: string;
   privacyLabel: string;
   googleLabel: string;
+  emailLabel: string;
+  emailPlaceholder: string;
+  verificationCodePlaceholder: string;
+  requestEmailCodeLabel: string;
+  verifyEmailCodeLabel: string;
+  requestDemoAccessLabel: string;
+  emailBackLabel: string;
+  emailCodeSentLabel: string;
+  emailIneligibleLabel: string;
+  emailDemoRequestSuccessLabel: string;
   xLabel: string;
   facebookLabel: string;
   appleLabel: string;
@@ -41,6 +64,19 @@ export function MobileUnauthenticatedHero({
   isSigningIn,
   isAppleAuthAvailable,
   onSignIn,
+  isEmailLoginVisible,
+  isEmailCodeSent,
+  isEmailIneligible,
+  hasRequestedDemoAccess,
+  emailAddress,
+  verificationCode,
+  onShowEmailLogin,
+  onHideEmailLogin,
+  onEmailAddressChange,
+  onVerificationCodeChange,
+  onRequestEmailCode,
+  onVerifyEmailCode,
+  onRequestDemoAccess,
   onXSignIn,
   onFacebookSignIn,
   onAppleSignIn,
@@ -49,6 +85,16 @@ export function MobileUnauthenticatedHero({
   termsLabel,
   privacyLabel,
   googleLabel,
+  emailLabel,
+  emailPlaceholder,
+  verificationCodePlaceholder,
+  requestEmailCodeLabel,
+  verifyEmailCodeLabel,
+  requestDemoAccessLabel,
+  emailBackLabel,
+  emailCodeSentLabel,
+  emailIneligibleLabel,
+  emailDemoRequestSuccessLabel,
   xLabel,
   facebookLabel,
   appleLabel,
@@ -178,6 +224,118 @@ export function MobileUnauthenticatedHero({
                 )}
               </View>
             </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.emailButton, isSigningIn && styles.emailButtonDisabled]}
+              disabled={isSigningIn}
+              onPress={onShowEmailLogin}
+              activeOpacity={0.85}
+            >
+              <View style={styles.emailButtonContent}>
+                {isSigningIn && isEmailLoginVisible ? (
+                  <ActivityIndicator color="#ffffff" />
+                ) : (
+                  <Text style={styles.emailButtonLabel}>{emailLabel}</Text>
+                )}
+              </View>
+            </TouchableOpacity>
+
+            {isEmailLoginVisible ? (
+              <View style={styles.emailLoginCard}>
+                <TextInput
+                  style={styles.emailLoginInput}
+                  value={emailAddress}
+                  onChangeText={onEmailAddressChange}
+                  placeholder={emailPlaceholder}
+                  placeholderTextColor="#94a3b8"
+                  keyboardType="email-address"
+                  textContentType="emailAddress"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!isSigningIn}
+                />
+                {isEmailIneligible ? (
+                  <>
+                    <Text style={styles.emailEligibilityText}>{emailIneligibleLabel}</Text>
+                    {hasRequestedDemoAccess ? (
+                      <Text style={styles.emailDemoRequestSuccessText}>
+                        {emailDemoRequestSuccessLabel}
+                      </Text>
+                    ) : (
+                      <TouchableOpacity
+                        style={[
+                          styles.emailLoginPrimaryButton,
+                          isSigningIn && styles.emailButtonDisabled,
+                        ]}
+                        disabled={isSigningIn}
+                        onPress={onRequestDemoAccess}
+                        activeOpacity={0.85}
+                      >
+                        <View style={styles.emailLoginPrimaryButtonContent}>
+                          {isSigningIn ? (
+                            <ActivityIndicator color="#111111" />
+                          ) : (
+                            <Text style={styles.emailLoginPrimaryButtonLabel}>
+                              {requestDemoAccessLabel}
+                            </Text>
+                          )}
+                        </View>
+                      </TouchableOpacity>
+                    )}
+                  </>
+                ) : isEmailCodeSent ? (
+                  <>
+                    <Text style={styles.emailCodeSentText}>{emailCodeSentLabel}</Text>
+                    <TextInput
+                      style={styles.emailLoginInput}
+                      value={verificationCode}
+                      onChangeText={onVerificationCodeChange}
+                      placeholder={verificationCodePlaceholder}
+                      placeholderTextColor="#94a3b8"
+                      keyboardType="number-pad"
+                      textContentType="oneTimeCode"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={6}
+                      editable={!isSigningIn}
+                    />
+                  </>
+                ) : null}
+                <View style={styles.emailLoginActionRow}>
+                  {!isEmailIneligible ? (
+                    <TouchableOpacity
+                      style={[
+                        styles.emailLoginPrimaryButton,
+                        isSigningIn && styles.emailButtonDisabled,
+                      ]}
+                      disabled={isSigningIn}
+                      onPress={isEmailCodeSent ? onVerifyEmailCode : onRequestEmailCode}
+                      activeOpacity={0.85}
+                    >
+                      <View style={styles.emailLoginPrimaryButtonContent}>
+                        {isSigningIn ? (
+                          <ActivityIndicator color="#111111" />
+                        ) : (
+                          <Text style={styles.emailLoginPrimaryButtonLabel}>
+                            {isEmailCodeSent ? verifyEmailCodeLabel : requestEmailCodeLabel}
+                          </Text>
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={styles.emailLoginActionSpacer} />
+                  )}
+                  <TouchableOpacity
+                    style={styles.emailLoginBackButton}
+                    disabled={isSigningIn}
+                    onPress={onHideEmailLogin}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.emailLoginBackButtonLabel}>{emailBackLabel}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
           </View>
 
           <View style={styles.legalRow}>

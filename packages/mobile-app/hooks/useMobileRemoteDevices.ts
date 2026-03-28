@@ -5,6 +5,7 @@ import {
   pickPreferredRemoteDesktopDeviceId,
   type RemoteDesktopDevice,
 } from '../remote-access/deviceSessionSelection';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileRemoteDevices(props: any) {
   const {
@@ -25,6 +26,7 @@ export function useMobileRemoteDevices(props: any) {
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
+  const publicApiClient = createMobilePublicApiClient(apiBaseUrl, () => buildAuthHeaders());
 
   const loadRemoteDevices = useCallback(async () => {
     if (!hasSession) {
@@ -34,14 +36,7 @@ export function useMobileRemoteDevices(props: any) {
     setRemoteDevicesLoading(true);
     setRemoteDevicesError(null);
     try {
-      const response = await fetch(`${apiBaseUrl}/users/me/devices`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
-        credentials: 'include',
-      });
+      const response = await publicApiClient.request('/users/me/devices', {});
 
       if (!response.ok) {
         const errorPayload = await response.json().catch(() => null);
@@ -77,12 +72,12 @@ export function useMobileRemoteDevices(props: any) {
         remoteSessionByDeviceRef.current,
         preferredDeviceId
       );
+      const firstAvailableDeviceId = devices[0]?.deviceId ?? null;
       const nextActiveDeviceId = hasPinnedDevice
         ? pinnedDeviceId
         : hasExistingActive && (existingActiveHasSession || !preferredDeviceHasSession)
           ? existingActive
-          : (preferredDeviceId ??
-            (pinnedDeviceId ? null : devices.length > 0 ? devices[0].deviceId : null));
+          : (firstAvailableDeviceId ?? preferredDeviceId ?? null);
 
       const legacySessionForNextActiveDevice =
         nextActiveDeviceId &&
@@ -132,13 +127,12 @@ export function useMobileRemoteDevices(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
-    apiBaseUrl,
     applyRemoteSessionForDevice,
-    buildAuthHeaders,
     encryptionKeysRef,
     hasSession,
     persistRemoteSessionMap,
     pinnedRemoteDeviceIdRef,
+    publicApiClient,
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,

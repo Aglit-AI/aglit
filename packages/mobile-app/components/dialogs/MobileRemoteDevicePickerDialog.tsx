@@ -28,6 +28,7 @@ export function MobileRemoteDevicePickerDialog() {
         dialogData.onPressDevice(device, isLinked);
       }}
       onDeleteDevice={dialogData.onDeleteDevice}
+      onOpenComputerSetup={dialogData.onOpenComputerSetup}
       styles={dialogData.styles}
     />
   );

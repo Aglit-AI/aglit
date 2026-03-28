@@ -596,6 +596,69 @@ describe('User management auth routes', () => {
     expect(payload.companyDomain).toBe('unknown-domain.dev');
   });
 
+  it('returns public email demo eligibility for allow-listed company domains', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: now,
+        lastSeenAt: now,
+      })
+    );
+
+    const response = await app.request(
+      '/auth/email/demo-eligibility',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email: 'allen@aglit.ai' }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success?: boolean;
+      eligible?: boolean;
+      companyDomain?: string | null;
+      companyId?: string;
+      companyName?: string;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.eligible).toBe(true);
+    expect(payload.companyDomain).toBe('meridian.ai');
+    expect(payload.companyId).toBe('meridian.ai');
+    expect(payload.companyName).toBe('meridian.ai');
+  });
+
+  it('returns public email demo ineligibility for unknown company domains', async () => {
+    const response = await app.request(
+      '/auth/email/demo-eligibility',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email: 'allen@aglit.ai' }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success?: boolean;
+      eligible?: boolean;
+      companyDomain?: string | null;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.eligible).toBe(false);
+    expect(payload.companyDomain).toBe('unknown-domain.dev');
+  });
+
   it('keeps organizationId optional and includes it only when membership provides it', async () => {
     const env = createEnv();
     const now = new Date().toISOString();

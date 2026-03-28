@@ -2,6 +2,7 @@ import { PermissionsAndroid, Platform } from 'react-native';
 
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export type PushRegistration = {
   token: string;
@@ -27,7 +28,8 @@ const logPushDiagnostic = async (
   data?: Record<string, unknown>
 ): Promise<void> => {
   try {
-    await fetch(`${context.apiBaseUrl}/users/me/push/diagnostic`, {
+    const publicApiClient = createMobilePublicApiClient(context.apiBaseUrl);
+    await fetch(publicApiClient.resolveUrl('/users/me/push/diagnostic', {}), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -51,9 +53,6 @@ export async function registerForPushNotificationsAsync(
 
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
     await logPushDiagnostic(context, 'platform_unsupported', { detectedPlatform: Platform.OS });
-    console.log(
-      `[PushNotifications] Platform ${Platform.OS} does not support native tokens in this build`
-    );
     return null;
   }
 
@@ -76,7 +75,6 @@ export async function registerForPushNotificationsAsync(
 
     if (finalStatus !== 'granted') {
       await logPushDiagnostic(context, 'permission_denied', { finalStatus });
-      console.log('[PushNotifications] Permission not granted');
       return null;
     }
 
@@ -98,7 +96,6 @@ export async function registerForPushNotificationsAsync(
       const isSimulator = !Device.isDevice;
       if (isSimulator && __DEV__) {
         await logPushDiagnostic(context, 'using_simulator_mock_token');
-        console.log('[PushNotifications] Using mock token for simulator testing');
         token = 'simulator_mock_' + '0'.repeat(50);
       } else {
         throw tokenError;
@@ -114,8 +111,11 @@ export async function registerForPushNotificationsAsync(
     const platform = Platform.OS === 'ios' ? 'ios' : 'android';
     const service: PushRegistration['service'] = platform === 'ios' ? 'apns' : 'fcm';
 
-    await logPushDiagnostic(context, 'token_success', { tokenLength: token.length, platform, service });
-    console.log('[PushNotifications] Got native push token:', token);
+    await logPushDiagnostic(context, 'token_success', {
+      tokenLength: token.length,
+      platform,
+      service,
+    });
     return { token, platform, service };
   } catch (error) {
     await logPushDiagnostic(context, 'exception', {
@@ -132,11 +132,11 @@ export async function registerDeviceWithBackend(
   const { registration, accessToken, userEmail, encryptionPublicKey, apiBaseUrl, appVersion } =
     options;
   try {
+    const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
     const deviceLabel =
       registration.platform === 'android' ? 'Android - Aglit Mobile' : 'iPhone - Aglit Mobile';
 
-    console.log('[PushNotifications] Sending device registration request');
-    const response = await fetch(`${apiBaseUrl}/users/me/push/devices`, {
+    const response = await fetch(publicApiClient.resolveUrl('/users/me/push/devices', {}), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -161,7 +161,7 @@ export async function registerDeviceWithBackend(
     }
 
     const result = await response.json();
-    console.log('[PushNotifications] Device registered:', result.deviceId);
+    void result;
     return true;
   } catch (error) {
     console.error('[PushNotifications] Failed to register device:', error);

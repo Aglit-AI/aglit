@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileAgentsAndChats(props: any) {
   const {
@@ -52,6 +53,7 @@ export function useMobileAgentsAndChats(props: any) {
     desktopUnreachable,
     deviceSetupRequired,
   } = props;
+  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
 
   const loadAgents = useCallback(async () => {
     if (!hasSession) {
@@ -65,7 +67,7 @@ export function useMobileAgentsAndChats(props: any) {
     try {
       const fetchAgentsWithDevice = async (deviceIdOverride?: string | null) => {
         const agentsUrl = appendRemoteAccessDeviceId(
-          `${apiBaseUrl}/users/me/agents`,
+          publicApiClient.resolveUrl('/users/me/agents', {}),
           deviceIdOverride ?? null
         );
         return await fetchWithRetry(
@@ -216,7 +218,6 @@ export function useMobileAgentsAndChats(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
-    apiBaseUrl,
     appendRemoteAccessDeviceId,
     applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
@@ -230,6 +231,7 @@ export function useMobileAgentsAndChats(props: any) {
     getRemoteSessionErrorReason,
     handleAccountDeleted,
     hasSession,
+    publicApiClient,
     isEncryptionKeyMismatchError,
     isRemoteSessionSetupRequiredError,
     parseCompositeAgentId,
@@ -265,7 +267,8 @@ export function useMobileAgentsAndChats(props: any) {
       const reset = options.reset === true;
       const existingChatCount = incremental && !reset ? chats.length : 0;
       const requestOffset = existingChatCount;
-      const requestLimit = incremental && !reset ? Math.max(1, effectiveLimit - existingChatCount) : effectiveLimit;
+      const requestLimit =
+        incremental && !reset ? Math.max(1, effectiveLimit - existingChatCount) : effectiveLimit;
 
       if (chatFetchInFlightRef.current) {
         return;
@@ -295,7 +298,10 @@ export function useMobileAgentsAndChats(props: any) {
       try {
         const fetchChatsWithDevice = async (deviceIdOverride?: string | null) => {
           const chatsUrl = appendRemoteAccessDeviceId(
-            `${apiBaseUrl}/users/me/chats?limit=${requestLimit}&offset=${requestOffset}`,
+            publicApiClient.resolveUrl('/users/me/chats', {
+              limit: requestLimit,
+              offset: requestOffset,
+            }),
             deviceIdOverride ?? null
           );
           return await fetchWithRetry(
@@ -605,7 +611,6 @@ export function useMobileAgentsAndChats(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      apiBaseUrl,
       appendRemoteAccessDeviceId,
       applyChallengeTargetFromPayload,
       applyRemoteSessionForDevice,
@@ -624,6 +629,7 @@ export function useMobileAgentsAndChats(props: any) {
       handleAccountDeleted,
       hasSession,
       hasStoredRemoteSessionForDevice,
+      publicApiClient,
       isEncryptionKeyMismatchError,
       isRemoteSessionSetupRequiredError,
       logAppEvent,

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { API_BASE_URL } from '../config';
 import { clearAglitCookies } from '../utils/fetchWithAuth';
 import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
 import { clearEncryptionKey } from '../utils/requestEncryption';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
+import { webPublicApiClient } from '../lib/publicApiClient';
 
 interface User {
   id: string;
@@ -246,18 +246,11 @@ export function useAuth(): UseAuthResult {
 
   const checkAuth = useCallback(async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/users/me`, {
-        method: 'GET',
-        credentials: 'include',
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data.user) {
-          setUser(data.user);
-          setAnalyticsUserIdentity(data.user.id);
-          return;
-        }
+      const data = await webPublicApiClient.invoke('/users/me', {});
+      if (data.user) {
+        setUser(data.user);
+        setAnalyticsUserIdentity(data.user.id);
+        return;
       }
 
       clearAuth();
@@ -293,26 +286,9 @@ export function useAuth(): UseAuthResult {
 
   const signInWithX = useCallback(async () => {
     const redirectUri = getOAuthRedirectUri();
-    const response = await fetch(
-      `${API_BASE_URL}/users/oauth/x/request-token?callbackUrl=${encodeURIComponent(redirectUri)}`,
-      {
-        method: 'GET',
-        credentials: 'include',
-      }
-    );
-
-    if (!response.ok) {
-      const message = await response.text();
-      console.error('[signInWithX] Failed to create X request token:', message);
-      alert('X Sign In is not yet configured. Please use another sign-in method.');
-      throw new Error(message || 'Failed to create X request token');
-    }
-
-    const data = (await response.json()) as {
-      oauthToken?: string;
-      oauthTokenSecret?: string;
-      authUrl?: string;
-    };
+    const data = await webPublicApiClient.invoke('/users/oauth/x/request-token', {
+      callbackUrl: redirectUri,
+    });
     const oauthToken = data.oauthToken?.trim();
     const oauthTokenSecret = data.oauthTokenSecret?.trim();
     const authUrl = data.authUrl?.trim();
@@ -366,14 +342,7 @@ export function useAuth(): UseAuthResult {
 
   const signOut = useCallback(async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/users/me/logout`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        // Continue with logout even if server fails
-      }
+      await webPublicApiClient.invoke('/users/me/logout', {});
     } catch (error) {
       console.error('[signOut] Logout API failed:', error);
       // Continue with logout even if API fails

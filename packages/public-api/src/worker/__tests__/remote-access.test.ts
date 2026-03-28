@@ -6,6 +6,7 @@ import { createInMemoryKV, type InMemoryKV } from './helpers/in-memory-kv';
 type CryptoLike = { randomUUID: () => string };
 
 let currentUserId = 'user-123';
+let currentUserEmail = 'user@example.com';
 
 jest.mock('../../services/authorization-service', () => {
   return {
@@ -24,7 +25,7 @@ jest.mock('../../services/authorization-service', () => {
         return {
           sessionId: 'session-123',
           userId: currentUserId,
-          email: 'user@example.com',
+          email: currentUserEmail,
           createdAt: new Date().toISOString(),
           expiresAt: new Date(Date.now() + 60_000).toISOString(),
           isValid: true,
@@ -92,6 +93,7 @@ describe('Remote access tunnel registration', () => {
     agentStore = createInMemoryKV();
     subdomainRegistry = createInMemoryKV();
     currentUserId = 'user-123';
+    currentUserEmail = 'user@example.com';
     randomUuidSpy?.mockRestore();
     const cryptoRef = (globalThis as unknown as { crypto: CryptoLike }).crypto;
     randomUuidSpy = jest.spyOn(cryptoRef, 'randomUUID').mockReturnValue('public-uuid-123');
@@ -201,6 +203,7 @@ describe('Multi-device remote access', () => {
     agentStore = createInMemoryKV();
     subdomainRegistry = createInMemoryKV();
     currentUserId = 'user-123';
+    currentUserEmail = 'user@example.com';
     jest.clearAllMocks();
   });
 
@@ -239,6 +242,40 @@ describe('Multi-device remote access', () => {
     expect(record.devices[0].deviceName).toBe('MacBook-Pro');
     expect(record.devices[0].tunnelUrl).toBe('https://abc123.trycloudflare.com');
     expect(record.devices[0].enabled).toBe(true);
+  });
+
+  it('mirrors allow-listed company devices into scoped remote device KV', async () => {
+    currentUserEmail = 'owner@aglit.ai';
+    const env = createEnv();
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-aglit',
+          deviceName: 'Aglit-Mac',
+          tunnelUrl: 'https://aglit.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+
+    const stored = await scopedRemoteDevicesRegistry.get(
+      'workspace-device:scope:company:aglit.ai:device:device-aglit'
+    );
+    expect(stored).not.toBeNull();
+    expect(JSON.parse(stored as string)).toMatchObject({
+      deviceId: 'device-aglit',
+      deviceName: 'Aglit-Mac',
+      enabled: true,
+      companyId: 'aglit.ai',
+      ownerEmail: 'owner@aglit.ai',
+    });
   });
 
   it('rejects reserved trycloudflare api host when registering a device', async () => {
@@ -407,6 +444,40 @@ describe('Multi-device remote access', () => {
     expect(record.devices[0].deviceId).toBe('device-win');
   });
 
+  it('removes mirrored scoped company devices when deleting a registered device', async () => {
+    currentUserEmail = 'owner@aglit.ai';
+    const env = createEnv();
+
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-aglit',
+          deviceName: 'Aglit-Mac',
+          tunnelUrl: 'https://aglit.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    const response = await app.request(
+      '/me/devices/device-aglit',
+      {
+        method: 'DELETE',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(
+      scopedRemoteDevicesRegistry.get('workspace-device:scope:company:aglit.ai:device:device-aglit')
+    ).resolves.toBeNull();
+  });
+
   it('returns 404 when deleting non-existent device', async () => {
     // Register a device first
     const env = createEnv();
@@ -484,7 +555,7 @@ describe('Multi-device remote access', () => {
     expect(response.status).toBe(200);
     const json = (await response.json()) as {
       success: boolean;
-      devices: Array<{ deviceId: string; deviceName: string; enabled: boolean }>;
+      devices: Array<{ deviceId: string; deviceName: string; enabled: boolean; shared: boolean }>;
       totalDevices: number;
     };
     expect(json.success).toBe(true);
@@ -571,7 +642,7 @@ describe('Multi-device remote access', () => {
     expect(response.status).toBe(200);
     const json = (await response.json()) as {
       success: boolean;
-      devices: Array<{ deviceId: string; deviceName: string; enabled: boolean }>;
+      devices: Array<{ deviceId: string; deviceName: string; enabled: boolean; shared: boolean }>;
       totalDevices: number;
     };
 
@@ -584,7 +655,67 @@ describe('Multi-device remote access', () => {
     expect(json.devices.find(device => device.deviceId === 'device-personal')?.deviceName).toBe(
       'MacBook-Pro'
     );
+    expect(json.devices.find(device => device.deviceId === 'device-personal')?.shared).toBe(false);
+    expect(json.devices.find(device => device.deviceId === 'device-shared')?.shared).toBe(true);
     expect(json.totalDevices).toBe(3);
+  });
+
+  it('lists mirrored aglit company devices for another aglit user on first /me/devices fetch', async () => {
+    const env = createEnv();
+
+    currentUserId = 'owner-123';
+    currentUserEmail = 'owner@aglit.ai';
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-aglit',
+          deviceName: 'Aglit-Mac',
+          tunnelUrl: 'https://aglit.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    currentUserId = 'legal-123';
+    currentUserEmail = 'legal@aglit.ai';
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{ deviceId: string; deviceName: string; enabled: boolean }>;
+      totalDevices: number;
+    };
+
+    expect(json.success).toBe(true);
+    expect(json.devices).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          deviceId: 'device-aglit',
+          deviceName: 'Aglit-Mac',
+          enabled: true,
+        }),
+      ])
+    );
+
+    await expect(
+      userRegistry.get('company-membership-user:legal-123:organization:Default:member')
+    ).resolves.not.toBeNull();
+    await expect(
+      userRegistry.get('company-membership-user:legal-123:team:Default:member')
+    ).resolves.not.toBeNull();
   });
 
   it('migrates legacy single-device record to multi-device format', async () => {
@@ -707,6 +838,7 @@ describe('Agent archive publishing', () => {
     subscriptionRegistry = createInMemoryKV();
     emailToUserIdRegistry = createInMemoryKV();
     currentUserId = 'user-123';
+    currentUserEmail = 'user@example.com';
     randomUuidSpy?.mockRestore();
     const cryptoRef = (globalThis as unknown as { crypto: CryptoLike }).crypto;
     randomUuidSpy = jest.spyOn(cryptoRef, 'randomUUID').mockReturnValue('public-uuid-123');
@@ -872,6 +1004,7 @@ describe('Remote user proxy signing behavior', () => {
     emailToUserIdRegistry = createInMemoryKV();
     agentStore = createInMemoryKV();
     currentUserId = 'user-123';
+    currentUserEmail = 'user@example.com';
     jest.clearAllMocks();
   });
 

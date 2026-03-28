@@ -15,6 +15,7 @@ export type RemoteDevicePickerDialogData = {
   linkedDeviceIds: Record<string, boolean>;
   onPressDevice: (device: RemoteDevicePickerEntry, isLinked: boolean) => void;
   onDeleteDevice: (deviceId: string) => void;
+  onOpenComputerSetup: () => void;
 };
 
 type RemoteDevicePickerState = {
@@ -39,6 +40,7 @@ export const useRemoteDevicePickerStateStore = create<RemoteDevicePickerState>(s
     linkedDeviceIds: {},
     onPressDevice: () => {},
     onDeleteDevice: () => {},
+    onOpenComputerSetup: () => {},
   },
   setShowDevicePicker: value => set({ showDevicePicker: value }),
   setDevicePickerMode: value => set({ devicePickerMode: value }),

@@ -28,19 +28,6 @@ export function useMobileRemoteAuthTransport(props: any) {
       const signingKeys = signingKeysRef.current;
       const shouldUseBearerAuth = oauthProvider === 'google';
 
-      console.log(
-        '[buildAuthHeaders] Token:',
-        token ? 'present' : 'missing',
-        'provider:',
-        oauthProvider
-      );
-      console.log('[buildAuthHeaders] CSRF token:', csrfToken ? csrfToken : 'missing');
-      console.log(
-        '[buildAuthHeaders] Remote session token:',
-        remoteSessionToken ? 'present' : 'missing'
-      );
-      console.log('[buildAuthHeaders] Signing keys:', signingKeys ? 'present' : 'missing');
-
       const headers: Record<string, string> = {};
       if (shouldUseBearerAuth && token && token.length > 0) {
         const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
@@ -50,14 +37,10 @@ export function useMobileRemoteAuthTransport(props: any) {
 
       if (csrfToken && csrfToken.length > 0) {
         headers['X-AGLIT-CSRF'] = csrfToken;
-        console.log('[buildAuthHeaders] Added X-AGLIT-CSRF header');
-      } else {
-        console.warn('[buildAuthHeaders] No CSRF token available - request will fail!');
       }
 
       if (remoteSessionToken && remoteSessionToken.length > 0) {
         headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-        console.log('[buildAuthHeaders] Added X-Aglit-Remote-Session header');
       }
 
       if (signingKeys?.privateKeyBase64) {
@@ -71,7 +54,6 @@ export function useMobileRemoteAuthTransport(props: any) {
           );
           headers['x-aglit-request-nonce'] = nonce;
           headers['x-aglit-request-signature'] = signature;
-          console.log('[buildAuthHeaders] Added signing headers');
         } catch (error) {
           console.warn(
             '[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
@@ -111,7 +93,6 @@ export function useMobileRemoteAuthTransport(props: any) {
     (body: unknown): Record<string, string> => {
       const signingKeys = signingKeysRef.current;
       if (!signingKeys?.privateKeyBase64) {
-        console.log('[getSigningHeaders] No signing keys available');
         return {};
       }
 
@@ -123,7 +104,6 @@ export function useMobileRemoteAuthTransport(props: any) {
           nonce,
           signingKeys.algorithm ?? 'Ed25519'
         );
-        console.log('[getSigningHeaders] Generated signature for request');
         return {
           'x-aglit-request-nonce': nonce,
           'x-aglit-request-signature': signature,
@@ -144,7 +124,6 @@ export function useMobileRemoteAuthTransport(props: any) {
     (body: unknown): unknown => {
       const encKeys = encryptionKeysRef.current;
       if (!encKeys?.privateKeyBase64 || !encKeys?.serverPublicKeyBase64) {
-        console.log('[encryptRequestBody] No encryption keys available');
         return body;
       }
 
@@ -156,7 +135,6 @@ export function useMobileRemoteAuthTransport(props: any) {
         }
 
         const encrypted = encryptPayload(aesKey, body);
-        console.log('[encryptRequestBody] Encrypted request body');
         return encrypted;
       } catch (error) {
         console.warn('[encryptRequestBody] Failed to encrypt body:', error);

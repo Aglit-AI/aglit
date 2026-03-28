@@ -1763,6 +1763,139 @@ const listScopedRemoteDevicesForUser = async (
   );
 };
 
+const scopedRemoteDeviceKey = (
+  scopeType: 'company' | 'organization' | 'team',
+  scopeId: string,
+  deviceId: string
+): string => `${scopedRemoteDeviceScopePrefix(scopeType, scopeId)}device:${deviceId}`;
+
+const resolveCompanyScopedRemoteDeviceScopeForUser = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser | undefined
+): Promise<{ scopeId: string } | null> => {
+  const companyDomain = normalizeCompanyDomain(getEmailDomain(authenticatedUser?.email));
+  if (!companyDomain) {
+    return null;
+  }
+
+  const registeredCompany = await resolveRegisteredCompany(env, companyDomain);
+  if (!registeredCompany) {
+    return null;
+  }
+
+  const scopeId = normalizeCompanyDomain(registeredCompany.companyId) || companyDomain;
+  return scopeId ? { scopeId } : null;
+};
+
+const syncScopedRemoteDeviceForUser = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser | undefined,
+  device: Pick<
+    DeviceRegistration,
+    'deviceId' | 'deviceName' | 'enabled' | 'registeredAt' | 'lastSeen' | 'lastUpdated'
+  >
+): Promise<void> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return;
+  }
+
+  const normalizedDeviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+  if (!normalizedDeviceId) {
+    return;
+  }
+
+  const scope = await resolveCompanyScopedRemoteDeviceScopeForUser(env, authenticatedUser);
+  if (!scope) {
+    return;
+  }
+
+  const key = scopedRemoteDeviceKey('company', scope.scopeId, normalizedDeviceId);
+  if (device.enabled === false) {
+    await env.SCOPED_REMOTE_DEVICES.delete(key);
+    infoLog(
+      `🧹 [UserManagement] Removed scoped company device ${normalizedDeviceId} from ${scope.scopeId}`
+    );
+    return;
+  }
+
+  await env.SCOPED_REMOTE_DEVICES.put(
+    key,
+    JSON.stringify({
+      deviceId: normalizedDeviceId,
+      deviceName: device.deviceName,
+      enabled: true,
+      registeredAt: device.registeredAt,
+      lastSeen: device.lastSeen,
+      lastUpdated: device.lastUpdated,
+      ownerUserId: authenticatedUser?.id,
+      ownerEmail: authenticatedUser?.email,
+      companyId: scope.scopeId,
+    })
+  );
+  infoLog(
+    `🛰️ [UserManagement] Synced scoped company device ${normalizedDeviceId} into ${scope.scopeId}`
+  );
+};
+
+const deleteScopedRemoteDeviceForUser = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser | undefined,
+  deviceId: string
+): Promise<void> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return;
+  }
+
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (!normalizedDeviceId) {
+    return;
+  }
+
+  const scope = await resolveCompanyScopedRemoteDeviceScopeForUser(env, authenticatedUser);
+  if (!scope) {
+    return;
+  }
+
+  await env.SCOPED_REMOTE_DEVICES.delete(
+    scopedRemoteDeviceKey('company', scope.scopeId, normalizedDeviceId)
+  );
+  infoLog(
+    `🧹 [UserManagement] Removed scoped company device ${normalizedDeviceId} from ${scope.scopeId}`
+  );
+};
+
+const deleteScopedRemoteDevicesForUserRecord = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser | undefined,
+  record: UserTunnelRecord | null
+): Promise<void> => {
+  if (!record) {
+    return;
+  }
+
+  const deviceIds = new Set<string>();
+  for (const device of record.devices ?? []) {
+    const normalizedDeviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+    if (normalizedDeviceId) {
+      deviceIds.add(normalizedDeviceId);
+    }
+  }
+
+  if (
+    typeof record.tunnelUrl === 'string' &&
+    record.tunnelUrl.trim().length > 0 &&
+    !deviceIds.has('legacy')
+  ) {
+    deviceIds.add('legacy');
+  }
+
+  await Promise.all(
+    Array.from(deviceIds.values()).map(deviceId =>
+      deleteScopedRemoteDeviceForUser(env, authenticatedUser, deviceId)
+    )
+  );
+};
+
 const membershipScopeKey = (record: {
   scopeType: 'organization' | 'team';
   scopeId: string;
@@ -2976,6 +3109,7 @@ const USER_WORKER_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
   buildRouteMatcher('POST', /^\/create-with-oauth$/),
+  buildRouteMatcher('POST', /^\/auth\/email\/demo-eligibility$/),
   buildRouteMatcher('POST', /^\/auth\/email\/request-code$/),
   buildRouteMatcher('POST', /^\/auth\/email\/verify-code$/),
   buildRouteMatcher('POST', /^\/oauth\/meta\/exchange$/),
@@ -4019,6 +4153,58 @@ app.post('/auth/email/request-code', async c => {
     });
   } catch (error) {
     console.error('Email login code request error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+// POST /auth/email/demo-eligibility - Check whether an email domain is eligible for demo access
+app.post('/auth/email/demo-eligibility', async c => {
+  try {
+    const requestBody = (await c.req.json().catch(() => ({}))) as { email?: string };
+    const normalizedEmail = normalizeEmailAddress(requestBody.email);
+    if (!normalizedEmail) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'A valid email is required.',
+        },
+        400
+      );
+    }
+
+    const companyDomain = normalizeCompanyDomain(getEmailDomain(normalizedEmail));
+    if (!companyDomain) {
+      return c.json({
+        success: true,
+        eligible: false,
+        companyDomain: null,
+      });
+    }
+
+    const registeredCompany = await resolveRegisteredCompany(c.env, companyDomain);
+    if (!registeredCompany) {
+      return c.json({
+        success: true,
+        eligible: false,
+        companyDomain,
+      });
+    }
+
+    return c.json({
+      success: true,
+      eligible: true,
+      companyDomain,
+      companyId: registeredCompany.companyId,
+      companyName: registeredCompany.companyName,
+    });
+  } catch (error) {
+    console.error('Email demo eligibility check error:', error);
     return c.json(
       {
         error: 'Internal Server Error',
@@ -6738,6 +6924,7 @@ const registerRemoteAccess = async (c: any) => {
 
   await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
   await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
+  await syncScopedRemoteDeviceForUser(c.env, authenticatedUser, newDevice);
 
   return c.json({
     success: true,
@@ -6782,8 +6969,22 @@ const deregisterRemoteAccess = async (c: any) => {
     );
   }
 
+  let existingRecord: UserTunnelRecord | null = null;
+  const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+  if (existingStr) {
+    try {
+      existingRecord = JSON.parse(existingStr) as UserTunnelRecord;
+    } catch {
+      existingRecord = null;
+    }
+  }
+
   await c.env.USER_TUNNELS.delete(authenticatedUser.id);
   await syncDemoSubdomainRegistration(c.env, authenticatedUser, null);
+  await deleteScopedRemoteDevicesForUserRecord(c.env, authenticatedUser, existingRecord);
 
   infoLog(`✅ [UserManagement] Deregistered tunnel for user ${authenticatedUser.id}`);
 
@@ -6997,6 +7198,7 @@ app.post('/me/devices', requireAuth, async c => {
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
     await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
+    await syncScopedRemoteDeviceForUser(c.env, authenticatedUser, newDevice);
 
     return c.json({
       success: true,
@@ -7091,6 +7293,7 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
     await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
+    await deleteScopedRemoteDeviceForUser(c.env, authenticatedUser, deviceId);
 
     infoLog(`📱 [UserManagement] Removed device ${deviceId} for user ${authenticatedUser.id}`);
 
@@ -7130,6 +7333,16 @@ app.get('/me/devices', requireAuth, async c => {
       );
     }
 
+    try {
+      await ensureDefaultCompanyMembershipsForUser(c.env, authenticatedUser);
+    } catch (error) {
+      console.warn('[UserManagement] Failed to ensure default company memberships for devices:', {
+        userId: authenticatedUser.id,
+        email: authenticatedUser.email,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
     const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
       type: 'text',
       cacheTtlBypass: true,
@@ -7145,6 +7358,7 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: string;
         deviceName: string;
         enabled: boolean;
+        shared: boolean;
         registeredAt?: string;
         lastUpdated?: string;
         lastSeen?: string;
@@ -7156,6 +7370,7 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: device.deviceId,
         deviceName: device.deviceName,
         enabled: device.enabled,
+        shared: false,
         registeredAt: device.registeredAt,
         lastUpdated: device.lastUpdated,
         lastSeen: device.lastSeen,
@@ -7170,6 +7385,7 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: device.deviceId,
         deviceName: device.deviceName,
         enabled: device.enabled !== false,
+        shared: true,
         registeredAt: device.registeredAt,
         lastUpdated: device.lastUpdated,
         lastSeen: device.lastSeen,
@@ -7186,6 +7402,7 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: d.deviceId,
         deviceName: d.deviceName,
         enabled: d.enabled,
+        shared: d.shared,
         registeredAt: d.registeredAt,
         lastUpdated: d.lastUpdated,
         lastSeen: d.lastSeen,

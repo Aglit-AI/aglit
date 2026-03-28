@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 
+import type { SessionContext } from '@aglit-ai/types';
 import {
   AlertTriangle,
   Bot,
@@ -16,11 +17,29 @@ import {
   MessageSquare,
   Plus,
   Search,
+  User,
   WifiOff,
   X,
 } from 'lucide-react-native';
 
 import { MobileSlideOver } from '../layout/MobileSlideOver';
+
+const pickRemoteAuthValue = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const getRemoteAuthInitiatorLabel = (
+  remoteAuth: SessionContext['remoteAuth'] | null | undefined
+): string | null => {
+  if (!remoteAuth) {
+    return null;
+  }
+  return pickRemoteAuthValue(remoteAuth.userEmail) ?? pickRemoteAuthValue(remoteAuth.apiKeyId);
+};
 
 export function MobileNavigationDrawer(props: any) {
   const {
@@ -42,6 +61,7 @@ export function MobileNavigationDrawer(props: any) {
     onClearSearch,
     isSearching,
     isLoadingMoreChats,
+    activeRemoteDeviceShared,
     activeSessions,
     resolveConversationPreviewFramePath,
     resolveConversationPreviewParts,
@@ -182,6 +202,9 @@ export function MobileNavigationDrawer(props: any) {
                 previewParts.latestMessage || previewParts.fallbackText
               );
               const assistantPreviewText = previewParts.latestMessage || previewParts.fallbackText;
+              const initiatorLabel = activeRemoteDeviceShared
+                ? getRemoteAuthInitiatorLabel(conversation.sessionContext?.remoteAuth)
+                : null;
               const agentMetaLabel =
                 stripPastedTags(
                   firstNonEmptyString(
@@ -233,8 +256,21 @@ export function MobileNavigationDrawer(props: any) {
                         <Text style={styles.runningLabel}>{t('webApp.sidebar.running')}</Text>
                       ) : null}
                     </View>
-                    {hasPreviewText ? (
+                    {hasPreviewText || initiatorLabel ? (
                       <View style={styles.menuItemPreviewTextGroup}>
+                        {initiatorLabel ? (
+                          <View style={styles.menuItemPreviewLine}>
+                            <User
+                              size={11}
+                              color="#94a3b8"
+                              strokeWidth={2.1}
+                              style={styles.menuItemPreviewLineIcon}
+                            />
+                            <Text style={styles.menuItemPreviewUserText} numberOfLines={1}>
+                              {initiatorLabel}
+                            </Text>
+                          </View>
+                        ) : null}
                         {assistantPreviewText ? (
                           <View style={styles.menuItemPreviewLine}>
                             <Bot

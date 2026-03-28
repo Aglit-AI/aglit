@@ -45,10 +45,6 @@ export type HomePageViewState = {
   openAgentChat: (agent: AgentSummary, mode?: 'chat' | 'speak' | 'voice') => void;
   homeBuildShortcuts: HomeBuildShortcutItem[];
   buildCardSize: number;
-  hasPersistentComputerFooter: boolean;
-  currentComputerName: string | null;
-  canSwitchComputers: boolean;
-  openWorkspaceComputerPicker: (tab: 'workspaces' | 'computers') => void;
   chatsError: string | null;
 };
 

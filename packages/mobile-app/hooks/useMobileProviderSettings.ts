@@ -14,6 +14,7 @@ import {
   getLanguagePreference,
   setLanguagePreference,
 } from '../i18n';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
 
@@ -52,6 +53,7 @@ export function useMobileProviderSettings({
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
+  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
 
   const loadProviderSettings = useCallback(async () => {
     if (!hasSession) {
@@ -73,16 +75,8 @@ export function useMobileProviderSettings({
       };
 
       const [settingsResponse, modelsResponse] = await Promise.all([
-        fetch(`${apiBaseUrl}/users/me/provider-settings`, {
-          method: 'GET',
-          headers,
-          credentials: 'include',
-        }),
-        fetch(`${apiBaseUrl}/users/me/provider-models`, {
-          method: 'GET',
-          headers,
-          credentials: 'include',
-        }),
+        publicApiClient.request('/users/me/provider-settings', {}, { headers }),
+        publicApiClient.request('/users/me/provider-models', {}, { headers }),
       ]);
 
       if (!settingsResponse.ok) {
@@ -118,7 +112,7 @@ export function useMobileProviderSettings({
     } finally {
       setProviderSettingsLoading(false);
     }
-  }, [apiBaseUrl, buildAuthHeaders, hasSession, t]);
+  }, [buildAuthHeaders, hasSession, publicApiClient, t]);
 
   const saveProviderSettings = useCallback(
     async (settings: {
@@ -142,15 +136,16 @@ export function useMobileProviderSettings({
               : aglitRouteTargets,
         };
 
-        const response = await fetch(`${apiBaseUrl}/users/me/provider-settings`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders(providerSettings),
-          },
-          credentials: 'include',
-          body: JSON.stringify({ providerSettings }),
-        });
+        const response = await publicApiClient.request(
+          '/users/me/provider-settings',
+          { providerSettings },
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders(providerSettings),
+            },
+          }
+        );
 
         if (!response.ok) {
           console.warn('Failed to save provider settings:', response.status);
@@ -166,9 +161,9 @@ export function useMobileProviderSettings({
     },
     [
       aglitRouteTargets,
-      apiBaseUrl,
       buildAuthHeaders,
       modelName,
+      publicApiClient,
       selectedProvider,
       visionModelName,
       visionProvider,

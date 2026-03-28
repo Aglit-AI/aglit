@@ -140,7 +140,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
         })
       );
     }
-    console.log('[aglit-mobile] Synced runtime bridge state', ${JSON.stringify(reason)});
   } catch (error) {
     console.warn('aglit-mobile-runtime-sync-error', error);
   }
@@ -188,7 +187,6 @@ true;
         })
       );
     }
-    console.log('[aglit-mobile] Synced app state', mobileAppState, ${JSON.stringify(reason)});
   } catch (error) {
     console.warn('aglit-mobile-app-state-sync-error', error);
   }
@@ -297,13 +295,13 @@ true;
           storedProvider === 'google' ||
           storedProvider === 'apple' ||
           storedProvider === 'facebook' ||
-          storedProvider === 'x'
+          storedProvider === 'x' ||
+          storedProvider === 'email'
         ) {
           oauthProviderRef.current = storedProvider;
         }
         if (storedCsrfToken) {
           csrfTokenRef.current = storedCsrfToken;
-          console.log('[auth] Restored CSRF token from storage');
         }
         if (storedSessionMap) {
           try {
@@ -335,7 +333,6 @@ true;
         if (activeSession?.sessionToken && activeSession.sessionId) {
           remoteSessionTokenRef.current = activeSession.sessionToken;
           remoteSessionIdRef.current = activeSession.sessionId;
-          console.log('[auth] Restored remote session token for active device');
           if (
             !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-active-remote-session')
           ) {
@@ -343,7 +340,6 @@ true;
           }
         } else if (storedRemoteSessionToken) {
           remoteSessionTokenRef.current = storedRemoteSessionToken;
-          console.log('[auth] Restored remote session token from legacy storage');
           if (
             !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-legacy-remote-session')
           ) {
@@ -440,7 +436,10 @@ true;
         const canRestoreCookieBackedSession =
           Boolean(storedEmail) &&
           Boolean(storedCsrfToken) &&
-          (storedProvider === 'facebook' || storedProvider === 'x' || storedProvider === 'apple');
+          (storedProvider === 'facebook' ||
+            storedProvider === 'x' ||
+            storedProvider === 'apple' ||
+            storedProvider === 'email');
 
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;

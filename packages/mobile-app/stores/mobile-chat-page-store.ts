@@ -48,10 +48,6 @@ export type NewChatPageViewState = {
     deviceId: string | null,
     options?: { allowAnyDevice?: boolean }
   ) => void;
-  hasPersistentComputerFooter: boolean;
-  currentComputerName: string | null;
-  canSwitchComputers: boolean;
-  openWorkspaceComputerPicker: (tab: 'workspaces' | 'computers') => void;
 };
 
 type MobileChatPageStoreState = {

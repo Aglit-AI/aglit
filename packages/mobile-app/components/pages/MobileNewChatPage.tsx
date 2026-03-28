@@ -11,7 +11,6 @@ import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
 import { MobileNewChatSuggestionsSection } from '../home/MobileNewChatSuggestionsSection';
 import { MobileNewChatTitleSection } from '../home/MobileNewChatTitleSection';
-import { MobileSelectedComputerFooter } from '../home/MobileSelectedComputerFooter';
 import { VoiceBarsIcon } from '../icons/VoiceBarsIcon';
 import { MobileDesktopStatusBanner } from './MobileDesktopStatusBanner';
 
@@ -54,10 +53,6 @@ export function MobileNewChatPage() {
     agentsError,
     chatsError,
     openTwoFactorDialogForDevice,
-    hasPersistentComputerFooter,
-    currentComputerName,
-    canSwitchComputers,
-    openWorkspaceComputerPicker,
   } = state;
 
   const statusReason = agentsError ?? chatsError;
@@ -135,15 +130,6 @@ export function MobileNewChatPage() {
           handlePersonalizeChatLandingSuggestions={handlePersonalizeChatLandingSuggestions}
           chatLandingPrimaryMusicPreview={chatLandingPrimaryMusicPreview}
           chatLandingMusicPreviews={chatLandingMusicPreviews}
-        />
-
-        <MobileSelectedComputerFooter
-          styles={styles}
-          t={t}
-          hasPersistentComputerFooter={hasPersistentComputerFooter}
-          currentComputerName={currentComputerName}
-          canSwitchComputers={canSwitchComputers}
-          onSwitchComputers={() => openWorkspaceComputerPicker('computers')}
         />
       </View>
     </View>

@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileRemoteSessionDeviceActions(props: any) {
   const {
@@ -38,6 +39,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
   const setDeletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
     state => state.setDeletingRemoteDeviceIds
   );
+  const publicApiClient = createMobilePublicApiClient(apiBaseUrl, () => buildAuthHeaders());
 
   const deleteRemoteDevice = useCallback(
     async (deviceId: string) => {
@@ -49,17 +51,9 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       }));
 
       try {
-        const response = await fetch(
-          `${apiBaseUrl}/users/me/devices/${encodeURIComponent(deviceId)}`,
-          {
-            method: 'DELETE',
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(),
-            },
-            credentials: 'include',
-          }
-        );
+        const response = await publicApiClient.request('/users/me/devices/:deviceId', {
+          deviceId,
+        });
 
         if (!response.ok) {
           const errorPayload = await response.json().catch(() => null);
@@ -121,7 +115,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      apiBaseUrl,
       applyRemoteSessionForDevice,
       chatFetchLimit,
       loadAgents,
@@ -132,6 +125,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       logAppEvent,
       persistRemoteSessionMap,
       pinnedRemoteDeviceIdRef,
+      publicApiClient,
       remoteDevicesRef,
       remoteSessionByDeviceRef,
       setAvailableHomeReferences,
