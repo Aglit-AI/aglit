@@ -13,6 +13,10 @@ import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
 import storeApp from './agent-store-worker';
+import {
+  PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG,
+  validatePublicApiRouteSpecCoverage,
+} from './public-api-route-spec-validation';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace, R2Bucket } from '@cloudflare/workers-types';
@@ -515,6 +519,25 @@ app.post('/auth/apple/callback', async c => {
     console.error('Apple Sign In callback error:', error);
     return c.redirect('https://app.aglit.ai?apple_error=callback_failed');
   }
+});
+
+validatePublicApiRouteSpecCoverage({
+  topLevelRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+  topLevelExemptRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelExemptRouteKeys,
+  serviceConfigs: [
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[0],
+      routes: userManagementApp.routes,
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
+      routes: companyManagementApp.routes,
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[2],
+      routes: subscriptionManagementApp.routes,
+    },
+  ],
 });
 
 // Health check endpoint

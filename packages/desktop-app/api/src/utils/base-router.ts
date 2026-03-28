@@ -328,7 +328,7 @@ export class BaseRouter {
     const registry = RouteRegistry.getInstance();
 
     // Parse query parameters from path
-    let resolvedPath = request.path;
+    let resolvedPath = BaseRouter.normalizeIpcRequestPath(request.path);
     const queryParams: Record<string, any> = {};
 
     if (resolvedPath.includes('?')) {
@@ -399,6 +399,30 @@ export class BaseRouter {
       };
     }
     return result.getResult();
+  }
+
+  private static normalizeIpcRequestPath(rawPath: string): string {
+    if (!rawPath) {
+      return rawPath;
+    }
+
+    const normalizePrefixedPath = (value: string): string =>
+      value.replace(/^\/remote-access\/(?:user|public|workspace|workspaces)\/api(?=\/|$)/, '');
+
+    try {
+      if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
+        const url = new URL(rawPath);
+        const normalizedPathname = normalizePrefixedPath(url.pathname);
+        const query = url.search || '';
+        return `${normalizedPathname}${query}`;
+      }
+    } catch {
+      // Fall through to string normalization.
+    }
+
+    const [pathPart, queryString] = rawPath.split('?', 2);
+    const normalizedPath = normalizePrefixedPath(pathPart);
+    return queryString ? `${normalizedPath}?${queryString}` : normalizedPath;
   }
 
   /**

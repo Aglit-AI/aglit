@@ -3,6 +3,7 @@
  */
 
 import { SuccessTemplates } from '@aglit-ai/types';
+import type { PublicApiRouteInput } from '@aglit-ai/public-api-client';
 import { createHash, randomBytes } from 'crypto';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
@@ -12,7 +13,11 @@ import {
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
-import { createBearerAuthHeaders, createDesktopPublicApiClient } from '../utils/public-api-client';
+import {
+  createBearerAuthHeaders,
+  createDesktopPublicApiClient,
+  normalizePublicApiRefreshProvider,
+} from '../utils/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 // Cache for validated access tokens to avoid repeated Google API calls
@@ -783,12 +788,17 @@ export class UserOAuthRouter {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
 
+        const refreshToken = session.tokens.refreshToken;
+        if (!refreshToken) {
+          return session;
+        }
+
         const refreshResponse = await createDesktopPublicApiClient().request(
           '/users/refresh-token',
           {
-            refreshToken: session.tokens.refreshToken,
+            refreshToken,
             userEmail: session.user.email,
-            provider: session.user.provider || 'google', // Default to google for backwards compatibility
+            provider: normalizePublicApiRefreshProvider(session.user.provider),
           },
           {
             signal: controller.signal,
@@ -933,7 +943,10 @@ export class UserOAuthRouter {
       }
 
       // Use Cloudflare worker first; if unreachable, fall back to local Google exchange.
-      const requestPayload = {
+      const requestPayload: Extract<
+        PublicApiRouteInput<'/users/create-with-oauth'>,
+        { provider: 'google' }
+      > = {
         provider: 'google',
         authorizationCode: code as string,
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
@@ -1090,7 +1103,10 @@ export class UserOAuthRouter {
         });
       }
 
-      const requestPayload = {
+      const requestPayload: Extract<
+        PublicApiRouteInput<'/users/create-with-oauth'>,
+        { provider: 'facebook' }
+      > = {
         provider: 'facebook',
         authorizationCode: code as string,
         redirectUri: UserOAuthRouter.FACEBOOK_REDIRECT_URI,
@@ -2533,7 +2549,7 @@ export class UserOAuthRouter {
       }
 
       const accessToken = session.tokens.accessToken;
-      const provider = session.user.provider || 'google';
+      const provider = normalizePublicApiRefreshProvider(session.user.provider) || 'google';
 
       // Check cache first to avoid repeated Google API calls
       if (
@@ -2613,12 +2629,17 @@ export class UserOAuthRouter {
 
       // Use Cloudflare Worker public API to refresh token (has client secrets)
       // Add timeout to prevent hanging if the management API is unavailable
+      const refreshToken = sessionToRefresh.tokens.refreshToken;
+      if (!refreshToken) {
+        return null;
+      }
+
       const refreshResponse = await createDesktopPublicApiClient().request(
         '/users/refresh-token',
         {
-          refreshToken: sessionToRefresh.tokens.refreshToken,
+          refreshToken,
           userEmail: sessionToRefresh.user.email,
-          provider: sessionToRefresh.user.provider || 'google', // Default to google for backwards compatibility
+          provider: normalizePublicApiRefreshProvider(sessionToRefresh.user.provider),
         },
         {
           signal: AbortSignal.timeout(10000), // 10 second timeout

@@ -802,6 +802,9 @@ importers:
 
   packages/public-api:
     dependencies:
+      '@aglit-ai/public-api-client':
+        specifier: workspace:*
+        version: link:../public-api-client
       '@aglit-ai/types':
         specifier: file:../types
         version: file:packages/types(zod@4.3.6)

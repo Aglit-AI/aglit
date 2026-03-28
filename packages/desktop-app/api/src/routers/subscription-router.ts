@@ -7,7 +7,7 @@
 
 import { Request, Response } from 'express';
 import { Plan } from '@aglit-ai/types';
-import { PublicApiClientError } from '@aglit-ai/public-api-client';
+import { PublicApiClientError, type PublicApiRouteInput } from '@aglit-ai/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserOAuthRouter } from './user-oauth-router';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
@@ -165,7 +165,7 @@ export function createSubscriptionRouter(
         ? await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager)
         : null;
 
-      const requestPayload: Record<string, unknown> = {
+      const requestPayload: PublicApiRouteInput<'/subscriptions/checkout'> = {
         plan,
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
@@ -406,12 +406,7 @@ export function createSubscriptionRouter(
         });
       }
 
-      const result = await createDesktopPublicApiClient().invoke(
-        '/subscriptions/:userId/receipts',
-        {
-          userId: currentUser.user.id,
-        }
-      );
+      const result = await createDesktopPublicApiClient().invoke('/subscriptions/receipts', {});
 
       res.json({
         success: true,

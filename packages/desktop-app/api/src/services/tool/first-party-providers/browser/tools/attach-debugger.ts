@@ -160,7 +160,7 @@ export class AttachDebuggerTool extends BaseBrowserTool {
       forcePlaywright: true,
       tabId,
       openInBackground,
-      allowElectronRelaunchRecovery: false,
+      allowElectronRelaunchRecovery: args.allowElectronRelaunchRecovery === true,
     };
 
     try {

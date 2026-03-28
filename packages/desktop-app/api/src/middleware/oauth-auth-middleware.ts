@@ -12,7 +12,10 @@ import {
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
-import { createDesktopPublicApiClient } from '../utils/public-api-client';
+import {
+  createDesktopPublicApiClient,
+  normalizePublicApiRefreshProvider,
+} from '../utils/public-api-client';
 
 /**
  * Extended request interface with authenticated user session
@@ -212,12 +215,21 @@ async function refreshTokenViaCloudflare(
   storage: UnifiedOAuthStorage
 ): Promise<RefreshTokenResult> {
   try {
+    const refreshToken = session.tokens.refreshToken;
+    if (!refreshToken) {
+      return {
+        kind: 'invalid',
+        status: 401,
+        message: 'Missing refresh token',
+      };
+    }
+
     const refreshResponse = await createDesktopPublicApiClient().request(
       '/users/refresh-token',
       {
-        refreshToken: session.tokens.refreshToken,
+        refreshToken,
         userEmail: session.user.email,
-        provider: session.user.provider || 'google', // Default to google for backwards compatibility
+        provider: normalizePublicApiRefreshProvider(session.user.provider),
       },
       {
         signal: AbortSignal.timeout(10000),

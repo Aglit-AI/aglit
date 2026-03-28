@@ -552,8 +552,8 @@ export interface PublicApiRoutes {
     input: {};
     output: PublicApiSubscriptionStatusResponse;
   };
-  '/subscriptions/:userId/receipts': {
-    input: { userId: string };
+  '/subscriptions/receipts': {
+    input: {};
     output: PublicApiSubscriptionReceiptsResponse;
   };
   '/users/:userId/agents/:agentId': {
@@ -616,6 +616,12 @@ export type PublicApiInvokeOptions = {
   headers?: HeadersInput;
   fetch?: typeof fetch;
   resolveHeaders?: PublicApiHeaderResolver;
+};
+
+export type PublicApiRuntimeRouteDefinition = {
+  path: PublicApiRoutePath;
+  target: TargetKind;
+  methods: HttpMethod[];
 };
 
 export class PublicApiClientError extends Error {
@@ -1103,12 +1109,11 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/subscriptions/status',
   },
-  '/subscriptions/:userId/receipts': {
+  '/subscriptions/receipts': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/subscriptions/:userId/receipts', { userId: input.userId }),
+    buildPath: () => '/subscriptions/receipts',
   },
   '/users/:userId/agents/:agentId': {
     method: 'GET',
@@ -1156,6 +1161,24 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
 
 const getRouteSpec = <Path extends PublicApiRoutePath>(path: Path): RouteSpec<Path> =>
   routeSpecs[path] as RouteSpec<Path>;
+
+const routeMethodVariants: Partial<Record<PublicApiRoutePath, HttpMethod[]>> = {
+  '/users/me/devices': ['POST'],
+  '/users/me/provider-settings': ['PUT'],
+  '/users/me/push/devices': ['POST'],
+  '/users/me/aglits/references': ['POST'],
+  '/users/me/aglits/references/:workspaceId/artifact': ['PUT'],
+  '/companies/join-requests': ['POST'],
+  '/users/:userId/agents/:agentId': ['PUT'],
+};
+
+export const PUBLIC_API_RUNTIME_ROUTE_DEFINITIONS: PublicApiRuntimeRouteDefinition[] = (
+  Object.entries(routeSpecs) as Array<[PublicApiRoutePath, RouteSpec<PublicApiRoutePath>]>
+).map(([path, spec]) => ({
+  path,
+  target: spec.target,
+  methods: Array.from(new Set([spec.method, ...(routeMethodVariants[path] ?? [])])),
+}));
 
 const resolveFetchImpl = (
   config: PublicApiClientConfig,

@@ -6704,6 +6704,62 @@ app.put('/:userId/agents/:agentId/picture', requireAuth, async c => {
 });
 
 /**
+ * GET /:userId/agents/:agentId/picture
+ * Public endpoint to retrieve the published picture URL for an agent.
+ */
+app.get('/:userId/agents/:agentId/picture', async c => {
+  try {
+    const routeUserId = c.req.param('userId');
+    const routeAgentId = c.req.param('agentId');
+
+    const userId = routeUserId?.trim();
+    const publicAgentId = routeAgentId?.trim();
+
+    if (!userId || !publicAgentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'User ID and public agent ID (UUID) are required.',
+        },
+        400
+      );
+    }
+
+    const pictureBuffer = await c.env.AGENT_STORE.get(
+      buildAgentPictureKey(userId, publicAgentId),
+      'arrayBuffer'
+    );
+
+    if (!pictureBuffer || pictureBuffer.byteLength === 0) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: 'No published agent picture found for this identifier.',
+        },
+        404
+      );
+    }
+
+    const domainRoot = c.env.DOMAIN_NAME || 'aglit.ai';
+    const pictureUrl = `https://store.${domainRoot}/agents/${publicAgentId}/picture`;
+
+    return c.json({
+      success: true,
+      pictureUrl,
+    });
+  } catch (error) {
+    console.error('Get agent picture error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+/**
  * GET /:userId/agents/:agentId/info
  * Public endpoint to retrieve agent metadata for display
  *
