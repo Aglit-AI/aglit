@@ -11,8 +11,9 @@
  */
 import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit-ai/types';
 
-import { getChatAPI } from '../api/chat-api';
+import { getRuntimeAPI } from '../api/runtime-api';
 import { typedApi } from '../api/desktop-api';
+import { isRemotePublicChatPagePath, isRemoteWorkspacePagePath } from '../config/api';
 import { maybeRecoverMacOSPermissionFromToolError } from '../utils/desktopPermissionRecovery';
 
 // =============================================================================
@@ -195,12 +196,27 @@ export async function executeTool<
   // to prevent agent injection attacks
   const isRemoteChatMode =
     typeof window !== 'undefined' &&
-    (((window as any).__CHAT_MODE__ === 'public' ||
-      (window as any).__CHAT_MODE__ === 'user' ||
-      (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace') &&
-    typeof window.location?.pathname === 'string'
-      ? window.location.pathname.startsWith('/remote-access/')
-      : false);
+    (() => {
+      const chatMode = (window as any).__CHAT_MODE__;
+      const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
+      const pathname =
+        typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+      const hasRemoteModeHint =
+        chatMode === 'public' ||
+        chatMode === 'workspace' ||
+        chatMode === 'user' ||
+        remoteScope === 'public' ||
+        remoteScope === 'workspace' ||
+        remoteScope === 'user';
+      const hasRemoteRoute =
+        pathname.startsWith('/remote-access/') ||
+        isRemotePublicChatPagePath(pathname) ||
+        isRemoteWorkspacePagePath(pathname);
+      const hasRemoteBaseHint =
+        typeof (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ === 'string' ||
+        typeof (window as any).__REMOTE_CHAT_BASE_PATH__ === 'string';
+      return hasRemoteModeHint && (hasRemoteRoute || hasRemoteBaseHint);
+    })();
   const resolvedAgentId =
     typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
       ? ((window as any).__AGENT_ID__ as string).trim()
@@ -250,12 +266,12 @@ export async function executeTool<
   };
 
   try {
-    // Use ChatAPI for remote contexts (handles encryption, signing, correct paths)
+    // Use RuntimeAPI for remote contexts (handles encryption, signing, correct paths)
     // Use IPC for desktop context (REST endpoints are disabled)
     let response: ToolExecutionResponse<ToolOutput<TToolId>>;
 
     if (isRemoteChatMode) {
-      response = (await getChatAPI().executeTool(request, agentId)) as ToolExecutionResponse<
+      response = (await getRuntimeAPI().executeTool(request, agentId)) as ToolExecutionResponse<
         ToolOutput<TToolId>
       >;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {

@@ -22,7 +22,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { executeTool } from '@aglit-ai/sdk';
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 
 // Configuration
 const CONFIG = {
@@ -256,9 +256,9 @@ async function testChatSendMessage(text: string): Promise<{
 
     // Enable voice mode for the session (optional, don't fail if this doesn't work)
     try {
-      const voiceModeResponse = await requestChatApi({
+      const voiceModeResponse = await requestRuntimeApi({
         baseUrl: CONFIG.baseUrl,
-        endpoint: ChatApiEndpoint.UPDATE_VOICE_MODE,
+        endpoint: RuntimeApiEndpoint.UPDATE_VOICE_MODE,
         params: { agentId: CONFIG.agentId, sessionId },
         body: { voiceMode: true },
       });
@@ -273,9 +273,9 @@ async function testChatSendMessage(text: string): Promise<{
 
     // Send the message via streaming endpoint
     const sendStartTime = Date.now();
-    const sendResponse = await requestChatApi({
+    const sendResponse = await requestRuntimeApi({
       baseUrl: CONFIG.baseUrl,
-      endpoint: ChatApiEndpoint.PROVIDER_STREAM,
+      endpoint: RuntimeApiEndpoint.PROVIDER_STREAM,
       params: {},
       query: { agentId: CONFIG.agentId },
       headers: { Accept: 'text/event-stream' },
@@ -350,7 +350,7 @@ async function testChatSendMessage(text: string): Promise<{
   } catch (err) {
     const error =
       err instanceof Error ? `${err.message} (${err.cause || 'no cause'})` : 'Unknown error';
-    logStep('Chat API', false, Date.now() - startTime, null, error);
+    logStep('Runtime API', false, Date.now() - startTime, null, error);
     return { response: null, sessionId: null, error };
   }
 }
@@ -443,11 +443,11 @@ async function testFullVoicePipeline(): Promise<void> {
   } else {
     console.log(`\n✅ Got transcription: "${sttResult.transcription}"\n`);
 
-    console.log('--- Step 2: Chat API (Transcription → LLM Response) ---\n');
+    console.log('--- Step 2: Runtime API (Transcription → LLM Response) ---\n');
     const chatResult = await testChatSendMessage(sttResult.transcription);
 
     if (!chatResult.response) {
-      console.log('\n❌ Chat API failed - no response to speak');
+      console.log('\n❌ Runtime API failed - no response to speak');
     } else {
       console.log(`\n✅ Got LLM response: "${chatResult.response.slice(0, 100)}..."\n`);
 

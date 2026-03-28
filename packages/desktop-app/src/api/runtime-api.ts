@@ -1,13 +1,13 @@
 /* eslint-disable max-lines */
 /**
- * ChatAPI - Unified API for chat operations across all contexts
+ * RuntimeAPI - Unified API for runtime operations across all contexts
  *
  * ============================================================================
- * IMPORTANT: ALL CHAT-RELATED API CALLS MUST GO THROUGH THIS MODULE
+ * IMPORTANT: ALL RUNTIME API CALLS MUST GO THROUGH THIS MODULE
  * ============================================================================
  *
  * This module provides the ONLY correct way to generate URLs and make API calls
- * for chat-related functionality. It automatically handles the complexity of:
+ * for runtime functionality. It automatically handles the complexity of:
  *
  * - Different URL structures per context (desktop, user-remote, public-remote)
  * - Adding the correct `/remote-access/user/api` or `/remote-access/public/api` prefix
@@ -18,19 +18,19 @@
  * USAGE:
  * ------
  * // For URL generation (SSE streams, etc.):
- * import { chatAPI } from '@/api/chat-api';
+ * import { runtimeAPI } from '@/api/runtime-api';
  *
- * const url = chatAPI.getActiveSessionsStreamUrl();
- * const url = chatAPI.getSessionEventsStreamUrl(sessionId);
- * const url = chatAPI.getProviderStreamUrl(agentId);
+ * const url = runtimeAPI.getActiveSessionsStreamUrl();
+ * const url = runtimeAPI.getSessionEventsStreamUrl(sessionId);
+ * const url = runtimeAPI.getProviderStreamUrl(agentId);
  *
  * // For API calls:
- * const api = getChatAPI();
+ * const api = getRuntimeAPI();
  * await api.initSession({ agentId: 'my-agent' });
  * await api.getChat(sessionId);
  *
  * // For auth headers:
- * import { getRemoteUserAuthHeaders, getPublicChatApiKey } from '@/api/chat-api';
+ * import { getRemoteUserAuthHeaders, getPublicRuntimeApiKey } from '@/api/runtime-api';
  *
  * DO NOT USE:
  * -----------
@@ -59,18 +59,18 @@
 import {
   Chat,
   REMOTE_ACCESS_PREFIXES,
-  ChatApiEndpoint,
-  type ChatApiEndpointType,
-  CHAT_API_ROUTE_DEFS,
+  RuntimeApiEndpoint,
+  type RuntimeApiEndpointType,
+  RUNTIME_API_ROUTE_DEFS,
 } from '@aglit-ai/types';
 import type { HomePersonalization } from '@aglit-ai/types';
 
 // Helper to get route pattern (without prefix) for an endpoint and context
 function getChatRoutePattern(
-  endpoint: ChatApiEndpointType,
+  endpoint: RuntimeApiEndpointType,
   context: 'desktop' | 'user-remote' | 'public-remote'
 ): string | null {
-  const def = CHAT_API_ROUTE_DEFS[endpoint];
+  const def = RUNTIME_API_ROUTE_DEFS[endpoint];
   if (!def) return null;
 
   if (context === 'desktop') {
@@ -124,22 +124,22 @@ function isWorkspaceScopedPublicRemote(): boolean {
     return true;
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  return (
-    pathname === '/remote-access/workspaces' || pathname.startsWith('/remote-access/workspaces/')
-  );
+  return isRemoteWorkspacePagePath(pathname);
 }
 
 import {
   clearPublicChatAuthSessionId,
   clearPublicChatSessionOwnerToken,
   getApiBaseUrl,
-  getPublicChatApiKey,
+  getPublicRuntimeApiKey,
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
+  isRemotePublicChatPagePath,
+  isRemoteWorkspacePagePath,
   setDesktopDirectUrl,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
@@ -167,7 +167,7 @@ import {
 
 export type ChatContext = 'desktop' | 'user-remote' | 'public-remote';
 
-export interface ChatAPIConfig {
+export interface RuntimeAPIConfig {
   /** Explicit agent ID (overrides auto-detection) */
   agentId?: string | null;
   /** Explicit session ID */
@@ -323,7 +323,9 @@ const detectContext = (): ChatContext => {
   if (
     (window as any).electronAPI &&
     typeof (window as any).electronAPI === 'object' &&
-    !pathname.startsWith('/remote-access/')
+    !pathname.startsWith('/remote-access/') &&
+    !isRemotePublicChatPagePath(pathname) &&
+    !isRemoteWorkspacePagePath(pathname)
   ) {
     return 'desktop';
   }
@@ -338,7 +340,7 @@ const detectContext = (): ChatContext => {
 
   // Check for explicit remote chat indicators (set by mobile WebView)
   const hasRemoteBase =
-    (window as any).__REMOTE_CHAT_API_BASE_PATH__ || (window as any).__REMOTE_CHAT_BASE_PATH__;
+    (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ || (window as any).__REMOTE_CHAT_BASE_PATH__;
 
   if (hasRemoteBase) {
     if (typeof hasRemoteBase === 'string') {
@@ -352,13 +354,10 @@ const detectContext = (): ChatContext => {
     return 'user-remote';
   }
 
-  if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
+  if (isRemotePublicChatPagePath(pathname)) {
     return 'public-remote';
   }
-  if (
-    pathname === '/remote-access/workspaces' ||
-    pathname.startsWith('/remote-access/workspaces/')
-  ) {
+  if (isRemoteWorkspacePagePath(pathname)) {
     return 'public-remote';
   }
   if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
@@ -484,7 +483,7 @@ const parseResponsePayload = async (
   try {
     parsed = JSON.parse(rawText);
   } catch (error) {
-    console.error('[ChatAPI] Failed to parse JSON response:', error, rawText);
+    console.error('[RuntimeAPI] Failed to parse JSON response:', error, rawText);
     throw new Error('Invalid JSON response received from server');
   }
 
@@ -492,7 +491,7 @@ const parseResponsePayload = async (
     try {
       return await decryptPayload(parsed as EncryptedPayloadEnvelope);
     } catch (decryptError) {
-      console.warn('[ChatAPI] Failed to decrypt response:', decryptError);
+      console.warn('[RuntimeAPI] Failed to decrypt response:', decryptError);
       const error = new Error('Failed to decrypt encrypted response');
       (error as any).code = 'encrypted_response_decrypt_failed';
       throw error;
@@ -509,8 +508,7 @@ const parseResponsePayload = async (
         return true;
       }
       return (
-        responseUrl.pathname === '/remote-access/workspaces' ||
-        responseUrl.pathname.startsWith('/remote-access/workspaces/') ||
+        isRemoteWorkspacePagePath(responseUrl.pathname) ||
         responseUrl.pathname.startsWith('/remote-access/workspaces/api/')
       );
     } catch {
@@ -522,7 +520,7 @@ const parseResponsePayload = async (
     try {
       return await decryptSymmetricBody(publicAuthSessionId, parsed);
     } catch (decryptError) {
-      console.warn('[ChatAPI] Failed to decrypt public chat response:', decryptError);
+      console.warn('[RuntimeAPI] Failed to decrypt public chat response:', decryptError);
       const error = new Error('Failed to decrypt public chat response');
       (error as any).code = 'public_encrypted_response_decrypt_failed';
       throw error;
@@ -599,7 +597,7 @@ const clearPublicAuthStateForRecovery = async (
   try {
     await deleteApiKey(authSessionId);
   } catch (error) {
-    console.warn('[ChatAPI] Failed to clear stale public chat key during recovery:', error);
+    console.warn('[RuntimeAPI] Failed to clear stale public chat key during recovery:', error);
   }
 };
 
@@ -610,7 +608,7 @@ const refreshPublicAuthSession = async (
     return false;
   }
 
-  const apiKey = getPublicChatApiKey();
+  const apiKey = getPublicRuntimeApiKey();
   if (!apiKey) {
     return false;
   }
@@ -650,7 +648,7 @@ const refreshPublicAuthSession = async (
       credentials: 'include',
     });
   } catch (error) {
-    console.warn('[ChatAPI] Failed to refresh public chat auth session:', error);
+    console.warn('[RuntimeAPI] Failed to refresh public chat auth session:', error);
     return false;
   }
 
@@ -678,7 +676,7 @@ const refreshPublicAuthSession = async (
     try {
       await storeApiKey(sessionId, apiKey);
     } catch (error) {
-      console.warn('[ChatAPI] Failed to store refreshed public chat API key:', error);
+      console.warn('[RuntimeAPI] Failed to store refreshed public chat API key:', error);
     }
   }
 
@@ -720,7 +718,7 @@ const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<
       'Content-Type': 'application/json',
       ...getRemoteUserAuthHeaders(),
     };
-    const apiKey = getPublicChatApiKey();
+    const apiKey = getPublicRuntimeApiKey();
     if (apiKey) {
       headers['x-api-key'] = apiKey;
     }
@@ -771,7 +769,7 @@ const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<
           await storeApiKey(authSessionId, apiKey);
         } catch (error) {
           console.warn(
-            '[ChatAPI] Failed to store public chat API key during owner token fetch:',
+            '[RuntimeAPI] Failed to store public chat API key during owner token fetch:',
             error
           );
         }
@@ -844,7 +842,7 @@ const buildHeaders = async (
       !isWorkspaceScopedPublicRemote() && authSessionId ? await hasCryptoKey(authSessionId) : false;
     const shouldAttachApiKey = !hasSymmetricKey || isAuthPath || !ownerToken;
     if (shouldAttachApiKey) {
-      const apiKey = getPublicChatApiKey();
+      const apiKey = getPublicRuntimeApiKey();
       if (apiKey) {
         headers['x-api-key'] = apiKey;
       }
@@ -863,7 +861,7 @@ const buildHeaders = async (
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
           }
         } catch (err) {
-          console.warn('[ChatAPI] Failed to sign public chat request:', err);
+          console.warn('[RuntimeAPI] Failed to sign public chat request:', err);
         }
       }
     }
@@ -880,12 +878,12 @@ const buildHeaders = async (
         headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
         headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
       } else {
-        console.warn('[ChatAPI] No signing key found for device (user-remote request)', {
+        console.warn('[RuntimeAPI] No signing key found for device (user-remote request)', {
           path: _path,
         });
       }
     } catch (err) {
-      console.warn('[ChatAPI] Failed to sign request:', err);
+      console.warn('[RuntimeAPI] Failed to sign request:', err);
     }
   }
 
@@ -915,7 +913,7 @@ const makeRequest = async <T>(
           body,
         });
       } catch (ipcError) {
-        console.error(`[ChatAPI] IPC failed for ${method} ${path}:`, ipcError);
+        console.error(`[RuntimeAPI] IPC failed for ${method} ${path}:`, ipcError);
         throw ipcError;
       }
     }
@@ -952,18 +950,18 @@ const makeRequest = async <T>(
         payload = await encryptSymmetricBody(publicAuthSessionId, payload);
       }
     } catch (encryptError) {
-      console.warn('[ChatAPI] Failed to encrypt public chat payload:', encryptError);
+      console.warn('[RuntimeAPI] Failed to encrypt public chat payload:', encryptError);
     }
   } else if (shouldEncryptRemote && payload !== undefined) {
     try {
       payload = await encryptPayload(payload);
     } catch (encryptError) {
-      console.warn('[ChatAPI] Failed to encrypt request payload:', encryptError);
+      console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
       // Dispatch event to trigger re-auth flow
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('remoteSessionAuthRequired', {
-            detail: { source: 'chat-api', reason: 'no_encryption_key' },
+            detail: { source: 'runtime-api', reason: 'no_encryption_key' },
           })
         );
       }
@@ -1023,7 +1021,7 @@ const makeRequest = async <T>(
     ) {
       window.dispatchEvent(
         new CustomEvent('remoteSessionAuthRequired', {
-          detail: { source: 'chat-api', reason: 'no_encryption_key' },
+          detail: { source: 'runtime-api', reason: 'no_encryption_key' },
         })
       );
       const authError = new Error('Encryption key missing or invalid - please re-authenticate');
@@ -1089,12 +1087,12 @@ const makeRequest = async <T>(
       (messageToCheck.includes('_aglitEncrypted') ||
         messageToCheck.includes('"algorithm":"AES-256-GCM"'))
     ) {
-      console.warn('[ChatAPI] Error contains encrypted payload - encryption keys out of sync');
+      console.warn('[RuntimeAPI] Error contains encrypted payload - encryption keys out of sync');
       // Dispatch event to trigger re-auth flow
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('remoteSessionAuthRequired', {
-            detail: { source: 'chat-api', reason: 'no_encryption_key' },
+            detail: { source: 'runtime-api', reason: 'no_encryption_key' },
           })
         );
       }
@@ -1110,7 +1108,7 @@ const makeRequest = async <T>(
     ) {
       window.dispatchEvent(
         new CustomEvent('remoteSessionAuthRequired', {
-          detail: { source: 'chat-api', reason },
+          detail: { source: 'runtime-api', reason },
         })
       );
     }
@@ -1125,15 +1123,15 @@ const makeRequest = async <T>(
 };
 
 // ============================================================================
-// ChatAPI Class
+// RuntimeAPI Class
 // ============================================================================
 
-export class ChatAPI {
+export class RuntimeAPI {
   private context: ChatContext;
   private agentId: string | null;
   private sessionId: string | null;
 
-  constructor(config: ChatAPIConfig = {}) {
+  constructor(config: RuntimeAPIConfig = {}) {
     this.context = config.context ?? detectContext();
     this.agentId = config.agentId ?? getAgentIdFromWindow();
     this.sessionId = config.sessionId ?? null;
@@ -1155,9 +1153,9 @@ export class ChatAPI {
    * @returns The route path with parameters substituted
    * @throws Error if endpoint is not available for this context
    */
-  private getRoutePath(endpoint: ChatApiEndpointType, params?: Record<string, string>): string {
+  private getRoutePath(endpoint: RuntimeApiEndpointType, params?: Record<string, string>): string {
     if (this.context === 'public-remote') {
-      const def = CHAT_API_ROUTE_DEFS[endpoint];
+      const def = RUNTIME_API_ROUTE_DEFS[endpoint];
       const concretePath = isWorkspaceScopedPublicRemote()
         ? (def.workspacePath ?? def.publicPath ?? def.userPath)
         : def.publicPath;
@@ -1264,7 +1262,7 @@ export class ChatAPI {
 
     // Use consolidated route.
     // Public remote chat resolves agent from subdomain/session context, so do not pass agentId.
-    const basePath = this.getRoutePath(ChatApiEndpoint.INIT_SESSION);
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.INIT_SESSION);
 
     const body: Record<string, any> = {};
     if (provider) body.provider = provider;
@@ -1347,7 +1345,7 @@ export class ChatAPI {
     const targetAgentId = agentId ?? this.agentId;
 
     // Use consolidated route with endpoint enum
-    const basePath = this.getRoutePath(ChatApiEndpoint.GET_CHAT, { sessionId: targetSessionId });
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.GET_CHAT, { sessionId: targetSessionId });
     const queryParams = new URLSearchParams();
 
     // Only add agentId for non-public contexts (public chat uses API key to identify agent).
@@ -1390,7 +1388,7 @@ export class ChatAPI {
    * List all chats.
    */
   async listChats(): Promise<{ chats: Chat[] }> {
-    const basePath = this.getRoutePath(ChatApiEndpoint.LIST_CHATS);
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.LIST_CHATS);
     const path = this.appendAgentIdParam(basePath);
     return makeRequest<{ chats: Chat[] }>(this.context, 'GET', path);
   }
@@ -1399,7 +1397,7 @@ export class ChatAPI {
    * Search chats.
    */
   async searchChats(params: ChatSearchParams): Promise<{ chats: Chat[] }> {
-    const basePath = this.getRoutePath(ChatApiEndpoint.SEARCH_CHATS);
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.SEARCH_CHATS);
     const queryParams = new URLSearchParams();
     queryParams.set('q', params.query);
     if (params.limit) queryParams.set('limit', params.limit.toString());
@@ -1418,7 +1416,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatApiEndpoint.DELETE_CHAT, { sessionId: targetSessionId });
+    const path = this.getRoutePath(RuntimeApiEndpoint.DELETE_CHAT, { sessionId: targetSessionId });
     return makeRequest<{ success: boolean }>(this.context, 'DELETE', path, undefined, {
       sessionId: targetSessionId,
     });
@@ -1433,7 +1431,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatApiEndpoint.UPDATE_CHAT_TITLE, {
+    const path = this.getRoutePath(RuntimeApiEndpoint.UPDATE_CHAT_TITLE, {
       sessionId: targetSessionId,
     });
     return makeRequest<{ success: boolean }>(
@@ -1460,7 +1458,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatApiEndpoint.STOP_CHAT, { sessionId: targetSessionId });
+    const path = this.getRoutePath(RuntimeApiEndpoint.STOP_CHAT, { sessionId: targetSessionId });
     const scopedPath = this.appendAgentIdParam(path);
     return makeRequest<StopChatResponse>(this.context, 'POST', scopedPath, undefined, {
       sessionId: targetSessionId,
@@ -1541,7 +1539,7 @@ export class ChatAPI {
 
     if (this.context === 'public-remote') {
       // Public chat: agent determined by API key, no agentId in path
-      path = this.getRoutePath(ChatApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
+      path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
         sessionId,
       });
     } else {
@@ -1550,7 +1548,7 @@ export class ChatAPI {
       if (!targetAgentId) {
         throw new Error('Agent ID is required');
       }
-      path = this.getRoutePath(ChatApiEndpoint.GET_LIVE_STREAM_STATE, {
+      path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
         agentId: targetAgentId,
         sessionId,
       });
@@ -1613,11 +1611,11 @@ export class ChatAPI {
             { sessionId }
           );
         } catch (error) {
-          console.warn('[ChatAPI] Failed to fetch merged public live stream snapshots:', error);
+          console.warn('[RuntimeAPI] Failed to fetch merged public live stream snapshots:', error);
         }
       }
 
-      const statePath = this.getRoutePath(ChatApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
+      const statePath = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
         sessionId,
       });
 
@@ -1642,7 +1640,7 @@ export class ChatAPI {
         throw new Error('Agent ID is required');
       }
 
-      const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_LIVE_STREAMS, {
+      const path = this.getRoutePath(RuntimeApiEndpoint.GET_SESSION_LIVE_STREAMS, {
         agentId: targetAgentId,
         sessionId,
       });
@@ -1682,7 +1680,7 @@ export class ChatAPI {
    * Check authentication status.
    */
   async checkAuth(requestedSessionId?: string): Promise<AuthCheckResponse> {
-    const basePath = this.getRoutePath(ChatApiEndpoint.CHECK_AUTH);
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.CHECK_AUTH);
     const path = this.appendAgentIdParam(basePath);
     const pathWithSession = (() => {
       if (this.context !== 'public-remote' || typeof window === 'undefined') {
@@ -1703,12 +1701,12 @@ export class ChatAPI {
       if (this.context === 'public-remote' && response.sessionId) {
         setPublicChatAuthSessionId(response.sessionId);
         if (!isWorkspaceScopedPublicRemote() && response.cryptoEnabled) {
-          const apiKey = getPublicChatApiKey();
+          const apiKey = getPublicRuntimeApiKey();
           if (apiKey) {
             try {
               await storeApiKey(response.sessionId, apiKey);
             } catch (error) {
-              console.warn('[ChatAPI] Failed to refresh public chat API key:', error);
+              console.warn('[RuntimeAPI] Failed to refresh public chat API key:', error);
             }
           }
         }
@@ -1739,7 +1737,7 @@ export class ChatAPI {
       throw new Error('API key authentication is only available in public chat mode');
     }
 
-    const basePath = this.getRoutePath(ChatApiEndpoint.AUTHENTICATE);
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.AUTHENTICATE);
     const path = this.appendAgentIdParam(basePath);
     const response = await makeRequest<AuthCheckResponse>(this.context, 'POST', path, {
       apiKey,
@@ -1751,7 +1749,7 @@ export class ChatAPI {
         try {
           await storeApiKey(response.sessionId, apiKey);
         } catch (error) {
-          console.warn('[ChatAPI] Failed to persist public chat API key:', error);
+          console.warn('[RuntimeAPI] Failed to persist public chat API key:', error);
         }
       }
     }
@@ -1796,7 +1794,7 @@ export class ChatAPI {
    * Used by sseSubscriptionManager to subscribe to session updates.
    */
   getActiveSessionsStreamUrl(): string {
-    const basePath = this.getRoutePath(ChatApiEndpoint.ACTIVE_CHATS_STREAM);
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM);
     const path = this.appendAgentIdParam(basePath);
     return buildUrlForContext(this.context, path);
   }
@@ -1806,7 +1804,7 @@ export class ChatAPI {
    * Used by sessionEventsManager to subscribe to individual session events.
    */
   getSessionEventsStreamUrl(sessionId: string, agentId?: string | null): string {
-    const basePath = this.getRoutePath(ChatApiEndpoint.SESSION_EVENTS_STREAM, { sessionId });
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.SESSION_EVENTS_STREAM, { sessionId });
     const path = this.appendAgentIdParam(basePath, agentId ?? null);
     return buildUrlForContext(this.context, path);
   }
@@ -1820,8 +1818,8 @@ export class ChatAPI {
   getProviderStreamUrl(agentId?: string | null): string {
     const endpoint =
       this.context === 'public-remote'
-        ? ChatApiEndpoint.PROVIDER_STREAM_PUBLIC
-        : ChatApiEndpoint.PROVIDER_STREAM;
+        ? RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC
+        : RuntimeApiEndpoint.PROVIDER_STREAM;
     const basePath = this.getRoutePath(endpoint);
     let path = basePath;
 
@@ -1939,7 +1937,7 @@ export class ChatAPI {
       // The public router handles:
       // - SSE stream mode when Accept: text/event-stream
       // - JSON ack mode for non-SSE callers (e.g. New Chat composer)
-      const basePath = this.getRoutePath(ChatApiEndpoint.PROVIDER_STREAM_PUBLIC);
+      const basePath = this.getRoutePath(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC);
       const path = this.appendAgentIdParam(basePath, targetAgentId ?? null);
       const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
         this.context,
@@ -1965,7 +1963,7 @@ export class ChatAPI {
 
     // Canonical send route for desktop + user/workspace remote contexts.
     // The backend accepts chat sends on /chats/stream with agentId as query param.
-    const basePath = this.getRoutePath(ChatApiEndpoint.PROVIDER_STREAM);
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.PROVIDER_STREAM);
     const path = this.appendAgentIdParam(basePath, targetAgentId ?? null);
     const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
       this.context,
@@ -2006,7 +2004,7 @@ export class ChatAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = this.getRoutePath(ChatApiEndpoint.GET_SESSION_QUEUE_USER, {
+    const path = this.getRoutePath(RuntimeApiEndpoint.GET_SESSION_QUEUE_USER, {
       sessionId: targetSessionId,
     });
     return makeRequest<{ position: number; total: number }>(this.context, 'GET', path, undefined, {
@@ -2125,7 +2123,7 @@ export class ChatAPI {
    * Make a request using a typed chat API endpoint and route params.
    */
   async requestEndpoint<T = any>(
-    endpoint: ChatApiEndpointType,
+    endpoint: RuntimeApiEndpointType,
     options: {
       method?: string;
       params?: Record<string, string>;
@@ -2177,32 +2175,32 @@ export class ChatAPI {
 // ============================================================================
 
 /**
- * Create a ChatAPI instance with automatic context detection.
+ * Create a RuntimeAPI instance with automatic context detection.
  */
-export const createChatAPI = (config: ChatAPIConfig = {}): ChatAPI => {
-  return new ChatAPI(config);
+export const createRuntimeAPI = (config: RuntimeAPIConfig = {}): RuntimeAPI => {
+  return new RuntimeAPI(config);
 };
 
 /**
- * Create a ChatAPI instance for desktop context.
+ * Create a RuntimeAPI instance for desktop context.
  */
-export const createDesktopChatAPI = (agentId?: string): ChatAPI => {
-  return new ChatAPI({ context: 'desktop', agentId });
+export const createDesktopRuntimeAPI = (agentId?: string): RuntimeAPI => {
+  return new RuntimeAPI({ context: 'desktop', agentId });
 };
 
 /**
- * Create a ChatAPI instance for user remote context.
+ * Create a RuntimeAPI instance for user remote context.
  */
-export const createUserRemoteChatAPI = (agentId: string): ChatAPI => {
-  return new ChatAPI({ context: 'user-remote', agentId });
+export const createUserRemoteRuntimeAPI = (agentId: string): RuntimeAPI => {
+  return new RuntimeAPI({ context: 'user-remote', agentId });
 };
 
 /**
- * Create a ChatAPI instance for public remote context.
+ * Create a RuntimeAPI instance for public remote context.
  * Agent ID is typically resolved from subdomain in this context.
  */
-export const createPublicRemoteChatAPI = (agentId?: string): ChatAPI => {
-  return new ChatAPI({ context: 'public-remote', agentId });
+export const createPublicRemoteRuntimeAPI = (agentId?: string): RuntimeAPI => {
+  return new RuntimeAPI({ context: 'public-remote', agentId });
 };
 
 // ============================================================================
@@ -2210,66 +2208,66 @@ export const createPublicRemoteChatAPI = (agentId?: string): ChatAPI => {
 // ============================================================================
 
 /**
- * Global ChatAPI instance with automatic context detection.
+ * Global RuntimeAPI instance with automatic context detection.
  *
- * IMPORTANT: All chat-related API calls should go through this singleton or
+ * IMPORTANT: All runtime API calls should go through this singleton or
  * use the factory functions above. This ensures consistent URL generation
  * across desktop, user-remote, and public-remote contexts.
  *
  * Usage:
- * - For URL generation: chatAPI.getActiveSessionsStreamUrl(), chatAPI.getSessionEventsStreamUrl(sessionId)
- * - For API calls: chatAPI.initSession(), chatAPI.getChat(), etc.
+ * - For URL generation: runtimeAPI.getActiveSessionsStreamUrl(), runtimeAPI.getSessionEventsStreamUrl(sessionId)
+ * - For API calls: runtimeAPI.initSession(), runtimeAPI.getChat(), etc.
  * - For auth headers: getRemoteUserAuthHeaders() (re-exported below)
  */
-let _chatAPIInstance: ChatAPI | null = null;
+let _runtimeAPIInstance: RuntimeAPI | null = null;
 
-export const getChatAPI = (): ChatAPI => {
+export const getRuntimeAPI = (): RuntimeAPI => {
   const detectedContext = detectContext();
   const detectedAgentId = getAgentIdFromWindow();
 
-  if (!_chatAPIInstance) {
-    _chatAPIInstance = new ChatAPI({
+  if (!_runtimeAPIInstance) {
+    _runtimeAPIInstance = new RuntimeAPI({
       context: detectedContext,
       agentId: detectedAgentId,
     });
-    return _chatAPIInstance;
+    return _runtimeAPIInstance;
   }
 
-  if (_chatAPIInstance.getContext() !== detectedContext) {
-    _chatAPIInstance = new ChatAPI({
+  if (_runtimeAPIInstance.getContext() !== detectedContext) {
+    _runtimeAPIInstance = new RuntimeAPI({
       context: detectedContext,
       agentId: detectedAgentId,
-      sessionId: _chatAPIInstance.getSessionId(),
+      sessionId: _runtimeAPIInstance.getSessionId(),
     });
-    return _chatAPIInstance;
+    return _runtimeAPIInstance;
   }
 
-  if (detectedAgentId && _chatAPIInstance.getAgentId() !== detectedAgentId) {
-    _chatAPIInstance.setAgentId(detectedAgentId);
+  if (detectedAgentId && _runtimeAPIInstance.getAgentId() !== detectedAgentId) {
+    _runtimeAPIInstance.setAgentId(detectedAgentId);
   }
 
-  return _chatAPIInstance;
+  return _runtimeAPIInstance;
 };
 
 /**
- * Shorthand for getChatAPI() - use this in most cases.
+ * Shorthand for getRuntimeAPI() - use this in most cases.
  */
-export const chatAPI = {
-  get instance(): ChatAPI {
-    return getChatAPI();
+export const runtimeAPI = {
+  get instance(): RuntimeAPI {
+    return getRuntimeAPI();
   },
 
   // Convenience methods that delegate to the singleton
   getActiveSessionsStreamUrl(): string {
-    return getChatAPI().getActiveSessionsStreamUrl();
+    return getRuntimeAPI().getActiveSessionsStreamUrl();
   },
 
   getSessionEventsStreamUrl(sessionId: string, agentId?: string | null): string {
-    return getChatAPI().getSessionEventsStreamUrl(sessionId, agentId);
+    return getRuntimeAPI().getSessionEventsStreamUrl(sessionId, agentId);
   },
 
   getProviderStreamUrl(agentId?: string | null): string {
-    return getChatAPI().getProviderStreamUrl(agentId);
+    return getRuntimeAPI().getProviderStreamUrl(agentId);
   },
 
   /**
@@ -2277,15 +2275,15 @@ export const chatAPI = {
    * Used for voice session SSE streams and other dynamic endpoints.
    */
   getStreamUrl(path: string): string {
-    return getChatAPI().getStreamUrl(path);
+    return getRuntimeAPI().getStreamUrl(path);
   },
 
   isRemote(): boolean {
-    return getChatAPI().isRemote();
+    return getRuntimeAPI().isRemote();
   },
 
   getContext(): ChatContext {
-    return getChatAPI().getContext();
+    return getRuntimeAPI().getContext();
   },
 
   getRequestHeaders(
@@ -2293,12 +2291,12 @@ export const chatAPI = {
     body?: any,
     options?: { agentId?: string; contentType?: string; sessionId?: string }
   ): Promise<Record<string, string>> {
-    return getChatAPI().getRequestHeaders(method, body, options);
+    return getRuntimeAPI().getRequestHeaders(method, body, options);
   },
 
   // Session asset methods
   getLiveStreamState(sessionId: string, agentId?: string): Promise<Record<string, any> | null> {
-    return getChatAPI().getLiveStreamState(sessionId, agentId);
+    return getRuntimeAPI().getLiveStreamState(sessionId, agentId);
   },
 
   getLiveStreamSnapshots(
@@ -2306,21 +2304,21 @@ export const chatAPI = {
     agentId?: string,
     options?: LiveStreamSnapshotQueryOptions
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
-    return getChatAPI().getLiveStreamSnapshots(sessionId, agentId, options);
+    return getRuntimeAPI().getLiveStreamSnapshots(sessionId, agentId, options);
   },
 
   // Generic fetch method
   fetchJson<T = any>(method: string, path: string, body?: any): Promise<T> {
-    return getChatAPI().fetchJson<T>(method, path, body);
+    return getRuntimeAPI().fetchJson<T>(method, path, body);
   },
 
   // Session management methods
   initSession(params: InitSessionParams): Promise<InitSessionResponse> {
-    return getChatAPI().initSession(params);
+    return getRuntimeAPI().initSession(params);
   },
 
   checkAuth(requestedSessionId?: string): Promise<AuthCheckResponse> {
-    return getChatAPI().checkAuth(requestedSessionId);
+    return getRuntimeAPI().checkAuth(requestedSessionId);
   },
 
   sendMessage(
@@ -2329,51 +2327,51 @@ export const chatAPI = {
     sessionId?: string,
     options?: { attachments?: SendMessageAttachmentInput[] | null }
   ): Promise<{ success: boolean; sessionId?: string; error?: string }> {
-    return getChatAPI().sendMessage(message, agentId, sessionId, options);
+    return getRuntimeAPI().sendMessage(message, agentId, sessionId, options);
   },
 
   stopChat(sessionId?: string): Promise<StopChatResponse> {
-    return getChatAPI().stopChat(sessionId);
+    return getRuntimeAPI().stopChat(sessionId);
   },
 
   getProactiveExamplePhrases(
     sessionId?: string | null,
     options?: { agentId?: string; limit?: number }
   ): Promise<ProactiveExamplePhrasesResponse> {
-    return getChatAPI().getProactiveExamplePhrases(sessionId, options);
+    return getRuntimeAPI().getProactiveExamplePhrases(sessionId, options);
   },
 
   getHomePersonalization(
     workspaceId?: string | null,
     options?: { scopeId?: string | null }
   ): Promise<HomePersonalizationResponse> {
-    return getChatAPI().getHomePersonalization(workspaceId, options);
+    return getRuntimeAPI().getHomePersonalization(workspaceId, options);
   },
 
   // Tool execution
   executeTool<T = any>(request: any, agentId?: string): Promise<T> {
-    return getChatAPI().executeTool<T>(request, agentId);
+    return getRuntimeAPI().executeTool<T>(request, agentId);
   },
 
   approvePendingTool(
     toolExecutionId: string,
     options?: { sessionId?: string; reason?: string; manualActionId?: string }
   ): Promise<{ success: boolean }> {
-    return getChatAPI().approvePendingTool(toolExecutionId, options);
+    return getRuntimeAPI().approvePendingTool(toolExecutionId, options);
   },
 
   rejectPendingTool(
     toolExecutionId: string,
     options: { sessionId?: string; reason: string }
   ): Promise<{ success: boolean }> {
-    return getChatAPI().rejectPendingTool(toolExecutionId, options);
+    return getRuntimeAPI().rejectPendingTool(toolExecutionId, options);
   },
 
   approveAllPendingTools(
     sessionId: string,
     options?: { reason?: string; skipTouchId?: boolean }
   ): Promise<{ success: boolean }> {
-    return getChatAPI().approveAllPendingTools(sessionId, options);
+    return getRuntimeAPI().approveAllPendingTools(sessionId, options);
   },
 };
 
@@ -2382,7 +2380,7 @@ export const chatAPI = {
 // ============================================================================
 
 // Re-export auth helpers so consumers don't need to import from config/api
-export { getRemoteUserAuthHeaders, getPublicChatApiKey } from '../config/api';
+export { getRemoteUserAuthHeaders, getPublicRuntimeApiKey } from '../config/api';
 
 // Re-export context detection utilities
 export { detectContext, getAgentIdFromWindow };

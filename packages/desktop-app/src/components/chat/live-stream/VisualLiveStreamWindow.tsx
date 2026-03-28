@@ -25,7 +25,7 @@ import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Keyboard, Loader2 } from 'lucide-react';
 
-import { getChatAPI } from '../../../api/chat-api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
@@ -893,7 +893,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const payload = await getChatAPI().getLiveStreamSnapshots(sessionId, agentId, {
+          const payload = await getRuntimeAPI().getLiveStreamSnapshots(sessionId, agentId, {
             includeSnapshots: true,
             tail: 50,
           });

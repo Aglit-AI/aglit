@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { LiveStream } from '@aglit-ai/types';
 
 import { apiClient } from '../../../api/api-client';
-import { getChatAPI } from '../../../api/chat-api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import {
@@ -114,7 +114,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     setStartingDesktop(true);
     if (isPublicLayout) {
       try {
-        await getChatAPI().checkAuth(sessionId);
+        await getRuntimeAPI().checkAuth(sessionId);
       } catch (error) {
         console.warn('[DesktopMirroringDialog] Failed to refresh public auth before start:', error);
       }

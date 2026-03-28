@@ -1,7 +1,7 @@
 import { AuthProvider, OAuthConfig, TokenData } from '@aglit-ai/types';
 import fs from 'fs';
 import path from 'path';
-import { getManagementApiBaseUrl } from '../../../config/remote-config';
+import { createDesktopPublicApiClient } from '../../../utils/public-api-client';
 
 type PublicApiMetaExchangeResponse = {
   accessToken?: string;
@@ -174,17 +174,10 @@ export class FacebookOAuthProvider implements AuthProvider {
       throw new Error('Facebook OAuth is not configured. Missing app id.');
     }
     const config = this.resolveConfig();
-    const managementApiBase = getManagementApiBaseUrl().replace(/\/+$/, '');
-    const response = await fetch(`${managementApiBase}/users/oauth/meta/exchange`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        provider: 'facebook',
-        authorizationCode: code,
-        redirectUri: config.redirectUri,
-      }),
+    const response = await createDesktopPublicApiClient().request('/users/oauth/meta/exchange', {
+      provider: 'facebook',
+      authorizationCode: code,
+      redirectUri: config.redirectUri,
     });
 
     let payload: PublicApiMetaExchangeResponse = {};

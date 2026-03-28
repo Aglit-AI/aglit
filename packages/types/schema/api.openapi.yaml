@@ -121,7 +121,7 @@ paths:
 
   # Chat operations are now via p1_system_chat tool.
   # Only streaming (SSE) and stop routes remain here.
-  # Voice operations are in chat-api.openapi.yaml (/voice/* endpoints)
+  # Voice operations are in runtime-api.openapi.yaml (/voice/* endpoints)
 
   /chats/active:
     get:
@@ -492,6 +492,8 @@ paths:
                         type: string
                       enableAnywhereAccess:
                         type: boolean
+                      isDemoComputer:
+                        type: boolean
                       requireTwoFactor:
                         type: boolean
                       toolApprovalMode:
@@ -686,6 +688,12 @@ paths:
                         type: string
                       enableAnywhereAccess:
                         type: boolean
+                      developerModeEnabled:
+                        type: boolean
+                      isDemoComputer:
+                        type: boolean
+                      demoModeEnabled:
+                        type: boolean
                       requireTwoFactor:
                         type: boolean
                       toolApprovalMode:
@@ -750,6 +758,12 @@ paths:
                       providerSettings:
                         type: object
                       enableAnywhereAccess:
+                        type: boolean
+                      developerModeEnabled:
+                        type: boolean
+                      isDemoComputer:
+                        type: boolean
+                      demoModeEnabled:
                         type: boolean
                       toolApprovalMode:
                         type: string
@@ -2531,7 +2545,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ToolProviderMutationResponse'
 
-# Remote Access Public Chat API
+# Remote Access Public Runtime API
 # Routes: /remote-access/public/*
 # These routes are exposed via subdomain routing for public-facing agent chat interfaces
 #
@@ -2740,7 +2754,7 @@ paths:
             schema:
               $ref: '#/components/schemas/RemoteAccessError'
 
-# Remote Access User Chat API
+# Remote Access User Runtime API
 # Routes: /remote-access/user/*
 # These routes are exposed for authenticated user chat with two-factor authentication
 #
@@ -5649,6 +5663,12 @@ components:
         llmProvider:
           type: string
         anywhereAccessEnabled:
+          type: boolean
+        developerModeEnabled:
+          type: boolean
+        isDemoComputer:
+          type: boolean
+        demoModeEnabled:
           type: boolean
         toolApprovalMode:
           type: string

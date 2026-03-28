@@ -1,4 +1,4 @@
-import { chatAPI } from '@/api/chat-api';
+import { runtimeAPI } from '@/api/runtime-api';
 import { AnchoredDialog, anchoredDialogTopSectionClassName } from '@/components/AnchoredDialog';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useRendererCoolingMode } from '@/hooks/useRendererCoolingMode';
@@ -811,7 +811,7 @@ export function HomePersonalizationPanel({
     try {
       let targetSessionId = normalizeText(sessionId) ?? undefined;
       if (!targetSessionId) {
-        const initResult = await chatAPI.initSession({
+        const initResult = await runtimeAPI.initSession({
           agentId,
           userInitiated: true,
         });
@@ -821,7 +821,7 @@ export function HomePersonalizationPanel({
         throw new Error('Failed to create a remix session');
       }
 
-      const sendResult = await chatAPI.sendMessage(remixPrompt, agentId, targetSessionId);
+      const sendResult = await runtimeAPI.sendMessage(remixPrompt, agentId, targetSessionId);
       if (!sendResult?.success) {
         throw new Error(sendResult?.error || 'Failed to send remix request');
       }

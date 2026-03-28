@@ -5,6 +5,7 @@ import type { ToolApprovalMode } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
 import { crossWindowSync } from './crossWindowSync';
 import { typedApi } from '../api/desktop-api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 
 interface ProviderSettingsState {
   // LLM Provider settings
@@ -41,6 +42,10 @@ interface ProviderSettingsState {
 
   // Show advanced workspace navigation and builder surfaces
   developerModeEnabled: boolean;
+  // Mark this machine as a shared demo computer
+  isDemoComputer: boolean;
+  // On macOS, hide the Dock icon and all Aglit windows until Escape is pressed 10 times
+  demoModeEnabled: boolean;
 
   // Proactive agent mode (share frontmost app context)
   proactiveAgentModeEnabled: boolean;
@@ -93,6 +98,10 @@ interface ProviderSettingsState {
   setToolApprovalMode: (mode: ToolApprovalMode) => Promise<void>;
   /** Update developer mode setting */
   setDeveloperModeEnabled: (enabled: boolean) => Promise<void>;
+  /** Update demo computer setting */
+  setIsDemoComputer: (enabled: boolean) => Promise<void>;
+  /** Update demo mode setting */
+  setDemoModeEnabled: (enabled: boolean) => Promise<void>;
 
   /** Update proactive agent mode setting */
   setProactiveAgentModeEnabled: (enabled: boolean) => Promise<void>;
@@ -126,6 +135,27 @@ interface ProviderSettingsState {
   setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
 }
 
+const syncDesktopDemoMode = async (settings: {
+  developerModeEnabled: boolean;
+  demoModeEnabled: boolean;
+}): Promise<{ success: boolean; error?: string }> => {
+  if (typeof window === 'undefined' || typeof window.electronAPI?.invoke !== 'function') {
+    return { success: true };
+  }
+  try {
+    const result = await window.electronAPI.invoke('app:sync-demo-mode', settings);
+    if (result && typeof result === 'object' && 'success' in result) {
+      return result as { success: boolean; error?: string };
+    }
+    return { success: true };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to sync demo mode',
+    };
+  }
+};
+
 export const useProviderSettingsStore = create<ProviderSettingsState>()(
   crossWindowSync<ProviderSettingsState>('provider-settings-store', {
     // Exclude functions and loading state
@@ -135,6 +165,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'getEndpointsForCapability',
       'setToolApprovalMode',
       'setDeveloperModeEnabled',
+      'setIsDemoComputer',
+      'setDemoModeEnabled',
       'setProactiveAgentModeEnabled',
       'setProactiveUILearningEnabled',
       'setWakeWordSummonEnabled',
@@ -183,6 +215,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Default tool approval mode
     toolApprovalMode: 'all',
     developerModeEnabled: false,
+    isDemoComputer: false,
+    demoModeEnabled: false,
 
     // Proactive agent mode - default on
     proactiveAgentModeEnabled: true,
@@ -250,6 +284,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           // Tool approval mode
           toolApprovalMode: (settings as any).toolApprovalMode ?? 'all',
           developerModeEnabled: (settings as any).developerModeEnabled === true,
+          isDemoComputer: (settings as any).isDemoComputer === true,
+          demoModeEnabled: (settings as any).demoModeEnabled === true,
           // Proactive agent mode setting
           proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? true,
           proactiveUILearningEnabled: (settings as any).proactiveUILearningEnabled ?? false,
@@ -323,9 +359,73 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         if (!response.success) {
           throw new Error('Failed to save developer mode setting');
         }
+        const syncResult = await syncDesktopDemoMode({
+          developerModeEnabled: enabled,
+          demoModeEnabled: get().demoModeEnabled,
+        });
+        if (!syncResult.success) {
+          console.warn('[ProviderSettingsStore] Failed to sync demo mode state:', syncResult.error);
+        }
       } catch (err) {
         console.error('[ProviderSettingsStore] Failed to update developer mode setting:', err);
         set({ developerModeEnabled: previous });
+      }
+    },
+
+    setIsDemoComputer: async (enabled: boolean) => {
+      const previous = get().isDemoComputer;
+      try {
+        set({ isDemoComputer: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          isDemoComputer: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save demo computer setting');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update demo computer setting:', err);
+        set({ isDemoComputer: previous });
+      }
+    },
+
+    setDemoModeEnabled: async (enabled: boolean) => {
+      const previous = get().demoModeEnabled;
+      let persisted = false;
+      try {
+        set({ demoModeEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          demoModeEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save demo mode setting');
+        }
+        persisted = true;
+        const syncResult = await syncDesktopDemoMode({
+          developerModeEnabled: get().developerModeEnabled,
+          demoModeEnabled: enabled,
+        });
+        if (!syncResult.success) {
+          throw new Error(syncResult.error || 'Failed to apply demo mode');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update demo mode setting:', err);
+        set({ demoModeEnabled: previous });
+        if (persisted) {
+          try {
+            await typedApi.put('/system/user-settings', {
+              demoModeEnabled: previous,
+            });
+            await syncDesktopDemoMode({
+              developerModeEnabled: get().developerModeEnabled,
+              demoModeEnabled: previous,
+            });
+          } catch (rollbackError) {
+            console.error(
+              '[ProviderSettingsStore] Failed to roll back demo mode setting:',
+              rollbackError
+            );
+          }
+        }
       }
     },
 
@@ -540,18 +640,12 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     setPreferredUIMode: async (mode: 'text' | 'voice') => {
       const previousMode = get().preferredUIMode;
-      const isRemoteScoped =
-        typeof window !== 'undefined' &&
-        Boolean(
-          (window as any).__CHAT_MODE__ === 'public' ||
-          (window as any).__CHAT_MODE__ === 'user' ||
-          window.location?.pathname?.includes('/remote-access/')
-        );
+      const runtime = getRemoteRuntime();
       try {
         // Update local state immediately for responsiveness
         set({ preferredUIMode: mode });
 
-        if (isRemoteScoped) {
+        if (runtime.enabled && !runtime.capabilities.canReadUserSettings) {
           return;
         }
 

@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { buildWorkspaceHomeWidgetsPath } from '@aglit-ai/types';
 import { ChartColumn, Link2, X } from 'lucide-react';
 import {
   Bar,
@@ -1165,9 +1166,9 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         }
         const response = await typedApi.call<HomeWidgetsResponse>({
           method: 'GET',
-          path: `/system/package-resources/home-widgets${
-            searchParams.toString() ? `?${searchParams.toString()}` : ''
-          }`,
+          path: buildWorkspaceHomeWidgetsPath(
+            Object.fromEntries(searchParams.entries()) as Record<string, string>
+          ),
         });
         if (!response?.success) {
           throw new Error(t('home.widgets.loadError'));

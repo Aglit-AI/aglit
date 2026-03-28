@@ -181,7 +181,6 @@ export interface PackageReferenceRecord {
   packageRoot?: string;
   defaultsRoot?: string;
   clonePath?: string;
-  importPrefix: string;
   version?: string;
   source?: SourceMode;
   updatePreference: UpdatePreference;
@@ -211,6 +210,7 @@ export interface PackageReferenceRecord {
   teamName?: string;
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
+  primaryAssistantAgentId?: string;
   resourceSelection?: ReferenceResourceSelection;
 }
 
@@ -218,7 +218,6 @@ export interface ManagedSourceDescriptor {
   workspaceId: string;
   slug: string;
   displayName?: string;
-  importPrefix: string;
   sourcePath: string;
   scopeType?: ManagedScopeType;
   scopeId?: string;
@@ -368,9 +367,14 @@ function getSelectionSet(
   return new Set(selection[kind] || []);
 }
 
-function prefixResourceId(importPrefix: string, originalId: string, fallback: string): string {
-  const normalized = normalizeResourceId(originalId, fallback);
-  return `${importPrefix}${normalized}`;
+function buildWorkspaceScopedResourceId(
+  workspaceId: string,
+  originalId: string,
+  fallback: string
+): string {
+  const normalizedWorkspaceId = normalizeResourceId(workspaceId, 'workspace').replace(/^ws_/, '');
+  const normalizedResourceId = normalizeResourceId(originalId, fallback);
+  return `ws_${normalizedWorkspaceId}-${normalizedResourceId}`;
 }
 
 function toRecord(value: unknown): Record<string, unknown> | null {
@@ -519,7 +523,6 @@ function buildManagedSourceDescriptor(reference: PackageReferenceRecord): Manage
     workspaceId: reference.id,
     slug: reference.slug,
     displayName: reference.displayName,
-    importPrefix: reference.importPrefix,
     sourcePath: reference.sourcePath || reference.sourceReference || '',
     scopeType: reference.scopeType,
     scopeId: reference.scopeId,
@@ -551,13 +554,13 @@ export function buildManagedSourceUrl(
   source: ManagedSourceDescriptor,
   resourceType: ManagedResourceType,
   originalId: string,
-  prefixedId: string
+  resourceId: string
 ): string {
   const url = new URL(source.deepLink);
   url.searchParams.set('workspaceId', source.workspaceId);
   url.searchParams.set('slug', source.slug);
   url.searchParams.set('resourceType', resourceType);
-  url.searchParams.set('resourceId', prefixedId);
+  url.searchParams.set('resourceId', resourceId);
   url.searchParams.set('originalId', originalId);
   if (source.companyId) {
     url.searchParams.set('companyId', source.companyId);
@@ -587,7 +590,7 @@ function buildManagedSourceMetadata(
   source: ManagedSourceDescriptor,
   resourceType: ManagedResourceType,
   originalId: string,
-  prefixedId: string
+  resourceId: string
 ): Record<string, unknown> {
   return {
     workspaceId: source.workspaceId,
@@ -595,7 +598,7 @@ function buildManagedSourceMetadata(
     displayName: source.displayName,
     resourceType,
     originalId,
-    resourceId: prefixedId,
+    resourceId,
     sourcePath: source.sourcePath,
     deepLink: source.deepLink,
     ...(source.companyId ? { companyId: source.companyId } : {}),
@@ -1074,10 +1077,10 @@ async function getCurrentOAuthSession(
 function prefixManagedToolReferences(
   value: unknown,
   originalToolIds: Set<string>,
-  importPrefix: string
+  workspaceId: string
 ): unknown {
   if (Array.isArray(value)) {
-    return value.map(entry => prefixManagedToolReferences(entry, originalToolIds, importPrefix));
+    return value.map(entry => prefixManagedToolReferences(entry, originalToolIds, workspaceId));
   }
 
   if (!value || typeof value !== 'object') {
@@ -1090,13 +1093,13 @@ function prefixManagedToolReferences(
     if ((key === 'toolId' || key === 'tool_id') && typeof entry === 'string') {
       const normalized = entry.trim();
       if (originalToolIds.has(normalized)) {
-        next[key] = prefixResourceId(importPrefix, normalized, normalized);
+        next[key] = buildWorkspaceScopedResourceId(workspaceId, normalized, normalized);
       } else {
         next[key] = entry;
       }
       continue;
     }
-    next[key] = prefixManagedToolReferences(entry, originalToolIds, importPrefix);
+    next[key] = prefixManagedToolReferences(entry, originalToolIds, workspaceId);
   }
   return next;
 }
@@ -1104,7 +1107,6 @@ function prefixManagedToolReferences(
 function toManagedCustomToolRecord(
   rawTool: Record<string, unknown>,
   source: ManagedSourceDescriptor,
-  importPrefix: string,
   fallbackIndex: number
 ): ManagedCustomToolResource | null {
   const toolEnvelope = toRecord(rawTool.tool) ?? rawTool;
@@ -1124,17 +1126,21 @@ function toManagedCustomToolRecord(
     originalIdCandidate ?? originalName,
     `tool-${fallbackIndex + 1}`
   );
-  const prefixedId = prefixResourceId(importPrefix, originalId, `tool-${fallbackIndex + 1}`);
+  const scopedId = buildWorkspaceScopedResourceId(
+    source.workspaceId,
+    originalId,
+    `tool-${fallbackIndex + 1}`
+  );
 
   const nowIso = new Date().toISOString();
   const metadata = toRecord(toolEnvelope.metadata) ?? {};
-  const managedMetadata = buildManagedSourceMetadata(source, 'custom_tool', originalId, prefixedId);
-  const sourceUrl = buildManagedSourceUrl(source, 'custom_tool', originalId, prefixedId);
+  const managedMetadata = buildManagedSourceMetadata(source, 'custom_tool', originalId, scopedId);
+  const sourceUrl = buildManagedSourceUrl(source, 'custom_tool', originalId, scopedId);
   const categories = uniqueStrings([...toStringArray(toolEnvelope.categories), 'Managed']);
 
   const normalizedToolEnvelope: Record<string, unknown> = {
     ...deepClone(toolEnvelope),
-    id: prefixedId,
+    id: scopedId,
     categories,
     isReadOnly: true,
     metadata: {
@@ -1154,7 +1160,7 @@ function toManagedCustomToolRecord(
       : createdAt;
 
   const record: Record<string, unknown> = {
-    id: prefixedId,
+    id: scopedId,
     tool: normalizedToolEnvelope,
     createdAt,
     updatedAt,
@@ -1164,7 +1170,7 @@ function toManagedCustomToolRecord(
   };
 
   return {
-    id: prefixedId,
+    id: scopedId,
     originalId,
     record,
     source,
@@ -1174,7 +1180,6 @@ function toManagedCustomToolRecord(
 function toManagedTaskResource(
   rawTask: Record<string, unknown>,
   source: ManagedSourceDescriptor,
-  importPrefix: string,
   managedCustomToolIds: Set<string>,
   managedAgentIdsByOriginal: Map<string, string>,
   fallbackIndex: number
@@ -1183,24 +1188,29 @@ function toManagedTaskResource(
     typeof rawTask.id === 'string' ? rawTask.id : undefined,
     `task-${fallbackIndex + 1}`
   );
+  const scopedId = buildWorkspaceScopedResourceId(
+    source.workspaceId,
+    originalId,
+    `task-${fallbackIndex + 1}`
+  );
   const clonedTask = deepClone(rawTask);
   const taskRecord = toRecord(clonedTask) ?? {};
 
-  taskRecord.id = originalId;
+  taskRecord.id = scopedId;
   taskRecord.categories = uniqueStrings([...toStringArray(taskRecord.categories), 'Managed']);
   taskRecord.sequence = prefixManagedToolReferences(
     taskRecord.sequence,
     managedCustomToolIds,
-    importPrefix
+    source.workspaceId
   );
   remapTaskAgentReferences(taskRecord, managedAgentIdsByOriginal);
 
-  const sourceUrl = buildManagedSourceUrl(source, 'task', originalId, originalId);
+  const sourceUrl = buildManagedSourceUrl(source, 'task', originalId, scopedId);
   (taskRecord as Record<string, unknown>).managedSource = buildManagedSourceMetadata(
     source,
     'task',
     originalId,
-    originalId
+    scopedId
   );
   (taskRecord as Record<string, unknown>).managedSourceUrl = sourceUrl;
   const normalizedStatus =
@@ -1224,7 +1234,7 @@ function toManagedTaskResource(
   }
 
   return {
-    id: originalId,
+    id: scopedId,
     originalId,
     task: taskRecord as unknown as Task,
     source,
@@ -1264,17 +1274,20 @@ function remapTaskAgentReferences(
 function toManagedSkillResource(
   rawSkill: Record<string, unknown>,
   source: ManagedSourceDescriptor,
-  importPrefix: string,
   fallbackIndex: number
 ): ManagedSkillResource {
   const originalId = normalizeResourceId(
     typeof rawSkill.id === 'string' ? rawSkill.id : undefined,
     `skill-${fallbackIndex + 1}`
   );
-  const prefixedId = prefixResourceId(importPrefix, originalId, `skill-${fallbackIndex + 1}`);
+  const scopedId = buildWorkspaceScopedResourceId(
+    source.workspaceId,
+    originalId,
+    `skill-${fallbackIndex + 1}`
+  );
   const clonedSkill = deepClone(rawSkill);
   const skillRecord = toRecord(clonedSkill) ?? {};
-  const sourceUrl = buildManagedSourceUrl(source, 'skill', originalId, prefixedId);
+  const sourceUrl = buildManagedSourceUrl(source, 'skill', originalId, scopedId);
 
   const tags = uniqueStrings([...toStringArray(skillRecord.tags), 'managed', 'aglit', 'skill']);
   const agentIds = uniqueStrings(toStringArray(skillRecord.agentIds));
@@ -1289,7 +1302,7 @@ function toManagedSkillResource(
       : 'general';
   const nowIso = new Date().toISOString();
 
-  skillRecord.id = prefixedId;
+  skillRecord.id = scopedId;
   skillRecord.kind = normalizedKind;
   skillRecord.tags = tags;
   skillRecord.agentIds = agentIds;
@@ -1302,11 +1315,11 @@ function toManagedSkillResource(
       ? skillRecord.updatedAt
       : skillRecord.createdAt;
   skillRecord.readOnly = true;
-  skillRecord.managedSource = buildManagedSourceMetadata(source, 'skill', originalId, prefixedId);
+  skillRecord.managedSource = buildManagedSourceMetadata(source, 'skill', originalId, scopedId);
   skillRecord.managedSourceUrl = sourceUrl;
 
   return {
-    id: prefixedId,
+    id: scopedId,
     originalId,
     skill: skillRecord,
     source,
@@ -1316,17 +1329,20 @@ function toManagedSkillResource(
 function toManagedWidgetResource(
   rawWidget: AglitWidgetDefinition,
   source: ManagedSourceDescriptor,
-  importPrefix: string,
   fallbackIndex: number
 ): ManagedWidgetResource | null {
   const originalId = normalizeResourceId(rawWidget.id, `widget-${fallbackIndex + 1}`);
-  const prefixedId = prefixResourceId(importPrefix, originalId, `widget-${fallbackIndex + 1}`);
-  const sourceUrl = buildManagedSourceUrl(source, 'widget', originalId, prefixedId);
-  const metadata = buildManagedSourceMetadata(source, 'widget', originalId, prefixedId);
+  const scopedId = buildWorkspaceScopedResourceId(
+    source.workspaceId,
+    originalId,
+    `widget-${fallbackIndex + 1}`
+  );
+  const sourceUrl = buildManagedSourceUrl(source, 'widget', originalId, scopedId);
+  const metadata = buildManagedSourceMetadata(source, 'widget', originalId, scopedId);
 
   const widget: ManagedWidgetResource['widget'] = {
     ...deepClone(rawWidget),
-    id: prefixedId,
+    id: scopedId,
     readOnly: true,
     managedSource: metadata,
     managedSourceUrl: sourceUrl,
@@ -1337,7 +1353,7 @@ function toManagedWidgetResource(
   }
 
   return {
-    id: prefixedId,
+    id: scopedId,
     originalId,
     widget,
     source,
@@ -1347,7 +1363,6 @@ function toManagedWidgetResource(
 function toManagedAgentResource(
   rawAgent: Record<string, unknown>,
   source: ManagedSourceDescriptor,
-  importPrefix: string,
   managedCustomToolIds: Set<string>,
   fallbackIndex: number
 ): ManagedAgentResource {
@@ -1355,27 +1370,33 @@ function toManagedAgentResource(
     typeof rawAgent.id === 'string' ? rawAgent.id : undefined,
     `agent-${fallbackIndex + 1}`
   );
-  const prefixedId = prefixResourceId(importPrefix, originalId, `agent-${fallbackIndex + 1}`);
   const clonedAgent = deepClone(rawAgent);
 
   const toolIds = toStringArray(clonedAgent.toolIds).map(toolId =>
-    managedCustomToolIds.has(toolId) ? prefixResourceId(importPrefix, toolId, toolId) : toolId
+    managedCustomToolIds.has(toolId)
+      ? buildWorkspaceScopedResourceId(source.workspaceId, toolId, toolId)
+      : toolId
   );
 
   const toolContext = toRecord(clonedAgent.toolIdToAgentSpecificToolContext) ?? {};
   const remappedContext: Record<string, unknown> = {};
   for (const [toolId, value] of Object.entries(toolContext)) {
     const mappedToolId = managedCustomToolIds.has(toolId)
-      ? prefixResourceId(importPrefix, toolId, toolId)
+      ? buildWorkspaceScopedResourceId(source.workspaceId, toolId, toolId)
       : toolId;
     remappedContext[mappedToolId] = prefixManagedToolReferences(
       value,
       managedCustomToolIds,
-      importPrefix
+      source.workspaceId
     );
   }
 
-  const sourceUrl = buildManagedSourceUrl(source, 'agent', originalId, prefixedId);
+  const scopedId = buildWorkspaceScopedResourceId(
+    source.workspaceId,
+    originalId,
+    `agent-${fallbackIndex + 1}`
+  );
+  const sourceUrl = buildManagedSourceUrl(source, 'agent', originalId, scopedId);
   const importSource = {
     agentId: originalId,
     externalAgentId: originalId,
@@ -1383,16 +1404,16 @@ function toManagedAgentResource(
     sourceUrl,
   };
 
-  clonedAgent.id = prefixedId;
+  clonedAgent.id = scopedId;
   clonedAgent.toolIds = toolIds;
   clonedAgent.toolIdToAgentSpecificToolContext = remappedContext;
   clonedAgent.categories = uniqueStrings([...toStringArray(clonedAgent.categories), 'Managed']);
   clonedAgent.tags = uniqueStrings([...toStringArray(clonedAgent.tags), 'managed', 'aglit']);
   clonedAgent.importSource = importSource;
-  clonedAgent.managedSource = buildManagedSourceMetadata(source, 'agent', originalId, prefixedId);
+  clonedAgent.managedSource = buildManagedSourceMetadata(source, 'agent', originalId, scopedId);
 
   return {
-    id: prefixedId,
+    id: scopedId,
     originalId,
     agent: clonedAgent as unknown as AgentConfig,
     source,
@@ -1419,6 +1440,71 @@ export async function listPackageReferences(
     );
 }
 
+export async function resolveManagedWorkspacePrimaryAgentId(
+  storageManager: FileStorageManager,
+  workspaceId: string
+): Promise<string | null> {
+  const trimmedWorkspaceId = workspaceId.trim();
+  if (!trimmedWorkspaceId) {
+    return null;
+  }
+
+  const record = await storageManager.get<{
+    enabled?: unknown;
+    primaryAssistantAgentId?: unknown;
+    defaultsRoot?: unknown;
+    sourcePath?: unknown;
+  }>(PACKAGE_TRACKING_DATABASE, `${REFERENCE_KEY_PREFIX}${trimmedWorkspaceId}`);
+  if (!record || record.enabled === false) {
+    return null;
+  }
+
+  const storedPrimaryAssistantAgentId =
+    typeof record.primaryAssistantAgentId === 'string' &&
+    record.primaryAssistantAgentId.trim().length > 0
+      ? record.primaryAssistantAgentId.trim()
+      : null;
+
+  try {
+    const snapshot = await getManagedResourcesSnapshot(storageManager);
+    const workspaceAgents = snapshot.agents.filter(
+      entry => entry.source.workspaceId === trimmedWorkspaceId
+    );
+    const snapshotReference = snapshot.references.find(entry => entry.id === trimmedWorkspaceId);
+    const snapshotPrimaryAssistantAgentId =
+      typeof snapshotReference?.primaryAssistantAgentId === 'string' &&
+      snapshotReference.primaryAssistantAgentId.trim().length > 0
+        ? snapshotReference.primaryAssistantAgentId.trim()
+        : null;
+
+    const matchManagedAgentId = (candidate: string | null): string | null => {
+      if (!candidate) {
+        return null;
+      }
+      const trimmedCandidate = candidate.trim();
+      if (!trimmedCandidate) {
+        return null;
+      }
+      return workspaceAgents.find(entry => entry.id === trimmedCandidate)?.id ?? null;
+    };
+
+    if (workspaceAgents.length === 0) {
+      return storedPrimaryAssistantAgentId || snapshotPrimaryAssistantAgentId || null;
+    }
+
+    return (
+      matchManagedAgentId(storedPrimaryAssistantAgentId) ||
+      matchManagedAgentId(snapshotPrimaryAssistantAgentId) ||
+      workspaceAgents[0]?.id ||
+      storedPrimaryAssistantAgentId ||
+      snapshotPrimaryAssistantAgentId ||
+      null
+    );
+  } catch {
+    return storedPrimaryAssistantAgentId;
+  }
+}
+
 export async function getManagedResourcesSnapshot(
   storageManager: FileStorageManager,
   options?: { bustCache?: boolean }
@@ -1438,7 +1524,7 @@ export async function getManagedResourcesSnapshot(
   const widgets: ManagedWidgetResource[] = [];
   const conflicts: ManagedResourceConflict[] = [];
   const effectiveReferences: PackageReferenceRecord[] = [];
-  const seenReferenceOrigins = new Map<string, { workspaceId: string; importPrefix: string }>();
+  const seenReferenceOrigins = new Map<string, string>();
 
   const seenAgentIds = new Map<string, ManagedResourceSelection>();
   const seenTaskIds = new Map<string, ManagedResourceSelection>();
@@ -1447,10 +1533,6 @@ export async function getManagedResourcesSnapshot(
   const seenWidgetIds = new Map<string, ManagedResourceSelection>();
 
   for (const reference of references) {
-    if (!reference.importPrefix || reference.importPrefix.trim().length === 0) {
-      continue;
-    }
-
     const context = await loadPackageContextFromReference(storageManager, reference);
     if (!context) {
       continue;
@@ -1461,17 +1543,11 @@ export async function getManagedResourcesSnapshot(
     const referenceDedupKey = buildManagedReferenceDedupKey(effectiveReference, context);
     if (referenceDedupKey) {
       const existing = seenReferenceOrigins.get(referenceDedupKey);
-      if (existing && existing.importPrefix !== effectiveReference.importPrefix) {
-        // Slug/import-prefix drift can create duplicate references for the same local package root.
+      if (existing) {
         // Keep the newest reference (already first due listPackageReferences sorting).
         continue;
       }
-      if (!existing) {
-        seenReferenceOrigins.set(referenceDedupKey, {
-          workspaceId: effectiveReference.id,
-          importPrefix: effectiveReference.importPrefix,
-        });
-      }
+      seenReferenceOrigins.set(referenceDedupKey, effectiveReference.id);
     }
     effectiveReferences.push(effectiveReference);
     const referencePrecedence = buildReferencePrecedence(effectiveReference);
@@ -1487,12 +1563,7 @@ export async function getManagedResourcesSnapshot(
     const managedAgentIdsByOriginal = new Map<string, string>();
     const referenceCustomTools: ManagedCustomToolResource[] = [];
     context.manifest.resources.customTools.forEach((rawTool, index) => {
-      const managedTool = toManagedCustomToolRecord(
-        rawTool,
-        source,
-        effectiveReference.importPrefix,
-        index
-      );
+      const managedTool = toManagedCustomToolRecord(rawTool, source, index);
       if (!managedTool) {
         return;
       }
@@ -1507,7 +1578,6 @@ export async function getManagedResourcesSnapshot(
       const managedAgent = toManagedAgentResource(
         rawAgent,
         source,
-        effectiveReference.importPrefix,
         managedCustomToolOriginalIds,
         index
       );
@@ -1553,7 +1623,6 @@ export async function getManagedResourcesSnapshot(
       const managedTask = toManagedTaskResource(
         rawTask,
         source,
-        effectiveReference.importPrefix,
         managedCustomToolOriginalIds,
         managedAgentIdsByOriginal,
         index
@@ -1631,12 +1700,7 @@ export async function getManagedResourcesSnapshot(
     });
 
     context.manifest.resources.skills.forEach((rawSkill, index) => {
-      const managedSkill = toManagedSkillResource(
-        rawSkill,
-        source,
-        effectiveReference.importPrefix,
-        index
-      );
+      const managedSkill = toManagedSkillResource(rawSkill, source, index);
       if (selectedSkills && !selectedSkills.has(managedSkill.originalId)) {
         return;
       }
@@ -1675,12 +1739,7 @@ export async function getManagedResourcesSnapshot(
     });
 
     context.manifest.resources.widgets.forEach((rawWidget, index) => {
-      const managedWidget = toManagedWidgetResource(
-        rawWidget,
-        source,
-        effectiveReference.importPrefix,
-        index
-      );
+      const managedWidget = toManagedWidgetResource(rawWidget, source, index);
       if (!managedWidget) {
         return;
       }

@@ -244,7 +244,7 @@ interface ElectronAPI {
   // Tools API
   getUserTools: (args?: any) => Promise<{ tools: any[] }>;
 
-  // Chat API
+  // Runtime API
   getChats: (userId: string) => Promise<any>;
   getChat: (userId: string, chatId: string) => Promise<any>;
 

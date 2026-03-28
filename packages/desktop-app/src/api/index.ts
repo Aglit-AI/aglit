@@ -2,26 +2,26 @@
  * API module exports
  *
  * This module provides unified API abstractions for different contexts:
- * - ChatAPI: Unified chat operations across desktop, user-remote, and public-remote
+ * - RuntimeAPI: Unified runtime operations across desktop, user-remote, and public-remote
  */
 
 export {
-  ChatAPI,
-  createChatAPI,
-  createDesktopChatAPI,
-  createPublicRemoteChatAPI,
-  createUserRemoteChatAPI,
+  RuntimeAPI,
+  createRuntimeAPI,
+  createDesktopRuntimeAPI,
+  createPublicRemoteRuntimeAPI,
+  createUserRemoteRuntimeAPI,
   detectContext,
   getAgentIdFromWindow,
-} from './chat-api';
+} from './runtime-api';
 
 export type {
   AuthCheckResponse,
-  ChatAPIConfig,
+  RuntimeAPIConfig,
   ChatContext,
   ChatSearchParams,
   GetChatResponse,
   InitSessionParams,
   InitSessionResponse,
   StopChatResponse,
-} from './chat-api';
+} from './runtime-api';

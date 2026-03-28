@@ -21,7 +21,7 @@ const getInjectedBaseUrl = (): string | null => {
   }
   const injected = (window as any).__API_BASE_URL__;
   if (typeof injected === 'string') {
-    const trimmed = injected.trim();
+    const trimmed = normalizeLegacyWorkspaceApiPath(injected.trim());
     if (trimmed.length > 0) {
       return trimmed;
     }
@@ -32,7 +32,7 @@ const getInjectedBaseUrl = (): string | null => {
 // @ts-ignore -- Vite injects import.meta.env; ts-jest compiles to CJS in tests.
 const fallbackBaseUrl = import.meta.env.VITE_API_BASE_URL ?? resolveDefaultBaseUrl();
 
-type RemoteChatApiBase = {
+type RemoteRuntimeApiBase = {
   absolute: boolean;
   origin?: string;
   prefixPath: string;
@@ -40,10 +40,15 @@ type RemoteChatApiBase = {
 
 export type RemoteAccessScope = 'public' | 'workspace' | 'user' | null;
 
-const REMOTE_WORKSPACES_PATH_PREFIX = '/remote-access/workspaces';
+export const REMOTE_WORKSPACES_PATH_PREFIX = '/workspaces';
+export const REMOTE_PUBLIC_CHATS_PATH_PREFIX = '/chats';
+export const REMOTE_DESKTOP_PATH_PREFIX = '/remote-access/user/desktop';
+
+export const normalizeLegacyWorkspaceApiPath = (value: string): string =>
+  value.replace(/\/remote-access\/workspace(?=\/|$)/g, '/remote-access/workspaces');
 
 const sanitizePathPrefix = (value: string): string => {
-  const trimmed = value.trim().replace(/\/+$/, '');
+  const trimmed = normalizeLegacyWorkspaceApiPath(value.trim()).replace(/\/+$/, '');
   if (!trimmed) {
     return '';
   }
@@ -60,6 +65,17 @@ const getInjectedRemoteWorkspaceId = (): string | null => {
   }
   return null;
 };
+
+export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
+  pathname === REMOTE_WORKSPACES_PATH_PREFIX ||
+  pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`);
+
+export const isRemotePublicChatPagePath = (pathname: string): boolean =>
+  pathname === REMOTE_PUBLIC_CHATS_PATH_PREFIX ||
+  pathname.startsWith(`${REMOTE_PUBLIC_CHATS_PATH_PREFIX}/`);
+
+export const isRemoteDesktopPagePath = (pathname: string): boolean =>
+  pathname === REMOTE_DESKTOP_PATH_PREFIX || pathname.startsWith(`${REMOTE_DESKTOP_PATH_PREFIX}/`);
 
 const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null => {
   if (
@@ -119,35 +135,32 @@ export const getResolvedRemoteAccessScope = (): RemoteAccessScope => {
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (
-    pathname === REMOTE_WORKSPACES_PATH_PREFIX ||
-    pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`)
-  ) {
+  if (isRemoteWorkspacePagePath(pathname)) {
     return 'workspace';
   }
   if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
     return 'user';
   }
-  if (pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/')) {
+  if (isRemotePublicChatPagePath(pathname)) {
     return workspaceId ? 'workspace' : 'public';
   }
 
   return workspaceId ? 'workspace' : null;
 };
 
-const getRemoteChatApiBase = (): RemoteChatApiBase | null => {
+const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
   if (typeof window === 'undefined') {
     return null;
   }
 
   const resolveBase = (): string | null => {
-    const explicit = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+    const explicit = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
     if (typeof explicit === 'string' && explicit.trim().length > 0) {
-      return explicit.trim();
+      return normalizeLegacyWorkspaceApiPath(explicit.trim());
     }
     const basePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
     if (typeof basePath === 'string' && basePath.trim().length > 0) {
-      return `${basePath.trim().replace(/\/+$/, '')}/api`;
+      return `${normalizeLegacyWorkspaceApiPath(basePath.trim()).replace(/\/+$/, '')}/api`;
     }
     const scope = getResolvedRemoteAccessScope();
     if (scope) {
@@ -407,13 +420,13 @@ export const API_CONFIG = {
 // Helper function to build API URLs
 export const getApiUrl = (path: string = '') => {
   if (/^https?:\/\//i.test(path)) {
-    return ensureRemoteAgentQuery(path);
+    return ensureRemoteAgentQuery(normalizeLegacyWorkspaceApiPath(path));
   }
 
-  const normalizedPath = normalizeRelativePath(path);
+  const normalizedPath = normalizeRelativePath(normalizeLegacyWorkspaceApiPath(path));
 
   if (typeof window !== 'undefined') {
-    const remoteBase = getRemoteChatApiBase();
+    const remoteBase = getRemoteRuntimeApiBase();
     if (remoteBase) {
       if (remoteBase.absolute && remoteBase.origin) {
         const needsPrefix =

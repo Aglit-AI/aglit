@@ -33,6 +33,7 @@ import {
   resolveAglitReferenceAccessByReferenceId,
   validateAgentOrAglitApiKey,
 } from '../services/package/aglit-reference-api-key-service.js';
+import { createDesktopPublicApiClient } from '../utils/public-api-client.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
@@ -279,10 +280,7 @@ const getRequestedSessionId = (req: RemoteAccessRequest): string | null => {
 const isWorkspaceScopedRequest = (req: RemoteAccessRequest): boolean => {
   const baseUrl = typeof req.baseUrl === 'string' ? req.baseUrl : '';
   const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : '';
-  return (
-    baseUrl.startsWith('/remote-access/workspaces') ||
-    originalUrl.startsWith('/remote-access/workspaces')
-  );
+  return baseUrl.startsWith('/workspaces') || originalUrl.startsWith('/workspaces');
 };
 
 const normalizeComparable = (value: unknown): string | null => {
@@ -631,7 +629,7 @@ const proxyPackageResourceBinary = async (res: Response, targetPath: string): Pr
   res.status(response.status).send(buffer);
 };
 
-const validatePublicChatApiKey = async (
+const validatePublicRuntimeApiKey = async (
   agentId: string,
   apiKey: string,
   expectedReferenceId?: string
@@ -763,68 +761,14 @@ const getTrustedOAuthEmail = (req: RemoteAccessRequest): string | null => {
   return null;
 };
 
-const DEFAULT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
-
-const resolvePublicApiBaseUrl = (): string => {
-  const configured = process.env.AGLIT_PUBLIC_API_BASE_URL?.trim();
-  const remoteManagementUrl = process.env.AGLIT_REMOTE_MANAGEMENT_URL?.trim();
-  const baseUrl = configured || remoteManagementUrl || DEFAULT_PUBLIC_API_BASE_URL;
-  return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-};
-
-const resolvePublicApiEmailBaseUrl = (): string => {
-  const configured = process.env.AGLIT_PUBLIC_API_BASE_URL?.trim();
-  const baseUrl = configured || DEFAULT_PUBLIC_API_BASE_URL;
-  return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-};
-
-const buildPublicApiEmailAuthUrlCandidates = (
-  path: '/auth/email/request-code' | '/auth/email/verify-code'
-): string[] => {
-  const baseUrl = resolvePublicApiEmailBaseUrl();
-  if (baseUrl.endsWith('/api')) {
-    return [`${baseUrl.replace(/\/api$/, '')}${path}`, `${baseUrl}${path}`];
-  }
-  if (baseUrl.endsWith('/users')) {
-    const trimmed = baseUrl.replace(/\/users$/, '');
-    return [`${trimmed}${path}`, `${trimmed}/api${path}`];
-  }
-  return [`${baseUrl}${path}`, `${baseUrl}/api${path}`];
-};
-
 const fetchPublicApiEmailAuth = async (
   path: '/auth/email/request-code' | '/auth/email/verify-code',
   payload: Record<string, unknown>
 ): Promise<void> => {
-  const candidates = buildPublicApiEmailAuthUrlCandidates(path);
-  let lastError: Error | null = null;
-
-  for (const url of candidates) {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-
-    if (response.ok) {
-      return;
-    }
-
-    const body = (await response.json().catch(() => null)) as { message?: string } | null;
-    const message = body?.message || `Request failed (${response.status})`;
-    lastError = new Error(message);
-
-    if (response.status === 404 || response.status === 405) {
-      continue;
-    }
-
-    throw lastError;
-  }
-
-  throw lastError ?? new Error('Email authentication request failed');
+  await createDesktopPublicApiClient().invoke(
+    path,
+    payload as { email: string } | { email: string; code: string }
+  );
 };
 
 const requestPublicApiEmailChallengeCode = async (email: string): Promise<void> => {
@@ -871,7 +815,7 @@ const ensurePublicRouteAuth = async (
   }
 
   if (apiKey) {
-    const validation = await validatePublicChatApiKey(
+    const validation = await validatePublicRuntimeApiKey(
       agentId,
       apiKey,
       extractExpectedAglitReferenceId(req)
@@ -1359,7 +1303,7 @@ export function createRemoteAccessScopedChatRouters(
           });
         }
 
-        const validation = await validatePublicChatApiKey(agentId, apiKey, expectedReferenceId);
+        const validation = await validatePublicRuntimeApiKey(agentId, apiKey, expectedReferenceId);
         if (!validation.isValid) {
           return res.status(401).json({
             error: 'invalid_api_key',
@@ -1473,7 +1417,7 @@ export function createRemoteAccessScopedChatRouters(
               ? req.headers['x-api-key'].trim()
               : null;
           if (headerApiKey) {
-            const validation = await validatePublicChatApiKey(
+            const validation = await validatePublicRuntimeApiKey(
               agentId,
               headerApiKey,
               extractExpectedAglitReferenceId(req)
@@ -1567,7 +1511,7 @@ export function createRemoteAccessScopedChatRouters(
           const expectedReferenceId =
             extractExpectedAglitReferenceId(req) ??
             (session.aglitAccess?.workspaceId ? session.aglitAccess.workspaceId : undefined);
-          const validation = await validatePublicChatApiKey(
+          const validation = await validatePublicRuntimeApiKey(
             agentId,
             session.apiKey,
             expectedReferenceId
@@ -1692,7 +1636,7 @@ export function createRemoteAccessScopedChatRouters(
         if (workspaceAuthenticatedEmail) {
           aglitAccess = referenceAccess;
         } else if (authMode === 'api_key' && apiKey) {
-          const validation = await validatePublicChatApiKey(
+          const validation = await validatePublicRuntimeApiKey(
             agentId,
             apiKey,
             extractExpectedAglitReferenceId(req)

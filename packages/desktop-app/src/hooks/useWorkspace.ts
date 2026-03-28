@@ -11,15 +11,20 @@ import {
 import {
   getApiUrl,
   getDesktopDirectUrl,
-  getPublicChatApiKey,
+  getPublicRuntimeApiKey,
   getRemoteUserAuthHeaders,
 } from '@/config/api';
+import { getRemoteRuntime } from '@/config/remote-runtime';
 import { agentKeys } from '@/hooks/useAgents';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import {
+  buildWorkspacePackageReferencesPath,
+  buildWorkspacePackageReferencesSyncServerPath,
+} from '@aglit-ai/types';
 
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 
@@ -387,6 +392,10 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled) {
+    return true;
+  }
 
   const params = new URLSearchParams(window.location.search ?? '');
   const workspaceReferenceId = params.get('workspaceId');
@@ -400,7 +409,7 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
     return true;
   }
 
-  const remoteApiBasePath = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+  const remoteApiBasePath = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
   if (typeof remoteApiBasePath === 'string' && remoteApiBasePath.trim().length > 0) {
     return true;
   }
@@ -443,9 +452,9 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
   if (typeof window === 'undefined') {
     return headers;
   }
-  const chatMode = (window as any).__CHAT_MODE__;
-  if (chatMode === 'public') {
-    const apiKey = getPublicChatApiKey();
+  const runtime = getRemoteRuntime();
+  if (runtime.scope === 'public' || runtime.scope === 'workspace') {
+    const apiKey = getPublicRuntimeApiKey();
     if (apiKey) {
       headers['x-api-key'] = apiKey;
     }
@@ -503,9 +512,10 @@ const loadDirectRemoteReferences = async (
     searchParams.set('workspaceId', workspaceId);
   }
   appendScopeFilterSearchParams(searchParams, filters);
-  const queryString = `?${searchParams.toString()}`;
   const candidateUrls = buildRemoteApiCandidateUrls(
-    `/system/package-resources/references${queryString}`
+    buildWorkspacePackageReferencesPath(
+      Object.fromEntries(searchParams.entries()) as Record<string, string>
+    )
   );
   if (candidateUrls.length === 0) {
     return null;
@@ -541,7 +551,7 @@ const syncDirectRemoteReferences = async (
   }
 
   const candidateUrls = buildRemoteApiCandidateUrls(
-    '/system/package-resources/references/sync-server'
+    buildWorkspacePackageReferencesSyncServerPath()
   );
   if (candidateUrls.length === 0) {
     return false;
@@ -612,7 +622,9 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       (
         await typedApi.call<AglitReferencesResponse>({
           method: 'GET',
-          path: `/system/package-resources/references?${searchParams.toString()}`,
+          path: buildWorkspacePackageReferencesPath(
+            Object.fromEntries(searchParams.entries()) as Record<string, string>
+          ),
         })
       )?.references
     );
@@ -648,7 +660,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
 
         const response = await typedApi.call<AglitReferenceSyncResponse>({
           method: 'POST',
-          path: '/system/package-resources/references/sync-server',
+          path: buildWorkspacePackageReferencesSyncServerPath(),
           body: scopeFilters,
         });
         if (!response?.success) {

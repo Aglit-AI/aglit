@@ -1,8 +1,13 @@
-import { chatAPI, getChatAPI } from '../../api/chat-api';
+import { runtimeAPI, getRuntimeAPI } from '../../api/runtime-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
-import { getPublicChatAuthSessionId, getPublicChatSessionOwnerToken } from '../../config/api';
+import {
+  getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
+  isRemotePublicChatPagePath,
+  isRemoteWorkspacePagePath,
+} from '../../config/api';
 import { createConversationPipeline } from '../useConversationPipeline';
 import {
   decryptPayload,
@@ -735,15 +740,13 @@ class SessionEventsManager {
           return null;
         })();
 
-        // Use ChatAPI for consistent URL generation across all contexts
-        let url = chatAPI.getSessionEventsStreamUrl(sessionId, resolvedAgentId ?? undefined);
+        // Use RuntimeAPI for consistent URL generation across all contexts
+        let url = runtimeAPI.getSessionEventsStreamUrl(sessionId, resolvedAgentId ?? undefined);
         const isPublicRemoteContext =
           typeof window !== 'undefined' &&
           (((window as any).__CHAT_MODE__ === 'public' ||
-            window.location.pathname === '/remote-access/public' ||
-            window.location.pathname.startsWith('/remote-access/public/') ||
-            window.location.pathname === '/remote-access/workspaces' ||
-            window.location.pathname.startsWith('/remote-access/workspaces/')) ??
+            isRemotePublicChatPagePath(window.location.pathname) ||
+            isRemoteWorkspacePagePath(window.location.pathname)) ??
             false);
 
         const ensurePublicOwnerToken = async (forceRefresh = false): Promise<void> => {
@@ -755,7 +758,7 @@ class SessionEventsManager {
             return;
           }
           try {
-            await getChatAPI().checkAuth(sessionId);
+            await getRuntimeAPI().checkAuth(sessionId);
           } catch (error) {
             sessionEventsDebugWarn(
               '⚠️ [SessionEventsManager] Failed to refresh public session owner token:',
@@ -784,7 +787,7 @@ class SessionEventsManager {
             signal: controller.signal,
             credentials: 'include',
             headers: {
-              ...(await chatAPI.getRequestHeaders('GET', undefined, {
+              ...(await runtimeAPI.getRequestHeaders('GET', undefined, {
                 agentId: resolvedAgentId || undefined,
                 sessionId,
               })),

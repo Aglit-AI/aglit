@@ -40,6 +40,18 @@ export interface SystemSettings {
    * Default: false
    */
   developerModeEnabled?: boolean;
+  /**
+   * When enabled, this computer is treated as a shared demo machine and remote
+   * workspace links can show a monitoring disclaimer.
+   * Default: false
+   */
+  isDemoComputer?: boolean;
+  /**
+   * When enabled in developer mode on macOS, hide the Dock icon and all Aglit
+   * windows until the user presses Escape 10 times.
+   * Default: false
+   */
+  demoModeEnabled?: boolean;
   smartHomeSettings?: {
     baseUrl?: string;
     accessToken?: string;
@@ -245,6 +257,24 @@ export class SystemSettingsService {
    */
   async isDeveloperModeEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('developerModeEnabled');
+    return setting === true;
+  }
+
+  /**
+   * Check if this computer is marked as a demo computer.
+   * Default: false
+   */
+  async isDemoComputer(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('isDemoComputer');
+    return setting === true;
+  }
+
+  /**
+   * Check if macOS demo mode is enabled.
+   * Default: false
+   */
+  async isDemoModeEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('demoModeEnabled');
     return setting === true;
   }
 
@@ -576,6 +606,22 @@ export class SystemSettingsService {
         result.developerModeEnabled = result.developerModeEnabled === true;
       } else {
         result.developerModeEnabled = undefined;
+      }
+    }
+
+    if ('isDemoComputer' in result) {
+      if (typeof result.isDemoComputer === 'boolean') {
+        result.isDemoComputer = result.isDemoComputer === true;
+      } else {
+        result.isDemoComputer = undefined;
+      }
+    }
+
+    if ('demoModeEnabled' in result) {
+      if (typeof result.demoModeEnabled === 'boolean') {
+        result.demoModeEnabled = result.demoModeEnabled === true;
+      } else {
+        result.demoModeEnabled = undefined;
       }
     }
 

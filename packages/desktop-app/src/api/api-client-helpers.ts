@@ -1,6 +1,6 @@
 import {
   getApiUrl,
-  getPublicChatApiKey,
+  getPublicRuntimeApiKey,
   getRemoteUserAuthHeaders,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
@@ -167,7 +167,7 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
   if (typeof window === 'undefined') {
     return false;
   }
-  const apiKey = getPublicChatApiKey();
+  const apiKey = getPublicRuntimeApiKey();
   if (!apiKey) {
     return false;
   }

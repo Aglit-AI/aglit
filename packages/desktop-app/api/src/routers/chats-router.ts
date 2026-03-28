@@ -983,7 +983,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // Live-stream interaction routes removed - functionality now uses tools API directly
   // See useVisualStreamInteraction.ts which calls p1_desktop_input tool
 
-  // Voice operations moved to /voice/* endpoints in chat-api.openapi.yaml
+  // Voice operations moved to /voice/* endpoints in runtime-api.openapi.yaml
 
   // Update voice mode for a session
   const updateVoiceModeHandler = async (req: Request, res: Response) => {

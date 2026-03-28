@@ -7,7 +7,7 @@
 # Security: API key (workspace remote) OR OAuth + 2FA (user remote)
 #
 # To regenerate types:
-#   node scripts/sync/sync-chat-api.js
+#   node scripts/sync/sync-runtime-api.js
 # =============================================================================
 
 openapi: 3.1.0

@@ -2,7 +2,7 @@ import type { SessionTodoItem } from '@aglit-ai/types';
 
 import React from 'react';
 
-import { chatAPI } from '../api/chat-api';
+import { runtimeAPI } from '../api/runtime-api';
 import {
   getChatLaunchError,
   getChatLaunchSessionId,
@@ -154,7 +154,7 @@ export const useNewChatLaunchHandlers = ({
       if (!canUseWindowedOverlay && forcedReferenceId) {
         setLaunchingText(true);
         try {
-          const initResult = await chatAPI.initSession({
+          const initResult = await runtimeAPI.initSession({
             agentId,
             workspaceId: forcedReferenceId,
             userInitiated: true,
@@ -165,7 +165,11 @@ export const useNewChatLaunchHandlers = ({
           if (!resolvedSessionId) {
             throw new Error(getChatLaunchError(initResult, 'Failed to initialize chat'));
           }
-          const sendResult = await chatAPI.sendMessage(trimmedPhrase, agentId, resolvedSessionId);
+          const sendResult = await runtimeAPI.sendMessage(
+            trimmedPhrase,
+            agentId,
+            resolvedSessionId
+          );
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
           }
@@ -230,7 +234,7 @@ export const useNewChatLaunchHandlers = ({
       setLaunchingText(true);
       try {
         const trimmedDraft = draft.trim();
-        const response = await chatAPI.initSession({
+        const response = await runtimeAPI.initSession({
           agentId,
           workspaceId: forcedReferenceId,
           userInitiated: true,
@@ -242,7 +246,7 @@ export const useNewChatLaunchHandlers = ({
           throw new Error(getChatLaunchError(response, 'Failed to initialize chat'));
         }
         if (trimmedDraft.length > 0) {
-          const sendResult = await chatAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId);
+          const sendResult = await runtimeAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId);
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
           }

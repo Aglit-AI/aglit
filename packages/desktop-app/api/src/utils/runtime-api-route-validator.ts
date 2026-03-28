@@ -1,5 +1,5 @@
 /**
- * Chat API Route Validator
+ * Runtime API Route Validator
  *
  * Startup-only drift check between registered Express routes and the generated
  * OpenAPI route lists. This intentionally avoids runtime request blocking.
@@ -10,7 +10,7 @@ import {
   PUBLIC_ROUTES,
   USER_ROUTES,
   WORKSPACE_ROUTES,
-} from '@aglit-ai/types/generated/chat-api-types';
+} from '@aglit-ai/types/generated/runtime-api-types';
 
 interface RouteInfo {
   method: string;
@@ -97,7 +97,7 @@ const extractRoutes = (router: Router, basePath = ''): RouteInfo[] => {
   return routes;
 };
 
-export function validateChatApiRoutes(
+export function validateRuntimeApiRoutes(
   router: Router,
   context: Context,
   options?: {
@@ -152,19 +152,19 @@ export function validateChatApiRoutes(
     const schemaName = getSchemaNameForContext(context);
     throw new Error(
       `\n` +
-        `❌ [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
+        `❌ [RuntimeApiRouteValidator] Undocumented routes found in ${contextName} Runtime API!\n` +
         `\n` +
         `Routes in router but NOT in ${schemaName}:\n` +
         undocumentedRoutes.map(route => `  - ${route}`).join('\n') +
         `\n\n` +
         `To fix:\n` +
         `  1. Add the route to packages/types/schema/${schemaName}\n` +
-        `  2. Run: node scripts/sync/sync-chat-api.js\n` +
+        `  2. Run: node scripts/sync/sync-runtime-api.js\n` +
         `  3. Or remove the route if it shouldn't be exposed\n`
     );
   }
 
   console.log(
-    `✅ [ChatApiRouteValidator] ${context} routes validated (${registeredRoutes.length} registered)`
+    `✅ [RuntimeApiRouteValidator] ${context} routes validated (${registeredRoutes.length} registered)`
   );
 }

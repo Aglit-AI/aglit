@@ -103,7 +103,7 @@
   "electron/main.ts",
   "electron/session-overlay.ts",
   "src/App.tsx",
-  "src/api/chat-api.ts",
+  "src/api/runtime-api.ts",
   "src/components/RecentConversationsPanel.tsx",
   "src/components/Sidebar.tsx",
   "src/components/chat/FormattedToolRequestAndResponse.tsx",

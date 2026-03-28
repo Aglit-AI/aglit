@@ -15,6 +15,7 @@ import { APP_SCHEME } from '../../config/app-scheme';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
+import { createDesktopPublicApiClient } from '../../utils/public-api-client';
 
 const STORAGE_NAMESPACE = 'push-devices';
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM' as const;
@@ -674,8 +675,9 @@ export class PushNotificationService {
           },
         ];
       }
-      const devicesUrl = `${pushSendBaseUrl}/users/me/push/devices`;
-      const sendUrl = `${pushSendBaseUrl}/users/me/push/send`;
+      const pushRelayClient = createDesktopPublicApiClient(pushSendBaseUrl);
+      const devicesUrl = pushRelayClient.resolveUrl('/users/me/push/devices', {});
+      const sendUrl = pushRelayClient.resolveUrl('/users/me/push/send', {});
 
       console.log(`🔔 [PushNotificationService] Sending notification via ${sendUrl}`);
 

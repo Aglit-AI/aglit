@@ -9,7 +9,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 import { Camera } from '@mediapipe/camera_utils';
 import { Holistic, Results as HolisticResults } from '@mediapipe/holistic';
 import * as Kalidokit from 'kalidokit';
@@ -78,9 +78,9 @@ export function BodyMimicCapture({
       // Send to server if we have an API URL (used for recording + remote multi-client updates)
       if (apiBaseUrl) {
         try {
-          await requestChatApi({
+          await requestRuntimeApi({
             baseUrl: apiBaseUrl,
-            endpoint: ChatApiEndpoint.SEND_AVATAR_MIMIC_DATA,
+            endpoint: RuntimeApiEndpoint.SEND_AVATAR_MIMIC_DATA,
             params: { sessionId },
             body: {
               streamId: request.streamId,

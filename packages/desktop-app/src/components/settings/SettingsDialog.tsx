@@ -44,6 +44,7 @@ import {
 import { typedApi } from '../../api/desktop-api';
 import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
 import { getApiUrl } from '../../config/api';
+import { getRemoteRuntime } from '../../config/remote-runtime';
 import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
 import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
@@ -313,6 +314,10 @@ export const SettingsDialog = memo(function SettingsDialog({
     setToolApprovalMode,
     developerModeEnabled,
     setDeveloperModeEnabled,
+    isDemoComputer,
+    setIsDemoComputer,
+    demoModeEnabled,
+    setDemoModeEnabled,
     proactiveAgentModeEnabled,
     setProactiveAgentModeEnabled,
     wakeWordSummonEnabled,
@@ -345,6 +350,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [isBugDialogOpen, setIsBugDialogOpen] = useState(false);
   const [apiHint, setApiHint] = useState<string | null>(null);
   const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
+  const isMacDesktop = typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin';
   const associatedCompany = useMemo(() => getUserCompanyAssociation(user), [user]);
   const persistedCompanySelection = useMemo(() => readPersistedCompanySelection(), []);
   const [companyLoading, setCompanyLoading] = useState(false);
@@ -541,14 +547,8 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Refresh setup status
   const refreshSetupStatus = useCallback(async () => {
-    const isRemoteScoped =
-      typeof window !== 'undefined' &&
-      Boolean(
-        (window as any).__CHAT_MODE__ === 'public' ||
-        (window as any).__CHAT_MODE__ === 'user' ||
-        window.location?.pathname?.includes('/remote-access/')
-      );
-    if (isRemoteScoped) {
+    const runtime = getRemoteRuntime();
+    if (runtime.enabled && !runtime.capabilities.canReadSystemSettings) {
       return;
     }
     try {
@@ -567,14 +567,8 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Fetch user settings on mount
   useEffect(() => {
-    const isRemoteScoped =
-      typeof window !== 'undefined' &&
-      Boolean(
-        (window as any).__CHAT_MODE__ === 'public' ||
-        (window as any).__CHAT_MODE__ === 'user' ||
-        window.location?.pathname?.includes('/remote-access/')
-      );
-    if (isRemoteScoped) {
+    const runtime = getRemoteRuntime();
+    if (runtime.enabled && !runtime.capabilities.canReadSystemSettings) {
       return;
     }
 
@@ -1245,6 +1239,26 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: t('settings.developerModeDescription'),
             Icon: FlaskConical,
             status: developerModeEnabled ? 'On' : 'Off',
+          },
+          ...(isMacDesktop
+            ? [
+                {
+                  id: 'developer-demo-mode',
+                  label: 'Demo Mode',
+                  description:
+                    'Hide the Dock icon and all Aglit windows on this Mac until Escape is pressed 10 times.',
+                  Icon: Eye,
+                  status: demoModeEnabled ? 'On' : 'Off',
+                },
+              ]
+            : []),
+          {
+            id: 'developer-demo-computer',
+            label: 'Demo Computer',
+            description:
+              'Mark this machine as a shared demo computer so remote workspace links show a monitoring disclaimer.',
+            Icon: AlertOctagon,
+            status: isDemoComputer ? 'On' : 'Off',
           },
           {
             id: 'developer-stt-debugging',
@@ -2850,6 +2864,72 @@ export const SettingsDialog = memo(function SettingsDialog({
             >
               {developerModeEnabled ? t('common.action.disable') : t('common.action.enable')}{' '}
               {t('settings.developerMode')}
+            </button>
+          </div>
+        );
+      case 'developer-demo-computer':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                <AlertOctagon size={18} className="text-amber-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">Demo Computer</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  Mark this machine as a shared demo computer so remote workspace links show a
+                  monitoring disclaimer.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const nextValue = !isDemoComputer;
+                void setIsDemoComputer(nextValue);
+              }}
+              className={`mt-5 w-full rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                isDemoComputer
+                  ? 'border-amber-500/30 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                  : 'border-slate-600/40 bg-slate-700/50 text-slate-100 hover:bg-slate-700/70'
+              }`}
+            >
+              {isDemoComputer ? t('common.action.disable') : t('common.action.enable')} Demo
+              Computer
+            </button>
+          </div>
+        );
+      case 'developer-demo-mode':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                <Eye size={18} className="text-amber-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">Demo Mode</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  Hide the Dock icon and all Aglit windows on this Mac until Escape is pressed 10
+                  times.
+                </p>
+                <p className="mt-2 text-[11px] leading-5 text-slate-500">
+                  This only applies while Developer Mode is enabled.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const nextValue = !demoModeEnabled;
+                void setDemoModeEnabled(nextValue);
+              }}
+              className={`mt-5 w-full rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                demoModeEnabled
+                  ? 'border-amber-500/30 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                  : 'border-slate-600/40 bg-slate-700/50 text-slate-100 hover:bg-slate-700/70'
+              }`}
+            >
+              {demoModeEnabled ? t('common.action.disable') : t('common.action.enable')} Demo Mode
             </button>
           </div>
         );

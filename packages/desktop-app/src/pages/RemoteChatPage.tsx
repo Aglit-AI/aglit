@@ -23,24 +23,26 @@ import {
 import { ExternalLink, Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
-import { getChatAPI } from '../api/chat-api';
+import { getRuntimeAPI } from '../api/runtime-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
-  clearPublicChatApiKey,
   clearPublicChatAuthSessionId,
+  clearPublicRuntimeApiKey,
   clearRemoteSessionToken,
-  getPublicChatApiKey,
   getPublicChatAuthSessionId,
+  getPublicRuntimeApiKey,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
-  setPublicChatApiKey,
+  isRemotePublicChatPagePath,
+  isRemoteWorkspacePagePath,
   setPublicChatAuthSessionId,
+  setPublicRuntimeApiKey,
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
@@ -569,14 +571,23 @@ const extractChatRouteParams = (
   if (typeof pathname !== 'string' || pathname.trim().length === 0) {
     return { agentId: null, sessionId: null };
   }
-  const match = pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?(?:\/|$)/i);
-  if (!match) {
-    return { agentId: null, sessionId: null };
+  const agentScopedMatch = pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?(?:\/|$)/i);
+  if (agentScopedMatch) {
+    return {
+      agentId: decodePathToken(agentScopedMatch[1]),
+      sessionId: decodePathToken(agentScopedMatch[2]),
+    };
   }
-  return {
-    agentId: decodePathToken(match[1]),
-    sessionId: decodePathToken(match[2]),
-  };
+
+  const publicChatMatch = pathname.match(/^\/chats(?:\/([^/]+))?(?:\/|$)/i);
+  if (publicChatMatch) {
+    return {
+      agentId: null,
+      sessionId: decodePathToken(publicChatMatch[1]),
+    };
+  }
+
+  return { agentId: null, sessionId: null };
 };
 
 const normalizeExamplePhrases = (input: unknown): ApiAgent['examplePhrases'] => {
@@ -773,7 +784,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       return scope;
     }
 
-    const apiBasePath = (window as any).__REMOTE_CHAT_API_BASE_PATH__ as string | undefined;
+    const apiBasePath = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ as string | undefined;
     if (typeof apiBasePath === 'string') {
       if (apiBasePath.includes('/remote-access/user')) {
         return 'user';
@@ -790,10 +801,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     if (path.includes('/remote-access/user')) {
       return 'user';
     }
-    if (path.includes('/remote-access/public')) {
+    if (isRemotePublicChatPagePath(path)) {
       return 'public';
     }
-    if (path.includes('/remote-access/workspaces')) {
+    if (isRemoteWorkspacePagePath(path)) {
       return 'public';
     }
 
@@ -966,8 +977,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       }
 
       try {
-        const chatApi = getChatAPI();
-        await chatApi.updateChatTitle(scenario.name, sessionId);
+        const runtimeApi = getRuntimeAPI();
+        await runtimeApi.updateChatTitle(scenario.name, sessionId);
       } catch (error) {
         console.warn('[RemoteChatPage] Failed to update scenario session title:', {
           sessionId,
@@ -1000,7 +1011,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       }
 
       try {
-        const chatApi = getChatAPI();
+        const runtimeApi = getRuntimeAPI();
         const launchMessageTemplate =
           typeof (scenario as any).createChatMessage === 'string'
             ? (scenario as any).createChatMessage.trim()
@@ -1014,7 +1025,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             clientMessageId: `scenario-launch-${sessionId}-${Date.now().toString(36)}`,
             status: 'sent',
           });
-          await chatApi.sendMessage(launchMessage, agent?.id || agentId || undefined, sessionId);
+          await runtimeApi.sendMessage(launchMessage, agent?.id || agentId || undefined, sessionId);
         }
       } catch (error) {
         console.warn('[RemoteChatPage] Failed to append scenario launch user message:', {
@@ -1636,15 +1647,12 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
   const resolvedChatMode = useMemo<'user' | 'public'>(() => resolveChatMode(), []);
 
-  const remoteChatApiBasePath = useMemo(() => {
+  const remoteRuntimeApiBasePath = useMemo(() => {
     const isPublicChatMode = resolvedChatMode === 'public';
     const defaultApiBase = (() => {
       if (typeof window !== 'undefined') {
         const scope = (window as any).__REMOTE_CHAT_SCOPE__;
-        if (
-          scope === 'workspace' ||
-          window.location?.pathname?.includes('/remote-access/workspaces')
-        ) {
+        if (scope === 'workspace' || isRemoteWorkspacePagePath(window.location?.pathname ?? '')) {
           return REMOTE_ACCESS_PREFIXES.workspace;
         }
       }
@@ -1653,7 +1661,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     if (typeof window === 'undefined') {
       return defaultApiBase;
     }
-    const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+    const injected = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
@@ -1668,7 +1676,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
   const remoteChatAuthPath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return `${remoteChatApiBasePath}/chats/auth`;
+      return `${remoteRuntimeApiBasePath}/chats/auth`;
     }
     const params = new URLSearchParams(window.location.search);
     const scopedWorkspaceId = getRemoteWorkspaceIdFromLocation();
@@ -1681,8 +1689,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       authQuery.set('sessionId', scopedSessionId);
     }
     const queryString = authQuery.toString();
-    return `${remoteChatApiBasePath}/chats/auth${queryString ? `?${queryString}` : ''}`;
-  }, [remoteChatApiBasePath]);
+    return `${remoteRuntimeApiBasePath}/chats/auth${queryString ? `?${queryString}` : ''}`;
+  }, [remoteRuntimeApiBasePath]);
 
   const [requestingNewCode, setRequestingNewCode] = useState(false);
   const twoFactorCodeInputId = useId();
@@ -1726,7 +1734,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       }
       const queryApiKey = params.get('apiKey');
       if (queryApiKey && queryApiKey.trim().length > 0) {
-        setPublicChatApiKey(queryApiKey.trim());
+        setPublicRuntimeApiKey(queryApiKey.trim());
       }
     }
     const pathParams = extractChatRouteParams(window.location.pathname);
@@ -2090,12 +2098,12 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             typeof window !== 'undefined'
               ? new URLSearchParams(window.location.search).get('apiKey')?.trim() || null
               : null;
-          const publicApiKey = scopedUrlApiKey || getPublicChatApiKey();
+          const publicApiKey = scopedUrlApiKey || getPublicRuntimeApiKey();
           if (publicApiKey) {
             headers['x-api-key'] = publicApiKey;
             // Keep storage synchronized so subsequent API calls reuse the key.
             if (scopedUrlApiKey) {
-              setPublicChatApiKey(scopedUrlApiKey);
+              setPublicRuntimeApiKey(scopedUrlApiKey);
             }
           }
         }
@@ -2174,7 +2182,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string') {
           setPublicChatAuthSessionId(payload.sessionId);
           if (payload?.cryptoEnabled === true) {
-            const apiKey = getPublicChatApiKey();
+            const apiKey = getPublicRuntimeApiKey();
             if (apiKey) {
               try {
                 await storeApiKey(payload.sessionId, apiKey);
@@ -2976,7 +2984,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       if (isPublicChat) {
         const authSessionId = getPublicChatAuthSessionId();
         clearPublicChatAuthSessionId();
-        clearPublicChatApiKey();
+        clearPublicRuntimeApiKey();
         if (authSessionId) {
           void deleteApiKey(authSessionId).catch(error => {
             console.warn('[RemoteChatPage] Failed to clear public chat crypto keys:', error);
@@ -3598,8 +3606,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           agentId,
           scenarioId: pendingScenarioIdRef.current,
         });
-        const chatApi = getChatAPI();
-        const initResult = await chatApi.initSession({
+        const runtimeApi = getRuntimeAPI();
+        const initResult = await runtimeApi.initSession({
           agentId,
           context: sessionContextParam ?? undefined,
           userInitiated: true,
@@ -3692,8 +3700,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       attempt += 1;
 
       try {
-        const chatApi = getChatAPI();
-        const payload = await chatApi.getLiveStreamSnapshots(
+        const runtimeApi = getRuntimeAPI();
+        const payload = await runtimeApi.getLiveStreamSnapshots(
           normalizedSessionId,
           normalizedAgentId,
           {
@@ -4016,9 +4024,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     let cancelled = false;
     const preloadConversation = async () => {
       try {
-        const chatApi = getChatAPI();
+        const runtimeApi = getRuntimeAPI();
         const loadConversation = async (): Promise<SessionConversation | null> => {
-          const result = await chatApi.getChat(sessionIdParam, agentId, {
+          const result = await runtimeApi.getChat(sessionIdParam, agentId, {
             includeMessages: true,
             includeToolExecutions: true,
             includeFullToolData: true,

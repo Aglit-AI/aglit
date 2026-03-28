@@ -99,6 +99,8 @@
                         type: string
                       enableAnywhereAccess:
                         type: boolean
+                      isDemoComputer:
+                        type: boolean
                       requireTwoFactor:
                         type: boolean
                       toolApprovalMode:
@@ -293,6 +295,12 @@
                         type: string
                       enableAnywhereAccess:
                         type: boolean
+                      developerModeEnabled:
+                        type: boolean
+                      isDemoComputer:
+                        type: boolean
+                      demoModeEnabled:
+                        type: boolean
                       requireTwoFactor:
                         type: boolean
                       toolApprovalMode:
@@ -357,6 +365,12 @@
                       providerSettings:
                         type: object
                       enableAnywhereAccess:
+                        type: boolean
+                      developerModeEnabled:
+                        type: boolean
+                      isDemoComputer:
+                        type: boolean
+                      demoModeEnabled:
                         type: boolean
                       toolApprovalMode:
                         type: string

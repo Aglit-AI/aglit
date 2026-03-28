@@ -7,7 +7,7 @@ import {
 } from 'react';
 
 import type { SessionConversation, SessionPausedAction } from '@aglit-ai/types';
-import { chatAPI } from '../../../api/chat-api';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
@@ -191,10 +191,10 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
       }
       const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
       try {
-        await chatAPI.stopChat(targetSessionId);
+        await runtimeAPI.stopChat(targetSessionId);
       } catch (stopApiError) {
         console.warn(
-          '⚠️ [abortStreaming] stopChat API failed, falling back to p1_system stop_session:',
+          '⚠️ [abortStreaming] stopRuntime API failed, falling back to p1_system stop_session:',
           stopApiError
         );
         await executeTool({

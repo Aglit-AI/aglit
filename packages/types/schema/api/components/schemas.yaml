@@ -2325,6 +2325,12 @@ components:
           type: string
         anywhereAccessEnabled:
           type: boolean
+        developerModeEnabled:
+          type: boolean
+        isDemoComputer:
+          type: boolean
+        demoModeEnabled:
+          type: boolean
         toolApprovalMode:
           type: string
           enum: [all, read_only, none]

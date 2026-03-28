@@ -78,7 +78,7 @@ import {
   Wrench,
 } from 'lucide-react';
 
-import { chatAPI } from '../api/chat-api';
+import { runtimeAPI } from '../api/runtime-api';
 import { ensurePersonalizationRefreshTask } from '../personalization/personalization-tasks';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -1160,8 +1160,8 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         });
 
         if (isScopedRemoteWorkspace && !canUseWindowedOverlay) {
-          await chatAPI.checkAuth();
-          const launchResult = await chatAPI.initSession({
+          await runtimeAPI.checkAuth();
+          const launchResult = await runtimeAPI.initSession({
             agentId,
             workspaceId: forcedReferenceId ?? undefined,
             userInitiated: true,
@@ -1182,8 +1182,8 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
           if (shouldAutoLaunch) {
             void (async () => {
               try {
-                await chatAPI.checkAuth(resolvedSessionId);
-                const sendResult = await chatAPI.sendMessage(
+                await runtimeAPI.checkAuth(resolvedSessionId);
+                const sendResult = await runtimeAPI.sendMessage(
                   starterMessage,
                   agentId,
                   resolvedSessionId

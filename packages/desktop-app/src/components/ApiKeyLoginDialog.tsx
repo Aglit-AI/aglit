@@ -2,19 +2,24 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
+import {
+  RuntimeApiEndpoint,
+  buildWorkspaceReferenceIconPath,
+  requestRuntimeApi,
+} from '@aglit-ai/types';
 import { AlertTriangle, Key, Loader2 } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import {
-  clearPublicChatApiKey,
-  getPublicChatApiKey,
+  clearPublicRuntimeApiKey,
+  getPublicRuntimeApiKey,
   getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
+  isRemoteWorkspacePagePath,
   setDesktopDirectUrl,
-  setPublicChatApiKey,
   setPublicChatAuthSessionId,
+  setPublicRuntimeApiKey,
 } from '../config/api';
 import { ApiKeyGenerator } from '../pages/agent/components/shared/ApiKeyGenerator';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
@@ -99,50 +104,47 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     if (typeof window === 'undefined') {
       return false;
     }
-    const pathname = window.location.pathname || '';
-    return (
-      pathname === '/remote-access/workspaces' || pathname.startsWith('/remote-access/workspaces/')
-    );
+    return isRemoteWorkspacePagePath(window.location.pathname || '');
   }, []);
 
-  const remoteChatApiBasePath = useMemo(() => {
+  const remoteRuntimeApiBasePath = useMemo(() => {
     if (typeof window === 'undefined') {
       return isWorkspaceSurface ? '/remote-access/workspaces/api' : '/remote-access/public/api';
     }
-    const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+    const injected = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
     return isWorkspaceSurface ? '/remote-access/workspaces/api' : '/remote-access/public/api';
   }, [isWorkspaceSurface]);
 
-  const isPublicChatMode = useMemo(() => {
+  const isApiKeyRemoteMode = useMemo(() => {
     if (typeof window === 'undefined') {
       return true;
     }
-    return (window as any).__CHAT_MODE__ === 'public';
+    return (
+      (window as any).__CHAT_MODE__ === 'public' ||
+      (window as any).__CHAT_MODE__ === 'workspace' ||
+      isRemoteWorkspacePagePath(window.location.pathname || '')
+    );
   }, []);
 
   const routeScope = useMemo<'workspace' | 'public'>(() => {
     if (typeof window === 'undefined') {
       return 'public';
     }
-    const pathname = window.location.pathname || '';
-    if (
-      pathname === '/remote-access/workspaces' ||
-      pathname.startsWith('/remote-access/workspaces/')
-    ) {
+    if (isRemoteWorkspacePagePath(window.location.pathname || '')) {
       return 'workspace';
     }
     return 'public';
   }, []);
 
   const remoteContext = useMemo<'workspace' | 'public' | 'user'>(() => {
-    if (!isPublicChatMode) {
+    if (!isApiKeyRemoteMode) {
       return 'user';
     }
     return routeScope;
-  }, [isPublicChatMode, routeScope]);
+  }, [isApiKeyRemoteMode, routeScope]);
 
   const workspaceId = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -255,7 +257,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     }
     if (normalizedWorkspaceId) {
       return getScopedPackageResourceUrl(
-        `/system/package-resources/references/${encodeURIComponent(normalizedWorkspaceId)}/icon`,
+        buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
         normalizedWorkspaceId
       );
     }
@@ -365,12 +367,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setValidating(true);
         setError(null);
 
-        const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
-          ? remoteChatApiBasePath
-          : `${window.location.origin}${remoteChatApiBasePath}`;
-        const response = await requestChatApi({
+        const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
+          ? remoteRuntimeApiBasePath
+          : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+        const response = await requestRuntimeApi({
           baseUrl: resolvedBaseUrl,
-          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
           context: remoteContext,
           query:
@@ -379,7 +381,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
                   workspaceId: getRemoteWorkspaceIdFromLocation() || undefined,
                 }
               : undefined,
-          headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
+          headers:
+            routeScope === 'workspace'
+              ? { ...getRemoteUserAuthHeaders() }
+              : isApiKeyRemoteMode
+                ? {}
+                : { ...getRemoteUserAuthHeaders() },
           body: { apiKey: trimmedKey, cryptoEnabled: routeScope !== 'workspace' },
           credentials: 'include',
         });
@@ -423,7 +430,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           } else {
             clearActiveWorkspaceAccess();
           }
-          setPublicChatApiKey(trimmedKey);
+          setPublicRuntimeApiKey(trimmedKey);
           setApiKey('');
           trackEvent('remote_chat_api_key_login_success', { is_auto: isAuto ? 1 : 0 });
           onSuccess();
@@ -436,12 +443,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         if (response.status === 401) {
           trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_key' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidKey'));
-          clearPublicChatApiKey();
+          clearPublicRuntimeApiKey();
           clearActiveWorkspaceAccess();
         } else if (response.status === 400) {
           trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_format' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidFormat'));
-          clearPublicChatApiKey();
+          clearPublicRuntimeApiKey();
           clearActiveWorkspaceAccess();
         } else {
           trackEvent('remote_chat_api_key_login_failed', {
@@ -460,13 +467,14 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     },
     [
       onSuccess,
-      remoteChatApiBasePath,
+      remoteRuntimeApiBasePath,
       t,
       trackEvent,
       setActiveWorkspaceAccess,
       clearActiveWorkspaceAccess,
-      isPublicChatMode,
+      isApiKeyRemoteMode,
       remoteContext,
+      routeScope,
     ]
   );
 
@@ -485,12 +493,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       setRequestingCode(true);
       setError(null);
       try {
-        const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
-          ? remoteChatApiBasePath
-          : `${window.location.origin}${remoteChatApiBasePath}`;
-        const response = await requestChatApi({
+        const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
+          ? remoteRuntimeApiBasePath
+          : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+        const response = await requestRuntimeApi({
           baseUrl: resolvedBaseUrl,
-          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
           query: workspaceId ? { workspaceId } : undefined,
           context: remoteContext,
@@ -522,7 +530,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setRequestingCode(false);
       }
     },
-    [remoteContext, remoteChatApiBasePath, validateCompanyScopedEmail, workspaceId]
+    [remoteContext, remoteRuntimeApiBasePath, validateCompanyScopedEmail, workspaceId]
   );
 
   const verifyEmailCode = useCallback(async () => {
@@ -541,12 +549,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     setValidating(true);
     setError(null);
     try {
-      const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
-        ? remoteChatApiBasePath
-        : `${window.location.origin}${remoteChatApiBasePath}`;
-      const response = await requestChatApi({
+      const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
+        ? remoteRuntimeApiBasePath
+        : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+      const response = await requestRuntimeApi({
         baseUrl: resolvedBaseUrl,
-        endpoint: ChatApiEndpoint.AUTHENTICATE,
+        endpoint: RuntimeApiEndpoint.AUTHENTICATE,
         params: {},
         query: workspaceId ? { workspaceId } : undefined,
         context: remoteContext,
@@ -572,7 +580,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       if (payload?.sessionId && typeof payload.sessionId === 'string') {
         setPublicChatAuthSessionId(payload.sessionId);
       }
-      clearPublicChatApiKey();
+      clearPublicRuntimeApiKey();
       const aglitAccess = payload?.aglitAccess as WorkspaceAccessPayload | null | undefined;
       if (aglitAccess?.workspaceId && aglitAccess?.slug) {
         setActiveWorkspaceAccess({
@@ -606,7 +614,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     email,
     onSuccess,
     remoteContext,
-    remoteChatApiBasePath,
+    remoteRuntimeApiBasePath,
     validateCompanyScopedEmail,
     verificationCode,
     workspaceId,
@@ -648,7 +656,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         hasAttemptedStoredKeyRef.current = true;
         return;
       }
-      const storedKey = getPublicChatApiKey();
+      const storedKey = getPublicRuntimeApiKey();
       if (storedKey && storedKey.trim()) {
         trackEvent('remote_chat_api_key_login_auto_attempt');
         setApiKey(storedKey);
@@ -657,7 +665,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         hasAttemptedStoredKeyRef.current = true;
       } else {
         setApiKey('');
-        clearPublicChatApiKey();
+        clearPublicRuntimeApiKey();
         setPublicChatAuthSessionId(null);
       }
     } catch (storageError) {

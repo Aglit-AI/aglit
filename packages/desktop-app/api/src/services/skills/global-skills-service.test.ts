@@ -687,7 +687,6 @@ describe('global-skills-service seed skills', () => {
             sourcePath: packageRoot,
             packageRoot,
             defaultsRoot,
-            importPrefix: 'importfixture_',
             version: '1.0.0',
             source: 'defaults',
             updatePreference: 'latest',

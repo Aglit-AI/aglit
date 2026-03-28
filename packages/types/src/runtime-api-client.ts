@@ -1,12 +1,12 @@
-import type { ChatApiEndpointType } from './generated/chat-api-types';
+import type { RuntimeApiEndpointType } from './generated/runtime-api-types';
 import {
-  CHAT_API_ENDPOINTS,
-  buildChatApiPath,
+  RUNTIME_API_ENDPOINTS,
+  buildRuntimeApiPath,
   type RemoteAccessContext,
   type RouteParams,
-} from './generated/chat-api-types';
+} from './generated/runtime-api-types';
 
-export interface ChatApiUrlOptions<K extends ChatApiEndpointType> {
+export interface RuntimeApiUrlOptions<K extends RuntimeApiEndpointType> {
   baseUrl: string;
   endpoint: K;
   params: RouteParams[K];
@@ -14,8 +14,9 @@ export interface ChatApiUrlOptions<K extends ChatApiEndpointType> {
   context?: RemoteAccessContext;
 }
 
-export interface ChatApiRequestOptions<K extends ChatApiEndpointType>
-  extends ChatApiUrlOptions<K> {
+export interface RuntimeApiRequestOptions<
+  K extends RuntimeApiEndpointType,
+> extends RuntimeApiUrlOptions<K> {
   method?: string;
   headers?: Record<string, string>;
   body?: unknown;
@@ -23,11 +24,11 @@ export interface ChatApiRequestOptions<K extends ChatApiEndpointType>
   credentials?: 'omit' | 'same-origin' | 'include';
 }
 
-export function buildChatApiUrl<K extends ChatApiEndpointType>(
-  options: ChatApiUrlOptions<K>
+export function buildRuntimeApiUrl<K extends RuntimeApiEndpointType>(
+  options: RuntimeApiUrlOptions<K>
 ): string {
   const { baseUrl, endpoint, params, query, context } = options;
-  const path = buildChatApiPath(endpoint, params, context);
+  const path = buildRuntimeApiPath(endpoint, params, context);
   const url = new URL(path, baseUrl);
 
   if (query) {
@@ -40,12 +41,12 @@ export function buildChatApiUrl<K extends ChatApiEndpointType>(
   return url.toString();
 }
 
-export async function requestChatApi<K extends ChatApiEndpointType>(
-  options: ChatApiRequestOptions<K>
+export async function requestRuntimeApi<K extends RuntimeApiEndpointType>(
+  options: RuntimeApiRequestOptions<K>
 ): Promise<Response> {
   const { endpoint, method, headers, body } = options;
-  const url = buildChatApiUrl(options);
-  const requestMethod = method ?? CHAT_API_ENDPOINTS[endpoint]?.method ?? 'GET';
+  const url = buildRuntimeApiUrl(options);
+  const requestMethod = method ?? RUNTIME_API_ENDPOINTS[endpoint]?.method ?? 'GET';
 
   return fetch(url, {
     method: requestMethod,

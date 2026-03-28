@@ -14,9 +14,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { ChatApiEndpoint } from '@aglit-ai/types';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
-import { getChatAPI } from '../../api/chat-api';
+import { getRuntimeAPI } from '../../api/runtime-api';
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../utils/debugFlags';
 
@@ -85,7 +85,7 @@ export function useRemoteCameraCapture({
   const deviceLabelRef = useRef<string | null>(null);
   const stateRef = useRef(state);
 
-  const chatAPI = getChatAPI();
+  const runtimeAPI = getRuntimeAPI();
 
   const requestNativeCameraPermission = useCallback(async (): Promise<boolean> => {
     const bridge = (window as any)?.ReactNativeWebView;
@@ -213,10 +213,10 @@ export function useRemoteCameraCapture({
       const deviceLabel = stream.getVideoTracks()[0]?.label ?? 'Camera';
       deviceLabelRef.current = deviceLabel;
       const startEndpoint =
-        chatAPI.getContext() === 'public-remote'
-          ? ChatApiEndpoint.START_REMOTE_CAMERA_PUBLIC
-          : ChatApiEndpoint.START_REMOTE_CAMERA;
-      await chatAPI.requestEndpoint(startEndpoint, {
+        runtimeAPI.getContext() === 'public-remote'
+          ? RuntimeApiEndpoint.START_REMOTE_CAMERA_PUBLIC
+          : RuntimeApiEndpoint.START_REMOTE_CAMERA;
+      await runtimeAPI.requestEndpoint(startEndpoint, {
         method: 'POST',
         params: { sessionId },
         body: {
@@ -271,10 +271,10 @@ export function useRemoteCameraCapture({
       if (sessionId && request.streamId) {
         try {
           const stopEndpoint =
-            chatAPI.getContext() === 'public-remote'
-              ? ChatApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-              : ChatApiEndpoint.STOP_REMOTE_CAMERA;
-          await chatAPI.requestEndpoint(stopEndpoint, {
+            runtimeAPI.getContext() === 'public-remote'
+              ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
+              : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
+          await runtimeAPI.requestEndpoint(stopEndpoint, {
             method: 'POST',
             params: { sessionId },
             body: {
@@ -290,7 +290,7 @@ export function useRemoteCameraCapture({
 
       onError?.(errorMessage);
     }
-  }, [sessionId, chatAPI, onCameraStarted, onError, requestNativeCameraPermission]);
+  }, [sessionId, runtimeAPI, onCameraStarted, onError, requestNativeCameraPermission]);
 
   // Capture and send a single frame
   const captureAndSendFrame = useCallback(
@@ -321,10 +321,10 @@ export function useRemoteCameraCapture({
 
         // Send frame to server using JSON with base64-encoded data
         const uploadEndpoint =
-          chatAPI.getContext() === 'public-remote'
-            ? ChatApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME_PUBLIC
-            : ChatApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME;
-        const uploadResponse = await chatAPI.requestEndpoint<{
+          runtimeAPI.getContext() === 'public-remote'
+            ? RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME_PUBLIC
+            : RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME;
+        const uploadResponse = await runtimeAPI.requestEndpoint<{
           success?: boolean;
           frameId?: string;
         }>(uploadEndpoint, {
@@ -387,7 +387,7 @@ export function useRemoteCameraCapture({
         // Don't stop on individual frame failures
       }
     },
-    [sessionId, agentId, chatAPI]
+    [sessionId, agentId, runtimeAPI]
   );
 
   // Stop camera capture
@@ -415,10 +415,10 @@ export function useRemoteCameraCapture({
       if (sessionId && streamId) {
         try {
           const stopEndpoint =
-            chatAPI.getContext() === 'public-remote'
-              ? ChatApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-              : ChatApiEndpoint.STOP_REMOTE_CAMERA;
-          await chatAPI.requestEndpoint(stopEndpoint, {
+            runtimeAPI.getContext() === 'public-remote'
+              ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
+              : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
+          await runtimeAPI.requestEndpoint(stopEndpoint, {
             method: 'POST',
             params: { sessionId },
             body: {
@@ -444,7 +444,7 @@ export function useRemoteCameraCapture({
         onCameraStopped?.(streamId, reason);
       }
     },
-    [sessionId, state.streamId, chatAPI, onCameraStopped]
+    [sessionId, state.streamId, runtimeAPI, onCameraStopped]
   );
 
   // Store current state in refs for cleanup
@@ -474,10 +474,10 @@ export function useRemoteCameraCapture({
         stateRef.current.streamId ?? pendingRequestRef.current?.streamId ?? null;
       if (currentSessionId && currentStreamId) {
         const stopEndpoint =
-          chatAPI.getContext() === 'public-remote'
-            ? ChatApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-            : ChatApiEndpoint.STOP_REMOTE_CAMERA;
-        chatAPI
+          runtimeAPI.getContext() === 'public-remote'
+            ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
+            : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
+        runtimeAPI
           .requestEndpoint(stopEndpoint, {
             method: 'POST',
             params: { sessionId: currentSessionId },
@@ -492,7 +492,7 @@ export function useRemoteCameraCapture({
           });
       }
     };
-  }, [chatAPI]);
+  }, [runtimeAPI]);
 
   return {
     state,

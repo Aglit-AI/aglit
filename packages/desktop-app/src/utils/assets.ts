@@ -6,11 +6,11 @@ function getRemoteScopePrefix(): string | null {
   if (typeof window === 'undefined') return null;
 
   const pathname = window.location?.pathname || '';
-  if (pathname.startsWith('/remote-access/public')) {
-    return '/remote-access/public';
+  if (pathname.startsWith('/chats')) {
+    return '/chats';
   }
-  if (pathname.startsWith('/remote-access/workspaces')) {
-    return '/remote-access/workspaces';
+  if (pathname.startsWith('/workspaces')) {
+    return '/workspaces';
   }
   if (pathname.startsWith('/remote-access/user')) {
     return '/remote-access/user';
@@ -18,7 +18,7 @@ function getRemoteScopePrefix(): string | null {
 
   const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
   if (remoteScope === 'workspace') {
-    return '/remote-access/workspaces';
+    return '/workspaces';
   }
 
   const chatMode = (window as any).__CHAT_MODE__;
@@ -26,7 +26,7 @@ function getRemoteScopePrefix(): string | null {
     return '/remote-access/user';
   }
   if (chatMode === 'public') {
-    return '/remote-access/public';
+    return '/chats';
   }
 
   return null;

@@ -11,7 +11,7 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 
 const harness = new TestHarness();
 
@@ -165,9 +165,9 @@ Use the recommended tools when appropriate.`,
       controller.abort();
     }, timeoutMs);
 
-    const response = await requestChatApi({
+    const response = await requestRuntimeApi({
       baseUrl: harness.baseUrl,
-      endpoint: ChatApiEndpoint.PROVIDER_STREAM,
+      endpoint: RuntimeApiEndpoint.PROVIDER_STREAM,
       params: {},
       query: { agentId: agent.id },
       headers: { Accept: 'text/event-stream' },
@@ -217,9 +217,9 @@ Use the recommended tools when appropriate.`,
       }
       stopRequested = true;
       try {
-        await requestChatApi({
+        await requestRuntimeApi({
           baseUrl: harness.baseUrl,
-          endpoint: ChatApiEndpoint.STOP_CHAT,
+          endpoint: RuntimeApiEndpoint.STOP_CHAT,
           params: { sessionId },
         });
       } catch {

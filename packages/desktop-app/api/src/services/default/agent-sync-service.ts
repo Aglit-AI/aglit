@@ -1,13 +1,13 @@
 import AdmZip from 'adm-zip';
-import { createHash } from 'crypto';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { delay, inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
-import { getManagementApiBaseUrl, getAgentStoreBaseUrl } from '../../config/remote-config';
+import { getAgentStoreBaseUrl } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
+import { resolveDesktopPublicApiUrl } from '../../utils/public-api-client';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
@@ -102,10 +102,6 @@ const getManagedDefaultById = (type: DefaultAssetType, id: string): any | null =
 
 @singleton()
 export class AgentSyncService {
-  // Get public API base lazily to ensure env vars are loaded
-  private get publicApiBase(): string {
-    return getManagementApiBaseUrl();
-  }
   private readonly fetchPromise = getFetch();
 
   static getManagedDefaults(type: DefaultAssetType): any[] {
@@ -182,15 +178,24 @@ export class AgentSyncService {
     if (!trimmedOwner || !trimmedAgent) {
       throw new Error('User ID and agent ID are required to build archive URL.');
     }
-    return `${this.publicApiBase}/users/${encodeURIComponent(trimmedOwner)}/agents/${encodeURIComponent(trimmedAgent)}`;
+    return resolveDesktopPublicApiUrl('/users/:userId/agents/:agentId', {
+      userId: trimmedOwner,
+      agentId: trimmedAgent,
+    });
   }
 
   private buildAgentInfoUrl(ownerId: string, agentId: string): string {
-    return `${this.buildAgentArchiveUrl(ownerId, agentId)}/info`;
+    return resolveDesktopPublicApiUrl('/users/:userId/agents/:agentId/info', {
+      userId: ownerId.trim(),
+      agentId: agentId.trim(),
+    });
   }
 
   private buildAgentPictureUrl(ownerId: string, agentId: string): string {
-    return `${this.buildAgentArchiveUrl(ownerId, agentId)}/picture`;
+    return resolveDesktopPublicApiUrl('/users/:userId/agents/:agentId/picture', {
+      userId: ownerId.trim(),
+      agentId: agentId.trim(),
+    });
   }
 
   private resolveAgentPicturePath(agentId: string, picture: string): string | null {
@@ -568,10 +573,7 @@ export class AgentSyncService {
     }
   }
 
-  private async restoreToolDirectoriesFromArchive(
-    zip: AdmZip,
-    importPrefix?: string
-  ): Promise<void> {
+  private async restoreToolDirectoriesFromArchive(zip: AdmZip): Promise<void> {
     const hasToolEntries = zip
       .getEntries()
       .some(entry => entry.entryName.startsWith('defaults/tools/directories/'));
@@ -588,43 +590,13 @@ export class AgentSyncService {
           ensureDirectory: true,
         });
 
-        // If we have an import prefix, copy tools to prefixed subdirectories
-        if (importPrefix) {
-          const toolDirs = await fsPromises.readdir(extractedRoot, { withFileTypes: true });
-          for (const toolDir of toolDirs) {
-            if (!toolDir.isDirectory()) continue;
-            const prefixedToolId = `${importPrefix}${toolDir.name}`;
-            const sourcePath = path.join(extractedRoot, toolDir.name);
-            const targetPath = path.join(targetRoot, prefixedToolId);
-            await this.copyDirectory(sourcePath, targetPath);
-          }
-        } else {
-          await this.copyDirectory(extractedRoot, targetRoot);
-        }
+        await this.copyDirectory(extractedRoot, targetRoot);
       }
     } catch (error) {
       console.warn('⚠️ [AgentSync] Failed to restore custom tool directories:', error);
     } finally {
       await fsPromises.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
     }
-  }
-
-  /**
-   * Generates a unique prefix for imported resources to avoid conflicts.
-   * Format: import<hash>_
-   */
-  private generateImportPrefix(agentId: string): string {
-    const nonce = `${agentId}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
-    const hash = createHash('sha256').update(nonce).digest('hex').slice(0, 10);
-    return `import${hash}_`;
-  }
-
-  /**
-   * Prefixes a resource ID for import, preserving null/undefined values.
-   */
-  private prefixResourceId(id: string | undefined, prefix: string): string | undefined {
-    if (!id) return id;
-    return `${prefix}${id}`;
   }
 
   /**
@@ -639,7 +611,6 @@ export class AgentSyncService {
 
   private sanitizeAgentForImport(
     agent: AgentConfig,
-    importPrefix: string,
     importSource: { agentId: string; sourceUrl?: string }
   ): AgentConfig {
     const clone = serializeRecord(agent);
@@ -650,34 +621,12 @@ export class AgentSyncService {
     delete (clone as any).updatedAt;
     delete (clone as any).deletedAt;
 
-    // Keep imported agent IDs namespaced to avoid collisions with local agents.
+    // Preserve the imported agent ID so managed/workspace agents stay readable.
     if (originalId) {
-      clone.id = `${importPrefix}${originalId}`;
+      clone.id = originalId;
     }
 
     clone.name = this.normalizeResourceName(clone.name);
-
-    // Update security config with prefixed profile IDs
-    if (clone.securityConfig) {
-      const prefixedBrowser = this.prefixResourceId(
-        clone.securityConfig.browserProfileId,
-        importPrefix
-      );
-      const prefixedTerminal = this.prefixResourceId(
-        clone.securityConfig.terminalProfileId,
-        importPrefix
-      );
-      const prefixedDesktopApp = this.prefixResourceId(
-        clone.securityConfig.desktopAppProfileId,
-        importPrefix
-      );
-      clone.securityConfig = {
-        ...clone.securityConfig,
-        ...(prefixedBrowser && { browserProfileId: prefixedBrowser }),
-        ...(prefixedTerminal && { terminalProfileId: prefixedTerminal }),
-        ...(prefixedDesktopApp && { desktopAppProfileId: prefixedDesktopApp }),
-      };
-    }
 
     // Strip remote access configs - never enabled by default on import
     clone.remoteMcpEnabled = false;
@@ -720,28 +669,24 @@ export class AgentSyncService {
   ): Promise<AgentConfig[]> {
     const zip = new AdmZip(zipBuffer);
 
-    // Parse source URL to get agent ID for import prefix
     const parsed = sourceUrl ? this.parseImportUrl(sourceUrl) : null;
     const sourceAgentId = parsed?.agentId || 'unknown';
-    const importPrefix = this.generateImportPrefix(sourceAgentId);
 
-    // Restore tool directories with prefixed paths
-    await this.restoreToolDirectoriesFromArchive(zip, importPrefix);
+    await this.restoreToolDirectoriesFromArchive(zip);
 
-    // Import profiles from archive with prefixed IDs and import source tracking
     const importSource = {
       agentId: sourceAgentId,
       importedAt: new Date().toISOString(),
       sourceUrl,
     };
-    await this.importProfilesFromArchive(zip, importPrefix, importSource);
+    await this.importProfilesFromArchive(zip, importSource);
 
     const parsedAgents = await this.createAgentsFromZip(zipBuffer);
     const createdAgents: AgentConfig[] = [];
     const agentIdMap = new Map<string, string>();
 
     for (const agent of parsedAgents) {
-      const sanitized = this.sanitizeAgentForImport(agent, importPrefix, {
+      const sanitized = this.sanitizeAgentForImport(agent, {
         agentId: sourceAgentId,
         sourceUrl,
       });
@@ -760,12 +705,10 @@ export class AgentSyncService {
   }
 
   /**
-   * Import browser profiles, terminal profiles, and desktop app profiles from archive
-   * with prefixed IDs and import source tracking.
+   * Import browser profiles, terminal profiles, and desktop app profiles from archive.
    */
   private async importProfilesFromArchive(
     zip: AdmZip,
-    importPrefix: string,
     importSource: { agentId: string; importedAt: string; sourceUrl?: string }
   ): Promise<void> {
     // Import browser profiles
@@ -779,12 +722,9 @@ export class AgentSyncService {
         if (Array.isArray(profiles)) {
           for (const profile of profiles) {
             if (!profile?.id) continue;
-            const prefixedId = `${importPrefix}${profile.id}`;
-            const prefixedName = this.normalizeResourceName(profile.name);
-
             await this.browserProfileService.upsertImportedProfile(profile, {
-              targetId: prefixedId,
-              nameOverride: prefixedName,
+              targetId: profile.id,
+              nameOverride: this.normalizeResourceName(profile.name),
               importSource,
             });
           }
@@ -804,14 +744,10 @@ export class AgentSyncService {
         if (Array.isArray(profiles)) {
           for (const profile of profiles) {
             if (!profile?.id) continue;
-            const prefixedId = `${importPrefix}${profile.id}`;
-            const prefixedName = this.normalizeResourceName(profile.name);
-
-            // Store terminal profile with prefixed ID, name, and import source
-            await this.storageManager.put('terminal-profiles', prefixedId, {
+            await this.storageManager.put('terminal-profiles', profile.id, {
               ...profile,
-              id: prefixedId,
-              name: prefixedName,
+              id: profile.id,
+              name: this.normalizeResourceName(profile.name),
               importSource,
             });
           }
@@ -829,14 +765,10 @@ export class AgentSyncService {
         if (Array.isArray(profiles)) {
           for (const profile of profiles) {
             if (!profile?.id) continue;
-            const prefixedId = `${importPrefix}${profile.id}`;
-            const prefixedName = this.normalizeResourceName(profile.name);
-
-            // Store desktop app profile with prefixed ID, name, and import source
-            await this.storageManager.put('desktop-app-profiles', prefixedId, {
+            await this.storageManager.put('desktop-app-profiles', profile.id, {
               ...profile,
-              id: prefixedId,
-              name: prefixedName,
+              id: profile.id,
+              name: this.normalizeResourceName(profile.name),
               importSource,
             });
           }

@@ -28,7 +28,7 @@
     "clean:all": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true});require('fs').rmSync('dist-dev',{recursive:true,force:true})\"",
     "prebuild": "node scripts/run-prebuild.js",
     "smart-rebuild": "node scripts/smart-rebuild.js",
-    "build:deps": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/template-workspace run build && pnpm --filter @aglit-ai/aglit-workspace run build && pnpm --filter @aglit-ai/enterprise-workspace run build",
+    "build:deps": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/template-workspace run build && pnpm --filter @aglit-ai/aglit-workspace run build && pnpm --filter @aglit-ai/enterprise-workspace run build",
     "build:api": "node scripts/build-api.js",
     "build:api:tsc": "tsc -p api/tsconfig.json",
     "build:screen-capture-helper": "node scripts/build-screen-capture-helper.js",
@@ -104,6 +104,7 @@
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/default-workspace": "workspace:*",
+    "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",

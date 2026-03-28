@@ -25,7 +25,7 @@ import {
   randomBytes,
   sign,
 } from 'crypto';
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 import { TestHarness } from '@aglit-ai/testing';
 
 // ============================================================================
@@ -446,14 +446,14 @@ async function testPublicChatCrypto(): Promise<void> {
 
   const apiBaseUrl = `${baseUrl}${apiPath}`;
   const chatRequest = (
-    endpoint: ChatApiEndpoint,
+    endpoint: RuntimeApiEndpoint,
     options: {
       method?: string;
       headers?: Record<string, string>;
       body?: unknown;
     }
   ) =>
-    requestChatApi({
+    requestRuntimeApi({
       baseUrl: apiBaseUrl,
       endpoint,
       params: {},
@@ -468,7 +468,7 @@ async function testPublicChatCrypto(): Promise<void> {
 
   // Test 1: Create session with crypto enabled
   await test('Create session with cryptoEnabled=true', async () => {
-    const response = await chatRequest(ChatApiEndpoint.AUTHENTICATE, {
+    const response = await chatRequest(RuntimeApiEndpoint.AUTHENTICATE, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: { apiKey, cryptoEnabled: true },
@@ -505,7 +505,7 @@ async function testPublicChatCrypto(): Promise<void> {
       throw new Error('No session from previous test');
     }
 
-    const response = await chatRequest(ChatApiEndpoint.CHECK_AUTH, {
+    const response = await chatRequest(RuntimeApiEndpoint.CHECK_AUTH, {
       headers: { Cookie: cookies },
     });
 
@@ -526,7 +526,7 @@ async function testPublicChatCrypto(): Promise<void> {
     const body = { test: true };
     const signingHeaders = crypto.getSigningHeaders(body);
 
-    const response = await chatRequest(ChatApiEndpoint.INIT_SESSION, {
+    const response = await chatRequest(RuntimeApiEndpoint.INIT_SESSION, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -552,7 +552,7 @@ async function testPublicChatCrypto(): Promise<void> {
       throw new Error('No session from previous test');
     }
 
-    const response = await chatRequest(ChatApiEndpoint.INIT_SESSION, {
+    const response = await chatRequest(RuntimeApiEndpoint.INIT_SESSION, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -574,7 +574,7 @@ async function testPublicChatCrypto(): Promise<void> {
       throw new Error('No session from previous test');
     }
 
-    const response = await chatRequest(ChatApiEndpoint.INIT_SESSION, {
+    const response = await chatRequest(RuntimeApiEndpoint.INIT_SESSION, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -603,7 +603,7 @@ async function testPublicChatCrypto(): Promise<void> {
     const signature = crypto.sign(body, fixedNonce);
 
     // First request should succeed
-    const response1 = await chatRequest(ChatApiEndpoint.INIT_SESSION, {
+    const response1 = await chatRequest(RuntimeApiEndpoint.INIT_SESSION, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -618,7 +618,7 @@ async function testPublicChatCrypto(): Promise<void> {
     console.log(`     First request - Status: ${response1.status}`);
 
     // Second request with same nonce should fail
-    const response2 = await chatRequest(ChatApiEndpoint.INIT_SESSION, {
+    const response2 = await chatRequest(RuntimeApiEndpoint.INIT_SESSION, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -648,7 +648,7 @@ async function testPublicChatCrypto(): Promise<void> {
     const encryptedBody = crypto.encrypt(plainBody);
     const signingHeaders = crypto.getSigningHeaders(encryptedBody);
 
-    const response = await chatRequest(ChatApiEndpoint.INIT_SESSION, {
+    const response = await chatRequest(RuntimeApiEndpoint.INIT_SESSION, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -677,7 +677,7 @@ async function testPublicChatCrypto(): Promise<void> {
 
   // Test 8: Create session WITHOUT crypto (backwards compatibility)
   await test('Session without crypto still works', async () => {
-    const response = await chatRequest(ChatApiEndpoint.AUTHENTICATE, {
+    const response = await chatRequest(RuntimeApiEndpoint.AUTHENTICATE, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: { apiKey }, // No cryptoEnabled
@@ -710,14 +710,14 @@ async function testUserChatCrypto(): Promise<void> {
 
   // Test 1: Create 2FA challenge
   const userChatRequest = (
-    endpoint: ChatApiEndpoint,
+    endpoint: RuntimeApiEndpoint,
     options: {
       method?: string;
       headers?: Record<string, string>;
       body?: unknown;
     }
   ) =>
-    requestChatApi({
+    requestRuntimeApi({
       baseUrl: userApiBaseUrl,
       endpoint,
       params: {},
@@ -727,7 +727,7 @@ async function testUserChatCrypto(): Promise<void> {
     });
 
   await test('Create 2FA challenge', async () => {
-    const response = await userChatRequest(ChatApiEndpoint.AUTHENTICATE, {
+    const response = await userChatRequest(RuntimeApiEndpoint.AUTHENTICATE, {
       method: 'POST',
       body: {
         email,
@@ -763,7 +763,7 @@ async function testUserChatCrypto(): Promise<void> {
       return;
     }
 
-    const response = await userChatRequest(ChatApiEndpoint.AUTHENTICATE, {
+    const response = await userChatRequest(RuntimeApiEndpoint.AUTHENTICATE, {
       method: 'POST',
       body: {
         challengeId,
@@ -798,7 +798,7 @@ async function testUserChatCrypto(): Promise<void> {
     const body = { test: true };
     const signingHeaders = crypto.getSigningHeaders(body);
 
-    const response = await userChatRequest(ChatApiEndpoint.LIST_CHATS, {
+    const response = await userChatRequest(RuntimeApiEndpoint.LIST_CHATS, {
       method: 'GET',
       headers: {
         Cookie: `aglit_remote_session=${sessionToken}`,

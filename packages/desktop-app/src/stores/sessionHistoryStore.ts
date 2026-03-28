@@ -1,7 +1,7 @@
 import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import { getChatAPI } from '../api/chat-api';
+import { getRuntimeAPI } from '../api/runtime-api';
 import { setPublicChatSessionOwnerToken } from '../config/api';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
@@ -136,7 +136,7 @@ const loadRecentConversationSummaries = async (
     ...(remoteAuthApiKey ? { authApiKey: remoteAuthApiKey } : {}),
     ...(remoteAuthUserEmail ? { authUserEmail: remoteAuthUserEmail } : {}),
   });
-  const data = (await getChatAPI().fetchJson<{
+  const data = (await getRuntimeAPI().fetchJson<{
     success?: boolean;
     summaries?: RemoteSummaryLike[];
     conversations?: RemoteSummaryLike[];
@@ -291,7 +291,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     set({ loading: true });
 
     try {
-      const result = await getChatAPI().getChat(sessionId, agentId);
+      const result = await getRuntimeAPI().getChat(sessionId, agentId);
       if (
         isRemoteChatMode() &&
         result &&

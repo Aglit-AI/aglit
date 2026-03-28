@@ -1,13 +1,13 @@
 # =============================================================================
 # Remote Public API Schema
 # =============================================================================
-# Subset of chat-api.yaml for public access with API key authentication.
+# Subset of runtime-api.yaml for public access with API key authentication.
 # This schema is for third-party integrations and public chat widgets.
 #
 # Security: API Key only (no OAuth or 2FA required)
 #
 # To regenerate types:
-#   node scripts/sync/sync-chat-api.js
+#   node scripts/sync/sync-runtime-api.js
 # =============================================================================
 
 openapi: 3.1.0
@@ -17,7 +17,7 @@ info:
   description: |
     Public API for third-party integrations and public chat widgets.
 
-    This is a subset of the base Chat API with:
+    This is a subset of the base Runtime API with:
     - API key authentication only
     - No management operations (list/delete chats)
     - No agent listing (fixed to single agent)
@@ -69,25 +69,25 @@ components:
   schemas:
     # Reference base schemas
     AgentId:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/AgentId'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/AgentId'
     SessionId:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/SessionId'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/SessionId'
     Error:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/Error'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/Error'
     Chat:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/Chat'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/Chat'
     Message:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/Message'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/Message'
     AgentChatConfig:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/AgentChatConfig'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/AgentChatConfig'
     SessionEvent:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/SessionEvent'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/SessionEvent'
     InitSessionRequest:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/InitSessionRequest'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/InitSessionRequest'
     InitSessionResponse:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/InitSessionResponse'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/InitSessionResponse'
     GetChatResponse:
-      $ref: 'chat-api.openapi.yaml#/components/schemas/GetChatResponse'
+      $ref: 'runtime-api.openapi.yaml#/components/schemas/GetChatResponse'
     DailyEvaluationAggregate:
       type: object
       additionalProperties: false
@@ -266,37 +266,37 @@ paths:
   # Session Lifecycle (from base)
   # ---------------------------------------------------------------------------
   /chats/init:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1init'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1init'
 
   /chats/{sessionId}:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D'
 
   /chats/{sessionId}/stop:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1stop'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1stop'
 
   /chats/{agentId}/{sessionId}/voice-mode:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BagentId%7D~1%7BsessionId%7D~1voice-mode'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BagentId%7D~1%7BsessionId%7D~1voice-mode'
 
   /chats/{sessionId}/pending-message:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1pending-message'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1pending-message'
 
   /chats/{sessionId}/avatar/mimic-data:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-data'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-data'
 
   /chats/{sessionId}/avatar/mimic-record/start:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1start'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1start'
 
   /chats/{sessionId}/avatar/mimic-record/stop:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1stop'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1stop'
 
   /chats/{sessionId}/avatar/mimic-record/cancel:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1cancel'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1cancel'
 
   # ---------------------------------------------------------------------------
   # Chat History
   # ---------------------------------------------------------------------------
   /chats:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats'
 
   # ---------------------------------------------------------------------------
   # Messaging (public-specific - agent determined by API key)
@@ -438,7 +438,7 @@ paths:
   # Streaming (from base + public-specific)
   # ---------------------------------------------------------------------------
   /chats/{sessionId}/events/stream:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1events~1stream'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1events~1stream'
 
   /chats/stream:
     post:
@@ -639,7 +639,7 @@ paths:
   # Auth (from base)
   # ---------------------------------------------------------------------------
   /chats/auth:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1auth'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1auth'
 
   # ---------------------------------------------------------------------------
   # Desktop Sessions (remote tooling)
@@ -917,28 +917,28 @@ paths:
                     type: boolean
 
   /chats/{sessionId}/live-streams/desktop/stop:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1live-streams~1desktop~1stop'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1live-streams~1desktop~1stop'
 
   # ---------------------------------------------------------------------------
   # Remote Desktop WebRTC Signaling
   # ---------------------------------------------------------------------------
   /chats/remote-desktop/webrtc/sessions:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1remote-desktop~1webrtc~1sessions'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1remote-desktop~1webrtc~1sessions'
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions'
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1offer'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1offer'
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/answer:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1answer'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1answer'
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/ice:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1ice'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1ice'
 
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
-    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1events'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1events'
 
   /system/package-resources/references/{workspaceId}/resources:
     get:
@@ -1190,13 +1190,13 @@ paths:
   # Voice Session (client audio capture, server processing)
   # ---------------------------------------------------------------------------
   /voice/start:
-    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1start'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1voice~1start'
 
   /voice/{voiceSessionId}/audio:
-    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1audio'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1audio'
 
   /voice/{voiceSessionId}/stream:
-    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stream'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stream'
 
   /voice/{voiceSessionId}/stop:
-    $ref: 'chat-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stop'
+    $ref: 'runtime-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stop'

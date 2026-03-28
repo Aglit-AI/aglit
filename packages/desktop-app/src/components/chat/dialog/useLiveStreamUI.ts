@@ -16,7 +16,7 @@ import {
 } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { getChatAPI } from '../../../api/chat-api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { apiClient } from '../../../api/api-client';
 import { useTypedTranslation } from '../../../i18n';
 import {
@@ -670,7 +670,7 @@ export function useLiveStreamUI({
         setStartingPublicDesktopStream(true);
         setPublicDesktopStreamError(null);
         try {
-          await getChatAPI().checkAuth(targetSessionId);
+          await getRuntimeAPI().checkAuth(targetSessionId);
         } catch (error) {
           console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
         }

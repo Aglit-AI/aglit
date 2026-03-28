@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
@@ -151,9 +151,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   const [isInitializing, setIsInitializing] = useState(true);
 
   // Get the auth path from injected config or default
-  const remoteChatApiBasePath =
+  const remoteRuntimeApiBasePath =
     typeof window !== 'undefined'
-      ? (window as any).__REMOTE_CHAT_API_BASE_PATH__ || '/remote-access/user/api'
+      ? (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ || '/remote-access/user/api'
       : '/remote-access/user/api';
 
   // Request 2FA challenge on mount
@@ -196,12 +196,12 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           }
         }
 
-        const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
-          ? remoteChatApiBasePath
-          : `${window.location.origin}${remoteChatApiBasePath}`;
-        const response = await requestChatApi({
+        const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
+          ? remoteRuntimeApiBasePath
+          : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+        const response = await requestRuntimeApi({
           baseUrl: resolvedBaseUrl,
-          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
           headers,
           body: {},
@@ -430,12 +430,12 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         };
 
-        const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
-          ? remoteChatApiBasePath
-          : `${window.location.origin}${remoteChatApiBasePath}`;
-        const response = await requestChatApi({
+        const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
+          ? remoteRuntimeApiBasePath
+          : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+        const response = await requestRuntimeApi({
           baseUrl: resolvedBaseUrl,
-          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
           headers,
           body: requestBody,

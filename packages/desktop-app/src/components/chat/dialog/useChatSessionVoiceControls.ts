@@ -8,7 +8,7 @@ import {
   type SetStateAction,
 } from 'react';
 
-import { chatAPI } from '../../../api/chat-api';
+import { runtimeAPI } from '../../../api/runtime-api';
 import type { View } from '../../../stores/pageStore';
 import {
   getChatLaunchError,
@@ -363,7 +363,7 @@ export const useChatHeaderActions = ({
     const reportPrompt = buildLucasIssueReportPrompt();
 
     try {
-      const initResult = await chatAPI.initSession({
+      const initResult = await runtimeAPI.initSession({
         agentId: lucasAgentId,
         userInitiated: true,
         focus: false,
@@ -412,7 +412,7 @@ export const useChatHeaderActions = ({
         }
       }
 
-      const sendResult = await chatAPI.sendMessage(reportPrompt, lucasAgentId, lucasSessionId);
+      const sendResult = await runtimeAPI.sendMessage(reportPrompt, lucasAgentId, lucasSessionId);
       if (!sendResult?.success) {
         throw new Error(sendResult?.error || 'Failed to send issue report to Lucas');
       }

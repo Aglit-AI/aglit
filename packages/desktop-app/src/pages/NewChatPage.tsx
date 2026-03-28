@@ -51,6 +51,7 @@ import type {
 } from '@aglit-ai/types';
 import {
   HOME_PERSONALIZATION_SESSION_ID,
+  buildWorkspaceReferenceIconPath,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
@@ -65,7 +66,7 @@ import {
   Terminal,
 } from 'lucide-react';
 
-import { chatAPI } from '../api/chat-api';
+import { runtimeAPI } from '../api/runtime-api';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
@@ -720,10 +721,7 @@ const resolveWorkspaceTaskIconUrl = (
   if (!rawLogo || !workspaceId) {
     return undefined;
   }
-  return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`,
-    workspaceId
-  );
+  return getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId);
 };
 
 const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType: string): File => {
@@ -1916,7 +1914,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       provider?: 'codex' | 'claude' | 'gemini';
     }): Promise<string> => {
       if (isRemoteScopedLocation()) {
-        await chatAPI.checkAuth();
+        await runtimeAPI.checkAuth();
       }
       console.log('[NewChatPage] initSession:start', {
         agentId,
@@ -1924,10 +1922,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
           forcedReferenceId ||
           (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
         options: options ?? null,
-        chatContext: chatAPI.getContext(),
+        chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
       });
-      const result = await chatAPI.initSession({
+      const result = await runtimeAPI.initSession({
         agentId,
         workspaceId:
           forcedReferenceId ||
@@ -1945,7 +1943,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         error: result.error,
         provider: result.provider,
         model: result.model,
-        chatContext: chatAPI.getContext(),
+        chatContext: runtimeAPI.getContext(),
       });
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
@@ -1964,7 +1962,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
     ): Promise<string> => {
       if (isRemoteScopedLocation()) {
-        await chatAPI.checkAuth();
+        await runtimeAPI.checkAuth();
       }
       console.log('[NewChatPage] initSessionForAgent:start', {
         targetAgentId,
@@ -1972,10 +1970,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
           forcedReferenceId ||
           (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
         options: options ?? null,
-        chatContext: chatAPI.getContext(),
+        chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
       });
-      const result = await chatAPI.initSession({
+      const result = await runtimeAPI.initSession({
         agentId: targetAgentId,
         workspaceId:
           forcedReferenceId ||
@@ -1993,7 +1991,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         error: result.error,
         provider: result.provider,
         model: result.model,
-        chatContext: chatAPI.getContext(),
+        chatContext: runtimeAPI.getContext(),
       });
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
@@ -2309,14 +2307,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
             openChatViewForSession(launchSessionId, { mode: 'text' });
             void (async () => {
               try {
-                const launchChatApi = chatAPI.instance;
+                const launchRuntimeApi = runtimeAPI.instance;
                 console.log('[NewChatPage] handleExamplePhraseClick:sendMessage:authPreflight', {
                   sessionId: launchSessionId,
                   agentId: targetAgentId,
-                  chatContext: launchChatApi.getContext(),
+                  chatContext: launchRuntimeApi.getContext(),
                 });
-                await launchChatApi.checkAuth(launchSessionId);
-                const sendResult = await launchChatApi.sendMessage(
+                await launchRuntimeApi.checkAuth(launchSessionId);
+                const sendResult = await launchRuntimeApi.sendMessage(
                   trimmedPhrase,
                   targetAgentId,
                   launchSessionId,
@@ -2427,7 +2425,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       canUseWindowedOverlay,
       agentId,
       draftSessionId,
-      chatContext: chatAPI.getContext(),
+      chatContext: runtimeAPI.getContext(),
       remoteScoped: isRemoteScopedLocation(),
       workspaceId:
         forcedReferenceId ||
@@ -2470,21 +2468,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (trimmedDraft.length > 0) {
           void (async () => {
             try {
-              const launchChatApi = chatAPI.instance;
+              const launchRuntimeApi = runtimeAPI.instance;
               console.log('[NewChatPage] handleSubmit:sendMessage:start', {
                 sessionId: resolvedSessionId,
                 agentId,
                 draftLength: trimmedDraft.length,
                 attachmentCount: initialAttachments?.length ?? 0,
-                chatContext: launchChatApi.getContext(),
+                chatContext: launchRuntimeApi.getContext(),
               });
               console.log('[NewChatPage] handleSubmit:sendMessage:authPreflight', {
                 sessionId: resolvedSessionId,
                 agentId,
-                chatContext: launchChatApi.getContext(),
+                chatContext: launchRuntimeApi.getContext(),
               });
-              await launchChatApi.checkAuth(resolvedSessionId);
-              const sendResult = await launchChatApi.sendMessage(
+              await launchRuntimeApi.checkAuth(resolvedSessionId);
+              const sendResult = await launchRuntimeApi.sendMessage(
                 trimmedDraft,
                 agentId,
                 resolvedSessionId,
@@ -2523,7 +2521,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           hasPendingAttachment: Boolean(pendingAttachment),
           queuedMessageCount: queuedMessages.length,
           canUseWindowedOverlay,
-          chatContext: chatAPI.getContext(),
+          chatContext: runtimeAPI.getContext(),
           remoteScoped: isRemoteScopedLocation(),
           error: toErrorLog(error),
         });

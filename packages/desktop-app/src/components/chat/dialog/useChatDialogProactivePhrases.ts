@@ -6,11 +6,8 @@ import {
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
-import { chatAPI } from '../../../api/chat-api';
-import {
-  fetchSuggestedPhrases,
-  type SuggestedPhrasesResponse,
-} from '../../../hooks/useAgents';
+import { runtimeAPI } from '../../../api/runtime-api';
+import { fetchSuggestedPhrases, type SuggestedPhrasesResponse } from '../../../hooks/useAgents';
 
 type CachedProactivePhraseEntry = {
   updatedAt: number;
@@ -58,8 +55,9 @@ export const useChatDialogProactivePhrases = ({
   const [proactiveExamplePhrases, setProactiveExamplePhrases] = useState<
     Array<{ phrase: string; tags?: string[] }>
   >([]);
-  const [proactivePhraseOrderMode, setProactivePhraseOrderMode] =
-    useState<'prioritize' | 'append'>('append');
+  const [proactivePhraseOrderMode, setProactivePhraseOrderMode] = useState<'prioritize' | 'append'>(
+    'append'
+  );
   const proactivePhraseSessionsRequestedRef = useRef<Set<string>>(new Set());
   const proactivePhraseCacheRef =
     useRef<Map<string, CachedProactivePhraseEntry>>(proactivePhraseAppCache);
@@ -87,7 +85,8 @@ export const useChatDialogProactivePhrases = ({
   }, [resolvedAgent?.id, isOpen]);
 
   useEffect(() => {
-    const targetSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey;
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey;
     if (targetSessionId === proactivePhraseSessionRef.current) {
       return;
     }
@@ -237,7 +236,7 @@ export const useChatDialogProactivePhrases = ({
     const runProactivePhraseFetch = () => {
       requestStarted = true;
       proactivePhraseSessionsRequestedRef.current.add(requestKey);
-      void chatAPI
+      void runtimeAPI
         .getProactiveExamplePhrases(targetSessionId, {
           agentId: targetAgentId,
           limit: PROACTIVE_PHRASE_TARGET_COUNT,
@@ -345,7 +344,9 @@ export const useChatDialogProactivePhrases = ({
   const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
     const proactivePhrases = normalizeExamplePhraseList(proactiveExamplePhrases as any);
     const staticPhrases = normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
-    const fetchedSuggestedPhrases = normalizeExamplePhraseList(suggestedPhrases?.examplePhrases as any);
+    const fetchedSuggestedPhrases = normalizeExamplePhraseList(
+      suggestedPhrases?.examplePhrases as any
+    );
     const seenPhrases = new Set<string>();
     const combined: ExamplePhraseWithTags[] = [];
     for (const phrase of fetchedSuggestedPhrases) {
@@ -393,7 +394,9 @@ export const useChatDialogProactivePhrases = ({
       phrase =>
         !(
           Array.isArray(phrase.tags) &&
-          phrase.tags.some(tag => typeof tag === 'string' && tag.trim().toLowerCase() === 'proactive')
+          phrase.tags.some(
+            tag => typeof tag === 'string' && tag.trim().toLowerCase() === 'proactive'
+          )
         )
     );
 

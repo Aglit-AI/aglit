@@ -1,6 +1,4 @@
 import type { Buffer } from 'node:buffer';
-import { promises as fs } from 'fs';
-import path from 'path';
 import { NextFunction, Response } from 'express';
 import {
   EncryptionKeyAlgorithm,
@@ -19,6 +17,7 @@ import {
 } from '../services/remote/remote-access-service.js';
 import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-api-key-service.js';
 import { resolveAglitReferenceAccessByApiKey } from '../services/package/aglit-reference-api-key-service.js';
+import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service.js';
 import {
   DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
   HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX,
@@ -80,9 +79,6 @@ const DEMO_AGENT_ID = (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() 
 const DEMO_DOMAIN_ROOT =
   (process.env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() || 'demo.aglit.ai';
 const DEMO_ALLOWED_HOSTS = new Set([DEMO_DOMAIN_ROOT, 'localhost', '127.0.0.1', '::1']);
-const PACKAGE_TRACKING_DATABASE = 'package-resources';
-const PACKAGE_REFERENCE_KEY_PREFIX = 'reference:';
-
 const BEARER_PREFIX = 'bearer ';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
@@ -283,7 +279,7 @@ function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
       if (fromReferer) {
         return fromReferer;
       }
-      const fromRefererPath = refererUrl.pathname.match(/^\/remote-access\/workspaces\/([^/?#]+)/);
+      const fromRefererPath = refererUrl.pathname.match(/^\/workspaces\/([^/?#]+)/);
       if (fromRefererPath?.[1]) {
         try {
           return decodeURIComponent(fromRefererPath[1]).trim() || null;
@@ -303,7 +299,7 @@ function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
         ? req.url
         : '';
   if (originalUrl) {
-    const match = originalUrl.match(/^\/remote-access\/workspaces\/([^/?#]+)/);
+    const match = originalUrl.match(/^\/workspaces\/([^/?#]+)/);
     if (match?.[1]) {
       try {
         const decoded = decodeURIComponent(match[1]).trim();
@@ -330,75 +326,7 @@ async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<st
 
   try {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const record = await storageManager.get<{
-      id?: unknown;
-      enabled?: unknown;
-      primaryAssistantAgentId?: unknown;
-      importPrefix?: unknown;
-      defaultsRoot?: unknown;
-      sourcePath?: unknown;
-    }>(PACKAGE_TRACKING_DATABASE, `${PACKAGE_REFERENCE_KEY_PREFIX}${trimmedWorkspaceId}`);
-    if (!record || record.enabled === false) {
-      return null;
-    }
-
-    const importPrefix =
-      typeof record.importPrefix === 'string' && record.importPrefix.trim().length > 0
-        ? record.importPrefix.trim()
-        : '';
-    const toManagedAgentId = (candidate: string): string => {
-      const normalized = normalizeAgentId(candidate);
-      if (!importPrefix || normalized.startsWith(importPrefix)) {
-        return normalized;
-      }
-      return `${importPrefix}${normalized}`;
-    };
-
-    if (
-      typeof record.primaryAssistantAgentId === 'string' &&
-      record.primaryAssistantAgentId.trim().length > 0
-    ) {
-      return toManagedAgentId(record.primaryAssistantAgentId);
-    }
-
-    const defaultsRoot =
-      typeof record.defaultsRoot === 'string' && record.defaultsRoot.trim().length > 0
-        ? record.defaultsRoot.trim()
-        : typeof record.sourcePath === 'string' && record.sourcePath.trim().length > 0
-          ? path.join(record.sourcePath.trim(), 'dist/defaults')
-          : null;
-
-    if (!defaultsRoot) {
-      return null;
-    }
-
-    try {
-      const metadata = JSON.parse(
-        await fs.readFile(path.join(defaultsRoot, 'metadata.json'), 'utf8')
-      ) as { primaryAssistantAgentId?: unknown };
-      if (
-        typeof metadata.primaryAssistantAgentId === 'string' &&
-        metadata.primaryAssistantAgentId.trim().length > 0
-      ) {
-        return toManagedAgentId(metadata.primaryAssistantAgentId);
-      }
-    } catch {
-      // Ignore missing metadata and fall back to exported agents list.
-    }
-
-    try {
-      const agents = JSON.parse(
-        await fs.readFile(path.join(defaultsRoot, 'agents/user-agents.json'), 'utf8')
-      ) as Array<{ id?: unknown }>;
-      const firstAgent = Array.isArray(agents)
-        ? agents.find(agent => typeof agent?.id === 'string' && agent.id.trim().length > 0)
-        : null;
-      if (typeof firstAgent?.id === 'string' && firstAgent.id.trim().length > 0) {
-        return toManagedAgentId(firstAgent.id);
-      }
-    } catch {
-      return null;
-    }
+    return await resolveManagedWorkspacePrimaryAgentId(storageManager, trimmedWorkspaceId);
   } catch (error) {
     console.warn(
       `⚠️ [RemoteAccessSec] Failed to resolve primary assistant for workspace ${trimmedWorkspaceId}:`,
@@ -859,7 +787,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const hasPublicChat = agent?.remotePublicChatEnabled === true;
         const allowDemoPublicChatBypass = requiredType === 'public-chat' && usedDemoAgentFallback;
         const allowWorkspaceScopedPublicChatBypass =
-          requiredType === 'public-chat' && Boolean(requestedReferenceId);
+          requiredType === 'public-chat' &&
+          Boolean(requestedReferenceId) &&
+          !explicitQueryAgentId &&
+          !explicitParamAgentId;
         let hasUserChat = false;
 
         // For user-chat, check the system-level enableAnywhereAccess setting

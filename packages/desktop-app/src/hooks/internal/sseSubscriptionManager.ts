@@ -5,7 +5,7 @@ import {
   SessionPausedAction,
 } from '@aglit-ai/types';
 
-import { chatAPI } from '../../api/chat-api';
+import { runtimeAPI } from '../../api/runtime-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
 import {
   decryptPayload,
@@ -483,7 +483,7 @@ class SSESubscriptionManager {
     }
 
     try {
-      const apiAgentId = chatAPI.instance.getAgentId();
+      const apiAgentId = runtimeAPI.instance.getAgentId();
       if (typeof apiAgentId === 'string' && apiAgentId.trim().length > 0) {
         return apiAgentId.trim();
       }
@@ -685,7 +685,7 @@ class SSESubscriptionManager {
       return;
     }
 
-    if (chatAPI.getContext() === 'public-remote') {
+    if (runtimeAPI.getContext() === 'public-remote') {
       // Public/workspace remote surfaces do not expose active-chats global SSE.
       this.updateConnectionState('disconnected');
       return;
@@ -782,8 +782,8 @@ class SSESubscriptionManager {
       };
 
       try {
-        // Use ChatAPI for consistent URL generation across all contexts
-        let url = chatAPI.getActiveSessionsStreamUrl();
+        // Use RuntimeAPI for consistent URL generation across all contexts
+        let url = runtimeAPI.getActiveSessionsStreamUrl();
 
         if (urlNeedsSigning(url)) {
           try {
@@ -794,11 +794,11 @@ class SSESubscriptionManager {
         }
         const resolvedAgentId = this.resolveAgentIdHeader();
 
-        // Use ChatAPI for consistent header construction including:
+        // Use RuntimeAPI for consistent header construction including:
         // - OAuth authorization headers
         // - 2FA session token (X-Aglit-Remote-Session)
         // - Public chat API key
-        const headers = await chatAPI.getRequestHeaders('GET', undefined, {
+        const headers = await runtimeAPI.getRequestHeaders('GET', undefined, {
           agentId: resolvedAgentId || undefined,
         });
         headers['Accept'] = 'text/event-stream';

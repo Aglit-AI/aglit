@@ -9,6 +9,7 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
   type TranslationKey,
+  buildWorkspaceReferenceIconPath,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
 
@@ -30,7 +31,12 @@ import {
 } from './components/setup/ProviderSetupDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
 import { SecureImage } from './components/shared/SecureMedia';
-import { getApiBaseUrl, getScopedPackageResourceUrl } from './config/api';
+import {
+  getApiBaseUrl,
+  getScopedPackageResourceUrl,
+  isRemotePublicChatPagePath,
+  isRemoteWorkspacePagePath,
+} from './config/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -70,12 +76,7 @@ import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { type SetupStepKey } from './utils/setupChecks';
-import {
-  type PlanCardId,
-  getUserTierFromPlan,
-  isPaidPlan,
-  toPlanCardId,
-} from './utils/subscriptionPlans';
+import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -193,7 +194,7 @@ const resolveWorkspaceLogoSrc = (workspaceId?: string, companyLogoUrl?: string):
     return null;
   }
   return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/icon`,
+    buildWorkspaceReferenceIconPath(normalizedReferenceId),
     normalizedReferenceId
   );
 };
@@ -244,18 +245,22 @@ const canAccessView = (
 interface AppProps {
   remoteScoped?: boolean;
   initialView?: View;
+  hideRemoteWorkspaceBanner?: boolean;
 }
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
-export default function App({ remoteScoped = false, initialView }: AppProps = {}) {
+export default function App({
+  remoteScoped = false,
+  initialView,
+  hideRemoteWorkspaceBanner = false,
+}: AppProps = {}) {
   const { t } = useTypedTranslation();
   const { coolingActive } = useRendererCoolingMode();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(false);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
-  const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     if (typeof window === 'undefined') {
       return true;
@@ -469,10 +474,8 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   const isPublicRemoteContext =
     typeof window !== 'undefined' &&
     (((window as any).__CHAT_MODE__ === 'public' ||
-      window.location.pathname === '/remote-access/public' ||
-      window.location.pathname.startsWith('/remote-access/public/') ||
-      window.location.pathname === '/remote-access/workspaces' ||
-      window.location.pathname.startsWith('/remote-access/workspaces/')) ??
+      isRemotePublicChatPagePath(window.location.pathname) ||
+      isRemoteWorkspacePagePath(window.location.pathname)) ??
       false);
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
@@ -2386,39 +2389,8 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   );
   const showWorkspaceBanner =
     Boolean(activeWorkspaceAccess && activeWorkspaceBannerText) &&
+    !hideRemoteWorkspaceBanner &&
     (currentView === 'new-chat' || currentView === 'home');
-  const currentWorkspacePlan = useMemo(() => toPlanCardId(subscription.plan), [subscription.plan]);
-  const formatPlanLabel = useCallback(
-    (planId: PlanCardId): string => {
-      switch (planId) {
-        case 'Business':
-          return t('common.plans.business.name');
-        case 'EnterpriseBasic':
-          return t('common.plans.enterpriseBasic.name');
-        case 'EnterprisePro':
-          return t('common.plans.enterprisePro.name');
-        case 'Pro':
-          return t('common.plans.pro.name');
-        default:
-          return t('common.plans.free.name');
-      }
-    },
-    [t]
-  );
-  const workspaceHeaderPlans = useMemo(
-    () =>
-      (['Free', 'Business', 'EnterpriseBasic', 'EnterprisePro'] as const).map(planId => ({
-        id: planId,
-        label: formatPlanLabel(planId),
-      })),
-    [formatPlanLabel]
-  );
-  const canUpgradeWorkspacePlan = currentWorkspacePlan !== 'EnterprisePro';
-  const showCompactWorkspacePlanStatus = remoteScoped;
-  const isSharedComputerFreeTrial =
-    remoteScoped && isPublicRemoteContext && currentWorkspacePlan === 'Free';
-  const sharedComputerTrialDisclaimer =
-    'You are using a shared computer that others may be able to see. Do not include sensitive information on it. Upgrade your plan for your own remote desktops or purchase a license to run the application on your own computer.';
 
   const handleNavigateToAgents = useCallback(() => {
     handleSidebarClick('agents');
@@ -2593,73 +2565,6 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
                           <div className="truncate text-xs font-semibold uppercase tracking-wide text-cyan-100">
                             {activeWorkspaceBannerText ?? ''}
                           </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {showCompactWorkspacePlanStatus ? (
-                            isSharedComputerFreeTrial ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setShowWorkspacePlanUpgradeDialog(true)}
-                                  className="rounded-md border border-cyan-300/65 bg-cyan-400/25 px-2.5 py-1 text-[11px] font-semibold text-cyan-50 shadow-[0_0_18px_rgb(34_211_238_/_0.22)] transition hover:bg-cyan-400/35 animate-[pulse_2.2s_ease-in-out_infinite]"
-                                >
-                                  Upgrade to Company Plan
-                                </button>
-                                <div className="group relative">
-                                  <button
-                                    type="button"
-                                    className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-cyan-400/55 bg-slate-900/55 text-[10px] leading-none text-cyan-100"
-                                    aria-label={sharedComputerTrialDisclaimer}
-                                  >
-                                    ?
-                                  </button>
-                                  <div className="pointer-events-none absolute right-0 top-[calc(100%+6px)] z-50 hidden w-72 rounded-md border border-cyan-400/45 bg-slate-950/95 p-2 text-[10px] font-medium leading-4 text-cyan-50 shadow-[0_10px_30px_rgba(2,6,23,0.6)] group-hover:block group-focus-within:block">
-                                    {sharedComputerTrialDisclaimer}
-                                  </div>
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="rounded-full border border-cyan-400/50 bg-slate-900/55 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-100">
-                                {formatPlanLabel(currentWorkspacePlan)}
-                              </span>
-                            )
-                          ) : (
-                            <div className="hidden max-w-[52vw] items-center gap-1 overflow-x-auto pb-0.5 md:flex">
-                              {workspaceHeaderPlans.map(plan => {
-                                const isActive = plan.id === currentWorkspacePlan;
-                                return (
-                                  <span
-                                    key={plan.id}
-                                    className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                                      isActive
-                                        ? 'border-cyan-300/70 bg-cyan-400/20 text-cyan-50'
-                                        : 'border-cyan-500/35 bg-slate-900/45 text-cyan-100/85'
-                                    }`}
-                                  >
-                                    {plan.label}
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {canUpgradeWorkspacePlan && !isSharedComputerFreeTrial ? (
-                            <button
-                              type="button"
-                              onClick={() => setShowWorkspacePlanUpgradeDialog(true)}
-                              className="rounded-md border border-cyan-500/40 bg-slate-900/50 px-2.5 py-1 text-[11px] font-medium text-cyan-100 hover:bg-slate-900/75"
-                            >
-                              {t('common.plans.upgrade')}
-                            </button>
-                          ) : null}
-                          {!remoteScoped ? (
-                            <button
-                              type="button"
-                              onClick={clearActiveWorkspaceAccess}
-                              className="rounded-md border border-cyan-500/40 bg-slate-900/60 px-2.5 py-1 text-[11px] text-cyan-100 hover:bg-slate-900"
-                            >
-                              Exit scoped mode
-                            </button>
-                          ) : null}
                         </div>
                       </div>
                     ) : null}

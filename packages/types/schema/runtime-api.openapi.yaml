@@ -1,17 +1,17 @@
 # =============================================================================
-# Chat API - Base Schema
+# Runtime API - Base Schema
 # =============================================================================
 # Core chat operations shared across Desktop, User Remote, and Public contexts.
 # This is the base schema - see remote-user-api.yaml and remote-public-api.yaml
 # for context-specific extensions.
 #
 # To regenerate types:
-#   node scripts/sync/sync-chat-api.js
+#   node scripts/sync/sync-runtime-api.js
 # =============================================================================
 
 openapi: 3.1.0
 info:
-  title: Aglit Chat API (Base)
+  title: Aglit Runtime API (Base)
   version: 1.0.0
   description: |
     Core API for chat operations. This base schema defines shared routes

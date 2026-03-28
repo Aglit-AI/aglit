@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   getApiUrl,
-  getPublicChatApiKey,
+  getPublicRuntimeApiKey,
   getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  isRemotePublicChatPagePath,
   isRemoteUserChat,
+  isRemoteWorkspacePagePath,
 } from '../../../config/api';
 import { p1_terminalTools } from '../../../generated/tool-client';
 import {
@@ -72,12 +74,7 @@ const isPublicRemoteTerminalSurface = (): boolean => {
     return false;
   }
   const pathname = window.location?.pathname ?? '';
-  return (
-    pathname === '/remote-access/public' ||
-    pathname.startsWith('/remote-access/public/') ||
-    pathname === '/remote-access/workspaces' ||
-    pathname.startsWith('/remote-access/workspaces/')
-  );
+  return isRemotePublicChatPagePath(pathname) || isRemoteWorkspacePagePath(pathname);
 };
 
 export const resolveTerminalSessionIdentifier = ({
@@ -268,9 +265,9 @@ export function useTerminalStream({
             ...getRemoteUserAuthHeaders(),
           };
           if (isPublicRemoteTerminalSurface()) {
-            const publicChatApiKey = getPublicChatApiKey();
-            if (publicChatApiKey && !headers['x-api-key']) {
-              headers['x-api-key'] = publicChatApiKey;
+            const publicRuntimeApiKey = getPublicRuntimeApiKey();
+            if (publicRuntimeApiKey && !headers['x-api-key']) {
+              headers['x-api-key'] = publicRuntimeApiKey;
             }
             const ownerToken = getPublicChatSessionOwnerToken(sessionId);
             if (ownerToken && !headers['x-aglit-session-owner']) {

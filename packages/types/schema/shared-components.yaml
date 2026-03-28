@@ -1,11 +1,11 @@
 # =============================================================================
 # Shared Components
 # =============================================================================
-# Common types used across multiple API schemas (Chat API, Tool Schemas).
+# Common types used across multiple API schemas (Runtime API, Tool Schemas).
 # This is the single source of truth for shared types to avoid duplication.
 #
 # To regenerate types:
-#   node scripts/sync/sync-chat-api.js
+#   node scripts/sync/sync-runtime-api.js
 # =============================================================================
 
 $defs:
@@ -23,7 +23,7 @@ $defs:
     description: Chat session identifier
 
   # ---------------------------------------------------------------------------
-  # Agent Types (Shared across Chat API and Tool Schemas)
+  # Agent Types (Shared across Runtime API and Tool Schemas)
   # ---------------------------------------------------------------------------
   AgentSummary:
     type: object

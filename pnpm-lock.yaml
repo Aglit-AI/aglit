@@ -177,6 +177,9 @@ importers:
       '@aglit-ai/default-workspace':
         specifier: workspace:*
         version: link:../default-workspace
+      '@aglit-ai/public-api-client':
+        specifier: workspace:*
+        version: link:../public-api-client
       '@aglit-ai/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -660,6 +663,9 @@ importers:
 
   packages/mobile-app:
     dependencies:
+      '@aglit-ai/public-api-client':
+        specifier: workspace:*
+        version: link:../public-api-client
       '@aglit-ai/types':
         specifier: workspace:*
         version: file:packages/types(zod@4.3.6)
@@ -846,6 +852,19 @@ importers:
         specifier: ^4.42.1
         version: 4.67.0(@cloudflare/workers-types@4.20260228.0)
 
+  packages/public-api-client:
+    dependencies:
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: file:packages/types(zod@4.3.6)
+    devDependencies:
+      prettier:
+        specifier: ^3.6.2
+        version: 3.8.1
+      typescript:
+        specifier: ^5.5.4
+        version: 5.9.3
+
   packages/safari-extension: {}
 
   packages/sdk:
@@ -951,6 +970,9 @@ importers:
 
   packages/web-app:
     dependencies:
+      '@aglit-ai/public-api-client':
+        specifier: workspace:*
+        version: link:../public-api-client
       '@aglit-ai/shared-ui':
         specifier: workspace:*
         version: link:../shared-ui

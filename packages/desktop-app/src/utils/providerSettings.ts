@@ -11,6 +11,7 @@ import {
   resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { typedApi } from '../api/desktop-api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 
 type ProviderSettings = ProviderModelSettings & {
   chatProvider: Provider;
@@ -19,6 +20,8 @@ type ProviderSettings = ProviderModelSettings & {
   visionModel?: string;
   avatarScene?: string;
   developerModeEnabled?: boolean;
+  isDemoComputer?: boolean;
+  demoModeEnabled?: boolean;
   toolApprovalMode?: 'all' | 'read_only' | 'none';
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
@@ -105,6 +108,8 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
   visionModel: DEFAULT_MODEL_SELECTION,
   aglitRouteTargets: getAglitRouteTargets(null),
   developerModeEnabled: false,
+  isDemoComputer: false,
+  demoModeEnabled: false,
   toolApprovalMode: 'all',
   proactiveAgentModeEnabled: false,
   wakeWordSummonEnabled: false,
@@ -119,15 +124,9 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
 });
 
 export async function fetchProviderSettings(): Promise<ProviderSettings> {
-  if (typeof window !== 'undefined') {
-    const chatMode = (window as any).__CHAT_MODE__;
-    const isRemoteScoped =
-      chatMode === 'public' ||
-      chatMode === 'user' ||
-      window.location?.pathname?.includes('/remote-access/');
-    if (isRemoteScoped) {
-      return buildDefaultProviderSettings();
-    }
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled && !runtime.capabilities.canReadUserSettings) {
+    return buildDefaultProviderSettings();
   }
 
   try {
@@ -222,6 +221,8 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
           ? response.settings.toolApprovalMode
           : 'all';
       const developerModeEnabled = (response.settings as any).developerModeEnabled === true;
+      const isDemoComputer = (response.settings as any).isDemoComputer === true;
+      const demoModeEnabled = (response.settings as any).demoModeEnabled === true;
       const proactiveAgentModeEnabled = response.settings.proactiveAgentModeEnabled === true;
       const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;
       const interactiveLearningEnabled = response.settings.interactiveLearningEnabled === true;
@@ -243,6 +244,8 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         avatarModel: avatarModel ?? undefined,
         avatarScene: avatarScene ?? undefined,
         developerModeEnabled,
+        isDemoComputer,
+        demoModeEnabled,
         toolApprovalMode,
         proactiveAgentModeEnabled,
         wakeWordSummonEnabled,

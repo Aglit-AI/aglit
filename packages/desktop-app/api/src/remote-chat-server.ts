@@ -286,20 +286,16 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       },
     } satisfies Parameters<typeof express.static>[1];
 
-    [
-      '/remote-access/public/assets',
-      '/remote-access/user/assets',
-      '/remote-access/workspaces/assets',
-    ].forEach(mountPoint => {
+    ['/chats/assets', '/remote-access/user/assets', '/workspaces/assets'].forEach(mountPoint => {
       app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
     });
   }
 
-  const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
+  const { staticRouter: publicChatStaticRouter, apiRouter: publicRuntimeApiRouter } =
     createRemoteAccessPublicChatRouters();
-  const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceChatApiRouter } =
+  const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
     createRemoteAccessWorkspaceChatRouters();
-  const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
+  const { staticRouter: userChatStaticRouter, apiRouter: userRuntimeApiRouter } =
     createRemoteAccessUserChatRouters();
 
   const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
@@ -326,55 +322,9 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     });
   };
 
-  const redirectWorkspaceScopedPublicAlias = (req: any, res: any, next: NextFunction) => {
-    const rawUrl = req.originalUrl || req.url || '';
-    try {
-      const parsed = new URL(rawUrl, 'http://localhost');
-      const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || '';
-      if (!workspaceId) {
-        return next();
-      }
-      if (!rawUrl.includes('/api')) {
-        parsed.searchParams.delete('workspaceId');
-        const query = parsed.searchParams.toString();
-        return res.redirect(
-          307,
-          `/remote-access/workspaces/${encodeURIComponent(workspaceId)}${query ? `?${query}` : ''}${parsed.hash}`
-        );
-      }
-      return res.redirect(
-        307,
-        rawUrl.replace(/^\/remote-access\/public(?=\/|$)/, '/remote-access/workspaces')
-      );
-    } catch {
-      return next();
-    }
-  };
-
-  app.get('/remote-access/workspace', (req, res) =>
-    res.redirect(
-      308,
-      (req.originalUrl || req.url || '').replace(
-        /^\/remote-access\/workspace(?=\/|$)/,
-        '/remote-access/workspaces'
-      )
-    )
-  );
-  app.use('/remote-access/workspace', (req, res) =>
-    res.redirect(
-      308,
-      (req.originalUrl || req.url || '').replace(
-        /^\/remote-access\/workspace(?=\/|$)/,
-        '/remote-access/workspaces'
-      )
-    )
-  );
-
-  app.get('/remote-access/public', redirectWorkspaceScopedPublicAlias);
-  app.use('/remote-access/public', redirectWorkspaceScopedPublicAlias);
-  app.use('/remote-access/public/api', publicChatApiRouter);
-  app.use('/remote-access/public', publicChatStaticRouter);
+  app.use('/remote-access/public/api', publicRuntimeApiRouter);
   app.get('/chats', remoteChatSecurity, servePublicChatPage);
+  app.get('/chats/:sessionId', remoteChatSecurity, servePublicChatPage);
 
   const redirectWorkspaceScopedUserAlias = (req: any, res: any, next: NextFunction) => {
     const rawUrl = req.originalUrl || req.url || '';
@@ -385,21 +335,18 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       if (!workspaceId || explicitAgentId) {
         return next();
       }
-      return res.redirect(
-        307,
-        rawUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/remote-access/workspaces')
-      );
+      return res.redirect(307, rawUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/workspaces'));
     } catch {
       return next();
     }
   };
 
-  app.use('/remote-access/workspaces/api', workspaceChatApiRouter);
-  app.use('/remote-access/workspaces', workspaceChatStaticRouter);
+  app.use('/remote-access/workspaces/api', workspaceRuntimeApiRouter);
+  app.use('/workspaces', workspaceChatStaticRouter);
 
   app.get('/remote-access/user', redirectWorkspaceScopedUserAlias);
   app.use('/remote-access/user', redirectWorkspaceScopedUserAlias);
-  app.use('/remote-access/user/api', userChatApiRouter);
+  app.use('/remote-access/user/api', userRuntimeApiRouter);
   app.use('/remote-access/user', userChatStaticRouter);
 
   const proxyApprovalRoute = (mountPath: string) => {
@@ -595,7 +542,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     remoteChatSecurity,
     async (req, res, next) => {
       req.url = `/agents/${req.params.agentId}/chat-config`;
-      publicChatApiRouter(req, res, next);
+      publicRuntimeApiRouter(req, res, next);
     }
   );
 
@@ -619,7 +566,8 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       success: true,
       server: 'remote-chat',
       endpoints: {
-        publicChat: '/remote-access/public',
+        publicChat: '/chats',
+        workspaceChat: '/workspaces/:workspaceId',
         userChat: '/remote-access/user',
       },
     });

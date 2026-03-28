@@ -1,5 +1,5 @@
 type StoredValues = {
-  publicChatApiKey: string | null;
+  publicRuntimeApiKey: string | null;
   publicChatAuthSessionId: string | null;
   publicChatOwnerTokens: Record<string, string>;
   remoteSessionToken: string | null;
@@ -12,7 +12,7 @@ type StoredValues = {
 };
 
 const stored: StoredValues = {
-  publicChatApiKey: null,
+  publicRuntimeApiKey: null,
   publicChatAuthSessionId: null,
   publicChatOwnerTokens: {},
   remoteSessionToken: null,
@@ -48,14 +48,14 @@ export const getApiUrl = (path: string = ''): string => {
   return `${stored.apiBaseUrl.replace(/\/$/, '')}${normalized}`;
 };
 
-export const setPublicChatApiKey = (apiKey: string | null | undefined): void => {
-  stored.publicChatApiKey = apiKey?.trim() || null;
+export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void => {
+  stored.publicRuntimeApiKey = apiKey?.trim() || null;
 };
 
-export const getPublicChatApiKey = (): string | null => stored.publicChatApiKey;
+export const getPublicRuntimeApiKey = (): string | null => stored.publicRuntimeApiKey;
 
-export const clearPublicChatApiKey = (): void => {
-  stored.publicChatApiKey = null;
+export const clearPublicRuntimeApiKey = (): void => {
+  stored.publicRuntimeApiKey = null;
 };
 
 export const setPublicChatAuthSessionId = (sessionId: string | null | undefined): void => {

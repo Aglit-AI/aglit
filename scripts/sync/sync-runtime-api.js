@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 
 /**
- * Generates TypeScript types from the Chat API OpenAPI schemas.
+ * Generates TypeScript types from the Runtime API OpenAPI schemas.
  *
- * Usage: node scripts/sync/sync-chat-api.js
+ * Usage: node scripts/sync/sync-runtime-api.js
  *
  * Generates:
- *   - packages/types/src/generated/chat-api-types.ts
+ *   - packages/types/src/generated/runtime-api-types.ts
  *
  * Schemas:
- *   - chat-api.openapi.yaml (base)
+ *   - runtime-api.openapi.yaml (base)
  *   - remote-user-api.openapi.yaml (extends base with user-only routes)
  *   - remote-public-api.openapi.yaml (subset for public access)
  */
@@ -20,11 +20,11 @@ const yaml = require('yaml');
 
 const rootDir = path.resolve(__dirname, '..', '..');
 const schemaDir = path.join(rootDir, 'packages/types/schema');
-const typeOutputPath = path.join(rootDir, 'packages/types/src/generated/chat-api-types.ts');
+const typeOutputPath = path.join(rootDir, 'packages/types/src/generated/runtime-api-types.ts');
 
 // Schema files
 const apiSchemaPath = path.join(schemaDir, 'api.openapi.yaml');
-const baseSchemaPath = path.join(schemaDir, 'chat-api.openapi.yaml');
+const baseSchemaPath = path.join(schemaDir, 'runtime-api.openapi.yaml');
 const userSchemaPath = path.join(schemaDir, 'remote-user-api.openapi.yaml');
 const publicSchemaPath = path.join(schemaDir, 'remote-public-api.openapi.yaml');
 const workspaceSchemaPath = path.join(schemaDir, 'remote-workspace-api.openapi.yaml');
@@ -48,14 +48,14 @@ const decodeJsonPointer = (pointer) => {
 const resolveRef = (ref, schemas, allSpecs) => {
   if (!ref) return null;
 
-  // Cross-file reference like 'chat-api.openapi.yaml#/paths/~1chats~1init'
+  // Cross-file reference like 'runtime-api.openapi.yaml#/paths/~1chats~1init'
   if (ref.includes('.yaml#')) {
     const [fileName, pointer] = ref.split('#');
     const specName = fileName.replace('.openapi.yaml', '').replace('.yaml', '');
 
     // Get the referenced spec
     let targetSpec = allSpecs.base;
-    if (specName === 'chat-api') targetSpec = allSpecs.base;
+    if (specName === 'runtime-api') targetSpec = allSpecs.base;
     else if (specName === 'remote-user-api') targetSpec = allSpecs.user;
     else if (specName === 'remote-public-api') targetSpec = allSpecs.public;
     else if (specName === 'remote-workspace-api') targetSpec = allSpecs.workspace;
@@ -318,6 +318,54 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
   return lines.join('\n');
 };
 
+const getOperationInputTypeName = op => {
+  const hasRequestBody = Boolean(op.requestBody?.content?.['application/json']?.schema);
+  const hasParameters = Array.isArray(op.parameters) && op.parameters.length > 0;
+  return hasRequestBody || hasParameters ? `${capitalize(op.operationId)}Input` : 'Record<string, never>';
+};
+
+const getOperationOutputTypeName = op => {
+  const successResponse = op.responses?.['200'];
+  if (!successResponse?.content?.['application/json']?.schema) {
+    return 'unknown';
+  }
+  return `${capitalize(op.operationId)}Output`;
+};
+
+const buildOperationTypeMaps = operations => {
+  const lines = [];
+  const uniqueOps = new Map();
+  for (const op of operations) {
+    if (!uniqueOps.has(op.operationId)) {
+      uniqueOps.set(op.operationId, op);
+    }
+  }
+
+  lines.push('// =============================================================================');
+  lines.push('// Operation Contracts');
+  lines.push('// =============================================================================');
+  lines.push('');
+  lines.push('/** Strongly typed request payload per Runtime API operation. */');
+  lines.push('export interface RuntimeApiInputMap {');
+  for (const [opId, op] of uniqueOps) {
+    lines.push(`  ${opId}: ${getOperationInputTypeName(op)};`);
+  }
+  lines.push('}');
+  lines.push('');
+  lines.push('/** Strongly typed response payload per Runtime API operation. */');
+  lines.push('export interface RuntimeApiOutputMap {');
+  for (const [opId, op] of uniqueOps) {
+    lines.push(`  ${opId}: ${getOperationOutputTypeName(op)};`);
+  }
+  lines.push('}');
+  lines.push('');
+  lines.push('export type RuntimeApiInput<K extends RuntimeApiEndpointType> = RuntimeApiInputMap[K];');
+  lines.push('export type RuntimeApiOutput<K extends RuntimeApiEndpointType> = RuntimeApiOutputMap[K];');
+  lines.push('');
+
+  return lines.join('\n');
+};
+
 const buildEndpointEnum = (allOperations) => {
   const lines = [];
 
@@ -333,7 +381,7 @@ const buildEndpointEnum = (allOperations) => {
   lines.push('// Chat Endpoints');
   lines.push('// =============================================================================');
   lines.push('');
-  lines.push('export const ChatApiEndpoint = {');
+  lines.push('export const RuntimeApiEndpoint = {');
 
   for (const [opId] of uniqueOps) {
     const key = opId.replace(/([A-Z])/g, '_$1').toUpperCase();
@@ -342,11 +390,11 @@ const buildEndpointEnum = (allOperations) => {
 
   lines.push('} as const;');
   lines.push('');
-  lines.push('export type ChatApiEndpointType = typeof ChatApiEndpoint[keyof typeof ChatApiEndpoint];');
+  lines.push('export type RuntimeApiEndpointType = typeof RuntimeApiEndpoint[keyof typeof RuntimeApiEndpoint];');
   lines.push('');
 
   // Endpoint metadata
-  lines.push('export const CHAT_API_ENDPOINTS: Record<ChatApiEndpointType, {');
+  lines.push('export const RUNTIME_API_ENDPOINTS: Record<RuntimeApiEndpointType, {');
   lines.push('  method: string;');
   lines.push('  path: string;');
   lines.push('}> = {');
@@ -393,7 +441,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('export const REMOTE_ACCESS_PREFIXES = {');
   lines.push("  user: '/remote-access/user/api',");
   lines.push("  public: '/remote-access/public/api',");
-  lines.push("  workspace: '/remote-access/workspace/api',");
+  lines.push("  workspace: '/remote-access/workspaces/api',");
   lines.push('} as const;');
   lines.push('');
   lines.push('export type RemoteAccessContext = keyof typeof REMOTE_ACCESS_PREFIXES;');
@@ -405,7 +453,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('');
 
   // Base routes (available in all contexts)
-  lines.push('/** Routes available in the base Chat API (desktop) */');
+  lines.push('/** Routes available in the base Runtime API (desktop) */');
   lines.push('export const BASE_ROUTES: Array<{ method: string; path: string }> = [');
   for (const op of baseOps) {
     lines.push(`  { method: '${op.method}', path: '${op.path}' },`);
@@ -476,8 +524,8 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('}');
   lines.push('');
 
-  lines.push('/** Route definitions for all Chat API endpoints */');
-  lines.push('export const CHAT_API_ROUTE_DEFS: Record<ChatApiEndpointType, RouteDefinition> = {');
+  lines.push('/** Route definitions for all Runtime API endpoints */');
+  lines.push('export const RUNTIME_API_ROUTE_DEFS: Record<RuntimeApiEndpointType, RouteDefinition> = {');
 
   for (const [opId, op] of uniqueOps) {
     const expressPath = toExpressPath(op.path);
@@ -522,6 +570,65 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
 
   lines.push('}');
   lines.push('');
+  lines.push('const getRuntimeApiPathParamsFromInput = <K extends RuntimeApiEndpointType>(');
+  lines.push('  operationId: K,');
+  lines.push('  input: RuntimeApiInput<K>');
+  lines.push('): RouteParams[K] => {');
+  lines.push('  const def = RUNTIME_API_ROUTE_DEFS[operationId];');
+  lines.push('  const inputRecord = (input ?? {}) as Record<string, unknown>;');
+  lines.push('  const params: Record<string, string> = {};');
+  lines.push('  for (const key of def.params) {');
+  lines.push('    const value = inputRecord[key];');
+  lines.push('    if (value === undefined || value === null) {');
+  lines.push("      throw new Error(`Missing required path parameter '${key}' for operation '${operationId}'`);");
+  lines.push('    }');
+  lines.push('    params[key] = String(value);');
+  lines.push('  }');
+  lines.push('  return params as RouteParams[K];');
+  lines.push('};');
+  lines.push('');
+  lines.push('const getRuntimeApiQueryFromInput = <K extends RuntimeApiEndpointType>(');
+  lines.push('  operationId: K,');
+  lines.push('  input: RuntimeApiInput<K>');
+  lines.push('): RuntimeApiQueryParams | undefined => {');
+  lines.push('  const def = RUNTIME_API_ROUTE_DEFS[operationId];');
+  lines.push("  if (def.method !== 'GET' && def.method !== 'DELETE') {");
+  lines.push('    return undefined;');
+  lines.push('  }');
+  lines.push('  const inputRecord = (input ?? {}) as Record<string, unknown>;');
+  lines.push('  const query: RuntimeApiQueryParams = {};');
+  lines.push('  for (const [key, value] of Object.entries(inputRecord)) {');
+  lines.push("    if (def.params.includes(key) || key === 'body' || value === undefined || value === null) {");
+  lines.push('      continue;');
+  lines.push('    }');
+  lines.push("    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {");
+  lines.push('      query[key] = value;');
+  lines.push('    }');
+  lines.push('  }');
+  lines.push('  return Object.keys(query).length > 0 ? query : undefined;');
+  lines.push('};');
+  lines.push('');
+  lines.push('export const getRuntimeApiRequestBodyFromInput = <K extends RuntimeApiEndpointType>(');
+  lines.push('  operationId: K,');
+  lines.push('  input: RuntimeApiInput<K>');
+  lines.push('): unknown => {');
+  lines.push('  const def = RUNTIME_API_ROUTE_DEFS[operationId];');
+  lines.push("  if (def.method === 'GET') {");
+  lines.push('    return undefined;');
+  lines.push('  }');
+  lines.push('  const inputRecord = (input ?? {}) as Record<string, unknown>;');
+  lines.push("  if ('body' in inputRecord) {");
+  lines.push("    return inputRecord.body === undefined ? undefined : inputRecord.body;");
+  lines.push('  }');
+  lines.push('  const bodyEntries = Object.entries(inputRecord).filter(([key, value]) => {');
+  lines.push("    return !def.params.includes(key) && value !== undefined;");
+  lines.push('  });');
+  lines.push('  if (bodyEntries.length === 0) {');
+  lines.push('    return undefined;');
+  lines.push('  }');
+  lines.push('  return Object.fromEntries(bodyEntries);');
+  lines.push('};');
+  lines.push('');
 
   // Build path helper function
   lines.push('// =============================================================================');
@@ -529,18 +636,18 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('// =============================================================================');
   lines.push('');
   lines.push('/**');
-  lines.push(' * Build a path for a Chat API endpoint with type-safe parameters.');
-  lines.push(' * @param operationId - The operation ID from ChatApiEndpoint');
+  lines.push(' * Build a path for a Runtime API endpoint with type-safe parameters.');
+  lines.push(' * @param operationId - The operation ID from RuntimeApiEndpoint');
   lines.push(' * @param params - Path parameters (type-checked per operation)');
   lines.push(' * @param context - Optional context for remote access paths');
   lines.push(' * @returns The built path with parameters substituted');
   lines.push(' */');
-  lines.push('export function buildChatApiPath<K extends ChatApiEndpointType>(');
+  lines.push('export function buildRuntimeApiPath<K extends RuntimeApiEndpointType>(');
   lines.push('  operationId: K,');
   lines.push('  params: RouteParams[K],');
   lines.push('  context?: RemoteAccessContext');
   lines.push('): string {');
-  lines.push('  const def = CHAT_API_ROUTE_DEFS[operationId];');
+  lines.push('  const def = RUNTIME_API_ROUTE_DEFS[operationId];');
   lines.push('  let path = def.expressPath;');
   lines.push('');
   lines.push('  // Substitute parameters');
@@ -556,6 +663,193 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('  return path;');
   lines.push('}');
   lines.push('');
+  lines.push('export function buildRuntimeApiPathFromInput<K extends RuntimeApiEndpointType>(');
+  lines.push('  operationId: K,');
+  lines.push('  input: RuntimeApiInput<K>,');
+  lines.push('  context?: RemoteAccessContext');
+  lines.push('): string {');
+  lines.push('  return buildRuntimeApiPath(operationId, getRuntimeApiPathParamsFromInput(operationId, input), context);');
+  lines.push('}');
+  lines.push('');
+  lines.push('export type RuntimeApiQueryValue = string | number | boolean | null | undefined;');
+  lines.push('export type RuntimeApiQueryParams = Record<string, RuntimeApiQueryValue>;');
+  lines.push('');
+  lines.push('const appendRuntimeApiQuery = (path: string, query?: RuntimeApiQueryParams): string => {');
+  lines.push('  if (!query) {');
+  lines.push('    return path;');
+  lines.push('  }');
+  lines.push('');
+  lines.push('  const params = new URLSearchParams();');
+  lines.push('  for (const [key, value] of Object.entries(query)) {');
+  lines.push('    if (value === undefined || value === null) {');
+  lines.push('      continue;');
+  lines.push('    }');
+  lines.push('    params.set(key, String(value));');
+  lines.push('  }');
+  lines.push('');
+  lines.push('  const queryString = params.toString();');
+  lines.push('  return queryString ? `${path}?${queryString}` : path;');
+  lines.push('};');
+  lines.push('');
+  lines.push('const trimTrailingSlash = (value: string): string => value.replace(/\\/+$/, \'\');');
+  lines.push('');
+  lines.push('export function buildRuntimeApiUrl<K extends RuntimeApiEndpointType>(');
+  lines.push('  operationId: K,');
+  lines.push('  params: RouteParams[K],');
+  lines.push('  options?: {');
+  lines.push('    context?: RemoteAccessContext;');
+  lines.push('    query?: RuntimeApiQueryParams;');
+  lines.push('    baseUrl?: string;');
+  lines.push('  }');
+  lines.push('): string {');
+  lines.push('  const path = appendRuntimeApiQuery(');
+  lines.push('    buildRuntimeApiPath(operationId, params, options?.context),');
+  lines.push('    options?.query');
+  lines.push('  );');
+  lines.push('  const baseUrl = typeof options?.baseUrl === \'string\' ? options.baseUrl.trim() : \'\';');
+  lines.push('  if (!baseUrl) {');
+  lines.push('    return path;');
+  lines.push('  }');
+  lines.push('  return `${trimTrailingSlash(baseUrl)}${path.startsWith(\'/\') ? path : `/${path}`}`;');
+  lines.push('}');
+  lines.push('');
+  lines.push('export function buildRuntimeApiUrlFromInput<K extends RuntimeApiEndpointType>(');
+  lines.push('  operationId: K,');
+  lines.push('  input: RuntimeApiInput<K>,');
+  lines.push('  options?: {');
+  lines.push('    context?: RemoteAccessContext;');
+  lines.push('    query?: RuntimeApiQueryParams;');
+  lines.push('    baseUrl?: string;');
+  lines.push('  }');
+  lines.push('): string {');
+  lines.push('  const queryFromInput = getRuntimeApiQueryFromInput(operationId, input);');
+  lines.push('  const mergedQuery = {');
+  lines.push('    ...(queryFromInput ?? {}),');
+  lines.push('    ...(options?.query ?? {}),');
+  lines.push('  };');
+  lines.push('  const path = appendRuntimeApiQuery(');
+  lines.push('    buildRuntimeApiPathFromInput(operationId, input, options?.context),');
+  lines.push('    Object.keys(mergedQuery).length > 0 ? mergedQuery : undefined');
+  lines.push('  );');
+  lines.push('  const baseUrl = typeof options?.baseUrl === \'string\' ? options.baseUrl.trim() : \'\';');
+  lines.push('  if (!baseUrl) {');
+  lines.push('    return path;');
+  lines.push('  }');
+  lines.push('  return `${trimTrailingSlash(baseUrl)}${path.startsWith(\'/\') ? path : `/${path}`}`;');
+  lines.push('}');
+  lines.push('');
+  lines.push('export interface RuntimeApiPreparedRequest<K extends RuntimeApiEndpointType> {');
+  lines.push('  operationId: K;');
+  lines.push('  method: RouteDefinition[\'method\'];');
+  lines.push('  path: string;');
+  lines.push('  url: string;');
+  lines.push('  body?: unknown;');
+  lines.push('  input: RuntimeApiInput<K>;');
+  lines.push('}');
+  lines.push('');
+  lines.push('export type RuntimeApiTransport = <K extends RuntimeApiEndpointType>(');
+  lines.push('  request: RuntimeApiPreparedRequest<K>');
+  lines.push(') => Promise<RuntimeApiOutput<K>>;');
+  lines.push('');
+  lines.push('export interface RuntimeApiClientConfig {');
+  lines.push('  baseUrl?: string;');
+  lines.push('  context?: RemoteAccessContext;');
+  lines.push('  transport?: RuntimeApiTransport;');
+  lines.push('}');
+  lines.push('');
+  lines.push('export function createRuntimeApiClient(config: RuntimeApiClientConfig = {}) {');
+  lines.push('  return {');
+  lines.push('    path<K extends RuntimeApiEndpointType>(');
+  lines.push('      operationId: K,');
+  lines.push('      params: RouteParams[K],');
+  lines.push('      context: RemoteAccessContext | undefined = config.context');
+  lines.push('    ): string {');
+  lines.push('      return buildRuntimeApiPath(operationId, params, context);');
+  lines.push('    },');
+  lines.push('    pathFromInput<K extends RuntimeApiEndpointType>(');
+  lines.push('      operationId: K,');
+  lines.push('      input: RuntimeApiInput<K>,');
+  lines.push('      context: RemoteAccessContext | undefined = config.context');
+  lines.push('    ): string {');
+  lines.push('      return buildRuntimeApiPathFromInput(operationId, input, context);');
+  lines.push('    },');
+  lines.push('    url<K extends RuntimeApiEndpointType>(');
+  lines.push('      operationId: K,');
+  lines.push('      params: RouteParams[K],');
+  lines.push('      options?: {');
+  lines.push('        context?: RemoteAccessContext;');
+  lines.push('        query?: RuntimeApiQueryParams;');
+  lines.push('        baseUrl?: string;');
+  lines.push('      }');
+  lines.push('    ): string {');
+  lines.push('      return buildRuntimeApiUrl(operationId, params, {');
+  lines.push('        baseUrl: options?.baseUrl ?? config.baseUrl,');
+  lines.push('        context: options?.context ?? config.context,');
+  lines.push('        query: options?.query,');
+  lines.push('      });');
+  lines.push('    },');
+  lines.push('    urlFromInput<K extends RuntimeApiEndpointType>(');
+  lines.push('      operationId: K,');
+  lines.push('      input: RuntimeApiInput<K>,');
+  lines.push('      options?: {');
+  lines.push('        context?: RemoteAccessContext;');
+  lines.push('        query?: RuntimeApiQueryParams;');
+  lines.push('        baseUrl?: string;');
+  lines.push('      }');
+  lines.push('    ): string {');
+  lines.push('      return buildRuntimeApiUrlFromInput(operationId, input, {');
+  lines.push('        baseUrl: options?.baseUrl ?? config.baseUrl,');
+  lines.push('        context: options?.context ?? config.context,');
+  lines.push('        query: options?.query,');
+  lines.push('      });');
+  lines.push('    },');
+  lines.push('    prepare<K extends RuntimeApiEndpointType>(');
+  lines.push('      operationId: K,');
+  lines.push('      input: RuntimeApiInput<K>,');
+  lines.push('      options?: {');
+  lines.push('        context?: RemoteAccessContext;');
+  lines.push('        query?: RuntimeApiQueryParams;');
+  lines.push('        baseUrl?: string;');
+  lines.push('      }');
+  lines.push('    ): RuntimeApiPreparedRequest<K> {');
+  lines.push('      const def = RUNTIME_API_ROUTE_DEFS[operationId];');
+  lines.push('      const path = buildRuntimeApiUrlFromInput(operationId, input, {');
+  lines.push('        context: options?.context ?? config.context,');
+  lines.push('        query: options?.query,');
+  lines.push('      });');
+  lines.push('      const url = buildRuntimeApiUrlFromInput(operationId, input, {');
+  lines.push('        baseUrl: options?.baseUrl ?? config.baseUrl,');
+  lines.push('        context: options?.context ?? config.context,');
+  lines.push('        query: options?.query,');
+  lines.push('      });');
+  lines.push('      return {');
+  lines.push('        operationId,');
+  lines.push('        method: def.method,');
+  lines.push('        path,');
+  lines.push('        url,');
+  lines.push('        body: getRuntimeApiRequestBodyFromInput(operationId, input),');
+  lines.push('        input,');
+  lines.push('      };');
+  lines.push('    },');
+  lines.push('    async execute<K extends RuntimeApiEndpointType>(');
+  lines.push('      operationId: K,');
+  lines.push('      input: RuntimeApiInput<K>,');
+  lines.push('      options?: {');
+  lines.push('        context?: RemoteAccessContext;');
+  lines.push('        query?: RuntimeApiQueryParams;');
+  lines.push('        baseUrl?: string;');
+  lines.push('      }');
+  lines.push('    ): Promise<RuntimeApiOutput<K>> {');
+  lines.push('      if (!config.transport) {');
+  lines.push("        throw new Error('createRuntimeApiClient requires a transport to execute requests');");
+  lines.push('      }');
+  lines.push('      return config.transport(');
+  lines.push('        this.prepare(operationId, input, options)');
+  lines.push('      );');
+  lines.push('    },');
+  lines.push('  };');
+  lines.push('}');
+  lines.push('');
 
   // Add route matching helper
   lines.push('/**');
@@ -566,13 +860,13 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('  method: string,');
   lines.push('  path: string,');
   lines.push('  context?: RemoteAccessContext');
-  lines.push('): { operationId: ChatApiEndpointType; params: Record<string, string> } | null {');
+  lines.push('): { operationId: RuntimeApiEndpointType; params: Record<string, string> } | null {');
   lines.push('  const prefix = context ? REMOTE_ACCESS_PREFIXES[context] : \'\';');
   lines.push('  const pathWithoutPrefix = prefix && path.startsWith(prefix)');
   lines.push('    ? path.slice(prefix.length)');
   lines.push('    : path;');
   lines.push('');
-  lines.push('  for (const [opId, def] of Object.entries(CHAT_API_ROUTE_DEFS)) {');
+  lines.push('  for (const [opId, def] of Object.entries(RUNTIME_API_ROUTE_DEFS)) {');
   lines.push('    if (def.method !== method.toUpperCase()) continue;');
   lines.push('');
   lines.push('    // Build regex from express path');
@@ -587,7 +881,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('      def.params.forEach((param, i) => {');
   lines.push('        params[param] = decodeURIComponent(match[i + 1]);');
   lines.push('      });');
-  lines.push('      return { operationId: opId as ChatApiEndpointType, params };');
+  lines.push('      return { operationId: opId as RuntimeApiEndpointType, params };');
   lines.push('    }');
   lines.push('  }');
   lines.push('');
@@ -601,13 +895,13 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push(' */');
   lines.push('export function getRoutesForContext(');
   lines.push("  context: 'base' | RemoteAccessContext");
-  lines.push('): Array<{ operationId: ChatApiEndpointType; method: string; path: string }> {');
+  lines.push('): Array<{ operationId: RuntimeApiEndpointType; method: string; path: string }> {');
   lines.push('  if (context === \'base\') {');
   lines.push('    return BASE_ROUTES.map(r => {');
-  lines.push('      const op = Object.entries(CHAT_API_ROUTE_DEFS).find(');
+  lines.push('      const op = Object.entries(RUNTIME_API_ROUTE_DEFS).find(');
   lines.push('        ([_, def]) => def.method === r.method && def.openApiPath === r.path');
   lines.push('      );');
-  lines.push('      return op ? { operationId: op[0] as ChatApiEndpointType, ...r } : null;');
+  lines.push('      return op ? { operationId: op[0] as RuntimeApiEndpointType, ...r } : null;');
   lines.push('    }).filter((r): r is NonNullable<typeof r> => r !== null);');
   lines.push('  }');
   lines.push('');
@@ -615,10 +909,10 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
     "  const routes = context === 'workspace' ? WORKSPACE_ROUTES : context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;"
   );
   lines.push('  return routes.map(r => {');
-  lines.push('    const op = Object.entries(CHAT_API_ROUTE_DEFS).find(');
+  lines.push('    const op = Object.entries(RUNTIME_API_ROUTE_DEFS).find(');
   lines.push('      ([_, def]) => def.method === r.method && def.openApiPath === r.path');
   lines.push('    );');
-  lines.push('    return op ? { operationId: op[0] as ChatApiEndpointType, ...r } : null;');
+  lines.push('    return op ? { operationId: op[0] as RuntimeApiEndpointType, ...r } : null;');
   lines.push('  }).filter((r): r is NonNullable<typeof r> => r !== null);');
   lines.push('}');
 
@@ -628,11 +922,11 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
 const capitalize = (str) => str.charAt(0).toUpperCase() + str.slice(1);
 
 const main = () => {
-  console.log('[sync-chat-api] Reading OpenAPI specs...');
+  console.log('[sync-runtime-api] Reading OpenAPI specs...');
 
   // Read all schema files
   if (!fs.existsSync(baseSchemaPath)) {
-    console.error(`[sync-chat-api] Base schema not found: ${baseSchemaPath}`);
+    console.error(`[sync-runtime-api] Base schema not found: ${baseSchemaPath}`);
     process.exit(1);
   }
 
@@ -702,11 +996,11 @@ const main = () => {
   output.push('// =============================================================================');
   output.push('// AUTO-GENERATED FILE - DO NOT EDIT');
   output.push('// Generated from:');
-  output.push('//   - packages/types/schema/chat-api.openapi.yaml (base)');
+  output.push('//   - packages/types/schema/runtime-api.openapi.yaml (base)');
   output.push('//   - packages/types/schema/remote-user-api.openapi.yaml (user)');
   output.push('//   - packages/types/schema/remote-public-api.openapi.yaml (public)');
   output.push('//   - packages/types/schema/remote-workspace-api.openapi.yaml (workspace)');
-  output.push('// Run: node scripts/sync/sync-chat-api.js');
+  output.push('// Run: node scripts/sync/sync-runtime-api.js');
   output.push('// =============================================================================');
   output.push('');
 
@@ -747,6 +1041,8 @@ const main = () => {
   // Generate operation types
   output.push(buildOperationTypes(allOperations, schemas, allSpecs));
   output.push('');
+  output.push(buildOperationTypeMaps(allOperations));
+  output.push('');
 
   // Generate endpoint enum and metadata
   output.push(buildEndpointEnum(allOperations));
@@ -761,12 +1057,12 @@ const main = () => {
   }
 
   fs.writeFileSync(typeOutputPath, output.join('\n') + '\n');
-  console.log(`[sync-chat-api] Generated types at: ${typeOutputPath}`);
-  console.log(`[sync-chat-api] Schemas: ${Object.keys(schemas).length}`);
-  console.log(`[sync-chat-api] Base operations: ${baseOps.length}`);
-  console.log(`[sync-chat-api] User operations: ${userOps.length}`);
-  console.log(`[sync-chat-api] Public operations: ${publicOps.length}`);
-  console.log(`[sync-chat-api] Workspace operations: ${workspaceOps.length}`);
+  console.log(`[sync-runtime-api] Generated types at: ${typeOutputPath}`);
+  console.log(`[sync-runtime-api] Schemas: ${Object.keys(schemas).length}`);
+  console.log(`[sync-runtime-api] Base operations: ${baseOps.length}`);
+  console.log(`[sync-runtime-api] User operations: ${userOps.length}`);
+  console.log(`[sync-runtime-api] Public operations: ${publicOps.length}`);
+  console.log(`[sync-runtime-api] Workspace operations: ${workspaceOps.length}`);
 };
 
 main();

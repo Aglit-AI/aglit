@@ -1,0 +1,36 @@
+{
+  "name": "@aglit-ai/public-api-client",
+  "version": "0.1.0",
+  "description": "Typed client for Aglit public API routes used by desktop, web, and mobile",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "preinstall": "node ../../scripts/install/ensure-pnpm.js",
+    "build": "tsc",
+    "dev": "tsc",
+    "watch": "tsc --watch --preserveWatchOutput",
+    "clean": "rm -rf dist",
+    "type-check": "tsc --noEmit",
+    "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\""
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "author": "Aglit AI",
+  "dependencies": {
+    "@aglit-ai/types": "workspace:*"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2",
+    "typescript": "^5.5.4"
+  }
+}

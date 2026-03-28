@@ -2,18 +2,13 @@ import type { CSSProperties } from 'react';
 
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { getScopedPackageResourceUrl } from '@/config/api';
+import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 
 import { useEffect, useMemo, useState } from 'react';
 
 const DEFAULT_FONT_STACK = '"Sora", "Manrope", "Inter Tight", "Segoe UI", sans-serif';
 const FONT_FACE_PREFIX = 'AglitWorkspaceFont';
 const extractedPaletteCache = new Map<string, WorkspacePalette | null>();
-
-const normalizeAssetPath = (value: string): string =>
-  value
-    .split('/')
-    .map(segment => encodeURIComponent(segment))
-    .join('/');
 
 const normalizeReferenceAssetRelativePath = (value: string | undefined): string | undefined => {
   if (typeof value !== 'string') {
@@ -41,7 +36,7 @@ const resolveWorkspaceBrandingAssetUrl = (
   }
 
   return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/assets/${normalizeAssetPath(normalizedPath)}`,
+    buildWorkspaceReferenceAssetPath(workspaceId, normalizedPath),
     workspaceId
   );
 };
@@ -59,10 +54,7 @@ const resolveWorkspaceCompanyLogoUrl = (
   }
 
   // Always derive from the same-origin icon proxy endpoint to avoid CORS-tainted canvases.
-  return getScopedPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(workspaceId)}/icon`,
-    workspaceId
-  );
+  return getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId);
 };
 
 type ResolvedWorkspaceFont = {

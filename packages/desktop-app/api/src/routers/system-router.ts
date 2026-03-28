@@ -55,6 +55,8 @@ import { createTypedHandler } from '../utils/typed-handler';
 
 type DeveloperAwareUserSettingsRequest = UpdateUserSettingsRequest & {
   developerModeEnabled?: boolean;
+  isDemoComputer?: boolean;
+  demoModeEnabled?: boolean;
 };
 
 export interface SystemRouterDependencies {
@@ -1912,6 +1914,8 @@ export function createSystemRouter(
         const systemSettings = await systemSettingsService.getSettings();
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
         const developerModeEnabled = await systemSettingsService.isDeveloperModeEnabled();
+        const isDemoComputer = await systemSettingsService.isDemoComputer();
+        const demoModeEnabled = await systemSettingsService.isDemoModeEnabled();
         const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
         const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
         const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
@@ -1963,6 +1967,8 @@ export function createSystemRouter(
               enableAnywhereAccess,
               requireTwoFactor: twoFactorRequired,
               developerModeEnabled,
+              isDemoComputer,
+              demoModeEnabled,
               toolApprovalMode,
               proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
@@ -1986,6 +1992,8 @@ export function createSystemRouter(
             settings: {
               requireTwoFactor: twoFactorRequired,
               developerModeEnabled,
+              isDemoComputer,
+              demoModeEnabled,
               toolApprovalMode,
               proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
@@ -2017,6 +2025,8 @@ export function createSystemRouter(
         const {
           enableAnywhereAccess,
           developerModeEnabled,
+          isDemoComputer,
+          demoModeEnabled,
           toolApprovalMode,
           proactiveAgentModeEnabled,
           wakeWordSummonEnabled,
@@ -2042,6 +2052,18 @@ export function createSystemRouter(
           return res.status(400).json({
             success: false,
             error: 'developerModeEnabled must be a boolean value',
+          });
+        }
+        if (isDemoComputer !== undefined && typeof isDemoComputer !== 'boolean') {
+          return res.status(400).json({
+            success: false,
+            error: 'isDemoComputer must be a boolean value',
+          });
+        }
+        if (demoModeEnabled !== undefined && typeof demoModeEnabled !== 'boolean') {
+          return res.status(400).json({
+            success: false,
+            error: 'demoModeEnabled must be a boolean value',
           });
         }
         if (browserControlSettings !== undefined) {
@@ -2115,6 +2137,12 @@ export function createSystemRouter(
         if (typeof developerModeEnabled === 'boolean') {
           settingsUpdate.developerModeEnabled = developerModeEnabled;
         }
+        if (typeof isDemoComputer === 'boolean') {
+          settingsUpdate.isDemoComputer = isDemoComputer;
+        }
+        if (typeof demoModeEnabled === 'boolean') {
+          settingsUpdate.demoModeEnabled = demoModeEnabled;
+        }
         if (toolApprovalMode === 'all' || toolApprovalMode === 'read_only') {
           settingsUpdate.toolApprovalMode = toolApprovalMode;
         }
@@ -2186,6 +2214,8 @@ export function createSystemRouter(
             userId,
             providerSettings: systemSettings.providerSettings ?? {},
             developerModeEnabled: systemSettings.developerModeEnabled === true,
+            isDemoComputer: systemSettings.isDemoComputer === true,
+            demoModeEnabled: systemSettings.demoModeEnabled === true,
             toolApprovalMode: systemSettings.toolApprovalMode ?? 'all',
             proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? true,
             proactiveUILearningEnabled: systemSettings.proactiveUILearningEnabled ?? false,

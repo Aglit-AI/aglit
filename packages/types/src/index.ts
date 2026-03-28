@@ -92,9 +92,9 @@ export type {
 export * from './agent-types';
 export * from './intro-phrase-assets';
 export type * from './generated/desktop-api-types';
-// Chat API types - exported selectively to avoid conflicts with message-types
+// Runtime API types - exported selectively to avoid conflicts with message-types
 export type {
-  // Schema types (unique to Chat API)
+  // Schema types (unique to Runtime API)
   SessionId,
   InitSessionRequest,
   InitSessionResponse,
@@ -105,7 +105,7 @@ export type {
   ListChatsResponse,
   SessionEvent,
   LiveStreamEvent,
-  // Note: ToolCall conflicts with tool-types.ts, use ChatApi.ToolCall if needed
+  // Note: ToolCall conflicts with tool-types.ts, use RuntimeApi.ToolCall if needed
   // Operation input/output types
   InitSessionInput,
   GetChatInput,
@@ -133,18 +133,19 @@ export type {
   GetLiveStreamStateOutput,
   GetSessionAssetInput,
   // Endpoint type
-  ChatApiEndpointType,
-} from './generated/chat-api-types';
+  RuntimeApiEndpointType,
+} from './generated/runtime-api-types';
 // Endpoint constants and route lists (runtime values)
 export {
-  ChatApiEndpoint,
-  CHAT_API_ENDPOINTS,
+  RuntimeApiEndpoint,
+  RUNTIME_API_ENDPOINTS,
   BASE_ROUTES,
   USER_ROUTES,
   PUBLIC_ROUTES,
-} from './generated/chat-api-types';
-// Re-export Chat API types under namespace for full access
-export * as ChatApi from './generated/chat-api-types';
+  WORKSPACE_ROUTES,
+} from './generated/runtime-api-types';
+// Re-export Runtime API types under namespace for full access
+export * as RuntimeApi from './generated/runtime-api-types';
 export * from './generated/tool-builder-input';
 export * from './generated/tool-ids';
 export * from './generated/tool-schemas';
@@ -256,6 +257,7 @@ export * from './tools/tools';
 // User types
 export * from './user-types';
 export * from './social-links';
+export * from './package-resource-routes';
 
 // Subdomain types
 export * from './subdomain-types';
@@ -264,12 +266,27 @@ export * from './subdomain-types';
 export {
   REMOTE_ACCESS_BASE_PATH,
   REMOTE_ACCESS_PREFIXES,
-  CHAT_API_ROUTE_DEFS,
-  buildChatApiPath,
+  RUNTIME_API_ROUTE_DEFS,
+  buildRuntimeApiPath,
+  buildRuntimeApiPathFromInput,
+  buildRuntimeApiUrl,
+  buildRuntimeApiUrlFromInput,
+  createRuntimeApiClient,
+  getRuntimeApiRequestBodyFromInput,
   matchRoute,
   getRoutesForContext,
-} from './generated/chat-api-types';
-export type { RemoteAccessContext, RouteDefinition, RouteParams } from './generated/chat-api-types';
+} from './generated/runtime-api-types';
+export type {
+  RemoteAccessContext,
+  RouteDefinition,
+  RouteParams,
+  RuntimeApiInput,
+  RuntimeApiInputMap,
+  RuntimeApiOutput,
+  RuntimeApiOutputMap,
+  RuntimeApiPreparedRequest,
+  RuntimeApiTransport,
+} from './generated/runtime-api-types';
 
 // Subscription types
 export * from './subscription-types';
@@ -297,7 +314,7 @@ export * from './defaults/strings';
 export * from './docs/docs-examples';
 export * from './root-agent-contexts';
 export * from './example-phrase-filterer';
-export * from './chat-api-client';
+export * from './runtime-api-client';
 
 // Worker-safe exports (no Node.js dependencies)
 export type {

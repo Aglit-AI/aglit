@@ -2060,10 +2060,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       const explicitAgentId = rawAgentId.trim();
       if (requestedWorkspaceId && !explicitAgentId) {
         const originalUrl = req.originalUrl || req.url || '';
-        const workspaceUrl = originalUrl.replace(
-          /^\/remote-access\/user(?=\/|$)/,
-          '/remote-access/workspaces'
-        );
+        const workspaceUrl = originalUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/workspaces');
         return res.redirect(307, workspaceUrl);
       }
 

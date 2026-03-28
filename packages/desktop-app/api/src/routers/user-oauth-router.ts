@@ -6,17 +6,14 @@ import { SuccessTemplates } from '@aglit-ai/types';
 import { createHash, randomBytes } from 'crypto';
 import { Request, Response } from 'express';
 import { inject, injectable } from 'tsyringe';
-import { getManagementApiBaseUrl } from '../config/remote-config';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
+import { createBearerAuthHeaders, createDesktopPublicApiClient } from '../utils/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-
-// Get management API base URL lazily to ensure env vars are loaded
-const getManagementApiBase = () => getManagementApiBaseUrl();
 
 // Cache for validated access tokens to avoid repeated Google API calls
 // TTL: 60 seconds (tokens are validated once per minute max)
@@ -701,14 +698,14 @@ export class UserOAuthRouter {
     const normalizedToken = accessToken.startsWith('Bearer ')
       ? accessToken
       : `Bearer ${accessToken}`;
-    const query = asUserEmail ? `?asUserEmail=${encodeURIComponent(asUserEmail)}` : '';
-    const response = await fetch(`${getManagementApiBase()}/users/me${query}`, {
-      method: 'GET',
-      headers: {
-        Authorization: normalizedToken,
-      },
-      signal: AbortSignal.timeout(7000),
-    });
+    const response = await createDesktopPublicApiClient().request(
+      '/users/me',
+      { asUserEmail },
+      {
+        headers: createBearerAuthHeaders(normalizedToken),
+        signal: AbortSignal.timeout(7000),
+      }
+    );
     if (!response.ok) {
       return null;
     }
@@ -786,18 +783,17 @@ export class UserOAuthRouter {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
 
-        const refreshResponse = await fetch(`${getManagementApiBase()}/users/refresh-token`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
+        const refreshResponse = await createDesktopPublicApiClient().request(
+          '/users/refresh-token',
+          {
             refreshToken: session.tokens.refreshToken,
             userEmail: session.user.email,
             provider: session.user.provider || 'google', // Default to google for backwards compatibility
-          }),
-          signal: controller.signal,
-        });
+          },
+          {
+            signal: controller.signal,
+          }
+        );
 
         clearTimeout(timeoutId);
 
@@ -943,21 +939,17 @@ export class UserOAuthRouter {
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
 
-      const managementApiBase = getManagementApiBase();
-      const workerUrl = `${managementApiBase}/users/create-with-oauth`;
-
       let userSession: UserOAuthSession | null = null;
       let workerErrorMessage = '';
 
       try {
-        const workerResponse = await fetch(workerUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(requestPayload),
-          signal: AbortSignal.timeout(10000),
-        });
+        const workerResponse = await createDesktopPublicApiClient().request(
+          '/users/create-with-oauth',
+          requestPayload,
+          {
+            signal: AbortSignal.timeout(10000),
+          }
+        );
 
         if (!workerResponse.ok) {
           const errorText = await workerResponse.text();
@@ -1104,16 +1096,10 @@ export class UserOAuthRouter {
         redirectUri: UserOAuthRouter.FACEBOOK_REDIRECT_URI,
       };
 
-      const managementApiBase = getManagementApiBase();
-      const workerUrl = `${managementApiBase}/users/create-with-oauth`;
-
-      const workerResponse = await fetch(workerUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestPayload),
-      });
+      const workerResponse = await createDesktopPublicApiClient().request(
+        '/users/create-with-oauth',
+        requestPayload
+      );
 
       if (!workerResponse.ok) {
         const errorText = await workerResponse.text();
@@ -1191,8 +1177,9 @@ export class UserOAuthRouter {
       let workerConfigError = '';
 
       try {
-        const workerResponse = await fetch(
-          `${getManagementApiBase()}/users/oauth/microsoft/client-config`,
+        const workerResponse = await createDesktopPublicApiClient().request(
+          '/users/oauth/microsoft/client-config',
+          {},
           {
             signal: AbortSignal.timeout(10000),
           }
@@ -1287,18 +1274,15 @@ export class UserOAuthRouter {
         });
       }
 
-      const workerResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+      const workerResponse = await createDesktopPublicApiClient().request(
+        '/users/create-with-oauth',
+        {
           provider: 'microsoft',
           authorizationCode: code as string,
           redirectUri: UserOAuthRouter.MICROSOFT_REDIRECT_URI,
           codeVerifier: session.codeVerifier,
-        }),
-      });
+        }
+      );
 
       if (!workerResponse.ok) {
         const errorText = await workerResponse.text();
@@ -1372,10 +1356,11 @@ export class UserOAuthRouter {
   private async getXAuthUrl(req: Request, res: Response) {
     try {
       const redirectUrl = req.query.redirect as string;
-      const workerResponse = await fetch(
-        `${getManagementApiBase()}/users/oauth/x/request-token?callbackUrl=${encodeURIComponent(
-          UserOAuthRouter.X_REDIRECT_URI
-        )}`
+      const workerResponse = await createDesktopPublicApiClient().request(
+        '/users/oauth/x/request-token',
+        {
+          callbackUrl: UserOAuthRouter.X_REDIRECT_URI,
+        }
       );
 
       if (!workerResponse.ok) {
@@ -1455,18 +1440,15 @@ export class UserOAuthRouter {
         });
       }
 
-      const workerResponse = await fetch(`${getManagementApiBase()}/users/create-with-oauth`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+      const workerResponse = await createDesktopPublicApiClient().request(
+        '/users/create-with-oauth',
+        {
           provider: 'x',
           oauthToken: oauthToken as string,
           oauthVerifier: oauthVerifier as string,
           oauthTokenSecret: session.oauthTokenSecret,
-        }),
-      });
+        }
+      );
 
       if (!workerResponse.ok) {
         const errorText = await workerResponse.text();
@@ -1644,18 +1626,13 @@ export class UserOAuthRouter {
       }
 
       // Call the Cloudflare Worker API to validate the token and get/create the user
-      const managementApiBase = getManagementApiBase();
-      const response = await fetch(`${managementApiBase}/users/create-with-oauth`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: 'apple',
-          identityToken: idToken,
-          authorizationCode: authorizationCode || undefined,
-          redirectUri: APPLE_OAUTH_REDIRECT_URI,
-          firstName: firstName || undefined,
-          lastName: lastName || undefined,
-        }),
+      const response = await createDesktopPublicApiClient().request('/users/create-with-oauth', {
+        provider: 'apple',
+        identityToken: idToken,
+        authorizationCode: authorizationCode || undefined,
+        redirectUri: APPLE_OAUTH_REDIRECT_URI,
+        firstName: firstName || undefined,
+        lastName: lastName || undefined,
       });
 
       if (!response.ok) {
@@ -1837,9 +1814,32 @@ export class UserOAuthRouter {
     req: Request,
     res: Response,
     options: {
-      method: 'GET' | 'POST';
-      path: string;
-      body?: unknown;
+      route:
+        | '/companies/join-requests'
+        | '/companies/join-requests/pending'
+        | '/companies/join-requests/:requestId/approve'
+        | '/companies/join-requests/:requestId/reject';
+      input:
+        | {
+            companyId: string;
+            asUserEmail?: string;
+          }
+        | {
+            companyId: string;
+            scopeType: 'organization' | 'team';
+            scopeId: string;
+            organizationId?: string;
+            asUserEmail?: string;
+          }
+        | {
+            requestId: string;
+            asUserEmail?: string;
+          }
+        | {
+            requestId: string;
+            reason?: string;
+            asUserEmail?: string;
+          };
     }
   ) {
     try {
@@ -1851,16 +1851,14 @@ export class UserOAuthRouter {
       const accessToken = session.tokens.accessToken.startsWith('Bearer ')
         ? session.tokens.accessToken
         : `Bearer ${session.tokens.accessToken}`;
-      const managementApiBase = getManagementApiBase();
-      const response = await fetch(`${managementApiBase}${options.path}`, {
-        method: options.method,
-        headers: {
-          Authorization: accessToken,
-          ...(options.method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-        },
-        ...(options.method === 'POST' ? { body: JSON.stringify(options.body ?? {}) } : {}),
-        signal: AbortSignal.timeout(10000),
-      });
+      const response = await createDesktopPublicApiClient().request(
+        options.route as never,
+        options.input as never,
+        {
+          headers: createBearerAuthHeaders(accessToken),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
 
       const text = await response.text();
       const payload = text.length > 0 ? JSON.parse(text) : {};
@@ -1883,10 +1881,6 @@ export class UserOAuthRouter {
         ? Number.parseInt(req.query.limit.trim(), 10)
         : 25;
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
-    const usersPath = `/companies/members?companyId=${encodeURIComponent(companyId)}&limit=${Math.max(
-      1,
-      Math.min(Number.isFinite(limit) ? limit : 25, 100)
-    )}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
     const isFirstPage = cursor.length === 0;
 
     try {
@@ -1897,18 +1891,35 @@ export class UserOAuthRouter {
       const accessToken = session.tokens.accessToken.startsWith('Bearer ')
         ? session.tokens.accessToken
         : `Bearer ${session.tokens.accessToken}`;
-      const managementApiBase = getManagementApiBase();
       const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
-      const asUserParam = spoofTargetEmail
-        ? `&asUserEmail=${encodeURIComponent(spoofTargetEmail)}`
-        : '';
-      const fetchCompanyRoute = async (
-        path: string,
+      const publicApiClient = createDesktopPublicApiClient();
+      const fetchCompanyRoute = async <
+        Path extends
+          | '/companies/members'
+          | '/companies/join-options'
+          | '/companies/join-requests'
+          | '/companies/me/roles',
+      >(
+        path: Path,
+        input:
+          | {
+              companyId: string;
+              limit?: number;
+              cursor?: string | number;
+              asUserEmail?: string;
+            }
+          | {
+              companyId: string;
+              asUserEmail?: string;
+            }
+          | {
+              asUserEmail?: string;
+            },
         timeoutMs: number
       ): Promise<globalThis.Response | null> => {
         try {
-          return await fetch(`${managementApiBase}${path}`, {
-            headers: { Authorization: accessToken },
+          return await publicApiClient.request(path as never, input as never, {
+            headers: createBearerAuthHeaders(accessToken),
             signal: AbortSignal.timeout(timeoutMs),
           });
         } catch {
@@ -1938,22 +1949,42 @@ export class UserOAuthRouter {
       const errorPayload = (fallback: string, data: Record<string, unknown>) =>
         Object.keys(data).length > 0 ? data : { success: false, error: fallback };
 
-      const membersPromise = fetchCompanyRoute(`${usersPath}${asUserParam}`, 8000);
+      const membersPromise = fetchCompanyRoute(
+        '/companies/members',
+        {
+          companyId,
+          limit: Math.max(1, Math.min(Number.isFinite(limit) ? limit : 25, 100)),
+          ...(cursor ? { cursor } : {}),
+          ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+        },
+        8000
+      );
       const joinOptionsPromise = isFirstPage
         ? fetchCompanyRoute(
-            `/companies/join-options?companyId=${encodeURIComponent(companyId)}${asUserParam}`,
+            '/companies/join-options',
+            {
+              companyId,
+              ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+            },
             7000
           )
         : Promise.resolve(null);
       const joinRequestsPromise = isFirstPage
         ? fetchCompanyRoute(
-            `/companies/join-requests?companyId=${encodeURIComponent(companyId)}${asUserParam}`,
+            '/companies/join-requests',
+            {
+              companyId,
+              ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+            },
             7000
           )
         : Promise.resolve(null);
       const rolesPromise = isFirstPage
         ? fetchCompanyRoute(
-            `/companies/me/roles${asUserParam ? `?asUserEmail=${encodeURIComponent(spoofTargetEmail || '')}` : ''}`,
+            '/companies/me/roles',
+            {
+              ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+            },
             7000
           )
         : Promise.resolve(null);
@@ -2062,9 +2093,8 @@ export class UserOAuthRouter {
         ? await this.getEffectiveSpoofTargetEmail(session)
         : null;
     return this.proxyCompanyApi(req, res, {
-      method: 'POST',
-      path: '/companies/join-requests',
-      body: {
+      route: '/companies/join-requests',
+      input: {
         ...(req.body ?? {}),
         ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
       },
@@ -2082,10 +2112,11 @@ export class UserOAuthRouter {
         ? await this.getEffectiveSpoofTargetEmail(session)
         : null;
     return this.proxyCompanyApi(req, res, {
-      method: 'GET',
-      path: `/companies/join-requests/pending?companyId=${encodeURIComponent(companyId)}${
-        spoofTargetEmail ? `&asUserEmail=${encodeURIComponent(spoofTargetEmail)}` : ''
-      }`,
+      route: '/companies/join-requests/pending',
+      input: {
+        companyId,
+        ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+      },
     });
   }
 
@@ -2100,9 +2131,9 @@ export class UserOAuthRouter {
         ? await this.getEffectiveSpoofTargetEmail(session)
         : null;
     return this.proxyCompanyApi(req, res, {
-      method: 'POST',
-      path: `/companies/join-requests/${encodeURIComponent(requestId)}/approve`,
-      body: {
+      route: '/companies/join-requests/:requestId/approve',
+      input: {
+        requestId,
         ...(req.body ?? {}),
         ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
       },
@@ -2120,9 +2151,9 @@ export class UserOAuthRouter {
         ? await this.getEffectiveSpoofTargetEmail(session)
         : null;
     return this.proxyCompanyApi(req, res, {
-      method: 'POST',
-      path: `/companies/join-requests/${encodeURIComponent(requestId)}/reject`,
-      body: {
+      route: '/companies/join-requests/:requestId/reject',
+      input: {
+        requestId,
         ...(req.body ?? {}),
         ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
       },
@@ -2226,15 +2257,14 @@ export class UserOAuthRouter {
       ? accessToken
       : `Bearer ${accessToken}`;
     try {
-      const managementApiBase = getManagementApiBase();
-      const query = asUserEmail ? `?asUserEmail=${encodeURIComponent(asUserEmail)}` : '';
-      const response = await fetch(`${managementApiBase}/users/me${query}`, {
-        method: 'GET',
-        headers: {
-          Authorization: normalizedToken,
-        },
-        signal: AbortSignal.timeout(5000),
-      });
+      const response = await createDesktopPublicApiClient().request(
+        '/users/me',
+        { asUserEmail },
+        {
+          headers: createBearerAuthHeaders(normalizedToken),
+          signal: AbortSignal.timeout(5000),
+        }
+      );
       if (!response.ok) {
         return deriveBuiltinCompanyAssociation(userEmail);
       }
@@ -2386,16 +2416,14 @@ export class UserOAuthRouter {
         });
       }
 
-      const managementApiBase = getManagementApiBase();
-      const remoteResponse = await fetch(`${managementApiBase}/users/me/delete-account`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ reason: 'desktop-app-request' }),
-        signal: AbortSignal.timeout(15000),
-      });
+      const remoteResponse = await createDesktopPublicApiClient().request(
+        '/users/me/delete-account',
+        { reason: 'desktop-app-request' },
+        {
+          headers: createBearerAuthHeaders(accessToken),
+          signal: AbortSignal.timeout(15000),
+        }
+      );
 
       const rawBody = await remoteResponse.text();
       let parsedBody: any = null;
@@ -2585,18 +2613,17 @@ export class UserOAuthRouter {
 
       // Use Cloudflare Worker public API to refresh token (has client secrets)
       // Add timeout to prevent hanging if the management API is unavailable
-      const refreshResponse = await fetch(`${getManagementApiBase()}/users/refresh-token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+      const refreshResponse = await createDesktopPublicApiClient().request(
+        '/users/refresh-token',
+        {
           refreshToken: sessionToRefresh.tokens.refreshToken,
           userEmail: sessionToRefresh.user.email,
           provider: sessionToRefresh.user.provider || 'google', // Default to google for backwards compatibility
-        }),
-        signal: AbortSignal.timeout(10000), // 10 second timeout
-      });
+        },
+        {
+          signal: AbortSignal.timeout(10000), // 10 second timeout
+        }
+      );
 
       if (refreshResponse.ok) {
         const tokenData = await refreshResponse.json();

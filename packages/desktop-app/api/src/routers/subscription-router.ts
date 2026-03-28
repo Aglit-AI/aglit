@@ -7,14 +7,13 @@
 
 import { Request, Response } from 'express';
 import { Plan } from '@aglit-ai/types';
+import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { UserOAuthRouter } from './user-oauth-router';
-import { getManagementApiBaseUrl } from '../config/remote-config';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../utils/public-api-client';
 
-// Get management API base URL lazily to ensure env vars are loaded
-const getManagementApiBase = () => getManagementApiBaseUrl();
 const COMMON_FREE_EMAIL_DOMAINS = new Set([
   'gmail.com',
   'yahoo.com',
@@ -144,11 +143,7 @@ export function createSubscriptionRouter(
       const userEmail = currentUser?.user?.email || providedEmail;
       const emailDomain = getEmailDomain(userEmail);
       const requiresCompanyEmail = COMPANY_EMAIL_REQUIRED_PLANS.has(String(plan));
-      if (
-        requiresCompanyEmail &&
-        emailDomain &&
-        COMMON_FREE_EMAIL_DOMAINS.has(emailDomain)
-      ) {
+      if (requiresCompanyEmail && emailDomain && COMMON_FREE_EMAIL_DOMAINS.has(emailDomain)) {
         return res.status(400).json({
           success: false,
           error: 'ENTERPRISE_EMAIL_REQUIRED',
@@ -188,31 +183,10 @@ export function createSubscriptionRouter(
         requestPayload.seatAction = seatAction;
       }
 
-      // Proxy to public API for subscription
-      const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/checkout`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestPayload),
-      });
-
-      const result = await publicApiResponse.json();
-
-      if (!publicApiResponse.ok) {
-        console.error(
-          '❌ [SubscriptionRouter] Checkout failed:',
-          publicApiResponse.status,
-          result.error
-        );
-        return res.status(publicApiResponse.status).json({
-          success: false,
-          error: result.error || 'Subscription service error',
-          errorCode: result.errorCode,
-          message: result.message,
-          requiresReauth: result.requiresReauth,
-        });
-      }
+      const result = await createDesktopPublicApiClient().invoke(
+        '/subscriptions/checkout',
+        requestPayload
+      );
 
       res.json({
         success: true,
@@ -220,6 +194,22 @@ export function createSubscriptionRouter(
         seatWarning: result.seatWarning,
       });
     } catch (error) {
+      if (error instanceof PublicApiClientError) {
+        const payload = (error.payload ?? {}) as {
+          error?: string;
+          errorCode?: string;
+          message?: string;
+          requiresReauth?: boolean;
+        };
+        console.error('❌ [SubscriptionRouter] Checkout failed:', error.status, payload.error);
+        return res.status(error.status).json({
+          success: false,
+          error: payload.error || 'Subscription service error',
+          errorCode: payload.errorCode,
+          message: payload.message,
+          requiresReauth: payload.requiresReauth,
+        });
+      }
       console.error('Create checkout error:', error);
       res.status(500).json({
         success: false,
@@ -258,23 +248,10 @@ export function createSubscriptionRouter(
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
 
-      // Proxy to public API
-      const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/upgrade`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestPayload),
-      });
-
-      const result = await publicApiResponse.json();
-
-      if (!publicApiResponse.ok) {
-        return res.status(publicApiResponse.status).json({
-          success: false,
-          error: result.error || 'Subscription upgrade error',
-        });
-      }
+      const result = await createDesktopPublicApiClient().invoke(
+        '/subscriptions/upgrade',
+        requestPayload
+      );
 
       res.json({
         success: true,
@@ -282,6 +259,13 @@ export function createSubscriptionRouter(
         message: result.message,
       });
     } catch (error) {
+      if (error instanceof PublicApiClientError) {
+        const payload = (error.payload ?? {}) as { error?: string };
+        return res.status(error.status).json({
+          success: false,
+          error: payload.error || 'Subscription upgrade error',
+        });
+      }
       console.error('Upgrade subscription error:', error);
       res.status(500).json({
         success: false,
@@ -320,23 +304,10 @@ export function createSubscriptionRouter(
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
 
-      // Proxy to public API
-      const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/cancel`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestPayload),
-      });
-
-      const result = await publicApiResponse.json();
-
-      if (!publicApiResponse.ok) {
-        return res.status(publicApiResponse.status).json({
-          success: false,
-          error: result.error || 'Subscription cancellation error',
-        });
-      }
+      const result = await createDesktopPublicApiClient().invoke(
+        '/subscriptions/cancel',
+        requestPayload
+      );
 
       res.json({
         success: true,
@@ -344,6 +315,13 @@ export function createSubscriptionRouter(
         message: result.message,
       });
     } catch (error) {
+      if (error instanceof PublicApiClientError) {
+        const payload = (error.payload ?? {}) as { error?: string };
+        return res.status(error.status).json({
+          success: false,
+          error: payload.error || 'Subscription cancellation error',
+        });
+      }
       console.error('Cancel subscription error:', error);
       res.status(500).json({
         success: false,
@@ -379,35 +357,34 @@ export function createSubscriptionRouter(
         });
       }
 
-      // Proxy to public API with authorization header
-      const publicApiResponse = await fetch(`${getManagementApiBase()}/subscriptions/status`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
+      try {
+        const result = await createDesktopPublicApiClient().invoke(
+          '/subscriptions/status',
+          {},
+          { headers: createBearerAuthHeaders(accessToken) }
+        );
 
-      const result = await publicApiResponse.json();
-
-      if (!publicApiResponse.ok) {
-        if (!isExpectedSubscriptionAuthError(publicApiResponse.status, result?.error)) {
-          console.error(
-            '❌ [SubscriptionRouter] Status check failed:',
-            publicApiResponse.status,
-            result.error
-          );
-        }
-        return res.status(publicApiResponse.status).json({
-          success: false,
-          error: result.error || 'Failed to get subscription status',
+        res.json({
+          success: true,
+          subscription: result.subscription,
         });
+      } catch (error) {
+        if (error instanceof PublicApiClientError) {
+          const payload = (error.payload ?? {}) as { error?: string };
+          if (!isExpectedSubscriptionAuthError(error.status, payload?.error)) {
+            console.error(
+              '❌ [SubscriptionRouter] Status check failed:',
+              error.status,
+              payload.error
+            );
+          }
+          return res.status(error.status).json({
+            success: false,
+            error: payload.error || 'Failed to get subscription status',
+          });
+        }
+        throw error;
       }
-
-      res.json({
-        success: true,
-        subscription: result.subscription,
-      });
     } catch (error) {
       console.error('❌ [SubscriptionRouter] Get subscription status error:', error);
       res.status(500).json({
@@ -429,31 +406,25 @@ export function createSubscriptionRouter(
         });
       }
 
-      // Proxy to public API
-      const publicApiResponse = await fetch(
-        `${getManagementApiBase()}/subscriptions/${currentUser.user.id}/receipts`,
+      const result = await createDesktopPublicApiClient().invoke(
+        '/subscriptions/:userId/receipts',
         {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
+          userId: currentUser.user.id,
         }
       );
-
-      const result = await publicApiResponse.json();
-
-      if (!publicApiResponse.ok) {
-        return res.status(publicApiResponse.status).json({
-          success: false,
-          error: result.error || 'Failed to get receipts',
-        });
-      }
 
       res.json({
         success: true,
         receipts: result.receipts,
       });
     } catch (error) {
+      if (error instanceof PublicApiClientError) {
+        const payload = (error.payload ?? {}) as { error?: string };
+        return res.status(error.status).json({
+          success: false,
+          error: payload.error || 'Failed to get receipts',
+        });
+      }
       console.error('Get receipts error:', error);
       res.status(500).json({
         success: false,

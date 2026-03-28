@@ -72,6 +72,8 @@ const { TaskService } = require('../services/task/task-service') as {
 
 const GENERATED_REFERENCE_KEY_PATTERN = /^reference:ws_[a-f0-9]{32}$/;
 const GENERATED_REFERENCE_ID_PATTERN = /^ws_[a-f0-9]{32}$/;
+const buildScopedId = (workspaceId: string, resourceId: string) =>
+  `ws_${workspaceId.replace(/^ws_/, '')}-${resourceId}`;
 
 const createFixturePackage = (options?: {
   plainTasks?: boolean;
@@ -530,7 +532,6 @@ describe('package-resources router pointer mode', () => {
     const baseRecord = {
       sourceType: 'zip_url',
       sourceReference: 'https://example.com/workspace.zip',
-      importPrefix: 'importscope_',
       updatePreference: 'latest',
       enabled: true,
       lastCheckedAt: '2026-03-25T00:00:00.000Z',
@@ -627,12 +628,9 @@ describe('package-resources router pointer mode', () => {
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
 
-    const importPrefix = importResponse.body?.reference?.importPrefix as string;
-    expect(typeof importPrefix).toBe('string');
-    expect(importPrefix.startsWith('import')).toBe(true);
-
+    const workspaceId = importResponse.body?.reference?.id as string;
     const originalTaskId = 'daily-summary';
-    const managedTaskId = `${importPrefix}${originalTaskId}`;
+    const managedTaskId = buildScopedId(workspaceId, originalTaskId);
     const legacyTaskId = 'importlegacy_daily-summary';
     const nowIso = new Date().toISOString();
 
@@ -679,7 +677,7 @@ describe('package-resources router pointer mode', () => {
     expect(storage.getDatabaseKeys('managed-task-runtime')).not.toContain('runtime:orphan-task-id');
   });
 
-  it('remaps managed task agent_id references to prefixed managed agent ids', async () => {
+  it('remaps managed task agent_id references to managed agent ids', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     const app = express();
@@ -704,22 +702,17 @@ describe('package-resources router pointer mode', () => {
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
 
-    const importPrefix = importResponse.body?.reference?.importPrefix as string;
-    expect(typeof importPrefix).toBe('string');
-    expect(importPrefix.startsWith('import')).toBe(true);
-
+    const workspaceId = importResponse.body?.reference?.id as string;
     const taskService = new TaskService(storage as any);
     const tasks = await taskService.listTasks();
     const managedTask = tasks.find(
-      (task: any) =>
-        task.id === `${importPrefix}daily-summary` ||
-        task?.managedSource?.originalId === 'daily-summary'
+      (task: any) => task.id === buildScopedId(workspaceId, 'daily-summary')
     ) as any;
 
     expect(managedTask).toBeTruthy();
     expect(managedTask.sequence?.tool?.config?.toolId).toBe('p1_chat');
     expect(managedTask.sequence?.tool?.config?.arguments?.agent_id).toBe(
-      `${importPrefix}assistant`
+      buildScopedId(workspaceId, 'assistant')
     );
   });
 
@@ -998,16 +991,13 @@ describe('package-resources router pointer mode', () => {
 
     const packagePath = createFixturePackage();
     const nowIso = new Date().toISOString();
-    const sharedPrefix = 'import_conflict_';
-
     await storage.put('package-resources', 'reference:ws_conflict_a', {
-      id: 'ws_conflict_a',
+      id: 'ws_shared_conflict',
       slug: 'aglit-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
       packageRoot: packagePath,
       defaultsRoot: path.join(packagePath, 'dist', 'defaults'),
-      importPrefix: sharedPrefix,
       version: '1.0.0',
       source: 'defaults',
       updatePreference: 'latest',
@@ -1025,13 +1015,12 @@ describe('package-resources router pointer mode', () => {
       },
     });
     await storage.put('package-resources', 'reference:ws_conflict_b', {
-      id: 'ws_conflict_b',
+      id: 'ws_shared_conflict',
       slug: 'aglit-workspace',
       sourceType: 'local_path',
       sourcePath: packagePath,
       packageRoot: packagePath,
       defaultsRoot: path.join(packagePath, 'dist', 'defaults'),
-      importPrefix: sharedPrefix,
       version: '1.0.0',
       source: 'defaults',
       updatePreference: 'latest',
@@ -1057,11 +1046,89 @@ describe('package-resources router pointer mode', () => {
     expect(response.body.conflicts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          keptReferenceId: 'ws_conflict_a',
-          discardedReferenceId: 'ws_conflict_b',
+          keptReferenceId: 'ws_shared_conflict',
+          discardedReferenceId: 'ws_shared_conflict',
         }),
       ])
     );
+  });
+
+  it('rejects refresh when managed resource ids conflict across references', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePathA = createFixturePackage();
+    const packagePathB = createFixturePackage();
+    const nowIso = new Date().toISOString();
+
+    await storage.put('package-resources', 'reference:ws_refresh_a', {
+      id: 'ws_shared_refresh',
+      slug: 'fixture-workspace-a',
+      sourceType: 'local_path',
+      sourcePath: packagePathA,
+      packageRoot: packagePathA,
+      defaultsRoot: path.join(packagePathA, 'dist', 'defaults'),
+      version: '1.0.0',
+      source: 'defaults',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: nowIso,
+      lastSyncedAt: nowIso,
+      contentHash: 'hash-refresh-a',
+      counts: {
+        agents: 1,
+        tasks: 1,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 1,
+      },
+    });
+    await storage.put('package-resources', 'reference:ws_refresh_b', {
+      id: 'ws_shared_refresh',
+      slug: 'fixture-workspace-b',
+      sourceType: 'local_path',
+      sourcePath: packagePathB,
+      packageRoot: packagePathB,
+      defaultsRoot: path.join(packagePathB, 'dist', 'defaults'),
+      version: '1.0.0',
+      source: 'defaults',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: nowIso,
+      lastSyncedAt: nowIso,
+      contentHash: 'hash-refresh-b',
+      counts: {
+        agents: 1,
+        tasks: 1,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 1,
+      },
+    });
+
+    const response = await request(app)
+      .post('/system/package-resources/references/refresh')
+      .send({ all: true, applyUpdates: true });
+
+    expect(response.status).toBe(409);
+    expect(response.body.success).toBe(false);
+    expect(response.body.error).toContain('Conflicting managed resource ids detected');
+    expect(response.body.error).toContain('assistant');
   });
 
   it('dedupes managed resources when two local references point at the same package root', async () => {
@@ -1091,7 +1158,6 @@ describe('package-resources router pointer mode', () => {
       sourcePath: packagePath,
       packageRoot: packagePath,
       defaultsRoot: path.join(packagePath, 'dist', 'defaults'),
-      importPrefix: 'import_new_',
       version: '1.0.0',
       source: 'defaults',
       updatePreference: 'latest',
@@ -1115,7 +1181,6 @@ describe('package-resources router pointer mode', () => {
       sourcePath: packagePath,
       packageRoot: packagePath,
       defaultsRoot: path.join(packagePath, 'dist', 'defaults'),
-      importPrefix: 'import_old_',
       version: '1.0.0',
       source: 'defaults',
       updatePreference: 'latest',
@@ -1140,7 +1205,7 @@ describe('package-resources router pointer mode', () => {
     expect(response.body.managed.tasks).toHaveLength(1);
     expect(response.body.managed.tasks[0]).toEqual(
       expect.objectContaining({
-        id: expect.stringMatching(/^import_new_/),
+        id: buildScopedId('ws_new', 'daily-summary'),
         source: expect.objectContaining({
           workspaceId: 'ws_new',
         }),
@@ -1272,7 +1337,6 @@ describe('package-resources router pointer mode', () => {
           'dist',
           'defaults'
         ),
-        importPrefix: 'importlegacy_',
         version: '1.0.0',
         source: 'defaults',
         updatePreference: 'latest',
@@ -1459,7 +1523,7 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
-  it('returns resource lists for a tracked reference with prefixed IDs', async () => {
+  it('returns resource lists for a tracked reference with workspace-scoped IDs', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     const app = express();
@@ -1499,7 +1563,7 @@ describe('package-resources router pointer mode', () => {
     expect(resourcesResponse.body.resources.agents).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: expect.stringMatching(/^import[a-f0-9]{10}_assistant$/),
+          id: buildScopedId(workspaceId, 'assistant'),
           originalId: 'assistant',
           name: 'Fixture Assistant',
           readOnly: true,
@@ -1509,7 +1573,7 @@ describe('package-resources router pointer mode', () => {
     expect(resourcesResponse.body.resources.tasks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: expect.stringMatching(/^import[a-f0-9]{10}_daily-summary$/),
+          id: buildScopedId(workspaceId, 'daily-summary'),
           originalId: 'daily-summary',
           name: 'Daily Summary',
           readOnly: true,
@@ -1519,7 +1583,7 @@ describe('package-resources router pointer mode', () => {
     expect(resourcesResponse.body.resources.customTools).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: expect.stringMatching(/^import[a-f0-9]{10}_tool-a$/),
+          id: buildScopedId(workspaceId, 'tool-a'),
           originalId: 'tool-a',
           name: 'Fixture Tool',
           readOnly: true,
@@ -1529,7 +1593,7 @@ describe('package-resources router pointer mode', () => {
     expect(resourcesResponse.body.resources.skills).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: expect.stringMatching(/^import[a-f0-9]{10}_skill-a$/),
+          id: buildScopedId(workspaceId, 'skill-a'),
           originalId: 'skill-a',
           name: 'Fixture Skill',
           readOnly: true,
@@ -1539,7 +1603,7 @@ describe('package-resources router pointer mode', () => {
     expect(resourcesResponse.body.resources.browserProfiles).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: expect.stringMatching(/^import[a-f0-9]{10}_browser-main$/),
+          id: buildScopedId(workspaceId, 'browser-main'),
           originalId: 'browser-main',
           name: 'Browser Main',
           readOnly: true,
@@ -1549,7 +1613,7 @@ describe('package-resources router pointer mode', () => {
     expect(resourcesResponse.body.resources.containerProfiles).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: expect.stringMatching(/^import[a-f0-9]{10}_container-main$/),
+          id: buildScopedId(workspaceId, 'container-main'),
           originalId: 'container-main',
           name: 'Container Main',
           readOnly: true,
@@ -1559,7 +1623,7 @@ describe('package-resources router pointer mode', () => {
     expect(resourcesResponse.body.resources.desktopAppProfiles).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: expect.stringMatching(/^import[a-f0-9]{10}_apps-main$/),
+          id: buildScopedId(workspaceId, 'apps-main'),
           originalId: 'apps-main',
           name: 'Apps Main',
           readOnly: true,
@@ -1646,7 +1710,7 @@ describe('package-resources router pointer mode', () => {
     expect(resourcesResponse.body.resources.tasks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: expect.stringMatching(/^import[a-f0-9]{10}_daily-summary$/),
+          id: buildScopedId(workspaceId, 'daily-summary'),
           originalId: 'daily-summary',
           name: 'Daily Summary',
           readOnly: true,
@@ -1685,7 +1749,6 @@ describe('package-resources router pointer mode', () => {
               slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
-              idPrefix: 'importserverpkg_',
               enabled: true,
               metadata: {
                 companyId: 'meridian.ai',
@@ -1793,7 +1856,6 @@ describe('package-resources router pointer mode', () => {
                 slug: 'meridian-ai-workspace',
                 displayName: 'Meridian Package',
                 version: '1.0.0',
-                idPrefix: 'importserverpkgfallback_',
                 enabled: true,
                 metadata: {
                   companyId: 'meridian.ai',
@@ -1919,7 +1981,6 @@ describe('package-resources router pointer mode', () => {
         expect(firstSyncResponse.body.created).toBe(1);
         const firstReference = firstSyncResponse.body.references?.[0];
         expect(String(firstReference?.id || '')).toMatch(GENERATED_REFERENCE_ID_PATTERN);
-        expect(String(firstReference?.importPrefix || '')).toMatch(/^import[a-f0-9]{10}_$/);
 
         const secondSyncResponse = await request(app)
           .post('/system/package-resources/references/sync-server')
@@ -1932,7 +1993,6 @@ describe('package-resources router pointer mode', () => {
           expect.arrayContaining([
             expect.objectContaining({
               id: firstReference.id,
-              importPrefix: firstReference.importPrefix,
               sourceType: 'zip_url',
               sourceReference:
                 'https://app.aglit.ai/api/users/me/aglits/references/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
@@ -2129,7 +2189,6 @@ describe('package-resources router pointer mode', () => {
       source: 'package:@aglit-ai/aglit-workspace',
       slug: 'aglit-workspace',
       displayName: 'Aglit Package Pointer',
-      idPrefix: 'importcustompkg_',
     });
 
     expect(createResponse.status).toBe(201);
@@ -2263,7 +2322,6 @@ describe('package-resources router pointer mode', () => {
       packageRoot: '/tmp/does-not-exist',
       defaultsRoot: '/tmp/does-not-exist/dist/defaults',
       origin: 'local',
-      importPrefix: 'importlocal_',
       enabled: true,
       lastCheckedAt: nowIso,
       lastSyncedAt: nowIso,
@@ -2322,7 +2380,6 @@ describe('package-resources router pointer mode', () => {
       source: 'package:@aglit-ai/aglit-workspace',
       slug: 'aglit-workspace',
       displayName: 'Aglit Package Pointer',
-      idPrefix: 'importzip_',
     });
     expect(createResponse.status).toBe(201);
     const workspaceId = createResponse.body?.reference?.id as string;
@@ -2434,7 +2491,6 @@ describe('package-resources router pointer mode', () => {
       source: 'https://example.com/downloads/aglit-protected.zip',
       slug: 'aglit-workspace',
       displayName: 'Aglit Protected Zip',
-      idPrefix: 'importzipsource_',
     });
     expect(createResponse.status).toBe(201);
     const workspaceId = createResponse.body?.reference?.id as string;
@@ -2604,7 +2660,6 @@ describe('package-resources router pointer mode', () => {
               slug: 'aglit-workspace',
               displayName: 'Aglit Package',
               version: '1.0.0',
-              idPrefix: 'importserverpkgauto_',
               enabled: true,
               metadata: {
                 companyName: 'Aglit AI',
@@ -2842,7 +2897,6 @@ describe('package-resources router pointer mode', () => {
       source: 'package:@aglit-ai/aglit-workspace',
       slug: 'aglit-workspace',
       displayName: 'Aglit Package Pointer',
-      idPrefix: 'importserveraudit_',
     });
     expect(createResponse.status).toBe(201);
     const workspaceId = createResponse.body?.reference?.id as string;

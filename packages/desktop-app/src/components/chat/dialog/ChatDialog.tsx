@@ -13,7 +13,7 @@ import { AVATAR_MODELS, getAvatarModel, normalizeProviderInput } from '@aglit-ai
 import { Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
-import { chatAPI } from '../../../api/chat-api';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
@@ -4067,7 +4067,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, mode]);
 
   const prevIsAvatarModeRef = useRef(false);
-  const isRemoteChat = chatAPI.isRemote();
+  const isRemoteChat = runtimeAPI.isRemote();
   useEffect(() => {
     const wasAvatarMode = prevIsAvatarModeRef.current;
     prevIsAvatarModeRef.current = isVoiceMode;

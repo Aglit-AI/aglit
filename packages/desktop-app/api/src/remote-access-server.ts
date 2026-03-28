@@ -43,7 +43,7 @@ import type {
 import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_PREFIXES,
-  buildChatApiPath,
+  buildRuntimeApiPath,
 } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
@@ -54,6 +54,7 @@ import {
   resolveAglitReferenceAccessByReferenceId,
   validateAgentOrAglitApiKey,
 } from './services/package/aglit-reference-api-key-service.js';
+import { resolveManagedWorkspacePrimaryAgentId } from './services/package/managed-aglit-pointer-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -63,7 +64,7 @@ import { PushNotificationService } from './services/remote/push-notification-ser
 import { SystemSettingsService } from './services/system-settings-service.js';
 import { PausedToolService } from './services/agent/paused-tool-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
-import { validateChatApiRoutes } from './utils/chat-api-route-validator.js';
+import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator.js';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
 
@@ -460,74 +461,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     try {
       const storageManager = getStorageManager();
-      const record = await storageManager.get<{
-        enabled?: unknown;
-        primaryAssistantAgentId?: unknown;
-        importPrefix?: unknown;
-        defaultsRoot?: unknown;
-        sourcePath?: unknown;
-      }>('package-resources', `reference:${trimmedWorkspaceId}`);
-      if (!record || record.enabled === false) {
-        return null;
-      }
-
-      const importPrefix =
-        typeof record.importPrefix === 'string' && record.importPrefix.trim().length > 0
-          ? record.importPrefix.trim()
-          : '';
-      const toManagedAgentId = (candidate: string): string => {
-        const normalized = candidate.trim();
-        if (!importPrefix || normalized.startsWith(importPrefix)) {
-          return normalized;
-        }
-        return `${importPrefix}${normalized}`;
-      };
-
-      if (
-        typeof record.primaryAssistantAgentId === 'string' &&
-        record.primaryAssistantAgentId.trim().length > 0
-      ) {
-        return toManagedAgentId(record.primaryAssistantAgentId);
-      }
-
-      const defaultsRoot =
-        typeof record.defaultsRoot === 'string' && record.defaultsRoot.trim().length > 0
-          ? record.defaultsRoot.trim()
-          : typeof record.sourcePath === 'string' && record.sourcePath.trim().length > 0
-            ? path.join(record.sourcePath.trim(), 'dist/defaults')
-            : null;
-
-      if (!defaultsRoot) {
-        return null;
-      }
-
-      try {
-        const metadata = JSON.parse(
-          await fs.promises.readFile(path.join(defaultsRoot, 'metadata.json'), 'utf8')
-        ) as { primaryAssistantAgentId?: unknown };
-        if (
-          typeof metadata.primaryAssistantAgentId === 'string' &&
-          metadata.primaryAssistantAgentId.trim().length > 0
-        ) {
-          return toManagedAgentId(metadata.primaryAssistantAgentId);
-        }
-      } catch {
-        // Ignore missing metadata and fall back to exported agents list.
-      }
-
-      try {
-        const agents = JSON.parse(
-          await fs.promises.readFile(path.join(defaultsRoot, 'agents/user-agents.json'), 'utf8')
-        ) as Array<{ id?: unknown }>;
-        const firstAgent = Array.isArray(agents)
-          ? agents.find(agent => typeof agent?.id === 'string' && agent.id.trim().length > 0)
-          : null;
-        if (typeof firstAgent?.id === 'string' && firstAgent.id.trim().length > 0) {
-          return toManagedAgentId(firstAgent.id);
-        }
-      } catch {
-        return null;
-      }
+      return await resolveManagedWorkspacePrimaryAgentId(storageManager, trimmedWorkspaceId);
     } catch (error) {
       console.warn(
         `⚠️ [RemoteAccess] Failed to resolve primary assistant for workspace ${trimmedWorkspaceId}:`,
@@ -995,11 +929,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  const { staticRouter: publicChatStaticRouter, apiRouter: publicChatApiRouter } =
+  const { staticRouter: publicChatStaticRouter, apiRouter: publicRuntimeApiRouter } =
     createRemoteAccessPublicChatRouters();
-  const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceChatApiRouter } =
+  const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
     createRemoteAccessWorkspaceChatRouters();
-  const { staticRouter: userChatStaticRouter, apiRouter: userChatApiRouter } =
+  const { staticRouter: userChatStaticRouter, apiRouter: userRuntimeApiRouter } =
     createRemoteAccessUserChatRouters();
 
   const proxyAgentRoutesToMainServer = async (req: any, res: any) => {
@@ -1017,8 +951,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const isPublicRoute = req.originalUrl.includes('/remote-access/public/');
       const context = isPublicRoute ? 'public' : 'user';
       const targetPath = isChatConfig
-        ? buildChatApiPath('getAgentChatConfig', { agentId }, context)
-        : buildChatApiPath('getAgent', { agentId }, context);
+        ? buildRuntimeApiPath('getAgentChatConfig', { agentId }, context)
+        : buildRuntimeApiPath('getAgent', { agentId }, context);
 
       const originalQueryIndex = req.originalUrl.indexOf('?');
       const querySuffix =
@@ -1234,11 +1168,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         },
       } satisfies Parameters<typeof express.static>[1];
 
-      [
-        '/remote-access/public/assets',
-        '/remote-access/workspaces/assets',
-        '/remote-access/user/assets',
-      ].forEach(mountPoint => {
+      ['/chats/assets', '/workspaces/assets', '/remote-access/user/assets'].forEach(mountPoint => {
         app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
       });
     } else {
@@ -1286,76 +1216,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const workspaceRoutePrefixes = ['/system/package-resources', '/system/package-resources/'];
 
-  const redirectLegacyWorkspaceRoute: RequestHandler = (req, res, next) => {
-    const rawUrl = req.originalUrl || req.url || '';
-    const nextUrl = rawUrl.replace(
-      /^\/remote-access\/workspace(?=\/|$)/,
-      '/remote-access/workspaces'
-    );
-    if (!rawUrl || nextUrl === rawUrl) {
-      return next();
-    }
-    return res.redirect(308, nextUrl);
-  };
+  // Public Runtime API
+  app.use('/remote-access/public/api', requireApiKey, publicRuntimeApiRouter);
 
-  const redirectWorkspaceScopedPublicAlias: RequestHandler = (req, res, next) => {
-    const rawUrl = req.originalUrl || req.url || '';
-    let requestedReferenceId = extractExpectedAglitReferenceId(req);
-
-    if (rawUrl) {
-      try {
-        const parsed = new URL(rawUrl, 'http://localhost');
-        if (!requestedReferenceId) {
-          const workspaceId = parsed.searchParams.get('workspaceId');
-          requestedReferenceId =
-            typeof workspaceId === 'string' && workspaceId.trim().length > 0
-              ? workspaceId.trim()
-              : undefined;
-        }
-      } catch {
-        // Fall back to Express-parsed query values below.
-      }
-    }
-
-    if (!requestedReferenceId) {
-      return next();
-    }
-
-    let workspaceUrl = rawUrl.replace(
-      /^\/remote-access\/public(?=\/|$)/,
-      '/remote-access/workspaces'
-    );
-    if (!rawUrl.includes('/api')) {
-      try {
-        const parsed = new URL(rawUrl, 'http://localhost');
-        parsed.searchParams.delete('workspaceId');
-        const query = parsed.searchParams.toString();
-        workspaceUrl = `/remote-access/workspaces/${encodeURIComponent(requestedReferenceId)}${query ? `?${query}` : ''}${parsed.hash}`;
-      } catch {
-        workspaceUrl = `/remote-access/workspaces/${encodeURIComponent(requestedReferenceId)}`;
-      }
-    }
-    if (workspaceUrl === rawUrl) {
-      return next();
-    }
-
-    return res.redirect(307, workspaceUrl);
-  };
-
-  app.get('/remote-access/workspace', redirectLegacyWorkspaceRoute);
-  app.use('/remote-access/workspace', redirectLegacyWorkspaceRoute);
-
-  // Public Chat API
-  app.get('/remote-access/public', redirectWorkspaceScopedPublicAlias);
-  app.use('/remote-access/public', redirectWorkspaceScopedPublicAlias);
-  app.use('/remote-access/public/api', requireApiKey, publicChatApiRouter);
-  // Static chat pages must render even before an API key is provided so the user can submit one.
-  app.use('/remote-access/public', publicChatStaticRouter);
-
-  // Workspace Chat API - dedicated workspace context and path
-  app.use('/remote-access/workspaces/api', requireApiKey, workspaceChatApiRouter);
+  // Workspace Runtime API - dedicated workspace context and path
+  app.use('/remote-access/workspaces/api', requireApiKey, workspaceRuntimeApiRouter);
+  app.use('/remote-access/workspace/api', requireApiKey, workspaceRuntimeApiRouter);
   // Static workspace chat pages should render before auth so the login UI can be shown.
-  app.use('/remote-access/workspaces', workspaceChatStaticRouter);
+  app.use('/workspaces', workspaceChatStaticRouter);
 
   app.use(createRemoteAccessWebhookRouter());
 
@@ -1397,10 +1265,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return next();
     }
 
-    const workspaceUrl = rawUrl.replace(
-      /^\/remote-access\/user(?=\/|$)/,
-      '/remote-access/workspaces'
-    );
+    const workspaceUrl = rawUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/workspaces');
     if (workspaceUrl === rawUrl) {
       return next();
     }
@@ -1423,7 +1288,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
     });
   };
+  // Static chat pages must render even before an API key is provided so the user can submit one.
   app.get('/chats', servePublicChatPage);
+  app.get('/chats/:sessionId', servePublicChatPage);
   app.get('/', (req: any, res: any, next: NextFunction) => {
     const expectedReferenceId = extractExpectedAglitReferenceId(req);
     const resolvedAgentId =
@@ -1454,7 +1321,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           const onFinish = () => resolve(true);
           res.once('finish', onFinish);
 
-          userChatApiRouter(req, res, () => {
+          userRuntimeApiRouter(req, res, () => {
             // Router called next() - it didn't handle the request
             res.removeListener('finish', onFinish);
             resolve(false);
@@ -1522,7 +1389,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           const onFinish = () => resolve(true);
           res.once('finish', onFinish);
 
-          userChatApiRouter(req, res, () => {
+          userRuntimeApiRouter(req, res, () => {
             // Router called next() - it didn't handle the request
             res.removeListener('finish', onFinish);
             resolve(false);
@@ -1603,11 +1470,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   );
 
-  // User Chat API
-  app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userChatApiRouter);
+  // User Runtime API
+  app.use('/remote-access/user/api', ensureAnywhereAccessEnabled, userRuntimeApiRouter);
   app.use('/remote-access/user', ensureAnywhereAccessEnabled, userChatStaticRouter);
 
-  // Route chat pages to the appropriate scope
+  // Route agent-scoped chat pages to the appropriate scope
   const handleChatRoutes = (req: any, res: any) => {
     const agentId = req.params.agentId || req.query.agentId;
     const sessionId = req.params.sessionId || req.query.sessionId;
@@ -1621,15 +1488,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     // /agents/:agentId/chats is Anywhere Access (user scope)
-    // /chats without agent context uses public scope
     if (agentId) {
       res.redirect(301, `/remote-access/user?${query.toString()}`);
-    } else {
-      res.redirect(301, `/remote-access/public?${query.toString()}`);
+      return;
     }
+    res.redirect(301, `/chats${query.toString() ? `?${query.toString()}` : ''}`);
   };
 
-  app.use('/chats', handleChatRoutes);
   app.use('/agents/:agentId/chats', handleChatRoutes);
   app.use('/agents/:agentId/sessions/:sessionId/chat', handleChatRoutes);
 
@@ -1681,19 +1546,24 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           return true;
         }
 
-        if (!path.startsWith('/remote-access/')) return false;
+        if (
+          !path.startsWith('/remote-access/') &&
+          !path.startsWith('/workspaces') &&
+          !path.startsWith('/chats')
+        )
+          return false;
         // Don't proxy API routes (handled by Express routers)
         if (path.startsWith(REMOTE_ACCESS_PREFIXES.user)) return false;
         if (path.startsWith(REMOTE_ACCESS_PREFIXES.public)) return false;
         if (path.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX)) return false;
         // Don't proxy static assets - they're served by express.static from dist/assets
-        if (path.startsWith('/remote-access/public/assets/')) return false;
-        if (path.startsWith('/remote-access/workspaces/assets/')) return false;
+        if (path.startsWith('/chats/assets/')) return false;
+        if (path.startsWith('/workspaces/assets/')) return false;
         if (path.startsWith('/remote-access/user/assets/')) return false;
         return (
           path.startsWith('/remote-access/user') ||
-          path.startsWith('/remote-access/public') ||
-          path.startsWith('/remote-access/workspaces')
+          path.startsWith('/chats') ||
+          path.startsWith('/workspaces')
         );
       };
 
@@ -1730,13 +1600,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
   const getMainServerUrl = () => `http://${getMainServerHost()}:${getMainServerPort()}`;
 
-  const CHAT_API_PREFIXES = [
+  const RUNTIME_API_PREFIXES = [
     REMOTE_ACCESS_PREFIXES.public,
     REMOTE_ACCESS_WORKSPACE_API_PREFIX,
     REMOTE_ACCESS_PREFIXES.user,
   ];
-  const withChatApiPrefixes = (register: (prefix: string) => void) => {
-    CHAT_API_PREFIXES.forEach(register);
+  const withRuntimeApiPrefixes = (register: (prefix: string) => void) => {
+    RUNTIME_API_PREFIXES.forEach(register);
   };
 
   /**
@@ -1746,7 +1616,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
    * - Public/workspace chat uses requireApiKey (API key or public access checks)
    * - User chat uses userChatSecurity (OAuth/remote session validation)
    *
-   * Use this instead of withChatApiPrefixes when adding new endpoints that need
+   * Use this instead of withRuntimeApiPrefixes when adding new endpoints that need
    * to work for workspace/public and user chat.
    *
    * @param method - HTTP method ('get', 'post', 'put', 'delete')
@@ -2818,7 +2688,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy /chats/* provider stream endpoints (agent ID derived from subdomain)
   // Requires API key authentication
-  withChatApiPrefixes(prefix => {
+  withRuntimeApiPrefixes(prefix => {
     if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
       // Workspace mode uses the dedicated workspace API router; do not mount
       // legacy invocation proxies under /remote-access/workspaces/api.
@@ -3182,7 +3052,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy /chats/* endpoints (agent ID derived from subdomain)
   // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
-  withChatApiPrefixes(prefix => {
+  withRuntimeApiPrefixes(prefix => {
     if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
       // Workspace mode uses the dedicated workspace API router; do not mount
       // legacy session proxy routes under /remote-access/workspaces/api.
@@ -3390,7 +3260,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   // Tool approval routes - public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
-  withChatApiPrefixes(prefix => {
+  withRuntimeApiPrefixes(prefix => {
     const isPublicPrefix =
       prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
     const middlewares: any[] = isPublicPrefix
@@ -3405,7 +3275,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     );
   });
 
-  withChatApiPrefixes(prefix => {
+  withRuntimeApiPrefixes(prefix => {
     const isPublicPrefix =
       prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
     const middlewares: any[] = isPublicPrefix
@@ -3420,7 +3290,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     );
   });
 
-  withChatApiPrefixes(prefix => {
+  withRuntimeApiPrefixes(prefix => {
     const isPublicPrefix =
       prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
     const middlewares: any[] = isPublicPrefix
@@ -3484,7 +3354,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy session hydration endpoint with agent context
   // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
-  withChatApiPrefixes(prefix => {
+  withRuntimeApiPrefixes(prefix => {
     const isPublicPrefix =
       prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
     const middlewares: any[] = isPublicPrefix
@@ -3644,12 +3514,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Validate that all registered routes are documented in the OpenAPI schema
   // This fails at startup if there are undocumented routes
   try {
-    validateChatApiRoutes(userChatApiRouter, 'user');
-    validateChatApiRoutes(publicChatApiRouter, 'public');
-    validateChatApiRoutes(workspaceChatApiRouter, 'workspace', {
+    validateRuntimeApiRoutes(userRuntimeApiRouter, 'user');
+    validateRuntimeApiRoutes(publicRuntimeApiRouter, 'public');
+    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'workspace', {
       onlyPathPrefixes: workspaceRoutePrefixes,
     });
-    validateChatApiRoutes(workspaceChatApiRouter, 'public', {
+    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'public', {
       skipPathPrefixes: workspaceRoutePrefixes,
     });
   } catch (error) {

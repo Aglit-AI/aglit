@@ -68,17 +68,17 @@ const getScopedPublicChatStorageKey = (scope?: string | null): string | null => 
   return `${PUBLIC_CHAT_STORAGE_KEY_PREFIX}${normalizedScope}`;
 };
 
-const getPublicChatApiKeyMap = (): Record<string, string> => {
-  const existing = (window as any).__PUBLIC_CHAT_API_KEYS__;
+const getPublicRuntimeApiKeyMap = (): Record<string, string> => {
+  const existing = (window as any).__PUBLIC_RUNTIME_API_KEYS__;
   if (existing && typeof existing === 'object') {
     return existing as Record<string, string>;
   }
   const map: Record<string, string> = {};
-  (window as any).__PUBLIC_CHAT_API_KEYS__ = map;
+  (window as any).__PUBLIC_RUNTIME_API_KEYS__ = map;
   return map;
 };
 
-export const setPublicChatApiKey = (apiKey: string | null | undefined): void => {
+export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void => {
   if (typeof window === 'undefined') {
     return;
   }
@@ -87,9 +87,9 @@ export const setPublicChatApiKey = (apiKey: string | null | undefined): void => 
     const trimmed = apiKey.trim();
     const scopedStorageKey = getScopedPublicChatStorageKey();
     if (scopedStorageKey) {
-      getPublicChatApiKeyMap()[scopedStorageKey] = trimmed;
+      getPublicRuntimeApiKeyMap()[scopedStorageKey] = trimmed;
     } else {
-      (window as any).__PUBLIC_CHAT_API_KEY__ = trimmed;
+      (window as any).__PUBLIC_RUNTIME_API_KEY__ = trimmed;
     }
     try {
       if (scopedStorageKey) {
@@ -101,23 +101,23 @@ export const setPublicChatApiKey = (apiKey: string | null | undefined): void => 
       console.warn('⚠️ Failed to persist public chat API key:', error);
     }
   } else {
-    clearPublicChatApiKey();
+    clearPublicRuntimeApiKey();
   }
 };
 
-export const getPublicChatApiKey = (): string | null => {
+export const getPublicRuntimeApiKey = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
 
   const scopedStorageKey = getScopedPublicChatStorageKey();
   if (scopedStorageKey) {
-    const fromScopedWindow = sanitizeToken(getPublicChatApiKeyMap()[scopedStorageKey]);
+    const fromScopedWindow = sanitizeToken(getPublicRuntimeApiKeyMap()[scopedStorageKey]);
     if (fromScopedWindow) {
       return fromScopedWindow;
     }
   } else {
-    const fromWindow = sanitizeToken((window as any).__PUBLIC_CHAT_API_KEY__);
+    const fromWindow = sanitizeToken((window as any).__PUBLIC_RUNTIME_API_KEY__);
     if (fromWindow) {
       return fromWindow;
     }
@@ -127,7 +127,7 @@ export const getPublicChatApiKey = (): string | null => {
     if (scopedStorageKey) {
       const scopedValue = window.localStorage.getItem(scopedStorageKey);
       if (scopedValue && scopedValue.trim()) {
-        getPublicChatApiKeyMap()[scopedStorageKey] = scopedValue.trim();
+        getPublicRuntimeApiKeyMap()[scopedStorageKey] = scopedValue.trim();
         return scopedValue.trim();
       }
       // Ignore the legacy global key when a scoped public identity is present.
@@ -135,7 +135,7 @@ export const getPublicChatApiKey = (): string | null => {
     } else {
       const stored = window.localStorage.getItem(PUBLIC_CHAT_STORAGE_KEY);
       if (stored && stored.trim()) {
-        (window as any).__PUBLIC_CHAT_API_KEY__ = stored.trim();
+        (window as any).__PUBLIC_RUNTIME_API_KEY__ = stored.trim();
         return stored.trim();
       }
     }
@@ -148,9 +148,9 @@ export const getPublicChatApiKey = (): string | null => {
     const queryApiKey = sanitizeToken(params.get('apiKey')) ?? sanitizeToken(params.get('api_key'));
     if (queryApiKey) {
       if (scopedStorageKey) {
-        getPublicChatApiKeyMap()[scopedStorageKey] = queryApiKey;
+        getPublicRuntimeApiKeyMap()[scopedStorageKey] = queryApiKey;
       } else {
-        (window as any).__PUBLIC_CHAT_API_KEY__ = queryApiKey;
+        (window as any).__PUBLIC_RUNTIME_API_KEY__ = queryApiKey;
       }
       try {
         if (scopedStorageKey) {
@@ -170,16 +170,16 @@ export const getPublicChatApiKey = (): string | null => {
   return null;
 };
 
-export const clearPublicChatApiKey = (): void => {
+export const clearPublicRuntimeApiKey = (): void => {
   if (typeof window === 'undefined') {
     return;
   }
 
   const scopedStorageKey = getScopedPublicChatStorageKey();
   if (scopedStorageKey) {
-    delete getPublicChatApiKeyMap()[scopedStorageKey];
+    delete getPublicRuntimeApiKeyMap()[scopedStorageKey];
   } else {
-    delete (window as any).__PUBLIC_CHAT_API_KEY__;
+    delete (window as any).__PUBLIC_RUNTIME_API_KEY__;
   }
   try {
     if (scopedStorageKey) {

@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
-import { chatAPI } from '../../../api/chat-api';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { typedApi } from '../../../api/desktop-api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -669,7 +669,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       let init: { success?: boolean; sessionId?: string; prewarmed?: boolean };
 
       if (isRemoteChat) {
-        init = await chatAPI.initSession({
+        init = await runtimeAPI.initSession({
           agentId,
           context: normalizedSessionContext ?? undefined,
           userInitiated: true,

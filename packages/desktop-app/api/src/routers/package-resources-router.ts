@@ -21,6 +21,7 @@ import {
 import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
+import { createDesktopPublicApiClient } from '../utils/public-api-client';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';
@@ -84,6 +85,42 @@ async function refreshManagedToolRuntimeCaches(
       error
     );
   }
+}
+
+function formatManagedResourceConflictMessage(
+  conflicts: Array<{
+    resourceType: string;
+    resourceId: string;
+    keptReferenceId: string;
+    discardedReferenceId: string;
+  }>
+): string {
+  const uniqueConflicts = Array.from(
+    new Map(
+      conflicts.map(conflict => [
+        `${conflict.resourceType}:${conflict.resourceId}:${conflict.keptReferenceId}:${conflict.discardedReferenceId}`,
+        conflict,
+      ])
+    ).values()
+  );
+  const preview = uniqueConflicts
+    .slice(0, 5)
+    .map(
+      conflict =>
+        `${conflict.resourceType} \`${conflict.resourceId}\` (${conflict.keptReferenceId} vs ${conflict.discardedReferenceId})`
+    )
+    .join(', ');
+  const remainingCount = uniqueConflicts.length - Math.min(uniqueConflicts.length, 5);
+  const suffix = remainingCount > 0 ? `, plus ${remainingCount} more` : '';
+  return `Conflicting managed resource ids detected. Resolve duplicate ids before refreshing: ${preview}${suffix}.`;
+}
+
+async function ensureNoManagedResourceConflicts(storageManager: FileStorageManager): Promise<void> {
+  const snapshot = await getManagedResourcesSnapshot(storageManager, { bustCache: true });
+  if (snapshot.conflicts.length === 0) {
+    return;
+  }
+  throw new Error(formatManagedResourceConflictMessage(snapshot.conflicts));
 }
 
 type SourceMode = 'manifest' | 'defaults';
@@ -219,7 +256,6 @@ interface PackageReferenceRecord {
   defaultsRoot?: string;
   clonePath?: string;
   origin?: 'local' | 'server';
-  importPrefix: string;
   version?: string;
   source?: SourceMode;
   updatePreference: UpdatePreference;
@@ -450,7 +486,6 @@ interface ScopedReferencePayload {
   displayName?: string;
   version?: string;
   checksum?: string;
-  idPrefix?: string;
   enabled?: boolean;
   metadata?: Record<string, unknown>;
 }
@@ -587,6 +622,30 @@ function normalizeResourceId(raw: string | undefined, fallback: string): string 
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '');
   return normalized || fallback;
+}
+
+function buildWorkspaceScopedResourceId(
+  workspaceId: string,
+  originalId: string,
+  fallbackId: string
+): string {
+  const normalizedWorkspaceId = normalizeResourceId(workspaceId, 'workspace').replace(/^ws_/, '');
+  const normalizedResourceId = normalizeResourceId(originalId, fallbackId);
+  return `ws_${normalizedWorkspaceId}-${normalizedResourceId}`;
+}
+
+function scopeReferencePrimaryAssistantAgentId(
+  workspaceId: string,
+  agentId: string | undefined
+): string | undefined {
+  const trimmedAgentId = toTrimmedString(agentId);
+  if (!trimmedAgentId) {
+    return undefined;
+  }
+  if (trimmedAgentId.startsWith('ws_')) {
+    return trimmedAgentId;
+  }
+  return buildWorkspaceScopedResourceId(workspaceId, trimmedAgentId, 'agent');
 }
 
 function normalizeSelectionIds(value: unknown): string[] {
@@ -817,15 +876,6 @@ function toTrimmedString(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function createDeterministicImportPrefixFromSeed(seed: string): string {
-  const hash = createHash('sha256').update(seed).digest('hex').slice(0, 10);
-  return `import${hash}_`;
-}
-
-function createImportPrefixFromReferenceId(workspaceId: string): string {
-  return createDeterministicImportPrefixFromSeed(`reference:${workspaceId.trim()}`);
 }
 
 function createGeneratedReferenceId(): string {
@@ -2485,44 +2535,19 @@ function resolvePublicApiBaseUrl(): string {
 }
 
 function buildEffectiveReferencesEndpointCandidates(baseUrl: string): string[] {
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  if (normalizedBase.endsWith('/users')) {
-    return [`${normalizedBase}/me/aglits`];
-  }
-  if (normalizedBase.endsWith('/api')) {
-    return [`${normalizedBase}/users/me/aglits`];
-  }
-  return [`${normalizedBase}/api/users/me/aglits`];
+  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/aglits', {})];
 }
 
 function buildScopedReferencesEndpointCandidates(baseUrl: string): string[] {
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  if (normalizedBase.endsWith('/users')) {
-    return [`${normalizedBase}/me/aglits/references`];
-  }
-  if (normalizedBase.endsWith('/api')) {
-    return [`${normalizedBase}/users/me/aglits/references`];
-  }
-  return [`${normalizedBase}/api/users/me/aglits/references`];
+  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/aglits/references', {})];
 }
 
 function buildCompanyRolesEndpointCandidates(baseUrl: string): string[] {
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  if (normalizedBase.endsWith('/companies')) {
-    return [`${normalizedBase}/me/roles`];
-  }
-  if (normalizedBase.endsWith('/api')) {
-    return [`${normalizedBase}/companies/me/roles`];
-  }
-  return [`${normalizedBase}/api/companies/me/roles`];
+  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/companies/me/roles', {})];
 }
 
 function buildDemoEligibilityEndpointCandidates(baseUrl: string): string[] {
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  if (normalizedBase.endsWith('/api')) {
-    return [`${normalizedBase}/me/demo-eligibility`];
-  }
-  return [`${normalizedBase}/me/demo-eligibility`, `${normalizedBase}/api/me/demo-eligibility`];
+  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/demo-eligibility', {})];
 }
 
 function buildScopedReferenceArtifactEndpointCandidates(
@@ -2531,15 +2556,16 @@ function buildScopedReferenceArtifactEndpointCandidates(
   scopeType: 'company' | 'organization' | 'team',
   scopeId: string
 ): string[] {
-  const endpoints = buildScopedReferencesEndpointCandidates(baseUrl);
-  return endpoints.map(endpoint => {
-    const url = new URL(
-      `${endpoint.replace(/\/$/, '')}/${encodeURIComponent(workspaceId)}/artifact`
-    );
-    url.searchParams.set('scopeType', scopeType);
-    url.searchParams.set('scopeId', scopeId);
-    return url.toString();
-  });
+  return [
+    createDesktopPublicApiClient(baseUrl).resolveUrl(
+      '/users/me/aglits/references/:workspaceId/artifact',
+      {
+        workspaceId,
+        scopeType,
+        scopeId,
+      }
+    ),
+  ];
 }
 
 function normalizeSourceReferenceForComparison(value: string): string {
@@ -3055,18 +3081,12 @@ function normalizeLocalHistoryEntry(entry: ReferenceChangeEntry): UnifiedReferen
 }
 
 function buildReferenceHistoryEndpointCandidates(workspaceId: string): string[] {
-  const encodedReferenceId = encodeURIComponent(workspaceId);
-  return buildEffectiveReferencesEndpointCandidates(resolvePublicApiBaseUrl())
-    .map(candidate => {
-      if (candidate.endsWith('/me/aglits')) {
-        return candidate.replace(
-          /\/me\/aglits$/,
-          `/me/aglits/references/${encodedReferenceId}/history`
-        );
-      }
-      return `${candidate}/references/${encodedReferenceId}/history`;
-    })
-    .filter(Boolean);
+  return [
+    createDesktopPublicApiClient(resolvePublicApiBaseUrl()).resolveUrl(
+      '/users/me/aglits/references/:workspaceId/history',
+      { workspaceId }
+    ),
+  ];
 }
 
 async function fetchServerReferenceAuditHistory(
@@ -3437,7 +3457,6 @@ function extractChangedFields(
     'sourcePath',
     'sourceReference',
     'clonePath',
-    'importPrefix',
     'version',
     'enabled',
     'scopeType',
@@ -3474,20 +3493,12 @@ function extractChangedFields(
   return changed;
 }
 
-function buildReferenceImportPrefix(
+function buildReferenceScopedResourceId(
   reference: PackageReferenceRecord,
-  context: LoadedPackageContext
+  originalId: string,
+  fallbackId: string
 ): string {
-  const explicitPrefix = toTrimmedString(reference.importPrefix);
-  if (explicitPrefix) {
-    return explicitPrefix;
-  }
-  if (reference.id && reference.id.trim().length > 0) {
-    return createImportPrefixFromReferenceId(reference.id);
-  }
-  return createDeterministicImportPrefixFromSeed(
-    `legacy:${context.manifest.slug}:${path.resolve(context.packageRoot)}`
-  );
+  return buildWorkspaceScopedResourceId(reference.id, originalId, fallbackId);
 }
 
 function dedupeReferenceResources(entries: ReferenceResourceSummary[]): ReferenceResourceSummary[] {
@@ -3507,7 +3518,6 @@ function buildReferenceResourceGroups(
   reference: PackageReferenceRecord,
   context: LoadedPackageContext
 ): ReferenceResourceGroups {
-  const importPrefix = buildReferenceImportPrefix(reference, context);
   const selection = normalizeReferenceResourceSelection(reference.resourceSelection);
   const selectedAgents = getSelectionSet(selection, 'agents');
   const selectedTasks = getSelectionSet(selection, 'tasks');
@@ -3518,7 +3528,7 @@ function buildReferenceResourceGroups(
   const selectedContainerProfiles = getSelectionSet(selection, 'containerProfiles');
   const selectedDesktopAppProfiles = getSelectionSet(selection, 'desktopAppProfiles');
 
-  const mapPrefixedSummary = (
+  const mapScopedSummary = (
     rawOriginalId: string | undefined,
     fallbackId: string,
     name: string | undefined,
@@ -3528,7 +3538,7 @@ function buildReferenceResourceGroups(
   ): ReferenceResourceSummary => {
     const originalId = normalizeResourceId(rawOriginalId, fallbackId);
     return {
-      id: `${importPrefix}${originalId}`,
+      id: buildReferenceScopedResourceId(reference, originalId, fallbackId),
       originalId,
       name: name || originalId,
       description,
@@ -3543,14 +3553,15 @@ function buildReferenceResourceGroups(
       const record = toRecord(rawAgent) || {};
       const originalId = normalizeResourceId(toTrimmedString(record.id), `agent-${index + 1}`);
       const examplePhrases = normalizePrimaryAssistantExamplePhrases(record.examplePhrases);
-      const summary = mapPrefixedSummary(
+      const summary = {
+        id: buildReferenceScopedResourceId(reference, originalId, `agent-${index + 1}`),
         originalId,
-        originalId,
-        toTrimmedString(record.name),
-        toTrimmedString(record.shortDescription) || toTrimmedString(record.description),
-        undefined,
-        !selectedAgents || selectedAgents.has(originalId)
-      );
+        name: toTrimmedString(record.name) || originalId,
+        description:
+          toTrimmedString(record.shortDescription) || toTrimmedString(record.description),
+        readOnly: true as const,
+        selected: !selectedAgents || selectedAgents.has(originalId),
+      };
       return examplePhrases.length > 0 ? { ...summary, examplePhrases } : summary;
     })
   );
@@ -3560,7 +3571,7 @@ function buildReferenceResourceGroups(
       const taskRecord = toRecord(rawTask) || {};
       const originalId = normalizeResourceId(toTrimmedString(taskRecord.id), `task-${index + 1}`);
       return {
-        id: originalId,
+        id: buildReferenceScopedResourceId(reference, originalId, `task-${index + 1}`),
         originalId,
         name: toTrimmedString(taskRecord.name) || originalId,
         description: toTrimmedString(taskRecord.description),
@@ -3577,7 +3588,7 @@ function buildReferenceResourceGroups(
         toTrimmedString(toolRecord.id) || toTrimmedString(rawTool.id),
         `tool-${index + 1}`
       );
-      return mapPrefixedSummary(
+      return mapScopedSummary(
         originalId,
         originalId,
         toTrimmedString(toolRecord.displayName) || toTrimmedString(toolRecord.name),
@@ -3592,7 +3603,7 @@ function buildReferenceResourceGroups(
     context.manifest.resources.skills.map((rawSkill, index) => {
       const skillRecord = toRecord(rawSkill) || {};
       const originalId = normalizeResourceId(toTrimmedString(skillRecord.id), `skill-${index + 1}`);
-      return mapPrefixedSummary(
+      return mapScopedSummary(
         originalId,
         originalId,
         toTrimmedString(skillRecord.name),
@@ -3610,14 +3621,14 @@ function buildReferenceResourceGroups(
         toTrimmedString(widgetRecord.id),
         `widget-${index + 1}`
       );
-      const prefixedId = `${importPrefix}${originalId}`;
+      const scopedId = buildReferenceScopedResourceId(reference, originalId, `widget-${index + 1}`);
       return {
-        id: prefixedId,
+        id: scopedId,
         originalId,
         name: toTrimmedString(widgetRecord.name) || originalId,
         description: toTrimmedString(widgetRecord.description),
         icon: toTrimmedString(widgetRecord.icon)
-          ? `/system/package-resources/references/${encodeURIComponent(reference.id)}/widgets/${encodeURIComponent(prefixedId)}/icon`
+          ? `/system/package-resources/references/${encodeURIComponent(reference.id)}/widgets/${encodeURIComponent(scopedId)}/icon`
           : undefined,
         readOnly: true,
         selected: !selectedWidgets || selectedWidgets.has(originalId),
@@ -3631,7 +3642,7 @@ function buildReferenceResourceGroups(
         toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
         `browser-profile-${index + 1}`
       );
-      return mapPrefixedSummary(
+      return mapScopedSummary(
         originalId,
         originalId,
         toTrimmedString(rawProfile.name),
@@ -3648,7 +3659,7 @@ function buildReferenceResourceGroups(
         toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
         `container-profile-${index + 1}`
       );
-      return mapPrefixedSummary(
+      return mapScopedSummary(
         originalId,
         originalId,
         toTrimmedString(rawProfile.name),
@@ -3665,7 +3676,7 @@ function buildReferenceResourceGroups(
         toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
         `desktop-app-profile-${index + 1}`
       );
-      return mapPrefixedSummary(
+      return mapScopedSummary(
         originalId,
         originalId,
         toTrimmedString(rawProfile.name),
@@ -4066,9 +4077,12 @@ async function listReferences(
             record.remoteAccessAllowedEmailPatterns,
           context.manifest.companyId
         ),
-        primaryAssistantAgentId: firstNonEmptyString(
-          context.manifest.primaryAssistantAgentId,
-          record.primaryAssistantAgentId
+        primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
+          record.id,
+          firstNonEmptyString(
+            context.manifest.primaryAssistantAgentId,
+            record.primaryAssistantAgentId
+          )
         ),
         primaryAssistantName: resolveCanonicalPrimaryAssistantName(
           context.manifest.slug,
@@ -4129,7 +4143,10 @@ async function listReferences(
         record.remoteAccessAllowedEmailPatterns,
         companyId
       ),
-      primaryAssistantAgentId: firstNonEmptyString(record.primaryAssistantAgentId),
+      primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
+        record.id,
+        firstNonEmptyString(record.primaryAssistantAgentId)
+      ),
       primaryAssistantName: resolveCanonicalPrimaryAssistantName(
         record.slug,
         firstNonEmptyString(record.primaryAssistantName)
@@ -4384,9 +4401,6 @@ async function buildReferenceRecordFromContext(
     defaultsRoot: context.defaultsRoot,
     clonePath: firstNonEmptyString(existing?.clonePath, context.packageRoot),
     origin: existing?.origin || 'local',
-    importPrefix:
-      toOptionalTrimmedString(existing?.importPrefix) ||
-      createImportPrefixFromReferenceId(workspaceId),
     version: context.manifest.version,
     source: context.source,
     updatePreference,
@@ -4417,9 +4431,12 @@ async function buildReferenceRecordFromContext(
         existing?.remoteAccessAllowedEmailPatterns,
       context.manifest.companyId
     ),
-    primaryAssistantAgentId: firstNonEmptyString(
-      context.manifest.primaryAssistantAgentId,
-      existing?.primaryAssistantAgentId
+    primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
+      workspaceId,
+      firstNonEmptyString(
+        context.manifest.primaryAssistantAgentId,
+        existing?.primaryAssistantAgentId
+      )
     ),
     primaryAssistantName: resolveCanonicalPrimaryAssistantName(
       context.manifest.slug,
@@ -4546,9 +4563,6 @@ async function refreshReference(
           : record.sourceReference || `package:${context.manifest.slug}`,
       packageRoot: context.packageRoot,
       defaultsRoot: context.defaultsRoot,
-      importPrefix:
-        toOptionalTrimmedString(record.importPrefix) ||
-        createImportPrefixFromReferenceId(record.id),
       version: latestVersion,
       source: context.source,
       lastCheckedAt: nowIso,
@@ -4574,9 +4588,12 @@ async function refreshReference(
           record.remoteAccessAllowedEmailPatterns,
         context.manifest.companyId
       ),
-      primaryAssistantAgentId: firstNonEmptyString(
-        context.manifest.primaryAssistantAgentId,
-        record.primaryAssistantAgentId
+      primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
+        record.id,
+        firstNonEmptyString(
+          context.manifest.primaryAssistantAgentId,
+          record.primaryAssistantAgentId
+        )
       ),
       primaryAssistantName: resolveCanonicalPrimaryAssistantName(
         context.manifest.slug,
@@ -4745,7 +4762,6 @@ async function buildServerReferenceRecord(
       slug: normalizedSlug,
       sourceType,
       sourceReference,
-      importPrefix: existing?.importPrefix || '',
       updatePreference: 'latest',
       enabled: true,
       lastCheckedAt: nowIso,
@@ -4764,11 +4780,6 @@ async function buildServerReferenceRecord(
       lastModifiedAt = fingerprint.lastModifiedAt;
     }
   }
-
-  const importPrefix =
-    toOptionalTrimmedString(payload.idPrefix) ||
-    existing?.importPrefix ||
-    createImportPrefixFromReferenceId(workspaceId);
 
   const displayName =
     toOptionalTrimmedString(payload.displayName) ||
@@ -4805,7 +4816,6 @@ async function buildServerReferenceRecord(
     packageRoot,
     defaultsRoot,
     origin: 'server',
-    importPrefix,
     version,
     source,
     updatePreference: existing?.updatePreference || 'latest',
@@ -4826,9 +4836,12 @@ async function buildServerReferenceRecord(
     teamName: scopedNames.teamName || existing?.teamName,
     companyLogoUrl,
     remoteAccessAllowedEmailPatterns,
-    primaryAssistantAgentId: firstNonEmptyString(
-      resolvedContext?.manifest.primaryAssistantAgentId,
-      existing?.primaryAssistantAgentId
+    primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
+      workspaceId,
+      firstNonEmptyString(
+        resolvedContext?.manifest.primaryAssistantAgentId,
+        existing?.primaryAssistantAgentId
+      )
     ),
     primaryAssistantName: resolveCanonicalPrimaryAssistantName(
       slug,
@@ -5638,7 +5651,6 @@ async function publishReferenceToServer(
         displayName: publishDisplayName,
         version: publishVersion,
         checksum: toOptionalTrimmedString(reference.contentHash),
-        idPrefix: toOptionalTrimmedString(reference.importPrefix),
         enabled: reference.enabled !== false,
         metadata: {
           ...metadata,
@@ -5670,7 +5682,6 @@ async function publishReferenceToServer(
           displayName: publishDisplayName,
           version: publishVersion,
           checksum: toOptionalTrimmedString(reference.contentHash),
-          idPrefix: toOptionalTrimmedString(reference.importPrefix),
           enabled: reference.enabled !== false,
           metadata: {
             ...metadata,
@@ -6036,11 +6047,6 @@ export function createPackageResourcesRouter(
             defaultsRoot: context.defaultsRoot,
             source: context.source,
             version: context.manifest.version,
-            importPrefix:
-              toOptionalTrimmedString(tracking?.importPrefix) ||
-              createDeterministicImportPrefixFromSeed(
-                `preview:${context.manifest.slug}:${path.resolve(context.packageRoot)}`
-              ),
             workspaceId: toOptionalTrimmedString(tracking?.id),
             latestHash: fingerprint.contentHash,
             lastModifiedAt: fingerprint.lastModifiedAt,
@@ -6519,7 +6525,6 @@ export function createPackageResourcesRouter(
           displayName: scopedRecord.displayName,
           packageRoot: scopedRecord.packageRoot,
           defaultsRoot: scopedRecord.defaultsRoot,
-          importPrefix: scopedRecord.importPrefix,
           version: scopedRecord.version,
           counts: scopedRecord.counts,
           disabledDuplicates,
@@ -6617,7 +6622,6 @@ export function createPackageResourcesRouter(
               displayName: toOptionalTrimmedString(requestBody.displayName),
               version: toOptionalTrimmedString(requestBody.version),
               checksum: toOptionalTrimmedString(requestBody.checksum),
-              idPrefix: toOptionalTrimmedString(requestBody.idPrefix),
               enabled:
                 typeof requestBody.enabled === 'boolean' ? requestBody.enabled : existing?.enabled,
               metadata:
@@ -6863,6 +6867,21 @@ export function createPackageResourcesRouter(
         const workspaceId =
           typeof requestBody.workspaceId === 'string' ? requestBody.workspaceId.trim() : '';
         const applyUpdates = requestBody.applyUpdates !== false;
+
+        if (applyUpdates) {
+          try {
+            await ensureNoManagedResourceConflicts(storageManager);
+          } catch (error) {
+            res.status(409).json({
+              success: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Conflicting managed resource ids detected.',
+            });
+            return;
+          }
+        }
 
         if (all) {
           const references = await listReferences(storageManager);
@@ -7467,13 +7486,16 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const importPrefix = buildReferenceImportPrefix(existing, context);
         let widgetIconPath: string | null = null;
         for (let index = 0; index < context.manifest.resources.widgets.length; index += 1) {
           const widget = context.manifest.resources.widgets[index];
           const originalId = normalizeResourceId(widget.id, `widget-${index + 1}`);
-          const prefixedId = `${importPrefix}${originalId}`;
-          if (widgetId !== prefixedId && widgetId !== originalId) {
+          const scopedId = buildReferenceScopedResourceId(
+            existing,
+            originalId,
+            `widget-${index + 1}`
+          );
+          if (widgetId !== scopedId && widgetId !== originalId) {
             continue;
           }
           const iconPath = typeof widget.icon === 'string' ? widget.icon.trim() : '';
@@ -7601,18 +7623,21 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const importPrefix = buildReferenceImportPrefix(existing, context);
         let matchedWidget: AglitWidgetDefinition | null = null;
-        let matchedWidgetPrefixedId = widgetId;
+        let matchedWidgetScopedId = widgetId;
         for (let index = 0; index < context.manifest.resources.widgets.length; index += 1) {
           const widget = context.manifest.resources.widgets[index];
           const originalId = normalizeResourceId(widget.id, `widget-${index + 1}`);
-          const prefixedId = `${importPrefix}${originalId}`;
-          if (widgetId !== prefixedId && widgetId !== originalId) {
+          const scopedId = buildReferenceScopedResourceId(
+            existing,
+            originalId,
+            `widget-${index + 1}`
+          );
+          if (widgetId !== scopedId && widgetId !== originalId) {
             continue;
           }
           matchedWidget = widget;
-          matchedWidgetPrefixedId = prefixedId;
+          matchedWidgetScopedId = scopedId;
           break;
         }
         if (!matchedWidget) {
@@ -7635,7 +7660,7 @@ export function createPackageResourcesRouter(
 
         const { data, error } = await readWidgetDataDocument(
           storageManager,
-          matchedWidgetPrefixedId,
+          matchedWidgetScopedId,
           dataFilePath
         );
         if (!data) {

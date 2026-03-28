@@ -12,7 +12,7 @@ import {
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
-import { getManagementApiBaseUrl } from '../config/remote-config';
+import { createDesktopPublicApiClient } from '../utils/public-api-client';
 
 /**
  * Extended request interface with authenticated user session
@@ -212,18 +212,17 @@ async function refreshTokenViaCloudflare(
   storage: UnifiedOAuthStorage
 ): Promise<RefreshTokenResult> {
   try {
-    const refreshResponse = await fetch(`${getManagementApiBaseUrl()}/users/refresh-token`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
+    const refreshResponse = await createDesktopPublicApiClient().request(
+      '/users/refresh-token',
+      {
         refreshToken: session.tokens.refreshToken,
         userEmail: session.user.email,
         provider: session.user.provider || 'google', // Default to google for backwards compatibility
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
+      },
+      {
+        signal: AbortSignal.timeout(10000),
+      }
+    );
 
     if (!refreshResponse.ok) {
       const responseBody = await refreshResponse.text();

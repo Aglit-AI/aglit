@@ -81,7 +81,6 @@ type TrackedReference = {
   defaultsRoot?: string;
   clonePath?: string;
   origin?: 'local' | 'server';
-  importPrefix: string;
   version?: string;
   source?: 'manifest' | 'defaults';
   updatePreference: UpdatePreference;
@@ -1359,6 +1358,10 @@ export function WorkspacePage() {
     return buildDemoAccountHash(accountSeed);
   }, [user?.email, user?.id, user?.userId]);
 
+  const isProductionBuild = Boolean(
+    typeof import.meta !== 'undefined' && (import.meta as any).env?.PROD
+  );
+
   const demoOrigin = useMemo(() => {
     const runtimeOrigin =
       typeof window !== 'undefined' && window.location?.origin
@@ -1371,9 +1374,6 @@ export function WorkspacePage() {
       runtimeUrl = null;
     }
 
-    const isProductionBuild = Boolean(
-      typeof import.meta !== 'undefined' && (import.meta as any).env?.PROD
-    );
     const configuredRemoteAccessRuntimeOrigin =
       (import.meta as any).env?.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN || '';
     const configuredRemoteAccessPort = String(
@@ -1385,6 +1385,9 @@ export function WorkspacePage() {
       runtimeUrl?.hostname === '::1';
 
     if (isProductionBuild) {
+      if (demoAccountHash) {
+        return `https://${demoAccountHash}.aglit.ai`;
+      }
       return 'https://demo.aglit.ai';
     }
 
@@ -1405,12 +1408,12 @@ export function WorkspacePage() {
     }
 
     return 'https://app.aglit.ai';
-  }, [demoAccountHash]);
+  }, [demoAccountHash, isProductionBuild]);
 
   const buildDemoUrlForReference = useCallback(
     (workspaceId: string, options?: { apiKey?: string; demoFor?: string }) => {
       const params = new URLSearchParams();
-      if (demoAccountHash) {
+      if (!isProductionBuild && demoAccountHash) {
         params.set('hash', demoAccountHash);
       }
       if (options?.apiKey?.trim()) {
@@ -1420,9 +1423,9 @@ export function WorkspacePage() {
         params.set('for', options.demoFor.trim());
       }
       const query = params.toString();
-      return `${demoOrigin.replace(/\/$/, '')}/remote-access/workspaces/${encodeURIComponent(workspaceId)}${query ? `?${query}` : ''}`;
+      return `${demoOrigin.replace(/\/$/, '')}/workspaces/${encodeURIComponent(workspaceId)}${query ? `?${query}` : ''}`;
     },
-    [demoAccountHash, demoOrigin]
+    [demoAccountHash, demoOrigin, isProductionBuild]
   );
 
   const openWorkspaceSubdomainDialog = useCallback((reference: TrackedReference) => {

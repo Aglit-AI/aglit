@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react';
 
 import { apiClient } from '../../../api/api-client';
-import { getChatAPI } from '../../../api/chat-api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatSessionOwnerToken, isRemoteUserChat } from '../../../config/api';
 import { useRendererCoolingMode } from '../../../hooks/useRendererCoolingMode';
 import {
@@ -270,7 +270,7 @@ export const useWebRtcLiveStreamViewer = ({
     try {
       if (isScopedRemoteChat()) {
         try {
-          await getChatAPI().checkAuth(sessionId);
+          await getRuntimeAPI().checkAuth(sessionId);
         } catch (ownerTokenError) {
           if (!getPublicChatSessionOwnerToken(sessionId)) {
             console.warn(

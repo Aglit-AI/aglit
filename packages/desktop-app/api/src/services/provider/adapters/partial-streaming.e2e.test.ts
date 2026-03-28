@@ -9,7 +9,7 @@
  *   2. Run the test: npx tsx packages/desktop-app/api/src/services/provider/adapters/partial-streaming.e2e.test.ts
  */
 
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
@@ -60,9 +60,9 @@ async function testProviderStreaming(
     }, timeoutMs);
 
     const sessionId = `test-streaming-${Date.now()}`;
-    requestChatApi({
+    requestRuntimeApi({
       baseUrl: harness.baseUrl,
-      endpoint: ChatApiEndpoint.PROVIDER_STREAM,
+      endpoint: RuntimeApiEndpoint.PROVIDER_STREAM,
       params: {},
       query: { agentId, sessionId },
       headers: { Accept: 'text/event-stream' },

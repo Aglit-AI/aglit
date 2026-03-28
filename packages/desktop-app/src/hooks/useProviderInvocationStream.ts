@@ -1,5 +1,9 @@
-import { chatAPI } from '../api/chat-api';
-import { getPublicChatAuthSessionId, isRemoteUserChat } from '../config/api';
+import { runtimeAPI } from '../api/runtime-api';
+import {
+  getPublicChatAuthSessionId,
+  isRemoteUserChat,
+  isRemoteWorkspacePagePath,
+} from '../config/api';
 import {
   decryptPayload,
   encryptPayload,
@@ -66,7 +70,7 @@ export async function streamProviderInvocation(
   };
 
   const isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
-  const isDesktopContext = chatAPI.getContext() === 'desktop';
+  const isDesktopContext = runtimeAPI.getContext() === 'desktop';
 
   if (isElectron && isDesktopContext) {
     const electronAPI = (window as any).electronAPI;
@@ -133,8 +137,8 @@ export async function streamProviderInvocation(
   }
 
   // REST fallback using SSE
-  // Use ChatAPI for consistent URL generation across all contexts
-  const url = chatAPI.getProviderStreamUrl(agentId);
+  // Use RuntimeAPI for consistent URL generation across all contexts
+  const url = runtimeAPI.getProviderStreamUrl(agentId);
   const controller = new AbortController();
 
   const abortHandler = () => controller.abort();
@@ -150,7 +154,7 @@ export async function streamProviderInvocation(
   notifyStart(streamId);
 
   try {
-    // Use ChatAPI for consistent header construction including:
+    // Use RuntimeAPI for consistent header construction including:
     // - OAuth authorization headers
     // - 2FA session token (X-Aglit-Remote-Session)
     // - Public chat API key
@@ -161,8 +165,7 @@ export async function streamProviderInvocation(
     const isWorkspaceScopedPublicRemote =
       typeof window !== 'undefined' &&
       (((window as any).__REMOTE_CHAT_SCOPE__ as string | undefined) === 'workspace' ||
-        window.location.pathname === '/remote-access/workspaces' ||
-        window.location.pathname.startsWith('/remote-access/workspaces/'));
+        isRemoteWorkspacePagePath(window.location.pathname));
 
     // Encrypt request body for remote sessions (required by server middleware)
     if (
@@ -194,7 +197,7 @@ export async function streamProviderInvocation(
       }
     }
 
-    const headers = await chatAPI.getRequestHeaders('POST', requestBody, {
+    const headers = await runtimeAPI.getRequestHeaders('POST', requestBody, {
       agentId,
       sessionId: body.sessionId,
     });

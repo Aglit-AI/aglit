@@ -2732,6 +2732,10 @@ let trayVisibleAgentCache: {
 } | null = null;
 let escForceQuitPressCount = 0;
 let escForceQuitLastPressAt = 0;
+let macDemoModeActive = false;
+let macDemoModeEnabled = false;
+let macDemoModeEscapeShortcutRegistered = false;
+let macDemoModeVisibleWindowIds = new Set<number>();
 
 function queueDeepLink(url: string, source: string): void {
   const normalizedUrl = typeof url === 'string' ? url.trim() : '';
@@ -2857,8 +2861,17 @@ const logMacDockState = (reason: string): void => {
   }
 };
 
-function focusMainApplicationWindow(): void {
-  if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
+function focusMainApplicationWindow(options?: { forceReveal?: boolean }): void {
+  if (isMacDemoModeHidden() && !options?.forceReveal) {
+    console.log('[DemoMode] Suppressing app focus while Demo Mode is active.');
+    return;
+  }
+  if (
+    process.platform === 'darwin' &&
+    !isMacDemoModeHidden() &&
+    app.dock &&
+    typeof app.dock.show === 'function'
+  ) {
     app.dock.show();
   }
   logMacDockState('focusMainApplicationWindow:before');
@@ -3004,6 +3017,10 @@ const openNewChatFromTray = async (
   agent: { id: string; name: string },
   mode: 'text' | 'voice'
 ): Promise<void> => {
+  if (isMacDemoModeHidden()) {
+    showTrayNotification('Aglit AI', 'Demo Mode is active. Press Escape 10 times to reveal it.');
+    return;
+  }
   try {
     if (!mainWindow || mainWindow.isDestroyed()) {
       if (isMCPOnly) {
@@ -3041,6 +3058,10 @@ const openNewChatFromTray = async (
 };
 
 const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promise<void> => {
+  if (isMacDemoModeHidden()) {
+    showTrayNotification('Aglit AI', 'Demo Mode is active. Press Escape 10 times to reveal it.');
+    return;
+  }
   const sessionId =
     typeof session.sessionId === 'string' && session.sessionId.trim().length > 0
       ? session.sessionId.trim()
@@ -3120,6 +3141,291 @@ const forceQuitAglitAiFromEscape = (): void => {
   }, 500);
 };
 
+const resetEscapeSequence = (): void => {
+  escForceQuitPressCount = 0;
+  escForceQuitLastPressAt = 0;
+};
+
+const registerEscapeSequencePress = (): boolean => {
+  const now = Date.now();
+  if (now - escForceQuitLastPressAt > ESC_FORCE_QUIT_RESET_MS) {
+    escForceQuitPressCount = 0;
+  }
+  escForceQuitLastPressAt = now;
+  escForceQuitPressCount += 1;
+  return escForceQuitPressCount >= ESC_FORCE_QUIT_PRESS_COUNT;
+};
+
+const isMacDemoModeSupported = (): boolean => process.platform === 'darwin';
+
+const isMacDemoModeHidden = (): boolean => isMacDemoModeSupported() && macDemoModeActive;
+
+const applyDemoModeWindowHiddenState = (window: any): void => {
+  if (!window || window.isDestroyed?.()) {
+    return;
+  }
+  try {
+    if (typeof window.setSkipTaskbar === 'function') {
+      window.setSkipTaskbar(true);
+    }
+  } catch (error) {
+    console.warn('⚠️ [DemoMode] Failed to hide window from task switcher:', error);
+  }
+  try {
+    if (typeof window.hide === 'function') {
+      window.hide();
+    }
+  } catch (error) {
+    console.warn('⚠️ [DemoMode] Failed to hide window:', error);
+  }
+};
+
+const applyDemoModeWindowVisibleState = (window: any, options?: { focus?: boolean }): void => {
+  if (!window || window.isDestroyed?.()) {
+    return;
+  }
+  try {
+    if (typeof window.setSkipTaskbar === 'function') {
+      window.setSkipTaskbar(false);
+    }
+  } catch (error) {
+    console.warn('⚠️ [DemoMode] Failed to restore window task-switcher state:', error);
+  }
+  try {
+    if (typeof window.isMinimized === 'function' && window.isMinimized()) {
+      window.restore();
+    }
+    if (options?.focus) {
+      window.show();
+      window.focus();
+      return;
+    }
+    if (typeof window.showInactive === 'function') {
+      window.showInactive();
+    } else {
+      window.show();
+    }
+  } catch (error) {
+    console.warn('⚠️ [DemoMode] Failed to reveal window:', error);
+  }
+};
+
+const unregisterMacDemoModeEscapeShortcut = (): void => {
+  if (!globalShortcut || !macDemoModeEscapeShortcutRegistered) {
+    return;
+  }
+  try {
+    globalShortcut.unregister('Escape');
+  } catch (error) {
+    console.warn('⚠️ [DemoMode] Failed to unregister Escape shortcut:', error);
+  }
+  macDemoModeEscapeShortcutRegistered = false;
+};
+
+const restoreFromMacDemoMode = async (): Promise<{
+  success: boolean;
+  hidden: boolean;
+  error?: string;
+}> => {
+  if (!isMacDemoModeSupported()) {
+    return { success: true, hidden: false };
+  }
+
+  macDemoModeActive = false;
+  resetEscapeSequence();
+  unregisterMacDemoModeEscapeShortcut();
+
+  try {
+    if (typeof (app as any).setActivationPolicy === 'function') {
+      (app as any).setActivationPolicy('regular');
+    }
+    if (app.dock && typeof app.dock.show === 'function') {
+      app.dock.show();
+    }
+  } catch (error) {
+    console.warn('⚠️ [DemoMode] Failed to restore Dock visibility:', error);
+  }
+
+  const windows = BrowserWindow.getAllWindows().filter((window: any) => !window.isDestroyed());
+  const visibleWindowIds = new Set(macDemoModeVisibleWindowIds);
+  macDemoModeVisibleWindowIds = new Set<number>();
+
+  for (const window of windows) {
+    try {
+      if (typeof window.setSkipTaskbar === 'function') {
+        window.setSkipTaskbar(false);
+      }
+    } catch {
+      // Best effort.
+    }
+  }
+
+  let restoredAnyWindow = false;
+  for (const window of windows) {
+    const shouldShow =
+      visibleWindowIds.size === 0 ? window === mainWindow : visibleWindowIds.has(window.id);
+    if (!shouldShow) {
+      continue;
+    }
+    applyDemoModeWindowVisibleState(window, { focus: window === mainWindow && !restoredAnyWindow });
+    restoredAnyWindow = true;
+  }
+
+  if (!restoredAnyWindow && mainWindow && !mainWindow.isDestroyed()) {
+    applyDemoModeWindowVisibleState(mainWindow, { focus: true });
+    restoredAnyWindow = true;
+  }
+
+  if (!restoredAnyWindow && !isMCPOnly) {
+    try {
+      await createWindow({ mode: 'local' });
+      restoredAnyWindow = true;
+    } catch (error) {
+      return {
+        success: false,
+        hidden: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  try {
+    if (typeof app.focus === 'function') {
+      app.focus({ steal: true });
+    }
+  } catch {
+    // Best effort.
+  }
+
+  logMacDockState('demo-mode:restore');
+  return { success: true, hidden: false };
+};
+
+const trackMacDemoModeEscapeSequence = (): void => {
+  if (!isMacDemoModeHidden()) {
+    return;
+  }
+  if (registerEscapeSequencePress()) {
+    resetEscapeSequence();
+    void restoreFromMacDemoMode();
+  }
+};
+
+const ensureMacDemoModeEscapeShortcutRegistered = (): boolean => {
+  if (!globalShortcut) {
+    return false;
+  }
+  if (macDemoModeEscapeShortcutRegistered) {
+    return true;
+  }
+  try {
+    const registered = globalShortcut.register('Escape', () => {
+      trackMacDemoModeEscapeSequence();
+    });
+    macDemoModeEscapeShortcutRegistered = registered;
+    return registered;
+  } catch (error) {
+    console.warn('⚠️ [DemoMode] Failed to register Escape shortcut:', error);
+    return false;
+  }
+};
+
+const enterMacDemoMode = async (): Promise<{
+  success: boolean;
+  hidden: boolean;
+  error?: string;
+}> => {
+  if (!isMacDemoModeSupported()) {
+    return { success: true, hidden: false };
+  }
+  if (macDemoModeActive) {
+    return { success: true, hidden: true };
+  }
+  if (!ensureMacDemoModeEscapeShortcutRegistered()) {
+    return {
+      success: false,
+      hidden: false,
+      error: 'Failed to register the Escape restore shortcut for Demo Mode.',
+    };
+  }
+
+  resetEscapeSequence();
+  macDemoModeVisibleWindowIds = new Set(
+    BrowserWindow.getAllWindows()
+      .filter((window: any) => !window.isDestroyed() && window.isVisible())
+      .map((window: any) => window.id)
+  );
+  macDemoModeActive = true;
+
+  for (const window of BrowserWindow.getAllWindows()) {
+    applyDemoModeWindowHiddenState(window);
+  }
+
+  try {
+    if (typeof app.hide === 'function') {
+      app.hide();
+    }
+    if (typeof (app as any).setActivationPolicy === 'function') {
+      (app as any).setActivationPolicy('accessory');
+    }
+    if (app.dock && typeof app.dock.hide === 'function') {
+      app.dock.hide();
+    }
+  } catch (error) {
+    console.warn('⚠️ [DemoMode] Failed to hide app shell:', error);
+  }
+
+  logMacDockState('demo-mode:enter');
+  return { success: true, hidden: true };
+};
+
+const resolveMacDemoModeEnabled = async (overrides?: {
+  developerModeEnabled?: boolean;
+  demoModeEnabled?: boolean;
+}): Promise<boolean> => {
+  if (!isMacDemoModeSupported()) {
+    return false;
+  }
+
+  let developerModeEnabled = overrides?.developerModeEnabled;
+  let demoModeEnabled = overrides?.demoModeEnabled;
+
+  if (typeof developerModeEnabled !== 'boolean' || typeof demoModeEnabled !== 'boolean') {
+    try {
+      const systemSettingsService = container.resolve(SystemSettingsService);
+      const settings = await systemSettingsService.getSettings();
+      if (typeof developerModeEnabled !== 'boolean') {
+        developerModeEnabled = settings.developerModeEnabled === true;
+      }
+      if (typeof demoModeEnabled !== 'boolean') {
+        demoModeEnabled = settings.demoModeEnabled === true;
+      }
+    } catch (error) {
+      console.warn('⚠️ [DemoMode] Failed to resolve demo mode settings:', error);
+      return false;
+    }
+  }
+
+  return developerModeEnabled === true && demoModeEnabled === true;
+};
+
+const syncMacDemoMode = async (overrides?: {
+  developerModeEnabled?: boolean;
+  demoModeEnabled?: boolean;
+}): Promise<{ success: boolean; hidden: boolean; enabled: boolean; error?: string }> => {
+  const enabled = await resolveMacDemoModeEnabled(overrides);
+
+  if (!enabled) {
+    macDemoModeEnabled = false;
+    const restoreResult = await restoreFromMacDemoMode();
+    return { ...restoreResult, enabled: false };
+  }
+
+  const enterResult = await enterMacDemoMode();
+  macDemoModeEnabled = enabled && enterResult.success;
+  return { ...enterResult, enabled: macDemoModeEnabled };
+};
+
 const trackEscapeForceQuitSequence = (input: any): void => {
   const inputType = String(input?.type ?? '').toLowerCase();
   if (inputType !== 'keydown') {
@@ -3129,17 +3435,8 @@ const trackEscapeForceQuitSequence = (input: any): void => {
   if (key !== 'escape' || Boolean(input?.isAutoRepeat)) {
     return;
   }
-
-  const now = Date.now();
-  if (now - escForceQuitLastPressAt > ESC_FORCE_QUIT_RESET_MS) {
-    escForceQuitPressCount = 0;
-  }
-  escForceQuitLastPressAt = now;
-  escForceQuitPressCount += 1;
-
-  if (escForceQuitPressCount >= ESC_FORCE_QUIT_PRESS_COUNT) {
-    escForceQuitPressCount = 0;
-    escForceQuitLastPressAt = 0;
+  if (registerEscapeSequencePress()) {
+    resetEscapeSequence();
     forceQuitAglitAiFromEscape();
   }
 };
@@ -3244,10 +3541,11 @@ const refreshStatusTrayMenu = async () => {
   template.push({ type: 'separator' });
 
   template.push({
-    label: 'Show Aglit AI',
+    label: isMacDemoModeHidden() ? 'Demo Mode active. Press Escape 10x to reveal' : 'Show Aglit AI',
+    enabled: !isMacDemoModeHidden(),
     click: () => {
       // Show dock icon if hidden
-      if (app.dock && typeof app.dock.show === 'function') {
+      if (!isMacDemoModeHidden() && app.dock && typeof app.dock.show === 'function') {
         app.dock.show();
       }
       focusMainApplicationWindow();
@@ -3952,6 +4250,26 @@ const registerAppLevelIpcHandlers = () => {
       } catch (error) {
         console.error('❌ Main process: Failed to open settings', error);
         return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('app:sync-demo-mode');
+  ipcMain.handle(
+    'app:sync-demo-mode',
+    async (
+      _event: IpcMainInvokeEvent,
+      args?: { developerModeEnabled?: boolean; demoModeEnabled?: boolean }
+    ) => {
+      try {
+        return await syncMacDemoMode(args);
+      } catch (error) {
+        return {
+          success: false,
+          hidden: isMacDemoModeHidden(),
+          enabled: macDemoModeEnabled,
+          error: error instanceof Error ? error.message : String(error),
+        };
       }
     }
   );
@@ -7143,7 +7461,12 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     false
   );
 
-  if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
+  if (
+    process.platform === 'darwin' &&
+    !isMacDemoModeHidden() &&
+    app.dock &&
+    typeof app.dock.show === 'function'
+  ) {
     app.dock.show();
   }
   logMacDockState('createWindow:enter');
@@ -7155,6 +7478,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   mainWindow = new BrowserWindow({
+    show: !isMacDemoModeHidden(),
     width: 900,
     height: 700,
     // Use dark background to match app theme
@@ -7400,6 +7724,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   if (globalShortcut) {
     const shortcutKey = process.platform === 'darwin' ? 'Command+Shift+L' : 'Control+Shift+L';
     const registered = globalShortcut.register(shortcutKey, async () => {
+      if (isMacDemoModeHidden()) {
+        console.log('[DemoMode] Ignoring root-agent shortcut while Demo Mode is active.');
+        return;
+      }
       console.log('🎯 [GlobalShortcut] Opening root agent chat via', shortcutKey);
       try {
         // Open the root agent in text mode
@@ -8053,6 +8381,11 @@ if (shouldStartElectronApp) {
       }
       servicesInitialized = true;
 
+      const demoModeState = await syncMacDemoMode();
+      if (!demoModeState.success) {
+        console.warn('⚠️ [DemoMode] Failed to apply startup Demo Mode state:', demoModeState.error);
+      }
+
       // Create window AFTER Express server is ready
       if (!isMCPOnly) {
         {
@@ -8277,6 +8610,10 @@ async function handleDeepLink(url: string): Promise<void> {
 
     const focusWindowAndSend = async (channel: string, payload: any): Promise<void> => {
       if (await ensureMainWindowForDeepLink()) {
+        if (isMacDemoModeHidden()) {
+          sendToRendererWhenReady(channel, payload);
+          return;
+        }
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.focus();
         sendToRendererWhenReady(channel, payload);
@@ -8621,6 +8958,25 @@ async function handleDeepLink(url: string): Promise<void> {
 
 // Electron-specific event handlers (only when running in Electron context)
 if (shouldStartElectronApp) {
+  app.on('browser-window-created', (_event: Electron.Event, window: any) => {
+    if (!window || typeof window.on !== 'function') {
+      return;
+    }
+    if (isMacDemoModeHidden()) {
+      applyDemoModeWindowHiddenState(window);
+    }
+    window.on('show', () => {
+      if (isMacDemoModeHidden()) {
+        applyDemoModeWindowHiddenState(window);
+      }
+    });
+    window.once('ready-to-show', () => {
+      if (isMacDemoModeHidden()) {
+        applyDemoModeWindowHiddenState(window);
+      }
+    });
+  });
+
   app.on('web-contents-created', (_event: Electron.Event, contents: any) => {
     if (!contents || typeof contents.on !== 'function') {
       return;
@@ -8670,6 +9026,10 @@ if (shouldStartElectronApp) {
   });
 
   app.on('activate', () => {
+    if (isMacDemoModeHidden()) {
+      logMacDockState('app:activate:demo-mode-hidden');
+      return;
+    }
     // Restore window when app is activated (e.g., clicking dock icon on macOS)
     // Show dock icon if it was hidden
     if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
@@ -8691,11 +9051,16 @@ if (shouldStartElectronApp) {
   // Handle second instance (focus main window)
   app.on('second-instance', (event: any, argv: string[]) => {
     // Focus the main window if someone tries to run another instance
-    if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
+    if (
+      process.platform === 'darwin' &&
+      !isMacDemoModeHidden() &&
+      app.dock &&
+      typeof app.dock.show === 'function'
+    ) {
       app.dock.show();
     }
     logMacDockState('app:second-instance:before');
-    if (mainWindow) {
+    if (!isMacDemoModeHidden() && mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }

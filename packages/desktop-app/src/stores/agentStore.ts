@@ -7,7 +7,8 @@ import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/ro
 import { create } from 'zustand';
 
 import { executeTool } from '../hooks/useToolsAPI';
-import { getApiUrl, getPublicChatApiKey, getRemoteUserAuthHeaders } from '../config/api';
+import { getApiUrl, getPublicRuntimeApiKey, getRemoteUserAuthHeaders } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { crossWindowSync } from './crossWindowSync';
 import { ensureAgentName } from '../utils/agentName';
 import { buildManagedSourceStableKey, resolveManagedAgentSource } from '../utils/aglitWorkspace';
@@ -232,6 +233,15 @@ const isRemoteChatEnv = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled) {
+    const params = new URLSearchParams(window.location?.search ?? '');
+    const surfaceParam = params.get('surface');
+    if (typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home') {
+      return false;
+    }
+    return true;
+  }
   const search = window.location?.search ?? '';
   const params = new URLSearchParams(search);
   const surfaceParam = params.get('surface');
@@ -240,7 +250,7 @@ const isRemoteChatEnv = (): boolean => {
     typeof workspaceReferenceIdParam === 'string' && workspaceReferenceIdParam.trim().length > 0;
   const chatMode = (window as any).__CHAT_MODE__;
   const pathname = window.location?.pathname ?? '';
-  const remoteApiBasePath = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+  const remoteApiBasePath = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
   const remoteBasePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
   const isScopedRemoteWorkspace =
     hasWorkspaceReferenceId &&
@@ -283,7 +293,7 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
 
   for (const url of candidateUrls) {
     try {
-      const publicApiKey = isPublicRemote ? getPublicChatApiKey() : null;
+      const publicApiKey = isPublicRemote ? getPublicRuntimeApiKey() : null;
       const response = await fetch(url, {
         method: 'GET',
         headers: {
@@ -326,6 +336,10 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
 
 // Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled && !runtime.capabilities.canBootstrapAgentStore) {
+    return [];
+  }
   if (isRemoteChatEnv()) {
     return loadAgentsFromRemoteApi();
   }

@@ -1,38 +1,38 @@
 /**
- * useChatAPI - React hook for the unified ChatAPI
+ * useRuntimeAPI - React hook for the unified RuntimeAPI
  *
- * Provides a memoized ChatAPI instance that automatically detects the
+ * Provides a memoized RuntimeAPI instance that automatically detects the
  * current context (desktop, user-remote, public-remote) and handles
  * agent ID resolution.
  *
  * Usage:
  * ```tsx
- * const chatAPI = useChatAPI({ agentId: 'my-agent' });
+ * const runtimeAPI = useRuntimeAPI({ agentId: 'my-agent' });
  *
  * // Initialize session
- * const { sessionId } = await chatAPI.initSession({ agentId: 'my-agent' });
+ * const { sessionId } = await runtimeAPI.initSession({ agentId: 'my-agent' });
  *
  * // Get chat history
- * const { messages } = await chatAPI.getChat(sessionId);
+ * const { messages } = await runtimeAPI.getChat(sessionId);
  *
  * // Stop session
- * await chatAPI.stopChat(sessionId);
+ * await runtimeAPI.stopChat(sessionId);
  * ```
  */
 
 import { useCallback, useMemo, useRef } from 'react';
 
 import {
-  ChatAPI,
-  ChatAPIConfig,
+  RuntimeAPI,
+  RuntimeAPIConfig,
   ChatContext,
-  createChatAPI,
+  createRuntimeAPI,
   detectContext,
   getAgentIdFromWindow,
   InitSessionParams,
-} from '../api/chat-api';
+} from '../api/runtime-api';
 
-export interface UseChatAPIOptions {
+export interface UseRuntimeAPIOptions {
   /** Explicit agent ID (overrides auto-detection) */
   agentId?: string | null;
   /** Explicit session ID */
@@ -41,9 +41,9 @@ export interface UseChatAPIOptions {
   context?: ChatContext;
 }
 
-export interface UseChatAPIResult {
-  /** The ChatAPI instance */
-  api: ChatAPI;
+export interface UseRuntimeAPIResult {
+  /** The RuntimeAPI instance */
+  api: RuntimeAPI;
 
   /** Current context (desktop, user-remote, public-remote) */
   context: ChatContext;
@@ -71,12 +71,12 @@ export interface UseChatAPIResult {
 }
 
 /**
- * React hook for using the ChatAPI.
+ * React hook for using the RuntimeAPI.
  *
- * The hook creates a memoized ChatAPI instance based on the provided options.
+ * The hook creates a memoized RuntimeAPI instance based on the provided options.
  * It automatically detects the context if not explicitly provided.
  */
-export const useChatAPI = (options: UseChatAPIOptions = {}): UseChatAPIResult => {
+export const useRuntimeAPI = (options: UseRuntimeAPIOptions = {}): UseRuntimeAPIResult => {
   const { agentId: optionAgentId, sessionId: optionSessionId, context: optionContext } = options;
 
   // Detect context once
@@ -91,7 +91,7 @@ export const useChatAPI = (options: UseChatAPIOptions = {}): UseChatAPIResult =>
   }, [optionAgentId]);
 
   // Create memoized config
-  const config = useMemo<ChatAPIConfig>(
+  const config = useMemo<RuntimeAPIConfig>(
     () => ({
       context: detectedContext,
       agentId: resolvedAgentId,
@@ -101,7 +101,7 @@ export const useChatAPI = (options: UseChatAPIOptions = {}): UseChatAPIResult =>
   );
 
   // Create API instance (stable reference via ref for callbacks)
-  const api = useMemo(() => createChatAPI(config), [config]);
+  const api = useMemo(() => createRuntimeAPI(config), [config]);
   const apiRef = useRef(api);
   apiRef.current = api;
 
@@ -149,4 +149,4 @@ export const useChatAPI = (options: UseChatAPIOptions = {}): UseChatAPIResult =>
   };
 };
 
-export default useChatAPI;
+export default useRuntimeAPI;

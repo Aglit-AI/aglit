@@ -1,6 +1,8 @@
 import { typedApi } from '@/api/desktop-api';
+import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useEffect, useState } from 'react';
+import { buildWorkspaceReferenceResourcesPath } from '@aglit-ai/types';
 
 export type WorkspaceReferenceResource = {
   id: string;
@@ -114,8 +116,7 @@ const normalizeResources = (
 export const useWorkspaceReferenceResources = (workspaceId: string | null | undefined) => {
   const normalizedWorkspaceId = workspaceId?.trim() || null;
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
-  const shouldApplyScopeFilters =
-    typeof window !== 'undefined' && window.location.pathname.includes('/remote-access/');
+  const shouldApplyScopeFilters = getRemoteRuntime().enabled;
   const companyId = shouldApplyScopeFilters ? toTrimmedString(activeAccess?.companyId) : undefined;
   const organizationId = shouldApplyScopeFilters
     ? toTrimmedString(activeAccess?.organizationId)
@@ -160,9 +161,12 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
       typedApi
         .call<ReferenceResourcesResponse>({
           method: 'GET',
-          path: `/system/package-resources/references/${encodeURIComponent(normalizedWorkspaceId)}/resources${
-            queryString ? `?${queryString}` : ''
-          }`,
+          path: buildWorkspaceReferenceResourcesPath(
+            normalizedWorkspaceId,
+            queryString
+              ? (Object.fromEntries(searchParams.entries()) as Record<string, string>)
+              : {}
+          ),
         })
         .then(result => {
           const response = (result ?? null) as ReferenceResourcesResponse | null;

@@ -1,4 +1,5 @@
 import { typedApi } from '@/api/desktop-api';
+import { getRemoteRuntime } from '@/config/remote-runtime';
 import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
 import {
   getAglitRouteTargets,
@@ -107,6 +108,12 @@ export async function fetchProviderSetupStatus(): Promise<ProviderSetupStatus> {
 async function fetchProviderSettingsSafe(): Promise<{
   providerSettings: ProviderModelSettings | null;
 }> {
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled && !runtime.capabilities.canReadUserSettings) {
+    return {
+      providerSettings: null,
+    };
+  }
   try {
     const response = await typedApi.get('/system/user-settings');
 
@@ -194,6 +201,21 @@ async function fetchProviderSettingsSafe(): Promise<{
 }
 
 async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled && !runtime.capabilities.canReadCliAuthStatus) {
+    return {
+      claudeCodeLoggedIn: false,
+      codexLoggedIn: false,
+      geminiCodeLoggedIn: false,
+      qwenLoggedIn: false,
+      copilotLoggedIn: false,
+      codexEvidencePaths: [],
+      claudeCodeEvidencePaths: [],
+      geminiCodeEvidencePaths: [],
+      qwenEvidencePaths: [],
+      copilotEvidencePaths: [],
+    };
+  }
   try {
     const response = await typedApi.get('/system/cli-auth-status');
 
@@ -227,6 +249,19 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
 }
 
 export async function fetchDependencySetupStatus(): Promise<DependencySetupStatus> {
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled && !runtime.capabilities.canReadDependencySetup) {
+    return {
+      dependencies: [],
+      summary: {
+        total: 0,
+        installed: 0,
+        required: 0,
+        requiredInstalled: 0,
+        allRequiredInstalled: false,
+      },
+    };
+  }
   try {
     const response = await typedApi.get('/system/setup/dependencies');
 

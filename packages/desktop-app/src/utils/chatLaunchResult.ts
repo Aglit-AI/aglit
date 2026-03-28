@@ -1,4 +1,4 @@
-import { getChatAPI } from '../api/chat-api';
+import { getRuntimeAPI } from '../api/runtime-api';
 import { getRemoteScopedReferenceIdFromUrl } from './remoteScopedNavigation';
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -20,12 +20,7 @@ export const getChatLaunchSessionId = (result: unknown): string | null => {
   const raw = asRecord(top?.raw);
   const rawMeta = asRecord(raw?._meta);
   const meta = asRecord(top?._meta);
-  const candidates = [
-    top?.sessionId,
-    data?.sessionId,
-    rawMeta?.sessionId,
-    meta?.sessionId,
-  ];
+  const candidates = [top?.sessionId, data?.sessionId, rawMeta?.sessionId, meta?.sessionId];
 
   for (const candidate of candidates) {
     const parsed = readNonEmptyString(candidate);
@@ -56,7 +51,7 @@ export const resolveLatestChatSessionId = async (
     ...(agentId ? { agentId } : {}),
     ...(workspaceId ? { workspaceId } : {}),
   });
-  const data = await getChatAPI().fetchJson<{
+  const data = await getRuntimeAPI().fetchJson<{
     summaries?: Array<{ id?: string }>;
     conversations?: Array<{ id?: string }>;
     chats?: Array<{ id?: string }>;

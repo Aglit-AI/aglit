@@ -12,7 +12,7 @@
  * - Claude API key configured
  */
 
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 import { TestHarness, TestAgent } from '@aglit-ai/testing';
 
 // ============================================================================
@@ -110,9 +110,9 @@ async function initSession(agentId: string): Promise<ChatSession> {
  */
 async function setVoiceMode(session: ChatSession, enabled: boolean): Promise<void> {
   // Use the /chats/:agentId/:sessionId/voice-mode endpoint
-  const response = await requestChatApi({
+  const response = await requestRuntimeApi({
     baseUrl: CONFIG.baseUrl,
-    endpoint: ChatApiEndpoint.UPDATE_VOICE_MODE,
+    endpoint: RuntimeApiEndpoint.UPDATE_VOICE_MODE,
     params: { agentId: session.agentId, sessionId: session.sessionId },
     body: { voiceMode: enabled },
   });
@@ -179,9 +179,9 @@ async function sendMessageOnce(
   const toolExecutions: any[] = [];
 
   try {
-    const response = await requestChatApi({
+    const response = await requestRuntimeApi({
       baseUrl: CONFIG.baseUrl,
-      endpoint: ChatApiEndpoint.PROVIDER_STREAM,
+      endpoint: RuntimeApiEndpoint.PROVIDER_STREAM,
       params: {},
       query: { agentId: session.agentId },
       body: {
@@ -385,9 +385,9 @@ async function waitForToolExecution(
   // Poll session events
   while (Date.now() - startTime < timeout) {
     try {
-      const response = await requestChatApi({
+      const response = await requestRuntimeApi({
         baseUrl: CONFIG.baseUrl,
-        endpoint: ChatApiEndpoint.GET_CHAT,
+        endpoint: RuntimeApiEndpoint.GET_CHAT,
         params: { sessionId: session.sessionId },
         query: { agentId: session.agentId },
       });

@@ -1,7 +1,7 @@
 import { useCallback, type MutableRefObject } from 'react';
 
 import { WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
-import { chatAPI } from '../../../api/chat-api';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { useAgentStore } from '../../../stores/agentStore';
 import { getLatestTerminalText, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -169,7 +169,7 @@ export const useLiveStreams = ({
 
       let hydrationSucceeded = false;
       try {
-        const isPublicRemote = chatAPI.getContext() === 'public-remote';
+        const isPublicRemote = runtimeAPI.getContext() === 'public-remote';
         const requestedAgentIds = isPublicRemote
           ? [targetAgentId]
           : Array.from(
@@ -191,7 +191,7 @@ export const useLiveStreams = ({
 
         const snapshotFetchResults = await Promise.allSettled(
           requestedAgentIds.map(async candidateAgentId => {
-            const response = await chatAPI.getLiveStreamSnapshots(
+            const response = await runtimeAPI.getLiveStreamSnapshots(
               targetSessionId,
               candidateAgentId,
               {
@@ -269,7 +269,7 @@ export const useLiveStreams = ({
             if (!candidateAgentId) {
               return { candidateAgentId: targetAgentId, state: null };
             }
-            const state = await chatAPI.getLiveStreamState(targetSessionId, candidateAgentId);
+            const state = await runtimeAPI.getLiveStreamState(targetSessionId, candidateAgentId);
             return { candidateAgentId, state };
           })
         );

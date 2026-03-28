@@ -21,9 +21,11 @@ import {
   Plug,
   Search,
   Sparkles,
+  User,
   X,
 } from 'lucide-react';
 
+import { getResolvedRemoteAccessScope } from '../config/api';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
@@ -115,6 +117,19 @@ const isPublicChannelValue = (value?: string | null): boolean => {
     normalized === 'publicchat' || normalized === 'public' || normalized === 'remotepublicchat'
   );
 };
+
+const pickRemoteAuthValue = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const getRemoteAuthInitiatorLabel = (
+  remoteAuth: SessionContext['remoteAuth'] | null | undefined
+): string | null =>
+  pickRemoteAuthValue(remoteAuth?.userEmail) ?? pickRemoteAuthValue(remoteAuth?.apiKeyId);
 
 const isPageActiveForRecentConversationPolling = (): boolean => {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
@@ -745,6 +760,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return false;
     }
     return window.location.pathname.includes('/remote-access/');
+  }, []);
+  const isSharedRemoteWorkspaceContext = React.useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return getResolvedRemoteAccessScope() === 'workspace';
   }, []);
   const [remoteAuthApiKeyFilterInput] = React.useState('');
   const [remoteAuthUserEmailFilterInput] = React.useState('');
@@ -1861,6 +1882,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const assistantPreviewText =
                   previewParts.latestMessage ?? previewParts.fallbackText;
                 const hasPreviewText = Boolean(assistantPreviewText);
+                const sessionRemoteAuth = (
+                  summary.sessionContext as
+                    | { remoteAuth?: SessionContext['remoteAuth'] }
+                    | undefined
+                )?.remoteAuth;
+                const initiatorLabel = isSharedRemoteWorkspaceContext
+                  ? getRemoteAuthInitiatorLabel(sessionRemoteAuth)
+                  : null;
                 const agentMetaLabel = sanitizeTitle(
                   summary.agentName,
                   t('common.sessionHistory.assistant')
@@ -1936,8 +1965,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           <span className="flex-shrink-0">•</span>
                           <span className="flex-shrink-0">{agentMetaLabel}</span>
                         </div>
-                        {hasPreviewText ? (
+                        {hasPreviewText || initiatorLabel ? (
                           <div className="mt-0.5 space-y-0.5">
+                            {initiatorLabel ? (
+                              <div className="flex items-start gap-1 text-[10px] text-slate-400/90">
+                                <User size={11} className="mt-[1px] flex-shrink-0 text-slate-400" />
+                                <span className="line-clamp-1">{initiatorLabel}</span>
+                              </div>
+                            ) : null}
                             {assistantPreviewText ? (
                               <div
                                 className={`flex items-start gap-1 text-[10px] text-slate-300/90 ${previewParts.latestIsReasoning ? 'italic' : ''}`}

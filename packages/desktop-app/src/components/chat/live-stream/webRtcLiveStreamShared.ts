@@ -1,5 +1,7 @@
 import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 
+import { isRemoteWorkspacePagePath } from '../../../config/api';
+
 export const CHROME_APP_ID = 'com.google.Chrome';
 const ICE_GATHERING_TIMEOUT_MS = 4000;
 export const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
@@ -75,11 +77,7 @@ export const isWorkspaceRemoteChat = (): boolean => {
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   const scope = (window as any).__REMOTE_CHAT_SCOPE__;
-  return (
-    scope === 'workspace' ||
-    pathname === '/remote-access/workspaces' ||
-    pathname.startsWith('/remote-access/workspaces/')
-  );
+  return scope === 'workspace' || isRemoteWorkspacePagePath(pathname);
 };
 
 export const isScopedRemoteChat = (): boolean => isPublicRemoteChat() || isWorkspaceRemoteChat();

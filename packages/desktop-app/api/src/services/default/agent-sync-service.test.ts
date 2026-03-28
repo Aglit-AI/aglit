@@ -25,17 +25,9 @@ function createService(): AgentSyncService {
   );
 }
 
-describe('AgentSyncService import prefixing', () => {
-  it('generates import<hash>_ prefixes', () => {
+describe('AgentSyncService imports', () => {
+  it('keeps imported agent and profile IDs unchanged', () => {
     const service = createService() as any;
-    const prefix = service.generateImportPrefix('8c0f5614-3acf-4fea-9a8d-7b5bc2516ea2');
-
-    expect(prefix).toMatch(/^import[a-f0-9]{10}_$/);
-  });
-
-  it('prefixes imported agent IDs and profile references', () => {
-    const service = createService() as any;
-    const prefix = 'importabc123def_';
 
     const sourceAgent = {
       id: 'aglit-cloudflare-security-agent',
@@ -49,21 +41,21 @@ describe('AgentSyncService import prefixing', () => {
       remotePublicChatEnabled: true,
     } as AgentConfig;
 
-    const sanitized = service.sanitizeAgentForImport(sourceAgent, prefix, {
+    const sanitized = service.sanitizeAgentForImport(sourceAgent, {
       agentId: 'public-agent-123',
       sourceUrl: 'https://store.aglit.ai/agents/public-agent-123',
     });
 
-    expect(sanitized.id).toBe(`${prefix}${sourceAgent.id}`);
+    expect(sanitized.id).toBe(sourceAgent.id);
     expect(sanitized.name).toBe('Ethan');
     expect(sanitized.securityConfig?.browserProfileId).toBe(
-      `${prefix}${sourceAgent.securityConfig?.browserProfileId}`
+      sourceAgent.securityConfig?.browserProfileId
     );
     expect(sanitized.securityConfig?.terminalProfileId).toBe(
-      `${prefix}${sourceAgent.securityConfig?.terminalProfileId}`
+      sourceAgent.securityConfig?.terminalProfileId
     );
     expect(sanitized.securityConfig?.desktopAppProfileId).toBe(
-      `${prefix}${sourceAgent.securityConfig?.desktopAppProfileId}`
+      sourceAgent.securityConfig?.desktopAppProfileId
     );
     expect(sanitized.remoteMcpEnabled).toBe(false);
     expect(sanitized.remotePublicChatEnabled).toBe(false);

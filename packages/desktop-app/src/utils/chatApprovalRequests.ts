@@ -1,4 +1,4 @@
-import { chatAPI } from '../api/chat-api';
+import { runtimeAPI } from '../api/runtime-api';
 import { executeTool, type ToolExecutionResult } from '../hooks/useToolsAPI';
 
 type ApprovePendingToolOptions = {
@@ -38,7 +38,7 @@ const isRemoteApprovalContext = (): boolean => {
       return true;
     }
   }
-  return chatAPI.getContext() !== 'desktop';
+  return runtimeAPI.getContext() !== 'desktop';
 };
 
 export async function approvePendingToolRequest(
@@ -47,7 +47,7 @@ export async function approvePendingToolRequest(
   const { toolExecutionId, sessionId, manualActionId, reason } = options;
 
   if (isRemoteApprovalContext()) {
-    await chatAPI.approvePendingTool(toolExecutionId, {
+    await runtimeAPI.approvePendingTool(toolExecutionId, {
       sessionId,
       manualActionId,
       reason,
@@ -76,7 +76,7 @@ export async function rejectPendingToolRequest(
   const { toolExecutionId, sessionId, reason } = options;
 
   if (isRemoteApprovalContext()) {
-    await chatAPI.rejectPendingTool(toolExecutionId, { sessionId, reason });
+    await runtimeAPI.rejectPendingTool(toolExecutionId, { sessionId, reason });
     return { success: true };
   }
 
@@ -100,7 +100,7 @@ export async function approveAllPendingToolsRequest(
   const { sessionId, reason, skipTouchId } = options;
 
   if (isRemoteApprovalContext()) {
-    await chatAPI.approveAllPendingTools(sessionId, { reason, skipTouchId });
+    await runtimeAPI.approveAllPendingTools(sessionId, { reason, skipTouchId });
     return { success: true };
   }
 

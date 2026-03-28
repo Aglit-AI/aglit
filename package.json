@@ -15,7 +15,7 @@
     "dev:logs": "sh ./scripts/dev/dev-logs.sh",
     "dev:desktop-only": "node scripts/dev-desktop-only.js",
     "dev:root": "node scripts/dev/dev-watch.js",
-    "dev:watch": "concurrently -k \"pnpm --filter @aglit-ai/types watch\" \"pnpm --filter @aglit-ai/desktop-app dev\" \"pnpm --filter @aglit-ai/web-app dev\" \"pnpm --dir packages/mobile-app run dev\"",
+    "dev:watch": "concurrently -k \"pnpm --filter @aglit-ai/types watch\" \"pnpm --filter @aglit-ai/public-api-client watch\" \"pnpm --filter @aglit-ai/desktop-app dev\" \"pnpm --filter @aglit-ai/web-app dev\" \"pnpm --dir packages/mobile-app run dev\"",
     "dev:desktop": "pnpm --filter @aglit-ai/desktop-app dev",
     "dev:desktop:vite": "pnpm --filter @aglit-ai/desktop-app dev:with-vite",
     "dev:web": "pnpm --filter @aglit-ai/web-app dev",

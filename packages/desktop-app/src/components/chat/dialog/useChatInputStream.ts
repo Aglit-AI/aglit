@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 
-import { chatAPI } from '../../../api/chat-api';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { typedApi } from '../../../api/desktop-api';
 import analyticsService from '../../../analytics';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -111,7 +111,7 @@ export const useChatInputStream = (
 
       const activeSessionId =
         sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
-      const isPublicRemoteContext = chatAPI.getContext() === 'public-remote';
+      const isPublicRemoteContext = runtimeAPI.getContext() === 'public-remote';
       const awaitingUserMessage = activeSessionId
         ? awaitingUserMessageRef.current[activeSessionId] ||
           hiddenUntilUserMessageRef.current[activeSessionId]
@@ -298,7 +298,7 @@ export const useChatInputStream = (
           let init: any;
           const initStart = performance.now();
           if (isRemoteChat) {
-            init = await chatAPI.initSession({
+            init = await runtimeAPI.initSession({
               agentId,
               context: normalizedSessionContext ?? undefined,
               userInitiated: true,

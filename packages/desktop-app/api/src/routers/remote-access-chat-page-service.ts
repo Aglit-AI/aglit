@@ -1,6 +1,6 @@
 import { CookieOptions, Response } from 'express';
 import { container } from 'tsyringe';
-import type { AgentConfig, Provider } from '@aglit-ai/types';
+import { REMOTE_ACCESS_PREFIXES, type AgentConfig, type Provider } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import {
   RemoteAccessService,
@@ -403,6 +403,7 @@ export async function renderChatPage({
 }: RenderChatPageOptions): Promise<void> {
   const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
   const safeAgentPayload = buildSafeAgentBootstrapPayload(resolvedAgent, agentId);
+  const isDemoComputer = await getSystemSettingsService().isDemoComputer();
 
   let html = await loadRemoteChatIndexHtml('ChatPage', 'Failed to load chat interface');
 
@@ -412,13 +413,14 @@ export async function renderChatPage({
     ''
   );
 
-  const basePath =
+  const pageBasePath =
+    scope === 'user' ? '/remote-access/user' : scope === 'workspace' ? '/workspaces' : '/chats';
+  const apiBasePath =
     scope === 'user'
-      ? '/remote-access/user'
+      ? REMOTE_ACCESS_PREFIXES.user
       : scope === 'workspace'
-        ? '/remote-access/workspaces'
-        : '/remote-access/public';
-  const apiBasePath = `${basePath}/api`;
+        ? REMOTE_ACCESS_PREFIXES.workspace
+        : REMOTE_ACCESS_PREFIXES.public;
   const chatMode = scope === 'user' ? 'user' : scope === 'workspace' ? 'workspace' : 'public';
 
   const bootstrapStyle = `
@@ -454,9 +456,54 @@ export async function renderChatPage({
   const serializedAgentId = safeJsonForScript(agentId);
   const serializedScope = safeJsonForScript(scope);
   const serializedChatMode = safeJsonForScript(chatMode);
-  const serializedBasePath = safeJsonForScript(basePath);
+  const serializedBasePath = safeJsonForScript(pageBasePath);
   const serializedApiBasePath = safeJsonForScript(apiBasePath);
   const serializedAglitAccess = safeJsonForScript(aglitAccess);
+  const serializedIsDemoComputer = safeJsonForScript(isDemoComputer === true);
+  const serializedRemoteRuntime = safeJsonForScript({
+    enabled: true,
+    scope,
+    chatMode,
+    workspaceId:
+      aglitAccess && typeof aglitAccess.workspaceId === 'string' && aglitAccess.workspaceId.trim()
+        ? aglitAccess.workspaceId.trim()
+        : null,
+    pageBasePath,
+    apiBasePath,
+    capabilities:
+      scope === 'user'
+        ? {
+            canBootstrapAgentStore: true,
+            canReadSystemSettings: true,
+            canReadUserSettings: true,
+            canReadCliAuthStatus: true,
+            canReadDependencySetup: true,
+            canReadWorkspaceReferenceResources: true,
+            canReadHomeWidgets: true,
+            canListWorkspaceReferences: true,
+          }
+        : scope === 'workspace'
+          ? {
+              canBootstrapAgentStore: false,
+              canReadSystemSettings: false,
+              canReadUserSettings: false,
+              canReadCliAuthStatus: false,
+              canReadDependencySetup: false,
+              canReadWorkspaceReferenceResources: true,
+              canReadHomeWidgets: true,
+              canListWorkspaceReferences: true,
+            }
+          : {
+              canBootstrapAgentStore: false,
+              canReadSystemSettings: false,
+              canReadUserSettings: false,
+              canReadCliAuthStatus: false,
+              canReadDependencySetup: false,
+              canReadWorkspaceReferenceResources: false,
+              canReadHomeWidgets: false,
+              canListWorkspaceReferences: false,
+            },
+  });
   const disableCloudflareAnalytics = process.env.NODE_ENV !== 'production' ? 'true' : 'false';
 
   // Bootstrap script MUST be injected into <head> BEFORE the React bundle loads
@@ -470,9 +517,11 @@ export async function renderChatPage({
       window.__AGENT_ID__ = ${serializedAgentId};
       window.__REMOTE_CHAT_SCOPE__ = ${serializedScope};
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
-      window.__REMOTE_CHAT_API_BASE_PATH__ = ${serializedApiBasePath};
+      window.__REMOTE_RUNTIME_API_BASE_PATH__ = ${serializedApiBasePath};
       window.__REMOTE_CHAT_LOGO_PATH__ = '/logo.png';
       window.__AGLIT_ACCESS__ = ${serializedAglitAccess};
+      window.__AGLIT_DEMO_COMPUTER__ = ${serializedIsDemoComputer};
+      window.__REMOTE_RUNTIME__ = ${serializedRemoteRuntime};
       if (${disableCloudflareAnalytics}) {
         window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = true;
       }
@@ -677,7 +726,7 @@ export async function renderChatPage({
   const rewriteAssetPaths = (markup: string): string => {
     // Use scope-aware asset path: public chat uses /remote-access/public/assets,
     // user chat uses /remote-access/user/assets
-    const absoluteAssets = `${basePath}/assets`;
+    const absoluteAssets = `${pageBasePath}/assets`;
     let output = markup.replace(
       /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
       (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`
@@ -863,7 +912,7 @@ export async function render2FAPage({
       window.__CHAT_MODE__ = 'two-factor';
       window.__REMOTE_CHAT_SCOPE__ = 'user';
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
-      window.__REMOTE_CHAT_API_BASE_PATH__ = ${serializedApiBasePath};
+      window.__REMOTE_RUNTIME_API_BASE_PATH__ = ${serializedApiBasePath};
       window.__2FA_EXTERNAL_PUBLIC_KEY__ = ${serializedExternalPublicKey};
       if (${disableCloudflareAnalytics}) {
         window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = true;

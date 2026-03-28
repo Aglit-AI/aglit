@@ -1,7 +1,11 @@
 import type { ChatUIMode } from '@aglit-ai/types';
 
 import type { View } from '../stores/pageStore';
-import { getRemoteWorkspaceIdFromLocation } from '../config/api';
+import {
+  getRemoteWorkspaceIdFromLocation,
+  isRemotePublicChatPagePath,
+  isRemoteWorkspacePagePath,
+} from '../config/api';
 
 const REMOTE_SCOPED_VIEWS = new Set<View>(['new-chat', 'home', 'chat']);
 
@@ -15,7 +19,11 @@ export function isRemoteScopedLocation(): boolean {
     return true;
   }
 
-  return window.location.pathname.includes('/remote-access/');
+  return (
+    window.location.pathname.includes('/remote-access/') ||
+    isRemoteWorkspacePagePath(window.location.pathname) ||
+    isRemotePublicChatPagePath(window.location.pathname)
+  );
 }
 
 function toSurface(view: View): 'home' | 'chat' | 'new-chat' | null {

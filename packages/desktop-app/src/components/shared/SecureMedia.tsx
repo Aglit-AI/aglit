@@ -26,13 +26,15 @@ import {
   API_CONFIG,
   ensureRemoteAgentContext,
   getApiUrl,
-  getPublicChatApiKey,
   getPublicChatSessionOwnerToken,
+  getPublicRuntimeApiKey,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   getResolvedRemoteAccessScope,
+  isRemotePublicChatPagePath,
   isRemoteUserChat,
+  isRemoteWorkspacePagePath,
   readMetaContent,
 } from '../../config/api';
 import {
@@ -75,8 +77,8 @@ function isRemotePublicChat(): boolean {
   const chatMode = (window as any).__CHAT_MODE__;
   return (
     chatMode === 'public' ||
-    pathname.startsWith('/remote-access/public') ||
-    pathname.startsWith('/remote-access/workspaces')
+    isRemotePublicChatPagePath(pathname) ||
+    isRemoteWorkspacePagePath(pathname)
   );
 }
 
@@ -286,8 +288,8 @@ async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promi
     return existingToken;
   }
   try {
-    const { getChatAPI } = await import('../../api/chat-api');
-    await getChatAPI().checkAuth(normalizedSessionId);
+    const { getRuntimeAPI } = await import('../../api/runtime-api');
+    await getRuntimeAPI().checkAuth(normalizedSessionId);
   } catch (error) {
     console.warn('[SecureMedia] Failed to refresh public session owner token:', error);
   }
@@ -714,7 +716,7 @@ async function fetchWithSignedHeaders(
 ): Promise<string> {
   const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
   const shouldSign = isRemoteUserChat();
-  const publicChatApiKey = isRemotePublicChat() ? getPublicChatApiKey() : null;
+  const publicRuntimeApiKey = isRemotePublicChat() ? getPublicRuntimeApiKey() : null;
   const sessionToken = getRemoteSessionToken();
   const cacheKey = getAssetCacheKey(normalizedUrl, options?.assetId);
   const enableCache = urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
@@ -747,7 +749,7 @@ async function fetchWithSignedHeaders(
     const authHeaders = getRemoteUserAuthHeaders();
     const baseHeaders: Record<string, string> = {
       ...authHeaders,
-      ...(publicChatApiKey ? { 'x-api-key': publicChatApiKey } : {}),
+      ...(publicRuntimeApiKey ? { 'x-api-key': publicRuntimeApiKey } : {}),
     };
     const publicOwnerSessionId = isRemotePublicChat()
       ? extractSessionIdFromSessionAssetUrl(baseUrl)
@@ -976,7 +978,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   }
 
   const shouldSign = isRemoteUserChat();
-  const publicChatApiKey = isRemotePublicChat() ? getPublicChatApiKey() : null;
+  const publicRuntimeApiKey = isRemotePublicChat() ? getPublicRuntimeApiKey() : null;
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
@@ -994,7 +996,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   const authHeaders = getRemoteUserAuthHeaders();
   const baseHeaders: Record<string, string> = {
     ...authHeaders,
-    ...(publicChatApiKey ? { 'x-api-key': publicChatApiKey } : {}),
+    ...(publicRuntimeApiKey ? { 'x-api-key': publicRuntimeApiKey } : {}),
   };
   const publicOwnerSessionId = isRemotePublicChat()
     ? extractSessionIdFromSessionAssetUrl(baseUrl)

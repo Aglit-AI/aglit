@@ -2,22 +2,25 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { ChatApiEndpoint, REMOTE_ACCESS_PREFIXES, requestChatApi } from '@aglit-ai/types';
-import { ChevronLeft, Loader2 } from 'lucide-react';
+import { REMOTE_ACCESS_PREFIXES, RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
+import { Loader2, Smartphone } from 'lucide-react';
 
 import App from '../App';
+import analyticsService from '../analytics';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import {
-  clearPublicChatApiKey,
-  getPublicChatApiKey,
+  clearPublicRuntimeApiKey,
   getPublicChatAuthSessionId,
+  getPublicRuntimeApiKey,
   getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
+  isRemoteWorkspacePagePath,
+  normalizeLegacyWorkspaceApiPath,
   setDesktopDirectUrl,
-  setPublicChatApiKey,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
+  setPublicRuntimeApiKey,
 } from '../config/api';
 import type { View } from '../stores/pageStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
@@ -40,6 +43,103 @@ interface WorkspaceAccessPayload {
   apiKeyName?: string;
 }
 
+const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
+const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
+
+const detectMobileEmbed = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const bridge = (window as any).ReactNativeWebView;
+  if (typeof bridge?.postMessage === 'function') {
+    return true;
+  }
+  if ((window as any).__AGLIT_MOBILE_CLIENT__ === true) {
+    return true;
+  }
+  if (typeof (window as any).__AGLIT_MOBILE_SIGN_REQUEST__ === 'function') {
+    return true;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('client') === 'mobile';
+  } catch {
+    return false;
+  }
+};
+
+const detectMobileBrowser = (): boolean => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined' || detectMobileEmbed()) {
+    return false;
+  }
+
+  const userAgent = (navigator.userAgent || '').toLowerCase();
+  const isMobileUserAgent = /(android|iphone|ipad|ipod|mobile|iemobile|blackberry|opera mini)/.test(
+    userAgent
+  );
+  const hasCoarsePointer =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+
+  return isMobileUserAgent || (hasCoarsePointer && window.innerWidth <= 1024);
+};
+
+interface MobileAppDownloadHintProps {
+  bestExperienceLabel: string;
+  downloadAppLabel: string;
+  downloadAndroidAppLabel: string;
+  orLabel: string;
+  onDownloadClick: (platform: 'ios' | 'android') => void;
+}
+
+function MobileAppDownloadHint({
+  bestExperienceLabel,
+  downloadAppLabel,
+  downloadAndroidAppLabel,
+  orLabel,
+  onDownloadClick,
+}: MobileAppDownloadHintProps) {
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-30 flex justify-center px-3 pb-3 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)]">
+      <div className="pointer-events-auto w-full max-w-xl rounded-2xl border border-sky-400/20 bg-slate-900/92 p-4 shadow-2xl shadow-slate-950/40 backdrop-blur">
+        <div className="flex items-start gap-3">
+          <div className="mt-0.5 flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/25 bg-sky-500/10 text-sky-300">
+            <Smartphone className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-slate-50">
+              Download the mobile app for the best mobile experience.
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-300">
+              <a
+                href={IOS_APP_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-sky-300 underline underline-offset-2"
+                onClick={() => onDownloadClick('ios')}
+              >
+                {downloadAppLabel}
+              </a>
+              <span className="mx-1.5">{orLabel}</span>
+              <a
+                href={ANDROID_PLAY_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-sky-300 underline underline-offset-2"
+                onClick={() => onDownloadClick('android')}
+              >
+                {downloadAndroidAppLabel}
+              </a>{' '}
+              {bestExperienceLabel}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const getWorkspaceReferenceIdFromUrl = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -49,7 +149,7 @@ const getWorkspaceReferenceIdFromUrl = (): string | null => {
 
 const getInitialRemoteViewFromUrl = (): View => {
   if (typeof window === 'undefined') {
-    return 'home';
+    return 'new-chat';
   }
   const params = new URLSearchParams(window.location.search);
   const sessionId = params.get('sessionId')?.trim();
@@ -57,10 +157,13 @@ const getInitialRemoteViewFromUrl = (): View => {
     return 'chat';
   }
   const normalized = params.get('surface')?.trim().toLowerCase();
+  if (normalized === 'home') {
+    return 'home';
+  }
   if (normalized === 'new-chat') {
     return 'new-chat';
   }
-  return 'home';
+  return 'new-chat';
 };
 
 const getSessionIdFromUrl = (): string | null => {
@@ -75,41 +178,20 @@ const getSessionIdFromUrl = (): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const getRemoteWorkspaceBackTarget = (): string => {
-  if (typeof window === 'undefined') {
-    return '/new-chat';
-  }
-
-  const fallback = '/new-chat';
-  const referrer = typeof document.referrer === 'string' ? document.referrer.trim() : '';
-  if (!referrer) {
-    return fallback;
-  }
-
-  try {
-    const referrerUrl = new URL(referrer);
-    if (referrerUrl.origin !== window.location.origin) {
-      return fallback;
-    }
-    if (referrerUrl.pathname.startsWith('/aglits')) {
-      return `${referrerUrl.pathname}${referrerUrl.search}${referrerUrl.hash}`;
-    }
-  } catch {
-    return fallback;
-  }
-
-  return fallback;
-};
-
 export function RemoteWorkspacePage() {
   const { t } = useTypedTranslation();
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
+  const shouldShowMobileAppHint = useMemo(() => detectMobileBrowser(), []);
+  const isDemoComputer = useMemo(
+    () => typeof window !== 'undefined' && (window as any).__AGLIT_DEMO_COMPUTER__ === true,
+    []
+  );
   const initialHasFastPublicAuthHint =
     typeof window !== 'undefined' &&
     Boolean(
-      getWorkspaceReferenceIdFromUrl() && (getPublicChatApiKey() || getPublicChatAuthSessionId())
+      getWorkspaceReferenceIdFromUrl() && (getPublicRuntimeApiKey() || getPublicChatAuthSessionId())
     );
 
   const [isInitializing, setIsInitializing] = useState(() => !initialHasFastPublicAuthHint);
@@ -121,16 +203,12 @@ export function RemoteWorkspacePage() {
   const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
-  const backTarget = useMemo(() => getRemoteWorkspaceBackTarget(), []);
   const routeScope = useMemo<'public' | 'workspace'>(() => {
     if (typeof window === 'undefined') {
       return workspaceReferenceId ? 'workspace' : 'public';
     }
     const pathname = window.location.pathname || '';
-    if (
-      pathname.startsWith('/remote-access/workspaces') ||
-      pathname.startsWith('/remote-access/workspaces/')
-    ) {
+    if (isRemoteWorkspacePagePath(pathname)) {
       return 'workspace';
     }
     return workspaceReferenceId ? 'workspace' : 'public';
@@ -156,7 +234,7 @@ export function RemoteWorkspacePage() {
     if (!isPublicChatMode || !workspaceReferenceId) {
       return false;
     }
-    return Boolean(getPublicChatApiKey() || getPublicChatAuthSessionId());
+    return Boolean(getPublicRuntimeApiKey() || getPublicChatAuthSessionId());
   }, [isPublicChatMode, workspaceReferenceId]);
 
   useEffect(() => {
@@ -196,10 +274,10 @@ export function RemoteWorkspacePage() {
     if (!queryApiKey || queryApiKey.trim().length === 0) {
       return;
     }
-    setPublicChatApiKey(queryApiKey.trim());
+    setPublicRuntimeApiKey(queryApiKey.trim());
   }, [isPublicChatMode]);
 
-  const remoteChatApiBasePath = useMemo(() => {
+  const remoteRuntimeApiBasePath = useMemo(() => {
     const defaultApiBase = isPublicChatMode
       ? routeScope === 'workspace'
         ? REMOTE_ACCESS_PREFIXES.workspace
@@ -211,9 +289,9 @@ export function RemoteWorkspacePage() {
     if (isPublicChatMode && workspaceReferenceId) {
       return defaultApiBase;
     }
-    const injected = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+    const injected = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
-      return injected.replace(/\/$/, '');
+      return normalizeLegacyWorkspaceApiPath(injected).replace(/\/$/, '');
     }
     return defaultApiBase;
   }, [isPublicChatMode, routeScope, workspaceReferenceId]);
@@ -224,11 +302,11 @@ export function RemoteWorkspacePage() {
     }
     (window as any).__CHAT_MODE__ = routeScope === 'workspace' ? 'workspace' : 'public';
     (window as any).__REMOTE_CHAT_SCOPE__ = routeScope;
-    (window as any).__REMOTE_CHAT_API_BASE_PATH__ = remoteChatApiBasePath;
+    (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ = remoteRuntimeApiBasePath;
     if (window.location?.origin) {
-      (window as any).__API_BASE_URL__ = `${window.location.origin}${remoteChatApiBasePath}`;
+      (window as any).__API_BASE_URL__ = `${window.location.origin}${remoteRuntimeApiBasePath}`;
     }
-  }, [isPublicChatMode, remoteChatApiBasePath, routeScope]);
+  }, [isPublicChatMode, remoteRuntimeApiBasePath, routeScope]);
 
   const applyWorkspaceAccess = useCallback(
     (value: unknown) => {
@@ -275,10 +353,10 @@ export function RemoteWorkspacePage() {
 
     try {
       setIsInitializing(true);
-      const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
-        ? remoteChatApiBasePath
-        : `${window.location.origin}${remoteChatApiBasePath}`;
-      const publicApiKey = isPublicChatMode ? getPublicChatApiKey() : null;
+      const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
+        ? remoteRuntimeApiBasePath
+        : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+      const publicApiKey = isPublicChatMode ? getPublicRuntimeApiKey() : null;
       const apiHeaders: Record<string, string> | undefined = isPublicChatMode
         ? (() => {
             const remoteUserHeaders = getRemoteUserAuthHeaders();
@@ -306,9 +384,9 @@ export function RemoteWorkspacePage() {
           };
         }
 
-        const bootstrapResponse = await requestChatApi({
+        const bootstrapResponse = await requestRuntimeApi({
           baseUrl: resolvedBaseUrl,
-          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
           query: {
             workspaceId: workspaceReferenceId,
@@ -349,7 +427,7 @@ export function RemoteWorkspacePage() {
         }
 
         if (bootstrapResponse.status === 401) {
-          clearPublicChatApiKey();
+          clearPublicRuntimeApiKey();
         }
 
         return {
@@ -374,7 +452,7 @@ export function RemoteWorkspacePage() {
         if (sessionId) {
           setPublicChatAuthSessionId(sessionId);
           if (routeScope !== 'workspace' && authPayload.cryptoEnabled === true) {
-            const apiKey = (apiKeyOverride ?? getPublicChatApiKey())?.trim();
+            const apiKey = (apiKeyOverride ?? getPublicRuntimeApiKey())?.trim();
             if (apiKey) {
               try {
                 await storeApiKey(sessionId, apiKey);
@@ -408,9 +486,9 @@ export function RemoteWorkspacePage() {
         }
       }
 
-      const response = await requestChatApi({
+      const response = await requestRuntimeApi({
         baseUrl: resolvedBaseUrl,
-        endpoint: ChatApiEndpoint.CHECK_AUTH,
+        endpoint: RuntimeApiEndpoint.CHECK_AUTH,
         params: {},
         query: {
           workspaceId: workspaceReferenceId,
@@ -445,7 +523,7 @@ export function RemoteWorkspacePage() {
         payload?.authMode === 'email' || payload?.authMode === 'api_key' ? payload.authMode : null;
 
       if (payload?.requiresEmail === true) {
-        clearPublicChatApiKey();
+        clearPublicRuntimeApiKey();
         setError(null);
         setPublicAuthMode('email');
         setShowLoginDialog(true);
@@ -488,7 +566,7 @@ export function RemoteWorkspacePage() {
     clearActiveWorkspaceAccess,
     isPublicChatMode,
     requestedSessionId,
-    remoteChatApiBasePath,
+    remoteRuntimeApiBasePath,
     routeScope,
     t,
   ]);
@@ -514,34 +592,26 @@ export function RemoteWorkspacePage() {
     void runAuthCheck();
   }, [runAuthCheck]);
 
-  const handleBack = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    const referrer = typeof document.referrer === 'string' ? document.referrer.trim() : '';
-    if (referrer) {
-      try {
-        const referrerUrl = new URL(referrer);
-        if (
-          referrerUrl.origin === window.location.origin &&
-          referrerUrl.pathname.startsWith('/aglits') &&
-          window.history.length > 1
-        ) {
-          window.history.back();
-          return;
-        }
-      } catch {
-        // Fall through to explicit navigation.
-      }
-    }
-
-    window.location.assign(backTarget);
-  }, [backTarget]);
+  const handleMobileAppDownloadClick = useCallback((platform: 'ios' | 'android') => {
+    analyticsService.trackEvent('download_click', {
+      platform,
+      surface: 'remote_workspace_page',
+      asset_type: 'mobile_app',
+    });
+  }, []);
 
   if (error && !showLoginDialog) {
     return (
       <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-slate-950 px-6 text-slate-100">
+        {shouldShowMobileAppHint ? (
+          <MobileAppDownloadHint
+            bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
+            downloadAppLabel={t('home.anywhereAccess.downloadApp')}
+            downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
+            orLabel={t('home.anywhereAccess.or')}
+            onDownloadClick={handleMobileAppDownloadClick}
+          />
+        ) : null}
         <div className="max-w-md rounded-xl border border-slate-700/70 bg-slate-900/80 p-6">
           <h2 className="text-lg font-semibold">Error</h2>
           <p className="mt-2 text-sm text-slate-300">{error}</p>
@@ -552,21 +622,28 @@ export function RemoteWorkspacePage() {
 
   return (
     <div className="safe-area-container flex h-screen min-h-screen w-full flex-col bg-slate-950">
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-start p-4 sm:p-5">
-        <button
-          type="button"
-          onClick={handleBack}
-          className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-950/85 px-3 py-2 text-sm font-medium text-slate-100 shadow-lg shadow-black/20 backdrop-blur hover:border-slate-600 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400/60"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          <span>Back</span>
-        </button>
-      </div>
+      {shouldShowMobileAppHint && !showLoginDialog ? (
+        <MobileAppDownloadHint
+          bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
+          downloadAppLabel={t('home.anywhereAccess.downloadApp')}
+          downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
+          orLabel={t('home.anywhereAccess.or')}
+          onDownloadClick={handleMobileAppDownloadClick}
+        />
+      ) : null}
       <ApiKeyLoginDialog
         isOpen={showLoginDialog}
         onSuccess={handleLoginSuccess}
         authMode={publicAuthMode}
       />
+      {isAuthenticated && isDemoComputer ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center px-4 pt-4 sm:px-5 sm:pt-5">
+          <div className="pointer-events-auto max-w-3xl rounded-xl border border-amber-400/35 bg-amber-500/12 px-4 py-3 text-center text-xs font-medium leading-relaxed text-amber-50 shadow-lg shadow-black/20 backdrop-blur">
+            On a demo computer, actions and users are monitored. Do not enter sensitive info on the
+            demo computer. Other companies may be able to see your actions.
+          </div>
+        </div>
+      ) : null}
       {isInitializing && !isAuthenticated ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-slate-300">

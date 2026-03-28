@@ -32,6 +32,7 @@
     "deploy:production": "pnpm run release:patch && pnpm run release:push && pnpm run deploy"
   },
   "dependencies": {
+    "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "i18next": "^24.2.3",

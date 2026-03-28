@@ -15,6 +15,8 @@ export type WakeWordSummonMode = 'voice' | 'text';
 export interface UpdateUserSettingsRequest {
   enableAnywhereAccess?: boolean;
   developerModeEnabled?: boolean;
+  isDemoComputer?: boolean;
+  demoModeEnabled?: boolean;
   toolApprovalMode?: ToolApprovalMode;
   proactiveAgentModeEnabled?: boolean;
   proactiveUILearningEnabled?: boolean;

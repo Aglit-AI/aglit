@@ -122,7 +122,6 @@ type ManagedSourceShape = {
 };
 
 type PackageReferenceScope = {
-  importPrefix: string;
   slug?: string;
   companyId?: string;
   organizationId?: string;
@@ -936,9 +935,6 @@ export function AgentsPage() {
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
-  const [managedScopeLabelsByImportPrefix, setManagedScopeLabelsByImportPrefix] = useState<
-    Record<string, string[]>
-  >({});
   const [managedScopeLabelsByPackageSlug, setManagedScopeLabelsByPackageSlug] = useState<
     Record<string, string[]>
   >({});
@@ -1069,11 +1065,6 @@ export function AgentsPage() {
 
       const managedSource = resolveManagedSource(agent);
       const managedBadgesFromSource = getManagedScopeBadges(managedSource);
-      const importPrefixMatch =
-        typeof agent.id === 'string' ? agent.id.match(/^(import[a-f0-9]+_)/i) : null;
-      const managedBadgesFromImportPrefix = importPrefixMatch
-        ? managedScopeLabelsByImportPrefix[importPrefixMatch[1]] || []
-        : [];
       const importSourceUrl =
         typeof (agent as any)?.importSource?.sourceUrl === 'string'
           ? (agent as any).importSource.sourceUrl.trim()
@@ -1083,11 +1074,7 @@ export function AgentsPage() {
         ? managedScopeLabelsByPackageSlug[packageSlugMatch[1]] || []
         : [];
       const managedBadges =
-        managedBadgesFromSource.length > 0
-          ? managedBadgesFromSource
-          : managedBadgesFromImportPrefix.length > 0
-            ? managedBadgesFromImportPrefix
-            : managedBadgesFromPackageSlug;
+        managedBadgesFromSource.length > 0 ? managedBadgesFromSource : managedBadgesFromPackageSlug;
       const isStoreImported = isStoreImportedAgent(agent);
       const isLegacyCandidate =
         hasImportedPrefix(agent.name) &&
@@ -1148,7 +1135,7 @@ export function AgentsPage() {
       );
     }
     return mapped;
-  }, [filteredBackendAgents, managedScopeLabelsByImportPrefix, managedScopeLabelsByPackageSlug]);
+  }, [filteredBackendAgents, managedScopeLabelsByPackageSlug]);
 
   const delegationAgents = useMemo(
     () =>
@@ -1285,14 +1272,8 @@ export function AgentsPage() {
           return;
         }
 
-        const map: Record<string, string[]> = {};
         const packageSlugMap: Record<string, string[]> = {};
         response.references.forEach(reference => {
-          const prefix =
-            typeof reference.importPrefix === 'string' ? reference.importPrefix.trim() : '';
-          if (!prefix) {
-            return;
-          }
           const labels: string[] = [];
           if (reference.companyName || reference.companyId) {
             labels.push(
@@ -1308,14 +1289,12 @@ export function AgentsPage() {
             labels.push(makeScopeBadge('team', reference.teamName || reference.teamId || ''));
           }
           if (labels.length > 0) {
-            map[prefix] = labels;
             if (typeof reference.slug === 'string' && reference.slug.trim().length > 0) {
               packageSlugMap[reference.slug.trim()] = labels;
             }
           }
         });
 
-        setManagedScopeLabelsByImportPrefix(map);
         setManagedScopeLabelsByPackageSlug(packageSlugMap);
       } catch {
         // Ignore scope fallback loading failures.
@@ -1363,27 +1342,15 @@ export function AgentsPage() {
     if (fromSource) {
       return fromSource;
     }
-    const importPrefixMatch =
-      typeof current?.id === 'string' ? current.id.match(/^(import[a-f0-9]+_)/i) : null;
-    if (!importPrefixMatch) {
-      const importSourceUrl =
-        typeof (current as any)?.importSource?.sourceUrl === 'string'
-          ? (current as any).importSource.sourceUrl.trim()
-          : '';
-      const packageSlugMatch = importSourceUrl.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
-      if (!packageSlugMatch) {
-        return null;
-      }
-      const packageLabels = managedScopeLabelsByPackageSlug[packageSlugMatch[1]] || [];
-      if (packageLabels.length === 0) {
-        return null;
-      }
-      return `Managed by ${packageLabels
-        .map(label => parseScopeBadge(label).label)
-        .filter(Boolean)
-        .join(', ')}`;
+    const importSourceUrl =
+      typeof (current as any)?.importSource?.sourceUrl === 'string'
+        ? (current as any).importSource.sourceUrl.trim()
+        : '';
+    const packageSlugMatch = importSourceUrl.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
+    if (!packageSlugMatch) {
+      return null;
     }
-    const labels = managedScopeLabelsByImportPrefix[importPrefixMatch[1]] || [];
+    const labels = managedScopeLabelsByPackageSlug[packageSlugMatch[1]] || [];
     if (labels.length === 0) {
       return null;
     }
@@ -1391,13 +1358,7 @@ export function AgentsPage() {
       .map(label => parseScopeBadge(label).label)
       .filter(Boolean)
       .join(', ')}`;
-  }, [
-    current,
-    current?.id,
-    currentManagedSource,
-    managedScopeLabelsByImportPrefix,
-    managedScopeLabelsByPackageSlug,
-  ]);
+  }, [current, currentManagedSource, managedScopeLabelsByPackageSlug]);
   const currentIsStoreImported = useMemo(
     () => (current ? isStoreImportedAgent(current) : false),
     [current]

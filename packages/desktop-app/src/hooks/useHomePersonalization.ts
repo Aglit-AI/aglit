@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { HomePersonalization } from '@aglit-ai/types';
 
-import { chatAPI } from '../api/chat-api';
+import { runtimeAPI } from '../api/runtime-api';
 
 const LIVE_HOME_PERSONALIZATION_POLL_MS = 1500;
 
@@ -41,7 +41,7 @@ export function useHomePersonalization(
     const normalizedScopeId = typeof options?.scopeId === 'string' ? options.scopeId.trim() : '';
 
     try {
-      const result = await chatAPI.getHomePersonalization(normalizedReferenceId || undefined, {
+      const result = await runtimeAPI.getHomePersonalization(normalizedReferenceId || undefined, {
         scopeId: normalizedScopeId || undefined,
       });
       if (!result.success) {

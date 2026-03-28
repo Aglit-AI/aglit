@@ -17,7 +17,7 @@
 
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
-import { chatAPI } from '../api/chat-api';
+import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
@@ -206,7 +206,7 @@ const buildConfigPayload = (
   wakeWords: string[]
 ): Record<string, unknown> => {
   const isWakeWordSummonListener = primarySub.agentId === 'wake-word-summon-listener';
-  const context = chatAPI.getContext();
+  const context = runtimeAPI.getContext();
   const isRemoteContext = context === 'user-remote' || context === 'public-remote';
   const shouldDisableWakeWord =
     !isRemoteContext &&
@@ -699,14 +699,14 @@ function computePcmEnergy(pcmData: Int16Array): number {
 }
 
 async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<string> {
-  const context = chatAPI.getContext();
+  const context = runtimeAPI.getContext();
 
   // Build the WebSocket path based on context
   const wsPath = '/voice/ws';
 
-  // Use chatAPI.getStreamUrl() which handles all contexts properly
+  // Use runtimeAPI.getStreamUrl() which handles all contexts properly
   // (including public-remote where getActiveSessionsStreamUrl() would throw)
-  const httpUrl = chatAPI.getStreamUrl(wsPath);
+  const httpUrl = runtimeAPI.getStreamUrl(wsPath);
   const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
   const baseUrl = new URL(httpUrl, baseOrigin);
   if (context === 'user-remote' || context === 'public-remote') {
@@ -748,7 +748,7 @@ function normalizeWakeWord(value: string): string {
 async function syncServerEncryptionKey(): Promise<boolean> {
   try {
     // Build auth URL similar to RemoteChatPage
-    const context = chatAPI.getContext();
+    const context = runtimeAPI.getContext();
     if (context !== 'user-remote') {
       // Only user-remote context needs server key sync
       return true;
@@ -1035,7 +1035,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       try {
         // Check E2E encryption
-        const context = chatAPI.getContext();
+        const context = runtimeAPI.getContext();
         const isRemoteContext = context === 'user-remote' || context === 'public-remote';
         let e2eEnabled = false;
         if (isRemoteContext) {
@@ -1272,7 +1272,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           });
 
           if (event.code === 4402) {
-            const context = chatAPI.getContext();
+            const context = runtimeAPI.getContext();
             if (
               typeof window !== 'undefined' &&
               (context === 'user-remote' || context === 'public-remote')
@@ -2598,7 +2598,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
           const code = (msg as { code?: string }).code;
           if (code === 'e2e_decrypt_failed') {
-            const context = chatAPI.getContext();
+            const context = runtimeAPI.getContext();
             if (
               typeof window !== 'undefined' &&
               (context === 'user-remote' || context === 'public-remote')

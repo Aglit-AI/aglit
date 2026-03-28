@@ -1,4 +1,4 @@
-# Remote Access Public Chat API
+# Remote Access Public Runtime API
 # Routes: /remote-access/public/*
 # These routes are exposed via subdomain routing for public-facing agent chat interfaces
 #

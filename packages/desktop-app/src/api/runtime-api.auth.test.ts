@@ -2,7 +2,7 @@ import { jest } from '@jest/globals';
 
 jest.mock('../config/api', () => ({
   getApiBaseUrl: () => 'https://example.com',
-  getPublicChatApiKey: () => null,
+  getPublicRuntimeApiKey: () => null,
   getPublicChatAuthSessionId: () => null,
   getPublicChatSessionOwnerToken: () => null,
   getRemoteSessionClientId: () => 'test-client-id',
@@ -23,7 +23,7 @@ jest.mock('../utils/symmetricCrypto', () => ({
   storeApiKey: jest.fn(),
 }));
 
-import { ChatAPI } from './chat-api';
+import { RuntimeAPI } from './runtime-api';
 import { setPublicChatAuthSessionId } from '../config/api';
 import { storeApiKey } from '../utils/symmetricCrypto';
 
@@ -49,7 +49,7 @@ const createMockResponse = (options: MockResponseOptions) => {
   } as any;
 };
 
-describe('ChatAPI.checkAuth', () => {
+describe('RuntimeAPI.checkAuth', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
@@ -64,7 +64,7 @@ describe('ChatAPI.checkAuth', () => {
       })
     );
 
-    const api = new ChatAPI({ context: 'public-remote', agentId: 'agent-123' });
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'agent-123' });
     await expect(api.checkAuth()).resolves.toEqual({
       authenticated: false,
       requiresApiKey: true,
@@ -80,7 +80,7 @@ describe('ChatAPI.checkAuth', () => {
       })
     );
 
-    const api = new ChatAPI({ context: 'user-remote', agentId: 'agent-123' });
+    const api = new RuntimeAPI({ context: 'user-remote', agentId: 'agent-123' });
     await expect(api.checkAuth()).rejects.toHaveProperty('status', 401);
   });
 
@@ -92,13 +92,13 @@ describe('ChatAPI.checkAuth', () => {
       })
     );
 
-    const api = new ChatAPI({ context: 'public-remote', agentId: 'agent-123' });
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'agent-123' });
     await api.checkAuth();
     expect(setPublicChatAuthSessionId).toHaveBeenCalledWith('public-session-1');
   });
 });
 
-describe('ChatAPI.authenticateWithApiKey', () => {
+describe('RuntimeAPI.authenticateWithApiKey', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
@@ -118,7 +118,7 @@ describe('ChatAPI.authenticateWithApiKey', () => {
       })
     );
 
-    const api = new ChatAPI({ context: 'public-remote', agentId: 'agent-123' });
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'agent-123' });
     await api.authenticateWithApiKey('sk_test_123');
 
     expect(setPublicChatAuthSessionId).toHaveBeenCalledWith('public-session-2');
@@ -126,7 +126,7 @@ describe('ChatAPI.authenticateWithApiKey', () => {
   });
 });
 
-describe('ChatAPI.initSession', () => {
+describe('RuntimeAPI.initSession', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
@@ -142,7 +142,7 @@ describe('ChatAPI.initSession', () => {
       })
     );
 
-    const api = new ChatAPI({ context: 'public-remote', agentId: 'root-agent' });
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
     await api.initSession({ agentId: 'root-agent' });
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
@@ -159,7 +159,7 @@ describe('ChatAPI.initSession', () => {
       })
     );
 
-    const api = new ChatAPI({ context: 'public-remote', agentId: 'root-agent' });
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
     await api.initSession({ agentId: 'root-agent' });
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
@@ -176,7 +176,7 @@ describe('ChatAPI.initSession', () => {
       })
     );
 
-    const api = new ChatAPI({ context: 'desktop', agentId: 'root-agent' });
+    const api = new RuntimeAPI({ context: 'desktop', agentId: 'root-agent' });
     await api.initSession({ agentId: 'root-agent' });
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
@@ -184,7 +184,7 @@ describe('ChatAPI.initSession', () => {
   });
 });
 
-describe('ChatAPI stream URL routing', () => {
+describe('RuntimeAPI stream URL routing', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
@@ -196,7 +196,7 @@ describe('ChatAPI stream URL routing', () => {
     (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
     window.history.replaceState({}, '', '/remote-access/public?workspaceId=ws_demo_123');
 
-    const api = new ChatAPI({ context: 'public-remote', agentId: 'root-agent' });
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
     const url = api.getActiveSessionsStreamUrl();
     expect(url).toContain('https://example.com/remote-access/workspaces/api/chats/active');
     expect(url).toContain('workspaceId=ws_demo_123');

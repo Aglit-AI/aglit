@@ -1,14 +1,17 @@
 import {
   getApiUrl,
-  getPublicChatApiKey,
+  getPublicRuntimeApiKey,
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
   setPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  isRemotePublicChatPagePath,
   isRemoteUserChat,
+  isRemoteWorkspacePagePath,
 } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { getSigningHeaders } from '../utils/requestSigning';
 import {
   decryptPayload,
@@ -77,7 +80,7 @@ class ApiClient {
     const authPath = `/chats/auth?sessionId=${encodeURIComponent(trimmedSessionId)}${
       scopedAgentId ? `&agentId=${encodeURIComponent(scopedAgentId)}` : ''
     }`;
-    const apiKey = getPublicChatApiKey();
+    const apiKey = getPublicRuntimeApiKey();
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...getRemoteUserAuthHeaders(),
@@ -169,20 +172,24 @@ class ApiClient {
   private shouldAttachPublicChatKey(resolvedPath: string): boolean {
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
     const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
-    const isLegacyPublicChatMode =
+    const isPublicChatMode =
       typeof window !== 'undefined' &&
       (((window as any).__CHAT_MODE__ === 'public' &&
-        !(
-          window.location.pathname === '/remote-access/workspaces' ||
-          window.location.pathname.startsWith('/remote-access/workspaces/')
-        )) ||
-        pathname === '/remote-access/public' ||
-        pathname.startsWith('/remote-access/public/'));
-    if (isLegacyPublicChatMode && !normalized.startsWith('/remote-access/user')) {
+        !isRemoteWorkspacePagePath(window.location.pathname)) ||
+        isRemotePublicChatPagePath(pathname));
+    const isWorkspaceApiKeyMode =
+      typeof window !== 'undefined' &&
+      (((window as any).__CHAT_MODE__ === 'workspace' && isRemoteWorkspacePagePath(pathname)) ||
+        isRemoteWorkspacePagePath(pathname));
+    if (isPublicChatMode && !normalized.startsWith('/remote-access/user')) {
+      return true;
+    }
+    if (isWorkspaceApiKeyMode && !normalized.startsWith('/remote-access/user')) {
       return true;
     }
     return (
       normalized.startsWith('/remote-access/public') ||
+      normalized.startsWith('/remote-access/workspace') ||
       normalized.startsWith('/remote-access/workspaces')
     );
   }
@@ -360,10 +367,8 @@ class ApiClient {
 
       const isPublicRemotePath =
         typeof window !== 'undefined' &&
-        (window.location.pathname === '/remote-access/public' ||
-          window.location.pathname.startsWith('/remote-access/public/') ||
-          window.location.pathname === '/remote-access/workspaces' ||
-          window.location.pathname.startsWith('/remote-access/workspaces/'));
+        (isRemotePublicChatPagePath(window.location.pathname) ||
+          isRemoteWorkspacePagePath(window.location.pathname));
       const isUserRemoteChat = !isPublicRemotePath && isRemoteUserChat();
       if (isUserRemoteChat) {
         const clientInstanceId = getRemoteSessionClientId();
@@ -373,25 +378,30 @@ class ApiClient {
       }
 
       const isWorkspaceRemotePath =
-        typeof window !== 'undefined' &&
-        (window.location.pathname === '/remote-access/workspaces' ||
-          window.location.pathname.startsWith('/remote-access/workspaces/'));
+        typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname);
       const normalizedResolvedPath = resolvedPath.startsWith('/')
         ? resolvedPath
         : `/${resolvedPath}`;
+      const isWorkspaceScopedPublicMode =
+        typeof window !== 'undefined' &&
+        (((window as any).__CHAT_MODE__ === 'workspace' && isWorkspaceRemotePath) ||
+          isWorkspaceRemotePath ||
+          normalizedResolvedPath.startsWith('/remote-access/workspaces'));
       const isPublicChatMode =
         typeof window !== 'undefined' &&
         (((window as any).__CHAT_MODE__ === 'public' &&
           !isWorkspaceRemotePath &&
           !normalizedResolvedPath.startsWith('/remote-access/workspaces')) ||
           normalizedResolvedPath.startsWith('/remote-access/public'));
-      const publicChatApiKey = getPublicChatApiKey();
+      const isApiKeyRemoteMode = isPublicChatMode || isWorkspaceScopedPublicMode;
+      const publicRuntimeApiKey = getPublicRuntimeApiKey();
       const publicChatSessionId = getPublicChatAuthSessionId();
       const hasPublicSymmetricKey =
         isPublicChatMode && publicChatSessionId ? await hasCryptoKey(publicChatSessionId) : false;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
-        normalizedResolvedPath === '/remote-access/public/api/chats/auth';
+        normalizedResolvedPath === '/remote-access/public/api/chats/auth' ||
+        normalizedResolvedPath === '/remote-access/workspaces/api/chats/auth';
       const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
       const ownerTokenForSession = chatSessionId
         ? getPublicChatSessionOwnerToken(chatSessionId)
@@ -399,15 +409,15 @@ class ApiClient {
       const shouldAttachKeyHeader =
         !hasPublicSymmetricKey || isPublicAuthPath || !ownerTokenForSession;
       if (
-        isPublicChatMode &&
-        publicChatApiKey &&
-        shouldAttachKeyHeader &&
+        isApiKeyRemoteMode &&
+        publicRuntimeApiKey &&
+        (isWorkspaceScopedPublicMode || shouldAttachKeyHeader) &&
         this.shouldAttachPublicChatKey(resolvedPath) &&
         !hasHeader(headers, 'x-api-key')
       ) {
-        headers['x-api-key'] = publicChatApiKey;
+        headers['x-api-key'] = publicRuntimeApiKey;
       }
-      if (isPublicChatMode) {
+      if (isApiKeyRemoteMode) {
         if (
           publicChatSessionId &&
           !hasHeader(headers, ApiClient.PUBLIC_CHAT_SESSION_HEADER) &&
@@ -415,7 +425,7 @@ class ApiClient {
         ) {
           headers[ApiClient.PUBLIC_CHAT_SESSION_HEADER] = publicChatSessionId;
         }
-        if (chatSessionId && !hasHeader(headers, 'x-aglit-session-owner')) {
+        if (isPublicChatMode && chatSessionId && !hasHeader(headers, 'x-aglit-session-owner')) {
           if (ownerTokenForSession) {
             headers['x-aglit-session-owner'] = ownerTokenForSession;
           }
@@ -689,13 +699,7 @@ class ApiClient {
       '/mcp/experimental',
       '/system/read-tool-file',
     ];
-    const isScopedRemoteMode =
-      typeof window !== 'undefined' &&
-      Boolean(
-        (window as any).__CHAT_MODE__ === 'public' ||
-        (window as any).__CHAT_MODE__ === 'user' ||
-        window.location?.pathname?.includes('/remote-access/')
-      );
+    const isScopedRemoteMode = getRemoteRuntime().enabled;
     const remoteScopedOnlyPaths = [
       '/system/settings',
       '/system/user-settings',

@@ -15,11 +15,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import App from './App';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
+import {
+  getRemoteWorkspaceIdFromLocation,
+  getResolvedRemoteAccessScope,
+  isRemoteDesktopPagePath,
+  isRemotePublicChatPagePath,
+  isRemoteWorkspacePagePath,
+} from './config/api';
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
+import { RemoteDesktopPage } from './pages/RemoteDesktopPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { RemoteWorkspacePage } from './pages/RemoteWorkspacePage';
 import { useThemeStore } from './stores/themeStore';
@@ -32,13 +40,25 @@ if (typeof window !== 'undefined') {
 let chatMode = (window as any).__CHAT_MODE__;
 const isTwoFactorMode = chatMode === 'two-factor';
 const startupSearchParams = new URLSearchParams(window.location.search);
-const hasWorkspaceReferenceId = startupSearchParams.get('workspaceId')?.trim().length
-  ? true
-  : false;
+const initialRemoteAccessScope = getResolvedRemoteAccessScope();
+const hasWorkspaceReferenceId = Boolean(getRemoteWorkspaceIdFromLocation());
+const startupPathname = window.location.pathname || '';
+const isRemoteDesktopMode = isRemoteDesktopPagePath(startupPathname);
+const isWorkspaceScopedPath = isRemoteWorkspacePagePath(startupPathname);
 const isRemoteWorkspaceMode =
-  hasWorkspaceReferenceId || startupSearchParams.get('surface')?.trim().toLowerCase() === 'home';
-if (hasWorkspaceReferenceId && !chatMode) {
+  !isRemoteDesktopMode &&
+  (initialRemoteAccessScope === 'workspace' ||
+    isWorkspaceScopedPath ||
+    hasWorkspaceReferenceId ||
+    startupSearchParams.get('surface')?.trim().toLowerCase() === 'home');
+if (isRemoteDesktopMode && !chatMode) {
+  (window as any).__CHAT_MODE__ = 'user';
+  (window as any).__REMOTE_CHAT_SCOPE__ = 'user';
+  chatMode = 'user';
+}
+if (isRemoteWorkspaceMode && !chatMode) {
   (window as any).__CHAT_MODE__ = 'workspace';
+  (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
   chatMode = 'workspace';
 }
 const isRemoteChatMode =
@@ -46,6 +66,7 @@ const isRemoteChatMode =
   chatMode === 'workspace' ||
   chatMode === 'user' ||
   isTwoFactorMode ||
+  isRemotePublicChatPagePath(window.location.pathname) ||
   window.location.pathname.startsWith('/public-') ||
   window.location.pathname.includes('/remote-access') ||
   /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
@@ -53,7 +74,7 @@ const isAvatarTestMode = window.location.pathname === '/avatar-test';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
 const MIN_STARTUP_SCREEN_MS =
-  isRemoteWorkspaceMode || isRemoteChatMode || isAvatarTestMode ? 0 : 5000;
+  isRemoteDesktopMode || isRemoteWorkspaceMode || isRemoteChatMode || isAvatarTestMode ? 0 : 5000;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 
@@ -146,6 +167,12 @@ root.render(
           <Route path="*" element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />} />
         </Routes>
       </BrowserRouter>
+    ) : isRemoteDesktopMode ? (
+      <BrowserRouter>
+        <Routes>
+          <Route path="*" element={<RemoteDesktopPage />} />
+        </Routes>
+      </BrowserRouter>
     ) : isRemoteWorkspaceMode ? (
       <BrowserRouter>
         <Routes>
@@ -174,7 +201,7 @@ root.render(
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemoteWorkspaceMode || isAvatarTestMode) {
+if (isRemoteDesktopMode || isRemoteWorkspaceMode || isAvatarTestMode) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();
