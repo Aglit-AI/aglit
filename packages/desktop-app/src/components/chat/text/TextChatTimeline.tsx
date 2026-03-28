@@ -3248,36 +3248,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
   }
 
-  // Show pending approval banner at bottom when there's a pending tool
-  // Shows even when approval dialog is open (visible behind the dialog)
-  const pendingApprovalBannerElement = pendingApproval ? (
-    <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-white">
-            {pendingApproval.type === 'manual'
-              ? t('chat.timeline.manualActionRequired')
-              : t('chat.timeline.toolApprovalPending')}
-          </p>
-          <p className="text-xs text-slate-300/80">
-            {pendingApproval.type === 'manual'
-              ? t('chat.timeline.completeManualStep')
-              : t('chat.timeline.reviewRequestApproveReject')}
-          </p>
-        </div>
-        {canOpenApprovalDialog ? (
-          <button
-            type="button"
-            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
-            onClick={handleOpenApprovalDialog}
-            style={{ color: '#ffffff' }}
-          >
-            {t('chat.timeline.review')}
-          </button>
-        ) : null}
-      </div>
-    </div>
-  ) : null;
+  // Do not render a duplicate "Review" CTA at the bottom of the timeline.
+  // The approval dialog and tool row controls are the active approval surfaces.
+  const pendingApprovalBannerElement = null;
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
   const streamingTextElement =

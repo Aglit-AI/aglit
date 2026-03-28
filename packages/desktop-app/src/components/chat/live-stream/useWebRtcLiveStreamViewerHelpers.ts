@@ -7,6 +7,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   browserTabId?: string | number | null;
   desktopDisplayId?: number | null;
   fallbackToFrames: boolean;
+  hasVisualFrames?: boolean;
   restartNonce: number;
   sessionId?: string | null;
   setFallbackToFrames: React.Dispatch<React.SetStateAction<boolean>>;
@@ -37,16 +38,11 @@ export type UseWebRtcLiveStreamViewerOptions = {
 };
 
 export const appendScopedAgentIdToPath = (path: string, scopedAgentId: string): string => {
-  try {
-    const parsed = new URL(path, 'http://localhost');
-    if (!parsed.searchParams.has('agentId')) {
-      parsed.searchParams.set('agentId', scopedAgentId);
-    }
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    const separator = path.includes('?') ? '&' : '?';
-    return `${path}${separator}agentId=${encodeURIComponent(scopedAgentId)}`;
-  }
+  // Workspace/public remote routes resolve the agent server-side from the
+  // authenticated session scope. Adding an explicit agentId query parameter
+  // disables workspace bypass logic and causes 403s on stream/WebRTC routes.
+  void scopedAgentId;
+  return path;
 };
 
 type StartFrameFallbackOptions = {

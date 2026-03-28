@@ -153,13 +153,17 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
     return value;
   }
 
+  if (getRemoteMediaScope() === 'workspace') {
+    return value;
+  }
+
   const currentAgentId = getCurrentRemoteAssetAgentId();
   if (!currentAgentId) {
     return value;
   }
 
   const match = value.match(
-    /^((?:\/remote-access\/(?:public|workspace|user)(?:\/api)?)?)\/session-assets\/([^/]+)\/([^/]+)(\/.+)?$/i
+    /^((?:\/remote-access\/(?:public|workspaces?|user)(?:\/api)?)?)\/session-assets\/([^/]+)\/([^/]+)(\/.+)?$/i
   );
   if (!match) {
     return value;
@@ -196,11 +200,11 @@ export function resolveScopedSecureMediaUrl(url: string | undefined): string | u
   const pagePrefix = apiPrefix.replace(/\/api$/, '');
 
   const rewritePath = (pathname: string): string => {
-    if (/^\/remote-access\/(?:public|workspace|user)\/api\/session-assets\//.test(pathname)) {
-      return pathname.replace(/^\/remote-access\/(?:public|workspace|user)\/api/, apiPrefix);
+    if (/^\/remote-access\/(?:public|workspaces?|user)\/api\/session-assets\//.test(pathname)) {
+      return pathname.replace(/^\/remote-access\/(?:public|workspaces?|user)\/api/, apiPrefix);
     }
-    if (/^\/remote-access\/(?:public|workspace|user)\/session-assets\//.test(pathname)) {
-      return pathname.replace(/^\/remote-access\/(?:public|workspace|user)/, pagePrefix);
+    if (/^\/remote-access\/(?:public|workspaces?|user)\/session-assets\//.test(pathname)) {
+      return pathname.replace(/^\/remote-access\/(?:public|workspaces?|user)/, pagePrefix);
     }
     if (pathname.startsWith('/api/session-assets/')) {
       return `${apiPrefix}${pathname}`;
@@ -280,7 +284,9 @@ const parseSessionAssetUri = (uri: string): string | undefined => {
 
 async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promise<string | null> {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-  if (!normalizedSessionId || !isRemotePublicChat()) {
+  const isWorkspaceScoped =
+    typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname || '');
+  if (!normalizedSessionId || !isRemotePublicChat() || isWorkspaceScoped) {
     return null;
   }
   const existingToken = getPublicChatSessionOwnerToken(normalizedSessionId);
@@ -410,6 +416,36 @@ export function buildSessionAssetUrl(
 
   return undefined;
 }
+
+const resolveSecureMediaRequestUrl = (url: string | undefined): string | undefined => {
+  if (!url) {
+    return url;
+  }
+
+  const builtSessionAssetUrl = buildSessionAssetUrl(url);
+  if (builtSessionAssetUrl) {
+    return builtSessionAssetUrl;
+  }
+
+  const scopedUrl = resolveScopedSecureMediaUrl(url) ?? url;
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE;
+    const parsed = new URL(scopedUrl, base);
+    const rescopedPath = rescopeRemoteSessionAssetAgent(
+      `${parsed.pathname}${parsed.search}${parsed.hash}`
+    );
+    if (rescopedPath === `${parsed.pathname}${parsed.search}${parsed.hash}`) {
+      return scopedUrl;
+    }
+
+    const rescoped = new URL(rescopedPath, base);
+    return parsed.origin === base && !/^https?:\/\//i.test(scopedUrl)
+      ? `${rescoped.pathname}${rescoped.search}${rescoped.hash}`
+      : rescoped.toString();
+  } catch {
+    return rescopeRemoteSessionAssetAgent(scopedUrl);
+  }
+};
 
 const isElectronEnvironment = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
 
@@ -554,7 +590,7 @@ export const resolveSessionAssetSrc = (
 
     let resolved: string;
     if (/^https?:\/\//i.test(trimmed)) {
-      resolved = rewriteForBrowserCsp(resolveScopedSecureMediaUrl(trimmed) ?? trimmed);
+      resolved = rewriteForBrowserCsp(resolveSecureMediaRequestUrl(trimmed) ?? trimmed);
     } else {
       const built = buildSessionAssetUrl(trimmed, options);
       if (!built) {
@@ -581,7 +617,7 @@ export const resolveSessionAssetSrc = (
  */
 function urlNeedsSecureFetch(url: string): boolean {
   if (!url) return false;
-  const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
+  const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
 
   // Check if this is a session asset or API URL that might need signing
   const isSecurePath =
@@ -623,7 +659,7 @@ function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): st
     }
     let pathname = parsed.pathname || '';
     // Strip remote-access prefixes to stabilize the cache key
-    pathname = pathname.replace(/^\/remote-access\/(public|workspace|user)\//, '/');
+    pathname = pathname.replace(/^\/remote-access\/(public|workspaces?|user)\//, '/');
     const sessionIndex = pathname.indexOf('/session-assets/');
     if (sessionIndex >= 0) {
       pathname = pathname.slice(sessionIndex);
@@ -714,7 +750,7 @@ async function fetchWithSignedHeaders(
   url: string,
   options?: { assetId?: string }
 ): Promise<string> {
-  const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
+  const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
   const shouldSign = isRemoteUserChat();
   const publicRuntimeApiKey = isRemotePublicChat() ? getPublicRuntimeApiKey() : null;
   const sessionToken = getRemoteSessionToken();
@@ -967,7 +1003,7 @@ function toArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
  * @returns The text content, or throws on failure
  */
 export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
-  const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
+  const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
   // If URL doesn't need secure fetch, use simple fetch
   if (!urlNeedsSecureFetch(normalizedUrl)) {
     const response = await fetch(normalizedUrl);
@@ -1126,7 +1162,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
  * @returns The binary content as ArrayBuffer, or throws on failure
  */
 export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<ArrayBuffer> {
-  const normalizedUrl = resolveScopedSecureMediaUrl(url) ?? url;
+  const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
   // If URL doesn't need secure fetch, use simple fetch
   if (!urlNeedsSecureFetch(normalizedUrl)) {
     const response = await fetch(normalizedUrl);
@@ -1568,7 +1604,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
   useEffect(() => {
     let retryTimeout: number | null = null;
-    const resolvedSrc = resolveScopedSecureMediaUrl(src) ?? src;
+    const resolvedSrc = resolveSecureMediaRequestUrl(src) ?? src;
 
     if (!resolvedSrc) {
       setDataSrc(undefined);

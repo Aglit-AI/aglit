@@ -419,7 +419,11 @@ const prefixPathForContext = (context: ChatContext, path: string): string => {
 
   // Add appropriate prefix based on context
   const prefix =
-    context === 'public-remote' ? REMOTE_ACCESS_PREFIXES.public : REMOTE_ACCESS_PREFIXES.user;
+    context === 'public-remote'
+      ? isWorkspaceScopedPublicRemote()
+        ? REMOTE_ACCESS_PREFIXES.workspace
+        : REMOTE_ACCESS_PREFIXES.public
+      : REMOTE_ACCESS_PREFIXES.user;
 
   return `${prefix}${normalizedPath}`;
 };
@@ -1763,8 +1767,9 @@ export class RuntimeAPI {
   /**
    * Append agentId query parameter to path when needed.
    *
-   * Public remote routes normally resolve agent from API key scope, but workspace-scoped
-   * public links can target multiple agents and must route explicitly.
+   * Public remote routes resolve agent from the authenticated API key / workspace scope.
+   * Adding a query agentId on workspace-scoped public routes disables the server-side
+   * workspace auth bypass and causes stream requests to be rejected.
    */
   private appendAgentIdParam(path: string, explicitAgentId?: string | null): string {
     const candidate = (explicitAgentId ?? this.agentId ?? getAgentIdFromWindow() ?? '').trim();
@@ -1772,7 +1777,7 @@ export class RuntimeAPI {
       return path;
     }
 
-    if (this.context === 'public-remote' && !isWorkspaceScopedPublicRemote()) {
+    if (this.context === 'public-remote') {
       return path;
     }
 

@@ -1464,8 +1464,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const shouldRecover =
       isConnectionDegraded ||
       hasPendingApprovalFromConversation ||
-      hasExecutingToolFromConversation ||
-      liveStreamsRunning;
+      hasExecutingToolFromConversation;
     if (!shouldRecover) {
       return;
     }
@@ -4269,11 +4268,39 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ? isDesktopStreamVisibleInPublicPane || startingPublicDesktopStream
       : Boolean(startingPublicDesktopStream || desktopStream?.streamId)
     : false;
+  const publicSplitPaneAutostartSessionRef = useRef<string | null>(null);
 
   const splitLayoutSessionKey = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
   useEffect(() => {
     setIsSplitStreamPaneCollapsed(false);
   }, [splitLayoutSessionKey]);
+
+  useEffect(() => {
+    if (!isPublicLayout || !shouldUseDesktopSplitLayout) {
+      return;
+    }
+    const autostartSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
+    if (!autostartSessionId || publicPaneStream || startingPublicDesktopStream) {
+      return;
+    }
+    if (publicSplitPaneAutostartSessionRef.current === autostartSessionId) {
+      return;
+    }
+    publicSplitPaneAutostartSessionRef.current = autostartSessionId;
+    void handleOpenComputerWithSplitReveal().catch(error => {
+      console.warn('[ChatDialog] Failed to auto-start public desktop stream:', error);
+      publicSplitPaneAutostartSessionRef.current = null;
+    });
+  }, [
+    handleOpenComputerWithSplitReveal,
+    isPublicLayout,
+    publicPaneStream,
+    sessionForTimeline.id,
+    sessionId,
+    sessionIdForStreams,
+    shouldUseDesktopSplitLayout,
+    startingPublicDesktopStream,
+  ]);
 
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const attachmentSessionId =

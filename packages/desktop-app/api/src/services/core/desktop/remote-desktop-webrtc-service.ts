@@ -28,6 +28,7 @@ interface RemoteDesktopWebRtcSession {
   chatSessionId: string;
   streamId: string;
   target?: RemoteDesktopWebRtcSessionTarget;
+  hostUfrag?: string;
   createdAt: number;
   updatedAt: number;
   offerSdp?: string;
@@ -45,6 +46,37 @@ const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
 
 const randomId = (): string =>
   `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+const parseIceUfragFromSdp = (sdp: string | undefined): string | null => {
+  if (typeof sdp !== 'string' || sdp.length === 0) {
+    return null;
+  }
+  const match = sdp.match(/^a=ice-ufrag:([^\r\n]+)$/m);
+  if (!match || typeof match[1] !== 'string') {
+    return null;
+  }
+  const value = match[1].trim();
+  return value.length > 0 ? value : null;
+};
+
+const parseIceUfragFromCandidate = (candidate: unknown): string | null => {
+  if (!candidate || typeof candidate !== 'object') {
+    return null;
+  }
+  const record = candidate as Record<string, unknown>;
+  const explicit =
+    typeof record.usernameFragment === 'string' ? record.usernameFragment.trim() : '';
+  if (explicit.length > 0) {
+    return explicit;
+  }
+  const rawCandidate = typeof record.candidate === 'string' ? record.candidate : '';
+  const match = rawCandidate.match(/\bufrag\s+([^\s]+)/i);
+  if (!match || typeof match[1] !== 'string') {
+    return null;
+  }
+  const value = match[1].trim();
+  return value.length > 0 ? value : null;
+};
 
 type RemoteDesktopWebRtcHmrState = {
   sessions: Map<string, RemoteDesktopWebRtcSession>;
@@ -105,6 +137,7 @@ export class RemoteDesktopWebRtcService {
       ...base,
       ...incoming,
       target: incoming.target ?? base.target,
+      hostUfrag: incoming.hostUfrag ?? base.hostUfrag,
       offerSdp: incoming.offerSdp ?? base.offerSdp,
       answerSdp: incoming.answerSdp ?? base.answerSdp,
       updatedAt: Math.max(base.updatedAt, incoming.updatedAt),
@@ -342,6 +375,18 @@ export class RemoteDesktopWebRtcService {
     this.syncSessions();
     const session = this.getSession(sessionId);
     if (!session) return null;
+    if (from === 'host') {
+      const nextUfrag = parseIceUfragFromSdp(sdp);
+      if (session.hostUfrag && nextUfrag && session.hostUfrag !== nextUfrag) {
+        return session;
+      }
+      if (session.answerSdp) {
+        return session;
+      }
+      if (nextUfrag) {
+        session.hostUfrag = nextUfrag;
+      }
+    }
     session.answerSdp = sdp;
     session.updatedAt = Date.now();
     session.events.push({
@@ -363,6 +408,13 @@ export class RemoteDesktopWebRtcService {
     const session = this.getSession(sessionId);
     if (!session) return null;
     if (from === 'host') {
+      const candidateUfrag = parseIceUfragFromCandidate(candidate);
+      if (session.hostUfrag && candidateUfrag && session.hostUfrag !== candidateUfrag) {
+        return session;
+      }
+      if (!session.hostUfrag && candidateUfrag) {
+        session.hostUfrag = candidateUfrag;
+      }
       session.hostCandidates.push(candidate);
     } else {
       session.viewerCandidates.push(candidate);

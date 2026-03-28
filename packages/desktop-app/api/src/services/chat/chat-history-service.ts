@@ -2297,10 +2297,38 @@ export class ChatHistoryService {
       }
     }
 
-    if (livePausedAction) {
+    const livePausedActionIsStale =
+      livePausedAction != null &&
+      allToolExecutions.some(execution => {
+        if (execution.id !== livePausedAction.id) {
+          return false;
+        }
+        const metadataStatus =
+          typeof execution.metadata?.status === 'string'
+            ? execution.metadata.status.trim().toLowerCase()
+            : '';
+        const metadataApprovalStatus =
+          typeof execution.metadata?.approvalStatus === 'string'
+            ? execution.metadata.approvalStatus.trim().toLowerCase()
+            : '';
+        const responseStatus =
+          typeof execution.fullToolData?.response?.status === 'string'
+            ? execution.fullToolData.response.status.trim().toLowerCase()
+            : '';
+        const executionResult = typeof execution.result === 'string' ? execution.result : '';
+        return (
+          metadataStatus === 'completed' ||
+          metadataStatus === 'error' ||
+          metadataApprovalStatus === 'approved' ||
+          metadataApprovalStatus === 'rejected' ||
+          responseStatus === 'completed' ||
+          responseStatus === 'error' ||
+          (executionResult !== '' && executionResult !== 'PENDING_APPROVAL')
+        );
+      });
+
+    if (livePausedAction && !livePausedActionIsStale) {
       pausedAction = livePausedAction;
-    } else {
-      pausedAction = null;
     }
 
     if (allToolExecutions.length > 0) {
@@ -2449,7 +2477,28 @@ ${toolsList}
     const agentName = await this.loadAgentName(sessionPath, agentId);
 
     // Build session context (provider/model/agentVersion already extracted earlier)
-    const hasPendingApproval = Boolean(pausedAction);
+    const hasPendingApproval =
+      Boolean(pausedAction) ||
+      allToolExecutions.some(execution => {
+        const approvalStatus =
+          typeof execution.approvalStatus === 'string'
+            ? execution.approvalStatus.trim().toLowerCase()
+            : '';
+        const metadataApprovalStatus =
+          typeof execution.metadata?.approvalStatus === 'string'
+            ? execution.metadata.approvalStatus.trim().toLowerCase()
+            : '';
+        const executionResult = typeof execution.result === 'string' ? execution.result : '';
+        return (
+          approvalStatus === 'pending' ||
+          approvalStatus === 'pending_approval' ||
+          approvalStatus === 'awaiting_approval' ||
+          metadataApprovalStatus === 'pending' ||
+          metadataApprovalStatus === 'pending_approval' ||
+          metadataApprovalStatus === 'awaiting_approval' ||
+          executionResult === 'PENDING_APPROVAL'
+        );
+      });
 
     const channel =
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
@@ -2909,28 +2958,48 @@ ${toolsList}
       }
     };
 
-    try {
-      const parsed = this.liveStreamController.getStreamState(agentId, sessionId);
-      addEntries(parsed as Record<string, unknown>);
-    } catch (error) {
-      console.warn(
-        `⚠️  [SessionHistoryService] Failed to load live stream snapshots for session ${sessionId}:`,
-        error
-      );
-    }
-
-    for (const liveStreamsPath of [
-      path.join(sessionPath, 'live-streams', 'state.json'),
-      path.join(sessionPath, 'live-stream', 'state.json'),
-    ]) {
+    const loadSnapshotsForAgent = (
+      candidateAgentId: string,
+      candidateSessionPath?: string
+    ): void => {
       try {
-        const raw = fs.readFileSync(liveStreamsPath, 'utf-8');
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        addEntries(parsed);
-      } catch {
-        continue;
+        const parsed = this.liveStreamController.getStreamState(candidateAgentId, sessionId);
+        addEntries(parsed as Record<string, unknown>);
+      } catch (error) {
+        console.warn(
+          `⚠️  [SessionHistoryService] Failed to load live stream snapshots for session ${sessionId} (${candidateAgentId}):`,
+          error
+        );
+      }
+
+      for (const liveStreamsPath of [
+        path.join(candidateSessionPath ?? sessionPath, 'live-streams', 'state.json'),
+        path.join(candidateSessionPath ?? sessionPath, 'live-stream', 'state.json'),
+      ]) {
+        try {
+          const raw = fs.readFileSync(liveStreamsPath, 'utf-8');
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          addEntries(parsed);
+        } catch {
+          continue;
+        }
+      }
+    };
+
+    if (agentId !== 'root-agent') {
+      const rootAgentSessionPath = path.join(
+        this.storageManager.userDataPath,
+        'agents',
+        'root-agent',
+        'sessions',
+        sessionId
+      );
+      if (fs.existsSync(rootAgentSessionPath) && fs.statSync(rootAgentSessionPath).isDirectory()) {
+        loadSnapshotsForAgent('root-agent', rootAgentSessionPath);
       }
     }
+
+    loadSnapshotsForAgent(agentId, sessionPath);
 
     return result;
   }

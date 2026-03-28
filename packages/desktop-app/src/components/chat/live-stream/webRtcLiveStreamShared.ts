@@ -195,10 +195,7 @@ export function getVisualFrames(frames: LiveStream['frames']): VisualFrame[] {
   }
   return frames.filter(
     (frame): frame is VisualFrame =>
-      frame.type === 'visual' &&
-      typeof frame.path === 'string' &&
-      frame.path.length > 0 &&
-      !frame.path.startsWith('data:')
+      frame.type === 'visual' && typeof frame.path === 'string' && frame.path.length > 0
   );
 }
 

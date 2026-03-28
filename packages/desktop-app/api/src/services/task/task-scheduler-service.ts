@@ -730,8 +730,8 @@ export class TaskSchedulerService {
   private readonly intervalMs: number;
   private timer: NodeJS.Timeout | null = null;
   private disposed = false;
-  private readonly runningTasks = new Set<string>();
-  private readonly runningTaskKeys = new Set<string>();
+  private readonly runningTaskCounts = new Map<string, number>();
+  private readonly runningTaskKeyCounts = new Map<string, number>();
   private readonly cancelRequested = new Set<string>();
 
   constructor(
@@ -773,8 +773,43 @@ export class TaskSchedulerService {
     console.log('🛑 [TaskScheduler] Stopped');
   }
 
+  private incrementActiveRun(taskId: string): void {
+    this.runningTaskCounts.set(taskId, (this.runningTaskCounts.get(taskId) ?? 0) + 1);
+    const singleFlightKey = this.getTaskSingleFlightKey(taskId);
+    this.runningTaskKeyCounts.set(
+      singleFlightKey,
+      (this.runningTaskKeyCounts.get(singleFlightKey) ?? 0) + 1
+    );
+  }
+
+  private decrementActiveRun(taskId: string): void {
+    const nextTaskCount = (this.runningTaskCounts.get(taskId) ?? 0) - 1;
+    if (nextTaskCount > 0) {
+      this.runningTaskCounts.set(taskId, nextTaskCount);
+    } else {
+      this.runningTaskCounts.delete(taskId);
+      this.cancelRequested.delete(taskId);
+    }
+
+    const singleFlightKey = this.getTaskSingleFlightKey(taskId);
+    const nextKeyCount = (this.runningTaskKeyCounts.get(singleFlightKey) ?? 0) - 1;
+    if (nextKeyCount > 0) {
+      this.runningTaskKeyCounts.set(singleFlightKey, nextKeyCount);
+    } else {
+      this.runningTaskKeyCounts.delete(singleFlightKey);
+    }
+  }
+
+  private hasActiveRun(taskId: string): boolean {
+    return (this.runningTaskCounts.get(taskId) ?? 0) > 0;
+  }
+
+  private hasActiveRunForKey(singleFlightKey: string): boolean {
+    return (this.runningTaskKeyCounts.get(singleFlightKey) ?? 0) > 0;
+  }
+
   public requestCancel(taskId: string): boolean {
-    if (!this.runningTasks.has(taskId)) {
+    if (!this.hasActiveRun(taskId)) {
       return false;
     }
     this.cancelRequested.add(taskId);
@@ -803,11 +838,6 @@ export class TaskSchedulerService {
       throw new Error(`Task not found: ${taskId}`);
     }
 
-    const singleFlightKey = this.getTaskSingleFlightKey(task.id);
-    if (this.runningTasks.has(task.id) || this.runningTaskKeys.has(singleFlightKey)) {
-      throw new Error(`Task ${task.id} is already running.`);
-    }
-
     const triggerEvent = options?.triggerEvent
       ? {
           eventType: coerceOptionalString(options.triggerEvent.eventType) || 'task.manual_run',
@@ -818,19 +848,19 @@ export class TaskSchedulerService {
         }
       : undefined;
 
-    this.runningTasks.add(task.id);
-    this.runningTaskKeys.add(singleFlightKey);
-    try {
-      const { runId, sessionId } = await this.executeTask(task, {
-        triggerSource: options?.triggerSource ?? 'manual',
-        triggerEvent,
-        runtime: options?.runtime,
-      });
-      return { runId, sessionId };
-    } finally {
-      this.runningTasks.delete(task.id);
-      this.runningTaskKeys.delete(singleFlightKey);
-    }
+    this.incrementActiveRun(task.id);
+    const execution = this.startTaskExecution(task, {
+      triggerSource: options?.triggerSource ?? 'manual',
+      triggerEvent,
+      runtime: options?.runtime,
+    });
+    void execution.completion.finally(() => {
+      this.decrementActiveRun(task.id);
+    });
+    return {
+      runId: execution.runId,
+      sessionId: execution.sessionId,
+    };
   }
 
   private ensureNotCancelled(taskId: string): void {
@@ -879,15 +909,17 @@ export class TaskSchedulerService {
 
     for (const task of matchingTasks) {
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
-      if (this.runningTasks.has(task.id) || this.runningTaskKeys.has(singleFlightKey)) {
+      if (this.hasActiveRun(task.id) || this.hasActiveRunForKey(singleFlightKey)) {
         continue;
       }
-      this.runningTasks.add(task.id);
-      this.runningTaskKeys.add(singleFlightKey);
+      this.incrementActiveRun(task.id);
       matchedTaskIds.push(task.id);
-      void this.executeTask(task, { triggerSource: 'webhook', triggerEvent: event }).finally(() => {
-        this.runningTasks.delete(task.id);
-        this.runningTaskKeys.delete(singleFlightKey);
+      const execution = this.startTaskExecution(task, {
+        triggerSource: 'webhook',
+        triggerEvent: event,
+      });
+      void execution.completion.finally(() => {
+        this.decrementActiveRun(task.id);
       });
     }
 
@@ -928,20 +960,62 @@ export class TaskSchedulerService {
       }
 
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
-      if (this.runningTasks.has(task.id) || this.runningTaskKeys.has(singleFlightKey)) {
+      if (this.hasActiveRun(task.id) || this.hasActiveRunForKey(singleFlightKey)) {
         const timeTrigger = getTimeTrigger(task.trigger);
         const next = timeTrigger ? computeNextRunAt(timeTrigger, now) : null;
         await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
         continue;
       }
 
-      this.runningTasks.add(task.id);
-      this.runningTaskKeys.add(singleFlightKey);
-      void this.executeTask(task, { triggerSource: 'time' }).finally(() => {
-        this.runningTasks.delete(task.id);
-        this.runningTaskKeys.delete(singleFlightKey);
+      this.incrementActiveRun(task.id);
+      const execution = this.startTaskExecution(task, { triggerSource: 'time' });
+      void execution.completion.finally(() => {
+        this.decrementActiveRun(task.id);
       });
     }
+  }
+
+  private startTaskExecution(
+    task: Task,
+    options?: {
+      triggerSource?: WorkflowContext['triggerSource'];
+      triggerEvent?: WebhookEvent;
+      runtime?: TaskExecutionRuntimeOptions;
+    }
+  ): { runId: string; sessionId: string; completion: Promise<void> } {
+    const startedAt = new Date();
+    const runId = randomUUID();
+    const taskSessionId = `task-${task.id}-${runId}`;
+    const triggerSource = options?.triggerSource ?? 'time';
+    const workflowContext: WorkflowContext = {
+      taskId: task.id,
+      taskName: task.name,
+      runId,
+      sessionId: taskSessionId,
+      triggeredAt: startedAt.toISOString(),
+      trigger: task.trigger,
+      triggerSource,
+      event: options?.triggerEvent,
+      runtime: options?.runtime,
+      results: {},
+      nodes: {},
+      logs: [],
+    };
+
+    if (options?.triggerEvent) {
+      workflowContext.results.webhook = {
+        eventType: options.triggerEvent.eventType,
+        payload: options.triggerEvent.payload,
+        headers: options.triggerEvent.headers,
+        receivedAt: options.triggerEvent.receivedAt,
+      };
+    }
+
+    return {
+      runId,
+      sessionId: taskSessionId,
+      completion: this.executeTask(task, workflowContext, startedAt, options),
+    };
   }
 
   private async ensureNextRun(task: Task, now: Date): Promise<Date | null> {
@@ -980,40 +1054,15 @@ export class TaskSchedulerService {
 
   private async executeTask(
     task: Task,
+    workflowContext: WorkflowContext,
+    startedAt: Date,
     options?: {
       triggerSource?: WorkflowContext['triggerSource'];
       triggerEvent?: WebhookEvent;
       runtime?: TaskExecutionRuntimeOptions;
     }
-  ): Promise<{ runId: string; sessionId: string }> {
-    const startedAt = new Date();
-    const runId = randomUUID();
-    const taskSessionId = `task-${task.id}-${runId}`;
-    const triggerSource = options?.triggerSource ?? 'time';
-    const workflowContext: WorkflowContext = {
-      taskId: task.id,
-      taskName: task.name,
-      runId,
-      sessionId: taskSessionId,
-      triggeredAt: startedAt.toISOString(),
-      trigger: task.trigger,
-      triggerSource,
-      event: options?.triggerEvent,
-      runtime: options?.runtime,
-      results: {},
-      nodes: {},
-      logs: [],
-    };
-
-    if (options?.triggerEvent) {
-      workflowContext.results.webhook = {
-        eventType: options.triggerEvent.eventType,
-        payload: options.triggerEvent.payload,
-        headers: options.triggerEvent.headers,
-        receivedAt: options.triggerEvent.receivedAt,
-      };
-    }
-
+  ): Promise<void> {
+    const triggerSource = workflowContext.triggerSource;
     let runStatus: TaskRunDetail['status'] = 'succeeded';
     let failureReason: string | null = null;
 
@@ -1057,7 +1106,7 @@ export class TaskSchedulerService {
 
     try {
       await this.taskService.recordTaskRun(task.id, {
-        id: runId,
+        id: workflowContext.runId,
         status: runStatus,
         startedAt: startedAt.toISOString(),
         finishedAt: finishedAt.toISOString(),
@@ -1080,12 +1129,7 @@ export class TaskSchedulerService {
       console.error('⚠️ [TaskScheduler] Failed to update nextRunAt:', error);
     }
 
-    this.unregisterSyntheticTaskSession(taskSessionId);
-    this.cancelRequested.delete(task.id);
-    return {
-      runId,
-      sessionId: taskSessionId,
-    };
+    this.unregisterSyntheticTaskSession(workflowContext.sessionId);
   }
 
   private async executeNode(

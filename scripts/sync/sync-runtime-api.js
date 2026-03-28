@@ -78,6 +78,19 @@ const resolveRef = (ref, schemas, allSpecs) => {
   return schemas[name];
 };
 
+const resolveRefNode = (node, schemas, allSpecs, seenRefs = new Set()) => {
+  let current = node;
+  while (current && typeof current === 'object' && typeof current.$ref === 'string') {
+    const ref = current.$ref;
+    if (seenRefs.has(ref)) {
+      break;
+    }
+    seenRefs.add(ref);
+    current = resolveRef(ref, schemas, allSpecs);
+  }
+  return current;
+};
+
 const buildType = (schema, schemas, allSpecs = {}) => {
   if (!schema) return 'unknown';
 
@@ -204,21 +217,24 @@ const extractOperations = (paths, allSpecs, context) => {
   for (const [pathPattern, methods] of Object.entries(paths)) {
     // Handle $ref to base paths
     if (methods.$ref) {
-      const resolved = resolveRef(methods.$ref, {}, allSpecs);
+      const resolved = resolveRefNode(methods, {}, allSpecs);
       if (resolved) {
         for (const [method, operation] of Object.entries(resolved)) {
           if (method === 'parameters') continue;
 
+          const resolvedOperation = resolveRefNode(operation, {}, allSpecs);
+          if (!resolvedOperation) continue;
+
           operations.push({
-            operationId: operation.operationId,
+            operationId: resolvedOperation.operationId,
             method: method.toUpperCase(),
             path: pathPattern,
-            tags: operation.tags || [],
-            summary: operation.summary,
+            tags: resolvedOperation.tags || [],
+            summary: resolvedOperation.summary,
             context,
-            parameters: operation.parameters || [],
-            requestBody: operation.requestBody,
-            responses: operation.responses,
+            parameters: resolvedOperation.parameters || [],
+            requestBody: resolvedOperation.requestBody,
+            responses: resolvedOperation.responses,
           });
         }
       }
@@ -230,11 +246,8 @@ const extractOperations = (paths, allSpecs, context) => {
       if (method === 'parameters') continue;
 
       // Handle $ref for individual operations
-      let op = operation;
-      if (operation.$ref) {
-        op = resolveRef(operation.$ref, {}, allSpecs);
-        if (!op) continue;
-      }
+      const op = resolveRefNode(operation, {}, allSpecs);
+      if (!op) continue;
 
       operations.push({
         operationId: op.operationId,

@@ -1262,13 +1262,10 @@ export class DesktopService {
       // Stop any existing capture loop before starting a new one
       await this.stopDesktopCaptureForStream(key);
 
-      if ((params.streamTransport ?? 'frames') === 'webrtc') {
-        this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, true);
-        console.log(`✅ [DesktopService] Started interactive WebRTC transport for ${streamId}`);
-        return { success: true };
-      }
-
-      // Start capture loop
+      // Start a capture loop for both frame and WebRTC transports.
+      // The chat UI still depends on live-stream state/frame hydration to detect
+      // that a desktop stream exists and to provide fallback visuals while the
+      // WebRTC path comes up.
       void this.startDesktopStreamCaptureLoop({
         agentId,
         sessionId,
@@ -1279,6 +1276,13 @@ export class DesktopService {
 
       // Enable interactive mode for faster frame broadcasts
       this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, true);
+
+      if ((params.streamTransport ?? 'frames') === 'webrtc') {
+        console.log(
+          `✅ [DesktopService] Started interactive WebRTC transport for ${streamId} with capture loop`
+        );
+        return { success: true };
+      }
 
       console.log(
         `✅ [DesktopService] Started interactive capture for ${streamId} (${intervalMs}ms interval)`
@@ -2233,6 +2237,7 @@ export class DesktopService {
     const timestamp = Date.now();
     const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.${captureFormat}`;
     let hostPath = '';
+    let persistedHostPath = '';
     let screenshotBuffer: Buffer | undefined;
     let windowInfoForMetadata: {
       title?: string;
@@ -2241,6 +2246,16 @@ export class DesktopService {
       numericId?: number | string;
       isOnScreen?: boolean;
     } | null = null;
+
+    const baseSegments =
+      params.streamType === 'desktop'
+        ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
+        : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
+    const framesDir = this.storageManager.getFullFilePath(
+      [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
+      { ensureDirectory: true }
+    );
+    persistedHostPath = path.join(framesDir, filename);
 
     if (params.captureTarget.type === 'display') {
       if (isWebRtcFrame) {
@@ -2252,17 +2267,10 @@ export class DesktopService {
             sessionId: params.sessionId,
           }
         );
-        hostPath = this.buildImageDataUri(captureFormat, screenshotBuffer);
+        await fs.promises.writeFile(persistedHostPath, screenshotBuffer);
+        hostPath = persistedHostPath;
       } else {
-        const baseSegments =
-          params.streamType === 'desktop'
-            ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
-            : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
-        const framesDir = this.storageManager.getFullFilePath(
-          [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
-          { ensureDirectory: true }
-        );
-        hostPath = path.join(framesDir, filename);
+        hostPath = persistedHostPath;
         await this.desktopCapturerService.captureDisplayScreenshot(
           params.captureTarget.displayId,
           hostPath,
@@ -2290,17 +2298,10 @@ export class DesktopService {
             sessionId: params.sessionId,
           }
         );
-        hostPath = this.buildImageDataUri(captureFormat, screenshotBuffer);
+        await fs.promises.writeFile(persistedHostPath, screenshotBuffer);
+        hostPath = persistedHostPath;
       } else {
-        const baseSegments =
-          params.streamType === 'desktop'
-            ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
-            : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
-        const framesDir = this.storageManager.getFullFilePath(
-          [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
-          { ensureDirectory: true }
-        );
-        hostPath = path.join(framesDir, filename);
+        hostPath = persistedHostPath;
         // Use JPEG at moderate quality to speed up single captures.
         await this.desktopCapturerService.captureWindowScreenshot(windowInfo, hostPath, {
           format: captureFormat,

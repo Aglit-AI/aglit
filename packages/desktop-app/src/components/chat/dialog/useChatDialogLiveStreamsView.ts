@@ -36,9 +36,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     sessionId,
     currentSession,
     agentId,
-    storeActiveSession,
-    storeSessionEnded,
-    storeSessionStopped,
     applySnapshotsToLiveStreamStore,
     sessionContextRef,
   } = params;
@@ -280,10 +277,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     if (!targetSessionId || !targetAgentId || !snapshots) {
       return;
     }
-    const isLiveSession = Boolean(storeActiveSession) && !storeSessionEnded && !storeSessionStopped;
-    if (isLiveSession) {
-      return;
-    }
     applySnapshotsToLiveStreamStore(targetSessionId, targetAgentId, snapshots, {
       assumeFinalized: true,
     });
@@ -300,9 +293,6 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     currentSession?.id,
     sessionContextRef,
     sessionId,
-    storeActiveSession,
-    storeSessionEnded,
-    storeSessionStopped,
   ]);
 
   return {

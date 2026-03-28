@@ -18,6 +18,7 @@ import {
 import type { LiveStream } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { apiClient } from '../../../api/api-client';
+import { isRemoteWorkspacePagePath } from '../../../config/api';
 import { useTypedTranslation } from '../../../i18n';
 import {
   deriveStreamTargetHints,
@@ -625,7 +626,9 @@ export function useLiveStreamUI({
     async (targetSessionId: string, streamId: string): Promise<void> => {
       const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
       if (!normalizedAgentId || !targetSessionId || !streamId) {
-        return;
+        if (!isPublicLayout) {
+          return;
+        }
       }
       await apiClient.call({
         method: 'POST',
@@ -633,11 +636,11 @@ export function useLiveStreamUI({
         body: {
           streamId,
           reason: 'ui_promoted_app_stream',
-          agentId: normalizedAgentId,
+          ...(!isPublicLayout && normalizedAgentId ? { agentId: normalizedAgentId } : {}),
         },
       });
     },
-    [agentId]
+    [agentId, isPublicLayout]
   );
 
   const startDesktopStream = useCallback(
@@ -669,10 +672,15 @@ export function useLiveStreamUI({
       if (isPublicLayout) {
         setStartingPublicDesktopStream(true);
         setPublicDesktopStreamError(null);
-        try {
-          await getRuntimeAPI().checkAuth(targetSessionId);
-        } catch (error) {
-          console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
+        const isWorkspaceScoped =
+          typeof window !== 'undefined' &&
+          isRemoteWorkspacePagePath(window.location.pathname || '');
+        if (!isWorkspaceScoped) {
+          try {
+            await getRuntimeAPI().checkAuth(targetSessionId);
+          } catch (error) {
+            console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
+          }
         }
         requestWebRtcRetryForStream(
           getWebRtcLiveStreamKey(targetSessionId, desktopStream?.streamId ?? 'display-1')
@@ -688,10 +696,10 @@ export function useLiveStreamUI({
           method: 'POST',
           path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/start`,
           body: {
-            agentId: agentId ?? undefined,
             displayId: 1,
             streamTransport: 'webrtc',
             reason,
+            ...(!isPublicLayout && agentId ? { agentId } : {}),
           },
         });
 

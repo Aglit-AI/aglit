@@ -1523,6 +1523,30 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
+  it('accepts workspace remote-access IPC paths for package references', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    createPackageResourcesRouter(
+      {
+        storageManager: storage as any,
+      },
+      {
+        prefix: 'system/package-resources',
+      } as any
+    );
+
+    const response = await BaseRouter.handleApiRequest({
+      method: 'GET',
+      path: '/remote-access/workspaces/api/system/package-resources/references?includeInternal=1',
+    });
+
+    expect(response).toEqual(
+      expect.objectContaining({
+        success: true,
+      })
+    );
+  });
+
   it('returns resource lists for a tracked reference with workspace-scoped IDs', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));

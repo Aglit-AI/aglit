@@ -9,6 +9,7 @@ import {
   WEBRTC_POLL_FAILURE_LIMIT,
   WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS,
   clearWebRtcAttemptForStream,
+  disableWebRtcForStream,
   enableWebRtcForStream,
   getWebRtcLastAttemptForStream,
   isWebRtcDisabledForStream,
@@ -27,6 +28,7 @@ import {
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
   isUsablePeerConnection,
+  isWorkspaceRemoteChat,
   waitForIceGatheringComplete,
   WEBRTC_SOFT_RETRY_DELAY_MS,
   WEBRTC_SOFT_RETRY_LIMIT,
@@ -46,6 +48,7 @@ export const useWebRtcLiveStreamViewer = ({
   browserTabId,
   desktopDisplayId,
   fallbackToFrames,
+  hasVisualFrames = false,
   restartNonce,
   sessionId,
   setFallbackToFrames,
@@ -75,6 +78,7 @@ export const useWebRtcLiveStreamViewer = ({
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
   const { hasFocus, isVisible, isIdle } = useRendererCoolingMode(ACTIVE_RECONNECT_IDLE_TIMEOUT_MS);
+  const preferStableFrameFallback = allowFrameFallback && isScopedRemoteChat() && hasVisualFrames;
   const appendScopedAgentId = useCallback(
     (path: string): string => {
       if (!isScopedRemoteChat()) {
@@ -171,6 +175,9 @@ export const useWebRtcLiveStreamViewer = ({
 
   const scheduleWebRtcRestart = useCallback(
     (error: unknown, source: 'startup' | 'poll'): boolean => {
+      if (preferStableFrameFallback) {
+        return false;
+      }
       if (!shouldUseDedicatedWebRtc || fallbackToFrames || !isTransientWebRtcFailure(error)) {
         return false;
       }
@@ -204,6 +211,7 @@ export const useWebRtcLiveStreamViewer = ({
       setRestartNonce,
       shouldUseDedicatedWebRtc,
       stopWebRtcViewer,
+      preferStableFrameFallback,
       webRtcRestartTimerRef,
       webRtcSoftRetryCountRef,
       webRtcStateKey,
@@ -211,6 +219,10 @@ export const useWebRtcLiveStreamViewer = ({
   );
 
   const startFrameFallbackForCurrentStream = useCallback(async () => {
+    if (preferStableFrameFallback) {
+      disableWebRtcForStream(webRtcStateKey);
+      clearWebRtcAttemptForStream(webRtcStateKey);
+    }
     await startFrameFallbackForStream({
       agentId,
       allowFrameFallback,
@@ -232,10 +244,12 @@ export const useWebRtcLiveStreamViewer = ({
     browserInteractionWindowId,
     browserTabId,
     desktopDisplayId,
+    preferStableFrameFallback,
     sessionId,
     setFallbackToFrames,
     setWebRtcUnavailableMessage,
     streamType,
+    webRtcStateKey,
     windowId,
     windowName,
   ]);
@@ -268,7 +282,7 @@ export const useWebRtcLiveStreamViewer = ({
     const sessionPathBase = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
 
     try {
-      if (isScopedRemoteChat()) {
+      if (isScopedRemoteChat() && !isWorkspaceRemoteChat()) {
         try {
           await getRuntimeAPI().checkAuth(sessionId);
         } catch (ownerTokenError) {
@@ -752,6 +766,9 @@ export const useWebRtcLiveStreamViewer = ({
     ) {
       return;
     }
+    if (preferStableFrameFallback) {
+      return;
+    }
     if (!hasFocus || !isVisible || isIdle) {
       return;
     }
@@ -777,6 +794,7 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     fallbackToFrames,
     hasFocus,
+    preferStableFrameFallback,
     isIdle,
     isVisible,
     shouldUseDedicatedWebRtc,

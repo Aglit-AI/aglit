@@ -6,6 +6,7 @@ import type { LiveStream } from '@aglit-ai/types';
 
 import { apiClient } from '../../../api/api-client';
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { isRemoteWorkspacePagePath } from '../../../config/api';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import {
@@ -113,10 +114,17 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     }
     setStartingDesktop(true);
     if (isPublicLayout) {
-      try {
-        await getRuntimeAPI().checkAuth(sessionId);
-      } catch (error) {
-        console.warn('[DesktopMirroringDialog] Failed to refresh public auth before start:', error);
+      const isWorkspaceScoped =
+        typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname || '');
+      if (!isWorkspaceScoped) {
+        try {
+          await getRuntimeAPI().checkAuth(sessionId);
+        } catch (error) {
+          console.warn(
+            '[DesktopMirroringDialog] Failed to refresh public auth before start:',
+            error
+          );
+        }
       }
       requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
     }
@@ -129,10 +137,10 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         method: 'POST',
         path: `/chats/${encodeURIComponent(sessionId)}/live-streams/desktop/start`,
         body: {
-          agentId: agentId ?? undefined,
           displayId: 1,
           streamTransport: 'webrtc',
           reason: 'UI: Start desktop stream (dialog)',
+          ...(!isPublicLayout && agentId ? { agentId } : {}),
         },
       });
       if (!result?.success) {

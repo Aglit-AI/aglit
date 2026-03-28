@@ -297,7 +297,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       initialSession?.sessionContext?.hasPendingApproval
     );
 
-    if (hasPendingApprovalHint && pendingExecutions.length > 0) {
+    if (pendingExecutions.length > 0) {
       const latestPendingExecution =
         [...pendingExecutions].reverse().find(isExecuteToolsPendingExecution) ??
         pendingExecutions[pendingExecutions.length - 1];

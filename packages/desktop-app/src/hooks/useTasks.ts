@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { executeTool } from './useToolsAPI';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
+import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
@@ -136,6 +137,76 @@ const readOptionalSessionId = (value: unknown): string | undefined => {
   }
   const trimmed = candidate.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const resolveTaskRunLaunchContext = async (
+  taskId: string,
+  runId: string,
+  initialResult: {
+    data?: unknown;
+    raw?: unknown;
+  }
+): Promise<{
+  sessionId?: string;
+  run?: TaskRunDetail;
+}> => {
+  const initialSessionId =
+    readOptionalSessionId(initialResult.data) ??
+    getTaskRunSessionIdFromRunResponse(initialResult.data) ??
+    getTaskRunSessionIdFromRunResponse(initialResult.raw);
+
+  const initialRunRecord =
+    initialResult.data &&
+    typeof initialResult.data === 'object' &&
+    !Array.isArray(initialResult.data) &&
+    'run' in initialResult.data
+      ? (initialResult.data as { run?: ApiTaskRunDetail }).run
+      : undefined;
+
+  if (initialSessionId || initialRunRecord) {
+    return {
+      ...(initialSessionId ? { sessionId: initialSessionId } : {}),
+      ...(initialRunRecord ? { run: normalizeTaskRunDetail(initialRunRecord) } : {}),
+    };
+  }
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise(resolve => {
+        globalThis.setTimeout(resolve, 500);
+      });
+    }
+
+    const runResult = await executeTool({
+      toolName: 'p1_task',
+      args: {
+        action: 'get_run',
+        taskId,
+        runId,
+      },
+      x_aglit_ai_tool_reason: 'UI: Resolve launched task chat session',
+      hiddenFromConversation: true,
+    });
+
+    if (!runResult.success || !runResult.data?.run) {
+      continue;
+    }
+
+    const run = normalizeTaskRunDetail(runResult.data.run as ApiTaskRunDetail);
+    const sessionId =
+      getTaskRunSessionIdFromRunResponse(runResult.data) ??
+      getTaskRunSessionIdFromRunResponse(runResult.raw) ??
+      getTaskRunSessionIdFromRunResponse(run);
+
+    if (sessionId || run) {
+      return {
+        ...(sessionId ? { sessionId } : {}),
+        run,
+      };
+    }
+  }
+
+  return {};
 };
 
 export function useTasks(options?: { enabled?: boolean; live?: boolean }) {
@@ -348,14 +419,19 @@ export function useRunTask() {
       if (!result.success || !result.data?.runId) {
         throw new Error(result.error || 'Failed to run task');
       }
+
+      const runId = String(result.data.runId);
+      const launchContext = await resolveTaskRunLaunchContext(taskId, runId, {
+        data: result.data,
+        raw: result.raw,
+      });
+
       return {
         success: true,
         taskId,
-        runId: String(result.data.runId),
-        sessionId: readOptionalSessionId(result.data),
-        run: result.data.run
-          ? normalizeTaskRunDetail(result.data.run as ApiTaskRunDetail)
-          : undefined,
+        runId,
+        sessionId: launchContext.sessionId,
+        run: launchContext.run,
       };
     },
     onSuccess: (_response, variables) => {

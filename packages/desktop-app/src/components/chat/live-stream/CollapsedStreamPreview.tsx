@@ -2,7 +2,15 @@ import { memo, useCallback } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
-import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import {
+  type SessionStreamMap,
+  deriveStreamTargetHints,
+  findBestMatchingLiveStreamAcrossSessions,
+  getVisualFrames,
+  hasUniqueStreamTargetTuple,
+  streamMatchesTargetTuple,
+  useLiveStreamStore,
+} from '../../../stores/liveStreamStore';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { LiveStreamWindow } from './LiveStreamWindow';
@@ -33,6 +41,14 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
+  const previewEntry = useLiveStreamStore(
+    useCallback(
+      state => {
+        return resolveCollapsedPreviewEntry(state.streams, sessionId, liveEntry, streamId);
+      },
+      [liveEntry, sessionId, streamId]
+    )
+  );
 
   if (!liveEntry) return null;
 
@@ -45,12 +61,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     liveEntry.appId !== WELL_KNOWN_APP_IDS.FILE &&
     liveEntry.appId !== WELL_KNOWN_APP_IDS.MUSIC &&
     liveEntry.appId !== SKETCH_APP_ID;
-  const hasPreviewFrame = Array.isArray(liveEntry.frames)
-    ? liveEntry.frames.some(
-        frame =>
-          frame.type === 'visual' && typeof frame.path === 'string' && frame.path.trim().length > 0
-      )
-    : false;
+  const hasPreviewFrame =
+    previewEntry != null &&
+    getRenderableVisualFrames(previewEntry).some(
+      frame => typeof frame.path === 'string' && frame.path.trim().length > 0
+    );
   const showPreviewFrame = !isVisualPreviewStream || hasPreviewFrame;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
@@ -82,7 +97,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             }}
           >
             <LiveStreamWindow
-              event={liveEntry}
+              event={previewEntry ?? liveEntry}
               variant="preview"
               fitPreviewToContent
               showControls={false}
@@ -122,3 +137,140 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     </button>
   );
 });
+
+function resolveCollapsedPreviewEntry(
+  streamsBySession: Record<string, SessionStreamMap>,
+  sessionId: string,
+  liveEntry: SessionStreamMap[string] | null,
+  streamId: string
+) {
+  const sessionStreams = streamsBySession[sessionId] ?? null;
+  if (!sessionStreams) {
+    return liveEntry;
+  }
+
+  const exactEntry = liveEntry ?? sessionStreams[streamId] ?? null;
+  if (!exactEntry) {
+    return null;
+  }
+
+  if (getRenderableVisualFrames(exactEntry).length > 0) {
+    return exactEntry;
+  }
+
+  const visualCandidates = Object.values(sessionStreams).filter(candidate => {
+    if (!candidate || candidate.streamId === exactEntry.streamId) {
+      return false;
+    }
+    return getRenderableVisualFrames(candidate).length > 0;
+  });
+
+  if (visualCandidates.length === 0) {
+    const crossSessionMatch = resolveCrossSessionPreviewEntry(streamsBySession, exactEntry);
+    return crossSessionMatch ?? exactEntry;
+  }
+
+  const hints = deriveStreamTargetHints(undefined, [
+    {
+      streamId: exactEntry.streamId,
+      appId: exactEntry.appId,
+      windowId: exactEntry.windowId,
+      tabId: exactEntry.tabId,
+      windowName: exactEntry.windowName,
+    },
+  ]);
+
+  if (hasUniqueStreamTargetTuple(hints)) {
+    const tupleMatch = visualCandidates.find(candidate =>
+      streamMatchesTargetTuple(candidate, hints)
+    );
+    if (tupleMatch) {
+      return tupleMatch;
+    }
+  }
+
+  const normalizedAppId = typeof exactEntry.appId === 'string' ? exactEntry.appId.trim() : '';
+  if (normalizedAppId) {
+    const sameAppCandidate = visualCandidates.find(
+      candidate => candidate.appId === normalizedAppId
+    );
+    if (sameAppCandidate) {
+      return sameAppCandidate;
+    }
+  }
+
+  return (
+    visualCandidates[0] ??
+    resolveCrossSessionPreviewEntry(streamsBySession, exactEntry) ??
+    exactEntry
+  );
+}
+
+function resolveCrossSessionPreviewEntry(
+  streamsBySession: Record<string, SessionStreamMap>,
+  exactEntry: NonNullable<SessionStreamMap[string]>
+) {
+  const exactStreamMatch = findBestMatchingLiveStreamAcrossSessions(streamsBySession, {
+    streamId: exactEntry.streamId,
+    appId: exactEntry.appId,
+    windowId: exactEntry.windowId,
+    tabId: exactEntry.tabId,
+  });
+  if (exactStreamMatch && getVisualFrames(exactStreamMatch).length > 0) {
+    return exactStreamMatch;
+  }
+
+  const allVisualCandidates = Object.values(streamsBySession)
+    .flatMap(sessionStreams => Object.values(sessionStreams ?? {}))
+    .filter(candidate => {
+      if (!candidate || candidate.streamId === exactEntry.streamId) {
+        return false;
+      }
+      return getRenderableVisualFrames(candidate).length > 0;
+    });
+
+  const normalizedAppId = typeof exactEntry.appId === 'string' ? exactEntry.appId.trim() : '';
+  const normalizedWindowId =
+    typeof exactEntry.windowId === 'string' ? exactEntry.windowId.trim() : '';
+  const normalizedWindowName =
+    typeof exactEntry.windowName === 'string' ? exactEntry.windowName.trim().toLowerCase() : '';
+
+  if (normalizedAppId && normalizedWindowId) {
+    const sameWindowCandidate = allVisualCandidates.find(candidate => {
+      return candidate.appId === normalizedAppId && candidate.windowId === normalizedWindowId;
+    });
+    if (sameWindowCandidate) {
+      return sameWindowCandidate;
+    }
+  }
+
+  if (normalizedAppId && normalizedWindowName) {
+    const sameWindowNameCandidate = allVisualCandidates.find(candidate => {
+      return (
+        candidate.appId === normalizedAppId &&
+        typeof candidate.windowName === 'string' &&
+        candidate.windowName.trim().toLowerCase() === normalizedWindowName
+      );
+    });
+    if (sameWindowNameCandidate) {
+      return sameWindowNameCandidate;
+    }
+  }
+
+  if (normalizedAppId) {
+    const sameAppCandidate = allVisualCandidates.find(
+      candidate => candidate.appId === normalizedAppId
+    );
+    if (sameAppCandidate) {
+      return sameAppCandidate;
+    }
+  }
+
+  return allVisualCandidates[0] ?? null;
+}
+
+function getRenderableVisualFrames(entry: NonNullable<SessionStreamMap[string]>) {
+  return getVisualFrames(entry).filter(
+    frame => typeof frame.path === 'string' && frame.path.trim().length > 0
+  );
+}

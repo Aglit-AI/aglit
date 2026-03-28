@@ -888,8 +888,9 @@ const withMessageHandlers = (
   items.map(item => ({
     ...item,
     compact: true,
-    onClick: () =>
-      onSelect({ message: item.title, enableAutopilot: options?.enableAutopilot === true }),
+    onClick:
+      item.onClick ??
+      (() => onSelect({ message: item.title, enableAutopilot: options?.enableAutopilot === true })),
   }));
 
 export const DEFAULT_IMAGE_TASK_TEXT = IMAGE_STYLES.slice(0, 5).map(item => item.prompt);

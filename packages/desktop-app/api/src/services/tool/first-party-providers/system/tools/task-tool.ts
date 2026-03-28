@@ -1147,7 +1147,7 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
-    const runs = await this.taskService.getTaskRunList(taskId);
+    const runs = await this.taskService.getTaskRunList(task.id);
     return this.createSuccessResult({
       success: true,
       action: 'list_runs',
@@ -1173,7 +1173,7 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
-    const run = await this.taskService.getTaskRunDetail(taskId, runId);
+    const run = await this.taskService.getTaskRunDetail(task.id, runId);
     if (!run) {
       return this.createErrorResult(`Task run not found: ${taskId}/${runId}`);
     }

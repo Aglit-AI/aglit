@@ -45,7 +45,6 @@ const TASK_KEY_PREFIX = 'task:';
 const RUN_KEY_PREFIX = 'run:';
 const MANAGED_TASK_RUNTIME_DATABASE = 'managed-task-runtime';
 const MANAGED_TASK_RUNTIME_KEY_PREFIX = 'runtime:';
-
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;

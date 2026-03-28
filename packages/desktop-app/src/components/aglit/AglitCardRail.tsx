@@ -770,9 +770,13 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     () => items.filter(item => item.title.trim().length > 0),
     [items]
   );
+  const hasActionableItems = React.useMemo(
+    () => visibleItems.some(item => typeof item.onClick === 'function' && item.disabled !== true),
+    [visibleItems]
+  );
   const [isRailActive, setIsRailActive] = React.useState<boolean>(() => isDocumentActive());
   const isAnimatedCarousel = Boolean(
-    (animationSeconds || autoScrollPxPerSecond) && visibleItems.length > 1
+    !hasActionableItems && (animationSeconds || autoScrollPxPerSecond) && visibleItems.length > 1
   );
   const shouldRunAutoScroll = isAnimatedCarousel && isRailActive;
   const useLoopCopies =

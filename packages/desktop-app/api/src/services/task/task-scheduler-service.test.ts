@@ -23,6 +23,9 @@ type PrivateTaskSchedulerService = TaskSchedulerService & {
   };
   taskService: {
     listTasks: jest.Mock<Promise<any[]>, []>;
+    getTask: jest.Mock<Promise<any | null>, [string]>;
+    updateTask: jest.Mock<Promise<any>, [string, Record<string, unknown>]>;
+    recordTaskRun: jest.Mock<Promise<any>, [string, Record<string, unknown>]>;
   };
   pendingUserMessageService: {
     hasWaiter: jest.Mock<boolean, [string]>;
@@ -45,6 +48,9 @@ const createService = (): PrivateTaskSchedulerService => {
   };
   service.taskService = {
     listTasks: jest.fn(async () => []),
+    getTask: jest.fn(async () => null),
+    updateTask: jest.fn(async (_taskId, updates) => updates),
+    recordTaskRun: jest.fn(async (_taskId, run) => run),
   };
   service.pendingUserMessageService = {
     hasWaiter: jest.fn(() => false),
@@ -58,8 +64,8 @@ const createService = (): PrivateTaskSchedulerService => {
       (inbound, prompt) => `slack:${String(inbound?.text || '')}${prompt ? `\\n${prompt}` : ''}`
     ),
   };
-  (service as any).runningTasks = new Set<string>();
-  (service as any).runningTaskKeys = new Set<string>();
+  (service as any).runningTaskCounts = new Map<string, number>();
+  (service as any).runningTaskKeyCounts = new Map<string, number>();
   (service as any).cancelRequested = new Set<string>();
   service.appendLog = jest.fn();
   service.ensureNotCancelled = jest.fn();
@@ -329,5 +335,59 @@ describe('TaskSchedulerService chat task session routing', () => {
       }),
       { persist: false }
     );
+  });
+
+  it('allows concurrent manual runs for the same task id', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-concurrent-1',
+      name: 'Concurrent Task',
+      trigger: [],
+    } as any;
+    service.taskService.getTask.mockResolvedValue(task);
+
+    let releaseFirst: (() => void) | null = null;
+    let releaseSecond: (() => void) | null = null;
+    const firstExecution = new Promise<void>(resolve => {
+      releaseFirst = () => {
+        resolve();
+      };
+    });
+    const secondExecution = new Promise<void>(resolve => {
+      releaseSecond = () => {
+        resolve();
+      };
+    });
+
+    const executeTaskSpy = jest
+      .spyOn(service as any, 'executeTask')
+      .mockImplementationOnce(() => firstExecution)
+      .mockImplementationOnce(() => secondExecution);
+
+    const firstRunPromise = service.runTaskNow(task.id, { triggerSource: 'manual' });
+    const secondRunPromise = service.runTaskNow(task.id, { triggerSource: 'manual' });
+
+    await expect(firstRunPromise).resolves.toEqual(
+      expect.objectContaining({
+        runId: expect.any(String),
+        sessionId: expect.stringMatching(/^task-task-concurrent-1-/),
+      })
+    );
+    await expect(secondRunPromise).resolves.toEqual(
+      expect.objectContaining({
+        runId: expect.any(String),
+        sessionId: expect.stringMatching(/^task-task-concurrent-1-/),
+      })
+    );
+
+    expect(executeTaskSpy).toHaveBeenCalledTimes(2);
+    expect((service as any).runningTaskCounts.get(task.id)).toBe(2);
+
+    releaseFirst?.();
+    releaseSecond?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect((service as any).runningTaskCounts.has(task.id)).toBe(false);
   });
 });

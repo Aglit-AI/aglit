@@ -35,6 +35,16 @@ export interface ToolExecutionResult<T = unknown> {
 const DEFERRED_TOOL_TIMEOUT_PATTERN =
   /did not finish within \d+s and is still running in the background/i;
 const DEFERRED_TOOL_EXECUTION_ID_PATTERN = /tool execution id:\s*[a-f0-9-]{8,}/i;
+const RECOVERABLE_TASK_ALREADY_RUNNING_PATTERN = /task .* is already running/i;
+
+const isRecoverableUiTaskCollision = (
+  toolName: TypedToolId,
+  reason: string,
+  errorText: string
+): boolean =>
+  toolName === 'p1_task' &&
+  reason === 'UI: Run task now' &&
+  RECOVERABLE_TASK_ALREADY_RUNNING_PATTERN.test(errorText);
 
 export const isDeferredToolExecutionResult = (result: {
   error?: string;
@@ -344,6 +354,9 @@ export async function executeTool<
           `ℹ️ [executeTool] Auto-start desktop stream unavailable for ${toolName}:`,
           errorText
         );
+      } else if (isRecoverableUiTaskCollision(toolName, reason, errorText)) {
+        // The UI recovers by reopening the already-running task session, so
+        // this expected collision should not create console noise.
       } else {
         console.error(`❌ [executeTool] Tool error for ${toolName}:`, errorText);
       }

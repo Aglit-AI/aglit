@@ -259,7 +259,7 @@ const ZERO_FRAME_RECOVERY_MAX_ATTEMPTS = 3;
 const zeroFrameRecoveryAttemptsByStream = new Map<string, number>();
 
 const isRenderableFramePath = (path: string | null | undefined): path is string =>
-  typeof path === 'string' && path.length > 0 && !path.startsWith('data:');
+  typeof path === 'string' && path.length > 0;
 
 const isImageHighlightingAnnotation = (
   annotation: ToolAnnotation | null

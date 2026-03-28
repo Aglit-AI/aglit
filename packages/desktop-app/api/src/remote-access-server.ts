@@ -471,6 +471,27 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     return null;
   };
+
+  const doesSessionExistForAgent = (agentId: string, sessionId: string): boolean => {
+    const normalizedAgentId = agentId.trim();
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedAgentId || !normalizedSessionId) {
+      return false;
+    }
+    try {
+      const storageManager = getStorageManager();
+      const sessionPath = path.join(
+        storageManager.userDataPath,
+        'agents',
+        normalizedAgentId,
+        'sessions',
+        normalizedSessionId
+      );
+      return fs.existsSync(sessionPath) && fs.statSync(sessionPath).isDirectory();
+    } catch {
+      return false;
+    }
+  };
   const isReferenceScopedRemoteAccess = (req: any): boolean =>
     req?.apiKeyValidationSource === 'aglit_reference' || Boolean(req?.aglitAccess?.workspaceId);
   const rejectReferenceScopedAccess = (res: any, resourceLabel: string) =>
@@ -1358,6 +1379,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           '⚠️ [RemoteAccess] Chat history proxy failed, returning empty conversation:',
           error
         );
+        let pausedAction = null;
+        try {
+          const pausedToolService = container.resolve(PausedToolService);
+          pausedAction = pausedToolService.getSessionPausedAction(String(sessionId)) ?? null;
+        } catch {
+          /* ignore paused-action fallback failure */
+        }
         res.status(200).json({
           success: true,
           conversation: {
@@ -1366,7 +1394,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             messages: [],
             toolExecutions: [],
             metadata: {},
-            pausedAction: null,
+            pausedAction,
+            sessionContext: {
+              hasPendingApproval: Boolean(pausedAction),
+            },
             title: `Session ${sessionId}`,
           },
         });
@@ -2128,21 +2159,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const isPublicScope =
         typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
-      // In public reference-scoped mode, stream frames can be generated for the concrete workspace
-      // agent while the resolved auth scope is reference-scoped. In that case, authorize against the
-      // requested asset agent and enforce ownership via sessionOwnerToken below.
-      const effectiveAgentId =
-        resolvedAgentId && requestedAgentId === resolvedAgentId
-          ? resolvedAgentId
-          : isPublicScope
-            ? requestedAgentId
-            : '';
-      if (!effectiveAgentId) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session asset request',
-        });
-      }
+      const isWorkspaceScope =
+        typeof req.baseUrl === 'string' &&
+        req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
 
       let requestedSessionId: string | null = null;
       try {
@@ -2155,6 +2174,30 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return res.status(400).json({
           error: 'Bad Request',
           message: 'Session ID is required for session asset requests',
+        });
+      }
+
+      const requestedAgentSessionExists = doesSessionExistForAgent(
+        requestedAgentId,
+        requestedSessionId
+      );
+      // In public reference-scoped mode, stream frames can be generated for the concrete workspace
+      // agent while the resolved auth scope is reference-scoped. In that case, authorize against the
+      // requested asset agent and enforce ownership via sessionOwnerToken below.
+      const effectiveAgentId =
+        resolvedAgentId && requestedAgentId === resolvedAgentId
+          ? resolvedAgentId
+          : isPublicScope
+            ? requestedAgentId
+            : isWorkspaceScope
+              ? requestedAgentSessionExists
+                ? requestedAgentId
+                : (resolvedAgentId ?? requestedAgentId)
+              : '';
+      if (!effectiveAgentId) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Agent ID mismatch for session asset request',
         });
       }
 
@@ -2251,6 +2294,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
+      const proxyPath =
+        effectiveAgentId && requestedAgentId !== effectiveAgentId
+          ? normalizedPath.replace(/^\/[^/]+/, `/${encodeURIComponent(effectiveAgentId)}`)
+          : normalizedPath;
+
       const queryParams = new URLSearchParams();
       for (const [key, value] of Object.entries(req.query || {})) {
         if (Array.isArray(value)) {
@@ -2260,7 +2308,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      const targetUrl = `${getMainServerUrl()}/session-assets${normalizedPath}${
+      const targetUrl = `${getMainServerUrl()}/session-assets${proxyPath}${
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;
       const query = (req.query ?? {}) as Record<string, unknown>;

@@ -753,6 +753,12 @@ class SessionEventsManager {
           if (!isPublicRemoteContext) {
             return;
           }
+          const isWorkspaceScoped =
+            typeof window !== 'undefined' &&
+            isRemoteWorkspacePagePath(window.location.pathname || '');
+          if (isWorkspaceScoped) {
+            return;
+          }
           const existingOwnerToken = getPublicChatSessionOwnerToken(sessionId);
           if (!forceRefresh && existingOwnerToken) {
             return;

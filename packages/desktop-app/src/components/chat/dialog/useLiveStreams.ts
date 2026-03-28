@@ -17,6 +17,9 @@ type LiveStreamHydrationEntry = {
 
 type LiveStreamHydrationState = Record<string, LiveStreamHydrationEntry>;
 
+const LIVE_STREAM_HYDRATION_MIN_INTERVAL_MS = 1500;
+const LIVE_STREAM_FORCE_HYDRATION_MIN_INTERVAL_MS = 750;
+
 type UseLiveStreamsParams = {
   agentId: string | null | undefined;
   currentSessionId: string | null | undefined;
@@ -149,8 +152,20 @@ export const useLiveStreams = ({
       const hydrationState = liveStreamHydrationStateRef.current[targetSessionId];
       const storeStreams = useLiveStreamStore.getState().streams[targetSessionId];
       const storeEntries = storeStreams ? Object.values(storeStreams) : [];
+      const now = Date.now();
 
       if (!forceRefresh && hydrationState?.inflight) {
+        return;
+      }
+
+      const minIntervalMs = forceRefresh
+        ? LIVE_STREAM_FORCE_HYDRATION_MIN_INTERVAL_MS
+        : LIVE_STREAM_HYDRATION_MIN_INTERVAL_MS;
+      if (
+        hydrationState?.lastHydratedAt &&
+        now - hydrationState.lastHydratedAt < minIntervalMs &&
+        (hydrationState.hydratedOnce || storeEntries.length > 0)
+      ) {
         return;
       }
 

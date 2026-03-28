@@ -15,9 +15,10 @@ info:
   title: Aglit Remote Workspace API
   version: 1.0.0
   description: |
-    Workspace resource endpoints shared by remote workspace and user surfaces.
+    Workspace-scoped remote runtime API shared by remote workspace and user surfaces.
 
     Includes:
+    - Workspace-scoped public chat/runtime endpoints
     - Workspace reference listing
     - Workspace home widget listing
     - Workspace package asset/icon/media delivery
@@ -62,6 +63,150 @@ components:
       description: 2FA session token
 
 paths:
+  /chats/init:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1init'
+
+  /chats/{sessionId}:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D'
+
+  /chats/{sessionId}/stop:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1stop'
+
+  /chats/{agentId}/{sessionId}/voice-mode:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BagentId%7D~1%7BsessionId%7D~1voice-mode'
+
+  /chats/{sessionId}/pending-message:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1pending-message'
+
+  /chats/{sessionId}/avatar/mimic-data:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-data'
+
+  /chats/{sessionId}/avatar/mimic-record/start:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1start'
+
+  /chats/{sessionId}/avatar/mimic-record/stop:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1stop'
+
+  /chats/{sessionId}/avatar/mimic-record/cancel:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1cancel'
+
+  /chats:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats'
+
+  /chats/send:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1send'
+
+  /chats/{sessionId}/queue:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1queue'
+
+  /tools/approval/{toolExecutionId}/approve:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1tools~1approval~1%7BtoolExecutionId%7D~1approve'
+
+  /tools/approval/{toolExecutionId}/reject:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1tools~1approval~1%7BtoolExecutionId%7D~1reject'
+
+  /tools/approval/approve-all:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1tools~1approval~1approve-all'
+
+  /chats/{sessionId}/events/stream:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1events~1stream'
+
+  /chats/stream:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1stream'
+
+  /chat-config:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chat-config'
+
+  /tools/execute:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1tools~1execute'
+
+  /chats/auth:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1auth'
+
+  /desktop-sessions:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1desktop-sessions'
+
+  /desktop-sessions/capture-window:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1desktop-sessions~1capture-window'
+
+  /desktop-sessions/running-applications:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1desktop-sessions~1running-applications'
+
+  /session-assets/{sessionId}/live-streams/state.json:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1session-assets~1%7BsessionId%7D~1live-streams~1state.json'
+
+  /session-assets/{sessionId}/{assetPath}:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1session-assets~1%7BsessionId%7D~1%7BassetPath%7D'
+
+  /session-assets/{sessionId}/terminal-assets/{filename}:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1session-assets~1%7BsessionId%7D~1terminal-assets~1%7Bfilename%7D'
+
+  /session-assets/{sessionId}/browser-assets/{filename}:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1session-assets~1%7BsessionId%7D~1browser-assets~1%7Bfilename%7D'
+
+  /chats/{sessionId}/remote-camera/start:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-camera~1start'
+
+  /chats/{sessionId}/remote-camera/frames:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-camera~1frames'
+
+  /chats/{sessionId}/remote-camera/stop:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-camera~1stop'
+
+  /chats/{sessionId}/live-streams/desktop/stop:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1live-streams~1desktop~1stop'
+
+  /chats/remote-desktop/webrtc/sessions:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1remote-desktop~1webrtc~1sessions'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1offer'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/answer:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1answer'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/ice:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1ice'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1events'
+
+  /terminal/sessions/{windowId}/stream:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1terminal~1sessions~1%7BwindowId%7D~1stream'
+
+  /terminal/sessions/{windowId}/history:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1terminal~1sessions~1%7BwindowId%7D~1history'
+
+  /terminal/sessions/{windowId}/input:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1terminal~1sessions~1%7BwindowId%7D~1input'
+
+  /terminal/sessions/{windowId}/resize:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1terminal~1sessions~1%7BwindowId%7D~1resize'
+
+  /agents/{agentId}/evaluations/daily:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1evaluations~1daily'
+
+  /agents/{agentId}/scenarios:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1scenarios'
+
+  /agents/{agentId}/scenarios.zip:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1agents~1%7BagentId%7D~1scenarios.zip'
+
+  /voice/start:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1voice~1start'
+
+  /voice/{voiceSessionId}/audio:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1audio'
+
+  /voice/{voiceSessionId}/stream:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stream'
+
+  /voice/{voiceSessionId}/stop:
+    $ref: 'remote-public-api.openapi.yaml#/paths/~1voice~1%7BvoiceSessionId%7D~1stop'
+
   /system/package-resources/references:
     get:
       operationId: listWorkspacePackageReferences

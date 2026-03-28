@@ -484,7 +484,11 @@ function createAvatarWindow(
     } else {
       console.log('[SessionOverlay] No stream dock found for this window');
     }
-    if (stickyEnabled && windowState?.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
+    if (
+      stickyEnabled &&
+      windowState?.dialogPanelWindow &&
+      !windowState.dialogPanelWindow.isDestroyed()
+    ) {
       const dialog = windowState.dialogPanelWindow;
       dialog.setAlwaysOnTop(false);
       dialog.setAlwaysOnTop(true, alwaysOnTopLevel);
@@ -2122,6 +2126,9 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'dialog-panel:set-ignore-mouse',
     'session-overlay:is-focused',
     'session-overlay:toggle-fullscreen',
+    'session-overlay:begin-drag',
+    'session-overlay:update-drag',
+    'session-overlay:end-drag',
   ];
   handlersToRemove.forEach(channel => ipcMain.removeHandler(channel));
 
