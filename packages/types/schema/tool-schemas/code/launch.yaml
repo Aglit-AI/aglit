@@ -15,6 +15,10 @@ $defs:
         type: string
       task:
         type: string
+      inheritTools:
+        type: boolean
+        default: false
+        description: Reuse the current agent tool context for the launched coding CLI. Defaults to false so coding runs start without inherited tools.
       oneshot:
         type: boolean
         default: true
@@ -48,6 +52,13 @@ $defs:
         type: string
       codeSessionId:
         type: string
+      inheritTools:
+        type: boolean
+      toolContextMode:
+        type: string
+        enum:
+          - isolated
+          - inherited
       oneshot:
         type: boolean
       mode:

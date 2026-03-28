@@ -141,6 +141,7 @@ import { BaseTool } from '../base-tool';
 import { CameraTool } from './tools/camera-tool';
 import { ChatHistoryTool } from './tools/chat-history-tool';
 import { ChatTool } from './tools/chat-tool';
+import { CodeTool } from './tools/code-tool';
 import { CreateApiKeyTool } from './tools/create-api-key-tool';
 import { DesktopSessionTool } from './tools/desktop-session-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
@@ -380,6 +381,7 @@ export class SystemToolsProvider {
   // Consolidated tools
   // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
   private chatTool: ChatTool;
+  private codeTool: CodeTool;
   private chatHistoryTool: ChatHistoryTool;
   private todoTool: TodoTool;
   private approvalsTool: ApprovalsTool;
@@ -481,6 +483,7 @@ export class SystemToolsProvider {
       this.sessionOrchestrator,
       this.chatHistoryTool
     );
+    this.codeTool = new CodeTool();
     this.todoTool = new TodoTool(this.sessionTodoService, this.chatHistoryService);
     this.approvalsTool = new ApprovalsTool(
       this.agentService,
@@ -538,6 +541,7 @@ export class SystemToolsProvider {
     // NOTE: createApiKeyTool, previewAgentTool are NOT in schema
     const consolidatedBuilderTools = [
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
+      { ...this.toProviderTool(this.codeTool), categories: ['Builder', 'Terminal'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
@@ -806,6 +810,9 @@ export class SystemToolsProvider {
         }
         return this.chatTool.execute(args as P1ChatInput, context);
       }
+      case 'p1_code':
+        return this.codeTool.execute(args, context);
+
       case 'p1_todo': {
         const result = await this.todoTool.execute(args as P1TodoInput, context);
         // Emit event to update UI for add/mark_done actions

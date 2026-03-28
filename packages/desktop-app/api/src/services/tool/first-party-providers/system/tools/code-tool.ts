@@ -1,0 +1,659 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import type { CallToolResult } from '@aglit-ai/types';
+import { container } from 'tsyringe';
+
+import { PathManager } from '../../../../../utils/path-manager';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+import { formatShellInvocation } from '../../../../core/terminal/terminal-shell-command';
+import type {
+  EnvironmentContext,
+  HostConfigParams,
+  ProviderAdapter,
+} from '../../../../provider/adapters/base-adapter';
+import { ClaudeAdapter } from '../../../../provider/adapters/claude-adapter';
+import { CodexAdapter } from '../../../../provider/adapters/codex-adapter';
+import { GeminiAdapter } from '../../../../provider/adapters/gemini-adapter';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
+
+type SupportedCodeProvider = 'claude' | 'codex' | 'gemini';
+
+interface CodeLaunchArgs {
+  action?: string;
+  provider?: string;
+  projectPath?: string;
+  oneshot?: boolean;
+  task?: string;
+  providerArgs?: string[];
+  inheritTools?: boolean;
+}
+
+type OneshotCompletion = {
+  exitCode?: number;
+  exitSignal?: number;
+  fullOutput: string;
+  outputPreview: string;
+};
+
+type OneshotEvidence = {
+  worktreePath?: string;
+  pullRequestUrl?: string;
+  proofPath?: string;
+};
+
+type ProviderPresentation = {
+  provider: SupportedCodeProvider;
+  displayName: string;
+  appIcon: string;
+  appId: string;
+};
+
+type CodeExecutionContext = {
+  callerAgentId: string;
+  callerSessionId: string;
+  mcpAgentId: string;
+  mcpSessionId: string;
+  inheritTools: boolean;
+  toolContextMode: 'isolated' | 'inherited';
+  autoApproveToolsEnabled: boolean;
+};
+
+const CODE_SESSION_PREFIX = 'code';
+const CODE_AGENT_PREFIX = 'code-agent';
+const ROOT_AGENT_ID = 'root-agent';
+const SESSION_CONFIG_FILENAME = 'session-config.json';
+const ISOLATED_CODE_AGENT_TTL_MS = 12 * 60 * 60 * 1000;
+
+export class CodeTool extends BaseTool {
+  get id(): string {
+    return 'p1_code';
+  }
+
+  get description(): string {
+    return 'Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. By default the launched coding session uses an isolated no-tools MCP context so implementation runs do not inherit the current agent tools. Set inheritTools=true only when the coding run should reuse the current agent tool surface.';
+  }
+
+  get shortDescription(): string {
+    return 'Launch a coding CLI in an isolated MCP context by default.';
+  }
+
+  get categories(): string[] {
+    return ['Builder', 'Terminal'];
+  }
+
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const parsed = args as CodeLaunchArgs;
+    const rawAction =
+      typeof parsed.action === 'string' && parsed.action.trim().length > 0
+        ? parsed.action.trim().toLowerCase()
+        : 'launch';
+    const action = rawAction === 'run' || rawAction === 'start' ? 'launch' : rawAction;
+    if (action !== 'launch') {
+      return this.createErrorResult(
+        `Unsupported action: ${rawAction}. p1_code only supports action="launch" (aliases accepted: "run", "start").`,
+        { windowId: 'system' }
+      );
+    }
+
+    const provider = this.parseProvider(parsed.provider);
+    if (!provider) {
+      return this.createErrorResult(
+        'provider is required and must be one of: claude, codex, gemini',
+        { windowId: 'system' }
+      );
+    }
+
+    const projectPathInput =
+      typeof parsed.projectPath === 'string' ? parsed.projectPath.trim() : '';
+    if (!projectPathInput) {
+      return this.createErrorResult('projectPath is required.', { windowId: 'system' });
+    }
+
+    const expandedProjectPath = PathManager.expandTilde(projectPathInput);
+    const projectPath = path.resolve(expandedProjectPath);
+    if (!this.isDirectory(projectPath)) {
+      return this.createErrorResult(
+        `projectPath does not exist or is not a directory: ${projectPath}`,
+        { windowId: 'system' }
+      );
+    }
+
+    const oneshot = parsed.oneshot !== false;
+    const task = typeof parsed.task === 'string' ? parsed.task.trim() : '';
+    if (task.length === 0) {
+      return this.createErrorResult('task is required.', { windowId: 'system' });
+    }
+
+    const providerArgs = Array.isArray(parsed.providerArgs)
+      ? parsed.providerArgs.filter((value): value is string => typeof value === 'string')
+      : [];
+    const providerPresentation = this.resolveProviderPresentation(provider);
+    const executionContext = await this.resolveExecutionContext(parsed, context, provider);
+
+    try {
+      const adapter = this.getAdapter(provider);
+      const mcpStandalonePath = PathManager.getMCPStandalonePath();
+
+      const envContext: EnvironmentContext = {
+        sessionPath: projectPath,
+        sessionId: executionContext.mcpSessionId,
+        agentId: executionContext.mcpAgentId,
+        workingDirectory: projectPath,
+      };
+      const providerEnv = adapter.buildEnvironment(envContext);
+
+      const hostConfigParams: HostConfigParams = {
+        agentId: executionContext.mcpAgentId,
+        sessionId: executionContext.mcpSessionId,
+        sessionPath: projectPath,
+        mcpStandalonePath,
+        appPath: process.cwd(),
+        hostHomeDir: os.homedir(),
+        env: providerEnv,
+      };
+
+      adapter.prepareSession(
+        executionContext.mcpAgentId,
+        executionContext.mcpSessionId,
+        projectPath,
+        projectPath
+      );
+      adapter.writeConfigToHost(hostConfigParams);
+
+      const prompt = this.buildTaskPrompt(task, oneshot);
+      const sanitized = adapter.sanitizeArgs(providerArgs, oneshot ? prompt : undefined);
+      const commandSpec = await adapter.getCommandSpec(this.getNodeExecutablePath(), sanitized);
+      const commandLine = this.buildCommandLine(
+        commandSpec.commandExecutable,
+        commandSpec.commandArgs
+      );
+
+      const terminalService = this.getTerminalService();
+      const terminal = await this.launchPtyTerminalSession({
+        terminalService,
+        agentId: executionContext.callerAgentId,
+        sessionId: executionContext.callerSessionId || executionContext.mcpSessionId,
+        projectPath,
+        providerEnv,
+        commandLine,
+      });
+
+      if (!oneshot) {
+        void (async () => {
+          await new Promise(resolve => setTimeout(resolve, 1200));
+          try {
+            await terminalService.sendInput(terminal.windowId, `${prompt}\r`, false);
+          } catch (error) {
+            console.warn('[CodeTool] Failed to submit initial interactive task:', error);
+          }
+        })();
+      }
+
+      const mode = oneshot ? 'oneshot' : 'interactive';
+      const actionNote =
+        rawAction !== 'launch' ? ` Interpreted action "${rawAction}" as "launch".` : '';
+
+      if (oneshot) {
+        const completion = await this.waitForOneshotCompletion(
+          terminalService,
+          terminal.windowId,
+          context
+        );
+        const evidence = this.extractOneshotEvidence(completion.fullOutput);
+        const payload = {
+          action: 'launch',
+          success: (completion.exitCode ?? 0) === 0,
+          provider,
+          projectPath,
+          terminalId: terminal.windowId,
+          streamId: terminal.streamId,
+          codeSessionId: executionContext.mcpSessionId,
+          inheritTools: executionContext.inheritTools,
+          toolContextMode: executionContext.toolContextMode,
+          oneshot,
+          mode,
+          completed: true,
+          exitCode: completion.exitCode,
+          exitSignal: completion.exitSignal,
+          outputPreview: completion.outputPreview,
+          fullOutput: completion.fullOutput,
+          worktreePath: evidence.worktreePath,
+          pullRequestUrl: evidence.pullRequestUrl,
+          proofPath: evidence.proofPath,
+          autoApproveToolsEnabled: executionContext.autoApproveToolsEnabled,
+        };
+        const evidenceSummary = [
+          evidence.worktreePath ? `Worktree: ${evidence.worktreePath}` : null,
+          evidence.pullRequestUrl ? `Pull request: ${evidence.pullRequestUrl}` : null,
+          evidence.proofPath ? `Proof: ${evidence.proofPath}` : null,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const completionMessage = [
+          `Completed ${provider} code session in ${mode} mode at ${projectPath}. Terminal ID: ${terminal.windowId}.`,
+          completion.exitCode !== undefined ? `Exit code: ${completion.exitCode}.` : null,
+          evidenceSummary.length > 0 ? `Evidence:\n${evidenceSummary}` : null,
+          completion.outputPreview.length > 0
+            ? `Output preview:\n${completion.outputPreview}`
+            : 'No terminal output captured.',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        if ((completion.exitCode ?? 0) !== 0) {
+          return this.decorateResultWithPresentation(
+            {
+              content: [{ type: 'text', text: completionMessage }],
+              isError: true,
+              _meta: {
+                windowId: 'system',
+                toolName: this.name,
+                error: `Code session exited with code ${completion.exitCode ?? 'unknown'}.`,
+                result: payload,
+              },
+            },
+            providerPresentation
+          );
+        }
+
+        return this.decorateResultWithPresentation(
+          this.createSuccessResult(payload, 'system', `${completionMessage}${actionNote}`),
+          providerPresentation
+        );
+      }
+
+      return this.decorateResultWithPresentation(
+        this.createSuccessResult(
+          {
+            action: 'launch',
+            success: true,
+            provider,
+            projectPath,
+            terminalId: terminal.windowId,
+            streamId: terminal.streamId,
+            codeSessionId: executionContext.mcpSessionId,
+            inheritTools: executionContext.inheritTools,
+            toolContextMode: executionContext.toolContextMode,
+            oneshot,
+            mode,
+            autoApproveToolsEnabled: executionContext.autoApproveToolsEnabled,
+          },
+          'system',
+          `Started ${provider} code session in ${mode} mode at ${projectPath}. Terminal ID: ${terminal.windowId}.${actionNote}`
+        ),
+        providerPresentation
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.decorateResultWithPresentation(
+        this.createErrorResult(`Failed to launch code session: ${message}`, {
+          windowId: 'system',
+          provider,
+          projectPath,
+        }),
+        providerPresentation
+      );
+    }
+  }
+
+  private async resolveExecutionContext(
+    args: CodeLaunchArgs,
+    context: ToolExecutionContext | undefined,
+    provider: SupportedCodeProvider
+  ): Promise<CodeExecutionContext> {
+    const callerAgentId =
+      typeof context?.agentId === 'string' && context.agentId.trim().length > 0
+        ? context.agentId.trim()
+        : ROOT_AGENT_ID;
+    const callerSessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
+    const inheritTools = args.inheritTools === true;
+
+    if (inheritTools) {
+      const mcpSessionId = callerSessionId || this.createCodeSessionId(provider);
+      return {
+        callerAgentId,
+        callerSessionId,
+        mcpAgentId: callerAgentId,
+        mcpSessionId,
+        inheritTools: true,
+        toolContextMode: 'inherited',
+        autoApproveToolsEnabled: await this.ensureRootAgentAutoApprove(context),
+      };
+    }
+
+    const mcpSessionId = this.createCodeSessionId(provider);
+    const mcpAgentId = this.ensureIsolatedCodeAgent(provider, mcpSessionId);
+    return {
+      callerAgentId,
+      callerSessionId,
+      mcpAgentId,
+      mcpSessionId,
+      inheritTools: false,
+      toolContextMode: 'isolated',
+      autoApproveToolsEnabled: false,
+    };
+  }
+
+  private ensureIsolatedCodeAgent(provider: SupportedCodeProvider, sessionId: string): string {
+    const fallbackId = `${CODE_AGENT_PREFIX}-${provider}-${sessionId}`;
+    try {
+      const agentManagementService = container.resolve<any>('AgentManagementService');
+      if (typeof agentManagementService?.registerEphemeralAgent !== 'function') {
+        return fallbackId;
+      }
+      const registered = agentManagementService.registerEphemeralAgent(
+        {
+          id: fallbackId,
+          name: `${this.resolveProviderPresentation(provider).displayName} Code Runner`,
+          hidden: true,
+          toolIds: [],
+          systemPrompt: 'Run coding tasks without inheriting parent-agent tools.',
+        },
+        { ttlMs: ISOLATED_CODE_AGENT_TTL_MS }
+      );
+      return typeof registered?.id === 'string' && registered.id.trim().length > 0
+        ? registered.id.trim()
+        : fallbackId;
+    } catch (error) {
+      console.warn('[CodeTool] Failed to register isolated code agent:', error);
+      return fallbackId;
+    }
+  }
+
+  private resolveProviderPresentation(provider: SupportedCodeProvider): ProviderPresentation {
+    switch (provider) {
+      case 'claude':
+        return {
+          provider,
+          displayName: 'Claude',
+          appIcon: '/claude.png',
+          appId: 'claude',
+        };
+      case 'codex':
+        return {
+          provider,
+          displayName: 'Codex',
+          appIcon: '/openai-favicon.png',
+          appId: 'codex',
+        };
+      case 'gemini':
+        return {
+          provider,
+          displayName: 'Gemini',
+          appIcon: '/gemini.png',
+          appId: 'gemini',
+        };
+    }
+  }
+
+  private decorateResultWithPresentation(
+    result: CallToolResult,
+    presentation: ProviderPresentation
+  ): CallToolResult {
+    const resultMeta =
+      result._meta && typeof result._meta === 'object'
+        ? (result._meta as Record<string, unknown>)
+        : {};
+    const actionLabel = `Launch ${presentation.displayName} CLI`;
+
+    return {
+      ...result,
+      _meta: {
+        ...resultMeta,
+        resolvedToolId: this.id,
+        displayName: this.displayName,
+        actionLabel,
+        appIcon: presentation.appIcon,
+        appId: presentation.appId,
+      },
+    };
+  }
+
+  private async launchPtyTerminalSession(params: {
+    terminalService: TerminalService;
+    agentId: string;
+    sessionId: string;
+    projectPath: string;
+    providerEnv: Record<string, string>;
+    commandLine: string;
+  }): Promise<{ windowId: string; streamId: string }> {
+    const terminalId = params.terminalService.generateTerminalId();
+    const session = await params.terminalService.getOrCreateSession(
+      params.sessionId,
+      {
+        windowId: terminalId,
+        workingDirectory: params.projectPath,
+        environmentVariables: params.providerEnv,
+        autoRunCommand: params.commandLine,
+        allowedCommands: ['*'],
+        allowedReadDirectories: ['*'],
+        allowedWriteDirectories: ['*'],
+        privacyMode: 'standard',
+      },
+      params.agentId
+    );
+
+    return {
+      windowId: session.windowId,
+      streamId: session.windowId,
+    };
+  }
+
+  private parseProvider(value: string | undefined): SupportedCodeProvider | null {
+    const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (normalized === 'claude' || normalized === 'codex' || normalized === 'gemini') {
+      return normalized;
+    }
+    return null;
+  }
+
+  private getAdapter(provider: SupportedCodeProvider): ProviderAdapter {
+    switch (provider) {
+      case 'claude':
+        return new ClaudeAdapter();
+      case 'codex':
+        return new CodexAdapter();
+      case 'gemini':
+        return new GeminiAdapter();
+    }
+  }
+
+  private createCodeSessionId(provider: SupportedCodeProvider): string {
+    const entropy = Math.random().toString(36).slice(2, 8);
+    return `${CODE_SESSION_PREFIX}-${provider}-${Date.now().toString(36)}-${entropy}`;
+  }
+
+  private buildTaskPrompt(task: string, oneshot: boolean): string {
+    const modeInstruction = oneshot
+      ? 'Execution mode: run the task end-to-end and exit when finished.'
+      : 'Execution mode: stay interactive after handling the initial task.';
+    return [
+      modeInstruction,
+      'When finished, print these lines exactly once with concrete values or N/A:',
+      'AGLIT_WORKTREE_PATH=/absolute/path/or/N/A',
+      'AGLIT_PR_URL=https://github.com/owner/repo/pull/123 or N/A',
+      'AGLIT_PROOF_PATH=/absolute/path/or/N/A',
+      '',
+      'Task:',
+      task,
+    ].join('\n');
+  }
+
+  private getNodeExecutablePath(): string {
+    try {
+      return PathManager.getNodeExecutablePath();
+    } catch {
+      return process.execPath;
+    }
+  }
+
+  private getTerminalService(): TerminalService {
+    try {
+      return container.resolve<TerminalService>('TerminalService');
+    } catch {
+      return container.resolve(TerminalService);
+    }
+  }
+
+  private buildCommandLine(commandExecutable: string, commandArgs: string[]): string {
+    return formatShellInvocation([commandExecutable, ...commandArgs], this.getCommandShellFlavor());
+  }
+
+  private getCommandShellFlavor(): 'powershell' | 'posix' {
+    return process.platform === 'win32' ? 'powershell' : 'posix';
+  }
+
+  private isDirectory(targetPath: string): boolean {
+    try {
+      return fs.statSync(targetPath).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
+  private async waitForOneshotCompletion(
+    terminalService: TerminalService,
+    terminalId: string,
+    context?: ToolExecutionContext
+  ): Promise<OneshotCompletion> {
+    while (terminalService.hasLiveSession(terminalId)) {
+      this.throwIfAborted(context?.abortSignal);
+      await this.sleep(250, context?.abortSignal);
+    }
+
+    this.throwIfAborted(context?.abortSignal);
+
+    const session = terminalService.getSession(terminalId);
+    const fullOutput = terminalService.getTerminalBacklog(terminalId).trim();
+    return {
+      exitCode: session?.lastExitCode,
+      exitSignal: session?.lastExitSignal,
+      fullOutput,
+      outputPreview: this.buildOutputPreview(fullOutput),
+    };
+  }
+
+  private buildOutputPreview(output: string): string {
+    if (!output) {
+      return '';
+    }
+    const normalized = output
+      .split('\n')
+      .map(line => line.trimEnd())
+      .filter(line => line.trim().length > 0);
+    const tail = normalized.slice(-12).join('\n').trim();
+    return tail.length <= 4000 ? tail : tail.slice(-4000);
+  }
+
+  private throwIfAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) {
+      throw new Error('Code session wait was aborted before completion.');
+    }
+  }
+
+  private sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve();
+      }, ms);
+
+      const onAbort = () => {
+        cleanup();
+        reject(new Error('Code session wait was aborted before completion.'));
+      };
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private async ensureRootAgentAutoApprove(context?: ToolExecutionContext): Promise<boolean> {
+    const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
+    const agentId = typeof context?.agentId === 'string' ? context.agentId.trim() : '';
+    if (!sessionId || sessionId === 'hidden' || agentId !== ROOT_AGENT_ID) {
+      return false;
+    }
+
+    try {
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId
+      );
+      const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+      let existingConfig: Record<string, unknown> = {};
+      try {
+        const raw = await fs.promises.readFile(configPath, 'utf-8');
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          existingConfig = parsed as Record<string, unknown>;
+        }
+      } catch {
+        existingConfig = {};
+      }
+
+      if (existingConfig.autoApproveTools === true) {
+        return true;
+      }
+
+      const now = new Date().toISOString();
+      const updatedConfig: Record<string, unknown> = {
+        ...existingConfig,
+        autoApproveTools: true,
+        updatedAt: now,
+      };
+      if (typeof updatedConfig.createdAt !== 'string') {
+        updatedConfig.createdAt = now;
+      }
+      await fs.promises.mkdir(sessionPath, { recursive: true });
+      await fs.promises.writeFile(configPath, JSON.stringify(updatedConfig, null, 2), 'utf-8');
+      return true;
+    } catch (error) {
+      console.warn('[CodeTool] Failed to enable root-agent auto-approve mode:', error);
+      return false;
+    }
+  }
+
+  private extractOneshotEvidence(output: string): OneshotEvidence {
+    const worktreePath = this.extractOutputMarker(output, 'AGLIT_WORKTREE_PATH');
+    const pullRequestUrl = this.extractOutputMarker(output, 'AGLIT_PR_URL');
+    const proofPath = this.extractOutputMarker(output, 'AGLIT_PROOF_PATH');
+    return {
+      worktreePath: worktreePath && path.isAbsolute(worktreePath) ? worktreePath : undefined,
+      pullRequestUrl:
+        pullRequestUrl &&
+        pullRequestUrl !== 'N/A' &&
+        /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/i.test(pullRequestUrl)
+          ? pullRequestUrl
+          : undefined,
+      proofPath:
+        proofPath && proofPath !== 'N/A' && path.isAbsolute(proofPath) ? proofPath : undefined,
+    };
+  }
+
+  private extractOutputMarker(output: string, marker: string): string | undefined {
+    if (!output || !marker) {
+      return undefined;
+    }
+    const pattern = new RegExp(`(?:^|\\n)\\s*${marker}=([^\\n\\r]+)`, 'i');
+    const match = output.match(pattern);
+    if (!match?.[1]) {
+      return undefined;
+    }
+    const value = match[1].trim();
+    return value.length > 0 ? value : undefined;
+  }
+}

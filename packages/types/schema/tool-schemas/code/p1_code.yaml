@@ -1,0 +1,25 @@
+p1_code:
+  displayName: Code
+  description: Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. By default the launched coding session uses an isolated no-tools MCP context so users can ask the provider to try implementation work without inheriting the current agent tools. Set inheritTools=true only when the coding run should reuse the current agent tool surface.
+  categories:
+    - Builder
+    - Terminal
+  inputSchema:
+    oneOf:
+      - $ref: ./launch.yaml#/$defs/P1CodeLaunchInput
+      - $ref: ./run.yaml#/$defs/P1CodeRunInput
+      - $ref: ./start.yaml#/$defs/P1CodeStartInput
+      - $ref: ./default_launch.yaml#/$defs/P1CodeDefaultLaunchInput
+    discriminator:
+      propertyName: action
+      mapping:
+        launch: ./launch.yaml#/$defs/P1CodeLaunchInput
+        run: ./run.yaml#/$defs/P1CodeRunInput
+        start: ./start.yaml#/$defs/P1CodeStartInput
+        default_launch: ./default_launch.yaml#/$defs/P1CodeDefaultLaunchInput
+  outputSchema:
+    oneOf:
+      - $ref: ./launch.yaml#/$defs/P1CodeLaunchOutput
+      - $ref: ./error.yaml#/$defs/P1CodeErrorOutput
+    discriminator:
+      propertyName: action

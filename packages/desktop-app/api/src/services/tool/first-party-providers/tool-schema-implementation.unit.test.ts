@@ -26,7 +26,7 @@ const EXPECTED_TOOL_IDS = [
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (20)
+  // System tools
   'p1_workspaces', // package resources and publishing operations
   'p1_approvals', // approval requests
   'p1_agent', // agent management
@@ -34,6 +34,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
+  'p1_code', // launch Claude/Codex/Gemini coding CLIs
   'p1_custom', // custom tools runner
   'p1_device', // device control (smart home/tv/printers)
   'p1_mcp', // MCP server management
