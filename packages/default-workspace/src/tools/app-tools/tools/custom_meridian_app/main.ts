@@ -91,6 +91,13 @@ type ViewResult = {
   inspectionSummary?: string;
 };
 
+type DesktopWindowCapture = {
+  windowId?: string;
+  title?: string;
+  screenshotPath?: string;
+  screenshotSessionAssetUri?: string;
+};
+
 type ChatMessage = {
   role: 'user' | 'assistant';
   content: string;
@@ -382,17 +389,13 @@ const openApp = async (input: MeridianAppInput): Promise<{ windowId?: string }> 
   return { windowId: initialWindowId };
 };
 
-const resolveMeridianWindowIdFromDesktopView = async (
-  options: {
-    windowId?: string;
-  } = {}
-): Promise<string | undefined> => {
-  if (options.windowId) {
-    return options.windowId;
-  }
-
-  const appId = await resolveMeridianAppId(options.windowId);
-
+const listRankedMeridianWindows = async (
+  preferredWindowId?: string
+): Promise<{
+  rankedWindows: RankedWindowEntry[];
+  listResult: Record<string, unknown>;
+}> => {
+  const appId = await resolveMeridianAppId(preferredWindowId);
   const listResponse = await runTool({
     toolName: 'p1_desktop',
     args: {
@@ -403,7 +406,7 @@ const resolveMeridianWindowIdFromDesktopView = async (
     reason: 'Resolve the live Meridian window id without triggering screenshot capture',
   });
 
-  const listResult = unwrapToolResult(listResponse) || {};
+  const listResult = (unwrapToolResult(listResponse) || {}) as Record<string, unknown>;
   const availableWindows = Array.isArray(listResult.windows) ? listResult.windows : [];
   const rankedWindows: RankedWindowEntry[] = availableWindows
     .map((window: AppWindowEntry) => {
@@ -425,28 +428,110 @@ const resolveMeridianWindowIdFromDesktopView = async (
       return Number(b.hasTitle) - Number(a.hasTitle);
     });
 
-  const preferredWindow = rankedWindows[0]?.window ?? null;
+  return { rankedWindows, listResult };
+};
+
+const resolveMeridianWindowIdFromDesktopView = async (
+  options: {
+    windowId?: string;
+  } = {}
+): Promise<string | undefined> => {
+  const preferredWindowId = parseString(options.windowId);
+  const { rankedWindows, listResult } = await listRankedMeridianWindows(preferredWindowId);
+  const explicitlyRequestedWindow = preferredWindowId
+    ? rankedWindows.find(entry => parseString(entry.window?.windowId) === preferredWindowId)?.window
+    : null;
+  const preferredWindow = explicitlyRequestedWindow ?? rankedWindows[0]?.window ?? null;
 
   return parseString(preferredWindow?.windowId) || parseString(listResult.windowId);
 };
 
 const listMeridianWindowIds = async (): Promise<string[]> => {
-  const appId = await resolveMeridianAppId();
-  const listResponse = await runTool({
+  const { rankedWindows } = await listRankedMeridianWindows();
+  return rankedWindows
+    .map(entry => parseString(entry.window?.windowId))
+    .filter((windowId: string | undefined): windowId is string => Boolean(windowId));
+};
+
+const resolveLiveMeridianWindowId = async (
+  preferredWindowId?: string
+): Promise<string | undefined> => {
+  return resolveMeridianWindowIdFromDesktopView({ windowId: preferredWindowId });
+};
+
+const readMeridianOcrText = async (windowId?: string): Promise<string> => {
+  const liveWindowId = await resolveLiveMeridianWindowId(windowId);
+  const appId = await resolveMeridianAppId(liveWindowId || windowId);
+  const ocrResponse = await runTool({
     toolName: 'p1_desktop',
     args: {
-      action: 'list',
+      action: 'view',
       appId,
+      include_ocr: true,
       live_stream: false,
+      ...(liveWindowId ? { windowId: liveWindowId } : {}),
     },
-    reason: 'List Meridian OS windows',
+    reason: 'Read Meridian screen text via OCR',
   });
 
-  const listResult = unwrapToolResult(listResponse) || {};
-  const windows = Array.isArray(listResult.windows) ? listResult.windows : [];
-  return windows
-    .map((window: any) => parseString(window?.windowId))
-    .filter((windowId: string | undefined): windowId is string => Boolean(windowId));
+  const ocrResult = unwrapToolResult(ocrResponse) || {};
+  const windows = Array.isArray(ocrResult.windows) ? ocrResult.windows : [];
+  const primaryWindow =
+    windows
+      .map((window: any) => {
+        const bounds = toWindowBounds(window?.bounds);
+        const area = bounds ? bounds.width * bounds.height : 0;
+        return { window, area };
+      })
+      .sort((a: { area: number }, b: { area: number }) => b.area - a.area)[0]?.window ?? null;
+
+  return (
+    parseString(primaryWindow?.vision?.ocr?.text) ||
+    parseString(primaryWindow?.ocr?.text) ||
+    parseString(ocrResult?.ocr?.text) ||
+    ''
+  );
+};
+
+const captureMeridianDesktopView = async (
+  input: MeridianAppInput
+): Promise<DesktopWindowCapture> => {
+  const openResult = input.windowId ? { windowId: input.windowId } : await openApp(input);
+  const windowId =
+    input.windowId ||
+    openResult.windowId ||
+    (await resolveMeridianWindowIdFromDesktopView({ windowId: input.windowId })) ||
+    undefined;
+  const appId = await resolveMeridianAppId(windowId);
+  const viewResponse = await runTool({
+    toolName: 'p1_desktop',
+    args: {
+      action: 'view',
+      appId,
+      live_stream: false,
+      include_ocr: false,
+      ...(windowId ? { windowId } : {}),
+    },
+    reason: 'Capture the current Meridian window as a screenshot/status check',
+  });
+
+  const viewResult = unwrapToolResult(viewResponse) || {};
+  const firstWindow =
+    Array.isArray(viewResult.windows) && viewResult.windows.length > 0
+      ? viewResult.windows[0]
+      : null;
+
+  return {
+    windowId: parseString(firstWindow?.windowId) || parseString(viewResult.windowId) || windowId,
+    title: parseString(firstWindow?.title) || parseString(firstWindow?.windowTitle),
+    screenshotPath:
+      parseString(firstWindow?.screenshotPath) || parseString(viewResult.screenshotPath),
+    screenshotSessionAssetUri:
+      parseString(firstWindow?.screenshotUri) ||
+      parseString(firstWindow?.screenshotSessionAssetUri) ||
+      parseString(viewResult.screenshotUri) ||
+      parseString(viewResult.screenshotSessionAssetUri),
+  };
 };
 
 const openNewWindow = async (
@@ -614,11 +699,17 @@ const resolveMeridianBrowserSession = async (
           openInBackground: true,
           background: true,
           active: false,
+          allowElectronRelaunchRecovery: true,
         },
         'Attach CDP debugger to the Meridian desktop window'
       );
 
-      const attachedWindowId = parseString(attachResult.windowId) || requestedWindowId;
+      const attachedWindowId =
+        (await resolveLiveMeridianWindowId(
+          parseString(attachResult.windowId) || requestedWindowId
+        )) ||
+        parseString(attachResult.windowId) ||
+        requestedWindowId;
       const browserSessionId = parseString(attachResult.sessionId);
       return {
         windowId: attachedWindowId,
@@ -1058,39 +1149,6 @@ const waitForMeridianReplySafely = async (
   }
 };
 
-const readMeridianOcrText = async (windowId?: string): Promise<string> => {
-  const appId = await resolveMeridianAppId(windowId);
-  const ocrResponse = await runTool({
-    toolName: 'p1_desktop',
-    args: {
-      action: 'view',
-      appId,
-      include_ocr: true,
-      live_stream: false,
-      ...(windowId ? { windowId } : {}),
-    },
-    reason: 'Read Meridian screen text via OCR',
-  });
-
-  const ocrResult = unwrapToolResult(ocrResponse) || {};
-  const windows = Array.isArray(ocrResult.windows) ? ocrResult.windows : [];
-  const primaryWindow =
-    windows
-      .map((window: any) => {
-        const bounds = toWindowBounds(window?.bounds);
-        const area = bounds ? bounds.width * bounds.height : 0;
-        return { window, area };
-      })
-      .sort((a: { area: number }, b: { area: number }) => b.area - a.area)[0]?.window ?? null;
-
-  return (
-    parseString(primaryWindow?.vision?.ocr?.text) ||
-    parseString(primaryWindow?.ocr?.text) ||
-    parseString(ocrResult?.ocr?.text) ||
-    ''
-  );
-};
-
 const extractExpectedExactReply = (prompt: string): string | undefined => {
   const normalizedPrompt = prompt.trim();
   if (!normalizedPrompt) return undefined;
@@ -1161,42 +1219,24 @@ const waitForMeridianReplyViaOcr = async (
  * View the Meridian AI app and capture a screenshot
  */
 const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
-  const session = await resolveMeridianBrowserSession(input);
-  const browserView = await captureMeridianBrowserView(
-    session,
-    'Capture Meridian UI via the attached browser debugger'
-  );
-  const browserMeta: { title?: string; href?: string } = await executeMeridianBrowserScript<{
-    title?: string;
-    href?: string;
-  }>(
-    session,
-    `(() => ({
-      title: document.title || '',
-      href: location.href || '',
-    }))()`,
-    'Read Meridian page metadata for the inspection summary'
-  ).catch(() => ({}));
-
-  const title = parseString(browserMeta?.title);
-  const href = parseString(browserMeta?.href);
+  const desktopView = await captureMeridianDesktopView(input);
+  const title = parseString(desktopView.title);
   const inspectionSummary = [
-    session.windowId
-      ? `Captured Meridian window ${session.windowId} via browser-backed view.`
-      : 'Captured Meridian via browser-backed view.',
-    browserView.frame.sessionAssetUri || browserView.frame.localPath
-      ? 'Included a browser screenshot.'
-      : 'No browser screenshot was available.',
+    desktopView.windowId
+      ? `Captured Meridian window ${desktopView.windowId} via desktop screenshot view.`
+      : 'Captured Meridian via desktop screenshot view.',
+    desktopView.screenshotSessionAssetUri || desktopView.screenshotPath
+      ? 'Included a Meridian screenshot.'
+      : 'No Meridian screenshot was available.',
     title ? `Title: ${title}.` : null,
-    href ? `URL: ${href}.` : null,
   ]
     .filter((value): value is string => Boolean(value))
     .join(' ');
 
   return {
-    windowId: session.windowId,
-    screenshotPath: browserView.frame.localPath,
-    screenshotSessionAssetUri: browserView.frame.sessionAssetUri,
+    windowId: desktopView.windowId,
+    screenshotPath: desktopView.screenshotPath,
+    screenshotSessionAssetUri: desktopView.screenshotSessionAssetUri,
     inspectionSummary,
   };
 };
