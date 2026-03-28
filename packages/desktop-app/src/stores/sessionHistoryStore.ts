@@ -45,6 +45,14 @@ type RemoteSummaryLike = {
   status?: 'active' | 'paused' | 'completed' | string;
   sessionOwnerToken?: string;
   sessionContext?: P1ChatConversationSummary['sessionContext'];
+  recentPreviewFramePath?: string | null;
+  previewFramePath?: string | null;
+  latestPreviewFramePath?: string | null;
+  latestFramePath?: string | null;
+  recentPreviewFirstMessage?: string | null;
+  recentPreviewLatestMessage?: string | null;
+  recentPreviewLatestKind?: string | null;
+  recentPreviewLatestIsReasoning?: boolean | null;
 };
 
 const isRemoteChatMode = (): boolean => {
@@ -77,6 +85,55 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
           return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
         })()
       : undefined;
+  const normalizedSessionContext: Record<string, unknown> =
+    summary.sessionContext && typeof summary.sessionContext === 'object'
+      ? { ...(summary.sessionContext as Record<string, unknown>) }
+      : {};
+  const previewFramePathCandidates = [
+    typeof normalizedSessionContext.recentPreviewFramePath === 'string'
+      ? normalizedSessionContext.recentPreviewFramePath
+      : null,
+    summary.recentPreviewFramePath,
+    summary.previewFramePath,
+    summary.latestPreviewFramePath,
+    summary.latestFramePath,
+  ];
+  const recentPreviewFramePath =
+    previewFramePathCandidates.find(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0
+    ) ?? null;
+
+  if (recentPreviewFramePath) {
+    normalizedSessionContext.recentPreviewFramePath = recentPreviewFramePath;
+  }
+  if (
+    typeof normalizedSessionContext.recentPreviewFirstMessage !== 'string' &&
+    typeof summary.recentPreviewFirstMessage === 'string' &&
+    summary.recentPreviewFirstMessage.trim().length > 0
+  ) {
+    normalizedSessionContext.recentPreviewFirstMessage = summary.recentPreviewFirstMessage.trim();
+  }
+  if (
+    typeof normalizedSessionContext.recentPreviewLatestMessage !== 'string' &&
+    typeof summary.recentPreviewLatestMessage === 'string' &&
+    summary.recentPreviewLatestMessage.trim().length > 0
+  ) {
+    normalizedSessionContext.recentPreviewLatestMessage = summary.recentPreviewLatestMessage.trim();
+  }
+  if (
+    typeof normalizedSessionContext.recentPreviewLatestKind !== 'string' &&
+    typeof summary.recentPreviewLatestKind === 'string' &&
+    summary.recentPreviewLatestKind.trim().length > 0
+  ) {
+    normalizedSessionContext.recentPreviewLatestKind = summary.recentPreviewLatestKind.trim();
+  }
+  if (
+    typeof normalizedSessionContext.recentPreviewLatestIsReasoning !== 'boolean' &&
+    typeof summary.recentPreviewLatestIsReasoning === 'boolean'
+  ) {
+    normalizedSessionContext.recentPreviewLatestIsReasoning =
+      summary.recentPreviewLatestIsReasoning;
+  }
 
   return {
     id,
@@ -100,7 +157,9 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
       summary.status === 'active' || summary.status === 'paused' || summary.status === 'completed'
         ? summary.status
         : 'completed',
-    ...(summary.sessionContext ? { sessionContext: summary.sessionContext } : {}),
+    ...(Object.keys(normalizedSessionContext).length > 0
+      ? { sessionContext: normalizedSessionContext }
+      : {}),
   } as unknown as P1ChatConversationSummary;
 };
 
