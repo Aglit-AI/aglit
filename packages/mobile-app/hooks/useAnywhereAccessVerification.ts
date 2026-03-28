@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
 import {
@@ -846,14 +846,36 @@ export function useAnywhereAccessVerification(props: any) {
   const isDialogForConnectionLost =
     agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST;
 
+  const requestTwoFactorChallengeRef = useRef(requestTwoFactorChallenge);
+  const verifyTwoFactorCodeRef = useRef(verifyTwoFactorCode);
+
+  useEffect(() => {
+    requestTwoFactorChallengeRef.current = requestTwoFactorChallenge;
+    verifyTwoFactorCodeRef.current = verifyTwoFactorCode;
+  }, [requestTwoFactorChallenge, verifyTwoFactorCode]);
+
+  const handleDialogRequestChallenge = useCallback(async () => {
+    await requestTwoFactorChallengeRef.current();
+  }, []);
+
+  const handleDialogVerifyCode = useCallback(async () => {
+    await verifyTwoFactorCodeRef.current();
+  }, []);
+
   useEffect(() => {
     setDialogBindings({
       agentsError,
       chatsError,
-      requestChallenge: requestTwoFactorChallenge,
-      verifyCode: verifyTwoFactorCode,
+      requestChallenge: handleDialogRequestChallenge,
+      verifyCode: handleDialogVerifyCode,
     });
-  }, [agentsError, chatsError, requestTwoFactorChallenge, setDialogBindings, verifyTwoFactorCode]);
+  }, [
+    agentsError,
+    chatsError,
+    handleDialogRequestChallenge,
+    handleDialogVerifyCode,
+    setDialogBindings,
+  ]);
 
   useEffect(() => {
     const shouldRequest =

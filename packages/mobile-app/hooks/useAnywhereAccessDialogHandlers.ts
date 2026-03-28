@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
@@ -114,16 +114,37 @@ export function useAnywhereAccessDialogHandlers(props: UseAnywhereAccessDialogHa
     suppressAutoTwoFactorDialogRef,
   ]);
 
+  const handleCloseAnywhereAccessDialogRef = useRef(handleCloseAnywhereAccessDialog);
+  const handleRetryAnywhereAccessDialogRef = useRef(handleRetryAnywhereAccessDialog);
+  const handleReconnectAnywhereAccessDialogRef = useRef(handleReconnectAnywhereAccessDialog);
+
   useEffect(() => {
-    setDialogBindings({
-      onClose: handleCloseAnywhereAccessDialog,
-      onRetry: handleRetryAnywhereAccessDialog,
-      onReconnect: handleReconnectAnywhereAccessDialog,
-    });
+    handleCloseAnywhereAccessDialogRef.current = handleCloseAnywhereAccessDialog;
+    handleRetryAnywhereAccessDialogRef.current = handleRetryAnywhereAccessDialog;
+    handleReconnectAnywhereAccessDialogRef.current = handleReconnectAnywhereAccessDialog;
   }, [
     handleCloseAnywhereAccessDialog,
     handleReconnectAnywhereAccessDialog,
     handleRetryAnywhereAccessDialog,
-    setDialogBindings,
   ]);
+
+  const onClose = useCallback(() => {
+    handleCloseAnywhereAccessDialogRef.current();
+  }, []);
+
+  const onRetry = useCallback(() => {
+    handleRetryAnywhereAccessDialogRef.current();
+  }, []);
+
+  const onReconnect = useCallback(() => {
+    handleReconnectAnywhereAccessDialogRef.current();
+  }, []);
+
+  useEffect(() => {
+    setDialogBindings({
+      onClose,
+      onRetry,
+      onReconnect,
+    });
+  }, [onClose, onReconnect, onRetry, setDialogBindings]);
 }

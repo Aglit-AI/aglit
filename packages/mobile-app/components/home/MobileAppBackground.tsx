@@ -559,16 +559,6 @@ export function MobileAppBackground({
     return layers;
   }, [activeMotionLayer, pendingMotionLayer]);
 
-  if (__DEV__) {
-    console.log('[mobile background] render state', {
-      backgroundKey: backgroundKey ?? 'mobile-app-background',
-      backgroundMediaType: backgroundMediaType ?? null,
-      hasBackgroundSource: Boolean(backgroundSource),
-      backgroundImageUri,
-      backgroundVideoUri,
-    });
-  }
-
   return (
     <>
       <View style={styles.gradientBackground} />
