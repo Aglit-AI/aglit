@@ -464,6 +464,9 @@ export class DesktopProvider {
         ...(result._meta as Record<string, unknown> | undefined),
         toolId,
         displayName: context?.displayName,
+        ...(typeof context?.appIcon === 'string' && context.appIcon.trim().length > 0
+          ? { appIcon: context.appIcon.trim() }
+          : {}),
       };
       if (!metadata.action) {
         metadata.action = toolId;
@@ -533,11 +536,16 @@ export class DesktopProvider {
         metadata.windowId = windowId;
       }
 
-      const appName =
-        pickString(metadata.appName, (metadata as any)?.applicationName, args?.appName) ??
-        (typeof context?.displayName === 'string' && context.displayName.trim().length > 0
+      const contextDisplayName =
+        typeof context?.displayName === 'string' && context.displayName.trim().length > 0
           ? context.displayName.trim()
-          : undefined);
+          : undefined;
+      const shouldPreferContextPresentation =
+        typeof context?.toolId === 'string' && context.toolId.trim().startsWith('custom_');
+      const appName =
+        (shouldPreferContextPresentation ? contextDisplayName : undefined) ??
+        pickString(metadata.appName, (metadata as any)?.applicationName, args?.appName) ??
+        contextDisplayName;
       if (appName) {
         metadata.appName = appName;
       }

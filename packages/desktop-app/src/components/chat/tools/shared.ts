@@ -19,6 +19,7 @@ export interface ToolResponseProps {
   args: Record<string, any>;
   result?: unknown;
   isError?: boolean;
+  preferImageOnly?: boolean;
   /** Typed metadata from execution._meta - contains structured output from tool execution */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   _meta?: Record<string, any>;

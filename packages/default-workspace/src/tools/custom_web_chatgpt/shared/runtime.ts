@@ -895,12 +895,30 @@ const buildBrowserFallbackHint = (_windowId?: string, tabId?: string): string =>
 type WebToolAuthProfile = {
   loginUrl?: string;
   adminHint: string;
+  loginHint?: {
+    action: string;
+    provider?: string;
+    message?: string;
+  };
 };
 
 const DEFAULT_ADMIN_HINT =
   'Your workspace may require an admin to approve this OAuth app/scopes before automation can continue.';
 
 const WEB_TOOL_AUTH_PROFILES: Array<{ key: string; profile: WebToolAuthProfile }> = [
+  {
+    key: 'chatgpt',
+    profile: {
+      loginUrl: 'https://chatgpt.com/',
+      adminHint: DEFAULT_ADMIN_HINT,
+      loginHint: {
+        action: 'login_with_google',
+        provider: 'google',
+        message:
+          'Prefer Google sign-in first: run custom_web_chatgpt with action="login_with_google" and continue in the same automation tab.',
+      },
+    },
+  },
   {
     key: 'google',
     profile: { loginUrl: 'https://accounts.google.com/', adminHint: DEFAULT_ADMIN_HINT },
@@ -1065,6 +1083,18 @@ const applyAuthFailureHints = (
   }
   normalized.browserFallbackHint = browserFallbackHint;
   normalized.nextStepHint = `${actionHint} ${browserFallbackHint}`;
+  if (!adminRequired && profile.loginHint) {
+    const loginHintMessage =
+      profile.loginHint.message ||
+      `Run ${toolId} with action="${profile.loginHint.action}"${tabId ? ` and tabId="${tabId}"` : ''} to complete sign-in, then continue from the same tab.`;
+    normalized.loginHint = {
+      action: profile.loginHint.action,
+      ...(profile.loginHint.provider ? { provider: profile.loginHint.provider } : {}),
+      ...(tabId ? { tabId: String(tabId) } : {}),
+      ...(profile.loginUrl ? { url: profile.loginUrl } : {}),
+      message: loginHintMessage,
+    };
+  }
 
   const existingError = toNonEmptyString(normalized.error);
   const authSummary = `${actionHint}\n${browserFallbackHint}`;
@@ -1342,6 +1372,7 @@ const toCompactToolOutput = (
     'continuationHint',
     'browserFallbackHint',
     'nextStepHint',
+    'loginHint',
     'recoveryContextFile',
   ] as const;
   for (const key of keepKeys) {
@@ -1395,6 +1426,13 @@ export const finalizeWebToolOutput = <T extends object>(
   continuationHint?: string;
   browserFallbackHint?: string;
   nextStepHint?: string;
+  loginHint?: {
+    action: string;
+    provider?: string;
+    tabId?: string;
+    url?: string;
+    message: string;
+  };
   recoveryContextFile?: WebToolRecoveryContextFileRef;
   outputFile?: WebToolOutputFileRef;
   downloadedFilePath?: string;
@@ -1493,6 +1531,13 @@ export const finalizeWebToolOutput = <T extends object>(
     continuationHint?: string;
     browserFallbackHint?: string;
     nextStepHint?: string;
+    loginHint?: {
+      action: string;
+      provider?: string;
+      tabId?: string;
+      url?: string;
+      message: string;
+    };
     recoveryContextFile?: WebToolRecoveryContextFileRef;
     outputFile?: WebToolOutputFileRef;
     downloadedFilePath?: string;

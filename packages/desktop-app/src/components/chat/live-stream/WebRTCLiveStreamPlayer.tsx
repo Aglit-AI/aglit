@@ -9,6 +9,8 @@ import {
   type TouchEvent,
   type WheelEvent,
   memo,
+  useEffect,
+  useState,
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
@@ -119,12 +121,27 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   footerText,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
+  const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(
+    lastVisibleFramePath ?? null
+  );
+
+  useEffect(() => {
+    setStableLastVisibleFramePath(lastVisibleFramePath ?? null);
+  }, [stream.sessionId, stream.streamId]);
+
+  useEffect(() => {
+    if (typeof lastVisibleFramePath === 'string' && lastVisibleFramePath.trim().length > 0) {
+      setStableLastVisibleFramePath(lastVisibleFramePath);
+    }
+  }, [lastVisibleFramePath]);
+
   const hostFileContext = {
     agentId: stream.agentId,
     sessionId: stream.sessionId,
   };
-  const lastVisibleFrameSrc = lastVisibleFramePath
-    ? resolveSessionAssetSrc([lastVisibleFramePath], { hostFileContext })
+  const displayFallbackFramePath = lastVisibleFramePath ?? stableLastVisibleFramePath;
+  const lastVisibleFrameSrc = displayFallbackFramePath
+    ? resolveSessionAssetSrc([displayFallbackFramePath], { hostFileContext })
     : undefined;
   const showFallbackFrame = Boolean(lastVisibleFrameSrc);
   const showStatusOverlay = !isPreview && !showFallbackFrame;
@@ -208,7 +225,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               <>
                 <SecureImage
                   src={lastVisibleFrameSrc}
-                  assetId={lastVisibleFramePath ?? undefined}
+                  assetId={displayFallbackFramePath ?? undefined}
                   alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
                   className="absolute inset-0 h-full w-full object-contain"
                   draggable={false}

@@ -640,7 +640,7 @@ const buildExecution = (
   if (toolId === 'p1_custom' && args.action === 'invoke') {
     const payload = toRecord(args.payload);
     const payloadAction = toOptionalString(payload?.action)?.toLowerCase() ?? 'send_message';
-    metadata.preview = {
+    metadata.previewPayload = {
       kind: 'custom_tool',
       toolName: 'custom_web_chatgpt',
       toolDisplayName: 'ChatGPT',
@@ -1118,7 +1118,7 @@ const buildCustomToolExecution = (
       resolvedToolId: customToolName,
       displayName: customDisplayName,
       ...(customAppIcon ? { appIcon: customAppIcon } : {}),
-      preview: buildCustomToolPreviewFromPayload(customToolName, payload),
+      previewPayload: buildCustomToolPreviewFromPayload(customToolName, payload),
     },
   };
 };

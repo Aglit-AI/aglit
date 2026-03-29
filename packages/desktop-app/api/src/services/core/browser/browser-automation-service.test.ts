@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import { container } from 'tsyringe';
 
 (globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
   ReadableStream;
@@ -47,6 +48,147 @@ const createService = (): PrivateBrowserAutomationService => {
   service.navigateWithChromeExtension = jest.fn();
   return service;
 };
+
+describe('BrowserAutomationService live stream presentation', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('publishes website identity for extension background captures instead of generic browser identity', async () => {
+    const service = createService();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-live-stream-ext-'));
+    service.storageManagerRef = {
+      getFullFilePath: jest.fn().mockImplementation((parts: string[]) => {
+        const resolved = path.join(tempDir, ...parts);
+        fs.mkdirSync(resolved, { recursive: true });
+        return resolved;
+      }),
+    };
+    service.windowManagementServiceRef = {
+      getAppIconBase64: jest.fn().mockResolvedValue('data:image/png;base64,chrome-icon'),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      windowId: '17',
+      browserType: 'chrome',
+      tabId: 2001,
+      browserWindowId: 17,
+    });
+    service.buildExtensionControllerMetadata = jest.fn().mockResolvedValue({});
+    service.chromeExtensionService = {
+      captureScreenshot: jest
+        .fn()
+        .mockResolvedValue({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
+      executeJavaScript: jest.fn(),
+    };
+    service.getPageInfo = jest.fn().mockResolvedValue({
+      title: 'ChatGPT',
+      url: 'https://chatgpt.com/c/example',
+    });
+    service.toSessionAssetUri = jest
+      .fn()
+      .mockImplementation((hostPath: string) => `/session-assets/${path.basename(hostPath)}`);
+    service.resolveStandardBrowserSiteMetadata = jest.fn().mockResolvedValue({
+      siteName: 'ChatGPT',
+      faviconUrl: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
+    });
+
+    const publishEvent = jest.fn().mockResolvedValue(undefined);
+    const persistStreamSnapshot = jest.fn().mockResolvedValue(undefined);
+    jest.spyOn(container, 'resolve').mockReturnValue({
+      publishEvent,
+      persistStreamSnapshot,
+    } as any);
+
+    await service.captureExtensionLiveFrameNow('session-1', 'agent-1', '17', 'click');
+
+    expect(publishEvent).toHaveBeenCalledWith(
+      'agent-1',
+      'session-1',
+      expect.objectContaining({
+        appName: 'ChatGPT',
+        appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
+        tabName: 'ChatGPT',
+        windowName: 'ChatGPT',
+      })
+    );
+    expect(persistStreamSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        snapshot: expect.objectContaining({
+          appName: 'ChatGPT',
+          appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
+          tabName: 'ChatGPT',
+          windowName: 'ChatGPT',
+        }),
+      })
+    );
+  });
+
+  it('publishes website identity for playwright background captures instead of generic browser identity', async () => {
+    const service = createService();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-live-stream-pw-'));
+    service.storageManagerRef = {
+      getFullFilePath: jest.fn().mockImplementation((parts: string[]) => {
+        const resolved = path.join(tempDir, ...parts);
+        fs.mkdirSync(resolved, { recursive: true });
+        return resolved;
+      }),
+    };
+    service.windowManagementServiceRef = {
+      getAppIconBase64: jest.fn().mockResolvedValue('data:image/png;base64,chrome-icon'),
+    };
+    service.getSessionInfo = jest.fn().mockReturnValue({
+      browserType: 'chrome',
+      windowId: '77',
+    });
+    service.screenshot = jest.fn().mockResolvedValue({
+      success: true,
+      screenshotPath: path.join(tempDir, 'frame.jpg'),
+    });
+    service.getPageInfo = jest.fn().mockResolvedValue({
+      title: 'OpenAI',
+      url: 'https://openai.com/index/hello',
+    });
+    service.toSessionAssetUri = jest
+      .fn()
+      .mockImplementation((hostPath: string) => `/session-assets/${path.basename(hostPath)}`);
+    service.resolveStandardBrowserSiteMetadata = jest.fn().mockResolvedValue({
+      siteName: 'OpenAI',
+      faviconUrl: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fopenai.com',
+    });
+
+    const publishEvent = jest.fn().mockResolvedValue(undefined);
+    const persistStreamSnapshot = jest.fn().mockResolvedValue(undefined);
+    jest.spyOn(container, 'resolve').mockReturnValue({
+      publishEvent,
+      persistStreamSnapshot,
+    } as any);
+
+    await service.captureBrowserLiveFrameNow('session-2', 'agent-2', '77', 'click');
+
+    expect(publishEvent).toHaveBeenCalledWith(
+      'agent-2',
+      'session-2',
+      expect.objectContaining({
+        appName: 'OpenAI',
+        appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fopenai.com',
+        tabName: 'OpenAI',
+        windowName: 'OpenAI',
+      })
+    );
+    expect(persistStreamSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        snapshot: expect.objectContaining({
+          appName: 'OpenAI',
+          appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fopenai.com',
+          tabName: 'OpenAI',
+          windowName: 'OpenAI',
+        }),
+      })
+    );
+  });
+});
 
 describe('BrowserAutomationService browser profile session modes', () => {
   afterEach(() => {

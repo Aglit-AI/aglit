@@ -1,12 +1,19 @@
+import type {
+  fetchTextWithSignedHeaders as FetchTextWithSignedHeaders,
+  resolveSessionAssetSrc as ResolveSessionAssetSrc,
+} from '@/components/shared/SecureMedia';
+
 import { describe, expect, it, jest } from '@jest/globals';
-import { render } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 
 import { FileViewRequest } from './index';
 
-const mockResolveSessionAssetSrc = jest.fn();
+const mockResolveSessionAssetSrc = jest.fn<typeof ResolveSessionAssetSrc>();
+const mockFetchTextWithSignedHeaders = jest.fn<typeof FetchTextWithSignedHeaders>();
 
 jest.mock('@/components/shared/SecureMedia', () => ({
-  resolveSessionAssetSrc: (...args: unknown[]) => mockResolveSessionAssetSrc(...args),
+  resolveSessionAssetSrc: mockResolveSessionAssetSrc,
+  fetchTextWithSignedHeaders: mockFetchTextWithSignedHeaders,
   SecureImage: ({ src, alt, className }: { src?: string; alt?: string; className?: string }) => (
     <img src={src} alt={alt ?? ''} className={className} />
   ),
@@ -21,6 +28,7 @@ jest.mock('@/components/shared/SecureMedia', () => ({
 describe('FileViewRequest image preview', () => {
   beforeEach(() => {
     mockResolveSessionAssetSrc.mockReset();
+    mockFetchTextWithSignedHeaders.mockReset();
   });
 
   it('does not render preview when resolver returns a raw host URL', () => {
@@ -86,8 +94,9 @@ describe('FileViewRequest image preview', () => {
     mockResolveSessionAssetSrc.mockReturnValue(
       '/session-assets/root-agent/session-123/host-file?path=%2FUsers%2Fallen%2FLibrary%2FApplication%20Support%2Fdata.full-response.json'
     );
+    mockFetchTextWithSignedHeaders.mockResolvedValue('{\n  "status": "ok"\n}');
 
-    const { container } = render(
+    render(
       <FileViewRequest
         args={{
           action: 'view',
@@ -98,19 +107,21 @@ describe('FileViewRequest image preview', () => {
       />
     );
 
-    const frame = container.querySelector('iframe');
-    if (!frame) {
-      throw new Error('Expected text preview iframe to render');
-    }
-    expect(frame.getAttribute('src')).toContain('/session-assets/root-agent/session-123/');
+    await waitFor(() => {
+      expect(screen.getByText('{\n  "status": "ok"\n}')).toBeTruthy();
+    });
+    expect(mockFetchTextWithSignedHeaders).toHaveBeenCalledWith(
+      '/session-assets/root-agent/session-123/host-file?path=%2FUsers%2Fallen%2FLibrary%2FApplication%20Support%2Fdata.full-response.json'
+    );
   });
 
-  it('renders markdown previews with white-on-dark inversion and no forced bg class', () => {
+  it('renders markdown previews as fetched text', async () => {
     mockResolveSessionAssetSrc.mockReturnValue(
       '/session-assets/root-agent/session-123/host-file?path=%2FUsers%2Fallen%2FProjects%2Faglit-ai%2FREADME.md'
     );
+    mockFetchTextWithSignedHeaders.mockResolvedValue('# README');
 
-    const { container } = render(
+    render(
       <FileViewRequest
         args={{
           action: 'view',
@@ -121,12 +132,11 @@ describe('FileViewRequest image preview', () => {
       />
     );
 
-    const frame = container.querySelector('iframe');
-    if (!frame) {
-      throw new Error('Expected markdown preview iframe to render');
-    }
-    expect(frame.getAttribute('src')).toContain('/session-assets/root-agent/session-123/');
-    expect(frame.parentElement?.className).not.toContain('bg-black');
-    expect(frame.className).toContain('invert');
+    await waitFor(() => {
+      expect(screen.getByText('# README')).toBeTruthy();
+    });
+    expect(mockFetchTextWithSignedHeaders).toHaveBeenCalledWith(
+      '/session-assets/root-agent/session-123/host-file?path=%2FUsers%2Fallen%2FProjects%2Faglit-ai%2FREADME.md'
+    );
   });
 });

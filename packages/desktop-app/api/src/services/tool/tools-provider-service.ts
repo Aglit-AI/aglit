@@ -620,8 +620,9 @@ export class ToolsProviderService {
   }
 
   /**
-   * Get preview metadata for a tool before execution.
-   * Used to compute diffs/previews for approval UI before the tool runs.
+   * Get custom preview payload metadata for a tool before execution.
+   * Used to compute approval/request UI previewPayload plus any derived argument fields
+   * before the tool runs.
    */
   async getToolPreview(
     toolId: string,

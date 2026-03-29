@@ -22,3 +22,17 @@ test('Root agent includes default custom Google tools', () => {
     assert.ok(ROOT_AGENT_TOOLS.includes(toolId as (typeof ROOT_AGENT_TOOLS)[number]));
   }
 });
+
+test('Root agent includes default custom web AI tools', () => {
+  const requiredAiTools = [
+    'custom_web_chatgpt',
+    'custom_web_gemini',
+    'custom_web_claude',
+    'custom_web_grok',
+  ];
+
+  for (const toolId of requiredAiTools) {
+    assert.ok(rootTools.has(toolId), `Missing default AI tool: ${toolId}`);
+    assert.ok(ROOT_AGENT_TOOLS.includes(toolId as (typeof ROOT_AGENT_TOOLS)[number]));
+  }
+});

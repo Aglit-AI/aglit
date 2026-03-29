@@ -19,6 +19,7 @@ export interface PendingApprovalEntry {
   toolName: string;
   presentation: ToolPresentation;
   arguments: Record<string, any>;
+  previewPayload?: Record<string, unknown>;
   preview?: Record<string, unknown>;
   sessionId?: string;
   sessionPath?: string;
@@ -204,7 +205,11 @@ export class PausedToolService {
               presentation: entry.presentation,
               arguments: entry.arguments,
               metadata: {
-                ...(entry.preview ? { preview: entry.preview } : {}),
+                ...(entry.previewPayload
+                  ? { previewPayload: entry.previewPayload }
+                  : entry.preview
+                    ? { previewPayload: entry.preview }
+                    : {}),
               },
             },
           }),

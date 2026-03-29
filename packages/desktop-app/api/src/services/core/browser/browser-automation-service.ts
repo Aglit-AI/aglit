@@ -66,6 +66,17 @@ interface ExtensionControllerMetadata {
   controllerName?: string;
 }
 
+interface WebsiteStreamIdentity {
+  displayName: string;
+  host: string;
+  faviconUrl: string;
+}
+
+interface StandardBrowserSiteMetadata {
+  siteName?: string;
+  faviconUrl?: string;
+}
+
 type BrowserRuntimeVariant = 'playwright' | 'desktop' | 'extension';
 type ExtensionBrowserType = 'chrome' | 'safari';
 type BrowserProfileSessionModeDefinition = 'real' | 'ephemeral-sandbox' | 'reusable-sandbox';
@@ -80,6 +91,88 @@ const MANAGED_BROWSER_PROFILE_SESSION_MODES = new Map<string, string | undefined
     definition.settings?.sessionOptions?.mode,
   ])
 );
+
+const COMMON_SECOND_LEVEL_DOMAINS = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac']);
+
+const isIpv4Host = (host: string): boolean => /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
+
+const isIpv6Host = (host: string): boolean => host.includes(':');
+
+const resolveWebsiteHostFromUrl = (value: string): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsedUrl = new URL(trimmed);
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return null;
+    }
+    const hostname = parsedUrl.hostname.trim().toLowerCase();
+    return hostname.length > 0 ? hostname : null;
+  } catch {
+    return null;
+  }
+};
+
+const resolveWebsiteTokenFromHost = (host: string): string => {
+  const normalizedHost = host.replace(/^(www|m)\./, '');
+  if (
+    normalizedHost === 'localhost' ||
+    isIpv4Host(normalizedHost) ||
+    isIpv6Host(normalizedHost) ||
+    !normalizedHost.includes('.')
+  ) {
+    return normalizedHost;
+  }
+
+  const parts = normalizedHost.split('.').filter(Boolean);
+  if (parts.length <= 1) {
+    return parts[0] ?? normalizedHost;
+  }
+
+  const secondLevel = parts[parts.length - 2] ?? '';
+  const useThirdLevel = parts.length >= 3 && COMMON_SECOND_LEVEL_DOMAINS.has(secondLevel);
+  if (useThirdLevel) {
+    return parts[parts.length - 3] ?? secondLevel;
+  }
+  return secondLevel;
+};
+
+const formatWebsiteDisplayName = (token: string): string => {
+  const normalized = token.replace(/[_-]+/g, ' ').trim();
+  if (!normalized) {
+    return 'Browser';
+  }
+  return normalized
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+};
+
+const resolveWebsiteIdentityFromUrl = (value: string): WebsiteStreamIdentity | null => {
+  const host = resolveWebsiteHostFromUrl(value);
+  if (!host) {
+    return null;
+  }
+  return {
+    host,
+    displayName: formatWebsiteDisplayName(resolveWebsiteTokenFromHost(host)),
+    faviconUrl: `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
+      `https://${host}`
+    )}`,
+  };
+};
+
+const normalizePresentationLabel = (value: string): string =>
+  value
+    .replace(/[^a-z0-9]+/gi, '')
+    .trim()
+    .toLowerCase();
 
 interface BrowserAutomationHmrState {
   desktopSessions: Map<string, DesktopSessionRecord>;
@@ -418,6 +511,183 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   getExtensionAppName(browserType: ExtensionBrowserType = 'chrome'): string {
     return browserType === 'safari' ? 'Safari' : BrowserAutomationService.EXTENSION_APP_NAME;
+  }
+
+  private async resolveBrowserStreamPresentation(options: {
+    browserType: ExtensionBrowserType;
+    pageUrl?: string | null;
+    pageTitle?: string | null;
+    standardSiteName?: string | null;
+    standardFaviconUrl?: string | null;
+  }): Promise<{
+    appId: string;
+    appName: string;
+    appIcon?: string;
+    tabName?: string;
+    windowName: string;
+  }> {
+    const { browserType, pageUrl, pageTitle, standardSiteName, standardFaviconUrl } = options;
+    const normalizedPageUrl = typeof pageUrl === 'string' ? pageUrl.trim() : '';
+    const normalizedPageTitle = typeof pageTitle === 'string' ? pageTitle.trim() : '';
+    const websiteIdentity =
+      normalizedPageUrl.length > 0 ? resolveWebsiteIdentityFromUrl(normalizedPageUrl) : null;
+    const appId = this.getExtensionAppId(browserType);
+    const normalizedStandardSiteName =
+      typeof standardSiteName === 'string' && standardSiteName.trim().length > 0
+        ? standardSiteName.trim()
+        : '';
+    const normalizedStandardFaviconUrl =
+      typeof standardFaviconUrl === 'string' && standardFaviconUrl.trim().length > 0
+        ? standardFaviconUrl.trim()
+        : '';
+    const brandedWebsiteName =
+      normalizedStandardSiteName ||
+      (websiteIdentity &&
+      normalizedPageTitle &&
+      normalizePresentationLabel(normalizedPageTitle) ===
+        normalizePresentationLabel(websiteIdentity.displayName)
+        ? normalizedPageTitle
+        : websiteIdentity?.displayName);
+
+    if (typeof this.extensionAppIconCache === 'undefined') {
+      try {
+        this.extensionAppIconCache = await this.windowManagementServiceRef.getAppIconBase64(appId);
+      } catch {
+        this.extensionAppIconCache = null;
+      }
+    }
+    const fallbackAppIcon = this.extensionAppIconCache ?? undefined;
+
+    return {
+      appId,
+      appName: brandedWebsiteName ?? this.getExtensionAppName(browserType),
+      appIcon: normalizedStandardFaviconUrl || websiteIdentity?.faviconUrl || fallbackAppIcon,
+      tabName: normalizedPageTitle || undefined,
+      windowName:
+        normalizedPageTitle ||
+        normalizedPageUrl ||
+        brandedWebsiteName ||
+        this.getExtensionAppName(browserType),
+    };
+  }
+
+  private async resolveStandardBrowserSiteMetadata(
+    sessionId: string
+  ): Promise<StandardBrowserSiteMetadata | null> {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      const extensionSession = this.getExtensionSession(sessionId);
+      const tabId =
+        typeof extensionSession?.tabId === 'number' ? extensionSession.tabId : undefined;
+      if (extensionSession?.browserType === 'safari' || typeof tabId !== 'number') {
+        return null;
+      }
+      try {
+        const result = await this.chromeExtensionService.executeJavaScript(
+          `(() => {
+            const firstContent = (selectors) => {
+              for (const selector of selectors) {
+                const element = document.querySelector(selector);
+                const raw = element?.getAttribute?.('content') ?? element?.textContent ?? '';
+                const value = typeof raw === 'string' ? raw.trim() : '';
+                if (value) return value;
+              }
+              return '';
+            };
+            const firstHref = (selectors) => {
+              for (const selector of selectors) {
+                const element = document.querySelector(selector);
+                const raw = element?.getAttribute?.('href') ?? '';
+                const value = typeof raw === 'string' ? raw.trim() : '';
+                if (value) return new URL(value, location.href).toString();
+              }
+              return '';
+            };
+            return {
+              siteName: firstContent([
+                'meta[property="og:site_name"]',
+                'meta[name="application-name"]',
+                'meta[name="apple-mobile-web-app-title"]'
+              ]),
+              faviconUrl: firstHref([
+                'link[rel="apple-touch-icon"]',
+                'link[rel="mask-icon"]',
+                'link[rel="shortcut icon"]',
+                'link[rel="icon"]'
+              ])
+            };
+          })()`,
+          { tabId, skipAvailabilityCheck: true }
+        );
+        if (result.success && result.result && typeof result.result === 'object') {
+          const metadata = result.result as Record<string, unknown>;
+          return {
+            siteName:
+              typeof metadata.siteName === 'string' && metadata.siteName.trim().length > 0
+                ? metadata.siteName.trim()
+                : undefined,
+            faviconUrl:
+              typeof metadata.faviconUrl === 'string' && metadata.faviconUrl.trim().length > 0
+                ? metadata.faviconUrl.trim()
+                : undefined,
+          };
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+
+    const page = this.getSession(sessionId)?.page;
+    if (!page) {
+      return null;
+    }
+    try {
+      const metadata = await page.evaluate(() => {
+        const firstContent = (selectors: string[]): string => {
+          for (const selector of selectors) {
+            const element = document.querySelector(selector);
+            const raw = element?.getAttribute?.('content') ?? element?.textContent ?? '';
+            const value = typeof raw === 'string' ? raw.trim() : '';
+            if (value) return value;
+          }
+          return '';
+        };
+        const firstHref = (selectors: string[]): string => {
+          for (const selector of selectors) {
+            const element = document.querySelector(selector);
+            const raw = element?.getAttribute?.('href') ?? '';
+            const value = typeof raw === 'string' ? raw.trim() : '';
+            if (value) return new URL(value, location.href).toString();
+          }
+          return '';
+        };
+        return {
+          siteName: firstContent([
+            'meta[property="og:site_name"]',
+            'meta[name="application-name"]',
+            'meta[name="apple-mobile-web-app-title"]',
+          ]),
+          faviconUrl: firstHref([
+            'link[rel="apple-touch-icon"]',
+            'link[rel="mask-icon"]',
+            'link[rel="shortcut icon"]',
+            'link[rel="icon"]',
+          ]),
+        };
+      });
+      return {
+        siteName:
+          typeof metadata?.siteName === 'string' && metadata.siteName.trim().length > 0
+            ? metadata.siteName.trim()
+            : undefined,
+        faviconUrl:
+          typeof metadata?.faviconUrl === 'string' && metadata.faviconUrl.trim().length > 0
+            ? metadata.faviconUrl.trim()
+            : undefined,
+      };
+    } catch {
+      return null;
+    }
   }
 
   private isNumericWindowId(value: string | undefined): boolean {
@@ -4460,6 +4730,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       } catch {
         pageTitle = undefined;
       }
+      const standardSiteMetadata = await this.resolveStandardBrowserSiteMetadata(sessionId);
 
       if (
         !pageTitle &&
@@ -4504,19 +4775,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
 
       const browserType = extensionSession?.browserType ?? 'chrome';
-      const appId = this.getExtensionAppId(browserType);
-      const appName = this.getExtensionAppName(browserType);
-      if (typeof this.extensionAppIconCache === 'undefined') {
-        try {
-          this.extensionAppIconCache =
-            await this.windowManagementServiceRef.getAppIconBase64(appId);
-        } catch {
-          this.extensionAppIconCache = null;
-        }
-      }
-      const appIcon = this.extensionAppIconCache ?? undefined;
-      const windowName = pageTitle || pageUrl || appName;
-      const tabName = pageTitle || undefined;
+      const { appId, appName, appIcon, tabName, windowName } =
+        await this.resolveBrowserStreamPresentation({
+          browserType,
+          pageUrl,
+          pageTitle,
+          standardSiteName: standardSiteMetadata?.siteName,
+          standardFaviconUrl: standardSiteMetadata?.faviconUrl,
+        });
 
       const liveStreamController = container.resolve<LiveStreamControllerService>(
         LiveStreamControllerService
@@ -4671,21 +4937,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       } catch {
         // Ignore lookup errors; we'll still publish the frame.
       }
+      const standardSiteMetadata = await this.resolveStandardBrowserSiteMetadata(sessionId);
 
       const browserType =
         sessionInfo?.browserType === 'safari' ? 'safari' : ('chrome' as ExtensionBrowserType);
-      const appId = this.getExtensionAppId(browserType);
-      const appName = this.getExtensionAppName(browserType);
-      if (typeof this.extensionAppIconCache === 'undefined') {
-        try {
-          this.extensionAppIconCache =
-            await this.windowManagementServiceRef.getAppIconBase64(appId);
-        } catch {
-          this.extensionAppIconCache = null;
-        }
-      }
-      const appIcon = this.extensionAppIconCache ?? undefined;
-      const windowName = pageTitle || pageUrl || appName;
+      const { appId, appName, appIcon, tabName, windowName } =
+        await this.resolveBrowserStreamPresentation({
+          browserType,
+          pageUrl,
+          pageTitle,
+          standardSiteName: standardSiteMetadata?.siteName,
+          standardFaviconUrl: standardSiteMetadata?.faviconUrl,
+        });
 
       const liveStreamController = container.resolve<LiveStreamControllerService>(
         LiveStreamControllerService
@@ -4697,6 +4960,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         appId,
         appName,
         appIcon,
+        tabName,
         windowId: streamId,
         windowName,
         timestamp,
@@ -4715,6 +4979,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           appId,
           appName,
           appIcon,
+          tabName,
           windowId: streamId,
           windowName,
           timestamp,

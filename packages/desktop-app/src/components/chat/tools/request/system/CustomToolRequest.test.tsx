@@ -7,12 +7,51 @@ import path from 'node:path';
 
 import { CustomToolRequest, hasRenderableCustomToolRequest } from './CustomToolRequest';
 
-const mockRootReactPath = path.resolve(__dirname, '../../../../../../../../node_modules/react');
-jest.mock('react', () => jest.requireActual(mockRootReactPath));
+jest.mock('react', () =>
+  jest.requireActual(path.resolve(__dirname, '../../../../../../../../node_modules/react'))
+);
 
 jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>
     candidates.find((candidate): candidate is string => typeof candidate === 'string') ?? null,
+}));
+
+jest.mock('../../../../AnchoredDialog', () => ({
+  AnchoredDialog: ({ children }: { children: any }) => <div>{children}</div>,
+}));
+
+jest.mock('../../../../shared/SecureMedia', () => ({
+  resolveSessionAssetSrc: (candidates: Array<string | undefined>) =>
+    candidates.find((candidate): candidate is string => typeof candidate === 'string') ?? null,
+  SecureImage: ({ src, alt }: { src: string; alt?: string }) => <img src={src} alt={alt ?? ''} />,
+}));
+
+jest.mock('../../../../../stores/liveStreamStore', () => ({
+  useLiveStreamStore: (selector: (state: any) => any) =>
+    selector({
+      streams: {
+        'session-view-1': {
+          'stream-1': {
+            streamId: 'stream-1',
+            kind: 'desktop',
+          },
+        },
+      },
+    }),
+}));
+
+jest.mock('../../../utils/toolPreview', () => ({
+  resolveToolPreviewFrame: jest.fn(() => ({
+    stream: null,
+    frame: {
+      type: 'visual',
+      path: '/session-assets/agent/session/view-preview.png',
+      timestamp: Date.now(),
+    },
+    streamId: 'stream-1',
+    streamIcon: null,
+    metadataLabel: 'Current view',
+  })),
 }));
 
 const renderRequest = async (element: ReactElement) => {
@@ -49,7 +88,7 @@ describe('CustomToolRequest', () => {
           },
         }}
         _meta={{
-          preview: {
+          previewPayload: {
             action: 'send_message',
             actionLabel: 'Send Message',
             previewMode: 'message',
@@ -80,7 +119,7 @@ describe('CustomToolRequest', () => {
           },
         }}
         _meta={{
-          preview: {
+          previewPayload: {
             action: 'get_history',
             actionLabel: 'Get History',
             previewMode: 'none',
@@ -129,7 +168,7 @@ describe('CustomToolRequest', () => {
           },
         }}
         _meta={{
-          preview: {
+          previewPayload: {
             action: 'send_message',
             previewMode: 'message',
             text: 'Draft ready to send',
@@ -160,7 +199,7 @@ describe('CustomToolRequest', () => {
         }}
         _meta={{
           resolvedToolId: 'custom_web_chatgpt',
-          preview: {
+          previewPayload: {
             action: 'send_message',
             previewMode: 'message',
             message: 'Ping from direct custom tool',
@@ -175,7 +214,7 @@ describe('CustomToolRequest', () => {
     await cleanup();
   });
 
-  it('renders asset pills from explicit preview metadata and opens preview dialog on click', async () => {
+  it('renders inline image previews from explicit preview metadata and opens preview dialog on click', async () => {
     const { host, cleanup } = await renderRequest(
       <CustomToolRequest
         args={{
@@ -187,7 +226,7 @@ describe('CustomToolRequest', () => {
           },
         }}
         _meta={{
-          preview: {
+          previewPayload: {
             action: 'send_message',
             previewMode: 'message',
             message: 'Use attached image',
@@ -203,20 +242,93 @@ describe('CustomToolRequest', () => {
     );
 
     expect(host.textContent).toContain('Use attached image');
-    expect(host.textContent).toContain('sample-photo.jpeg');
-
-    const pill = host.querySelector('[role="button"][title*="sample-photo.jpeg"]');
-    expect(pill).not.toBeNull();
-    if (!pill) {
+    const inlinePreviewButton = host.querySelector('button[title*="sample-photo.jpeg"]');
+    expect(inlinePreviewButton).not.toBeNull();
+    if (!inlinePreviewButton) {
       await cleanup();
-      throw new Error('Expected an attachment pill for sample-photo.jpeg');
+      throw new Error('Expected an inline image preview button for sample-photo.jpeg');
     }
 
     await act(async () => {
-      pill.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      inlinePreviewButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(host.querySelector('img')).not.toBeNull();
+
+    await cleanup();
+  });
+
+  it('renders a primary image preview inline instead of only as an attachment pill', async () => {
+    const { host, cleanup } = await renderRequest(
+      <CustomToolRequest
+        args={{
+          action: 'invoke',
+          x_aglit_tool_name: 'custom_meridian_app',
+          payload: {
+            action: 'view',
+            windowId: '978',
+          },
+        }}
+        _meta={{
+          previewPayload: {
+            action: 'view',
+            previewMode: 'message',
+            message: 'Current Meridian window preview',
+            toolDisplayName: 'Meridian',
+            asset: {
+              kind: 'image',
+              url: '/session-assets/agent/session/meridian-window.png',
+              label: 'meridian-window.png',
+            },
+          },
+        }}
+      />
+    );
+
+    const inlinePreview = host.querySelector('button img[src*="meridian-window.png"]');
+    expect(inlinePreview).not.toBeNull();
+    expect(host.textContent).toContain('Current Meridian window preview');
+    expect(host.textContent).not.toContain('Asset:');
+
+    await cleanup();
+  });
+
+  it('does not render action-only value fields as a message preview', async () => {
+    const { host, cleanup } = await renderRequest(
+      <CustomToolRequest
+        args={{
+          action: 'invoke',
+          x_aglit_tool_name: 'custom_meridian_app',
+          payload: {
+            action: 'view',
+            windowId: '978',
+          },
+        }}
+        _meta={{
+          previewPayload: {
+            action: 'view',
+            previewMode: 'none',
+            fields: [
+              {
+                name: 'action',
+                type: 'value',
+                value: 'view',
+                label: 'Action',
+              },
+              {
+                name: 'windowId',
+                type: 'value',
+                value: '978',
+                label: 'Window',
+              },
+            ],
+          },
+        }}
+      />
+    );
+
+    expect(host.textContent).not.toContain('Message:');
+    expect(host.textContent).not.toContain('view');
 
     await cleanup();
   });
@@ -231,7 +343,7 @@ describe('CustomToolRequest', () => {
       },
     } as const;
     const meta = {
-      preview: {
+      previewPayload: {
         action: 'search',
         previewMode: 'none',
         toolDisplayName: 'YouTube',
@@ -245,6 +357,31 @@ describe('CustomToolRequest', () => {
     const { host, cleanup } = await renderRequest(<CustomToolRequest args={args} _meta={meta} />);
 
     expect((host.textContent ?? '').trim()).toBe('');
+
+    await cleanup();
+  });
+
+  it('renders a fallback image preview for view requests without explicit preview assets', async () => {
+    const args = {
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_meridian_app',
+      payload: {
+        action: 'view',
+        windowId: 'meridian-main',
+      },
+    } as const;
+    const meta = {
+      resolvedToolId: 'custom_meridian_app',
+      sessionId: 'session-view-1',
+    } as const;
+
+    expect(hasRenderableCustomToolRequest(args as unknown as Record<string, unknown>, meta)).toBe(
+      true
+    );
+
+    const { host, cleanup } = await renderRequest(<CustomToolRequest args={args} _meta={meta} />);
+
+    expect(host.querySelector('button[title*="Current view"] img')).not.toBeNull();
 
     await cleanup();
   });

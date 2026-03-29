@@ -32,10 +32,12 @@ export abstract class BaseTool {
    * Defaults to the generated schema in `@aglit-ai/types` when available.
    */
   get inputSchema(): ExtendedJSONSchema {
-    return (getToolSchema(this.id)?.inputSchema as ExtendedJSONSchema | null) ?? {
-      type: 'object',
-      properties: {},
-    };
+    return (
+      (getToolSchema(this.id)?.inputSchema as ExtendedJSONSchema | null) ?? {
+        type: 'object',
+        properties: {},
+      }
+    );
   }
 
   /**
@@ -74,14 +76,20 @@ export abstract class BaseTool {
     return false;
   }
 
-  abstract execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult>;
+  abstract execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult>;
 
   /**
-   * Optional method to compute preview metadata before tool execution.
+   * Optional method to compute preview payload metadata before tool execution.
    * Used to show users what will change (e.g., file diffs) before approval.
-   * Returns additional fields to merge into the tool arguments for display.
+   * Returns previewPayload plus any additional fields to merge into the tool arguments for display.
    */
-  getToolPreview?(args: Record<string, any>, context?: ToolExecutionContext): Promise<Record<string, any> | null> | Record<string, any> | null;
+  getToolPreview?(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<Record<string, any> | null> | Record<string, any> | null;
 
   /**
    * Default validation that checks for required parameters
@@ -92,7 +100,11 @@ export abstract class BaseTool {
     if (!schema.required) return;
 
     for (const requiredField of schema.required) {
-      if (args[requiredField] === undefined || args[requiredField] === null || args[requiredField] === '') {
+      if (
+        args[requiredField] === undefined ||
+        args[requiredField] === null ||
+        args[requiredField] === ''
+      ) {
         throw new Error(`${requiredField} parameter is required`);
       }
     }
@@ -107,7 +119,11 @@ export abstract class BaseTool {
    * NOTE: For proper live stream correlation, provide windowId as second argument.
    * System tools should use 'system'. If debugging live stream issues, ensure windowId is set.
    */
-  protected createSuccessResult(data: any, messageOrWindowId?: string, message?: string): CallToolResult {
+  protected createSuccessResult(
+    data: any,
+    messageOrWindowId?: string,
+    message?: string
+  ): CallToolResult {
     // Determine if second arg is windowId or message based on whether third arg exists
     const hasWindowId = message !== undefined;
     const windowId = hasWindowId ? messageOrWindowId : undefined;
@@ -115,16 +131,20 @@ export abstract class BaseTool {
     const sanitizedData = this.stripOperationField(data);
 
     return {
-      content: [{
-        type: 'text',
-        text: resultMessage || `Tool execution successful:\n\n${JSON.stringify(sanitizedData, null, 2)}`
-      }],
+      content: [
+        {
+          type: 'text',
+          text:
+            resultMessage ||
+            `Tool execution successful:\n\n${JSON.stringify(sanitizedData, null, 2)}`,
+        },
+      ],
       isError: false,
       _meta: {
         ...(windowId && { windowId }),
         toolName: this.name,
-        result: sanitizedData
-      }
+        result: sanitizedData,
+      },
     };
   }
 
@@ -139,16 +159,18 @@ export abstract class BaseTool {
   protected createErrorResult(error: string | Error, meta?: Record<string, any>): CallToolResult {
     const errorMessage = error instanceof Error ? error.message : error;
     return {
-      content: [{
-        type: 'text',
-        text: errorMessage
-      }],
+      content: [
+        {
+          type: 'text',
+          text: errorMessage,
+        },
+      ],
       isError: true,
       _meta: {
         toolName: this.name,
         error: errorMessage,
-        ...(meta || {})
-      }
+        ...(meta || {}),
+      },
     };
   }
 

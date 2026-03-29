@@ -358,7 +358,7 @@ describe('buildExecuteToolsChildren', () => {
           {
             name: 'custom_web_chatgpt',
             callId: 'custom-child-1',
-            preview,
+            previewPayload: preview,
             arguments: {
               action: 'send_message',
               prompt: 'Draft message body',
@@ -371,8 +371,8 @@ describe('buildExecuteToolsChildren', () => {
     const children = buildExecuteToolsChildren(wrapper, 0, Date.now());
     expect(children).toHaveLength(1);
     expect(children[0]?.metadata?.nestedExecutionId).toBe('custom-child-1');
-    expect(children[0]?.arguments?.preview).toEqual(preview);
-    expect(children[0]?.metadata?.preview).toEqual(preview);
+    expect(children[0]?.arguments?.previewPayload).toEqual(preview);
+    expect(children[0]?.metadata?.previewPayload).toEqual(preview);
   });
 });
 

@@ -188,6 +188,19 @@ export interface ChatgptToolOutput {
     windowId?: string;
   };
   data?: Record<string, string>;
+  /** Structured sign-in guidance when ChatGPT requires authentication. */
+  loginHint?: {
+    /** Preferred custom tool action to complete login. */
+    action?: string;
+    /** Preferred identity provider when one is recommended. */
+    provider?: string;
+    /** Automation tab to keep using while completing login. */
+    tabId?: string;
+    /** Login or app URL to reopen if the auth page was lost. */
+    url?: string;
+    /** Human-readable login recovery hint. */
+    message?: string;
+  };
   error?: string;
 }
 

@@ -257,6 +257,23 @@ const parseSuccessfulToolPayload = (value: string): Record<string, unknown> | nu
   }
 };
 
+const parseJsonObjectPayload = (value: string): Record<string, unknown> | null => {
+  const normalized = stripToolExecutionIdSuffix(value).trim();
+  if (!normalized) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(normalized);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+};
+
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -299,7 +316,15 @@ type CustomPreviewField = {
   label?: string;
 };
 
-type CustomToolPreview = Record<string, unknown> & {
+// Custom tool preview SPI. Tools can provide this explicitly via
+// args.previewPayload/payload.previewPayload or implicitly via preview-builder.js.
+// The same shape is consumed across:
+// - approval/request previews in the chat UI
+// - custom tool response rendering
+// - the assistant reasoning dialog
+// Future custom tools should prefer this preview payload contract for user-visible text,
+// images, and attachments instead of relying on ad hoc result-only fields.
+type CustomToolPreviewPayload = Record<string, unknown> & {
   text?: string;
   markdown?: string;
   previewMode?: string;
@@ -405,16 +430,16 @@ const normalizeCustomPreviewFields = (value: unknown): CustomPreviewField[] => {
   return fields;
 };
 
-const normalizeCustomPreview = (value: unknown): CustomToolPreview | null => {
-  const preview = toRecord(value);
-  if (!preview) {
+const normalizeCustomPreviewPayload = (value: unknown): CustomToolPreviewPayload | null => {
+  const previewPayload = toRecord(value);
+  if (!previewPayload) {
     return null;
   }
 
-  const normalized: CustomToolPreview = { ...preview };
+  const normalized: CustomToolPreviewPayload = { ...previewPayload };
 
-  if (Object.prototype.hasOwnProperty.call(preview, 'asset')) {
-    const asset = normalizeCustomPreviewAsset(preview.asset);
+  if (Object.prototype.hasOwnProperty.call(previewPayload, 'asset')) {
+    const asset = normalizeCustomPreviewAsset(previewPayload.asset);
     if (asset) {
       normalized.asset = asset;
     } else {
@@ -422,8 +447,8 @@ const normalizeCustomPreview = (value: unknown): CustomToolPreview | null => {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(preview, 'attachments')) {
-    const attachments = normalizeCustomPreviewAssets(preview.attachments);
+  if (Object.prototype.hasOwnProperty.call(previewPayload, 'attachments')) {
+    const attachments = normalizeCustomPreviewAssets(previewPayload.attachments);
     if (attachments.length > 0) {
       normalized.attachments = attachments;
     } else {
@@ -431,8 +456,8 @@ const normalizeCustomPreview = (value: unknown): CustomToolPreview | null => {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(preview, 'fields')) {
-    const fields = normalizeCustomPreviewFields(preview.fields);
+  if (Object.prototype.hasOwnProperty.call(previewPayload, 'fields')) {
+    const fields = normalizeCustomPreviewFields(previewPayload.fields);
     if (fields.length > 0) {
       normalized.fields = fields;
     } else {
@@ -537,9 +562,9 @@ const normalizeCustomPreviewPresentationObjects = (
   return objects;
 };
 
-const buildPreviewFromPresentationObjects = (
+const buildPreviewPayloadFromPresentationObjects = (
   objects: CustomPreviewPresentationObject[]
-): CustomToolPreview | null => {
+): CustomToolPreviewPayload | null => {
   if (objects.length === 0) {
     return null;
   }
@@ -589,27 +614,271 @@ const buildPreviewFromPresentationObjects = (
     }
   }
 
-  const preview: CustomToolPreview = {
+  const previewPayload: CustomToolPreviewPayload = {
     previewMode: firstText || firstMarkdown ? 'message' : 'none',
     ...(fields.length > 0 ? { fields } : {}),
   };
   if (firstText) {
-    preview.text = firstText;
+    previewPayload.text = firstText;
   }
   if (firstMarkdown) {
-    preview.markdown = firstMarkdown;
+    previewPayload.markdown = firstMarkdown;
   }
   if (attachments.length === 1) {
-    preview.asset = attachments[0];
+    previewPayload.asset = attachments[0];
   } else if (attachments.length > 1) {
-    preview.attachments = attachments;
+    previewPayload.attachments = attachments;
   }
-  return preview;
+  return previewPayload;
 };
 
-type CustomToolPreviewPresentationFactory = (
+type CustomToolPreviewBuilderFactory = (
   input: Record<string, unknown>
 ) => unknown | Promise<unknown>;
+
+const CUSTOM_TOOL_PREVIEW_TEXT_KEYS = [
+  'message',
+  'prompt',
+  'query',
+  'content',
+  'text',
+  'instruction',
+  'instructions',
+  'title',
+  'subject',
+  'summary',
+  'inspectionSummary',
+  'aiReply',
+  'reply',
+  'response',
+  'error',
+] as const;
+
+const CUSTOM_TOOL_PREVIEW_ASSET_KEYS = [
+  'screenshotSessionAssetUri',
+  'screenshotPath',
+  'imageSessionAssetUri',
+  'imagePath',
+  'imageUrl',
+  'beforeSessionAssetUri',
+  'beforeLocalPath',
+  'afterSessionAssetUri',
+  'afterLocalPath',
+  'sessionAssetUri',
+  'assetUri',
+  'assetUrl',
+  'url',
+  'path',
+  'filePath',
+  'fileAssetPath',
+  'fileAssetPaths',
+  'imageFilePath',
+  'imageFilePaths',
+  'referenceImagePaths',
+  'attachments',
+  'attachment',
+  'evidence',
+  'screenshots',
+] as const;
+
+const isLikelyAssetString = (value: string): boolean => {
+  const trimmed = value.trim();
+  return (
+    /^https?:\/\//i.test(trimmed) ||
+    /^data:(image|audio|video)\//i.test(trimmed) ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('session-assets/') ||
+    trimmed.includes('/session-assets/') ||
+    /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?|pdf|mp3|wav|m4a|ogg|mp4|mov|webm|txt|json|csv)$/i.test(
+      trimmed.split('?')[0] ?? trimmed
+    )
+  );
+};
+
+const inferPreviewAssetKind = (value: string): CustomPreviewAssetKind => {
+  const normalized = value.trim().toLowerCase();
+  if (/^data:image\//.test(normalized)) return 'image';
+  if (/^data:audio\//.test(normalized)) return 'audio';
+  if (/^data:video\//.test(normalized)) return 'video';
+  if (/\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|tiff?)($|[?#])/i.test(normalized)) {
+    return 'image';
+  }
+  if (/\.(mp3|wav|m4a|ogg)($|[?#])/i.test(normalized)) {
+    return 'audio';
+  }
+  if (/\.(mp4|mov|webm)($|[?#])/i.test(normalized)) {
+    return 'video';
+  }
+  return 'file';
+};
+
+const pushPreviewAssetCandidate = (
+  source: unknown,
+  candidates: CustomPreviewAsset[],
+  seen: Set<string>,
+  label?: string
+): void => {
+  if (typeof source === 'string') {
+    const trimmed = source.trim();
+    if (!trimmed || !isLikelyAssetString(trimmed) || seen.has(trimmed)) {
+      return;
+    }
+    seen.add(trimmed);
+    candidates.push({
+      kind: inferPreviewAssetKind(trimmed),
+      url: trimmed,
+      ...(label ? { label } : {}),
+    });
+    return;
+  }
+
+  if (Array.isArray(source)) {
+    for (const entry of source) {
+      pushPreviewAssetCandidate(entry, candidates, seen, label);
+    }
+    return;
+  }
+
+  const record = toRecord(source);
+  if (!record) {
+    return;
+  }
+
+  const candidateLabel =
+    toOptionalString(record.label) ??
+    toOptionalString(record.name) ??
+    toOptionalString(record.fileName) ??
+    label;
+  for (const key of ['url', 'uri', 'src', 'path', 'filePath', 'file_path', 'sessionAssetUri']) {
+    if (record[key] !== undefined) {
+      pushPreviewAssetCandidate(record[key], candidates, seen, candidateLabel ?? undefined);
+    }
+  }
+};
+
+const collectPreviewAssetsFromRecord = (
+  record: Record<string, unknown>,
+  options?: { preferLastImage?: boolean }
+): CustomPreviewAsset[] => {
+  const candidates: CustomPreviewAsset[] = [];
+  const seen = new Set<string>();
+
+  const visit = (value: unknown, depth: number, label?: string): void => {
+    if (depth > 2) {
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        visit(entry, depth + 1, label);
+      }
+      return;
+    }
+    if (typeof value === 'string') {
+      pushPreviewAssetCandidate(value, candidates, seen, label);
+      return;
+    }
+    const nested = toRecord(value);
+    if (!nested) {
+      return;
+    }
+    for (const [key, entry] of Object.entries(nested)) {
+      if (
+        CUSTOM_TOOL_PREVIEW_ASSET_KEYS.includes(
+          key as (typeof CUSTOM_TOOL_PREVIEW_ASSET_KEYS)[number]
+        )
+      ) {
+        pushPreviewAssetCandidate(entry, candidates, seen, label ?? key);
+      } else if (/(screenshot|image|asset|attachment|file|audio|video)/i.test(key)) {
+        visit(entry, depth + 1, label ?? key);
+      }
+    }
+  };
+
+  for (const key of CUSTOM_TOOL_PREVIEW_ASSET_KEYS) {
+    if (record[key] !== undefined) {
+      visit(record[key], 0, key);
+    }
+  }
+
+  if (options?.preferLastImage) {
+    const lastImage = [...candidates].reverse().find(asset => asset.kind === 'image');
+    if (lastImage) {
+      return [lastImage, ...candidates.filter(asset => asset.url !== lastImage.url)];
+    }
+  }
+
+  return candidates;
+};
+
+const buildGenericRequestPreviewPayload = (
+  args: Record<string, unknown>
+): CustomToolPreviewPayload | null => {
+  const input = extractCustomPreviewInput(args);
+  const action = toOptionalString(input.action);
+  const text =
+    CUSTOM_TOOL_PREVIEW_TEXT_KEYS.map(key => toOptionalString(input[key])).find(
+      (value): value is string => Boolean(value)
+    ) ?? null;
+  const assets = collectPreviewAssetsFromRecord(input);
+  const fields: CustomPreviewField[] = [];
+
+  if (action) {
+    fields.push({
+      name: 'action',
+      type: 'value',
+      label: 'Action',
+      value: action,
+    });
+  }
+  if (text) {
+    fields.push({
+      name: 'message',
+      type: 'text',
+      label: 'Message',
+      value: text,
+    });
+  }
+  if (assets.length > 1) {
+    fields.push({
+      name: 'attachments',
+      type: 'asset',
+      label: 'Attachments',
+      value: assets,
+    });
+  }
+
+  if (!text && assets.length === 0 && fields.length === 0) {
+    return null;
+  }
+
+  return {
+    ...(text ? { text } : {}),
+    ...(fields.length > 0 ? { fields } : {}),
+    ...(assets[0] ? { asset: assets[0] } : {}),
+    ...(assets.length > 1 ? { attachments: assets.slice(1) } : {}),
+  };
+};
+
+const buildResultPreviewPayload = (
+  result: Record<string, unknown>,
+  options?: { preferLastImage?: boolean }
+): CustomToolPreviewPayload | null => {
+  const text =
+    CUSTOM_TOOL_PREVIEW_TEXT_KEYS.map(key => toOptionalString(result[key])).find(
+      (value): value is string => Boolean(value)
+    ) ?? null;
+  const assets = collectPreviewAssetsFromRecord(result, options);
+
+  if (!text && assets.length === 0) {
+    return null;
+  }
+
+  return {
+    ...(text ? { text } : {}),
+    ...(assets[0] ? { asset: assets[0] } : {}),
+    ...(assets.length > 1 ? { attachments: assets.slice(1) } : {}),
+  };
+};
 
 /** Metadata structure for action tools from tool packages (tools, app-tools, device-tools) */
 interface ActionToolMetadata {
@@ -700,7 +969,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
   private actionToolDirectories: Map<string, string> = new Map();
   private actionToolOauthProviderIds: Map<string, string> = new Map();
-  private actionToolPreviewFactories: Map<string, CustomToolPreviewPresentationFactory | null> =
+  private actionToolPreviewFactories: Map<string, CustomToolPreviewBuilderFactory | null> =
     new Map();
   private actionToolsInitialized = false;
   private actionToolsMetadataSignature = '';
@@ -989,7 +1258,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   private resolveActionToolPreviewModulePathForDirectory(toolDirectory: string): string | null {
-    const directPath = path.join(toolDirectory, 'preview-presentation.js');
+    const directPath = path.join(toolDirectory, 'preview-builder.js');
     if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
       return directPath;
     }
@@ -999,7 +1268,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       return null;
     }
 
-    const peerDistPath = path.join(peerDistDirectory, 'preview-presentation.js');
+    const peerDistPath = path.join(peerDistDirectory, 'preview-builder.js');
     if (fs.existsSync(peerDistPath) && fs.statSync(peerDistPath).isFile()) {
       return peerDistPath;
     }
@@ -1024,9 +1293,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return null;
   }
 
-  private async resolveActionToolPreviewFactory(
+  private async resolveActionToolPreviewBuilder(
     toolId: string
-  ): Promise<CustomToolPreviewPresentationFactory | null> {
+  ): Promise<CustomToolPreviewBuilderFactory | null> {
     if (this.actionToolPreviewFactories.has(toolId)) {
       const cachedFactory = this.actionToolPreviewFactories.get(toolId);
       if (typeof cachedFactory === 'function') {
@@ -1046,7 +1315,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const resolvedPreviewModulePath =
       previewModulePath ?? this.resolveActionToolPreviewModulePathByToolId(toolId);
     if (!resolvedPreviewModulePath) {
-      previewDebugLog('No preview-presentation module found', { toolId, actionToolDirectory });
+      previewDebugLog('No preview-builder module found', { toolId, actionToolDirectory });
       this.actionToolPreviewFactories.set(toolId, null);
       return null;
     }
@@ -1054,27 +1323,27 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     try {
       const loaded = (await import(pathToFileURL(resolvedPreviewModulePath).href)) as
         | {
-            getPreviewPresentation?: unknown;
+            getPreviewBuilder?: unknown;
             default?: unknown;
           }
         | undefined;
       const directFactory =
-        loaded && typeof loaded.getPreviewPresentation === 'function'
-          ? (loaded.getPreviewPresentation as CustomToolPreviewPresentationFactory)
+        loaded && typeof loaded.getPreviewBuilder === 'function'
+          ? (loaded.getPreviewBuilder as CustomToolPreviewBuilderFactory)
           : null;
       const defaultFactory =
         !directFactory && loaded && typeof loaded.default === 'function'
-          ? (loaded.default as CustomToolPreviewPresentationFactory)
+          ? (loaded.default as CustomToolPreviewBuilderFactory)
           : null;
       const nestedDefaultFactory =
         !directFactory &&
         !defaultFactory &&
         loaded &&
         toRecord(loaded.default) &&
-        typeof (toRecord(loaded.default) as Record<string, unknown>).getPreviewPresentation ===
+        typeof (toRecord(loaded.default) as Record<string, unknown>).getPreviewBuilder ===
           'function'
           ? ((toRecord(loaded.default) as Record<string, unknown>)
-              .getPreviewPresentation as CustomToolPreviewPresentationFactory)
+              .getPreviewBuilder as CustomToolPreviewBuilderFactory)
           : null;
       const resolvedFactory = directFactory ?? defaultFactory ?? nestedDefaultFactory;
       previewDebugLog('Resolved preview factory', {
@@ -1091,26 +1360,31 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
   }
 
-  private async buildActionToolPresentationPreview(
+  private async buildActionToolPreviewPayload(
     toolId: string,
     args: Record<string, unknown>
-  ): Promise<CustomToolPreview | null> {
-    const previewFactory = await this.resolveActionToolPreviewFactory(toolId);
-    if (!previewFactory) {
-      previewDebugLog('Skipping preview build: no preview factory', { toolId });
-      return null;
+  ): Promise<CustomToolPreviewPayload | null> {
+    const previewBuilder = await this.resolveActionToolPreviewBuilder(toolId);
+    if (!previewBuilder) {
+      return buildGenericRequestPreviewPayload(args);
     }
 
     try {
       const previewInput = extractCustomPreviewInput(args);
-      previewDebugLog('Calling getPreviewPresentation', {
+      previewDebugLog('Calling getPreviewBuilder', {
         toolId,
         action: typeof previewInput.action === 'string' ? previewInput.action : '(missing)',
         keys: Object.keys(previewInput).slice(0, 20),
       });
-      const presentationResult = await previewFactory(previewInput);
+      // preview-builder.js is the UI-facing SPI for custom tools. Its output should
+      // describe the user-visible proof for the action using structured previewPayload
+      // fields/assets
+      // so both request/approval cards and response/reasoning renderers can stay deterministic.
+      const presentationResult = await previewBuilder(previewInput);
       const objects = normalizeCustomPreviewPresentationObjects(presentationResult);
-      const built = buildPreviewFromPresentationObjects(objects);
+      const built =
+        buildPreviewPayloadFromPresentationObjects(objects) ??
+        buildGenericRequestPreviewPayload(args);
       previewDebugLog('Preview presentation result', {
         toolId,
         objectCount: objects.length,
@@ -1123,7 +1397,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       return built;
     } catch (error) {
       console.warn(`[ACTION-TOOLS] Preview presentation failed for ${toolId}:`, error);
-      return null;
+      return buildGenericRequestPreviewPayload(args);
     }
   }
 
@@ -1835,7 +2109,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         const descriptorStats = fs.statSync(descriptorPath);
         const mainJsPath = path.join(toolRoot, 'main.js');
         const mainTsPath = path.join(toolRoot, 'main.ts');
-        const previewModulePath = path.join(toolRoot, 'preview-presentation.js');
+        const previewModulePath = path.join(toolRoot, 'preview-builder.js');
         const mainJsStats = fs.existsSync(mainJsPath) ? fs.statSync(mainJsPath) : null;
         const mainTsStats = fs.existsSync(mainTsPath) ? fs.statSync(mainTsPath) : null;
         const previewModuleStats = fs.existsSync(previewModulePath)
@@ -2400,30 +2674,34 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const topLevelArgs = toRecord(args) ?? {};
     const payload = toRecord(topLevelArgs.payload);
 
-    const topLevelPreview = normalizeCustomPreview(topLevelArgs.preview);
-    const payloadPreview = normalizeCustomPreview(payload?.preview);
-    const previewSources = [topLevelPreview, payloadPreview].filter(
-      (preview): preview is CustomToolPreview => preview !== null
+    const topLevelPreviewPayload = normalizeCustomPreviewPayload(
+      topLevelArgs.previewPayload ?? topLevelArgs.preview
+    );
+    const payloadPreviewPayload = normalizeCustomPreviewPayload(
+      payload?.previewPayload ?? payload?.preview
+    );
+    const previewPayloadSources = [topLevelPreviewPayload, payloadPreviewPayload].filter(
+      (previewPayload): previewPayload is CustomToolPreviewPayload => previewPayload !== null
     );
 
-    if (previewSources.length > 1) {
-      previewDebugLog('Rejected preview: multiple explicit preview sources', {
+    if (previewPayloadSources.length > 1) {
+      previewDebugLog('Rejected preview payload: multiple explicit sources', {
         toolName: normalizedToolName,
       });
       return null;
     }
 
-    let explicitPreview: CustomToolPreview | null =
-      previewSources.length === 1 ? previewSources[0] : null;
-    if (!explicitPreview) {
+    let explicitPreviewPayload: CustomToolPreviewPayload | null =
+      previewPayloadSources.length === 1 ? previewPayloadSources[0] : null;
+    if (!explicitPreviewPayload) {
       await this.refreshActionToolsCacheIfStale();
-      explicitPreview = await this.buildActionToolPresentationPreview(
+      explicitPreviewPayload = await this.buildActionToolPreviewPayload(
         normalizedToolName,
         topLevelArgs
       );
     }
-    if (!explicitPreview) {
-      previewDebugLog('No preview generated', {
+    if (!explicitPreviewPayload) {
+      previewDebugLog('No preview payload generated', {
         toolName: normalizedToolName,
         action:
           typeof (payload?.action ?? topLevelArgs.action) === 'string'
@@ -2435,20 +2713,22 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     previewDebugLog('Returning preview metadata', {
       toolName: normalizedToolName,
-      previewMode: explicitPreview.previewMode ?? null,
-      fieldCount: Array.isArray(explicitPreview.fields) ? explicitPreview.fields.length : 0,
-      hasAsset: Boolean(explicitPreview.asset),
-      attachmentCount: Array.isArray(explicitPreview.attachments)
-        ? explicitPreview.attachments.length
+      previewMode: explicitPreviewPayload.previewMode ?? null,
+      fieldCount: Array.isArray(explicitPreviewPayload.fields)
+        ? explicitPreviewPayload.fields.length
+        : 0,
+      hasAsset: Boolean(explicitPreviewPayload.asset),
+      attachmentCount: Array.isArray(explicitPreviewPayload.attachments)
+        ? explicitPreviewPayload.attachments.length
         : 0,
     });
 
     return {
-      preview: {
+      previewPayload: {
         kind: 'custom_tool',
         toolName: normalizedToolName,
         toolDisplayName: customTool.tool.name || normalizedToolName,
-        ...explicitPreview,
+        ...explicitPreviewPayload,
       },
     };
   }
@@ -3454,12 +3734,35 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       typeof customTool.tool.website === 'string' && customTool.tool.website.trim().length > 0
         ? customTool.tool.website.trim()
         : undefined;
+    const executionContent = Array.isArray(executionResult.content)
+      ? (executionResult.content as Array<Record<string, unknown>>)
+      : [];
+    const firstTextContent = executionContent.find(
+      (entry: Record<string, unknown>) =>
+        entry && entry.type === 'text' && Object.prototype.hasOwnProperty.call(entry, 'text')
+    ) as { text?: unknown } | undefined;
+    const parsedResultRecord =
+      typeof firstTextContent?.text === 'string'
+        ? parseJsonObjectPayload(firstTextContent.text)
+        : null;
+    const nestedResultRecord = toRecord(parsedResultRecord?.result) ?? parsedResultRecord;
+    const previewPayload =
+      normalizeCustomPreviewPayload(
+        parsedResultRecord?.previewPayload ??
+          parsedResultRecord?.preview ??
+          nestedResultRecord?.previewPayload ??
+          nestedResultRecord?.preview
+      ) ??
+      (nestedResultRecord
+        ? buildResultPreviewPayload(nestedResultRecord, { preferLastImage: true })
+        : null);
     return {
       ...executionResult,
       _meta: {
         ...existingMeta,
         displayName: customTool.tool.name || customTool.id,
         resolvedToolId: customTool.id,
+        ...(previewPayload ? { previewPayload } : {}),
         ...(customToolAppIcon ? { appIcon: customToolAppIcon } : {}),
         ...(customToolWebsite ? { website: customToolWebsite } : {}),
       },

@@ -1,8 +1,13 @@
-import { memo } from 'react';
+import {
+  SecureAudio,
+  SecureImage,
+  SecureVideo,
+  fetchTextWithSignedHeaders,
+} from '@/components/shared/SecureMedia';
+
+import { memo, useEffect, useState } from 'react';
 
 import { File as FileIcon } from 'lucide-react';
-
-import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
 
 type FilePreviewKind =
   | 'image'
@@ -79,6 +84,8 @@ export interface FilePreviewSurfaceProps {
   maxHeightClassName?: string;
 }
 
+const MAX_TEXT_PREVIEW_CHARS = 16_000;
+
 export const FilePreviewSurface = memo(function FilePreviewSurface({
   filePath,
   sourceUrl,
@@ -87,10 +94,53 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   maxHeightClassName = 'max-h-[180px]',
 }: FilePreviewSurfaceProps) {
   const kind = inferPreviewKind(filePath, mimeType);
+  const [textContent, setTextContent] = useState<string | null>(null);
+  const [textPreviewState, setTextPreviewState] = useState<'idle' | 'loading' | 'ready' | 'error'>(
+    'idle'
+  );
 
   const containerClass = `overflow-hidden rounded-lg border border-slate-800/70 bg-slate-950/70 ${className ?? ''}`;
   const markdownContainerClass = `overflow-hidden rounded-lg border border-slate-800/70 ${className ?? ''}`;
   const mediaClass = `h-auto w-full object-contain bg-slate-900 ${maxHeightClassName}`;
+
+  useEffect(() => {
+    let isActive = true;
+
+    if (!sourceUrl || (kind !== 'text' && kind !== 'markdown')) {
+      setTextPreviewState('idle');
+      setTextContent(null);
+      return () => {
+        isActive = false;
+      };
+    }
+
+    setTextPreviewState('loading');
+    setTextContent(null);
+
+    void fetchTextWithSignedHeaders(sourceUrl)
+      .then(content => {
+        if (!isActive) {
+          return;
+        }
+        const normalized =
+          content.length > MAX_TEXT_PREVIEW_CHARS
+            ? `${content.slice(0, MAX_TEXT_PREVIEW_CHARS)}\n...`
+            : content;
+        setTextContent(normalized);
+        setTextPreviewState('ready');
+      })
+      .catch(() => {
+        if (!isActive) {
+          return;
+        }
+        setTextPreviewState('error');
+        setTextContent(null);
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [kind, sourceUrl]);
 
   if (!sourceUrl) {
     return null;
@@ -125,7 +175,11 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   if (kind === 'pdf') {
     return (
       <div className={containerClass}>
-        <iframe src={sourceUrl} className={`w-full ${maxHeightClassName} border-0`} title="PDF preview" />
+        <iframe
+          src={sourceUrl}
+          className={`w-full ${maxHeightClassName} border-0`}
+          title="PDF preview"
+        />
       </div>
     );
   }
@@ -133,12 +187,26 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   if (kind === 'markdown') {
     return (
       <div className={markdownContainerClass}>
-        <iframe
-          src={sourceUrl}
-          className={`w-full ${maxHeightClassName} border-0 invert`}
-          style={{ filter: 'invert(1) hue-rotate(180deg)' }}
-          title={filePath || 'Markdown preview'}
-        />
+        {textPreviewState === 'ready' && textContent !== null ? (
+          <pre
+            className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-slate-200 ${maxHeightClassName}`}
+          >
+            {textContent}
+          </pre>
+        ) : textPreviewState === 'loading' ? (
+          <div
+            className={`flex w-full items-center justify-center text-xs text-slate-500 ${maxHeightClassName}`}
+          >
+            Loading preview...
+          </div>
+        ) : (
+          <div
+            className={`flex w-full items-center justify-center gap-2 text-xs text-slate-500 ${maxHeightClassName}`}
+          >
+            <FileIcon className="h-4 w-4" />
+            Preview unavailable
+          </div>
+        )}
       </div>
     );
   }
@@ -146,18 +214,35 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   if (kind === 'text') {
     return (
       <div className={containerClass}>
-        <iframe
-          src={sourceUrl}
-          className={`w-full ${maxHeightClassName} border-0`}
-          title={filePath || 'Text preview'}
-        />
+        {textPreviewState === 'ready' && textContent !== null ? (
+          <pre
+            className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-slate-200 ${maxHeightClassName}`}
+          >
+            {textContent}
+          </pre>
+        ) : textPreviewState === 'loading' ? (
+          <div
+            className={`flex w-full items-center justify-center text-xs text-slate-500 ${maxHeightClassName}`}
+          >
+            Loading preview...
+          </div>
+        ) : (
+          <div
+            className={`flex w-full items-center justify-center gap-2 text-xs text-slate-500 ${maxHeightClassName}`}
+          >
+            <FileIcon className="h-4 w-4" />
+            Preview unavailable
+          </div>
+        )}
       </div>
     );
   }
 
   return (
     <div className={containerClass}>
-      <div className={`flex w-full items-center justify-center gap-2 text-xs text-slate-500 ${maxHeightClassName}`}>
+      <div
+        className={`flex w-full items-center justify-center gap-2 text-xs text-slate-500 ${maxHeightClassName}`}
+      >
         <FileIcon className="h-4 w-4" />
         Preview unavailable
       </div>

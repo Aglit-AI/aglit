@@ -135,15 +135,6 @@ export class DesktopClickTool extends BaseDesktopTool {
     if (hasScreenshotW !== hasScreenshotH) {
       throw new Error('screenshotWidth and screenshotHeight must both be provided together');
     }
-    // For window-relative coordinate clicks, require the screenshot dimensions so coordinates
-    // can be scaled from the model's view resolution to the actual window resolution.
-    const isScreenCoords = args.coordinateSystem === 'screen';
-    if (!isDesktopTarget && !isScreenCoords && !hasScreenshotW) {
-      throw new Error(
-        'screenshotWidth and screenshotHeight are required for window-relative clicks. ' +
-          'Pass the pixel dimensions of the screenshot image the coordinates were read from.'
-      );
-    }
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {

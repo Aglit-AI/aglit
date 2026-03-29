@@ -1,10 +1,12 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 
+import { useLiveStreamStore } from '../../../../../stores/liveStreamStore';
 import { AnchoredDialog } from '../../../../AnchoredDialog';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { AttachmentPill } from '../../../shared/AttachmentPill';
+import { resolveToolPreviewFrame } from '../../../utils/toolPreview';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
@@ -52,6 +54,8 @@ type PreviewField = {
 };
 
 type ResolvedPreviewAsset = PreviewAsset & { resolvedUrl: string };
+
+const MESSAGE_LIKE_FIELD_NAMES = new Set(['message', 'prompt', 'text', 'content', 'question']);
 
 const coercePreviewAsset = (value: unknown): PreviewAsset | null => {
   const direct = toOptionalString(value);
@@ -148,6 +152,17 @@ const coercePreviewFields = (value: unknown): PreviewField[] => {
     .filter((field): field is PreviewField => Boolean(field));
 };
 
+const resolvePreviewMessageFromFields = (previewFields: PreviewField[]): string | null =>
+  previewFields
+    .filter(field => {
+      if (field.type === 'text' || field.type === 'markdown') {
+        return true;
+      }
+      return field.type === 'value' && MESSAGE_LIKE_FIELD_NAMES.has(field.name.toLowerCase());
+    })
+    .map(field => toOptionalString(field.value))
+    .find((value): value is string => Boolean(value)) ?? null;
+
 const getAssetDisplayName = (asset: ResolvedPreviewAsset): string => {
   if (asset.label && asset.label.trim().length > 0) {
     return asset.label;
@@ -160,22 +175,87 @@ const getAssetDisplayName = (asset: ResolvedPreviewAsset): string => {
   return asset.resolvedUrl;
 };
 
+const getResolvedToolId = (
+  argsInput: Record<string, unknown>,
+  metaInput?: Record<string, unknown> | undefined
+): string => {
+  return (
+    toOptionalString(metaInput?.resolvedToolId) ??
+    toOptionalString(metaInput?.toolName) ??
+    toOptionalString(metaInput?.previewPayload && toRecord(metaInput.previewPayload)?.toolName) ??
+    toOptionalString(metaInput?.preview && toRecord(metaInput.preview)?.toolName) ??
+    toOptionalString(argsInput.x_aglit_tool_name) ??
+    ''
+  );
+};
+
+const getPreviewArgsRecord = (argsInput: Record<string, unknown>): Record<string, unknown> => {
+  const payload = toRecord(argsInput.payload);
+  return payload ?? argsInput;
+};
+
+const isViewPreviewRequest = (
+  argsInput: Record<string, unknown>,
+  metaInput?: Record<string, unknown> | undefined
+): boolean => {
+  const previewArgs = getPreviewArgsRecord(argsInput);
+  const action =
+    toOptionalString(previewArgs.action) ??
+    toOptionalString(metaInput?.action) ??
+    toOptionalString(metaInput?.previewPayload && toRecord(metaInput.previewPayload)?.action) ??
+    toOptionalString(metaInput?.preview && toRecord(metaInput.preview)?.action);
+  return action?.trim().toLowerCase() === 'view';
+};
+
+const resolveFallbackRequestPreviewAsset = (
+  argsInput: Record<string, unknown>,
+  metaInput: Record<string, unknown> | undefined,
+  streams: unknown[]
+): PreviewAsset | null => {
+  const resolvedToolId = getResolvedToolId(argsInput, metaInput).toLowerCase();
+  if (!resolvedToolId || !isViewPreviewRequest(argsInput, metaInput)) {
+    return null;
+  }
+
+  const previewResolution = resolveToolPreviewFrame({
+    normalizedToolId: resolvedToolId,
+    args: getPreviewArgsRecord(argsInput),
+    metadata: metaInput,
+    executionId:
+      toOptionalString(metaInput?.toolExecutionId) ??
+      toOptionalString(metaInput?.toolUseId) ??
+      toOptionalString(metaInput?.callId) ??
+      null,
+    streams: streams as Parameters<typeof resolveToolPreviewFrame>[0]['streams'],
+  });
+  const path = previewResolution.frame?.path;
+  if (!path) {
+    return null;
+  }
+
+  return {
+    kind: 'image',
+    url: path,
+    label: previewResolution.metadataLabel ?? 'Current view',
+  };
+};
+
 export const hasRenderableCustomToolRequest = (
   argsInput: Record<string, unknown>,
   metaInput?: Record<string, unknown> | undefined
 ): boolean => {
-  const preview = toRecord(metaInput?.preview) ?? toRecord(argsInput.preview);
+  const preview =
+    toRecord(metaInput?.previewPayload) ??
+    toRecord(metaInput?.preview) ??
+    toRecord(argsInput.previewPayload) ??
+    toRecord(argsInput.preview);
   const hasExplicitPreview = Boolean(preview);
   const previewFields = coercePreviewFields(preview?.fields);
   const previewMessage =
     toOptionalString(preview?.text) ??
     toOptionalString(preview?.markdown) ??
     toOptionalString(preview?.message);
-  const previewMessageFromFields =
-    previewFields
-      .filter(field => field.type === 'text' || field.type === 'value' || field.type === 'markdown')
-      .map(field => toOptionalString(field.value))
-      .find((value): value is string => Boolean(value)) ?? null;
+  const previewMessageFromFields = resolvePreviewMessageFromFields(previewFields);
   const previewAssetsFromFields = previewFields
     .filter(field => field.type === 'asset')
     .flatMap(field => coercePreviewAssets(field.value));
@@ -194,18 +274,36 @@ export const hasRenderableCustomToolRequest = (
   })();
 
   const messagePreview = previewMessage ?? previewMessageFromFields;
-  return hasExplicitPreview && (Boolean(messagePreview) || previewAssets.length > 0);
+  if (hasExplicitPreview && (Boolean(messagePreview) || previewAssets.length > 0)) {
+    return true;
+  }
+
+  if (!isViewPreviewRequest(argsInput, metaInput)) {
+    return false;
+  }
+
+  const sessionId =
+    toOptionalString(metaInput?.sessionId) ??
+    toOptionalString(getPreviewArgsRecord(argsInput).sessionId);
+  return Boolean(sessionId && getResolvedToolId(argsInput, metaInput));
 };
 
 /** Request preview for p1_custom - renders only explicit preview presentation content */
 export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
-  const preview = toRecord(_meta?.preview) ?? toRecord((args as Record<string, unknown>).preview);
+  const argsRecord = (args as Record<string, unknown>) ?? {};
+  const metaRecord = toRecord(_meta) ?? undefined;
+  const preview =
+    toRecord(metaRecord?.previewPayload) ??
+    toRecord(metaRecord?.preview) ??
+    toRecord(argsRecord.previewPayload) ??
+    toRecord(argsRecord.preview);
   const previewFields = coercePreviewFields(preview?.fields);
   const previewAgentId =
-    toOptionalString(_meta?.agentId) ?? toOptionalString((args as Record<string, unknown>).agentId);
+    toOptionalString(metaRecord?.agentId) ?? toOptionalString(argsRecord.agentId);
   const previewSessionId =
-    toOptionalString(_meta?.sessionId) ??
-    toOptionalString((args as Record<string, unknown>).sessionId);
+    toOptionalString(metaRecord?.sessionId) ??
+    toOptionalString(getPreviewArgsRecord(argsRecord).sessionId) ??
+    toOptionalString(argsRecord.sessionId);
   const previewHostFileContext =
     previewAgentId && previewSessionId
       ? { agentId: previewAgentId, sessionId: previewSessionId }
@@ -214,11 +312,7 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
     toOptionalString(preview?.text) ??
     toOptionalString(preview?.markdown) ??
     toOptionalString(preview?.message);
-  const previewMessageFromFields =
-    previewFields
-      .filter(field => field.type === 'text' || field.type === 'value' || field.type === 'markdown')
-      .map(field => toOptionalString(field.value))
-      .find((value): value is string => Boolean(value)) ?? null;
+  const previewMessageFromFields = resolvePreviewMessageFromFields(previewFields);
   const previewAssetsFromFields = previewFields
     .filter(field => field.type === 'asset')
     .flatMap(field => coercePreviewAssets(field.value));
@@ -235,26 +329,47 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
     }
     return [] as PreviewAsset[];
   })();
-  const resolvedPreviewAssets: ResolvedPreviewAsset[] = previewAssets.map(asset => ({
+  const sessionStreamMap = useLiveStreamStore(state =>
+    previewSessionId ? (state.streams[previewSessionId] ?? null) : null
+  );
+  const sessionStreams = useMemo(
+    () => (sessionStreamMap ? Object.values(sessionStreamMap) : []),
+    [sessionStreamMap]
+  );
+  const fallbackPreviewAsset = useMemo(
+    () =>
+      previewAssets.length === 0
+        ? resolveFallbackRequestPreviewAsset(argsRecord, metaRecord, sessionStreams)
+        : null,
+    [argsRecord, metaRecord, previewAssets.length, sessionStreams]
+  );
+  const resolvedPreviewAssets: ResolvedPreviewAsset[] = [
+    ...previewAssets,
+    ...(fallbackPreviewAsset ? [fallbackPreviewAsset] : []),
+  ].map(asset => ({
     ...asset,
     resolvedUrl:
       resolveSessionAssetSrc([asset.url], { hostFileContext: previewHostFileContext }) ?? asset.url,
   }));
+  const primaryInlinePreviewAsset =
+    resolvedPreviewAssets.find(asset => asset.kind === 'image') ?? null;
+  const attachmentPreviewAssets = primaryInlinePreviewAsset
+    ? resolvedPreviewAssets.filter(
+        asset => asset.resolvedUrl !== primaryInlinePreviewAsset.resolvedUrl
+      )
+    : resolvedPreviewAssets;
   const [selectedAsset, setSelectedAsset] = useState<ResolvedPreviewAsset | null>(null);
 
   const messagePreview = previewMessage ?? previewMessageFromFields;
-  const hasRenderableRequestContent = hasRenderableCustomToolRequest(
-    args as Record<string, unknown>,
-    (_meta as Record<string, unknown> | undefined) ?? undefined
-  );
+  const hasRenderableRequestContent = Boolean(messagePreview) || resolvedPreviewAssets.length > 0;
   useEffect(() => {
     if (!isToolApprovalDebugEnabled()) {
       return;
     }
     const resolvedToolId =
-      toOptionalString(_meta?.resolvedToolId) ??
+      toOptionalString(metaRecord?.resolvedToolId) ??
       toOptionalString(preview?.toolName) ??
-      toOptionalString((args as Record<string, unknown>).x_aglit_tool_name) ??
+      toOptionalString(argsRecord.x_aglit_tool_name) ??
       '';
     const normalizedToolId = resolvedToolId.toLowerCase();
     if (
@@ -268,16 +383,16 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
     console.warn(
       `[ToolApprovalDebug][CustomToolRequest] ${JSON.stringify({
         resolvedToolId,
-        action: toOptionalString(args.action)?.toLowerCase() ?? null,
+        action: toOptionalString(argsRecord.action)?.toLowerCase() ?? null,
         hasExplicitPreview: Boolean(preview),
         hasPreviewMessage: Boolean(messagePreview),
         previewMessageLength: messagePreview ? messagePreview.length : 0,
         assetCount: resolvedPreviewAssets.length,
-        argsKeys: Object.keys(args as Record<string, unknown>).slice(0, 20),
+        argsKeys: Object.keys(argsRecord).slice(0, 20),
         previewKeys: preview ? Object.keys(preview).slice(0, 20) : [],
       })}`
     );
-  }, [_meta, args, messagePreview, preview, resolvedPreviewAssets.length]);
+  }, [argsRecord, messagePreview, metaRecord, preview, resolvedPreviewAssets.length]);
 
   const renderAssetPills = (assets: ResolvedPreviewAsset[]) => (
     <div className="space-y-1">
@@ -367,7 +482,24 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
                   </pre>
                 </div>
               ) : null}
-              {resolvedPreviewAssets.length > 0 ? renderAssetPills(resolvedPreviewAssets) : null}
+              {primaryInlinePreviewAsset ? (
+                <button
+                  type="button"
+                  className="block w-full overflow-hidden rounded border border-slate-700/70 bg-slate-950/70 transition hover:border-slate-500"
+                  onClick={() => setSelectedAsset(primaryInlinePreviewAsset)}
+                  title={getAssetDisplayName(primaryInlinePreviewAsset)}
+                >
+                  <SecureImage
+                    src={primaryInlinePreviewAsset.resolvedUrl}
+                    alt={getAssetDisplayName(primaryInlinePreviewAsset)}
+                    className="max-h-[220px] w-full object-contain"
+                    loading="lazy"
+                  />
+                </button>
+              ) : null}
+              {attachmentPreviewAssets.length > 0
+                ? renderAssetPills(attachmentPreviewAssets)
+                : null}
             </div>
           </div>
         </div>

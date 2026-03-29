@@ -2259,10 +2259,10 @@ export class ChatHistoryService {
             const appIcon = presentation.appIcon ?? undefined;
             const preview =
               metadata &&
-              metadata.preview &&
-              typeof metadata.preview === 'object' &&
-              !Array.isArray(metadata.preview)
-                ? (metadata.preview as Record<string, unknown>)
+              (metadata.previewPayload || metadata.preview) &&
+              typeof (metadata.previewPayload || metadata.preview) === 'object' &&
+              !Array.isArray(metadata.previewPayload || metadata.preview)
+                ? ((metadata.previewPayload || metadata.preview) as Record<string, unknown>)
                 : undefined;
             const pausedTool: NonNullable<SessionPausedAction['tool']> = {
               name: presentation.resolvedToolId || execution.toolName || 'Tool',

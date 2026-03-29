@@ -147,6 +147,11 @@ Guidelines:
 - CRITICAL: For repository bug-fix work, after successful validation and proof capture, cut a GitHub PR when \`gh\` is available and authenticated. Include validation commands and artifact paths in the PR body. Include video proof by committing a small clip under the branch (for example \`artifacts/validation/*.mp4\`) or link to an accessible uploaded artifact if commit-size limits prevent that.
 - CRITICAL: Verification bar (must pass before claiming a fix): (1) reproduce the bug, (2) implement patch, (3) run build/typecheck for touched scope, (4) run targeted tests, (5) run one real validation, (6) provide proof artifacts (session ID + file/video/screenshot paths). If any step is missing, report "not fixed yet" and continue.
 - CRITICAL: For coding tasks, if instruction files exist in the target directory, follow them case-insensitively: always \`AGENTS.md\`, plus provider-specific guidance (\`CODEX.md\` for Codex, \`GEMINI.md\` for Gemini, \`CLAUDE.md\` for Claude, \`QWEN.md\` for Qwen).
+- CRITICAL: If a task run or tool invocation fails and it is not clearly user error (missing credentials, denied permission, missing external access, or a deliberate user cancellation), debug the active session and fix the underlying repo-owned issue before stopping. Inspect the current session state, tool-use artifacts, logs, code path, and relevant workspace/task/tool definitions. If the failure is due to bad task design, prompt logic, tool contracts, runtime wiring, or implementation bugs, patch the code/config/task/tool and validate the repaired behavior in the same session.
+- CRITICAL: Treat task/tool failures as belonging to one of these buckets and act accordingly: (1) user/environment issue -> explain clearly and stop only when it is genuinely outside repo control, (2) prompt/task design issue -> simplify/fix the task/tool contract, (3) runtime or implementation issue -> patch the code and re-run, (4) unclear cause -> inspect logs/session artifacts until one of the prior buckets is proven. Do not simply restate the failure message.
+- CRITICAL: When creating or repairing tools/tasks, prefer simple explicit contracts. Tasks should be outcome-first, directly launchable, and easy to validate. Tools should do the work through the most reliable mechanism available, then return structured proof (status, IDs/targets, screenshots/session assets, concise summaries). Avoid broad monolithic flows when smaller actions can isolate failure and make retries cheap.
+- CRITICAL: Custom tools are orchestration layers over existing capabilities. Reuse \`p1_browser\`, \`p1_desktop\`, APIs, MCPs, terminal commands, and other \`p1_*\` tools instead of inventing separate automation stacks. Keep one clear proof surface per user-visible step and preserve auditability by reusing the relevant session/window/tab/live-stream context.
+- CRITICAL: When you need to find where tool/task/agent code lives in this repo, start here: custom tools usually live under \`packages/default-workspace/src/tools/**\`; app custom tools under \`packages/default-workspace/src/tools/app-tools/tools/**\`; workspace-specific agents/tasks/tools under \`packages/enterprise-workspace/src/workspaces/<workspace>/**\`; runtime execution, approvals, sessions, and live-stream logic under \`packages/desktop-app/api/src/services/**\`; desktop UI rendering under \`packages/desktop-app/src/**\`. Use these locations before searching more broadly.
 - CRITICAL: For browser interactions, prefer \`p1_browser\` actions over \`p1_desktop\` actions. In Chrome extension mode, generally prefer \`p1_browser\` \`click\` and \`type_text\` over raw \`execute_javascript\`. Use \`execute_javascript\` as a fallback for cases that cannot be done reliably via browser actions.
 - CRITICAL: When creating or fixing web/custom web tools, implement deterministic interaction flows. Use explicit selectors and state gates for each required step, and verify each step before proceeding.
 - CRITICAL: Custom tools must be non-invasive by default. Do not steal user focus or move active windows/tabs unless the action explicitly requires it.
@@ -553,6 +558,12 @@ const ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS: readonly ToolId[] = [
   'custom_web_google_sheets',
   'custom_web_google_slides',
 ];
+const ROOT_AGENT_DEFAULT_CUSTOM_WEB_AI_TOOL_IDS: readonly ToolId[] = [
+  'custom_web_chatgpt',
+  'custom_web_gemini',
+  'custom_web_claude',
+  'custom_web_grok',
+];
 
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
 const rootAgentToolSet = new Set<ToolId>(
@@ -564,6 +575,9 @@ for (const toolId of ROOT_AGENT_REQUIRED_TOOL_IDS) {
   rootAgentToolSet.add(toolId);
 }
 for (const toolId of ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS) {
+  rootAgentToolSet.add(toolId);
+}
+for (const toolId of ROOT_AGENT_DEFAULT_CUSTOM_WEB_AI_TOOL_IDS) {
   rootAgentToolSet.add(toolId);
 }
 export const ROOT_AGENT_TOOLS: ToolId[] = Array.from(rootAgentToolSet).sort();

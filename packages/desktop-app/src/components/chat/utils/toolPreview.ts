@@ -301,7 +301,7 @@ const resolveFrameFromMetadata = (metadata?: Record<string, any>): VisualFrame |
       return frame;
     }
   }
-  const nestedPreview = metadata.preview;
+  const nestedPreview = metadata.previewPayload ?? metadata.preview;
   if (nestedPreview && typeof nestedPreview === 'object') {
     const previewRecord = nestedPreview as Record<string, unknown>;
     const nestedFrame = coerceVisualFrame(previewRecord.frame);

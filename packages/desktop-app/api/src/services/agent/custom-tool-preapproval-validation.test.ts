@@ -1369,7 +1369,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
           return null;
         }
         return {
-          preview: {
+          previewPayload: {
             kind: 'custom_tool',
             previewMode: 'message',
             toolName: 'custom_web_chatgpt',
@@ -1408,8 +1408,8 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(call.name).toBe('mcp__aglit-myra-personalization__custom_web_chatgpt');
     expect(call.displayName).toBe('ChatGPT');
     expect(call.resolvedToolId).toBe('custom_web_chatgpt');
-    expect(call.preview).toBeTruthy();
-    expect((call.preview as Record<string, unknown>).toolName).toBe('custom_web_chatgpt');
+    expect(call.previewPayload).toBeTruthy();
+    expect((call.previewPayload as Record<string, unknown>).toolName).toBe('custom_web_chatgpt');
     expect(getToolPreviewSpy).toHaveBeenCalledWith(
       'custom_web_chatgpt',
       expect.objectContaining({
@@ -1470,7 +1470,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
           return null;
         }
         return {
-          preview: {
+          previewPayload: {
             kind: 'custom_tool',
             previewMode: 'message',
             toolName: 'custom_web_chatgpt',
@@ -1508,8 +1508,8 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(call.name).toBe('mcp__aglit-importabc123');
     expect(call.displayName).toBe('ChatGPT');
     expect(call.resolvedToolId).toBe('custom_web_chatgpt');
-    expect(call.preview).toBeTruthy();
-    expect((call.preview as Record<string, unknown>).toolName).toBe('custom_web_chatgpt');
+    expect(call.previewPayload).toBeTruthy();
+    expect((call.previewPayload as Record<string, unknown>).toolName).toBe('custom_web_chatgpt');
     expect(getAllProviderToolsSpy).toHaveBeenCalledTimes(1);
     expect(getToolPreviewSpy).toHaveBeenCalledWith(
       'custom_web_chatgpt',
@@ -1533,7 +1533,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
           return null;
         }
         return {
-          preview: {
+          previewPayload: {
             kind: 'custom_tool',
             toolName: 'custom_web_chatgpt',
             action: 'send_message',
@@ -1564,7 +1564,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
 
     const call = Array.isArray(hydrated.calls) ? hydrated.calls[0] : null;
     expect(call).toBeTruthy();
-    expect(call.preview).toMatchObject({
+    expect(call.previewPayload).toMatchObject({
       action: 'send_message',
       previewMode: 'message',
       message: 'Preview for: Generate a wallpaper from the attached image',
@@ -1604,7 +1604,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
               action: 'send_message',
               prompt: 'Do not overwrite',
             },
-            preview: existingPreview,
+            previewPayload: existingPreview,
           },
         ],
       },
@@ -1614,7 +1614,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
 
     const call = Array.isArray(hydrated.calls) ? hydrated.calls[0] : null;
     expect(call).toBeTruthy();
-    expect(call.preview).toEqual(existingPreview);
+    expect(call.previewPayload).toEqual(existingPreview);
     expect(getToolPreviewSpy).not.toHaveBeenCalled();
   });
 
@@ -1784,7 +1784,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
         }
         if (action === 'send_message') {
           return {
-            preview: {
+            previewPayload: {
               kind: 'custom_tool',
               action: 'send_message',
               previewMode: 'message',
@@ -1795,7 +1795,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
         }
         if (action === 'get_history') {
           return {
-            preview: {
+            previewPayload: {
               kind: 'custom_tool',
               action: 'get_history',
               previewMode: 'none',
@@ -1844,7 +1844,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     const sendEntry = registerPendingApprovalSpy.mock.calls[0]?.[0] as
       | PendingApprovalEntry
       | undefined;
-    expect(sendEntry?.preview).toMatchObject({
+    expect(sendEntry?.previewPayload).toMatchObject({
       kind: 'custom_tool',
       action: 'send_message',
       previewMode: 'message',
@@ -1862,11 +1862,13 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     const historyEntry = registerPendingApprovalSpy.mock.calls[1]?.[0] as
       | PendingApprovalEntry
       | undefined;
-    expect(historyEntry?.preview).toMatchObject({
+    expect(historyEntry?.previewPayload).toMatchObject({
       kind: 'custom_tool',
       action: 'get_history',
       previewMode: 'none',
     });
-    expect((historyEntry?.preview as Record<string, unknown> | undefined)?.message).toBe(undefined);
+    expect((historyEntry?.previewPayload as Record<string, unknown> | undefined)?.message).toBe(
+      undefined
+    );
   });
 });

@@ -3226,6 +3226,7 @@ export const en = {
       // Terminal tool requests - additional
       listTerminalSessions: 'List Terminal Window IDs',
       viewTerminal: 'View Terminal',
+      changeDirectory: 'Change Directory',
       // Desktop tool requests
       moveCursor: 'Move Cursor',
       selectMenu: 'Select Menu',

@@ -75,6 +75,8 @@ export type ToolExecutionContext = {
   abortSignal?: AbortSignal;
   /** Human-readable display name of the tool being executed */
   displayName?: string;
+  /** Explicit app icon override for UI/live-stream presentation */
+  appIcon?: string;
   /** Tool ID being executed */
   toolId?: string;
   /** Whether this invocation originated from an authenticated remote session */

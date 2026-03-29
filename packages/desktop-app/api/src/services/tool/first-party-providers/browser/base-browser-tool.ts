@@ -8,7 +8,11 @@ import type { BrowserToolMetadata } from '../../../core/browser/browser-automati
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { getAppIconBase64, getWindowById } from '../../../core/window/window-management-service';
+import {
+  getAppIconBase64,
+  getWindowById,
+  getWindowIdentity,
+} from '../../../core/window/window-management-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';
@@ -1147,6 +1151,9 @@ export abstract class BaseBrowserTool extends BaseTool {
           ...(windowId ? { windowId } : {}),
           toolReason,
           displayName: context?.displayName,
+          ...(typeof context?.appIcon === 'string' && context.appIcon.trim().length > 0
+            ? { appIcon: context.appIcon.trim() }
+            : {}),
           toolId: context?.toolId || this.id,
         },
       };
@@ -1240,7 +1247,7 @@ export abstract class BaseBrowserTool extends BaseTool {
           ? meta.title.trim()
           : undefined);
       const electronIdentity = isElectronAutomationTarget
-        ? this.resolveElectronAutomationIdentity(windowId, args, meta ?? {})
+        ? await this.resolveElectronAutomationIdentity(windowId, args, meta ?? {})
         : {};
 
       // If appId is missing but we have windowId, look it up from window management service
@@ -1316,7 +1323,35 @@ export abstract class BaseBrowserTool extends BaseTool {
         (isTabTargetedAction ||
           BROWSER_TAB_TARGETED_ACTIONS.has(normalizedActionType) ||
           normalizedActionType === 'open_tab');
-      if (websiteContext && useWebsiteIdentity) {
+      const contextDisplayName =
+        typeof context?.displayName === 'string' && context.displayName.trim().length > 0
+          ? context.displayName.trim()
+          : undefined;
+      const fixedElectronDisplayName = contextDisplayName ?? electronIdentity.appName;
+      const fixedElectronWindowName =
+        electronIdentity.windowName ??
+        (typeof metaRecord.windowName === 'string' && metaRecord.windowName.trim().length > 0
+          ? metaRecord.windowName.trim()
+          : undefined) ??
+        (typeof metaRecord.windowTitle === 'string' && metaRecord.windowTitle.trim().length > 0
+          ? metaRecord.windowTitle.trim()
+          : undefined);
+      if (isElectronAutomationTarget) {
+        if (fixedElectronDisplayName) {
+          metadataRecord.displayName = fixedElectronDisplayName;
+          metaRecord.displayName = fixedElectronDisplayName;
+          metadataRecord.appName = fixedElectronDisplayName;
+          metaRecord.appName = fixedElectronDisplayName;
+        }
+        if (fixedElectronWindowName) {
+          metadataRecord.windowName = fixedElectronWindowName;
+          metadataRecord.windowTitle = fixedElectronWindowName;
+          metaRecord.windowName = fixedElectronWindowName;
+          metaRecord.windowTitle = fixedElectronWindowName;
+        }
+        metadataRecord.actionLabel = formatBrowserActionLabel(normalizedActionType);
+        metaRecord.actionLabel = formatBrowserActionLabel(normalizedActionType);
+      } else if (websiteContext && useWebsiteIdentity) {
         const websiteActionLabel = resolveWebsiteActionLabel(
           normalizedActionType,
           websiteContext.displayName
@@ -1367,11 +1402,17 @@ export abstract class BaseBrowserTool extends BaseTool {
         (meta && typeof meta.appIcon === 'string' && meta.appIcon.trim().length > 0
           ? meta.appIcon.trim()
           : undefined) ||
+        (typeof context?.appIcon === 'string' && context.appIcon.trim().length > 0
+          ? context.appIcon.trim()
+          : undefined) ||
+        (typeof electronIdentity.appIcon === 'string' && electronIdentity.appIcon.trim().length > 0
+          ? electronIdentity.appIcon.trim()
+          : undefined) ||
         ((annotatedResult.metadata as Record<string, unknown> | undefined)?.appIcon &&
         typeof (annotatedResult.metadata as Record<string, unknown>).appIcon === 'string'
           ? ((annotatedResult.metadata as Record<string, unknown>).appIcon as string).trim()
           : undefined);
-      if (websiteContext && useWebsiteIdentity) {
+      if (!appIcon && websiteContext && useWebsiteIdentity) {
         appIcon = resolveWebsiteFaviconUrl(websiteContext.host);
       }
       if (!appIcon) {
@@ -1415,8 +1456,18 @@ export abstract class BaseBrowserTool extends BaseTool {
       if (metadataTabName) {
         (annotatedResult.metadata as Record<string, unknown>).tabName = metadataTabName;
       }
-      if (electronIdentity.appName) {
-        (annotatedResult.metadata as Record<string, unknown>).appName = electronIdentity.appName;
+      const shouldPreferContextPresentation =
+        typeof context?.toolId === 'string' && context.toolId.trim().startsWith('custom_');
+      const annotatedAppName =
+        shouldPreferContextPresentation && contextDisplayName
+          ? contextDisplayName
+          : electronIdentity.appName;
+      if (annotatedAppName) {
+        (annotatedResult.metadata as Record<string, unknown>).appName = annotatedAppName;
+      }
+      if (fixedElectronWindowName) {
+        (annotatedResult.metadata as Record<string, unknown>).windowName = fixedElectronWindowName;
+        (annotatedResult.metadata as Record<string, unknown>).windowTitle = fixedElectronWindowName;
       }
       if (streamId) {
         (annotatedResult.metadata as Record<string, unknown>).streamId = streamId;
@@ -1424,6 +1475,13 @@ export abstract class BaseBrowserTool extends BaseTool {
       (annotatedResult._meta as Record<string, unknown>).appId = appId;
       if (appIcon) {
         (annotatedResult._meta as Record<string, unknown>).appIcon = appIcon;
+      }
+      if (annotatedAppName) {
+        (annotatedResult._meta as Record<string, unknown>).appName = annotatedAppName;
+      }
+      if (fixedElectronWindowName) {
+        (annotatedResult._meta as Record<string, unknown>).windowName = fixedElectronWindowName;
+        (annotatedResult._meta as Record<string, unknown>).windowTitle = fixedElectronWindowName;
       }
       (annotatedResult._meta as Record<string, unknown>).windowId = metadataWindowId;
       (annotatedResult._meta as Record<string, unknown>).streamWindowId = metadataWindowId;
@@ -1564,11 +1622,50 @@ export abstract class BaseBrowserTool extends BaseTool {
       .join(' ');
   }
 
-  private resolveElectronAutomationIdentity(
+  private async resolveElectronAutomationIdentity(
     windowId: string | undefined,
     args: Record<string, any>,
     meta: Record<string, unknown>
-  ): { appId?: string; appName?: string } {
+  ): Promise<{ appId?: string; appName?: string; windowName?: string; appIcon?: string }> {
+    const normalizedWindowId =
+      typeof windowId === 'string' && windowId.trim().length > 0 ? windowId.trim() : null;
+    if (normalizedWindowId) {
+      try {
+        const identity = await getWindowIdentity(normalizedWindowId, { includeOffScreen: true });
+        if (identity) {
+          const resolvedAppId =
+            typeof identity.appId === 'string' && identity.appId.trim().length > 0
+              ? identity.appId.trim()
+              : undefined;
+          const resolvedAppName =
+            typeof identity.appName === 'string' && identity.appName.trim().length > 0
+              ? identity.appName.trim()
+              : undefined;
+          const resolvedWindowName =
+            typeof identity.windowName === 'string' && identity.windowName.trim().length > 0
+              ? identity.windowName.trim()
+              : undefined;
+          let resolvedAppIcon =
+            typeof identity.appIcon === 'string' && identity.appIcon.trim().length > 0
+              ? identity.appIcon.trim()
+              : undefined;
+          if (!resolvedAppIcon && resolvedAppId) {
+            resolvedAppIcon = (await getAppIconBase64(resolvedAppId)) ?? undefined;
+          }
+          if (resolvedAppId || resolvedAppName || resolvedWindowName || resolvedAppIcon) {
+            return {
+              ...(resolvedAppId ? { appId: resolvedAppId } : {}),
+              ...(resolvedAppName ? { appName: resolvedAppName } : {}),
+              ...(resolvedWindowName ? { windowName: resolvedWindowName } : {}),
+              ...(resolvedAppIcon ? { appIcon: resolvedAppIcon } : {}),
+            };
+          }
+        }
+      } catch {
+        // Best-effort only; fall back to bundle-id parsing below.
+      }
+    }
+
     const appIdCandidates: unknown[] = [
       meta.appId,
       meta.electronAutomationBundleId,
@@ -1582,10 +1679,10 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
     }
 
-    if (!windowId) {
+    if (!normalizedWindowId) {
       return {};
     }
-    const normalized = windowId.trim();
+    const normalized = normalizedWindowId;
     if (!isElectronAutomationWindowId(normalized)) {
       return {};
     }
@@ -1707,7 +1804,11 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const meta = (result._meta as Record<string, unknown> | undefined) ?? {};
-    const electronIdentity = this.resolveElectronAutomationIdentity(targetWindowId, args, meta);
+    const electronIdentity = await this.resolveElectronAutomationIdentity(
+      targetWindowId,
+      args,
+      meta
+    );
     const resolvedAppId = appId?.trim() || electronIdentity.appId || targetStreamId;
     const resolvedAppName =
       electronIdentity.appName ||
@@ -1958,7 +2059,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       typeof rawTabName === 'string' && rawTabName.trim().length > 0
         ? rawTabName.trim()
         : undefined;
-    const electronIdentity = this.resolveElectronAutomationIdentity(windowId, args, meta);
+    const electronIdentity = await this.resolveElectronAutomationIdentity(windowId, args, meta);
     const appId =
       (typeof meta.appId === 'string' && meta.appId.trim().length > 0 ? meta.appId.trim() : '') ||
       electronIdentity.appId;

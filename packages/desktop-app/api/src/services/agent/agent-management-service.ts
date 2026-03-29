@@ -296,22 +296,98 @@ type ToolActionPresentationOverride = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const splitToolPreviewMeta = (
+const splitToolPreviewPayloadMeta = (
   value: unknown
-): { preview: Record<string, unknown> | null; argsPatch: Record<string, unknown> | null } => {
+): {
+  previewPayload: Record<string, unknown> | null;
+  argsPatch: Record<string, unknown> | null;
+} => {
   if (!isRecord(value)) {
-    return { preview: null, argsPatch: null };
+    return { previewPayload: null, argsPatch: null };
   }
 
-  const preview = isRecord(value.preview) ? (value.preview as Record<string, unknown>) : null;
-  const argsPatchEntries = Object.entries(value).filter(([key]) => key !== 'preview');
+  const previewPayload = isRecord(value.previewPayload)
+    ? (value.previewPayload as Record<string, unknown>)
+    : isRecord(value.preview)
+      ? (value.preview as Record<string, unknown>)
+      : null;
+  const argsPatchEntries = Object.entries(value).filter(
+    ([key]) => key !== 'previewPayload' && key !== 'preview'
+  );
   if (argsPatchEntries.length === 0) {
-    return { preview, argsPatch: null };
+    return { previewPayload, argsPatch: null };
   }
   return {
-    preview,
+    previewPayload,
     argsPatch: Object.fromEntries(argsPatchEntries),
   };
+};
+
+const CUSTOM_MERIDIAN_TOOL_ID = 'custom_meridian_app';
+const MERIDIAN_DESKTOP_APP_IDS = ['com.meridian.desktop', 'com.meridian.desktop.staging'] as const;
+
+const normalizeCustomToolPreviewArgs = (
+  resolvedToolId: string,
+  args: Record<string, unknown>
+): Record<string, unknown> => {
+  if (!normalizeToolIdentifier(resolvedToolId).startsWith('custom_')) {
+    return args;
+  }
+  const payload = isRecord(args.payload) ? args.payload : null;
+  if (!payload) {
+    return args;
+  }
+  return {
+    ...args,
+    ...payload,
+  };
+};
+
+const previewPayloadHasRenderableAsset = (
+  previewPayload: Record<string, unknown> | null
+): boolean => {
+  if (!previewPayload) {
+    return false;
+  }
+  if (isRecord(previewPayload.asset)) {
+    return true;
+  }
+  if (Array.isArray(previewPayload.attachments) && previewPayload.attachments.some(isRecord)) {
+    return true;
+  }
+  if (
+    Array.isArray(previewPayload.fields) &&
+    previewPayload.fields.some(entry => isRecord(entry) && entry.type === 'asset')
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const unwrapToolResultRecord = (
+  result: CallToolResult | null | undefined
+): Record<string, unknown> => {
+  if (!result || typeof result !== 'object') {
+    return {};
+  }
+  const merged: Record<string, unknown> = { ...(result as unknown as Record<string, unknown>) };
+  const meta = isRecord(result._meta) ? result._meta : null;
+  if (meta) {
+    for (const [key, value] of Object.entries(meta)) {
+      if (merged[key] === undefined) {
+        merged[key] = value;
+      }
+    }
+    const metaResult = isRecord(meta.result) ? meta.result : null;
+    if (metaResult) {
+      for (const [key, value] of Object.entries(metaResult)) {
+        if (merged[key] === undefined) {
+          merged[key] = value;
+        }
+      }
+    }
+  }
+  return merged;
 };
 
 const getCaseInsensitiveRecordValue = (
@@ -5016,7 +5092,7 @@ try {
           });
 
           let argsWithPreview = args;
-          let pendingToolPreview: Record<string, unknown> | null = null;
+          let pendingToolPreviewPayload: Record<string, unknown> | null = null;
           try {
             const toolsProvider = this.requireToolsProviderService();
             const previewMeta = await toolsProvider.getToolPreview(
@@ -5030,9 +5106,9 @@ try {
                 resolvedToolId,
                 previewKeys: Object.keys(previewMeta),
               });
-              const { preview, argsPatch } = splitToolPreviewMeta(previewMeta);
-              if (preview) {
-                pendingToolPreview = preview;
+              const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
+              if (previewPayload) {
+                pendingToolPreviewPayload = previewPayload;
               }
               if (argsPatch) {
                 argsWithPreview = { ...args, ...argsPatch };
@@ -5058,6 +5134,13 @@ try {
             args,
             previewArgs: argsWithPreview,
           });
+          pendingToolPreviewPayload = await this.enrichPendingApprovalPreviewPayload({
+            agentId,
+            sessionId: requestSessionId,
+            resolvedToolId,
+            args,
+            previewPayload: pendingToolPreviewPayload,
+          });
 
           const pendingEntry: PendingApprovalEntry = {
             id: effectiveRequestedToolExecutionId ?? crypto.randomUUID(),
@@ -5079,7 +5162,7 @@ try {
             message: 'Session paused by user',
             approvalRequest: 'Session paused by user. Resume to continue.',
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
-            ...(pendingToolPreview ? { preview: pendingToolPreview } : {}),
+            ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
             pausedType: 'manual',
             manualActions: [
               { id: 'resume', label: 'Resume' },
@@ -5252,7 +5335,7 @@ try {
 
         // Compute preview metadata (e.g., diff for file updates) before approval
         let argsWithPreview = args;
-        let pendingToolPreview: Record<string, unknown> | null = null;
+        let pendingToolPreviewPayload: Record<string, unknown> | null = null;
         try {
           const toolsProvider = this.requireToolsProviderService();
           const previewMeta = await toolsProvider.getToolPreview(
@@ -5266,9 +5349,9 @@ try {
               resolvedToolId,
               previewKeys: Object.keys(previewMeta),
             });
-            const { preview, argsPatch } = splitToolPreviewMeta(previewMeta);
-            if (preview) {
-              pendingToolPreview = preview;
+            const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
+            if (previewPayload) {
+              pendingToolPreviewPayload = previewPayload;
             }
             if (argsPatch) {
               argsWithPreview = { ...args, ...argsPatch };
@@ -5294,6 +5377,13 @@ try {
           args,
           previewArgs: argsWithPreview,
         });
+        pendingToolPreviewPayload = await this.enrichPendingApprovalPreviewPayload({
+          agentId,
+          sessionId: requestSessionId,
+          resolvedToolId,
+          args,
+          previewPayload: pendingToolPreviewPayload,
+        });
         const pendingEntry: PendingApprovalEntry = {
           id: effectiveRequestedToolExecutionId ?? crypto.randomUUID(),
           agentId,
@@ -5314,7 +5404,7 @@ try {
           message: normalizedToolReason ?? undefined,
           approvalRequest,
           ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
-          ...(pendingToolPreview ? { preview: pendingToolPreview } : {}),
+          ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
           ...streamIdentityHints,
         };
 
@@ -5343,7 +5433,7 @@ try {
             ...(pendingToolActionLabel ? { actionLabel: pendingToolActionLabel } : {}),
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             ...(pendingToolWebsite ? { website: pendingToolWebsite } : {}),
-            ...(pendingToolPreview ? { preview: pendingToolPreview } : {}),
+            ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
             hiddenFromConversation: false,
             isExecuting: false,
             requiresApprovalConfigured: requiresApproval,
@@ -5566,6 +5656,25 @@ try {
             resolveWebsiteFaviconUrl(toolWebsite);
         } catch {
           // Fall back to gateway metadata if custom tool lookup fails.
+        }
+      }
+      if (approvedParentCustomToolId) {
+        resolvedToolIdForMetadata = approvedParentCustomToolId;
+        try {
+          const parentCustomTool = await toolsProviderService.findTool(approvedParentCustomToolId);
+          const parentDisplayName =
+            normalizeOptionalString(parentCustomTool?.displayName) ??
+            normalizeOptionalString(parentCustomTool?.name);
+          if (parentDisplayName) {
+            toolDisplayName = parentDisplayName;
+          }
+          toolWebsite = normalizeOptionalString(parentCustomTool?.website) ?? toolWebsite;
+          toolAppIcon =
+            normalizeOptionalString(parentCustomTool?.appIcon) ??
+            toolAppIcon ??
+            resolveWebsiteFaviconUrl(toolWebsite);
+        } catch {
+          // Fall back to the child tool metadata if parent custom tool lookup fails.
         }
       }
       const toolPresentation = await this.applySchemaActionPresentation({
@@ -6027,6 +6136,7 @@ try {
           timeoutMs: toolTimeoutMs ?? undefined,
           abortSignal,
           displayName: toolDisplayName,
+          ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           toolId: resolvedToolIdForMetadata,
         };
         // console.log(`🛠️  [AgentManagementService] Executing tool with context:`, {
@@ -7511,6 +7621,141 @@ try {
     return nextPreviewArgs;
   }
 
+  private async enrichPendingApprovalPreviewPayload(params: {
+    agentId: string;
+    sessionId?: string;
+    resolvedToolId: string;
+    args: Record<string, any>;
+    previewPayload: Record<string, unknown> | null;
+  }): Promise<Record<string, unknown> | null> {
+    const { agentId, sessionId, resolvedToolId, args, previewPayload } = params;
+    const normalizedToolId = normalizeToolIdentifier(resolvedToolId);
+    if (normalizedToolId !== CUSTOM_MERIDIAN_TOOL_ID || !sessionId) {
+      return previewPayload;
+    }
+    if (previewPayloadHasRenderableAsset(previewPayload)) {
+      return previewPayload;
+    }
+
+    const previewArgs = normalizeCustomToolPreviewArgs(resolvedToolId, args);
+    const action = normalizeOptionalString(previewArgs.action)?.toLowerCase();
+    const windowId = normalizeOptionalString(previewArgs.windowId);
+    if (action !== 'view' || !windowId) {
+      return previewPayload;
+    }
+
+    const captureContext: AgentToolContext = { isReadOnly: true };
+    const toolsProvider = this.requireToolsProviderService();
+    const previewExecutionContext = {
+      id: crypto.randomUUID(),
+      agentId,
+      sessionId,
+      toolContext: captureContext,
+      displayName: 'Meridian',
+    };
+
+    try {
+      const attachResult = unwrapToolResultRecord(
+        await toolsProvider.executeTool(
+          'p1_browser',
+          {
+            action: 'attach_debugger',
+            windowId,
+            openInBackground: true,
+            background: true,
+            active: false,
+            allowElectronRelaunchRecovery: true,
+          },
+          {
+            ...previewExecutionContext,
+            toolId: 'p1_browser',
+          }
+        )
+      );
+      const attachedWindowId = normalizeOptionalString(attachResult.windowId) ?? windowId;
+      const browserSessionId = normalizeOptionalString(attachResult.sessionId);
+      const browserViewResult = unwrapToolResultRecord(
+        await toolsProvider.executeTool(
+          'p1_browser',
+          {
+            action: 'view',
+            windowId: attachedWindowId,
+            ...(browserSessionId
+              ? { sessionId: browserSessionId, runtime: 'electron-automation' }
+              : {}),
+          },
+          {
+            ...previewExecutionContext,
+            toolId: 'p1_browser',
+          }
+        )
+      );
+      const browserAssetUrl =
+        normalizeOptionalString(browserViewResult.sessionAssetUri) ??
+        normalizeOptionalString(browserViewResult.screenshotSessionAssetUri) ??
+        normalizeOptionalString(browserViewResult.screenshotUri);
+      if (browserAssetUrl) {
+        return {
+          ...(previewPayload ?? {}),
+          asset: {
+            kind: 'image',
+            url: browserAssetUrl,
+            label: 'Meridian window preview',
+          },
+        };
+      }
+    } catch {
+      // Fall back to the desktop window view below.
+    }
+
+    for (const appId of MERIDIAN_DESKTOP_APP_IDS) {
+      try {
+        const desktopViewResult = unwrapToolResultRecord(
+          await toolsProvider.executeTool(
+            'p1_desktop',
+            {
+              action: 'view',
+              appId,
+              windowId,
+              live_stream: false,
+              include_ocr: false,
+            },
+            {
+              ...previewExecutionContext,
+              toolId: 'p1_desktop',
+            }
+          )
+        );
+        const firstWindow =
+          Array.isArray(desktopViewResult.windows) && isRecord(desktopViewResult.windows[0])
+            ? (desktopViewResult.windows[0] as Record<string, unknown>)
+            : null;
+        const desktopAssetUrl =
+          normalizeOptionalString(firstWindow?.screenshotUri) ??
+          normalizeOptionalString(firstWindow?.screenshotSessionAssetUri) ??
+          normalizeOptionalString(desktopViewResult.screenshotUri) ??
+          normalizeOptionalString(desktopViewResult.screenshotSessionAssetUri);
+        const resolvedWindowId =
+          normalizeOptionalString(firstWindow?.windowId) ??
+          normalizeOptionalString(desktopViewResult.windowId);
+        if (desktopAssetUrl && (!resolvedWindowId || resolvedWindowId === windowId)) {
+          return {
+            ...(previewPayload ?? {}),
+            asset: {
+              kind: 'image',
+              url: desktopAssetUrl,
+              label: 'Meridian window preview',
+            },
+          };
+        }
+      } catch {
+        // Try the next Meridian app id.
+      }
+    }
+
+    return previewPayload;
+  }
+
   private isExecuteToolsWrapperAction(params: {
     toolName?: string | null;
     resolvedToolId?: string | null;
@@ -7806,7 +8051,7 @@ try {
         );
 
         let childArguments = { ...argumentsRecord };
-        let childPreview: Record<string, unknown> | null = null;
+        let childPreviewPayload: Record<string, unknown> | null = null;
         if (
           includePreview &&
           !normalizeOptionalString(childArguments.x_aglit_ai_approval_request) &&
@@ -7848,9 +8093,9 @@ try {
               }
             }
             if (previewMeta) {
-              const { preview, argsPatch } = splitToolPreviewMeta(previewMeta);
-              if (preview) {
-                childPreview = preview;
+              const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
+              if (previewPayload) {
+                childPreviewPayload = previewPayload;
               }
               if (argsPatch) {
                 childArguments = { ...childArguments, ...argsPatch };
@@ -7878,6 +8123,13 @@ try {
             args: argumentsRecord,
             previewArgs: childArguments,
           });
+          childPreviewPayload = await this.enrichPendingApprovalPreviewPayload({
+            agentId,
+            sessionId,
+            resolvedToolId: childResolvedToolId,
+            args: argumentsRecord,
+            previewPayload: childPreviewPayload,
+          });
         }
 
         const topLevelFields = Object.fromEntries(
@@ -7895,7 +8147,7 @@ try {
         customToolPreviewDebugLog('enrichExecuteToolsBatchPreviewArgs child:final', {
           effectiveToolName,
           childResolvedToolId,
-          hasPreview: Boolean(childPreview),
+          hasPreview: Boolean(childPreviewPayload),
           childArgumentKeys: Object.keys(childArguments).slice(0, 20),
         });
 
@@ -7909,7 +8161,7 @@ try {
           appIcon: childAppIcon,
           actionLabel: childPresentation.actionLabel ?? null,
           requiresApproval: childRequiresApproval,
-          ...(childPreview ? { preview: childPreview } : {}),
+          ...(childPreviewPayload ? { previewPayload: childPreviewPayload } : {}),
           ...(childAppId ? { appId: childAppId } : {}),
           ...(childWebsite ? { website: childWebsite } : {}),
           ...(includePreview && childApprovalRequest
@@ -7942,7 +8194,7 @@ try {
         if (!isRecord(rawCall)) {
           return rawCall;
         }
-        if (isRecord(rawCall.preview)) {
+        if (isRecord(rawCall.previewPayload) || isRecord(rawCall.preview)) {
           return rawCall;
         }
 
@@ -7997,8 +8249,8 @@ try {
           return rawCall;
         }
 
-        const { preview, argsPatch } = splitToolPreviewMeta(previewMeta);
-        if (!preview && !argsPatch) {
+        const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
+        if (!previewPayload && !argsPatch) {
           return rawCall;
         }
         changed = true;
@@ -8006,7 +8258,7 @@ try {
         return {
           ...callRecord,
           ...(argsPatch ? { arguments: { ...callArguments, ...argsPatch } } : {}),
-          ...(preview ? { preview } : {}),
+          ...(previewPayload ? { previewPayload } : {}),
         };
       })
     );
@@ -9082,7 +9334,11 @@ try {
           ...(pendingEntry.presentation.appIcon
             ? { appIcon: pendingEntry.presentation.appIcon }
             : {}),
-          ...(pendingEntry.preview ? { preview: pendingEntry.preview } : {}),
+          ...(pendingEntry.previewPayload
+            ? { previewPayload: pendingEntry.previewPayload }
+            : isRecord(pendingEntry.preview)
+              ? { previewPayload: pendingEntry.preview }
+              : {}),
         },
       };
 
@@ -9474,12 +9730,16 @@ try {
         normalizeOptionalString(entry.presentation.displayName) ?? resolvedToolId;
       let approvedToolAppIcon = normalizeOptionalString(entry.presentation.appIcon);
       let approvedToolAppId = normalizeOptionalString(entry.appId);
-      const approvedToolPresentation = isRecord(entry.preview) ? entry.preview : null;
+      const approvedToolPresentation = isRecord(entry.previewPayload)
+        ? entry.previewPayload
+        : isRecord(entry.preview)
+          ? entry.preview
+          : null;
       let approvedToolMetadata: Record<string, unknown> = {
         resolvedToolId,
         ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
         ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-        ...(approvedToolPresentation ? { preview: approvedToolPresentation } : {}),
+        ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
       };
       try {
         this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
@@ -9498,7 +9758,7 @@ try {
           resolvedToolId,
           ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
           ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-          ...(approvedToolPresentation ? { preview: approvedToolPresentation } : {}),
+          ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
         };
         if (sessionId) {
           emitEventToSession(sessionId, {
@@ -9518,7 +9778,7 @@ try {
                 resolvedToolId,
                 ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
                 ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-                ...(approvedToolPresentation ? { preview: approvedToolPresentation } : {}),
+                ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
                 requiresApprovalConfigured: true,
                 requiresApproval: true,
                 approvalStatus: 'approved',
@@ -9600,7 +9860,7 @@ try {
               resolvedToolId,
               ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
               ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
-              ...(approvedToolPresentation ? { preview: approvedToolPresentation } : {}),
+              ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
               requiresApprovalConfigured: true,
               requiresApproval: true,
               approvalStatus: 'approved',
@@ -9635,10 +9895,12 @@ try {
             }
           );
           if (sessionId) {
-            const emitted = emitEventToSession(sessionId, completionEvent);
+            const providerActive = this.isSessionProviderActive(sessionId);
+            emitEventToSession(sessionId, completionEvent);
 
-            // If emitEventToSession failed (no active provider), trigger session resume
-            if (!emitted && sessionPath && !this.isSessionProviderActive(sessionId)) {
+            // UI/session subscribers are not the same as an active model/provider loop.
+            // If the provider is gone, explicitly resume the session after approval.
+            if (sessionPath && !providerActive) {
               verboseLog(
                 '🔄 [AgentManagementService] Provider not active, triggering session resume:',
                 {
@@ -9734,10 +9996,11 @@ try {
             this.sseResponseRegistry.delete(toolExecutionId);
           }
         } else if (sessionId) {
-          const emitted = emitEventToSession(sessionId, errorEvent);
+          const providerActive = this.isSessionProviderActive(sessionId);
+          emitEventToSession(sessionId, errorEvent);
 
-          // If emitEventToSession failed (no active provider), trigger session resume with error
-          if (!emitted && sessionPath && !this.isSessionProviderActive(sessionId)) {
+          // UI/session subscribers are not the same as an active model/provider loop.
+          if (sessionPath && !providerActive) {
             verboseLog(
               '🔄 [AgentManagementService] Provider not active after error, triggering session resume:',
               {
@@ -10171,7 +10434,11 @@ try {
           source: 'automation',
           isExecuting: false,
           resolvedToolId,
-          ...(isRecord(entry.preview) ? { preview: entry.preview } : {}),
+          ...(isRecord(entry.previewPayload)
+            ? { previewPayload: entry.previewPayload }
+            : isRecord(entry.preview)
+              ? { previewPayload: entry.preview }
+              : {}),
           requiresApprovalConfigured: true,
           requiresApproval: true,
           approvalStatus: 'rejected',
@@ -10201,11 +10468,12 @@ try {
         this.sseResponseRegistry.delete(toolExecutionId);
       }
     } else if (sessionId) {
-      const emitted = emitEventToSession(sessionId, rejectionEvent);
+      const providerActive = this.isSessionProviderActive(sessionId);
+      emitEventToSession(sessionId, rejectionEvent);
 
-      // If emitEventToSession failed (no active provider), trigger session resume
-      // This happens when the app was restarted and the provider process died
-      if (!emitted && sessionPath && !this.isSessionProviderActive(sessionId)) {
+      // UI/session subscribers are not the same as an active model/provider loop.
+      // This happens when the app was restarted and the provider process died.
+      if (sessionPath && !providerActive) {
         verboseLog(
           '🔄 [AgentManagementService] Provider not active after rejection, triggering session resume:',
           {

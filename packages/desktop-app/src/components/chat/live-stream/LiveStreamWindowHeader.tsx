@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { type ReactNode, memo } from 'react';
+import { type CSSProperties, type ReactNode, memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 import {
@@ -95,6 +95,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   const { t } = useTypedTranslation();
   const isPreview = variant === 'preview';
   const isError = status === 'error';
+  const noDragStyle = { WebkitAppRegion: 'no-drag' } as CSSProperties;
 
   // Parse title into appId and windowTitle if not explicitly provided
   // Expected format: "AppId: WindowTitle" or just "Title"
@@ -158,8 +159,10 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         {rightContent}
         {showControls && onToggleFramesVisible && (
           <button
+            type="button"
             onClick={onToggleFramesVisible}
             className="stream-window-icon-button-plain rounded-full p-1"
+            style={noDragStyle}
             title={
               framesVisible
                 ? t('liveStream.windowHeader.hideFrames')
@@ -181,8 +184,10 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         )}
         {showControls && onFocus && (
           <button
+            type="button"
             onClick={onFocus}
             className="stream-window-icon-button-plain rounded-full p-1"
+            style={noDragStyle}
             title={t('liveStream.windowHeader.focusWindow')}
           >
             <Focus className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
@@ -190,8 +195,10 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         )}
         {showControls && onOpenInEditor && (
           <button
+            type="button"
             onClick={onOpenInEditor}
             className="stream-window-control-button rounded-full p-1"
+            style={noDragStyle}
             title={t('liveStream.windowHeader.openInEditor')}
           >
             <ExternalLink className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
@@ -199,8 +206,10 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         )}
         {showControls && onSettings && (
           <button
+            type="button"
             onClick={onSettings}
             className="stream-window-control-button rounded-full p-1"
+            style={noDragStyle}
             title={t('liveStream.windowHeader.settings')}
           >
             <Settings className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
@@ -208,8 +217,10 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
         )}
         {showControls && onClose && (
           <button
+            type="button"
             onClick={onClose}
             className="stream-window-icon-button-plain rounded-full p-1"
+            style={noDragStyle}
             title={t('liveStream.windowHeader.close')}
           >
             <X className={isPreview ? 'h-3 w-3' : 'h-3.5 w-3.5'} />

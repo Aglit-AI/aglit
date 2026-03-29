@@ -22,6 +22,10 @@ describe('custom_web_google_sheets spec', () => {
     const spec = loadSpec();
     const actionEnum =
       spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.enum ?? [];
+    const actionPresentation =
+      spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
+        'x_aglit_ai_action_presentation'
+      ] ?? {};
 
     expect(actionEnum).toEqual(
       expect.arrayContaining(['sheet_create', 'sheet_batch_update', 'sheet_values_update'])
@@ -32,6 +36,14 @@ describe('custom_web_google_sheets spec', () => {
         'x_aglit_ai_action_aliases'
       ]?.sheet_create
     ).toBe('sheets.spreadsheets.create');
+    expect(
+      spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
+        'x_aglit_ai_action_presentation'
+      ]?.sheet_create?.actionLabel
+    ).toBe('Create Sheet');
+    expect(actionPresentation?.sheet_batch_update?.actionLabel).toBe('Update Sheet');
+    expect(actionPresentation?.sheet_values_update?.actionLabel).toBe('Update Values');
+    expect(actionPresentation?.sheet_metadata_search?.actionLabel).toBe('Search Sheet Metadata');
   });
 
   it('exposes verbatim per-action path/body schema from discovery', () => {

@@ -69,6 +69,7 @@ import {
   CalendarRequest,
   CalendarResponse,
   CameraResponse,
+  ChangeDirectoryRequest,
   CloseBrowserProfileResourcesRequest,
   CloseBrowserProfileResourcesResponse,
   CloseBrowserSessionRequest,
@@ -229,6 +230,7 @@ interface FormattedToolRequestAndResponseProps {
   execution: ToolExecutionRecord;
   showResponse?: boolean;
   sessionId?: string | null;
+  preferImageOnly?: boolean;
   /** When true, hides live stream previews in tool-specific components (for use in dialogs with separate stream view) */
   hideStreamPreview?: boolean;
 }
@@ -541,6 +543,7 @@ function FormattedToolRequestAndResponseComponent({
   execution,
   showResponse = true,
   sessionId = null,
+  preferImageOnly = false,
   hideStreamPreview = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
@@ -1016,6 +1019,18 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <TerminalTypeRequest args={args} />;
+        case 'change_directory':
+          if (showResponse) {
+            return (
+              <ViewTerminalResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <ChangeDirectoryRequest args={args} />;
         case 'close':
           if (showResponse) {
             return (
@@ -2496,6 +2511,7 @@ function FormattedToolRequestAndResponseComponent({
             args={args}
             result={result}
             isError={execution.isError}
+            preferImageOnly={preferImageOnly}
             _meta={previewMeta}
           />
         );

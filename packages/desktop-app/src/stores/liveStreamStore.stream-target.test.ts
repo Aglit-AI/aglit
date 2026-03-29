@@ -34,6 +34,31 @@ const makeBrowserStream = (
     updatedAt: Date.now(),
   }) as any;
 
+const makeDesktopStream = (streamId: string) =>
+  ({
+    streamId,
+    appId: 'desktop',
+    appName: 'Desktop',
+    appIcon: null,
+    windowId: streamId,
+    windowName: streamId,
+    sessionId: 'chat-session-1',
+    agentId: 'agent-1',
+    type: 'desktop',
+    status: 'running',
+    frames: [
+      {
+        type: 'visual',
+        path: `/tmp/${streamId}.png`,
+        timestamp: Date.now(),
+      },
+    ],
+    annotations: [],
+    timestamp: Date.now(),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  }) as any;
+
 describe('liveStreamStore stream targeting', () => {
   it('derives and normalizes tabId/windowId hints', () => {
     const hints = deriveStreamTargetHints({
@@ -118,6 +143,17 @@ describe('liveStreamStore stream targeting', () => {
     });
 
     const match = findStreamForToolPreview('custom_web_chatgpt', streams, hints);
+    expect(match).toBeNull();
+  });
+
+  it('does not fall back to the whole desktop stream for custom desktop app tools', () => {
+    const streams = [makeDesktopStream('display-1')];
+    const hints = deriveStreamTargetHints({
+      appId: 'com.meridian.desktop',
+      windowId: '978',
+    });
+
+    const match = findStreamForToolPreview('custom_meridian_app', streams, hints);
     expect(match).toBeNull();
   });
 });

@@ -1219,6 +1219,45 @@ const waitForMeridianReplyViaOcr = async (
  * View the Meridian AI app and capture a screenshot
  */
 const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
+  let browserView: {
+    windowId?: string;
+    screenshotPath?: string;
+    screenshotSessionAssetUri?: string;
+    inspectionSummary?: string;
+  } | null = null;
+  let browserViewError: string | undefined;
+
+  try {
+    const session = await resolveMeridianBrowserSession(input);
+    const captured = await captureMeridianBrowserView(
+      session,
+      'Capture the current Meridian window via attached debugger view'
+    );
+    if (captured.frame.sessionAssetUri || captured.frame.localPath) {
+      browserView = {
+        windowId: session.windowId,
+        screenshotPath: captured.frame.localPath,
+        screenshotSessionAssetUri: captured.frame.sessionAssetUri,
+        inspectionSummary: [
+          session.windowId
+            ? `Captured Meridian window ${session.windowId} via attached debugger view.`
+            : 'Captured Meridian via attached debugger view.',
+          captured.frame.sessionAssetUri || captured.frame.localPath
+            ? 'Included a Meridian screenshot.'
+            : 'No Meridian screenshot was available.',
+        ]
+          .filter((value): value is string => Boolean(value))
+          .join(' '),
+      };
+    }
+  } catch (error) {
+    browserViewError = error instanceof Error ? error.message : String(error);
+  }
+
+  if (browserView) {
+    return browserView;
+  }
+
   const desktopView = await captureMeridianDesktopView(input);
   const title = parseString(desktopView.title);
   const inspectionSummary = [
@@ -1229,6 +1268,7 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
       ? 'Included a Meridian screenshot.'
       : 'No Meridian screenshot was available.',
     title ? `Title: ${title}.` : null,
+    browserViewError ? `Debugger attach fallback reason: ${browserViewError}.` : null,
   ]
     .filter((value): value is string => Boolean(value))
     .join(' ');

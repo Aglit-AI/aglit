@@ -445,6 +445,12 @@ function ToolDetailDialogComponent({
     hasVisibleExecuteToolsChildren;
   const detailHasRenderableRequestContent =
     isExecuteToolsDialog && !detailHasArguments ? false : detailHasMeaningfulRequestContent;
+  const preferredRequestViewMode = useMemo<'formatted' | 'stream'>(() => {
+    if (isApprovalMode && detailHasRenderableRequestContent) {
+      return 'formatted';
+    }
+    return hasStreamPreview ? 'stream' : 'formatted';
+  }, [detailHasRenderableRequestContent, hasStreamPreview, isApprovalMode]);
   const detailCurlCommand = useMemo(
     () => generateCurlCommand(detailPresentation.rawToolName, detailToolArguments),
     [detailPresentation.rawToolName, detailToolArguments]
@@ -606,13 +612,13 @@ function ToolDetailDialogComponent({
 
   useEffect(() => {
     if (!developerModeEnabled && viewMode === 'curl') {
-      setViewMode(hasStreamPreview ? 'stream' : 'formatted');
+      setViewMode(preferredRequestViewMode);
     }
-  }, [developerModeEnabled, hasStreamPreview, viewMode]);
+  }, [developerModeEnabled, preferredRequestViewMode, viewMode]);
 
   useEffect(() => {
-    setViewMode(hasStreamPreview ? 'stream' : 'formatted');
-  }, [dialogId, hasStreamPreview]);
+    setViewMode(preferredRequestViewMode);
+  }, [dialogId, preferredRequestViewMode]);
 
   useEffect(() => {
     if (!hasRequestTab && activeTab === 'request' && hasResult) {

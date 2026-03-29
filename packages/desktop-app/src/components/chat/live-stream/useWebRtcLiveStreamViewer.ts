@@ -38,6 +38,8 @@ const ACTIVE_RECONNECT_IDLE_TIMEOUT_MS = 20_000;
 const ACTIVE_RECONNECT_INTERVAL_MS = 3_000;
 const WEBRTC_SIGNALING_POLL_MS = 160;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
+const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 2_000;
+const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 15_000;
 
 export const useWebRtcLiveStreamViewer = ({
   agentId,
@@ -619,9 +621,36 @@ export const useWebRtcLiveStreamViewer = ({
           }
         } catch (error) {
           consecutivePollFailures += 1;
+          const connectionEstablished =
+            webRtcConnectedRef.current ||
+            peer.connectionState === 'connected' ||
+            peer.iceConnectionState === 'connected' ||
+            peer.iceConnectionState === 'completed';
           const staleSessionFailure = isStaleWebRtcSessionFailure(error);
           const hardFailure = isHardWebRtcPollingFailure(error);
           const exceededFailureLimit = consecutivePollFailures >= WEBRTC_POLL_FAILURE_LIMIT;
+          if (connectionEstablished) {
+            const retryDelayMs = Math.min(
+              WEBRTC_CONNECTED_POLL_MAX_DELAY_MS,
+              WEBRTC_HEARTBEAT_POLL_MS +
+                WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS * consecutivePollFailures
+            );
+            nextPollDelayMs = retryDelayMs;
+            console.warn(
+              '[WebRTCLiveStreamWindow] WebRTC signaling poll failed after connection; keeping peer alive and retrying:',
+              {
+                error: getWebRtcErrorMessage(error) || error,
+                sessionId,
+                streamId,
+                webrtcSessionId: webRtcSessionIdRef.current,
+                consecutivePollFailures,
+                retryDelayMs,
+                connectionState: peer.connectionState,
+                iceConnectionState: peer.iceConnectionState,
+              }
+            );
+            return;
+          }
           if (staleSessionFailure || hardFailure || exceededFailureLimit) {
             shouldScheduleNextPoll = false;
             webRtcStartingRef.current = false;

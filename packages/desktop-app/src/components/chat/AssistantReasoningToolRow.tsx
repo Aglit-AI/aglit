@@ -118,6 +118,11 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
   const hasFormatted = hasFormattedView(row.tool);
+  const preferImageOnly =
+    row.tool.toolName === 'p1_custom' ||
+    row.tool.toolName.startsWith('custom_') ||
+    (typeof row.tool.metadata?.resolvedToolId === 'string' &&
+      row.tool.metadata.resolvedToolId.startsWith('custom_'));
   const previewMinHeight = row.stream?.appId === TERMINAL_APP_ID ? 240 : 200;
   const cleanedTimestampLabel = timestampLabel.replace(/,/g, '');
 
@@ -172,6 +177,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
           execution={row.tool}
           showResponse={true}
           sessionId={sessionId}
+          preferImageOnly={preferImageOnly}
         />
         {canOpenStream && (
           <div className="mt-2 border-t border-white/10 pt-2">

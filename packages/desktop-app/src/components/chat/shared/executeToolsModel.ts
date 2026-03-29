@@ -407,17 +407,24 @@ export const buildExecuteToolsChildren = (
     const nestedResultRecord = toRecord(nestedResult);
     const nestedResultMeta = toRecord(nestedResultRecord?._meta);
     const nestedResultMetadata = toRecord(nestedResultRecord?.metadata);
-    const nestedPreview =
+    const nestedPreviewPayload =
+      toObjectValue(nested?.previewPayload) ??
       toObjectValue(nested?.preview) ??
+      toObjectValue(nestedArguments?.previewPayload) ??
       toObjectValue(nestedArguments?.preview) ??
+      toObjectValue(nestedParameters?.previewPayload) ??
       toObjectValue(nestedParameters?.preview) ??
+      toObjectValue(resultChildRecord?.previewPayload) ??
       toObjectValue(resultChildRecord?.preview) ??
+      toObjectValue(nestedResultRecord?.previewPayload) ??
       toObjectValue(nestedResultRecord?.preview) ??
+      toObjectValue(nestedResultMeta?.previewPayload) ??
       toObjectValue(nestedResultMeta?.preview) ??
+      toObjectValue(nestedResultMetadata?.previewPayload) ??
       toObjectValue(nestedResultMetadata?.preview) ??
       null;
-    if (nestedPreview && !toObjectValue(nestedArgs.preview)) {
-      nestedArgs.preview = nestedPreview;
+    if (nestedPreviewPayload && !toObjectValue(nestedArgs.previewPayload)) {
+      nestedArgs.previewPayload = nestedPreviewPayload;
     }
     const normalizedChildTool = normalizeToolIdentifier(nestedResolvedToolId || nestedToolName);
     if (
@@ -432,8 +439,10 @@ export const buildExecuteToolsChildren = (
           nestedToolName,
           nestedResolvedToolId,
           normalizedChildTool,
-          hasNestedPreview: Boolean(nestedPreview),
-          hasArgsPreview: Boolean(toObjectValue(nestedArgs.preview)),
+          hasNestedPreview: Boolean(nestedPreviewPayload),
+          hasArgsPreview: Boolean(
+            toObjectValue(nestedArgs.previewPayload) ?? toObjectValue(nestedArgs.preview)
+          ),
           nestedArgKeys: Object.keys(nestedArgs).slice(0, 20),
         })}`
       );
@@ -511,7 +520,7 @@ export const buildExecuteToolsChildren = (
         ...(nestedActionLabel ? { actionLabel: nestedActionLabel } : {}),
         ...(nestedAppIcon ? { appIcon: nestedAppIcon } : {}),
         ...(nestedAppId ? { appId: nestedAppId } : {}),
-        ...(nestedPreview ? { preview: nestedPreview } : {}),
+        ...(nestedPreviewPayload ? { previewPayload: nestedPreviewPayload } : {}),
         requiresApproval: nestedRequiresApproval,
       } as Record<string, unknown>,
       toolExecutionContext: {

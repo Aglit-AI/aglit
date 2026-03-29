@@ -235,6 +235,142 @@ const resolveSpreadsheetId = (
 const toSpreadsheetUrl = (spreadsheetId: string): string =>
   `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`;
 
+const SHEET_CREATE_ACTION = 'sheets.spreadsheets.create';
+
+const buildSheetPreviewPayload = (params: {
+  title?: string;
+  url?: string;
+  spreadsheetId?: string;
+  screenshotPath?: string;
+}): Record<string, unknown> => {
+  const fields: Array<Record<string, unknown>> = [];
+  fields.push({
+    name: 'action',
+    type: 'value',
+    label: 'Action',
+    value: 'Create Sheet',
+  });
+  if (params.title) {
+    fields.push({
+      name: 'title',
+      type: 'text',
+      label: 'Sheet',
+      value: params.title,
+    });
+  }
+  if (params.url) {
+    fields.push({
+      name: 'url',
+      type: 'link',
+      label: 'Open Sheet',
+      value: params.url,
+    });
+  }
+  if (params.spreadsheetId) {
+    fields.push({
+      name: 'spreadsheetId',
+      type: 'value',
+      label: 'Spreadsheet ID',
+      value: params.spreadsheetId,
+    });
+  }
+
+  const previewPayload: Record<string, unknown> = {
+    previewMode: 'message',
+    text: params.title ? `Created sheet: ${params.title}` : 'Created sheet',
+    fields,
+  };
+
+  if (params.screenshotPath) {
+    previewPayload.asset = {
+      kind: 'image',
+      url: params.screenshotPath,
+      label: 'Sheet preview',
+    };
+  }
+
+  return previewPayload;
+};
+
+const openSpreadsheetView = async (params: {
+  context: GeneratedActionContext;
+  runtime: {
+    runTool: typeof runTool;
+    sleep: typeof sleep;
+    unwrapToolResult: typeof unwrapToolResult;
+  };
+  target: { tabId?: string | number; appId?: string };
+  appId: string;
+  url: string;
+  reasonPrefix: string;
+  navOverrides: { browserType?: string; displayNumber?: number };
+  waitMs: number;
+  openInBackground: boolean;
+  data?: Record<string, unknown>;
+}): Promise<{
+  target: { tabId?: string | number; appId?: string };
+  result: GeneratedActionResult;
+}> => {
+  const navigationResult = await browserCall(
+    params.runtime,
+    'navigate',
+    {
+      ...(params.target.tabId !== undefined ? { tabId: params.target.tabId } : {}),
+      ...(params.navOverrides.browserType ? { browserType: params.navOverrides.browserType } : {}),
+      ...(params.navOverrides.displayNumber !== undefined
+        ? { displayNumber: params.navOverrides.displayNumber }
+        : {}),
+      url: params.url,
+      openInBackground: params.openInBackground,
+      background: params.openInBackground,
+      active: !params.openInBackground,
+      ...(params.target.tabId === undefined ? { openInNewTab: true } : {}),
+    },
+    `${params.reasonPrefix}: open sheet`,
+    45_000
+  );
+
+  const nextTarget = {
+    tabId: toTabId(navigationResult?.tabId) ?? params.target.tabId,
+    appId: toNonEmptyString(navigationResult?.appId) || params.target.appId || params.appId,
+  };
+  await maybeSleep(params.runtime, params.waitMs);
+  const page = await browserCall(
+    params.runtime,
+    'execute_javascript',
+    {
+      ...(nextTarget.tabId !== undefined ? { tabId: nextTarget.tabId } : {}),
+      code: `(() => ({ url: String(location.href || ''), title: String(document.title || '') }))()`,
+      timeout: 8000,
+    },
+    `${params.reasonPrefix}: read page info`,
+    20_000
+  ).catch(() => ({}));
+  const parsedPage = isObjectRecord(page)
+    ? page
+    : isObjectRecord(page?.result)
+      ? (page.result as Record<string, unknown>)
+      : {};
+  const pageUrl =
+    toNonEmptyString(parsedPage?.url) || toNonEmptyString(navigationResult?.url) || params.url;
+  const pageTitle =
+    toNonEmptyString(parsedPage?.title) || toNonEmptyString(navigationResult?.title);
+  const screenshotPath =
+    toNonEmptyString(navigationResult?.capturePath) ||
+    toNonEmptyString(navigationResult?.screenshotPath);
+
+  return {
+    target: nextTarget,
+    result: buildSuccessResult(params.context, params.appId, nextTarget, {
+      url: pageUrl,
+      title: pageTitle,
+      capturePath: toNonEmptyString(navigationResult?.capturePath),
+      screenshotPath,
+      ...(params.data ? { data: params.data } : {}),
+    }),
+  };
+};
+
 export const runToolAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
@@ -307,30 +443,67 @@ export const runToolAction = async (
   const viewUrl = spreadsheetId ? toSpreadsheetUrl(spreadsheetId) : SHEETS_HOME_URL;
 
   try {
-    const step = await runSimpleNavigation(
-      context,
-      runtime,
-      target,
-      APP_ID,
-      viewUrl,
-      reasonPrefix,
-      navOverrides,
-      waitMs,
-      {
-        openedVia: 'google_workspace_api',
-        liveViewUrl: viewUrl,
-      }
-    );
+    const step =
+      context.action === SHEET_CREATE_ACTION
+        ? await openSpreadsheetView({
+            context,
+            runtime,
+            target,
+            appId: APP_ID,
+            url: viewUrl,
+            reasonPrefix,
+            navOverrides,
+            waitMs,
+            openInBackground: false,
+            data: {
+              openedVia: 'google_workspace_api',
+              liveViewUrl: viewUrl,
+            },
+          })
+        : await runSimpleNavigation(
+            context,
+            runtime,
+            target,
+            APP_ID,
+            viewUrl,
+            reasonPrefix,
+            navOverrides,
+            waitMs,
+            {
+              openedVia: 'google_workspace_api',
+              liveViewUrl: viewUrl,
+            }
+          );
     target = step.target;
 
     const navData = isObjectRecord(step.result.data) ? step.result.data : {};
+    const resultTitle = toNonEmptyString(step.result.title);
+    const resultUrl = toNonEmptyString(step.result.url) || viewUrl;
+    const resultScreenshotPath =
+      toNonEmptyString(step.result.screenshotPath) || toNonEmptyString(step.result.capturePath);
+    const previewPayload =
+      context.action === SHEET_CREATE_ACTION
+        ? buildSheetPreviewPayload({
+            title: resultTitle,
+            url: resultUrl,
+            spreadsheetId: spreadsheetId || undefined,
+            screenshotPath: resultScreenshotPath,
+          })
+        : undefined;
     return buildSuccessResult(context, APP_ID, target, {
       ...step.result,
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
+      ...(previewPayload ? { previewPayload } : {}),
       data: {
         ...navData,
         api: apiResult.data,
         spreadsheetId: spreadsheetId || null,
+        browserResult: {
+          tabId: target.tabId !== undefined ? String(target.tabId) : '',
+          title: resultTitle || null,
+          url: resultUrl,
+          screenshotPath: resultScreenshotPath || null,
+        },
         ...(oauthRecovery.attempted
           ? {
               oauthRecovery: {
