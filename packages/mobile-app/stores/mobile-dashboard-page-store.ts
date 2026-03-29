@@ -5,6 +5,7 @@ import type {
   NativeSyntheticEvent,
   ScrollView as ScrollViewType,
 } from 'react-native';
+import { areShallowEqual } from './page-state-store-utils';
 
 import type { MobileHomeWidgetItem } from '../components/home/MobileHomeWidgetsSection';
 import type { AgentSummary, TaskSummary } from '../types/mobileApp';
@@ -55,5 +56,13 @@ type MobileDashboardPageStoreState = {
 
 export const useMobileDashboardPageStore = create<MobileDashboardPageStoreState>(set => ({
   pageState: null,
-  setPageState: value => set({ pageState: value }),
+  setPageState: value =>
+    set(state =>
+      areShallowEqual(
+        state.pageState as Record<string, unknown> | null,
+        value as Record<string, unknown>
+      )
+        ? state
+        : { pageState: value }
+    ),
 }));

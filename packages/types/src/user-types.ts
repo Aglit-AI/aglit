@@ -4,7 +4,7 @@
 export type Plan = 'Free' | 'Pro' | 'Business' | 'EnterpriseBasic' | 'EnterprisePro';
 
 // OAuth provider types
-export type OAuthProvider = 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';
+export type OAuthProvider = 'google' | 'apple' | 'facebook' | 'x' | 'microsoft' | 'email';
 export type AnywhereAccessSharePlatform =
   | 'facebook'
   | 'messages'

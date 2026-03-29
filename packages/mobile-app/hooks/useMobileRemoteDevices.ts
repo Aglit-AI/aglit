@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   hasStoredRemoteSessionForDevice,
@@ -26,7 +26,10 @@ export function useMobileRemoteDevices(props: any) {
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
-  const publicApiClient = createMobilePublicApiClient(apiBaseUrl, () => buildAuthHeaders());
+  const publicApiClient = useMemo(
+    () => createMobilePublicApiClient(apiBaseUrl, () => buildAuthHeaders()),
+    [apiBaseUrl, buildAuthHeaders]
+  );
 
   const loadRemoteDevices = useCallback(async () => {
     if (!hasSession) {

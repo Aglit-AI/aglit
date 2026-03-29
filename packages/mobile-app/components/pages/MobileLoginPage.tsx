@@ -1,3 +1,4 @@
+import { MobileEmailAuthDialog } from '../dialogs/MobileEmailAuthDialog';
 import { useTypedTranslation } from '../../i18n';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
 import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
@@ -12,34 +13,52 @@ export function MobileLoginPage() {
   }
 
   return (
-    <MobileUnauthenticatedHero
-      styles={styles}
-      titlePrefix={t('webApp.marketing.hero.titlePrefix')}
-      computerLabel={t('mobileApp.hero.computer')}
-      workForYouLabel={t('mobileApp.hero.workForYou')}
-      withLucasLabel={t('mobileApp.hero.withLucas')}
-      subtitle={t('mobileApp.hero.anythingAnywhereAnytime')}
-      termsLabel={t('settings.terms')}
-      privacyLabel={t('settings.privacy')}
-      googleLabel={t('common.auth.signInWithGoogle')}
-      emailLabel="Continue with Email"
-      emailPlaceholder="allen@aglit.ai"
-      verificationCodePlaceholder="6-digit code"
-      requestEmailCodeLabel="Email me a code"
-      verifyEmailCodeLabel="Sign in with code"
-      requestDemoAccessLabel="Request to be added"
-      emailBackLabel="Back"
-      emailCodeSentLabel="Check your inbox for the 6-digit code."
-      emailIneligibleLabel="Your company is currently not eligible. Would you like to request to be added?"
-      emailDemoRequestSuccessLabel="Thanks - we received your demo request and will reach out soon."
-      xLabel="Continue with X"
-      facebookLabel="Continue with Facebook"
-      appleLabel={t('common.auth.signInWithApple')}
-      copyrightLabel={t('webApp.footer.copyright', {
-        year: new Date().getFullYear(),
-      })}
-      logoBadge={<LogoBadge variant="hero" />}
-      {...state}
-    />
+    <>
+      <MobileUnauthenticatedHero
+        styles={styles}
+        titlePrefix={t('webApp.marketing.hero.titlePrefix')}
+        computerLabel={t('mobileApp.hero.computer')}
+        workForYouLabel={t('mobileApp.hero.workForYou')}
+        withLucasLabel={t('mobileApp.hero.withLucas')}
+        subtitle={t('mobileApp.hero.anythingAnywhereAnytime')}
+        termsLabel={t('settings.terms')}
+        privacyLabel={t('settings.privacy')}
+        googleLabel={t('common.auth.signInWithGoogle')}
+        emailLabel="Continue with Email"
+        xLabel="Continue with X"
+        facebookLabel="Continue with Facebook"
+        appleLabel={t('common.auth.signInWithApple')}
+        copyrightLabel={t('webApp.footer.copyright', {
+          year: new Date().getFullYear(),
+        })}
+        logoBadge={<LogoBadge variant="hero" />}
+        {...state}
+      />
+      <MobileEmailAuthDialog
+        visible={state.isEmailLoginVisible}
+        styles={styles}
+        authError={state.authError}
+        isSigningIn={state.isSigningIn}
+        isEmailCodeSent={state.isEmailCodeSent}
+        isEmailIneligible={state.isEmailIneligible}
+        hasRequestedDemoAccess={state.hasRequestedDemoAccess}
+        emailAddress={state.emailAddress}
+        verificationCode={state.verificationCode}
+        emailPlaceholder="allen@aglit.ai"
+        verificationCodePlaceholder="6-digit code"
+        requestEmailCodeLabel="Email me a code"
+        verifyEmailCodeLabel="Sign in with code"
+        requestDemoAccessLabel="Request to be added"
+        emailCodeSentLabel="Check your inbox for the 6-digit code."
+        emailIneligibleLabel="Your company is currently not eligible. Would you like to request to be added?"
+        emailDemoRequestSuccessLabel="Thanks - we received your demo request and will reach out soon."
+        onClose={state.onHideEmailLogin}
+        onEmailAddressChange={state.onEmailAddressChange}
+        onVerificationCodeChange={state.onVerificationCodeChange}
+        onRequestEmailCode={state.onRequestEmailCode}
+        onVerifyEmailCode={state.onVerifyEmailCode}
+        onRequestDemoAccess={state.onRequestDemoAccess}
+      />
+    </>
   );
 }

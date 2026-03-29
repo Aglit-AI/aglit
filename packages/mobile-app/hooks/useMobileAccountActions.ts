@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 
@@ -22,7 +22,7 @@ export function useMobileAccountActions(props: any) {
     state => state.setDrawerState
   );
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
-  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
   const handleSignOut = useCallback(async () => {
     try {

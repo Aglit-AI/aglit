@@ -24,10 +24,10 @@ const isLocalApiBaseUrl = (value: string): boolean => {
   }
 };
 
-const createXAuthNetworkError = (apiBaseUrl: string): Error => {
+const createDevApiNetworkError = (apiBaseUrl: string, surfaceLabel: string): Error => {
   const message = isLocalApiBaseUrl(apiBaseUrl)
-    ? `X Sign In could not reach the dev API at ${apiBaseUrl}. On a physical device, set EXPO_PUBLIC_API_BASE_URL_IOS and EXPO_PUBLIC_CHAT_HOST_URL_IOS to your Mac's LAN IP instead of localhost.`
-    : `X Sign In could not reach ${apiBaseUrl}.`;
+    ? `${surfaceLabel} could not reach the dev API at ${apiBaseUrl}. On a physical device, set EXPO_PUBLIC_API_BASE_URL_${Platform.OS.toUpperCase()} and EXPO_PUBLIC_CHAT_HOST_URL_${Platform.OS.toUpperCase()} to your Mac's LAN IP instead of localhost.`
+    : `${surfaceLabel} could not reach ${apiBaseUrl}.`;
   return new Error(message);
 };
 
@@ -181,17 +181,19 @@ export function useMobileAuthSignIn(props: any) {
     setIsEmailIneligible(false);
     setHasRequestedDemoAccess(false);
     setVerificationCode('');
-  }, []);
+    setAuthError(null);
+  }, [setAuthError]);
 
   const handleEmailVerificationCodeChange = useCallback((value: string) => {
     const normalized = value.replace(/\D+/g, '').slice(0, 6);
     setVerificationCode(normalized);
-  }, []);
+    setAuthError(null);
+  }, [setAuthError]);
 
   const fetchEmailAuth = useCallback(
-    async (path: EmailAuthPath, payload: Record<string, unknown>) => {
+    async <Path extends EmailAuthPath>(path: Path, payload: PublicApiRouteInput<Path>) => {
       const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
-      return await publicApiClient.invoke(path, payload as never);
+      return await publicApiClient.invoke(path, payload);
     },
     [apiBaseUrl]
   );
@@ -236,10 +238,15 @@ export function useMobileAuthSignIn(props: any) {
       setVerificationCode('');
       logAppEvent('signin_email_code_requested', {});
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Unable to send verification code.');
+      const displayError = isNetworkFetchError(error)
+        ? createDevApiNetworkError(apiBaseUrl, 'Email sign in')
+        : error;
+      setAuthError(
+        displayError instanceof Error ? displayError.message : 'Unable to send verification code.'
+      );
       logAppEvent('signin_failed', {
         provider: 'email',
-        reason: error instanceof Error ? error.name : 'unknown',
+        reason: displayError instanceof Error ? displayError.name : 'unknown',
       });
     } finally {
       setIsSigningIn(false);
@@ -312,10 +319,13 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(null);
       logAppEvent('signin_completed', { provider: 'email' });
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Unable to verify code.');
+      const displayError = isNetworkFetchError(error)
+        ? createDevApiNetworkError(apiBaseUrl, 'Email sign in')
+        : error;
+      setAuthError(displayError instanceof Error ? displayError.message : 'Unable to verify code.');
       logAppEvent('signin_failed', {
         provider: 'email',
-        reason: error instanceof Error ? error.name : 'unknown',
+        reason: displayError instanceof Error ? displayError.name : 'unknown',
       });
     } finally {
       setIsSigningIn(false);
@@ -1191,7 +1201,7 @@ export function useMobileAuthSignIn(props: any) {
         );
       } catch (error) {
         if (isNetworkFetchError(error)) {
-          throw createXAuthNetworkError(apiBaseUrl);
+          throw createDevApiNetworkError(apiBaseUrl, 'X Sign In');
         }
         throw error;
       }

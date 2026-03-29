@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   PROVIDER_MODELS,
@@ -53,7 +53,7 @@ export function useMobileProviderSettings({
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
-  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
   const loadProviderSettings = useCallback(async () => {
     if (!hasSession) {

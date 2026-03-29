@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { areShallowEqual } from './page-state-store-utils';
 
 export type LoginPageViewState = {
   requirementNote: string;
@@ -33,5 +34,13 @@ type MobileLoginPageStoreState = {
 
 export const useMobileLoginPageStore = create<MobileLoginPageStoreState>(set => ({
   pageState: null,
-  setPageState: value => set({ pageState: value }),
+  setPageState: value =>
+    set(state =>
+      areShallowEqual(
+        state.pageState as Record<string, unknown> | null,
+        value as Record<string, unknown>
+      )
+        ? state
+        : { pageState: value }
+    ),
 }));

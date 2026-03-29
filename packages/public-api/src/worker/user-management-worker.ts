@@ -34,6 +34,10 @@ import {
   isAglitEmail,
   normalizeAglitScopeDescriptor,
   normalizeCompanyDomain,
+  normalizeCompanyScopeDescriptor,
+  normalizeEmail,
+  resolveApprovalRoleForScope,
+  resolveRequiredApprovalRole,
   resolveRequiredAglitAdminRole,
   type AuthenticatedScopeUser,
   type MemberRole,
@@ -217,6 +221,24 @@ type UserTunnelRecord = {
   devices?: DeviceRegistration[];
 };
 
+type RemoteDeviceRegistrationListRow = {
+  registrationType: 'personal' | 'scoped';
+  deviceId: string;
+  deviceName: string;
+  enabled: boolean;
+  shared: boolean;
+  registeredAt?: string;
+  lastSeen?: string;
+  lastUpdated?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  ownerUserId?: string;
+  ownerEmail?: string;
+};
+
 const DEMO_ACCOUNT_HASH_LENGTH = 12;
 
 const buildDemoAccountHash = (seed: string): string => {
@@ -312,28 +334,116 @@ type ScopedRemoteDeviceListRow = {
   registeredAt?: string;
   lastSeen?: string;
   lastUpdated?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  ownerUserId?: string;
+  ownerEmail?: string;
 };
 
 /**
- * Get all enabled devices from a UserTunnelRecord.
+ * Get all stored devices from a UserTunnelRecord, including legacy single-device state.
  */
-const getEnabledDevices = (record: UserTunnelRecord): DeviceRegistration[] => {
+const getStoredDevices = (record: UserTunnelRecord): DeviceRegistration[] => {
   if (record.devices && record.devices.length > 0) {
-    return record.devices.filter(d => d.enabled);
+    return record.devices;
   }
+
+  if (
+    typeof record.tunnelUrl === 'string' &&
+    record.tunnelUrl.trim().length > 0 &&
+    (record.enabled ?? true)
+  ) {
+    const registeredAt =
+      typeof record.registeredAt === 'string' && record.registeredAt.trim().length > 0
+        ? record.registeredAt.trim()
+        : new Date().toISOString();
+    return [
+      {
+        deviceId: 'legacy',
+        deviceName: 'Desktop',
+        tunnelUrl: record.tunnelUrl.trim(),
+        enabled: record.enabled ?? true,
+        registeredAt,
+        lastUpdated: registeredAt,
+        lastSeen: registeredAt,
+      },
+    ];
+  }
+
   return [];
 };
 
-const normalizeScopedRemoteDeviceListRow = (value: unknown): ScopedRemoteDeviceListRow | null => {
+const getEnabledDevices = (record: UserTunnelRecord): DeviceRegistration[] =>
+  getStoredDevices(record).filter(d => d.enabled);
+
+const parseScopedRemoteDeviceKey = (
+  key: string
+): {
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  deviceId?: string;
+} => {
+  const match = key.match(
+    /^workspace-device:scope:(company|organization|team):([^:]+):device:(.+)$/
+  );
+  if (!match) {
+    return {};
+  }
+  return {
+    scopeType: match[1] as 'company' | 'organization' | 'team',
+    scopeId: decodeURIComponent(match[2]),
+    deviceId: decodeURIComponent(match[3]),
+  };
+};
+
+const normalizeScopedRemoteDeviceListRow = (
+  value: unknown,
+  keyName?: string
+): ScopedRemoteDeviceListRow | null => {
   if (!value || typeof value !== 'object') {
     return null;
   }
   const record = value as Record<string, unknown>;
-  const deviceId = typeof record.deviceId === 'string' ? record.deviceId.trim() : '';
+  const keyMetadata = typeof keyName === 'string' ? parseScopedRemoteDeviceKey(keyName) : {};
+  const deviceId =
+    typeof record.deviceId === 'string' && record.deviceId.trim().length > 0
+      ? record.deviceId.trim()
+      : keyMetadata.deviceId || '';
   const deviceName = typeof record.deviceName === 'string' ? record.deviceName.trim() : '';
   if (!deviceId || !deviceName) {
     return null;
   }
+  const scopeType =
+    record.scopeType === 'company' ||
+    record.scopeType === 'organization' ||
+    record.scopeType === 'team'
+      ? record.scopeType
+      : keyMetadata.scopeType;
+  const scopeId =
+    typeof record.scopeId === 'string' && record.scopeId.trim().length > 0
+      ? record.scopeId.trim()
+      : keyMetadata.scopeId;
+  const companyId =
+    typeof record.companyId === 'string' && record.companyId.trim().length > 0
+      ? record.companyId.trim()
+      : scopeType === 'company'
+        ? scopeId
+        : undefined;
+  const organizationId =
+    typeof record.organizationId === 'string' && record.organizationId.trim().length > 0
+      ? record.organizationId.trim()
+      : scopeType === 'organization'
+        ? scopeId
+        : undefined;
+  const teamId =
+    typeof record.teamId === 'string' && record.teamId.trim().length > 0
+      ? record.teamId.trim()
+      : scopeType === 'team'
+        ? scopeId
+        : undefined;
   return {
     deviceId,
     deviceName,
@@ -350,6 +460,19 @@ const normalizeScopedRemoteDeviceListRow = (value: unknown): ScopedRemoteDeviceL
       typeof record.lastUpdated === 'string' && record.lastUpdated.trim().length > 0
         ? record.lastUpdated.trim()
         : undefined,
+    scopeType,
+    scopeId,
+    companyId,
+    organizationId,
+    teamId,
+    ownerUserId:
+      typeof record.ownerUserId === 'string' && record.ownerUserId.trim().length > 0
+        ? record.ownerUserId.trim()
+        : undefined,
+    ownerEmail:
+      typeof record.ownerEmail === 'string' && record.ownerEmail.trim().length > 0
+        ? record.ownerEmail.trim().toLowerCase()
+        : undefined,
   };
 };
 
@@ -361,6 +484,45 @@ const getDeviceSortTimestamp = (device: {
   const timestamp = Date.parse(device.lastSeen || device.lastUpdated || device.registeredAt || '');
   return Number.isFinite(timestamp) ? timestamp : 0;
 };
+
+const toPersonalDeviceRegistrationRow = (
+  subject: AuthenticatedContextUser,
+  device: Pick<
+    DeviceRegistration,
+    'deviceId' | 'deviceName' | 'enabled' | 'registeredAt' | 'lastSeen' | 'lastUpdated'
+  >
+): RemoteDeviceRegistrationListRow => ({
+  registrationType: 'personal',
+  deviceId: device.deviceId,
+  deviceName: device.deviceName,
+  enabled: device.enabled !== false,
+  shared: false,
+  registeredAt: device.registeredAt,
+  lastSeen: device.lastSeen,
+  lastUpdated: device.lastUpdated,
+  ownerUserId: subject.id,
+  ownerEmail: subject.email,
+});
+
+const toScopedDeviceRegistrationRow = (
+  device: ScopedRemoteDeviceListRow
+): RemoteDeviceRegistrationListRow => ({
+  registrationType: 'scoped',
+  deviceId: device.deviceId,
+  deviceName: device.deviceName,
+  enabled: device.enabled !== false,
+  shared: true,
+  registeredAt: device.registeredAt,
+  lastSeen: device.lastSeen,
+  lastUpdated: device.lastUpdated,
+  scopeType: device.scopeType,
+  scopeId: device.scopeId,
+  companyId: device.companyId,
+  organizationId: device.organizationId,
+  teamId: device.teamId,
+  ownerUserId: device.ownerUserId,
+  ownerEmail: device.ownerEmail,
+});
 
 const MAX_TUNNEL_PROXY_ATTEMPTS = 5;
 const TUNNEL_PROXY_RETRY_DELAY_MS = 1000;
@@ -1672,6 +1834,65 @@ const listCompanyMembershipsForUser = async (
   return records.filter((record): record is CompanyMembershipScopeRecord => record !== null);
 };
 
+type DeviceActingContextErrorStatus = 403 | 404;
+
+const resolveDeviceActingContext = async (
+  c: WorkerContext,
+  authenticatedUser: AuthenticatedContextUser,
+  asUserEmailRaw: unknown
+): Promise<
+  | {
+      ok: true;
+      actor: AuthenticatedContextUser;
+      subject: AuthenticatedContextUser;
+      memberships: CompanyMembershipScopeRecord[];
+    }
+  | { ok: false; status: DeviceActingContextErrorStatus; error: string }
+> => {
+  const asUserEmail = normalizeEmail(asUserEmailRaw);
+  if (!asUserEmail) {
+    await ensureDefaultCompanyMembershipsForUser(c.env, authenticatedUser);
+    return {
+      ok: true,
+      actor: authenticatedUser,
+      subject: authenticatedUser,
+      memberships: await listCompanyMembershipsForUser(c.env, authenticatedUser.id),
+    };
+  }
+
+  if (!isAglitEmail(authenticatedUser.email)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'asUserEmail impersonation is restricted to @aglit.ai users.',
+    };
+  }
+
+  const userService = c.get('userService') as UserInformationService;
+  const targetUser = await userService.getUserByEmail(asUserEmail);
+  const subject: AuthenticatedContextUser = targetUser
+    ? {
+        id: targetUser.id,
+        userId: targetUser.userId || targetUser.id,
+        email: targetUser.email,
+        firstName: targetUser.firstName || '',
+        lastName: targetUser.lastName || '',
+        picture: targetUser.picture,
+      }
+    : await buildEphemeralImpersonationUser(asUserEmail);
+
+  if (targetUser) {
+    await ensureDefaultCompanyMembershipsForUser(c.env, subject);
+  }
+
+  return {
+    ok: true,
+    actor: authenticatedUser,
+    subject,
+    memberships: targetUser ? await listCompanyMembershipsForUser(c.env, subject.id) : [],
+  };
+};
+
 const scopedRemoteDeviceScopePrefix = (
   scopeType: 'company' | 'organization' | 'team',
   scopeId: string
@@ -1715,9 +1936,12 @@ const buildScopedRemoteDeviceScopePrefixes = (
   return Array.from(prefixes.values());
 };
 
-const listScopedRemoteDevicesForUser = async (
+const listScopedRemoteDeviceRegistrationsForUser = async (
   env: Env,
-  userId: string
+  userId: string,
+  options?: {
+    includeDisabled?: boolean;
+  }
 ): Promise<ScopedRemoteDeviceListRow[]> => {
   if (!env.SCOPED_REMOTE_DEVICES) {
     return [];
@@ -1740,7 +1964,7 @@ const listScopedRemoteDevicesForUser = async (
           return null;
         }
         try {
-          return normalizeScopedRemoteDeviceListRow(JSON.parse(raw));
+          return normalizeScopedRemoteDeviceListRow(JSON.parse(raw), entry.name);
         } catch {
           return null;
         }
@@ -1748,16 +1972,34 @@ const listScopedRemoteDevicesForUser = async (
     );
 
     for (const row of rows) {
-      if (!row || row.enabled === false) {
+      if (!row || (!options?.includeDisabled && row.enabled === false)) {
         continue;
       }
-      const existing = deduped.get(row.deviceId);
+      const dedupeKey = `${row.scopeType || 'unknown'}:${row.scopeId || ''}:${row.deviceId}`;
+      const existing = deduped.get(dedupeKey);
       if (!existing || getDeviceSortTimestamp(row) > getDeviceSortTimestamp(existing)) {
-        deduped.set(row.deviceId, row);
+        deduped.set(dedupeKey, row);
       }
     }
   }
 
+  return Array.from(deduped.values()).sort(
+    (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
+  );
+};
+
+const listScopedRemoteDevicesForUser = async (
+  env: Env,
+  userId: string
+): Promise<ScopedRemoteDeviceListRow[]> => {
+  const rows = await listScopedRemoteDeviceRegistrationsForUser(env, userId);
+  const deduped = new Map<string, ScopedRemoteDeviceListRow>();
+  for (const row of rows) {
+    const existing = deduped.get(row.deviceId);
+    if (!existing || getDeviceSortTimestamp(row) > getDeviceSortTimestamp(existing)) {
+      deduped.set(row.deviceId, row);
+    }
+  }
   return Array.from(deduped.values()).sort(
     (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
   );
@@ -1772,7 +2014,11 @@ const scopedRemoteDeviceKey = (
 const resolveCompanyScopedRemoteDeviceScopeForUser = async (
   env: Env,
   authenticatedUser: AuthenticatedContextUser | undefined
-): Promise<{ scopeId: string } | null> => {
+): Promise<{
+  scopeType: 'company';
+  scopeId: string;
+  companyId: string;
+} | null> => {
   const companyDomain = normalizeCompanyDomain(getEmailDomain(authenticatedUser?.email));
   if (!companyDomain) {
     return null;
@@ -1784,7 +2030,78 @@ const resolveCompanyScopedRemoteDeviceScopeForUser = async (
   }
 
   const scopeId = normalizeCompanyDomain(registeredCompany.companyId) || companyDomain;
-  return scopeId ? { scopeId } : null;
+  return scopeId
+    ? {
+        scopeType: 'company',
+        scopeId,
+        companyId: scopeId,
+      }
+    : null;
+};
+
+const upsertScopedRemoteDevice = async (
+  env: Env,
+  params: {
+    actor: AuthenticatedContextUser | undefined;
+    subject: AuthenticatedContextUser | undefined;
+    scope: {
+      scopeType: 'company' | 'organization' | 'team';
+      scopeId: string;
+      companyId: string;
+      organizationId?: string;
+      teamId?: string;
+    };
+    device: Pick<
+      DeviceRegistration,
+      'deviceId' | 'deviceName' | 'tunnelUrl' | 'enabled' | 'registeredAt' | 'lastSeen' | 'lastUpdated'
+    >;
+    roleUsed?: MemberRole | 'aglit_employee';
+  }
+): Promise<void> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return;
+  }
+
+  const normalizedDeviceId =
+    typeof params.device.deviceId === 'string' ? params.device.deviceId.trim() : '';
+  if (!normalizedDeviceId) {
+    return;
+  }
+
+  const key = scopedRemoteDeviceKey(params.scope.scopeType, params.scope.scopeId, normalizedDeviceId);
+  if (params.device.enabled === false) {
+    await env.SCOPED_REMOTE_DEVICES.delete(key);
+    infoLog(
+      `🧹 [UserManagement] Removed scoped ${params.scope.scopeType} device ${normalizedDeviceId} from ${params.scope.scopeId}`
+    );
+    return;
+  }
+
+  await env.SCOPED_REMOTE_DEVICES.put(
+    key,
+    JSON.stringify({
+      deviceId: normalizedDeviceId,
+      deviceName: params.device.deviceName,
+      tunnelUrl: params.device.tunnelUrl,
+      enabled: true,
+      registeredAt: params.device.registeredAt,
+      lastSeen: params.device.lastSeen,
+      lastUpdated: params.device.lastUpdated,
+      scopeType: params.scope.scopeType,
+      scopeId: params.scope.scopeId,
+      companyId: params.scope.companyId,
+      organizationId: params.scope.organizationId,
+      teamId: params.scope.teamId,
+      ownerUserId: params.subject?.id,
+      ownerEmail: params.subject?.email,
+      registeredByUserId: params.actor?.id,
+      registeredByEmail: params.actor?.email,
+      registeredByRole: params.roleUsed,
+    })
+  );
+  infoLog(
+    `🛰️ [UserManagement] Synced scoped ${params.scope.scopeType} device ${normalizedDeviceId} into ${params.scope.scopeId}`
+  );
 };
 
 const syncScopedRemoteDeviceForUser = async (
@@ -1809,32 +2126,16 @@ const syncScopedRemoteDeviceForUser = async (
     return;
   }
 
-  const key = scopedRemoteDeviceKey('company', scope.scopeId, normalizedDeviceId);
-  if (device.enabled === false) {
-    await env.SCOPED_REMOTE_DEVICES.delete(key);
-    infoLog(
-      `🧹 [UserManagement] Removed scoped company device ${normalizedDeviceId} from ${scope.scopeId}`
-    );
-    return;
-  }
-
-  await env.SCOPED_REMOTE_DEVICES.put(
-    key,
-    JSON.stringify({
-      deviceId: normalizedDeviceId,
-      deviceName: device.deviceName,
-      enabled: true,
-      registeredAt: device.registeredAt,
-      lastSeen: device.lastSeen,
-      lastUpdated: device.lastUpdated,
-      ownerUserId: authenticatedUser?.id,
-      ownerEmail: authenticatedUser?.email,
-      companyId: scope.scopeId,
-    })
-  );
-  infoLog(
-    `🛰️ [UserManagement] Synced scoped company device ${normalizedDeviceId} into ${scope.scopeId}`
-  );
+  await upsertScopedRemoteDevice(env, {
+    actor: authenticatedUser,
+    subject: authenticatedUser,
+    scope,
+    device: {
+      ...device,
+      tunnelUrl: '',
+    },
+    roleUsed: isAglitEmail(authenticatedUser?.email) ? 'aglit_employee' : 'company_admin',
+  });
 };
 
 const deleteScopedRemoteDeviceForUser = async (
@@ -1856,9 +2157,7 @@ const deleteScopedRemoteDeviceForUser = async (
     return;
   }
 
-  await env.SCOPED_REMOTE_DEVICES.delete(
-    scopedRemoteDeviceKey('company', scope.scopeId, normalizedDeviceId)
-  );
+  await env.SCOPED_REMOTE_DEVICES.delete(scopedRemoteDeviceKey(scope.scopeType, scope.scopeId, normalizedDeviceId));
   infoLog(
     `🧹 [UserManagement] Removed scoped company device ${normalizedDeviceId} from ${scope.scopeId}`
   );
@@ -3419,33 +3718,99 @@ const buildEmailLoginCodeContent = (code: string): { text: string; html: string 
     text: `Aglit AI sign in code: ${code.trim()}\n\nThis code expires in 5 minutes.\nIf you did not request this, you can ignore this email.`,
     html: `<!doctype html>
 <html>
-  <body style="margin:0;padding:0;background:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;">
+  <head>
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
+    <style>
+      @media (prefers-color-scheme: dark) {
+        body,
+        .email-bg {
+          background: #020617 !important;
+          color: #e2e8f0 !important;
+        }
+
+        .email-card {
+          background: #0f172a !important;
+          border-color: #1e293b !important;
+        }
+
+        .email-title {
+          color: #f8fafc !important;
+        }
+
+        .email-subcopy,
+        .email-footnote {
+          color: #94a3b8 !important;
+        }
+
+        .email-code {
+          background: #020617 !important;
+          border-color: #334155 !important;
+          color: #f8fafc !important;
+        }
+
+        .email-logo {
+          filter: invert(1) !important;
+        }
+      }
+
+      [data-ogsc] .email-bg {
+        background: #020617 !important;
+        color: #e2e8f0 !important;
+      }
+
+      [data-ogsc] .email-card {
+        background: #0f172a !important;
+        border-color: #1e293b !important;
+      }
+
+      [data-ogsc] .email-title {
+        color: #f8fafc !important;
+      }
+
+      [data-ogsc] .email-subcopy,
+      [data-ogsc] .email-footnote {
+        color: #94a3b8 !important;
+      }
+
+      [data-ogsc] .email-code {
+        background: #020617 !important;
+        border-color: #334155 !important;
+        color: #f8fafc !important;
+      }
+
+      [data-ogsc] .email-logo {
+        filter: invert(1) !important;
+      }
+    </style>
+  </head>
+  <body class="email-bg" style="margin:0;padding:0;background:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-bg" style="padding:24px 12px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:28px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-card" style="max-width:480px;background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:28px;">
             <tr>
               <td align="center" style="padding-bottom:16px;">
-                <img src="https://app.aglit.ai/logo-icon.png" alt="Aglit AI" width="42" height="42" style="display:block;border-radius:10px;" />
+                <img src="https://app.aglit.ai/logo-icon.png" alt="Aglit AI" width="42" height="42" class="email-logo" style="display:block;border-radius:10px;" />
               </td>
             </tr>
             <tr>
-              <td align="center" style="font-size:22px;line-height:28px;font-weight:600;padding-bottom:8px;">Your sign in code</td>
+              <td align="center" class="email-title" style="font-size:22px;line-height:28px;font-weight:600;padding-bottom:8px;">Your sign in code</td>
             </tr>
             <tr>
-              <td align="center" style="font-size:14px;line-height:20px;color:#475569;padding-bottom:14px;">
+              <td align="center" class="email-subcopy" style="font-size:14px;line-height:20px;color:#475569;padding-bottom:14px;">
                 Enter this code to continue signing in.
               </td>
             </tr>
             <tr>
               <td align="center" style="padding:8px 0 18px 0;">
-                <div style="display:inline-block;padding:12px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:30px;line-height:34px;letter-spacing:0.24em;font-weight:700;color:#0f172a;">
+                <div class="email-code" style="display:inline-block;padding:12px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:30px;line-height:34px;letter-spacing:0.24em;font-weight:700;color:#0f172a;">
                   ${safeCode}
                 </div>
               </td>
             </tr>
             <tr>
-              <td align="center" style="font-size:13px;line-height:20px;color:#64748b;">
+              <td align="center" class="email-footnote" style="font-size:13px;line-height:20px;color:#64748b;">
                 Expires in 5 minutes. Do not share this code.
               </td>
             </tr>
@@ -4341,9 +4706,9 @@ app.post('/auth/email/verify-code', async c => {
           email: normalizedEmail,
           firstName: names.firstName,
           lastName: names.lastName,
-          provider: 'google',
+          provider: 'email',
         },
-        'google',
+        'email',
         `email_${crypto.randomUUID()}`
       );
       user = createResult.user;
@@ -7277,6 +7642,161 @@ app.post('/me/devices', requireAuth, async c => {
 });
 
 /**
+ * POST /me/devices/scoped
+ * Register the current device into a company / organization / team scoped device registry.
+ */
+app.post('/me/devices/scoped', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    if (!authenticatedUser?.id) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Authentication required',
+        },
+        401
+      );
+    }
+
+    const body = await c.req.json<{
+      deviceId?: string;
+      deviceName?: string;
+      tunnelUrl?: string;
+      enabled?: boolean;
+      scopeType?: 'company' | 'organization' | 'team';
+      scopeId?: string;
+      companyId?: string;
+      organizationId?: string;
+      teamId?: string;
+      asUserEmail?: string;
+    }>();
+
+    const acting = await resolveDeviceActingContext(c, authenticatedUser, body.asUserEmail);
+    if (!acting.ok) {
+      return c.json(
+        {
+          error: acting.status === 403 ? 'Forbidden' : 'Not Found',
+          message: acting.error,
+        },
+        acting.status
+      );
+    }
+
+    if (!body.deviceId || typeof body.deviceId !== 'string') {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'deviceId is required and must be a string',
+        },
+        400
+      );
+    }
+
+    if (!body.deviceName || typeof body.deviceName !== 'string') {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'deviceName is required and must be a string',
+        },
+        400
+      );
+    }
+
+    if (!body.tunnelUrl || typeof body.tunnelUrl !== 'string') {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'tunnelUrl is required and must be a string',
+        },
+        400
+      );
+    }
+
+    const scope = body.scopeType
+      ? normalizeCompanyScopeDescriptor({
+          scopeType: body.scopeType,
+          scopeId: body.scopeId || '',
+          companyId: body.companyId,
+          organizationId: body.organizationId,
+          teamId: body.teamId,
+        })
+      : null;
+    if (!scope) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message:
+            'A valid scope is required. organization scopes require companyId; team scopes require companyId and organizationId.',
+        },
+        400
+      );
+    }
+
+    const normalizedTunnel = normalizeTunnelOrigin(body.tunnelUrl, c.env);
+    if (!normalizedTunnel.origin) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: `Invalid tunnelUrl: ${normalizedTunnel.reason ?? 'invalid'}`,
+        },
+        400
+      );
+    }
+
+    const roleUsed = isAglitEmail(acting.actor.email)
+      ? 'aglit_employee'
+      : resolveApprovalRoleForScope(
+          acting.memberships,
+          scope,
+          resolveRequiredApprovalRole(scope.scopeType)
+        );
+    if (!roleUsed) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: `Admin access is required to register devices for ${scope.scopeType} scope ${scope.scopeId}.`,
+        },
+        403
+      );
+    }
+
+    const now = new Date().toISOString();
+    await upsertScopedRemoteDevice(c.env, {
+      actor: acting.actor,
+      subject: acting.subject,
+      scope,
+      device: {
+        deviceId: body.deviceId.trim(),
+        deviceName: body.deviceName.trim(),
+        tunnelUrl: normalizedTunnel.origin,
+        enabled: body.enabled ?? true,
+        registeredAt: now,
+        lastUpdated: now,
+        lastSeen: now,
+      },
+      roleUsed,
+    });
+
+    return c.json({
+      success: true,
+      deviceId: body.deviceId.trim(),
+      deviceName: body.deviceName.trim(),
+      message: 'Scoped device registered successfully',
+    });
+  } catch (error) {
+    console.error('Register scoped device error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+/**
  * DELETE /me/devices/:deviceId
  * Unregister a specific device.
  */
@@ -7389,24 +7909,40 @@ app.get('/me/devices', requireAuth, async c => {
       );
     }
 
-    try {
-      await ensureDefaultCompanyMembershipsForUser(c.env, authenticatedUser);
-    } catch (error) {
-      console.warn('[UserManagement] Failed to ensure default company memberships for devices:', {
-        userId: authenticatedUser.id,
-        email: authenticatedUser.email,
-        error: error instanceof Error ? error.message : String(error),
-      });
+    const acting = await resolveDeviceActingContext(
+      c,
+      authenticatedUser,
+      c.req.query('asUserEmail')
+    );
+    if (!acting.ok) {
+      return c.json(
+        {
+          error: acting.status === 403 ? 'Forbidden' : 'Not Found',
+          message: acting.error,
+        },
+        acting.status
+      );
     }
 
-    const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
+    const existingStr = await c.env.USER_TUNNELS.get(acting.subject.id, {
       type: 'text',
       cacheTtlBypass: true,
     } as any);
 
     const personalRecord: UserTunnelRecord | null = existingStr ? JSON.parse(existingStr) : null;
+    const personalRegistrations = personalRecord
+      ? getStoredDevices(personalRecord).map(device =>
+          toPersonalDeviceRegistrationRow(acting.subject, device)
+        )
+      : [];
     const personalDevices = personalRecord ? getEnabledDevices(personalRecord) : [];
-    const sharedDevices = await listScopedRemoteDevicesForUser(c.env, authenticatedUser.id);
+    const scopedRegistrations = (await listScopedRemoteDeviceRegistrationsForUser(c.env, acting.subject.id, {
+      includeDisabled: true,
+    })).map(toScopedDeviceRegistrationRow);
+    const sharedDevices = await listScopedRemoteDevicesForUser(c.env, acting.subject.id);
+    const registrations = [...personalRegistrations, ...scopedRegistrations].sort(
+      (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
+    );
 
     const devicesById = new Map<
       string,
@@ -7464,7 +8000,25 @@ app.get('/me/devices', requireAuth, async c => {
         lastSeen: d.lastSeen,
         // Don't expose tunnelUrl for security
       })),
+      registrations: registrations.map(registration => ({
+        registrationType: registration.registrationType,
+        deviceId: registration.deviceId,
+        deviceName: registration.deviceName,
+        enabled: registration.enabled,
+        shared: registration.shared,
+        registeredAt: registration.registeredAt,
+        lastUpdated: registration.lastUpdated,
+        lastSeen: registration.lastSeen,
+        scopeType: registration.scopeType,
+        scopeId: registration.scopeId,
+        companyId: registration.companyId,
+        organizationId: registration.organizationId,
+        teamId: registration.teamId,
+        ownerUserId: registration.ownerUserId,
+        ownerEmail: registration.ownerEmail,
+      })),
       totalDevices: (personalRecord?.devices?.length ?? 0) + sharedDevices.length,
+      totalRegistrations: registrations.length,
     });
   } catch (error) {
     console.error('List devices error:', error);

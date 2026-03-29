@@ -34,6 +34,26 @@ export type RemoteDesktopDevice = {
   lastSeen?: string;
 };
 
+export type PublicApiRemoteDeviceScopeType = 'company' | 'organization' | 'team';
+
+export type PublicApiRemoteDeviceRegistrationRecord = {
+  registrationType: 'personal' | 'scoped';
+  deviceId: string;
+  deviceName: string;
+  enabled: boolean;
+  shared: boolean;
+  registeredAt?: string;
+  lastUpdated?: string;
+  lastSeen?: string;
+  scopeType?: PublicApiRemoteDeviceScopeType;
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  ownerUserId?: string;
+  ownerEmail?: string;
+};
+
 export type PublicApiCompanyRole = {
   companyId?: string;
   organizationId?: string;
@@ -159,6 +179,8 @@ export type PublicApiDeviceListResponse = {
   success: boolean;
   devices: RemoteDesktopDevice[];
   totalDevices: number;
+  totalRegistrations?: number;
+  registrations?: PublicApiRemoteDeviceRegistrationRecord[];
 };
 
 export type PublicApiRemoteDeviceRegistrationInput = {
@@ -166,6 +188,19 @@ export type PublicApiRemoteDeviceRegistrationInput = {
   deviceName: string;
   tunnelUrl: string;
   enabled?: boolean;
+};
+
+export type PublicApiScopedRemoteDeviceRegistrationInput = {
+  deviceId: string;
+  deviceName: string;
+  tunnelUrl: string;
+  enabled?: boolean;
+  scopeType: PublicApiRemoteDeviceScopeType;
+  scopeId: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  asUserEmail?: string;
 };
 
 export type PublicApiDeviceMutationResponse = DeviceRegistrationResponse & {
@@ -339,8 +374,14 @@ export interface PublicApiRoutes {
     output: PublicApiPublishEligibility;
   };
   '/users/me/devices': {
-    input: {} | PublicApiRemoteDeviceRegistrationInput;
+    input:
+      | { asUserEmail?: string }
+      | (PublicApiRemoteDeviceRegistrationInput & { asUserEmail?: string });
     output: PublicApiDeviceListResponse | PublicApiDeviceMutationResponse;
+  };
+  '/users/me/devices/scoped': {
+    input: PublicApiScopedRemoteDeviceRegistrationInput;
+    output: PublicApiDeviceMutationResponse;
   };
   '/users/me/devices/:deviceId': {
     input: { deviceId: string };
@@ -815,6 +856,9 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/devices',
+    buildQuery: input => ({
+      asUserEmail: 'asUserEmail' in input ? input.asUserEmail : undefined,
+    }),
     buildJsonBody: input =>
       'deviceId' in input
         ? {
@@ -824,6 +868,13 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
             enabled: input.enabled,
           }
         : undefined,
+  },
+  '/users/me/devices/scoped': {
+    method: 'POST',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: () => '/users/me/devices/scoped',
+    buildJsonBody: input => input,
   },
   '/users/me/devices/:deviceId': {
     method: 'DELETE',

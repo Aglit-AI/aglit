@@ -9,14 +9,19 @@ import {
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
 import {
+  Building,
+  Building2,
   Key,
   Laptop,
+  Lock,
   MapPin,
+  Plus,
   ShieldCheck,
   ShieldX,
   Smartphone,
   Sparkles,
   Tablet,
+  Users,
 } from 'lucide-react';
 
 import { typedApi } from '../../api/desktop-api';
@@ -33,10 +38,98 @@ import {
   SearchListLayout,
 } from '../../components/layouts';
 import { getApiBaseUrl } from '../../config/api';
+import { makeScopeBadge } from '../../components/ScopeBadge';
+import { useAuth } from '../../hooks/useAuth';
 
 interface SessionListItem extends BaseListItem {
+  kind: 'session';
   session: RemoteClientSession;
 }
+
+type RemoteDeviceScopeType = 'company' | 'organization' | 'team';
+
+type CompanyMembershipRow = {
+  id: string;
+  scopeType: 'company' | 'organization' | 'team';
+  scopeId: string;
+  companyId: string;
+  organizationId?: string;
+  teamId?: string;
+  role: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
+  roleLabel?: string;
+  updatedAt: string;
+};
+
+type RemoteDeviceRegistrationRecord = {
+  registrationType: 'personal' | 'scoped';
+  deviceId: string;
+  deviceName: string;
+  enabled: boolean;
+  shared: boolean;
+  registeredAt?: string;
+  lastUpdated?: string;
+  lastSeen?: string;
+  scopeType?: RemoteDeviceScopeType;
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  ownerUserId?: string;
+  ownerEmail?: string;
+};
+
+interface DeviceRegistrationListItem extends BaseListItem {
+  kind: 'device';
+  registration: RemoteDeviceRegistrationRecord;
+}
+
+type SecurityListItem = SessionListItem | DeviceRegistrationListItem;
+
+type RemoteDevicesResponse = {
+  success?: boolean;
+  error?: string;
+  devices?: Array<{
+    deviceId: string;
+    deviceName: string;
+    enabled?: boolean;
+    shared?: boolean;
+    registeredAt?: string;
+    lastUpdated?: string;
+    lastSeen?: string;
+  }>;
+  registrations?: RemoteDeviceRegistrationRecord[];
+};
+
+type CompanyRolesResponse = {
+  success?: boolean;
+  roles?: CompanyMembershipRow[];
+  error?: string;
+};
+
+type CompanyOverviewResponse = {
+  success?: boolean;
+  joinOptions?: {
+    organizations?: Array<{ organizationId: string; memberCount: number; isMember: boolean }>;
+    teams?: Array<{
+      teamId: string;
+      organizationId?: string;
+      memberCount: number;
+      isMember: boolean;
+    }>;
+  };
+  error?: string;
+};
+
+type RemoteUserAccessStatusResponse = {
+  success?: boolean;
+  status?: {
+    enabled?: boolean;
+    tunnelUrl?: string | null;
+    deviceId?: string;
+    deviceName?: string;
+  };
+  error?: string;
+};
 
 interface SessionOverviewTabProps {
   item: SessionListItem;
@@ -295,9 +388,67 @@ const SessionOverviewTab: React.FC<SessionOverviewTabProps> = ({
   );
 };
 
+const DeviceRegistrationOverviewTab: React.FC<{
+  item: DeviceRegistrationListItem;
+  formatDateTime: (value: string | null) => string;
+}> = ({ item, formatDateTime }) => {
+  const registration = item.registration;
+  const scopeLabel = formatRegistrationScopeLabel(registration);
+
+  return (
+    <div className="space-y-6 py-6">
+      <DetailSectionCard
+        title="Registration scope"
+        description="How this device is published for remote access."
+      >
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 text-lg font-semibold text-blue-100">
+            {resolveDeviceRegistrationIcon(registration, 'h-5 w-5 text-blue-300')}
+            <span>{scopeLabel}</span>
+          </div>
+          <div className="rounded-2xl border border-slate-800/60 bg-slate-950/60 p-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <InfoRow
+                label="Registration"
+                value={registration.registrationType === 'personal' ? 'Personal' : 'Scoped'}
+              />
+              <InfoRow label="Status" value={registration.enabled ? 'Enabled' : 'Disabled'} />
+              {registration.scopeType ? (
+                <InfoRow label="Scope type" value={registration.scopeType} />
+              ) : null}
+              {registration.scopeId ? <InfoRow label="Scope ID" value={registration.scopeId} /> : null}
+              {registration.companyId ? (
+                <InfoRow label="Company" value={registration.companyId} />
+              ) : null}
+              {registration.organizationId ? (
+                <InfoRow label="Organization" value={registration.organizationId} />
+              ) : null}
+              {registration.teamId ? <InfoRow label="Team" value={registration.teamId} /> : null}
+              {registration.ownerEmail ? (
+                <InfoRow label="Owner" value={registration.ownerEmail} />
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </DetailSectionCard>
+
+      <DetailSectionCard
+        title="Timeline"
+        description="When this device registration was created and last used."
+      >
+        <div className="grid gap-4 sm:grid-cols-3">
+          <InfoRow label="Registered" value={formatDateTime(registration.registeredAt || null)} />
+          <InfoRow label="Updated" value={formatDateTime(registration.lastUpdated || null)} />
+          <InfoRow label="Last seen" value={formatDateTime(registration.lastSeen || null)} />
+        </div>
+      </DetailSectionCard>
+    </div>
+  );
+};
+
 const buildSessionItems = (sessions: RemoteClientSession[], t: TypedTFunction): SessionListItem[] =>
   sessions.map(session => ({
-    id: session.sessionId,
+    id: `session:${session.sessionId}`,
     name: session.deviceLabel || t('security.sessions.unnamedDevice'),
     description:
       session.userAgentSummary ||
@@ -308,15 +459,111 @@ const buildSessionItems = (sessions: RemoteClientSession[], t: TypedTFunction): 
     createdAt: session.createdAt,
     lastUsed: session.lastAccessedAt ?? session.createdAt,
     isActive: session.status === 'active',
+    kind: 'session',
     session,
+  }));
+
+const formatRegistrationScopeLabel = (registration: RemoteDeviceRegistrationRecord): string => {
+  if (registration.registrationType === 'personal') {
+    return 'Personal device registration';
+  }
+
+  if (registration.scopeType === 'team') {
+    return registration.teamId || registration.scopeId || 'Team scope';
+  }
+  if (registration.scopeType === 'organization') {
+    return registration.organizationId || registration.scopeId || 'Organization scope';
+  }
+  return registration.companyId || registration.scopeId || 'Company scope';
+};
+
+const buildDeviceRegistrationDescription = (registration: RemoteDeviceRegistrationRecord): string => {
+  const statusLabel = registration.enabled ? 'Enabled' : 'Disabled';
+  if (registration.registrationType === 'personal') {
+    return `Personal device registration · ${statusLabel}`;
+  }
+  const scopeTypeLabel =
+    registration.scopeType === 'team'
+      ? 'Team'
+      : registration.scopeType === 'organization'
+        ? 'Organization'
+        : 'Company';
+  return `${scopeTypeLabel} scope · ${formatRegistrationScopeLabel(registration)} · ${statusLabel}`;
+};
+
+const buildDeviceRegistrationTags = (
+  registration: RemoteDeviceRegistrationRecord
+): BaseListItem['tags'] => {
+  if (registration.registrationType === 'personal') {
+    return [];
+  }
+
+  if (registration.scopeType === 'team') {
+    return [{ id: 'scope-team', name: makeScopeBadge('team', registration.teamId || registration.scopeId || 'Team') }];
+  }
+  if (registration.scopeType === 'organization') {
+    return [
+      {
+        id: 'scope-org',
+        name: makeScopeBadge('org', registration.organizationId || registration.scopeId || 'Org'),
+      },
+    ];
+  }
+  return [
+    {
+      id: 'scope-company',
+      name: makeScopeBadge('company', registration.companyId || registration.scopeId || 'Company'),
+    },
+  ];
+};
+
+const resolveDeviceRegistrationIcon = (
+  registration: RemoteDeviceRegistrationRecord,
+  className = 'h-5 w-5'
+) => {
+  if (registration.registrationType === 'personal') {
+    return <Laptop className={className} />;
+  }
+  if (registration.scopeType === 'team') {
+    return <Users className={className} />;
+  }
+  if (registration.scopeType === 'organization') {
+    return <Building className={className} />;
+  }
+  return <Building2 className={className} />;
+};
+
+const buildDeviceRegistrationItems = (
+  registrations: RemoteDeviceRegistrationRecord[]
+): DeviceRegistrationListItem[] =>
+  registrations.map(registration => ({
+    id: `device:${registration.registrationType}:${registration.scopeType || 'personal'}:${registration.scopeId || registration.deviceId}:${registration.deviceId}`,
+    name: registration.deviceName,
+    description: buildDeviceRegistrationDescription(registration),
+    createdAt: registration.registeredAt || registration.lastUpdated || registration.lastSeen || '',
+    lastUsed: registration.lastSeen || registration.lastUpdated || registration.registeredAt,
+    isActive: registration.enabled,
+    icon: resolveDeviceRegistrationIcon(registration, 'h-5 w-5 text-slate-300'),
+    tags: buildDeviceRegistrationTags(registration),
+    kind: 'device',
+    registration,
   }));
 
 export function SecuritySessionsPage() {
   const { t } = useTypedTranslation();
+  const { user } = useAuth();
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
+  const [deviceRegistrations, setDeviceRegistrations] = useState<DeviceRegistrationListItem[]>([]);
+  const [companyRoles, setCompanyRoles] = useState<CompanyMembershipRow[]>([]);
+  const [remoteUserAccessStatus, setRemoteUserAccessStatus] = useState<{
+    enabled: boolean;
+    tunnelUrl: string | null;
+    deviceId: string;
+    deviceName: string;
+  } | null>(null);
   const [pendingChallenges, setPendingChallenges] = useState<RemoteTwoFactorChallenge[]>([]);
   const [twoFactorRequired, setTwoFactorRequired] = useState(true);
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
   const [loading, setLoading] = useState(false);
@@ -326,6 +573,15 @@ export function SecuritySessionsPage() {
   const [cancellingChallengeId, setCancellingChallengeId] = useState<string | null>(null);
   const [showSessionDocs, setShowSessionDocs] = useState(false);
   const [docsTab, setDocsTab] = useState<'overview' | 'apis'>('overview');
+  const [showRegisterDeviceDialog, setShowRegisterDeviceDialog] = useState(false);
+  const [registerDeviceError, setRegisterDeviceError] = useState<string | null>(null);
+  const [registerDeviceBusy, setRegisterDeviceBusy] = useState(false);
+  const [scopeType, setScopeType] = useState<RemoteDeviceScopeType>('company');
+  const [scopeCompanyId, setScopeCompanyId] = useState('');
+  const [scopeOrganizationId, setScopeOrganizationId] = useState('');
+  const [scopeTeamId, setScopeTeamId] = useState('');
+  const [companyOverview, setCompanyOverview] = useState<CompanyOverviewResponse | null>(null);
+  const [companyOverviewLoading, setCompanyOverviewLoading] = useState(false);
   const streamRef = useRef<EventSource | null>(null);
 
   const serverPortHint = useMemo(() => {
@@ -367,7 +623,10 @@ export function SecuritySessionsPage() {
       setSessions(items);
       setPendingChallenges(summary.challenges ?? []);
       // Only clear selection if currently selected session no longer exists
-      setSelectedSessionId(prev => {
+      setSelectedItemId(prev => {
+        if (prev && !prev.startsWith('session:')) {
+          return prev;
+        }
         if (prev && items.some(item => item.id === prev)) {
           return prev;
         }
@@ -383,6 +642,67 @@ export function SecuritySessionsPage() {
   const handleCloseSessionDocs = useCallback(() => {
     setShowSessionDocs(false);
   }, []);
+
+  const normalizedUserEmail =
+    typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const isAglitEmployee = normalizedUserEmail.endsWith('@aglit.ai');
+
+  const refreshRemoteDeviceRegistrations = useCallback(async () => {
+    const response = await typedApi.call<RemoteDevicesResponse>({
+      method: 'GET',
+      path: '/oauth/remote-devices',
+    });
+
+    if (!response?.success) {
+      throw new Error(response?.error || 'Failed to load registered devices');
+    }
+
+    const registrations = Array.isArray(response.registrations) ? response.registrations : [];
+    setDeviceRegistrations(buildDeviceRegistrationItems(registrations));
+  }, []);
+
+  const refreshCompanyRoles = useCallback(async () => {
+    const response = await typedApi.call<CompanyRolesResponse>({
+      method: 'GET',
+      path: '/oauth/company/roles',
+    });
+
+    if (!response?.success) {
+      throw new Error(response?.error || 'Failed to load company roles');
+    }
+
+    setCompanyRoles(Array.isArray(response.roles) ? response.roles : []);
+  }, []);
+
+  const refreshRemoteUserAccessStatus = useCallback(async () => {
+    const response = await typedApi.call<RemoteUserAccessStatusResponse>({
+      method: 'GET',
+      path: '/system/remote-user-access',
+    });
+
+    if (!response?.success || !response.status) {
+      throw new Error(response?.error || 'Failed to load local device status');
+    }
+
+    setRemoteUserAccessStatus({
+      enabled: response.status.enabled !== false,
+      tunnelUrl: response.status.tunnelUrl ?? null,
+      deviceId: response.status.deviceId || '',
+      deviceName: response.status.deviceName || 'This device',
+    });
+  }, []);
+
+  const refreshRegistrationContext = useCallback(async () => {
+    try {
+      await Promise.all([
+        refreshRemoteDeviceRegistrations(),
+        refreshCompanyRoles(),
+        refreshRemoteUserAccessStatus(),
+      ]);
+    } catch (err) {
+      console.error('❌ Failed to load remote device registrations:', err);
+    }
+  }, [refreshCompanyRoles, refreshRemoteDeviceRegistrations, refreshRemoteUserAccessStatus]);
 
   const refreshSessions = useCallback(async () => {
     setLoading(true);
@@ -409,6 +729,10 @@ export function SecuritySessionsPage() {
   useEffect(() => {
     void refreshSessions();
   }, [refreshSessions]);
+
+  useEffect(() => {
+    void refreshRegistrationContext();
+  }, [refreshRegistrationContext]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -481,43 +805,269 @@ export function SecuritySessionsPage() {
     };
   }, [applySummary]);
 
-  const filteredSessions = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) {
-      return sessions;
+  const manageableCompanyIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const role of companyRoles) {
+      if (
+        role.role === 'company_admin' ||
+        role.role === 'organization_admin' ||
+        role.role === 'team_admin'
+      ) {
+        ids.add(role.companyId);
+      }
     }
-    return sessions.filter(item => {
-      const haystack = [item.name, item.description, item.session.userEmail]
+    return Array.from(ids.values()).sort((left, right) => left.localeCompare(right));
+  }, [companyRoles]);
+
+  useEffect(() => {
+    if (!scopeCompanyId && manageableCompanyIds.length > 0) {
+      setScopeCompanyId(manageableCompanyIds[0]);
+    }
+  }, [manageableCompanyIds, scopeCompanyId]);
+
+  useEffect(() => {
+    if (!showRegisterDeviceDialog || isAglitEmployee || !scopeCompanyId) {
+      return;
+    }
+
+    let cancelled = false;
+    setCompanyOverviewLoading(true);
+    setRegisterDeviceError(null);
+
+    void typedApi
+      .call<CompanyOverviewResponse>({
+        method: 'GET',
+        path: `/oauth/company/overview?companyId=${encodeURIComponent(scopeCompanyId)}&limit=25`,
+      })
+      .then(response => {
+        if (cancelled) {
+          return;
+        }
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to load company scopes');
+        }
+        setCompanyOverview(response);
+      })
+      .catch(err => {
+        if (!cancelled) {
+          console.error('❌ Failed to load company scope options:', err);
+          setCompanyOverview(null);
+          setRegisterDeviceError(
+            err instanceof Error ? err.message : 'Failed to load company scope options'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setCompanyOverviewLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAglitEmployee, scopeCompanyId, showRegisterDeviceDialog]);
+
+  const selectedCompanyRoles = useMemo(
+    () => companyRoles.filter(role => role.companyId === scopeCompanyId),
+    [companyRoles, scopeCompanyId]
+  );
+
+  const canRegisterCompanyScope = useMemo(
+    () =>
+      isAglitEmployee || selectedCompanyRoles.some(role => role.role === 'company_admin'),
+    [isAglitEmployee, selectedCompanyRoles]
+  );
+
+  const allowedOrganizationIds = useMemo(() => {
+    if (isAglitEmployee) {
+      return [];
+    }
+    const organizations = companyOverview?.joinOptions?.organizations || [];
+    const companyAdmin = selectedCompanyRoles.some(role => role.role === 'company_admin');
+    if (companyAdmin) {
+      return organizations.map(org => org.organizationId);
+    }
+
+    const ids = new Set<string>();
+    for (const role of selectedCompanyRoles) {
+      if (role.role !== 'organization_admin') {
+        continue;
+      }
+      const organizationId =
+        role.organizationId || (role.scopeType === 'organization' ? role.scopeId : '');
+      if (organizationId) {
+        ids.add(organizationId);
+      }
+    }
+    return Array.from(ids.values()).sort((left, right) => left.localeCompare(right));
+  }, [companyOverview?.joinOptions?.organizations, isAglitEmployee, selectedCompanyRoles]);
+
+  const allowedTeamOptions = useMemo(() => {
+    if (isAglitEmployee) {
+      return [];
+    }
+    const teams = companyOverview?.joinOptions?.teams || [];
+    const companyAdmin = selectedCompanyRoles.some(role => role.role === 'company_admin');
+    if (companyAdmin) {
+      return teams
+        .filter(team => !scopeOrganizationId || team.organizationId === scopeOrganizationId)
+        .map(team => ({ teamId: team.teamId, organizationId: team.organizationId }));
+    }
+
+    const orgAdminIds = new Set<string>();
+    const directTeams = new Map<string, { teamId: string; organizationId?: string }>();
+    for (const role of selectedCompanyRoles) {
+      if (role.role === 'organization_admin') {
+        const organizationId =
+          role.organizationId || (role.scopeType === 'organization' ? role.scopeId : '');
+        if (organizationId) {
+          orgAdminIds.add(organizationId);
+        }
+      }
+      if (role.role === 'team_admin') {
+        const teamId = role.teamId || (role.scopeType === 'team' ? role.scopeId : '');
+        if (teamId) {
+          directTeams.set(teamId, { teamId, organizationId: role.organizationId });
+        }
+      }
+    }
+
+    for (const team of teams) {
+      if (team.organizationId && orgAdminIds.has(team.organizationId)) {
+        directTeams.set(team.teamId, { teamId: team.teamId, organizationId: team.organizationId });
+      }
+    }
+    return Array.from(directTeams.values())
+      .filter(team => !scopeOrganizationId || team.organizationId === scopeOrganizationId)
+      .sort((left, right) => left.teamId.localeCompare(right.teamId));
+  }, [companyOverview?.joinOptions?.teams, isAglitEmployee, scopeOrganizationId, selectedCompanyRoles]);
+
+  const availableScopeTypes = useMemo(() => {
+    if (isAglitEmployee) {
+      return ['company', 'organization', 'team'] as RemoteDeviceScopeType[];
+    }
+    const result: RemoteDeviceScopeType[] = [];
+    if (canRegisterCompanyScope) {
+      result.push('company');
+    }
+    if (allowedOrganizationIds.length > 0) {
+      result.push('organization');
+    }
+    if (allowedTeamOptions.length > 0) {
+      result.push('team');
+    }
+    return result;
+  }, [allowedOrganizationIds.length, allowedTeamOptions.length, canRegisterCompanyScope, isAglitEmployee]);
+
+  useEffect(() => {
+    if (availableScopeTypes.length === 0) {
+      return;
+    }
+    if (!availableScopeTypes.includes(scopeType)) {
+      setScopeType(availableScopeTypes[0]);
+    }
+  }, [availableScopeTypes, scopeType]);
+
+  useEffect(() => {
+    if (!isAglitEmployee && scopeType === 'organization' && !scopeOrganizationId && allowedOrganizationIds.length > 0) {
+      setScopeOrganizationId(allowedOrganizationIds[0]);
+    }
+    if (!isAglitEmployee && scopeType === 'team' && !scopeTeamId && allowedTeamOptions.length > 0) {
+      setScopeTeamId(allowedTeamOptions[0].teamId);
+    }
+  }, [
+    allowedOrganizationIds,
+    allowedTeamOptions,
+    isAglitEmployee,
+    scopeOrganizationId,
+    scopeTeamId,
+    scopeType,
+  ]);
+
+  const allItems = useMemo<SecurityListItem[]>(() => [...sessions, ...deviceRegistrations], [
+    deviceRegistrations,
+    sessions,
+  ]);
+
+  const filteredItems = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return allItems.filter(item => {
+      if (activeFilter === 'sessions' && item.kind !== 'session') {
+        return false;
+      }
+      if (activeFilter === 'devices' && item.kind !== 'device') {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      const scopeText =
+        item.kind === 'device'
+          ? [
+              item.registration.scopeType,
+              item.registration.scopeId,
+              item.registration.companyId,
+              item.registration.organizationId,
+              item.registration.teamId,
+              item.registration.ownerEmail,
+            ]
+          : [];
+      const sessionEmail = item.kind === 'session' ? item.session.userEmail : undefined;
+      const haystack = [item.name, item.description, sessionEmail]
+        .filter(Boolean)
+        .concat(scopeText.filter(Boolean) as string[])
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [sessions, searchQuery]);
+  }, [activeFilter, allItems, searchQuery]);
+
+  const filteredSections = useMemo(() => {
+    const sessionSectionItems = filteredItems.filter(
+      (item): item is SessionListItem => item.kind === 'session'
+    );
+    const deviceSectionItems = filteredItems.filter(
+      (item): item is DeviceRegistrationListItem => item.kind === 'device'
+    );
+    return [
+      {
+        id: 'sessions',
+        label: 'Active sessions',
+        items: sessionSectionItems,
+      },
+      {
+        id: 'devices',
+        label: 'Registered devices',
+        items: deviceSectionItems,
+      },
+    ].filter(section => section.items.length > 0);
+  }, [filteredItems]);
 
   // Clear selection if it no longer exists, but don't auto-select
   useEffect(() => {
-    if (selectedSessionId && !filteredSessions.some(item => item.id === selectedSessionId)) {
-      setSelectedSessionId(null);
+    if (selectedItemId && !filteredItems.some(item => item.id === selectedItemId)) {
+      setSelectedItemId(null);
     }
-  }, [filteredSessions, selectedSessionId]);
+  }, [filteredItems, selectedItemId]);
 
   const selectedItem = useMemo(
-    () => sessions.find(session => session.id === selectedSessionId) ?? null,
-    [sessions, selectedSessionId]
+    () => allItems.find(item => item.id === selectedItemId) ?? null,
+    [allItems, selectedItemId]
   );
 
-  const handleSelectSession = useCallback((id: string) => {
-    setSelectedSessionId(id);
+  const handleSelectItem = useCallback((id: string) => {
+    setSelectedItemId(id);
   }, []);
 
   const handleRevokeSession = useCallback(
     async (sessionId: string) => {
       setRevokingSessionId(sessionId);
       try {
-        const response = await typedApi.delete('/system/security/remote-sessions/{sessionId}', {
-          params: { sessionId },
-        });
+      const response = await typedApi.delete('/system/security/remote-sessions/{sessionId}', {
+        params: { sessionId },
+      });
 
         if (!response?.success || !response.summary) {
           throw new Error('Failed to revoke session');
@@ -578,19 +1128,125 @@ export function SecuritySessionsPage() {
     }
   }, [applySummary, t]);
 
+  const handleOpenRegisterDeviceDialog = useCallback(() => {
+    setRegisterDeviceError(null);
+    setShowRegisterDeviceDialog(true);
+  }, []);
+
+  const handleCloseRegisterDeviceDialog = useCallback(() => {
+    setShowRegisterDeviceDialog(false);
+    setRegisterDeviceError(null);
+  }, []);
+
+  const handleRegisterScopedDevice = useCallback(async () => {
+    const localStatus = remoteUserAccessStatus;
+    if (!localStatus?.deviceId || !localStatus.tunnelUrl) {
+      setRegisterDeviceError(
+        'Anywhere Access must be enabled on this device before it can be shared to a scope.'
+      );
+      return;
+    }
+
+    if (!isAglitEmployee && availableScopeTypes.length === 0) {
+      setRegisterDeviceError('You do not have admin access to any company, organization, or team scope.');
+      return;
+    }
+
+    const trimmedCompanyId = scopeCompanyId.trim().toLowerCase();
+    const trimmedOrganizationId = scopeOrganizationId.trim();
+    const trimmedTeamId = scopeTeamId.trim();
+    const resolvedScopeId =
+      scopeType === 'company'
+        ? trimmedCompanyId
+        : scopeType === 'organization'
+          ? trimmedOrganizationId
+          : trimmedTeamId;
+
+    if (!trimmedCompanyId) {
+      setRegisterDeviceError('Company ID is required.');
+      return;
+    }
+    if (scopeType === 'organization' && !trimmedOrganizationId) {
+      setRegisterDeviceError('Organization ID is required for organization scope.');
+      return;
+    }
+    if (scopeType === 'team' && !trimmedOrganizationId) {
+      setRegisterDeviceError('Organization ID is required for team scope.');
+      return;
+    }
+    if (scopeType === 'team' && !trimmedTeamId) {
+      setRegisterDeviceError('Team ID is required for team scope.');
+      return;
+    }
+
+    setRegisterDeviceBusy(true);
+    setRegisterDeviceError(null);
+    try {
+      const response = await typedApi.call<{ success?: boolean; error?: string; message?: string }>(
+        {
+          method: 'POST',
+          path: '/oauth/remote-devices/scoped',
+          body: {
+            deviceId: localStatus.deviceId,
+            deviceName: localStatus.deviceName,
+            tunnelUrl: localStatus.tunnelUrl,
+            enabled: true,
+            scopeType,
+            scopeId: resolvedScopeId,
+            companyId: trimmedCompanyId,
+            ...(trimmedOrganizationId ? { organizationId: trimmedOrganizationId } : {}),
+            ...(trimmedTeamId ? { teamId: trimmedTeamId } : {}),
+          },
+        }
+      );
+
+      if (!response?.success) {
+        throw new Error(response?.error || response?.message || 'Failed to register scoped device');
+      }
+
+      await refreshRemoteDeviceRegistrations();
+      setShowRegisterDeviceDialog(false);
+    } catch (err) {
+      setRegisterDeviceError(
+        err instanceof Error ? err.message : 'Failed to register scoped device'
+      );
+    } finally {
+      setRegisterDeviceBusy(false);
+    }
+  }, [
+    availableScopeTypes.length,
+    isAglitEmployee,
+    refreshRemoteDeviceRegistrations,
+    remoteUserAccessStatus,
+    scopeCompanyId,
+    scopeOrganizationId,
+    scopeTeamId,
+    scopeType,
+  ]);
+
   const filters = useMemo<FilterPill[]>(
     () => [
       {
         id: 'all',
+        label: 'All',
+        count: sessions.length + deviceRegistrations.length,
+      },
+      {
+        id: 'sessions',
         label: t('security.sessions.activeSessions'),
         count: sessions.length,
       },
+      {
+        id: 'devices',
+        label: 'Registered devices',
+        count: deviceRegistrations.length,
+      },
     ],
-    [sessions.length, t]
+    [deviceRegistrations.length, sessions.length, t]
   );
 
   const detailActions = useMemo<ActionConfig[]>(() => {
-    if (!selectedItem) {
+    if (!selectedItem || selectedItem.kind !== 'session') {
       return [];
     }
     return [
@@ -598,16 +1254,17 @@ export function SecuritySessionsPage() {
         id: 'revoke-session',
         label: t('common.action.revokeAccess'),
         variant: 'secondary',
-        disabled: revokingSessionId !== null && revokingSessionId !== selectedItem.id,
-        loading: revokingSessionId === selectedItem.id,
-        onClick: () => handleRevokeSession(selectedItem.id),
+        disabled:
+          revokingSessionId !== null && revokingSessionId !== selectedItem.session.sessionId,
+        loading: revokingSessionId === selectedItem.session.sessionId,
+        onClick: () => handleRevokeSession(selectedItem.session.sessionId),
       },
     ];
   }, [handleRevokeSession, revokingSessionId, selectedItem, t]);
 
   const deviceChallenges = useMemo(
     () =>
-      selectedItem
+      selectedItem?.kind === 'session'
         ? pendingChallenges.filter(
             challenge => challenge.deviceFingerprint === selectedItem.session.deviceFingerprint
           )
@@ -619,40 +1276,54 @@ export function SecuritySessionsPage() {
     if (!selectedItem) {
       return [];
     }
+    if (selectedItem.kind === 'session') {
+      return [
+        {
+          id: 'overview',
+          label: t('security.sessions.sessionDetails'),
+          component: SessionOverviewTab,
+          additionalProps: {
+            formatDateTime,
+            twoFactorRequired,
+            challenges: deviceChallenges,
+            onCancelChallenge: handleCancelChallenge,
+            cancellingChallengeId,
+          },
+        },
+      ];
+    }
     return [
       {
         id: 'overview',
-        label: t('security.sessions.sessionDetails'),
-        component: SessionOverviewTab,
+        label: 'Registration details',
+        component: DeviceRegistrationOverviewTab,
         additionalProps: {
           formatDateTime,
-          twoFactorRequired,
-          challenges: deviceChallenges,
-          onCancelChallenge: handleCancelChallenge,
-          cancellingChallengeId,
         },
       },
     ];
   }, [
-    selectedItem,
-    twoFactorRequired,
+    cancellingChallengeId,
     deviceChallenges,
     handleCancelChallenge,
-    cancellingChallengeId,
+    twoFactorRequired,
+    selectedItem,
     t,
   ]);
 
   const sessionTitleIcon = selectedItem
-    ? resolveDeviceIcon(selectedItem.session, 'h-5 w-5 text-slate-300')
+    ? selectedItem.kind === 'session'
+      ? resolveDeviceIcon(selectedItem.session, 'h-5 w-5 text-slate-300')
+      : resolveDeviceRegistrationIcon(selectedItem.registration, 'h-5 w-5 text-slate-300')
     : undefined;
 
   return (
     <div className="flex h-full flex-col">
-      <SearchListLayout selectedId={selectedSessionId} onBack={() => setSelectedSessionId(null)}>
-        <SearchList<SessionListItem>
-          items={filteredSessions}
-          selectedId={selectedSessionId}
-          onSelect={handleSelectSession}
+      <SearchListLayout selectedId={selectedItemId} onBack={() => setSelectedItemId(null)}>
+        <SearchList<SecurityListItem>
+          sections={filteredSections}
+          selectedId={selectedItemId}
+          onSelect={handleSelectItem}
           loading={loading}
           error={error}
           searchQuery={searchQuery}
@@ -662,48 +1333,249 @@ export function SecuritySessionsPage() {
           activeFilter={activeFilter}
           onFilterChange={setActiveFilter}
           pageTitle={t('builder.securitySessions.title')}
-          pageDescription={t('builder.securitySessions.description')}
-          emptyStateTitle={t('security.sessions.noActiveSessions')}
-          emptyStateDescription={t('security.sessions.noActiveSessionsDescription')}
+          pageDescription="Review active sessions and remote device registrations."
+          emptyStateTitle="No security activity yet"
+          emptyStateDescription="Remote sessions and registered devices will appear here."
           noResultsTitle={t('security.sessions.noResultsTitle')}
           noResultsDescription={t('security.sessions.noResultsDescription')}
           titleAction={<DocsButton onClick={handleOpenSessionDocs} />}
           headerActions={
-            <button
-              type="button"
-              onClick={() => void handleRevokeAllSessions()}
-              disabled={sessions.length === 0 || revokingAll}
-              className="inline-flex items-center gap-2 rounded-full border border-rose-400/40 px-3 py-1.5 text-sm font-medium text-rose-100 transition hover:border-rose-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-              title={t('security.sessions.revokeAllSessions')}
-            >
-              <ShieldX className="h-4 w-4" />
-              <span>
-                {revokingAll ? t('common.status.revoking') : t('common.action.revokeAll')}
-              </span>
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleOpenRegisterDeviceDialog}
+                className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 px-3 py-1.5 text-sm font-medium text-sky-100 transition hover:border-sky-300 hover:text-white"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Register device</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRevokeAllSessions()}
+                disabled={sessions.length === 0 || revokingAll}
+                className="inline-flex items-center gap-2 rounded-full border border-rose-400/40 px-3 py-1.5 text-sm font-medium text-rose-100 transition hover:border-rose-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                title={t('security.sessions.revokeAllSessions')}
+              >
+                <ShieldX className="h-4 w-4" />
+                <span>
+                  {revokingAll ? t('common.status.revoking') : t('common.action.revokeAll')}
+                </span>
+              </button>
+            </div>
           }
         />
 
-        <DetailView<SessionListItem>
+        <DetailView<SecurityListItem>
           item={selectedItem}
           tabs={detailTabs}
           actions={detailActions}
-          title={selectedItem?.name ?? t('security.sessions.session')}
+          title={
+            selectedItem?.name ?? (activeFilter === 'devices' ? 'Device registration' : t('security.sessions.session'))
+          }
           titleIcon={sessionTitleIcon}
           subtitle={
             selectedItem
-              ? t('security.sessions.lastActive', {
-                  time: formatDateTime(
-                    selectedItem.session.lastAccessedAt ?? selectedItem.session.createdAt
-                  ),
-                })
+              ? selectedItem.kind === 'session'
+                ? t('security.sessions.lastActive', {
+                    time: formatDateTime(
+                      selectedItem.session.lastAccessedAt ?? selectedItem.session.createdAt
+                    ),
+                  })
+                : buildDeviceRegistrationDescription(selectedItem.registration)
               : undefined
           }
-          emptyStateTitle={t('security.sessions.selectSessionTitle')}
-          emptyStateDescription={t('security.sessions.selectSessionDescription')}
-          onBack={() => setSelectedSessionId(null)}
+          emptyStateTitle="Select a session or device"
+          emptyStateDescription="Choose a security entry to inspect details and available actions."
+          onBack={() => setSelectedItemId(null)}
         />
       </SearchListLayout>
+
+      {showRegisterDeviceDialog && (
+        <Dialog
+          isOpen={showRegisterDeviceDialog}
+          onClose={handleCloseRegisterDeviceDialog}
+          maxWidth="2xl"
+        >
+          <div className="space-y-6 p-6 text-sm text-slate-200">
+            <div>
+              <h2 className="text-xl font-semibold text-white">Register this device to a scope</h2>
+              <p className="mt-1 text-slate-400">
+                Publish the current desktop device into a company, organization, or team scope.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-800/60 bg-slate-950/60 p-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <InfoRow
+                  label="Device"
+                  value={remoteUserAccessStatus?.deviceName || 'This device'}
+                />
+                <InfoRow
+                  label="Anywhere Access"
+                  value={
+                    remoteUserAccessStatus?.tunnelUrl
+                      ? 'Enabled'
+                      : 'Enable Anywhere Access first'
+                  }
+                />
+              </div>
+              {remoteUserAccessStatus?.tunnelUrl ? (
+                <p className="mt-3 break-all text-xs text-slate-400">
+                  Tunnel: {remoteUserAccessStatus.tunnelUrl}
+                </p>
+              ) : (
+                <p className="mt-3 text-xs text-amber-300">
+                  The current machine needs an active remote-access tunnel before it can be shared.
+                </p>
+              )}
+            </div>
+
+            {!isAglitEmployee && availableScopeTypes.length === 0 ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-amber-100">
+                You do not have company, organization, or team admin access on this account.
+              </div>
+            ) : null}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="space-y-2">
+                <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
+                  Scope type
+                </span>
+                <select
+                  value={scopeType}
+                  onChange={event => setScopeType(event.target.value as RemoteDeviceScopeType)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400"
+                >
+                  {(isAglitEmployee
+                    ? (['company', 'organization', 'team'] as RemoteDeviceScopeType[])
+                    : availableScopeTypes
+                  ).map(value => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-2">
+                <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
+                  Company ID
+                </span>
+                {isAglitEmployee ? (
+                  <input
+                    type="text"
+                    value={scopeCompanyId}
+                    onChange={event => setScopeCompanyId(event.target.value)}
+                    placeholder="company.example"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400"
+                  />
+                ) : (
+                  <select
+                    value={scopeCompanyId}
+                    onChange={event => setScopeCompanyId(event.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400"
+                  >
+                    {manageableCompanyIds.map(companyId => (
+                      <option key={companyId} value={companyId}>
+                        {companyId}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </label>
+
+              {scopeType !== 'company' && (
+                <label className="space-y-2">
+                  <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
+                    Organization ID
+                  </span>
+                  {isAglitEmployee ? (
+                    <input
+                      type="text"
+                      value={scopeOrganizationId}
+                      onChange={event => setScopeOrganizationId(event.target.value)}
+                      placeholder="engineering"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400"
+                    />
+                  ) : (
+                    <select
+                      value={scopeOrganizationId}
+                      onChange={event => setScopeOrganizationId(event.target.value)}
+                      disabled={companyOverviewLoading || allowedOrganizationIds.length === 0}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400 disabled:opacity-50"
+                    >
+                      {allowedOrganizationIds.map(organizationId => (
+                        <option key={organizationId} value={organizationId}>
+                          {organizationId}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </label>
+              )}
+
+              {scopeType === 'team' && (
+                <label className="space-y-2">
+                  <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
+                    Team ID
+                  </span>
+                  {isAglitEmployee ? (
+                    <input
+                      type="text"
+                      value={scopeTeamId}
+                      onChange={event => setScopeTeamId(event.target.value)}
+                      placeholder="platform"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400"
+                    />
+                  ) : (
+                    <select
+                      value={scopeTeamId}
+                      onChange={event => setScopeTeamId(event.target.value)}
+                      disabled={companyOverviewLoading || allowedTeamOptions.length === 0}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400 disabled:opacity-50"
+                    >
+                      {allowedTeamOptions.map(team => (
+                        <option key={team.teamId} value={team.teamId}>
+                          {team.teamId}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </label>
+              )}
+            </div>
+
+            {registerDeviceError ? (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-rose-100">
+                {registerDeviceError}
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={handleCloseRegisterDeviceDialog}
+                className="rounded-full border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRegisterScopedDevice()}
+                disabled={
+                  registerDeviceBusy ||
+                  !remoteUserAccessStatus?.tunnelUrl ||
+                  (!isAglitEmployee && availableScopeTypes.length === 0)
+                }
+                className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 px-4 py-2 text-sm font-medium text-sky-100 transition hover:border-sky-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Lock className="h-4 w-4" />
+                <span>{registerDeviceBusy ? 'Registering…' : 'Register device'}</span>
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
 
       {showSessionDocs && (
         <Dialog

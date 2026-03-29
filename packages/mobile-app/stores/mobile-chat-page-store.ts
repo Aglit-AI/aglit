@@ -4,6 +4,7 @@ import type {
   MobileChatLandingMusicPreview,
   MobileChatLandingSuggestionItem,
 } from '../components/home/chatLandingSuggestions';
+import { areShallowEqual } from './page-state-store-utils';
 
 export type NewChatPageViewState = {
   sectionMaxWidth: number;
@@ -57,5 +58,13 @@ type MobileChatPageStoreState = {
 
 export const useMobileChatPageStore = create<MobileChatPageStoreState>(set => ({
   pageState: null,
-  setPageState: value => set({ pageState: value }),
+  setPageState: value =>
+    set(state =>
+      areShallowEqual(
+        state.pageState as Record<string, unknown> | null,
+        value as Record<string, unknown>
+      )
+        ? state
+        : { pageState: value }
+    ),
 }));

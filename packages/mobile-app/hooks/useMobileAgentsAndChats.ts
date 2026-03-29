@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileAgentsAndChats(props: any) {
@@ -53,7 +53,7 @@ export function useMobileAgentsAndChats(props: any) {
     desktopUnreachable,
     deviceSetupRequired,
   } = props;
-  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
   const loadAgents = useCallback(async () => {
     if (!hasSession) {

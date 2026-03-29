@@ -37,6 +37,7 @@ import {
   TerminalService,
 } from '../services/core/terminal/terminal-automation-service';
 import {
+  getDeviceInfo,
   RateLimitError,
   RegistrationError,
   RemoteAccessService,
@@ -3110,10 +3111,15 @@ export function createSystemRouter(
       try {
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const status = await remoteAccessService.getUserRemoteAccessInfo();
+        const deviceInfo = getDeviceInfo();
 
         res.json({
           success: true,
-          status,
+          status: {
+            ...status,
+            deviceId: deviceInfo.deviceId,
+            deviceName: deviceInfo.deviceName,
+          },
         });
       } catch (error) {
         console.error('❌ [System] Failed to get remote user access status:', error);

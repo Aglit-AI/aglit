@@ -3540,6 +3540,10 @@ export const mobileAppStyles = StyleSheet.create({
     textAlign: 'center',
     letterSpacing: 12,
   },
+  twoFactorCodeInputPlaceholder: {
+    fontSize: 16,
+    letterSpacing: 0,
+  },
   twoFactorDeviceInput: {
     backgroundColor: 'rgba(2, 6, 23, 0.6)',
     borderWidth: 1,

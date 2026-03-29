@@ -226,7 +226,10 @@ export function AnywhereAccessDialog({
                         ref={ref => {
                           pinInputRefs.current[0] = ref;
                         }}
-                        style={styles.twoFactorCodeInput}
+                        style={[
+                          styles.twoFactorCodeInput,
+                          twoFactorCode.length === 0 && styles.twoFactorCodeInputPlaceholder,
+                        ]}
                         value={twoFactorCode}
                         onChangeText={text => {
                           const digits = text.replace(/\D/g, '').slice(0, 6);

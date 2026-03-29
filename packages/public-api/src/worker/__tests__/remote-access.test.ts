@@ -278,6 +278,161 @@ describe('Multi-device remote access', () => {
     });
   });
 
+  it('rejects scoped device registration when hierarchy fields are missing', async () => {
+    const response = await app.request(
+      '/me/devices/scoped',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-shared',
+          deviceName: 'Shared-Mac',
+          tunnelUrl: 'https://shared.trycloudflare.com',
+          scopeType: 'organization',
+          scopeId: 'engineering',
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(400);
+    const payload = (await response.json()) as { message?: string };
+    expect(payload.message).toContain('organization scopes require companyId');
+  });
+
+  it('registers a scoped device for a managed team', async () => {
+    const env = createEnv();
+
+    await userRegistry.put(
+      'company-membership-user:user-123:organization:engineering:organization_admin',
+      JSON.stringify({
+        id: 'membership-org-admin',
+        userId: 'user-123',
+        userEmail: 'user@example.com',
+        companyId: 'meridian.ai',
+        scopeType: 'organization',
+        scopeId: 'engineering',
+        organizationId: 'engineering',
+        role: 'organization_admin',
+        createdAt: '2026-03-24T09:00:00.000Z',
+        updatedAt: '2026-03-24T09:00:00.000Z',
+        createdByUserId: 'system',
+        createdByEmail: 'system@aglit.ai',
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices/scoped',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-shared',
+          deviceName: 'Shared-Mac',
+          tunnelUrl: 'https://shared.trycloudflare.com',
+          scopeType: 'team',
+          scopeId: 'platform',
+          companyId: 'meridian.ai',
+          organizationId: 'engineering',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const stored = await scopedRemoteDevicesRegistry.get(
+      'workspace-device:scope:team:platform:device:device-shared'
+    );
+    expect(stored).not.toBeNull();
+    expect(JSON.parse(stored as string)).toMatchObject({
+      deviceId: 'device-shared',
+      deviceName: 'Shared-Mac',
+      scopeType: 'team',
+      scopeId: 'platform',
+      companyId: 'meridian.ai',
+      organizationId: 'engineering',
+      ownerEmail: 'user@example.com',
+    });
+  });
+
+  it('rejects scoped device registration for non-admin members', async () => {
+    const env = createEnv();
+
+    await userRegistry.put(
+      'company-membership-user:user-123:team:platform:member',
+      JSON.stringify({
+        id: 'membership-team-member',
+        userId: 'user-123',
+        userEmail: 'user@example.com',
+        companyId: 'meridian.ai',
+        scopeType: 'team',
+        scopeId: 'platform',
+        organizationId: 'engineering',
+        teamId: 'platform',
+        role: 'member',
+        createdAt: '2026-03-24T09:00:00.000Z',
+        updatedAt: '2026-03-24T09:00:00.000Z',
+        createdByUserId: 'system',
+        createdByEmail: 'system@aglit.ai',
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices/scoped',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-shared',
+          deviceName: 'Shared-Mac',
+          tunnelUrl: 'https://shared.trycloudflare.com',
+          scopeType: 'team',
+          scopeId: 'platform',
+          companyId: 'meridian.ai',
+          organizationId: 'engineering',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it('allows aglit employees to register a scoped device for another account', async () => {
+    currentUserEmail = 'owner@aglit.ai';
+    const env = createEnv();
+
+    const response = await app.request(
+      '/me/devices/scoped',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-shared',
+          deviceName: 'Shared-Mac',
+          tunnelUrl: 'https://shared.trycloudflare.com',
+          scopeType: 'company',
+          scopeId: 'meridian.ai',
+          companyId: 'meridian.ai',
+          asUserEmail: 'allen@aglit.ai',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const stored = await scopedRemoteDevicesRegistry.get(
+      'workspace-device:scope:company:meridian.ai:device:device-shared'
+    );
+    expect(stored).not.toBeNull();
+    expect(JSON.parse(stored as string)).toMatchObject({
+      ownerEmail: 'allen@aglit.ai',
+      registeredByEmail: 'owner@aglit.ai',
+      scopeType: 'company',
+      companyId: 'meridian.ai',
+    });
+  });
+
   it('rejects reserved trycloudflare api host when registering a device', async () => {
     const response = await app.request(
       '/me/devices',
@@ -556,6 +711,13 @@ describe('Multi-device remote access', () => {
     const json = (await response.json()) as {
       success: boolean;
       devices: Array<{ deviceId: string; deviceName: string; enabled: boolean; shared: boolean }>;
+      registrations?: Array<{
+        deviceId: string;
+        registrationType: 'personal' | 'scoped';
+        shared: boolean;
+        scopeType?: 'company' | 'organization' | 'team';
+        scopeId?: string;
+      }>;
       totalDevices: number;
     };
     expect(json.success).toBe(true);
@@ -657,6 +819,29 @@ describe('Multi-device remote access', () => {
     );
     expect(json.devices.find(device => device.deviceId === 'device-personal')?.shared).toBe(false);
     expect(json.devices.find(device => device.deviceId === 'device-shared')?.shared).toBe(true);
+    expect(json.registrations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          deviceId: 'device-personal',
+          registrationType: 'personal',
+          shared: false,
+        }),
+        expect.objectContaining({
+          deviceId: 'device-shared',
+          registrationType: 'scoped',
+          shared: true,
+          scopeType: 'team',
+          scopeId: 'team-alpha',
+        }),
+        expect.objectContaining({
+          deviceId: 'device-shared',
+          registrationType: 'scoped',
+          shared: true,
+          scopeType: 'organization',
+          scopeId: 'engineering',
+        }),
+      ])
+    );
     expect(json.totalDevices).toBe(3);
   });
 

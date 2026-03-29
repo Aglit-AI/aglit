@@ -1887,6 +1887,97 @@ export class UserOAuthRouter {
     }
   }
 
+  private async getCompanyRoles(_req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
+      const response = await createDesktopPublicApiClient().request(
+        '/companies/me/roles',
+        {
+          ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+        },
+        {
+          headers: createBearerAuthHeaders(session.tokens.accessToken),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to load company roles',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async getRemoteDevices(_req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
+      const response = await createDesktopPublicApiClient().request(
+        '/users/me/devices',
+        {
+          ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+        },
+        {
+          headers: createBearerAuthHeaders(session.tokens.accessToken),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to load remote devices',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async registerScopedRemoteDevice(req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
+      const response = await createDesktopPublicApiClient().request(
+        '/users/me/devices/scoped' as never,
+        {
+          ...(req.body ?? {}),
+          ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+        } as never,
+        {
+          headers: createBearerAuthHeaders(session.tokens.accessToken),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to register scoped device',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
   private async getCompanyOverview(req: Request, res: Response) {
     const companyId = typeof req.query.companyId === 'string' ? req.query.companyId.trim() : '';
     if (!companyId) {
@@ -2819,6 +2910,27 @@ export function createUserOAuthRouter(
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['getCompanyOverview'](req, res);
+      },
+    },
+    {
+      path: '/company/roles',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getCompanyRoles'](req, res);
+      },
+    },
+    {
+      path: '/remote-devices',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getRemoteDevices'](req, res);
+      },
+    },
+    {
+      path: '/remote-devices/scoped',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['registerScopedRemoteDevice'](req, res);
       },
     },
     {

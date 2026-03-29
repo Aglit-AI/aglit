@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MutableRefObject } from 'react';
 
 import type { ComputerMetricsSnapshot, ComputerMetricsToolResult } from '@aglit-ai/types';
 
@@ -66,7 +66,7 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
     apiBaseUrl,
     buildAuthHeaders,
   } = props;
-  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
   const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
   const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
     state => state.setDrawerState

@@ -2831,7 +2831,7 @@ components:
 
     OAuthProvider:
       type: string
-      enum: [google, apple]
+      enum: [google, apple, facebook, x, microsoft, email]
       description: OAuth provider type
 
     Plan:

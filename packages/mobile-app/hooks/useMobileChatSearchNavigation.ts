@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import type { ConversationSearchResult } from '@aglit-ai/types';
 
@@ -88,7 +88,7 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
   const setIsSearching = useMobileChatSearchStore(state => state.setIsSearching);
   const setSearchQuery = useMobileChatSearchStore(state => state.setSearchQuery);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
   const searchChats = useCallback(
     async (query: string) => {

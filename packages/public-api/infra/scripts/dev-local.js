@@ -56,6 +56,8 @@ const WORKERS = [
 const SECRET_VARS = [
   'AGLIT_EMAIL_LOGIN_SIGNING_KEY',
   'GOOGLE_CLIENT_SECRET',
+  'GOOGLE_OAUTH_REFRESH_TOKEN',
+  'GOOGLE_OAUTH_ACCESS_TOKEN',
   'FACEBOOK_APP_SECRET',
   'X_CONSUMER_SECRET',
   'X_CLIENT_SECRET',
@@ -338,32 +340,36 @@ function loadEnvFile(envFileName) {
     path.resolve(packageRoot, envFileName),
   ];
 
-  const envPath = candidates.find(p => fs.existsSync(p));
-  if (!envPath) {
+  const existingCandidates = candidates.filter(p => fs.existsSync(p));
+  if (existingCandidates.length === 0) {
     return false;
   }
 
-  const contents = fs.readFileSync(envPath, 'utf8');
-  contents.split(/\r?\n/).forEach(line => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
-      return;
-    }
-    const equalsIndex = trimmed.indexOf('=');
-    if (equalsIndex === -1) {
-      return;
-    }
-    const key = trimmed.slice(0, equalsIndex).trim();
-    if (!key) {
-      return;
-    }
-    const rawValue = trimmed.slice(equalsIndex + 1).trim();
-    const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
-    if (process.env[key] === undefined || loadedEnvKeys.has(key)) {
-      process.env[key] = unquoted;
-      loadedEnvKeys.add(key);
-    }
-  });
+  const keysLoadedFromThisEnvFile = new Set();
+  for (const envPath of existingCandidates) {
+    const contents = fs.readFileSync(envPath, 'utf8');
+    contents.split(/\r?\n/).forEach(line => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) {
+        return;
+      }
+      const equalsIndex = trimmed.indexOf('=');
+      if (equalsIndex === -1) {
+        return;
+      }
+      const key = trimmed.slice(0, equalsIndex).trim();
+      if (!key || keysLoadedFromThisEnvFile.has(key)) {
+        return;
+      }
+      const rawValue = trimmed.slice(equalsIndex + 1).trim();
+      const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
+      if (process.env[key] === undefined || loadedEnvKeys.has(key)) {
+        process.env[key] = unquoted;
+        loadedEnvKeys.add(key);
+        keysLoadedFromThisEnvFile.add(key);
+      }
+    });
+  }
   return true;
 }
 

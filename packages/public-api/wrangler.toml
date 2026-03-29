@@ -112,11 +112,6 @@ binding = "AGLIT_ARTIFACTS"
 bucket_name = "aglit-package-artifacts"
 preview_bucket_name = "aglit-package-artifacts-preview"
 
-# Email sending binding for outbound worker emails.
-# Restrict destination to the intended internal test mailbox.
-[[send_email]]
-name = "AGLIT_EMAIL_SENDER"
-
 # Email to User ID mapping - internal lookup for OAuth flows
 # Keys: {normalizedEmail} -> internalUserId
 [[kv_namespaces]]
