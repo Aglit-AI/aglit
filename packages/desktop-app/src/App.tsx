@@ -76,7 +76,12 @@ import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { type SetupStepKey } from './utils/setupChecks';
-import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
+import {
+  getUserTierFromPlan,
+  isCompanyPlan,
+  isPaidPlan,
+  toPlanCardId,
+} from './utils/subscriptionPlans';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -477,6 +482,8 @@ export default function App({
       isRemotePublicChatPagePath(window.location.pathname) ||
       isRemoteWorkspacePagePath(window.location.pathname)) ??
       false);
+  const isDemoComputer =
+    typeof window !== 'undefined' && (window as any).__AGLIT_DEMO_COMPUTER__ === true;
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
   const interactiveLearningEnabled = providerSettingsStore(
@@ -2391,6 +2398,9 @@ export default function App({
     Boolean(activeWorkspaceAccess && activeWorkspaceBannerText) &&
     !hideRemoteWorkspaceBanner &&
     (currentView === 'new-chat' || currentView === 'home');
+  const currentWorkspacePlan = useMemo(() => toPlanCardId(subscription.plan), [subscription.plan]);
+  const showWorkspacePlanUpgradeHint =
+    remoteScoped && isPublicRemoteContext && !isCompanyPlan(currentWorkspacePlan);
 
   const handleNavigateToAgents = useCallback(() => {
     handleSidebarClick('agents');
@@ -2566,6 +2576,27 @@ export default function App({
                             {activeWorkspaceBannerText ?? ''}
                           </div>
                         </div>
+                        {isDemoComputer || showWorkspacePlanUpgradeHint ? (
+                          <div className="flex flex-shrink-0 items-center justify-end gap-2 text-right">
+                            {isDemoComputer ? (
+                              <div className="max-w-[42rem] text-right text-[11px] font-medium leading-relaxed text-amber-50/95">
+                                You are on a shared demo computer. Do not enter sensitive info on
+                                the demo computer. Other companies may be able to see your actions.
+                                Upgrade your plan and download the app locally for isolation,
+                                security, and custom workspaces.
+                              </div>
+                            ) : null}
+                            {showWorkspacePlanUpgradeHint ? (
+                              <button
+                                type="button"
+                                onClick={() => setShowWorkspacePlanUpgradeDialog(true)}
+                                className="flex-shrink-0 rounded-md border border-cyan-300/65 bg-cyan-400/25 px-2.5 py-1 text-[11px] font-semibold text-cyan-50 shadow-[0_0_18px_rgb(34_211_238_/_0.22)] transition hover:bg-cyan-400/35"
+                              >
+                                Upgrade to Company Plan
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                     {currentView === 'new-chat' && (

@@ -1,4 +1,5 @@
 import { Request, Response, Router, NextFunction, type RequestHandler } from 'express';
+import * as path from 'path';
 import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
@@ -28,12 +29,19 @@ import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
 import { BaseRouter } from '../utils/base-router.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme.js';
 import {
   AglitReferenceAccess,
   resolveAglitReferenceAccessByReferenceId,
   validateAgentOrAglitApiKey,
 } from '../services/package/aglit-reference-api-key-service.js';
 import { createDesktopPublicApiClient } from '../utils/public-api-client.js';
+import {
+  buildActiveSessionStateMap,
+  type RecentConversationSummaryPayload,
+  serializeRecentConversationSummaries,
+} from '../services/chat/recent-conversation-summary.js';
+import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
@@ -185,6 +193,123 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+
+const decodeUriComponentSafe = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const encodeSessionAssetPathSegment = (value: string): string =>
+  encodeURIComponent(decodeUriComponentSafe(value));
+
+const buildSessionAssetPathForRemote = (
+  agentId: string,
+  sessionId: string,
+  pathSegments: string[],
+  search = ''
+): string => {
+  const encodedAgent = encodeURIComponent(agentId);
+  const encodedSession = encodeURIComponent(sessionId);
+  const encodedRest = pathSegments
+    .filter(segment => segment.length > 0)
+    .map(encodeSessionAssetPathSegment)
+    .join('/');
+
+  if (!encodedRest) {
+    return '';
+  }
+
+  return `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}${search}`;
+};
+
+const normalizePreviewFramePathForRemote = (
+  rawFramePath: string | undefined,
+  fallbackAgentId?: string,
+  fallbackSessionId?: string
+): string | undefined => {
+  if (!rawFramePath || typeof rawFramePath !== 'string') {
+    return undefined;
+  }
+
+  const trimmed = rawFramePath.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const normalizedSessionAssetInput = isAnySessionAssetUri(trimmed)
+    ? (() => {
+        const withoutScheme = stripAnySessionAssetScheme(trimmed);
+        return withoutScheme ? `/session-assets/${withoutScheme}` : trimmed;
+      })()
+    : trimmed;
+
+  if (normalizedSessionAssetInput.startsWith('/session-assets/')) {
+    try {
+      const parsed = new URL(normalizedSessionAssetInput, 'http://aglit.local');
+      const match = parsed.pathname.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+      if (match) {
+        const agentId = decodeUriComponentSafe(match[1]);
+        const sessionId = decodeUriComponentSafe(match[2]);
+        const restOfPath = match[3];
+
+        if (restOfPath === 'host-file') {
+          const hostFilePath = parsed.searchParams.get('path')?.trim();
+          if (!hostFilePath) {
+            return undefined;
+          }
+          return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+            sessionId
+          )}/host-file?path=${encodeURIComponent(hostFilePath)}`;
+        }
+
+        const search = parsed.search || '';
+        const normalized = buildSessionAssetPathForRemote(
+          agentId,
+          sessionId,
+          restOfPath.split('/'),
+          search
+        );
+        return normalized || undefined;
+      }
+    } catch {
+      // Fall through to legacy path parsing.
+    }
+  }
+
+  const normalizedAbsolute = trimmed.replace(/\\/g, '/');
+  const absoluteMatch = normalizedAbsolute.match(/\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+  if (absoluteMatch) {
+    const agentId = decodeUriComponentSafe(absoluteMatch[1]);
+    const sessionId = decodeUriComponentSafe(absoluteMatch[2]);
+    const normalized = buildSessionAssetPathForRemote(
+      agentId,
+      sessionId,
+      absoluteMatch[3].split('/')
+    );
+    return normalized || undefined;
+  }
+
+  if (path.isAbsolute(trimmed) && fallbackAgentId && fallbackSessionId) {
+    return `/session-assets/${encodeURIComponent(fallbackAgentId)}/${encodeURIComponent(
+      fallbackSessionId
+    )}/host-file?path=${encodeURIComponent(trimmed)}`;
+  }
+
+  if (fallbackAgentId && fallbackSessionId && !trimmed.startsWith('/')) {
+    const fallbackRest = trimmed.replace(/^\.?\/*/, '').replace(/\\/g, '/');
+    const normalized = buildSessionAssetPathForRemote(
+      fallbackAgentId,
+      fallbackSessionId,
+      fallbackRest.split('/')
+    );
+    return normalized || undefined;
+  }
+
+  return undefined;
+};
 
 const withRemoteTaskRunFocusSuppressed = (body: unknown): Record<string, unknown> => {
   const payload = asRecord(body);
@@ -1913,26 +2038,26 @@ export function createRemoteAccessScopedChatRouters(
           includeToolExecutions: false,
         });
 
-        const conversations: Array<Record<string, unknown>> = [];
-        for (const conversation of result.conversations ?? []) {
+        const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
+        const summaries: Array<Record<string, unknown>> = [];
+        for (const summary of serializeRecentConversationSummaries(
+          result.conversations ?? [],
+          activeSessionMap
+        )) {
+          const conversation = (result.conversations ?? []).find(item => item.id === summary.id);
+          if (!conversation) {
+            continue;
+          }
           if (!isSessionAuthorizedForPublicAuth(conversation, authForListing)) {
             continue;
           }
 
-          const startTime =
-            conversation && typeof conversation === 'object' && 'startTime' in conversation
-              ? (conversation as { startTime?: unknown }).startTime
-              : undefined;
-          const title =
-            typeof conversation.title === 'string' && conversation.title.trim().length > 0
-              ? conversation.title.trim()
-              : `Session ${conversation.id}`;
           let ownerToken: string | null = null;
           if (shouldEnforceSessionOwner) {
             try {
               ownerToken = getRemoteAccessService().createPublicChatSessionOwner(
                 agentId,
-                conversation.id
+                summary.id
               );
             } catch (error) {
               console.error(
@@ -1941,23 +2066,39 @@ export function createRemoteAccessScopedChatRouters(
               );
             }
           }
-          conversations.push({
-            id: conversation.id,
-            agentId: conversation.agentId,
-            agentName: conversation.agentName,
-            title,
-            startTime,
-            lastActivity: conversation.lastActivity,
+          const sessionContext =
+            typeof summary.sessionContext === 'object' && summary.sessionContext !== null
+              ? ({ ...(summary.sessionContext as Record<string, unknown>) } as Record<
+                  string,
+                  unknown
+                >)
+              : undefined;
+          const rawRecentPreviewFramePath =
+            typeof sessionContext?.recentPreviewFramePath === 'string' &&
+            sessionContext.recentPreviewFramePath.trim().length > 0
+              ? sessionContext.recentPreviewFramePath.trim()
+              : undefined;
+          if (sessionContext && rawRecentPreviewFramePath) {
+            sessionContext.recentPreviewFramePath = normalizePreviewFramePathForRemote(
+              rawRecentPreviewFramePath,
+              String(summary.agentId ?? ''),
+              String(summary.id ?? '')
+            );
+          }
+          summaries.push({
+            ...summary,
+            ...(sessionContext ? { sessionContext } : {}),
             ...(ownerToken ? { sessionOwnerToken: ownerToken } : {}),
           });
-          if (conversations.length >= limit) {
+          if (summaries.length >= limit) {
             break;
           }
         }
 
         res.json({
           success: true,
-          conversations,
+          summaries,
+          conversations: summaries,
           totalCount: result.totalCount,
           lastScanTime: result.lastScanTime,
         });

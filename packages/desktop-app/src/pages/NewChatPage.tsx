@@ -1397,7 +1397,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     });
                   }
                 }
-                showSuccess(`Launched ${taskName}`);
               } catch (error) {
                 console.error('[NewChatPage] Failed to launch task:', error);
                 showError(`Failed to launch ${taskName}`);

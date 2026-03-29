@@ -7200,6 +7200,25 @@ export class SystemToolsProvider {
     return `## Need clarification\\n${summary}`;
   }
 
+  private buildClarificationDisplayMessage(
+    summary: string,
+    details: string,
+    questions: string[]
+  ): string {
+    const sections = [summary.trim()];
+    const normalizedDetails = details.trim();
+    if (normalizedDetails && normalizedDetails !== summary.trim()) {
+      sections.push(normalizedDetails);
+    }
+    for (const question of questions) {
+      const normalizedQuestion = question.trim();
+      if (normalizedQuestion) {
+        sections.push(normalizedQuestion);
+      }
+    }
+    return sections.join('\n\n').trim();
+  }
+
   private async handleRequestClarification(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -7227,6 +7246,12 @@ export class SystemToolsProvider {
         ? args.summary.trim()
         : details;
     const summary = summaryCandidate.length > 0 ? summaryCandidate : null;
+    const questions = Array.isArray(args.questions)
+      ? args.questions
+          .filter((question): question is string => typeof question === 'string')
+          .map(question => question.trim())
+          .filter(question => question.length > 0)
+      : [];
 
     if (!summary) {
       return {
@@ -7294,6 +7319,59 @@ export class SystemToolsProvider {
     setSessionHiddenUntilUserMessage(sessionId, false);
 
     markSessionAsClarificationRequested(sessionId);
+
+    const clarificationDisplayMessage = this.buildClarificationDisplayMessage(
+      summary,
+      details,
+      questions
+    );
+
+    if (clarificationDisplayMessage && context?.agentId && context?.sessionId) {
+      try {
+        const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
+        let alreadyLogged = false;
+        if (hasSessionTimelineEntries(sessionPath)) {
+          const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 5 });
+          for (const entry of recentEntries) {
+            if (
+              entry?.role === 'assistant' &&
+              typeof entry?.content === 'string' &&
+              entry.content.trim() === clarificationDisplayMessage
+            ) {
+              alreadyLogged = true;
+              break;
+            }
+          }
+        }
+
+        if (!alreadyLogged) {
+          const timestamp = new Date().toISOString();
+          appendSessionTimelineEntry(sessionPath, {
+            role: 'assistant',
+            content: clarificationDisplayMessage,
+            timestamp,
+            metadata: {
+              messageType: 'message',
+              fromRequestClarificationTool: true,
+            },
+          });
+          emitEventToSession(sessionId, {
+            type: 'message_added',
+            message: {
+              role: 'assistant',
+              content: clarificationDisplayMessage,
+              timestamp,
+              metadata: {
+                messageType: 'message',
+                fromRequestClarificationTool: true,
+              },
+            },
+          });
+        }
+      } catch (error) {
+        console.warn('[SystemTools] Failed to persist clarification prompt:', error);
+      }
+    }
 
     const keepAliveTimer = setInterval(() => {
       emitEventToSession(sessionId, {

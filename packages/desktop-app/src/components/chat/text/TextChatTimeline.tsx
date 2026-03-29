@@ -1750,7 +1750,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return collapseAssistantTimelineItems(items, session.toolExecutions ?? []);
   }, [items, session.toolExecutions]);
   const shouldVirtualizeTimeline = displayItems.length >= TIMELINE_VIRTUALIZATION_MIN_ITEMS;
-  const autoApproveTools = session.sessionContext?.autoApproveTools === true;
   const isFinalizationApproval = useMemo(() => {
     if (!pendingToolApproval?.tool) {
       return false;
@@ -1769,8 +1768,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const shouldShowPendingApprovalBanner =
     Boolean(pendingToolApproval) &&
     pendingToolApproval?.status === 'pending' &&
-    !isFinalizationApproval &&
-    (!autoApproveTools || pendingToolApproval?.type === 'manual');
+    !isFinalizationApproval;
   const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
   useEffect(() => {
     const hasApprovalDebugState =
@@ -1797,12 +1795,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ? { id: pendingApproval.id, status: pendingApproval.status }
           : null,
         isFinalizationApproval,
-        autoApproveTools,
         hasOpenApprovalDialogHandler: canOpenApprovalDialog,
       })}`
     );
   }, [
-    autoApproveTools,
     canOpenApprovalDialog,
     isFinalizationApproval,
     pendingApproval,
@@ -3017,6 +3013,34 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     </div>
   ) : null;
 
+  const pendingApprovalBannerElement =
+    pendingApproval && canOpenApprovalDialog ? (
+      <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+        <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-white">
+              {pendingApproval.type === 'manual'
+                ? t('chat.timeline.manualActionRequired')
+                : t('chat.timeline.toolApprovalPending')}
+            </p>
+            <p className="text-xs text-slate-300/80">
+              {pendingApproval.type === 'manual'
+                ? t('chat.timeline.completeManualStep')
+                : t('chat.timeline.reviewRequestApproveReject')}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
+            onClick={handleOpenApprovalDialog}
+            style={{ color: '#ffffff' }}
+          >
+            {t('chat.timeline.review')}
+          </button>
+        </div>
+      </div>
+    ) : null;
+
   if (displayItems.length === 0) {
     const shouldShowConversationLoadingState =
       effectiveIsSessionHydrating ||
@@ -3025,35 +3049,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         !showStreamingBanner &&
         !streamingPreviewVisible &&
         !prewarmGreeting);
-
-    // Show pending approval banner instead of thinking banner when there's a pending tool (regardless of streaming state)
-    const pendingApprovalBanner =
-      pendingApproval && canOpenApprovalDialog ? (
-        <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-dialog-card-theme chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-white">
-                {pendingApproval.type === 'manual'
-                  ? t('chat.timeline.manualActionRequired')
-                  : t('chat.timeline.toolApprovalPending')}
-              </p>
-              <p className="text-xs text-slate-300/80">
-                {pendingApproval.type === 'manual'
-                  ? t('chat.timeline.completeManualStep')
-                  : t('chat.timeline.reviewRequestApproveReject')}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="chat-dialog-action-theme ml-auto rounded-lg px-3 py-1.5 text-xs font-semibold"
-              onClick={handleOpenApprovalDialog}
-              style={{ color: '#ffffff' }}
-            >
-              {t('chat.timeline.review')}
-            </button>
-          </div>
-        </div>
-      ) : null;
 
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
@@ -3087,7 +3082,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       !shouldShowConversationLoadingState &&
       isAwaitingUserMessage &&
       !prewarmGreeting &&
-      !pendingApprovalBanner &&
+      !pendingApprovalBannerElement &&
       !thinkingBanner ? (
         <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
           <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
@@ -3242,15 +3237,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               )}
             </div>
           ) : null}
-          {pendingApprovalBanner || thinkingBanner}
+          {pendingApprovalBannerElement || thinkingBanner}
         </div>
       </div>
     );
   }
-
-  // Do not render a duplicate "Review" CTA at the bottom of the timeline.
-  // The approval dialog and tool row controls are the active approval surfaces.
-  const pendingApprovalBannerElement = null;
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
   const streamingTextElement =

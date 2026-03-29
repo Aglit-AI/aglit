@@ -322,7 +322,8 @@ function HomeTaskCard({
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const canManageTask = task !== null;
-  const canActivateTask = task?.status !== 'active';
+  const effectiveTaskStatus = task?.status ?? 'active';
+  const canActivateTask = effectiveTaskStatus !== 'active';
 
   return (
     <article className="group relative w-[15rem] shrink-0 rounded-lg border border-sky-400/25 bg-slate-950/70 transition hover:border-sky-300/45 hover:bg-slate-900/80 sm:w-[16rem]">
@@ -575,6 +576,9 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     null
   );
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
+  const [taskStatusOverrides, setTaskStatusOverrides] = useState<
+    Record<string, 'active' | 'paused'>
+  >({});
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
@@ -1324,7 +1328,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
             });
           }
         }
-        toast.success(t('home.tasks.launchedToast', { name: taskEntry.taskName }));
       } catch (error) {
         toast.error(t('home.tasks.launchFailedToast', { name: taskEntry.taskName }));
         console.error('[DashboardPage] Failed to launch task:', error);
@@ -1339,6 +1342,10 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   }, []);
   const handleToggleTaskStatus = useCallback(
     async (taskId: string, nextStatus: 'active' | 'paused', taskName: string) => {
+      setTaskStatusOverrides(current => ({
+        ...current,
+        [taskId]: nextStatus,
+      }));
       try {
         await updateTaskMutation.mutateAsync({
           taskId,
@@ -1348,6 +1355,11 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         });
         toast.success(nextStatus === 'active' ? `Activated ${taskName}` : `Paused ${taskName}`);
       } catch (error) {
+        setTaskStatusOverrides(current => {
+          const next = { ...current };
+          delete next[taskId];
+          return next;
+        });
         console.error('[DashboardPage] Failed to update task status:', error);
         toast.error(`Failed to update ${taskName}`);
       }
@@ -1371,6 +1383,24 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     () => tasks.find(task => task.id === activeTaskSettingsTaskId) ?? null,
     [activeTaskSettingsTaskId, tasks]
   );
+
+  useEffect(() => {
+    if (Object.keys(taskStatusOverrides).length === 0) {
+      return;
+    }
+    setTaskStatusOverrides(current => {
+      const next = { ...current };
+      let changed = false;
+      for (const task of tasks) {
+        const override = current[task.id];
+        if (override && override === task.status) {
+          delete next[task.id];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [taskStatusOverrides, tasks]);
 
   return (
     <div
@@ -1428,13 +1458,17 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               >
                 {homeTaskEntries.map(taskEntry => {
                   const isRunning = runningTaskId === taskEntry.id && runTaskMutation.isPending;
+                  const effectiveTask =
+                    taskEntry.task && taskStatusOverrides[taskEntry.task.id]
+                      ? { ...taskEntry.task, status: taskStatusOverrides[taskEntry.task.id] }
+                      : taskEntry.task;
                   const isMutatingTask =
-                    Boolean(taskEntry.task) &&
+                    Boolean(effectiveTask) &&
                     (updateTaskMutation.isPending || deleteTaskMutation.isPending);
                   return (
                     <HomeTaskCard
                       key={taskEntry.id}
-                      task={taskEntry.task}
+                      task={effectiveTask}
                       taskId={taskEntry.id}
                       taskName={taskEntry.taskName}
                       taskSubtitle={taskEntry.taskSubtitle}

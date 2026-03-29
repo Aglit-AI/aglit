@@ -1020,6 +1020,35 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     streamHealthTick,
   ]);
 
+  const conversationSessionKey =
+    sessionId ?? currentSession?.id ?? initialSession?.id ?? forkSessionId ?? null;
+  const conversationFromStore = useSessionConversationStore(state =>
+    conversationSessionKey ? (state.conversations[conversationSessionKey] ?? null) : null
+  );
+
+  const hasHydratedSessionActivity = useMemo(() => {
+    const candidates = [currentSession, conversationFromStore, initialSession];
+    return candidates.some(candidate => {
+      if (!candidate) {
+        return false;
+      }
+      if ((candidate.messages?.length ?? 0) > 0) {
+        return true;
+      }
+      if ((candidate.toolExecutions?.length ?? 0) > 0) {
+        return true;
+      }
+      if (candidate.pausedAction) {
+        return true;
+      }
+      if (candidate.liveStreamSnapshots && Object.keys(candidate.liveStreamSnapshots).length > 0) {
+        return true;
+      }
+      const lastDialogContent = candidate.sessionContext?.lastDialogContent;
+      return typeof lastDialogContent === 'string' && lastDialogContent.trim().length > 0;
+    });
+  }, [conversationFromStore, currentSession, initialSession]);
+
   useEffect(() => {
     if (!storeActiveSession?.isStreaming || isStoppedSession) {
       return;
@@ -1190,7 +1219,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       storeSessionStopped ||
       storeSessionEnded ||
       hasPendingApprovalSignal ||
-      awaitingUserMessage
+      awaitingUserMessage ||
+      hasHydratedSessionActivity
     ) {
       setLoading(false);
       return;
@@ -1200,6 +1230,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [
     awaitingUserMessage,
+    hasHydratedSessionActivity,
     hasPendingApprovalSignal,
     isStoreStreaming,
     loading,
@@ -1234,6 +1265,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const effectiveLoading =
     !awaitingUserMessage &&
+    !hasPendingApprovalSignal &&
     (loading || isStoreStreaming || stopLatchActive || hasExecutingToolExecution);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
@@ -2796,10 +2828,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       remoteCameraControlsRef.current = controls;
     },
     []
-  );
-
-  const conversationFromStore = useSessionConversationStore(state =>
-    sessionIdForStreams ? (state.conversations[sessionIdForStreams] ?? null) : null
   );
 
   useEffect(() => {
@@ -4931,6 +4959,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .join(' ')
     .trim();
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
+  const canOpenComputerControl = Boolean(
+    desktopStream?.streamId || canUseSessionActions || isDesktopSplitLayout
+  );
   const { voiceControls } = useChatSettingsVoiceControls({
     setTTSVolume,
     ttsVolume,
@@ -5190,7 +5221,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               onClick={() => {
                 void handleOpenComputerWithSplitReveal();
               }}
-              disabled={startingPublicDesktopStream || !allowSessionActions}
+              disabled={startingPublicDesktopStream || !canUseSessionActions}
               className={`mt-1 rounded-full px-4 py-2 text-xs font-semibold transition disabled:opacity-60 ${
                 workspaceThemeActive
                   ? 'chat-dialog-action-theme'
@@ -5229,7 +5260,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onReportIssue={handleReportIssue}
       onCloseWindow={windowed ? resetAndClose : undefined}
       onOpenComputer={isPublicLayout ? handleOpenComputerWithSplitReveal : undefined}
-      computerDisabled={!desktopStream && !allowSessionActions && !isDesktopSplitLayout}
+      computerDisabled={!canOpenComputerControl}
       computerActive={isPublicComputerButtonActive}
       onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
       terminalDisabled={!allowSessionActions}

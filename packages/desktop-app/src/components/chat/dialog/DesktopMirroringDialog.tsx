@@ -105,7 +105,6 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       resolvedSessionId ?? (ensureSessionId ? await ensureSessionId() : null);
     if (!isResolvedSessionId(sessionIdCandidate)) {
       setDesktopStartStatus(t('chat.desktopMirroring.noActiveSessionOpenComputer'));
-      showInfo(t('chat.desktopMirroring.noActiveSessionOpenComputer'));
       return;
     }
     const sessionId = sessionIdCandidate;

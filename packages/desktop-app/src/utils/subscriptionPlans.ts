@@ -54,6 +54,13 @@ export const getUserTierFromPlan = (plan?: string | null): UserTier => {
 
 export const isPaidPlan = (plan?: string | null): boolean => normalizePlanCode(plan) !== 'Free';
 
+export const isCompanyPlan = (plan?: string | null): boolean => {
+  const normalized = normalizePlanCode(plan);
+  return (
+    normalized === 'Business' || normalized === 'EnterpriseBasic' || normalized === 'EnterprisePro'
+  );
+};
+
 export const isEnterprisePlan = (plan?: string | null): boolean => {
   const normalized = normalizePlanCode(plan);
   return normalized === 'EnterpriseBasic' || normalized === 'EnterprisePro';

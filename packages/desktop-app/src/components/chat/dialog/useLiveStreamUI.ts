@@ -654,9 +654,6 @@ export function useLiveStreamUI({
       announceErrors?: boolean;
     }): Promise<boolean> => {
       if (!isResolvedSessionId(targetSessionId)) {
-        if (announceErrors) {
-          showInfo(streamMessages.noActiveSessionOpenComputer);
-        }
         return false;
       }
       if (!allowSessionActions) {
@@ -745,7 +742,6 @@ export function useLiveStreamUI({
       showInfo,
       isResolvedSessionId,
       streamMessages.desktopAccessUnavailable,
-      streamMessages.noActiveSessionOpenComputer,
       streamMessages.unableStartDesktopStream,
       streamMessages.unableStartDesktopStreamAskAgent,
     ]
@@ -851,7 +847,6 @@ export function useLiveStreamUI({
   const handleOpenComputer = useCallback(async () => {
     const targetSessionId = resolveStreamSessionId() ?? (await ensureSessionForVoice());
     if (!targetSessionId) {
-      showInfo(streamMessages.noActiveSessionOpenComputer);
       return;
     }
     const desktopStreamId = desktopStream?.streamId ?? null;
@@ -959,12 +954,12 @@ export function useLiveStreamUI({
     isPublicLayout,
     publicSelectedVisualStream,
     resolveStreamSessionId,
+    setPublicDesktopStreamError,
     setExpandedStreamStartFrame,
     showInfo,
     startDesktopStream,
     streamMessages.desktopAccessUnavailable,
     streamMessages.desktopStreamDidNotStart,
-    streamMessages.noActiveSessionOpenComputer,
   ]);
 
   const handleOpenTerminal = useCallback(async () => {

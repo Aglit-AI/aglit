@@ -1222,6 +1222,88 @@ describe('SystemToolsProvider approval gating', () => {
     pendingService.consumeAll(sessionId);
   });
 
+  it('persists a visible assistant clarification message before waiting for the user reply', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `request-clarification-${Date.now()}-`));
+    const agentId = 'agent-clarify-visible';
+    const sessionId = 'session-clarify-visible';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const getSummary = jest.fn().mockResolvedValue({
+      unresolvedItems: [
+        {
+          id: 'todo-visible',
+          content: 'Decide whether to resume the stopped task',
+          status: 'pending',
+          type: 'todo',
+        },
+      ],
+    });
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString() }, null, 2),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs({
+        sessionTodoService: { getSummary },
+      });
+
+      const pendingService = container.resolve(PendingUserMessageService as any) as {
+        queue: (id: string, msg: string) => void;
+        consumeAll: (id: string) => string[];
+      };
+      pendingService.consumeAll(sessionId);
+      pendingService.queue(sessionId, 'Resume it now');
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'request_clarification',
+          summary: 'The Meridian smoke test stopped on a declined approval.',
+          details: 'The three task todos are still pending, so I need direction before continuing.',
+          questions: ['Do you want me to resume the Meridian smoke test now?'],
+        },
+        {
+          id: 'exec-request-clarification-visible',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(String(result.content?.[0]?.text ?? '')).toContain('Resume it now');
+
+      const timelinePath = path.join(sessionDir, 'timeline', 'chunk-000000.jsonl');
+      const timeline = fs
+        .readFileSync(timelinePath, 'utf-8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      const clarificationMessage = timeline.find(
+        (entry: any) =>
+          entry.role === 'assistant' &&
+          entry.metadata?.fromRequestClarificationTool === true &&
+          entry.metadata?.messageType === 'message'
+      );
+
+      expect(clarificationMessage).toBeTruthy();
+      expect(clarificationMessage.content).toContain(
+        'The Meridian smoke test stopped on a declined approval.'
+      );
+      expect(clarificationMessage.content).toContain(
+        'The three task todos are still pending, so I need direction before continuing.'
+      );
+      expect(clarificationMessage.content).toContain(
+        'Do you want me to resume the Meridian smoke test now?'
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('blocks request_clarification when there are no unresolved todos', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [],

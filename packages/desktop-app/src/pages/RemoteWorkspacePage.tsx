@@ -184,10 +184,6 @@ export function RemoteWorkspacePage() {
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
   const shouldShowMobileAppHint = useMemo(() => detectMobileBrowser(), []);
-  const isDemoComputer = useMemo(
-    () => typeof window !== 'undefined' && (window as any).__AGLIT_DEMO_COMPUTER__ === true,
-    []
-  );
   const initialHasFastPublicAuthHint =
     typeof window !== 'undefined' &&
     Boolean(
@@ -636,14 +632,6 @@ export function RemoteWorkspacePage() {
         onSuccess={handleLoginSuccess}
         authMode={publicAuthMode}
       />
-      {isAuthenticated && isDemoComputer ? (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center px-4 pt-4 sm:px-5 sm:pt-5">
-          <div className="pointer-events-auto max-w-3xl rounded-xl border border-amber-400/35 bg-amber-500/12 px-4 py-3 text-center text-xs font-medium leading-relaxed text-amber-50 shadow-lg shadow-black/20 backdrop-blur">
-            On a demo computer, actions and users are monitored. Do not enter sensitive info on the
-            demo computer. Other companies may be able to see your actions.
-          </div>
-        </div>
-      ) : null}
       {isInitializing && !isAuthenticated ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-slate-300">
