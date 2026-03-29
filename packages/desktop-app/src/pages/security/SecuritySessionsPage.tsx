@@ -654,7 +654,11 @@ export function SecuritySessionsPage() {
     });
 
     if (!response?.success) {
-      throw new Error(response?.error || 'Failed to load registered devices');
+      const errorMessage =
+        response && typeof response === 'object' && 'error' in response
+          ? (response.error as string | undefined)
+          : undefined;
+      throw new Error(errorMessage || 'Failed to load registered devices');
     }
 
     const registrations = Array.isArray(response.registrations) ? response.registrations : [];
