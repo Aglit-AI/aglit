@@ -132,6 +132,17 @@ type MeridianReplySnapshot = {
   href?: string;
 };
 
+const isWindowCaptureFailure = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes('failed to capture window screenshots') ||
+    normalized.includes('denied screen recording access') ||
+    normalized.includes('declined tccs') ||
+    normalized.includes('screen recording access')
+  );
+};
+
 const readMeridianAssistantMessages = async (
   session: MeridianBrowserSession
 ): Promise<string[]> => {
@@ -637,6 +648,9 @@ const extractBrowserFrameRef = (value: unknown): BrowserFrameRef => {
   return {};
 };
 
+const hasBrowserFrameRef = (frame: BrowserFrameRef): boolean =>
+  Boolean(frame.sessionAssetUri || frame.localPath);
+
 const extractBrowserReturnValue = (value: unknown): unknown => {
   if (!value || typeof value !== 'object') return value;
   const record = value as Record<string, unknown>;
@@ -741,6 +755,74 @@ const captureMeridianBrowserView = async (
   return {
     frame,
     screenshotSize: resolveBrowserScreenshotSize(frame),
+  };
+};
+
+const captureMeridianBrowserProof = async (
+  session: MeridianBrowserSession,
+  reason: string
+): Promise<{ frame: BrowserFrameRef; screenshotSize?: ScreenshotSize; source: string }> => {
+  const attempts: Array<{
+    source: string;
+    args: Record<string, unknown>;
+    reason: string;
+  }> = [
+    {
+      source: 'browser_view',
+      args: {
+        action: 'view',
+        windowId: session.windowId,
+      },
+      reason,
+    },
+    {
+      source: 'browser_tabs',
+      args: {
+        action: 'list_tabs',
+        windowId: session.windowId,
+        includeAllWindows: false,
+      },
+      reason: 'Reuse the latest Meridian browser frame from the attached debugger tab session',
+    },
+    {
+      source: 'browser_windows',
+      args: {
+        action: 'list_windows',
+        windowId: session.windowId,
+      },
+      reason: 'Reuse the latest Meridian browser frame from the attached debugger window session',
+    },
+  ];
+
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    try {
+      const browserResult = await runBrowserTool(
+        attempt.args,
+        attempt.reason,
+        session.browserSessionId
+      );
+      const frame = extractBrowserFrameRef(browserResult);
+      if (hasBrowserFrameRef(frame)) {
+        return {
+          frame,
+          screenshotSize: resolveBrowserScreenshotSize(frame),
+          source: attempt.source,
+        };
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (lastError) {
+    throw lastError;
+  }
+
+  return {
+    frame: {},
+    screenshotSize: undefined,
+    source: 'none',
   };
 };
 
@@ -1206,7 +1288,15 @@ const waitForMeridianReplyViaOcr = async (
   const deadline = Date.now() + Math.max(5_000, Math.min(timeoutMs, 60_000));
   while (Date.now() < deadline) {
     await sleep(1_500);
-    const currentText = await readMeridianOcrText(windowId);
+    let currentText = '';
+    try {
+      currentText = await readMeridianOcrText(windowId);
+    } catch (error) {
+      if (isWindowCaptureFailure(error)) {
+        return undefined;
+      }
+      throw error;
+    }
     const reply = extractReplyFromChangedText(prompt, baselineOcrText, currentText);
     if (reply) {
       return reply;
@@ -1229,20 +1319,20 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
 
   try {
     const session = await resolveMeridianBrowserSession(input);
-    const captured = await captureMeridianBrowserView(
+    const captured = await captureMeridianBrowserProof(
       session,
       'Capture the current Meridian window via attached debugger view'
     );
-    if (captured.frame.sessionAssetUri || captured.frame.localPath) {
+    if (hasBrowserFrameRef(captured.frame)) {
       browserView = {
         windowId: session.windowId,
         screenshotPath: captured.frame.localPath,
         screenshotSessionAssetUri: captured.frame.sessionAssetUri,
         inspectionSummary: [
           session.windowId
-            ? `Captured Meridian window ${session.windowId} via attached debugger view.`
-            : 'Captured Meridian via attached debugger view.',
-          captured.frame.sessionAssetUri || captured.frame.localPath
+            ? `Captured Meridian window ${session.windowId} via attached debugger ${captured.source.replace('browser_', '')} proof.`
+            : `Captured Meridian via attached debugger ${captured.source.replace('browser_', '')} proof.`,
+          hasBrowserFrameRef(captured.frame)
             ? 'Included a Meridian screenshot.'
             : 'No Meridian screenshot was available.',
         ]
@@ -1369,11 +1459,18 @@ const sendMessage = async (
   }
 
   const session = await resolveMeridianBrowserSession(input);
-  const beforeView = await captureMeridianBrowserView(
+  const beforeView = await captureMeridianBrowserProof(
     session,
     'Capture Meridian before sending a chat message'
   );
-  const baselineOcrText = await readMeridianOcrText(session.windowId);
+  let baselineOcrText = '';
+  try {
+    baselineOcrText = await readMeridianOcrText(session.windowId);
+  } catch (error) {
+    if (!isWindowCaptureFailure(error)) {
+      throw error;
+    }
+  }
   const baselineAssistantMessages = await readMeridianAssistantMessages(session);
   const composer = await locateMeridianComposer(session);
 
@@ -1455,7 +1552,7 @@ const sendMessage = async (
 
   await submitMeridianComposer(session, composer);
 
-  const afterSendView = await captureMeridianBrowserView(
+  const afterSendView = await captureMeridianBrowserProof(
     session,
     'Capture Meridian after sending a chat message'
   );
@@ -1470,7 +1567,7 @@ const sendMessage = async (
     session.windowId
       ? `Captured Meridian window ${session.windowId} after sending a message.`
       : 'Captured Meridian after sending a message.',
-    afterSendView.frame.sessionAssetUri || afterSendView.frame.localPath
+    hasBrowserFrameRef(afterSendView.frame)
       ? 'Included the post-send browser screenshot.'
       : 'No post-send browser screenshot was available.',
   ]
