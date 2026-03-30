@@ -31,6 +31,9 @@ $defs:
       provider:
         type: string
         description: Optional provider override for tool execution context.
+      autoApproveTools:
+        type: boolean
+        description: Optional task execution override to auto-approve tool calls for this run.
       parameters:
         type: object
         additionalProperties: true

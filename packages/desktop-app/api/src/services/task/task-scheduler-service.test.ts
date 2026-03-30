@@ -153,6 +153,62 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
+  it('treats await_final_message timeout as success when final message evidence is present', async () => {
+    const service = createService();
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'created-chat-session',
+          agentId: 'lucas',
+          awaitFinalMessageTimedOut: true,
+          finalMessage: 'Completed successfully.',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'task-123',
+      name: 'Refresh personalization',
+      trigger: [],
+    } as any;
+
+    const node = {
+      id: 'node-1',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          agent_id: 'lucas',
+          message: 'Refresh personalization',
+          await_final_message: true,
+        },
+      },
+    } as any;
+
+    const context = {
+      taskId: 'task-123',
+      taskName: 'Refresh personalization',
+      runId: 'run-123',
+      sessionId: 'task-task-123-run-123',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(context.nodes['node-1']?.status).toBe('succeeded');
+    expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(false);
+  });
+
   it('adds Slack context to chat prompts and binds Slack thread to session', async () => {
     const service = createService();
     const inbound = {
@@ -328,6 +384,79 @@ describe('TaskSchedulerService chat task session routing', () => {
       expect.objectContaining({
         agentId: 'import9b4f348eb0_meridian-lucas',
         sessionId: 'task-meridian-smoke-test-on-demand-run-123',
+        title: 'Meridian Regression Testing',
+        provider: 'task',
+        autoApproveTools: true,
+        status: 'active',
+      }),
+      { persist: false }
+    );
+  });
+
+  it('applies runtime task execution overrides over baked task metadata', async () => {
+    const service = createService();
+    const registerSpy = jest.spyOn(chatOrchestratorModule, 'registerProviderInvocation');
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'task-meridian-smoke-test-on-demand-run-456',
+          agentId: 'import9b4f348eb0_meridian-lucas',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'meridian-smoke-test-on-demand',
+      name: 'Meridian Regression Testing',
+      trigger: [],
+    } as any;
+    const node = {
+      id: 'tool-override-1',
+      type: 'call-tool',
+      config: {
+        toolId: 'custom_meridian_app',
+        metadata: {
+          taskExecution: {
+            autoApproveTools: false,
+          },
+        },
+      },
+    } as any;
+    const context = {
+      taskId: 'meridian-smoke-test-on-demand',
+      taskName: 'Meridian Regression Testing',
+      runId: 'run-456',
+      sessionId: 'task-meridian-smoke-test-on-demand-run-456',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      runtime: {
+        taskExecution: {
+          autoApproveTools: true,
+        },
+        toolExecutionContext: {
+          agentId: 'import9b4f348eb0_meridian-lucas',
+        },
+      },
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(registerSpy).toHaveBeenCalledWith(
+      'task-meridian-smoke-test-on-demand-run-456',
+      expect.objectContaining({
+        agentId: 'import9b4f348eb0_meridian-lucas',
+        sessionId: 'task-meridian-smoke-test-on-demand-run-456',
         title: 'Meridian Regression Testing',
         provider: 'task',
         autoApproveTools: true,

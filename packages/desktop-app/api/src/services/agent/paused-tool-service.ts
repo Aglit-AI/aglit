@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
-import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
+import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 export type PausedActionType = 'tool' | 'manual';
@@ -155,6 +155,9 @@ export class PausedToolService {
     if (!sessionId) {
       return;
     }
+    if (this.pruneFinalizedSessionApprovals(sessionId)) {
+      return;
+    }
     const latestPendingEntry =
       Array.from(this.pendingApprovals.values())
         .filter(entry => entry.sessionId === sessionId && entry.status === 'pending')
@@ -299,7 +302,12 @@ export class PausedToolService {
               clearedCount++;
               continue;
             }
-            if (entry && entry.status === 'pending' && this.shouldRestorePendingApproval(entry)) {
+            if (
+              entry &&
+              entry.status === 'pending' &&
+              this.shouldRestorePendingApproval(entry) &&
+              !this.isSessionPersistedFinalized(entry.sessionId, this.resolveSessionPath(entry))
+            ) {
               // Restore pending approvals so they can be approved after restart
               this.pendingApprovals.set(key, entry);
               if (entry.sessionId) {
@@ -471,6 +479,112 @@ export class PausedToolService {
     return false;
   }
 
+  private hasPersistedRespondToUser(sessionPath: string): boolean {
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    if (!fs.existsSync(toolUseDir)) {
+      return false;
+    }
+
+    let fileNames: string[] = [];
+    try {
+      fileNames = fs
+        .readdirSync(toolUseDir)
+        .filter(fileName => fileName.endsWith('.json'))
+        .sort()
+        .slice(-80);
+    } catch {
+      return false;
+    }
+
+    for (let index = fileNames.length - 1; index >= 0; index -= 1) {
+      const filePath = path.join(toolUseDir, fileNames[index]);
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
+        const request =
+          parsed.request && typeof parsed.request === 'object'
+            ? (parsed.request as Record<string, unknown>)
+            : null;
+        const metadata =
+          parsed.metadata && typeof parsed.metadata === 'object'
+            ? (parsed.metadata as Record<string, unknown>)
+            : null;
+        const requestToolName =
+          typeof request?.toolName === 'string'
+            ? request.toolName
+            : typeof request?.tool_name === 'string'
+              ? request.tool_name
+              : null;
+        const requestArguments =
+          request?.arguments && typeof request.arguments === 'object'
+            ? (request.arguments as Record<string, unknown>)
+            : null;
+        if (requestToolName !== 'p1_system') {
+          continue;
+        }
+        if (requestArguments?.action !== 'respond_to_user') {
+          continue;
+        }
+        if (parsed.isError === true) {
+          return false;
+        }
+        if (metadata?.status === 'completed' || typeof metadata?.completedAt === 'string') {
+          return true;
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    return false;
+  }
+
+  private isSessionPersistedFinalized(
+    sessionId: string | undefined,
+    sessionPath?: string | null
+  ): boolean {
+    if (!sessionId) {
+      return false;
+    }
+    if (wasSessionFinalized(sessionId)) {
+      return true;
+    }
+    if (!sessionPath) {
+      return false;
+    }
+    return this.hasPersistedRespondToUser(sessionPath);
+  }
+
+  private pruneFinalizedSessionApprovals(sessionId: string | undefined): boolean {
+    if (!sessionId) {
+      return false;
+    }
+    const entries = Array.from(this.pendingApprovals.values()).filter(
+      entry => entry.sessionId === sessionId && entry.status === 'pending'
+    );
+    if (entries.length === 0) {
+      return false;
+    }
+    const sessionPath =
+      entries
+        .map(entry => this.resolveSessionPath(entry))
+        .find(
+          (candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0
+        ) ?? null;
+    if (!this.isSessionPersistedFinalized(sessionId, sessionPath)) {
+      return false;
+    }
+    for (const entry of entries) {
+      this.pendingApprovals.delete(entry.id);
+      void this.deleteFromStorage(entry.id);
+    }
+    setSessionPendingApproval(sessionId, false, {
+      pausedAction: null,
+      agentId: entries[0]?.agentId ?? null,
+      title: null,
+    });
+    return true;
+  }
+
   private async saveToStorage(entry: PendingApprovalEntry): Promise<void> {
     try {
       await this.storageManager.put(STORAGE_NAMESPACE, entry.id, entry);
@@ -488,6 +602,16 @@ export class PausedToolService {
   }
 
   registerPendingApproval(entry: PendingApprovalEntry): void {
+    if (
+      entry.sessionId &&
+      this.isSessionPersistedFinalized(entry.sessionId, this.resolveSessionPath(entry))
+    ) {
+      console.log(
+        `ℹ️ [PausedToolService] Ignoring approval for finalized session ${entry.sessionId}: ${entry.id}`
+      );
+      return;
+    }
+
     const approvalEntry: PendingApprovalEntry = {
       pausedType: entry.pausedType ?? 'tool',
       ...entry,
@@ -640,6 +764,49 @@ export class PausedToolService {
     }
   }
 
+  async rehydratePendingApprovalsForSession(
+    sessionId: string | undefined
+  ): Promise<PendingApprovalEntry[]> {
+    if (!sessionId) {
+      return [];
+    }
+
+    const existing = this.listPendingApprovalsForSession(sessionId);
+    if (existing.length > 0) {
+      return existing;
+    }
+
+    try {
+      const keys = await this.storageManager.list(STORAGE_NAMESPACE);
+      const restored: PendingApprovalEntry[] = [];
+      for (const key of keys) {
+        const entry = await this.storageManager.get<unknown>(STORAGE_NAMESPACE, key);
+        if (!this.isValidPendingApprovalEntry(entry)) {
+          continue;
+        }
+        if (
+          entry.status === 'pending' &&
+          entry.sessionId === sessionId &&
+          this.shouldRestorePendingApproval(entry)
+        ) {
+          this.pendingApprovals.set(entry.id, entry);
+          restored.push(entry);
+        }
+      }
+
+      if (restored.length > 0) {
+        this.syncSessionPendingApproval(sessionId);
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [PausedToolService] Failed to rehydrate pending approvals for session ${sessionId}:`,
+        error
+      );
+    }
+
+    return this.listPendingApprovalsForSession(sessionId);
+  }
+
   consumePendingApproval(
     toolExecutionId: string,
     resolution?: {
@@ -673,6 +840,12 @@ export class PausedToolService {
     if (!sessionId) {
       return [];
     }
+    if (this.pruneFinalizedSessionApprovals(sessionId)) {
+      return [];
+    }
+    if (wasSessionFinalized(sessionId)) {
+      return [];
+    }
     const all = Array.from(this.pendingApprovals.values());
     const filtered = all.filter(
       entry => entry.sessionId === sessionId && entry.status === 'pending'
@@ -691,6 +864,12 @@ export class PausedToolService {
 
   getSessionPausedAction(sessionId: string | undefined): SessionPausedAction | null {
     if (!sessionId) {
+      return null;
+    }
+    if (this.pruneFinalizedSessionApprovals(sessionId)) {
+      return null;
+    }
+    if (wasSessionFinalized(sessionId)) {
       return null;
     }
     const latestPendingEntry =
@@ -712,6 +891,20 @@ export class PausedToolService {
       this.deleteFromStorage(toolExecutionId);
     }
     this.pendingApprovals.clear();
+  }
+
+  clearPendingApprovalsForSession(sessionId: string | undefined): void {
+    if (!sessionId) {
+      return;
+    }
+    for (const [toolExecutionId, entry] of Array.from(this.pendingApprovals.entries())) {
+      if (entry.sessionId !== sessionId) {
+        continue;
+      }
+      this.pendingApprovals.delete(toolExecutionId);
+      this.deleteFromStorage(toolExecutionId);
+    }
+    this.syncSessionPendingApproval(sessionId);
   }
 
   /**

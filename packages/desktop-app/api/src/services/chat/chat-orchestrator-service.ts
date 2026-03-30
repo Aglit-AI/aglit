@@ -261,6 +261,7 @@ const pauseTimeouts = hmrState.pauseTimeouts;
 const activeToolCounts = hmrState.activeToolCounts;
 const finalizationGuardTriggered = hmrState.finalizationGuardTriggered;
 const MAX_FINALIZE_RESTART_ATTEMPTS = 3;
+const MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS = 1;
 const MAX_ERROR_RETRY_ATTEMPTS = 1;
 const PAUSED_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
@@ -1606,6 +1607,13 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
   }
 
   return result;
+}
+
+export function getActiveToolCount(sessionId: string): number {
+  if (!sessionId) {
+    return 0;
+  }
+  return activeToolCounts.get(sessionId) ?? 0;
 }
 
 export function recordSessionActivity(sessionId: string, timestamp = Date.now()): void {
@@ -2984,9 +2992,15 @@ export function getAndIncrementErrorRetryAttempts(sessionId: string): number {
 /**
  * Check if we should attempt to restart a session that exited without finalizing.
  */
-export function shouldRestartForFinalization(sessionId: string): boolean {
+export function shouldRestartForFinalization(
+  sessionId: string,
+  options?: { hasUnresolvedTodos?: boolean }
+): boolean {
   const attempts = sessionRestartAttempts.get(sessionId) || 0;
-  return attempts < MAX_FINALIZE_RESTART_ATTEMPTS;
+  const maxAttempts = options?.hasUnresolvedTodos
+    ? MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS
+    : MAX_FINALIZE_RESTART_ATTEMPTS;
+  return attempts < maxAttempts;
 }
 
 /**
@@ -3803,7 +3817,7 @@ export class ChatOrchestratorService {
         (code === 0 || isGuardTermination || isUnexpectedSigtermTermination) &&
         !hasSafeHandoff &&
         !userCancelled &&
-        shouldRestartForFinalization(sessionId);
+        shouldRestartForFinalization(sessionId, { hasUnresolvedTodos });
       const shouldRetryErrorOnce =
         isErrorExitForRetry && !hasSafeHandoff && !userCancelled && shouldRetryOnError(sessionId);
       const shouldRestart = shouldRestartForFinalizationFlow || shouldRetryErrorOnce;
@@ -3824,14 +3838,18 @@ export class ChatOrchestratorService {
         const attemptNumber = isErrorRetry
           ? getAndIncrementErrorRetryAttempts(sessionId)
           : getAndIncrementRestartAttempts(sessionId);
-        const maxAttempts = isErrorRetry ? MAX_ERROR_RETRY_ATTEMPTS : MAX_FINALIZE_RESTART_ATTEMPTS;
+        const maxAttempts = isErrorRetry
+          ? MAX_ERROR_RETRY_ATTEMPTS
+          : hasUnresolvedTodos
+            ? MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS
+            : MAX_FINALIZE_RESTART_ATTEMPTS;
         if (isErrorRetry) {
           console.warn(
             `⚠️ [ChatOrchestratorService] Session ${sessionId} exited with error; retrying for recovery (attempt ${attemptNumber}/${maxAttempts})`
           );
         } else if (isUnexpectedSigtermTermination) {
           console.warn(
-            `⚠️ [ChatOrchestratorService] Session ${sessionId} received unexpected SIGTERM; restarting for recovery (attempt ${attemptNumber}/${MAX_FINALIZE_RESTART_ATTEMPTS})`
+            `⚠️ [ChatOrchestratorService] Session ${sessionId} received unexpected SIGTERM; restarting for recovery (attempt ${attemptNumber}/${maxAttempts})`
           );
         }
         if (hasUnresolvedTodos) {
@@ -3847,18 +3865,24 @@ export class ChatOrchestratorService {
 
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
-        const continuationMessage =
-          (isErrorRetry
-            ? `CRITICAL: The previous run exited with an error before a proper handoff to the user. `
-            : `CRITICAL: The previous run ended before a proper handoff to the user. `) +
-          `This is attempt ${attemptNumber} of ${maxAttempts} to complete properly. ` +
-          (hasUnresolvedTodos
-            ? `There are unresolved todos that must be resolved before you finalize. `
-            : '') +
-          `Before ending this run you MUST call either p1_system respond_to_user ` +
-          `(with finalMessage, summary, feedback, overallScore) OR p1_system request_clarification ` +
-          `if you need more information. Do not exit early; keep the session waiting for the next user message.` +
-          todoReminder;
+        const continuationMessage = hasUnresolvedTodos
+          ? (isErrorRetry
+              ? `CRITICAL: The previous run exited with an error before the unfinished task work was completed. `
+              : `CRITICAL: The previous run stopped before the unfinished task work was completed. `) +
+            `This is attempt ${attemptNumber} of ${maxAttempts} to resume the task. ` +
+            `There are unresolved todos that must be resolved before you finalize. ` +
+            `Resume the real task work now. Your next meaningful action must advance an unresolved todo with actual tools. ` +
+            `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_avatar merely to narrate progress. ` +
+            `Do not call p1_system respond_to_user until every todo is resolved or explicitly cancelled with a concrete blocker. ` +
+            `Only call p1_system request_clarification if you truly need new user input that cannot be derived from the existing session context.` +
+            todoReminder
+          : (isErrorRetry
+              ? `CRITICAL: The previous run exited with an error before a proper handoff to the user. `
+              : `CRITICAL: The previous run ended before a proper handoff to the user. `) +
+            `This is attempt ${attemptNumber} of ${maxAttempts} to complete properly. ` +
+            `Before ending this run you MUST call either p1_system respond_to_user ` +
+            `(with finalMessage, summary, feedback, overallScore) OR p1_system request_clarification ` +
+            `if you need more information. Do not exit early; keep the session waiting for the next user message.`;
 
         // Restart the invocation asynchronously
         setImmediate(async () => {

@@ -47,6 +47,7 @@ import {
   hasSessionTimelineEntries,
   readAllSessionTimelineEntries,
 } from './session-timeline-log';
+import { wasSessionFinalized } from './chat-orchestrator-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -2331,6 +2332,23 @@ export class ChatHistoryService {
       pausedAction = livePausedAction;
     }
 
+    const sessionWasFinalized =
+      wasSessionFinalized(sessionId) ||
+      allToolExecutions.some(execution => {
+        if (execution.toolName !== 'p1_system' || execution.isError) {
+          return false;
+        }
+        const action =
+          execution.arguments && typeof execution.arguments === 'object'
+            ? (execution.arguments as Record<string, unknown>).action
+            : null;
+        return action === 'respond_to_user';
+      }) ||
+      this.hasPersistedRespondToUser(sessionPath);
+    if (sessionWasFinalized) {
+      pausedAction = null;
+    }
+
     if (allToolExecutions.length > 0) {
       const activePendingApprovalId = pausedAction?.id ?? null;
       const normalizeHistoricalApprovalState = (
@@ -2477,28 +2495,29 @@ ${toolsList}
     const agentName = await this.loadAgentName(sessionPath, agentId);
 
     // Build session context (provider/model/agentVersion already extracted earlier)
-    const hasPendingApproval =
-      Boolean(pausedAction) ||
-      allToolExecutions.some(execution => {
-        const approvalStatus =
-          typeof execution.approvalStatus === 'string'
-            ? execution.approvalStatus.trim().toLowerCase()
-            : '';
-        const metadataApprovalStatus =
-          typeof execution.metadata?.approvalStatus === 'string'
-            ? execution.metadata.approvalStatus.trim().toLowerCase()
-            : '';
-        const executionResult = typeof execution.result === 'string' ? execution.result : '';
-        return (
-          approvalStatus === 'pending' ||
-          approvalStatus === 'pending_approval' ||
-          approvalStatus === 'awaiting_approval' ||
-          metadataApprovalStatus === 'pending' ||
-          metadataApprovalStatus === 'pending_approval' ||
-          metadataApprovalStatus === 'awaiting_approval' ||
-          executionResult === 'PENDING_APPROVAL'
-        );
-      });
+    const hasPendingApproval = sessionWasFinalized
+      ? false
+      : Boolean(pausedAction) ||
+        allToolExecutions.some(execution => {
+          const approvalStatus =
+            typeof execution.approvalStatus === 'string'
+              ? execution.approvalStatus.trim().toLowerCase()
+              : '';
+          const metadataApprovalStatus =
+            typeof execution.metadata?.approvalStatus === 'string'
+              ? execution.metadata.approvalStatus.trim().toLowerCase()
+              : '';
+          const executionResult = typeof execution.result === 'string' ? execution.result : '';
+          return (
+            approvalStatus === 'pending' ||
+            approvalStatus === 'pending_approval' ||
+            approvalStatus === 'awaiting_approval' ||
+            metadataApprovalStatus === 'pending' ||
+            metadataApprovalStatus === 'pending_approval' ||
+            metadataApprovalStatus === 'awaiting_approval' ||
+            executionResult === 'PENDING_APPROVAL'
+          );
+        });
 
     const channel =
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
@@ -3271,6 +3290,55 @@ ${toolsList}
     }
 
     return { followUpSuggestions, bugs };
+  }
+
+  private hasPersistedRespondToUser(sessionPath: string): boolean {
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    if (!fs.existsSync(toolUseDir)) {
+      return false;
+    }
+
+    let fileNames: string[] = [];
+    try {
+      fileNames = fs
+        .readdirSync(toolUseDir)
+        .filter(fileName => fileName.endsWith('.json'))
+        .sort()
+        .slice(-40);
+    } catch {
+      return false;
+    }
+
+    for (let index = fileNames.length - 1; index >= 0; index -= 1) {
+      const filePath = path.join(toolUseDir, fileNames[index]);
+      try {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, any>;
+        const request =
+          parsed.request && typeof parsed.request === 'object'
+            ? (parsed.request as Record<string, any>)
+            : null;
+        const metadata =
+          parsed.metadata && typeof parsed.metadata === 'object'
+            ? (parsed.metadata as Record<string, any>)
+            : null;
+        if (request?.toolName !== 'p1_system') {
+          continue;
+        }
+        if (request?.arguments?.action !== 'respond_to_user') {
+          continue;
+        }
+        if (parsed.isError === true) {
+          return false;
+        }
+        if (metadata?.status === 'completed' || typeof metadata?.completedAt === 'string') {
+          return true;
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    return false;
   }
 
   private sanitizeFinalizationSuggestions(value: unknown): string[] | undefined {

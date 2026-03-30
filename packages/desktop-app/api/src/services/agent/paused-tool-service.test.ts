@@ -6,9 +6,10 @@ import path from 'path';
 
 jest.mock('../chat/chat-orchestrator-service', () => ({
   setSessionPendingApproval: jest.fn(),
+  wasSessionFinalized: jest.fn(() => false),
 }));
 
-import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
+import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { PausedToolService, type PendingApprovalEntry } from './paused-tool-service';
 import { createToolPresentation } from '@aglit-ai/types';
 
@@ -56,9 +57,14 @@ describe('PausedToolService pending-approval session sync', () => {
   const setSessionPendingApprovalMock = setSessionPendingApproval as jest.MockedFunction<
     typeof setSessionPendingApproval
   >;
+  const wasSessionFinalizedMock = wasSessionFinalized as jest.MockedFunction<
+    typeof wasSessionFinalized
+  >;
 
   beforeEach(() => {
     setSessionPendingApprovalMock.mockReset();
+    wasSessionFinalizedMock.mockReset();
+    wasSessionFinalizedMock.mockReturnValue(false);
   });
 
   it('keeps session pending=true when resolving one approval while another is still pending', async () => {
@@ -72,7 +78,11 @@ describe('PausedToolService pending-approval session sync', () => {
 
     service.resolvePendingApproval('approval-a', { status: 'approved' });
 
-    expect(setSessionPendingApprovalMock).toHaveBeenCalledWith('session-1', true);
+    expect(setSessionPendingApprovalMock).toHaveBeenCalledWith(
+      'session-1',
+      true,
+      expect.any(Object)
+    );
     expect(service.getPendingApproval('approval-b')?.status).toBe('pending');
   });
 
@@ -86,7 +96,11 @@ describe('PausedToolService pending-approval session sync', () => {
 
     service.resolvePendingApproval('approval-only', { status: 'approved' });
 
-    expect(setSessionPendingApprovalMock).toHaveBeenCalledWith('session-1', false);
+    expect(setSessionPendingApprovalMock).toHaveBeenCalledWith(
+      'session-1',
+      false,
+      expect.any(Object)
+    );
   });
 
   it('re-hydrates session pending state from stored pending approvals on startup', async () => {
@@ -101,7 +115,11 @@ describe('PausedToolService pending-approval session sync', () => {
     const service = new PausedToolService(storage as any);
     await service.ensureStorageLoaded();
 
-    expect(setSessionPendingApprovalMock).toHaveBeenCalledWith('session-1', true);
+    expect(setSessionPendingApprovalMock).toHaveBeenCalledWith(
+      'session-1',
+      true,
+      expect.any(Object)
+    );
     expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(1);
     expect(service.listPendingApprovalsForSession('session-1')[0]?.id).toBe('approval-live');
     fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -324,6 +342,59 @@ describe('PausedToolService pending-approval session sync', () => {
     expect(entry?.agentId).toBe('agent-2');
     expect(entry?.sessionId).toBe(sessionId);
     expect(service.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('ignores pending approvals for finalized sessions and hides stale paused actions', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    wasSessionFinalizedMock.mockImplementation(sessionId => sessionId === 'session-1');
+
+    service.registerPendingApproval(buildEntry({ id: 'approval-finalized' }));
+
+    expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(0);
+    expect(service.getSessionPausedAction('session-1')).toBeNull();
+    expect(service.getPendingApproval('approval-finalized')).toBeUndefined();
+  });
+
+  it('drops persisted pending approvals when the session already has respond_to_user evidence', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-finalized-'));
+    const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUsePath, '2026-03-29T19-30-32Z_final.json'),
+      JSON.stringify({
+        request: {
+          toolName: 'p1_system',
+          arguments: { action: 'respond_to_user' },
+        },
+        metadata: {
+          status: 'completed',
+          completedAt: '2026-03-29T19:30:32.629Z',
+        },
+        isError: false,
+      }),
+      'utf8'
+    );
+
+    const approvalId = 'approval-after-final';
+    const { storage } = createStorageMock({
+      [approvalId]: buildEntry({
+        id: approvalId,
+        sessionPath,
+      }),
+    });
+
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(0);
+    expect(service.getSessionPausedAction('session-1')).toBeNull();
+    expect(storage.delete).toHaveBeenCalledWith('tool-approvals', approvalId);
 
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });

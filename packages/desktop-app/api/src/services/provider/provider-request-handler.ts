@@ -73,6 +73,7 @@ import {
   clearFinalizedFlag,
   emitEventToSession,
   getActiveProviderInvocations,
+  getActiveToolCount,
   getProviderInvocationEntry,
   ProviderInvocationHandle,
   resumePausedSession,
@@ -3918,6 +3919,45 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               let assistantOutputBuffer = '';
               let followUpLatencyMark: { deliveredAt: number; messageChars?: number } | null = null;
               let followUpFirstTextLogged = false;
+              const invocationIdleTimeoutMs = Math.max(
+                30_000,
+                Number.parseInt(process.env.AGLIT_PROVIDER_IDLE_TIMEOUT_MS ?? '90000', 10) || 90_000
+              );
+              let invocationIdleTimeoutHandle: NodeJS.Timeout | null = null;
+              let providerIdleTimeoutTriggered = false;
+              const clearInvocationIdleTimeout = () => {
+                if (invocationIdleTimeoutHandle) {
+                  clearTimeout(invocationIdleTimeoutHandle);
+                  invocationIdleTimeoutHandle = null;
+                }
+              };
+              const armInvocationIdleTimeout = () => {
+                clearInvocationIdleTimeout();
+                invocationIdleTimeoutHandle = setTimeout(() => {
+                  if (attemptHandled) {
+                    return;
+                  }
+                  const activeTools = getActiveToolCount(actualSessionId);
+                  if (activeTools > 0) {
+                    const invocationEntry = getActiveProviderInvocations(true).find(
+                      entry => entry.sessionId === actualSessionId
+                    );
+                    const lastActivity =
+                      invocationEntry?.lastActivity ?? invocationEntry?.startTime ?? Date.now();
+                    const idleMs = Math.max(0, Date.now() - lastActivity);
+                    console.warn(
+                      `⏱️ [ProviderInvocationRouter] Skipping provider idle timeout for session ${actualSessionId} because ${activeTools} tool(s) are still active (sessionIdle=${idleMs}ms)`
+                    );
+                    armInvocationIdleTimeout();
+                    return;
+                  }
+                  providerIdleTimeoutTriggered = true;
+                  console.warn(
+                    `⏱️ [ProviderInvocationRouter] Provider invocation idle timeout after ${invocationIdleTimeoutMs}ms for session ${actualSessionId}`
+                  );
+                  terminateChild('SIGTERM');
+                }, invocationIdleTimeoutMs);
+              };
               const appendAssistantOutput = (chunk: string) => {
                 if (!chunk) {
                   return;
@@ -4061,6 +4101,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               };
 
               ensureAssistantMessageStart();
+              armInvocationIdleTimeout();
 
               const cleanupResources = () => {};
 
@@ -4298,6 +4339,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               };
 
               invocationHandle.stdout.on('data', (data: string | Buffer) => {
+                armInvocationIdleTimeout();
                 const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
                 const strippedChunk = stripAnsi(rawChunk);
 
@@ -4390,6 +4432,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               });
 
               invocationHandle.stderr.on('data', (data: string | Buffer) => {
+                armInvocationIdleTimeout();
                 const chunk = data.toString();
                 const stripped = stripAnsi(chunk);
                 appendStderrDetailHints(chunk);
@@ -4416,6 +4459,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   return;
                 }
                 attemptHandled = true;
+                clearInvocationIdleTimeout();
                 cleanupResources();
 
                 const duration = Date.now() - startTime;
@@ -4502,14 +4546,16 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 // 1. Process failed (!success)
                 // 2. No provider event payload (adapter didn't provide specific error)
                 // 3. NOT a user-initiated termination (exit code 143 = SIGTERM from stop button)
-                const isUserInitiatedStop = code === 143; // SIGTERM (128 + 15)
+                const isUserInitiatedStop = code === 143 && !providerIdleTimeoutTriggered; // SIGTERM (128 + 15)
                 if (
                   !success &&
                   !providerEventPayload &&
                   !isUserInitiatedStop &&
                   !providerErrorWithSpecificMessageObserved
                 ) {
-                  const fallbackDetail = providerErrorDetailHint;
+                  const fallbackDetail = providerIdleTimeoutTriggered
+                    ? `Provider invocation became idle for ${Math.round(invocationIdleTimeoutMs / 1000)}s`
+                    : providerErrorDetailHint;
                   const fallbackMessage = buildProviderFallbackMessage(
                     effectiveProviderForAgent,
                     fallbackDetail
@@ -4520,6 +4566,12 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     details: {
                       exitCode: code,
                       signal,
+                      ...(providerIdleTimeoutTriggered
+                        ? {
+                            idleTimeoutMs: invocationIdleTimeoutMs,
+                            idleTimeoutTriggered: true,
+                          }
+                        : {}),
                       isUnexpectedCrash: true,
                       ...(fallbackDetail ? { detail: fallbackDetail } : {}),
                     },
@@ -4638,6 +4690,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   return;
                 }
                 attemptHandled = true;
+                clearInvocationIdleTimeout();
                 console.error('âŒ [ProviderInvocationRouter] Process error:', error);
                 if (
                   shouldFailoverAglitAttempt({

@@ -46,6 +46,8 @@ import {
   markSessionFinalized,
   setSessionPendingApproval,
   setSessionTitle,
+  wasSessionClarificationRequested,
+  wasSessionFinalized,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
@@ -1496,6 +1498,14 @@ export class AgentManagementService {
     toolId?: string,
     toolArgs?: Record<string, any> | null
   ): boolean {
+    if (toolId === 'custom_meridian_app') {
+      const action = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
+      // Meridian workbook/test actions need their final result before the agent continues.
+      if (action === 'ask_meridian') {
+        return true;
+      }
+    }
+
     if (toolId !== 'p1_system') {
       return false;
     }
@@ -5828,6 +5838,7 @@ try {
           );
         if (requestSessionId && isFinalizationTool(toolName) && isFinalizationSuccess) {
           markSessionFinalized(requestSessionId);
+          this.toolApprovalService.clearPendingApprovalsForSession(requestSessionId);
           verboseLog(
             `🏁 [AgentManagementService] Session ${requestSessionId} marked as finalized via ${toolName}`
           );
@@ -6351,6 +6362,7 @@ try {
         !(result && typeof result === 'object' && (result as CallToolResult).isError === true);
       if (requestSessionId && isFinalizationTool(toolName) && isFinalizationSuccess) {
         markSessionFinalized(requestSessionId);
+        this.toolApprovalService.clearPendingApprovalsForSession(requestSessionId);
         verboseLog(
           `🏁 [AgentManagementService] Session ${requestSessionId} marked as finalized via ${toolName}`
         );
@@ -9868,6 +9880,13 @@ try {
           },
         };
 
+        const providerActive = sessionId ? this.isSessionProviderActive(sessionId) : false;
+        const shouldResumeSession = this.shouldResumeAfterApprovedBackgroundExecution({
+          sessionPath,
+          providerActive,
+          sseResponse,
+        });
+
         // Send completion event through SSE response if available
         if (sseResponse && !sseResponse.writableEnded) {
           try {
@@ -9884,6 +9903,32 @@ try {
             // Clean up the stored response
             this.sseResponseRegistry.delete(toolExecutionId);
           }
+
+          if (shouldResumeSession && sessionId && sessionPath) {
+            verboseLog(
+              '🔄 [AgentManagementService] Approved tool result sent via stale SSE; resuming session:',
+              {
+                sessionId,
+                toolExecutionId,
+                providerActive,
+                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
+              }
+            );
+            const resumeSessionPath =
+              sessionPath ||
+              container
+                .resolve<FileStorageManager>('StorageManager')
+                .getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+                  ensureParent: false,
+                });
+            void this.triggerSessionResume({
+              agentId,
+              sessionId,
+              sessionPath: resumeSessionPath,
+              toolName: resolvedToolId,
+              toolResult: result,
+            });
+          }
         } else {
           console.warn(
             '⚠️ [AgentManagementService] No SSE response available, falling back to emitEventToSession:',
@@ -9895,24 +9940,32 @@ try {
             }
           );
           if (sessionId) {
-            const providerActive = this.isSessionProviderActive(sessionId);
             emitEventToSession(sessionId, completionEvent);
 
-            // UI/session subscribers are not the same as an active model/provider loop.
-            // If the provider is gone, explicitly resume the session after approval.
-            if (sessionPath && !providerActive) {
+            // UI/session subscribers are not the same as the transport the model is blocked on.
+            // If the original SSE response is gone, or the provider is already inactive, resume
+            // the session so the approved tool result can get back into the model loop.
+            if (shouldResumeSession && sessionPath) {
               verboseLog(
-                '🔄 [AgentManagementService] Provider not active, triggering session resume:',
+                '🔄 [AgentManagementService] Approved background tool requires session resume:',
                 {
                   sessionId,
                   toolExecutionId,
+                  providerActive,
+                  hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
                 }
               );
-              // Trigger session resume asynchronously - don't block the approval flow
+              const resumeSessionPath =
+                sessionPath ||
+                container
+                  .resolve<FileStorageManager>('StorageManager')
+                  .getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+                    ensureParent: false,
+                  });
               void this.triggerSessionResume({
                 agentId,
                 sessionId,
-                sessionPath,
+                sessionPath: resumeSessionPath,
                 toolName: resolvedToolId,
                 toolResult: result,
               });
@@ -9956,6 +10009,12 @@ try {
           content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
           isError: true,
         };
+        const providerActive = sessionId ? this.isSessionProviderActive(sessionId) : false;
+        const shouldResumeSession = this.shouldResumeAfterApprovedBackgroundExecution({
+          sessionPath,
+          providerActive,
+          sseResponse,
+        });
         const errorEvent = {
           type: 'tool_error',
           data: {
@@ -9995,25 +10054,58 @@ try {
             // Clean up the stored response
             this.sseResponseRegistry.delete(toolExecutionId);
           }
-        } else if (sessionId) {
-          const providerActive = this.isSessionProviderActive(sessionId);
-          emitEventToSession(sessionId, errorEvent);
 
-          // UI/session subscribers are not the same as an active model/provider loop.
-          if (sessionPath && !providerActive) {
+          if (shouldResumeSession && sessionId && sessionPath) {
             verboseLog(
-              '🔄 [AgentManagementService] Provider not active after error, triggering session resume:',
+              '🔄 [AgentManagementService] Approved tool error sent via stale SSE; resuming session:',
               {
                 sessionId,
                 toolExecutionId,
                 errorMessage,
+                providerActive,
+                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
               }
             );
-            // Trigger session resume asynchronously - don't block the approval flow
+            const resumeSessionPath =
+              sessionPath ||
+              container
+                .resolve<FileStorageManager>('StorageManager')
+                .getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+                  ensureParent: false,
+                });
             void this.triggerSessionResume({
               agentId,
               sessionId,
-              sessionPath,
+              sessionPath: resumeSessionPath,
+              toolName: resolvedToolId,
+              toolResult: errorResult as CallToolResult,
+            });
+          }
+        } else if (sessionId) {
+          emitEventToSession(sessionId, errorEvent);
+
+          if (shouldResumeSession && sessionPath) {
+            verboseLog(
+              '🔄 [AgentManagementService] Approved background tool error requires session resume:',
+              {
+                sessionId,
+                toolExecutionId,
+                errorMessage,
+                providerActive,
+                hasLiveSseResponse: Boolean(sseResponse && !sseResponse.writableEnded),
+              }
+            );
+            const resumeSessionPath =
+              sessionPath ||
+              container
+                .resolve<FileStorageManager>('StorageManager')
+                .getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+                  ensureParent: false,
+                });
+            void this.triggerSessionResume({
+              agentId,
+              sessionId,
+              sessionPath: resumeSessionPath,
               toolName: resolvedToolId,
               toolResult: errorResult as CallToolResult,
             });
@@ -10834,6 +10926,15 @@ try {
   }): Promise<void> {
     const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
 
+    if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
+      verboseLog('🔄 [AgentManagementService] Skipping resume for already-finalized session', {
+        agentId,
+        sessionId,
+        toolName,
+      });
+      return;
+    }
+
     if (this.isSessionProviderActive(sessionId)) {
       verboseLog('🔄 [AgentManagementService] Provider still active, skipping resume request', {
         agentId,
@@ -10879,6 +10980,24 @@ try {
     }
   }
 
+  private shouldResumeAfterApprovedBackgroundExecution(options: {
+    sessionPath?: string;
+    providerActive: boolean;
+    sseResponse?: Response | null;
+  }): boolean {
+    const { sessionPath, providerActive, sseResponse } = options;
+    if (!sessionPath) {
+      return false;
+    }
+
+    const hasLiveSseResponse = Boolean(sseResponse && !sseResponse.writableEnded);
+    if (!hasLiveSseResponse) {
+      return true;
+    }
+
+    return !providerActive;
+  }
+
   private async resumeAfterDeferredToolCompletion(options: {
     agentId: string;
     sessionId: string;
@@ -10887,6 +11006,18 @@ try {
     toolResult: CallToolResult;
   }): Promise<void> {
     const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
+
+    if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
+      verboseLog(
+        '🔄 [AgentManagementService] Skipping deferred resume for already-finalized session',
+        {
+          agentId,
+          sessionId,
+          toolName,
+        }
+      );
+      return;
+    }
 
     try {
       const contentArray = Array.isArray(toolResult.content) ? toolResult.content : [];
@@ -10922,6 +11053,16 @@ try {
 
   private async maybeResumeDeferredAutoContinue(sessionId: string | undefined): Promise<void> {
     if (!sessionId) {
+      return;
+    }
+    if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
+      this.deferredAutoContinueRequests.delete(sessionId);
+      verboseLog(
+        '🔄 [AgentManagementService] Clearing deferred auto-continue for finalized session',
+        {
+          sessionId,
+        }
+      );
       return;
     }
     const deferredRequest = this.deferredAutoContinueRequests.get(sessionId);
@@ -11196,6 +11337,9 @@ try {
     }
 
     if (toolName === 'p1_system' && action === 'respond_to_user') {
+      return true;
+    }
+    if (toolName === 'p1_custom' && (action === 'describe' || action === 'get_schema')) {
       return true;
     }
 

@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import path from 'path';
 import { inject, singleton } from 'tsyringe';
 
 import {
@@ -21,11 +22,13 @@ import {
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
+import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
+import { PathManager } from '../../utils/path-manager';
 
 type WorkflowContext = {
   taskId: string;
@@ -64,6 +67,7 @@ type WebhookEvent = {
 export type TaskExecutionRuntimeOptions = {
   parameters?: Record<string, unknown>;
   toolArguments?: Record<string, unknown>;
+  taskExecution?: Partial<TaskExecutionMetadata>;
   toolExecutionContext?: {
     agentId?: string;
     sessionId?: string;
@@ -676,6 +680,25 @@ function getTaskExecutionMetadata(node: Extract<TaskActionNode, { type: 'call-to
   return toTaskExecutionMetadata(metadata?.[TASK_EXECUTION_METADATA_KEY]);
 }
 
+function mergeTaskExecutionMetadata(
+  base: TaskExecutionMetadata,
+  override: Partial<TaskExecutionMetadata> | undefined
+): TaskExecutionMetadata {
+  if (!override) {
+    return base;
+  }
+  return {
+    openWindowedChat:
+      typeof override.openWindowedChat === 'boolean'
+        ? override.openWindowedChat
+        : base.openWindowedChat,
+    autoApproveTools:
+      typeof override.autoApproveTools === 'boolean'
+        ? override.autoApproveTools
+        : base.autoApproveTools,
+  };
+}
+
 function isToolError(result: unknown): boolean {
   if (!isRecord(result)) {
     return false;
@@ -723,6 +746,19 @@ function isAwaitFinalMessageTimedOut(result: unknown): boolean {
   return (
     meta['awaitFinalMessageTimedOut'] === true || meta['await_final_message_timed_out'] === true
   );
+}
+
+function hasFinalMessageCompletionEvidence(result: unknown): boolean {
+  if (!isRecord(result)) {
+    return false;
+  }
+  const rawMeta = result['_meta'];
+  const meta = isRecord(rawMeta) ? rawMeta : null;
+  if (!meta) {
+    return false;
+  }
+  const finalMessage = meta['finalMessage'] ?? meta['final_message'];
+  return typeof finalMessage === 'string' && finalMessage.trim().length > 0;
 }
 
 @singleton()
@@ -1180,7 +1216,10 @@ export class TaskSchedulerService {
   ): Promise<NodeExecutionResult> {
     const startedAt = new Date();
     this.ensureNotCancelled(task.id);
-    const taskExecution = getTaskExecutionMetadata(node);
+    const taskExecution = mergeTaskExecutionMetadata(
+      getTaskExecutionMetadata(node),
+      context.runtime?.taskExecution
+    );
     const baseMetadata: Record<string, unknown> = {
       stopOnError: node.config.stopOnError ?? false,
       [TASK_EXECUTION_METADATA_KEY]: taskExecution,
@@ -1442,6 +1481,9 @@ export class TaskSchedulerService {
       (toolArgs.await_final_message === true || toolArgs.awaitFinalMessage === true);
     const awaitFinalMessageTimedOut =
       awaitFinalMessageRequested && isAwaitFinalMessageTimedOut(result);
+    const awaitFinalMessageCompleted =
+      awaitFinalMessageRequested && hasFinalMessageCompletionEvidence(result);
+    const awaitFinalMessageFailed = awaitFinalMessageTimedOut && !awaitFinalMessageCompleted;
     let autopilotEnforcementError: string | null = null;
     let autopilotSessionId: string | null = null;
 
@@ -1519,7 +1561,7 @@ export class TaskSchedulerService {
       }
     }
 
-    if (awaitFinalMessageTimedOut) {
+    if (awaitFinalMessageFailed) {
       this.appendLog(
         context,
         'error',
@@ -1528,7 +1570,7 @@ export class TaskSchedulerService {
     }
 
     const nodeFailed =
-      resultIsError || Boolean(autopilotEnforcementError) || awaitFinalMessageTimedOut;
+      resultIsError || Boolean(autopilotEnforcementError) || awaitFinalMessageFailed;
 
     const finishedAt = new Date().toISOString();
     const postToolAgentId =
@@ -1554,7 +1596,7 @@ export class TaskSchedulerService {
           ? {
               chatSessionId: autopilotSessionId,
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
-              chatAwaitFinalMessageTimedOut: awaitFinalMessageTimedOut,
+              chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
             }
           : {}),
       },
@@ -1567,7 +1609,7 @@ export class TaskSchedulerService {
       return { status: 'failed', error: new Error(autopilotEnforcementError), result };
     }
 
-    if (awaitFinalMessageTimedOut) {
+    if (awaitFinalMessageFailed) {
       return {
         status: 'failed',
         error: new Error(`Timed out waiting for final message in session ${ensuredTaskSessionId}`),
@@ -1632,6 +1674,11 @@ export class TaskSchedulerService {
       return;
     }
 
+    const agentId =
+      coerceOptionalString(options?.agentId) ??
+      coerceOptionalString(context.runtime?.toolExecutionContext?.agentId) ??
+      'root-agent';
+
     const existing = getActiveProviderInvocations(true).find(
       entry => entry.sessionId === sessionId
     );
@@ -1643,10 +1690,7 @@ export class TaskSchedulerService {
     registerProviderInvocation(
       sessionId,
       {
-        agentId:
-          coerceOptionalString(options?.agentId) ??
-          coerceOptionalString(context.runtime?.toolExecutionContext?.agentId) ??
-          'root-agent',
+        agentId,
         sessionId,
         startTime: Number.isFinite(startTime) ? startTime : Date.now(),
         lastActivity: Date.now(),
@@ -1658,6 +1702,19 @@ export class TaskSchedulerService {
       },
       { persist: false }
     );
+
+    if (typeof options?.autoApproveTools === 'boolean') {
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId
+      );
+      void updateSessionAgentMode(sessionPath, {
+        autoApproveTools: options.autoApproveTools,
+      });
+    }
   }
 
   private unregisterSyntheticTaskSession(sessionId: string): void {

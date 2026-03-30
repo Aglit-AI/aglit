@@ -67,6 +67,7 @@ type TaskToolRuntimeArgs = {
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
+    autoApproveTools?: boolean;
     _defaultWorkspaceId?: string;
   };
 
@@ -999,6 +1000,10 @@ export class TaskTool extends BaseTool {
     const { taskId } = args;
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
+    const autoApproveTools =
+      typeof (args as Record<string, unknown>).autoApproveTools === 'boolean'
+        ? ((args as Record<string, unknown>).autoApproveTools as boolean)
+        : undefined;
 
     if (!taskId) {
       return this.createErrorResult('taskId is required for run action');
@@ -1047,6 +1052,13 @@ export class TaskTool extends BaseTool {
     const runtime = {
       ...(runtimeParameters ? { parameters: runtimeParameters } : {}),
       ...(toolArguments ? { toolArguments } : {}),
+      ...(typeof autoApproveTools === 'boolean'
+        ? {
+            taskExecution: {
+              autoApproveTools,
+            },
+          }
+        : {}),
       toolExecutionContext: {
         ...(typeof executionContext?.agentId === 'string'
           ? { agentId: executionContext.agentId }
@@ -1070,6 +1082,7 @@ export class TaskTool extends BaseTool {
 
     const hasToolArguments = Object.keys(toolArguments).length > 0;
     const hasRuntimeContext = Object.keys(runtime.toolExecutionContext).length > 0;
+    const hasTaskExecutionOverride = typeof autoApproveTools === 'boolean';
 
     const runResult = await scheduler.runTaskNow(taskId, {
       triggerSource,
@@ -1081,10 +1094,11 @@ export class TaskTool extends BaseTool {
             },
           }
         : {}),
-      ...(hasToolArguments || hasRuntimeContext
+      ...(hasToolArguments || hasRuntimeContext || hasTaskExecutionOverride
         ? {
             runtime: {
               ...(hasToolArguments ? { toolArguments } : {}),
+              ...(hasTaskExecutionOverride ? { taskExecution: runtime.taskExecution } : {}),
               ...(hasRuntimeContext ? { toolExecutionContext: runtime.toolExecutionContext } : {}),
             },
           }
