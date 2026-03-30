@@ -3873,6 +3873,9 @@ export class ChatOrchestratorService {
             `There are unresolved todos that must be resolved before you finalize. ` +
             `Resume the real task work now. Your next meaningful action must advance an unresolved todo with actual tools. ` +
             `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_avatar merely to narrate progress. ` +
+            `If the task already names the required tools or actions, use them directly instead of inspecting tool schemas, reading local source files, or running terminal searches. ` +
+            `If a workbook, document, browser tab, or other output artifact already exists, keep filling that real artifact instead of researching how to do it. ` +
+            `If you need terminal inspection, prefer p1_terminal open + type + view so the terminal stream stays visible; do not default to p1_terminal query unless the task explicitly requires a read-only one-shot query. ` +
             `Do not call p1_system respond_to_user until every todo is resolved or explicitly cancelled with a concrete blocker. ` +
             `Only call p1_system request_clarification if you truly need new user input that cannot be derived from the existing session context.` +
             todoReminder
