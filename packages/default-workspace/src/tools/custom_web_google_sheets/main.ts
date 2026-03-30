@@ -1,11 +1,50 @@
 #!/usr/bin/env -S npx ts-node
-import { finalizeWebToolOutput, resetWebToolRuntimeState, resolveToolInput } from '../web-sdk';
+import * as fs from 'node:fs';
+import path from 'node:path';
+import {
+  finalizeWebToolOutput,
+  resetWebToolRuntimeState,
+  resolveToolInput,
+  runTool,
+  sleep,
+  unwrapToolResult,
+} from '../web-sdk';
 import { GENERATED_ACTION_HANDLERS } from './actions/generated';
+import {
+  browserCall,
+  clickElementByText,
+  executeScript,
+  toTabId,
+} from './actions/generated/runtime';
+import { resolveGoogleAccessToken } from '../shared/google-workspace-api';
 
 const TOOL_ID = 'custom_web_google_sheets';
+const APP_ID = 'google_sheets';
+const CUSTOM_INSERT_IMAGE_ACTION = 'custom_web_google_sheets.insert_image';
 const ACTION_ALIASES: Record<string, string> = {
+  create_sheet: 'sheets.spreadsheets.create',
+  update_sheet: 'sheets.spreadsheets.batchUpdate',
+  get_sheet_metadata: 'sheets.spreadsheets.developerMetadata.get',
+  search_sheet_metadata: 'sheets.spreadsheets.developerMetadata.search',
+  get_sheet: 'sheets.spreadsheets.get',
+  get_sheet_by_data_filter: 'sheets.spreadsheets.getByDataFilter',
+  copy_sheet: 'sheets.spreadsheets.sheets.copyTo',
+  append_values: 'sheets.spreadsheets.values.append',
+  clear_values: 'sheets.spreadsheets.values.batchClear',
+  clear_values_by_data_filter: 'sheets.spreadsheets.values.batchClearByDataFilter',
+  get_values: 'sheets.spreadsheets.values.batchGet',
+  get_values_by_data_filter: 'sheets.spreadsheets.values.batchGetByDataFilter',
+  batch_update_values: 'sheets.spreadsheets.values.batchUpdate',
+  batch_update_values_by_data_filter: 'sheets.spreadsheets.values.batchUpdateByDataFilter',
+  clear_value_range: 'sheets.spreadsheets.values.clear',
+  get_value_range: 'sheets.spreadsheets.values.get',
+  update_values: 'sheets.spreadsheets.values.update',
+  insert_image: CUSTOM_INSERT_IMAGE_ACTION,
+  insert_image_in_cell: CUSTOM_INSERT_IMAGE_ACTION,
   sheet_batch_update: 'sheets.spreadsheets.batchUpdate',
   sheet_create: 'sheets.spreadsheets.create',
+  'spreadsheets.create': 'sheets.spreadsheets.create',
+  create_spreadsheet: 'sheets.spreadsheets.create',
   sheet_metadata_get: 'sheets.spreadsheets.developerMetadata.get',
   sheet_metadata_search: 'sheets.spreadsheets.developerMetadata.search',
   sheet_get: 'sheets.spreadsheets.get',
@@ -17,10 +56,802 @@ const ACTION_ALIASES: Record<string, string> = {
   sheet_values_batch_get: 'sheets.spreadsheets.values.batchGet',
   sheet_values_batch_get_by_data_filter: 'sheets.spreadsheets.values.batchGetByDataFilter',
   sheet_values_batch_update: 'sheets.spreadsheets.values.batchUpdate',
+  'spreadsheets.values.batchUpdate': 'sheets.spreadsheets.values.batchUpdate',
   sheet_values_batch_update_by_data_filter: 'sheets.spreadsheets.values.batchUpdateByDataFilter',
   sheet_values_clear: 'sheets.spreadsheets.values.clear',
   sheet_values_get: 'sheets.spreadsheets.values.get',
   sheet_values_update: 'sheets.spreadsheets.values.update',
+  'spreadsheets.values.update': 'sheets.spreadsheets.values.update',
+  sheet_insert_image: CUSTOM_INSERT_IMAGE_ACTION,
+  sheet_insert_image_in_cell: CUSTOM_INSERT_IMAGE_ACTION,
+  insert_evidence_image: CUSTOM_INSERT_IMAGE_ACTION,
+};
+
+const DRIVE_UPLOAD_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
+const SHEETS_WRITE_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'];
+const SHEETS_VERIFY_SCOPES = ['https://www.googleapis.com/auth/spreadsheets.readonly'];
+const DEFAULT_IMAGE_COLUMN_WIDTH_PX = 340;
+const DEFAULT_IMAGE_ROW_HEIGHT_PX = 240;
+const IMAGE_CELL_PADDING_PX = 16;
+
+const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const toNonEmptyString = (value: unknown): string => {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : '';
+};
+
+const pickString = (...values: unknown[]): string => {
+  for (const value of values) {
+    const text = toNonEmptyString(value);
+    if (text) return text;
+  }
+  return '';
+};
+
+const resolveNestedBody = (input: Record<string, unknown>): Record<string, unknown> =>
+  isObjectRecord(input.body) ? input.body : {};
+
+const resolveNestedPathParams = (input: Record<string, unknown>): Record<string, unknown> =>
+  isObjectRecord(input.pathParams) ? input.pathParams : {};
+
+const resolveSpreadsheetId = (input: Record<string, unknown>): string => {
+  const pathParams = resolveNestedPathParams(input);
+  const direct = pickString(input.spreadsheetId, pathParams.spreadsheetId);
+  if (direct) return direct;
+
+  const url = pickString(input.url, resolveNestedBody(input).url);
+  const match = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  return match?.[1] ?? '';
+};
+
+const resolveRange = (input: Record<string, unknown>): string => {
+  const pathParams = resolveNestedPathParams(input);
+  const body = resolveNestedBody(input);
+  return pickString(input.range, pathParams.range, body.range, input.cell, body.cell);
+};
+
+const resolveImagePath = (input: Record<string, unknown>): string => {
+  const body = resolveNestedBody(input);
+  return pickString(
+    input.imagePath,
+    input.screenshotPath,
+    input.filePath,
+    body.imagePath,
+    body.screenshotPath,
+    body.filePath
+  );
+};
+
+const resolveImageName = (input: Record<string, unknown>, fallbackPath: string): string => {
+  const body = resolveNestedBody(input);
+  const explicit = pickString(input.imageName, body.imageName);
+  if (explicit) return explicit;
+  const basename = fallbackPath ? path.basename(fallbackPath) : '';
+  if (basename) return basename;
+  return `sheet-image-${Date.now()}.png`;
+};
+
+const detectMimeType = (filePath: string): string => {
+  const extension = path.extname(filePath).toLowerCase();
+  switch (extension) {
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.gif':
+      return 'image/gif';
+    case '.webp':
+      return 'image/webp';
+    case '.svg':
+      return 'image/svg+xml';
+    default:
+      return 'application/octet-stream';
+  }
+};
+
+const resolvePositiveInteger = (...values: unknown[]): number | undefined => {
+  for (const value of values) {
+    const parsed =
+      typeof value === 'number' && Number.isFinite(value)
+        ? value
+        : typeof value === 'string' && value.trim().length > 0
+          ? Number(value)
+          : Number.NaN;
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.trunc(parsed);
+    }
+  }
+  return undefined;
+};
+
+const upscaleThumbnailUrl = (url: string): string => {
+  if (!url) return '';
+  return url.replace(/=s\d+(?:-[a-z]+)?$/i, '=s1200');
+};
+
+const buildDriveGoogleusercontentUrl = (fileId: string): string =>
+  fileId ? `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1600` : '';
+
+const uploadImageToDrive = async (params: {
+  accessToken: string;
+  filePath: string;
+  fileName: string;
+}): Promise<{
+  fileId: string;
+  imageUrl: string;
+  webViewLink: string;
+  thumbnailLink: string;
+}> => {
+  if (!fs.existsSync(params.filePath)) {
+    throw new Error(`Image file does not exist: ${params.filePath}`);
+  }
+
+  const mimeType = detectMimeType(params.filePath);
+  const fileBuffer = fs.readFileSync(params.filePath);
+  const boundary = `aglit-boundary-${Date.now().toString(36)}`;
+  const metadata = {
+    name: params.fileName,
+    mimeType,
+  };
+
+  const body = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+      'utf8'
+    ),
+    Buffer.from(`--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`, 'utf8'),
+    fileBuffer,
+    Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
+  ]);
+
+  const uploadResponse = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    }
+  );
+
+  const uploadPayload = (await uploadResponse.json().catch(() => ({}))) as Record<string, unknown>;
+  const fileId = toNonEmptyString(uploadPayload.id);
+  if (!uploadResponse.ok || !fileId) {
+    throw new Error(
+      `Google Drive image upload failed (${uploadResponse.status}): ${JSON.stringify(uploadPayload).slice(0, 500)}`
+    );
+  }
+
+  const permissionResponse = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        role: 'reader',
+        type: 'anyone',
+      }),
+    }
+  );
+
+  if (!permissionResponse.ok && permissionResponse.status !== 409) {
+    const permissionPayload = await permissionResponse.text();
+    throw new Error(
+      `Google Drive sharing failed (${permissionResponse.status}): ${permissionPayload.slice(0, 500)}`
+    );
+  }
+
+  const metadataResponse = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,thumbnailLink,webViewLink`,
+    {
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+      },
+    }
+  );
+
+  const metadataPayload = (await metadataResponse.json().catch(() => ({}))) as Record<
+    string,
+    unknown
+  >;
+  const thumbnailLink = upscaleThumbnailUrl(pickString(metadataPayload.thumbnailLink));
+  if (!metadataResponse.ok || !thumbnailLink) {
+    throw new Error(
+      `Google Drive image metadata lookup failed (${metadataResponse.status}): ${JSON.stringify(metadataPayload).slice(0, 500)}`
+    );
+  }
+
+  return {
+    fileId,
+    imageUrl: buildDriveGoogleusercontentUrl(fileId),
+    webViewLink: pickString(metadataPayload.webViewLink, uploadPayload.webViewLink),
+    thumbnailLink,
+  };
+};
+
+const parseA1RangeTarget = (
+  range: string
+): { sheetName?: string; rowIndex: number; columnIndex: number } | null => {
+  const trimmed = toNonEmptyString(range);
+  if (!trimmed) return null;
+  const [rawSheetName, rawCell] = trimmed.includes('!')
+    ? trimmed.split(/!(.+)/, 2)
+    : [undefined, trimmed];
+  const cellRef = toNonEmptyString(rawCell).split(':')[0];
+  const match = cellRef.match(/^([A-Za-z]+)(\d+)$/);
+  if (!match) return null;
+  const [, columnLetters, rowDigits] = match;
+  let columnIndex = 0;
+  const normalizedLetters = columnLetters.toUpperCase();
+  for (const letter of normalizedLetters) {
+    columnIndex = columnIndex * 26 + (letter.charCodeAt(0) - 64);
+  }
+  return {
+    sheetName: rawSheetName ? rawSheetName.replace(/^'+|'+$/g, '') : undefined,
+    rowIndex: Math.max(0, Number(rowDigits) - 1),
+    columnIndex: Math.max(0, columnIndex - 1),
+  };
+};
+
+const readSheetTargetForRange = async (params: {
+  accessToken: string;
+  spreadsheetId: string;
+  range: string;
+}): Promise<{ sheetId: number; sheetTitle: string }> => {
+  const rangeTarget = parseA1RangeTarget(params.range);
+  const response = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(params.spreadsheetId)}?fields=sheets(properties(sheetId,title,index))`,
+    {
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+      },
+    }
+  );
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new Error(
+      `Google Sheets metadata lookup failed (${response.status}): ${JSON.stringify(payload).slice(0, 500)}`
+    );
+  }
+  const sheets = Array.isArray(payload.sheets) ? payload.sheets : [];
+  const candidates = sheets.filter(isObjectRecord) as Array<Record<string, unknown>>;
+  const matchedSheet =
+    (rangeTarget?.sheetName
+      ? candidates.find(sheet => {
+          const properties = isObjectRecord(sheet.properties)
+            ? (sheet.properties as Record<string, unknown>)
+            : {};
+          return pickString(properties.title) === rangeTarget.sheetName;
+        })
+      : undefined) || candidates[0];
+  const properties = isObjectRecord(matchedSheet?.properties)
+    ? (matchedSheet.properties as Record<string, unknown>)
+    : {};
+  const sheetId = Number(properties.sheetId);
+  const sheetTitle = pickString(properties.title);
+  if (!Number.isFinite(sheetId)) {
+    throw new Error(`Could not resolve a Google Sheets sheetId for range ${params.range}.`);
+  }
+  return {
+    sheetId,
+    sheetTitle,
+  };
+};
+
+const resizeSheetImageCell = async (params: {
+  accessToken: string;
+  spreadsheetId: string;
+  sheetId: number;
+  rowIndex: number;
+  columnIndex: number;
+  columnWidthPx: number;
+  rowHeightPx: number;
+}): Promise<void> => {
+  const response = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(params.spreadsheetId)}:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        requests: [
+          {
+            updateDimensionProperties: {
+              range: {
+                sheetId: params.sheetId,
+                dimension: 'COLUMNS',
+                startIndex: params.columnIndex,
+                endIndex: params.columnIndex + 1,
+              },
+              properties: {
+                pixelSize: params.columnWidthPx,
+              },
+              fields: 'pixelSize',
+            },
+          },
+          {
+            updateDimensionProperties: {
+              range: {
+                sheetId: params.sheetId,
+                dimension: 'ROWS',
+                startIndex: params.rowIndex,
+                endIndex: params.rowIndex + 1,
+              },
+              properties: {
+                pixelSize: params.rowHeightPx,
+              },
+              fields: 'pixelSize',
+            },
+          },
+        ],
+      }),
+    }
+  );
+  if (!response.ok) {
+    const payload = await response.text();
+    throw new Error(
+      `Google Sheets resize batchUpdate failed (${response.status}): ${payload.slice(0, 500)}`
+    );
+  }
+};
+
+const readRenderedCellState = async (params: {
+  accessToken: string;
+  spreadsheetId: string;
+  range: string;
+}): Promise<{
+  importFunctionsExternalUrlAccessAllowed: boolean;
+  formulaValue: string;
+  errorMessage: string;
+}> => {
+  const response = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(params.spreadsheetId)}?ranges=${encodeURIComponent(params.range)}&includeGridData=true`,
+    {
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+      },
+    }
+  );
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new Error(
+      `Google Sheets render verification failed (${response.status}): ${JSON.stringify(payload).slice(0, 500)}`
+    );
+  }
+
+  const properties = isObjectRecord(payload.properties)
+    ? (payload.properties as Record<string, unknown>)
+    : {};
+  const sheets = Array.isArray(payload.sheets) ? payload.sheets : [];
+  const sheet = sheets.find(isObjectRecord) as Record<string, unknown> | undefined;
+  const data = Array.isArray(sheet?.data) ? sheet?.data : [];
+  const grid = data.find(isObjectRecord) as Record<string, unknown> | undefined;
+  const rowData = Array.isArray(grid?.rowData) ? grid?.rowData : [];
+  const row = rowData.find(isObjectRecord) as Record<string, unknown> | undefined;
+  const values = Array.isArray(row?.values) ? row?.values : [];
+  const cell = values.find(isObjectRecord) as Record<string, unknown> | undefined;
+  const userEnteredValue = isObjectRecord(cell?.userEnteredValue)
+    ? (cell?.userEnteredValue as Record<string, unknown>)
+    : {};
+  const effectiveValue = isObjectRecord(cell?.effectiveValue)
+    ? (cell?.effectiveValue as Record<string, unknown>)
+    : {};
+  const errorValue = isObjectRecord(effectiveValue.errorValue)
+    ? (effectiveValue.errorValue as Record<string, unknown>)
+    : {};
+
+  return {
+    importFunctionsExternalUrlAccessAllowed:
+      properties.importFunctionsExternalUrlAccessAllowed === true,
+    formulaValue: pickString(userEnteredValue.formulaValue),
+    errorMessage: pickString(errorValue.message),
+  };
+};
+
+const maybeAllowSheetsExternalDataAccess = async (tabId: string | number | undefined) => {
+  if (tabId === undefined) {
+    return { clicked: false, screenshotPath: '' };
+  }
+
+  const runtime = { runTool, sleep, unwrapToolResult };
+  let clicked = false;
+
+  const locatePrompt = async () =>
+    executeScript(
+      runtime,
+      { tabId },
+      `(() => {
+        const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        const isVisible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+          } catch {
+            return true;
+          }
+        };
+        const candidates = Array.from(
+          document.querySelectorAll(
+            'button, a, [role="button"], [role="link"], [aria-label], [title], div, span'
+          )
+        );
+        const scored = candidates
+          .filter(node => node instanceof HTMLElement && isVisible(node))
+          .map(node => {
+            const text = normalize(
+              node.innerText ||
+              node.textContent ||
+              node.getAttribute('aria-label') ||
+              node.getAttribute('title')
+            );
+            if (!text || !text.includes('allow access')) {
+              return null;
+            }
+            const rect = node.getBoundingClientRect();
+            const exact = text === 'allow access' || text.endsWith('allow access');
+            return {
+              text,
+              exact,
+              x: Math.round(rect.left + rect.width / 2),
+              y: Math.round(rect.top + rect.height / 2),
+              viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+              viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+            };
+          })
+          .filter(Boolean)
+          .sort((a, b) => {
+            if (a.exact !== b.exact) {
+              return a.exact ? -1 : 1;
+            }
+            return a.text.length - b.text.length;
+          });
+        const match = scored[0];
+        if (!match) {
+          return { found: false };
+        }
+        return { found: true, ...match };
+      })()`,
+      'custom_web_google_sheets: locate allow access prompt',
+      8_000
+    ).catch(() => ({ found: false }));
+
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const located = await locatePrompt();
+    const result = located?.found
+      ? await browserCall(
+          runtime,
+          'click',
+          {
+            tabId,
+            x: located.x,
+            y: located.y,
+            screenshotWidth: located.viewportWidth,
+            screenshotHeight: located.viewportHeight,
+            clickType: 'left',
+          },
+          'custom_web_google_sheets: click allow access prompt',
+          20_000
+        )
+          .then(() => ({ clicked: true }))
+          .catch(() => ({ clicked: false }))
+      : await clickElementByText(
+          runtime,
+          { tabId },
+          ['Allow access'],
+          'custom_web_google_sheets: allow external image access'
+        ).catch(() => ({ clicked: false }));
+
+    if (result.clicked) {
+      clicked = true;
+      await sleep(3_000);
+      const promptAfterClick = await locatePrompt();
+      if (!promptAfterClick?.found) {
+        break;
+      }
+    }
+
+    await sleep(1_500);
+  }
+
+  const viewResult = await browserCall(
+    runtime,
+    'view',
+    { tabId },
+    'custom_web_google_sheets: verify rendered image state',
+    45_000
+  ).catch(() => ({}));
+
+  return {
+    clicked,
+    screenshotPath: pickString(viewResult?.capturePath, viewResult?.screenshotPath),
+  };
+};
+
+const buildRangeFocusedSheetUrl = (
+  spreadsheetId: string,
+  range: string,
+  baseUrl?: string
+): string => {
+  const fallback = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`;
+  const url = new URL(baseUrl || fallback);
+  const rawHash = url.hash.startsWith('#') ? url.hash.slice(1) : '';
+  const params = new URLSearchParams(rawHash);
+  params.set('range', range);
+  url.hash = params.toString();
+  return url.toString();
+};
+
+const handleInsertImageAction = async (
+  rawInput: Record<string, unknown>
+): Promise<Record<string, unknown>> => {
+  const spreadsheetId = resolveSpreadsheetId(rawInput);
+  const range = resolveRange(rawInput);
+  if (!spreadsheetId) {
+    throw new Error('insert_image requires spreadsheetId (or a Google Sheets URL).');
+  }
+  if (!range) {
+    throw new Error('insert_image requires a target range.');
+  }
+
+  const localImagePath = resolveImagePath(rawInput);
+  if (!localImagePath) {
+    throw new Error(
+      'insert_image requires a local imagePath/screenshotPath/filePath. External imageUrl insertion is no longer supported.'
+    );
+  }
+
+  let imageUrl = '';
+  let driveFileId = '';
+  let driveWebViewLink = '';
+
+  const token = await resolveGoogleAccessToken({
+    input: rawInput,
+    requiredScopes: DRIVE_UPLOAD_SCOPES,
+  });
+  if (!token.ok) {
+    throw new Error(token.message);
+  }
+
+  const upload = await uploadImageToDrive({
+    accessToken: token.accessToken,
+    filePath: localImagePath,
+    fileName: resolveImageName(rawInput, localImagePath),
+  });
+  imageUrl = upload.imageUrl;
+  driveFileId = upload.fileId;
+  driveWebViewLink = upload.webViewLink;
+  const imageUrlCandidates = [upload.imageUrl, upload.thumbnailLink].filter(Boolean);
+
+  const writableSheetsToken = await resolveGoogleAccessToken({
+    input: rawInput,
+    requiredScopes: SHEETS_WRITE_SCOPES,
+  });
+  if (!writableSheetsToken.ok) {
+    throw new Error(writableSheetsToken.message);
+  }
+
+  const rangeTarget = parseA1RangeTarget(range);
+  if (!rangeTarget) {
+    throw new Error(`insert_image requires an A1-style target cell range. Received: ${range}`);
+  }
+
+  const sheetTarget = await readSheetTargetForRange({
+    accessToken: writableSheetsToken.accessToken,
+    spreadsheetId,
+    range,
+  });
+  const columnWidthPx =
+    resolvePositiveInteger(
+      rawInput.columnWidthPx,
+      rawInput.imageColumnWidthPx,
+      resolveNestedBody(rawInput).columnWidthPx
+    ) ?? DEFAULT_IMAGE_COLUMN_WIDTH_PX;
+  const rowHeightPx =
+    resolvePositiveInteger(
+      rawInput.rowHeightPx,
+      rawInput.imageRowHeightPx,
+      resolveNestedBody(rawInput).rowHeightPx
+    ) ?? DEFAULT_IMAGE_ROW_HEIGHT_PX;
+  const formulaWidthPx = Math.max(
+    32,
+    resolvePositiveInteger(rawInput.imageWidthPx, resolveNestedBody(rawInput).imageWidthPx) ??
+      columnWidthPx - IMAGE_CELL_PADDING_PX
+  );
+  const formulaHeightPx = Math.max(
+    32,
+    resolvePositiveInteger(rawInput.imageHeightPx, resolveNestedBody(rawInput).imageHeightPx) ??
+      rowHeightPx - IMAGE_CELL_PADDING_PX
+  );
+
+  await resizeSheetImageCell({
+    accessToken: writableSheetsToken.accessToken,
+    spreadsheetId,
+    sheetId: sheetTarget.sheetId,
+    rowIndex: rangeTarget.rowIndex,
+    columnIndex: rangeTarget.columnIndex,
+    columnWidthPx,
+    rowHeightPx,
+  });
+  const getHandler = GENERATED_ACTION_HANDLERS['sheets.spreadsheets.get'];
+  const getResult = await getHandler({
+    toolId: TOOL_ID,
+    action: 'sheets.spreadsheets.get',
+    input: {
+      action: 'sheets.spreadsheets.get',
+      pathParams: { spreadsheetId },
+    },
+  });
+  const getData = isObjectRecord((getResult as Record<string, unknown>).data)
+    ? ((getResult as Record<string, unknown>).data as Record<string, unknown>)
+    : {};
+  const initialBrowserResult = isObjectRecord(getData.browserResult)
+    ? (getData.browserResult as Record<string, unknown>)
+    : {};
+  const inputPathParams = resolveNestedPathParams(rawInput);
+  const inputQuery = isObjectRecord(rawInput.query) ? rawInput.query : {};
+  const updateHandler = GENERATED_ACTION_HANDLERS['sheets.spreadsheets.values.update'];
+  let updateResult: Record<string, unknown> | null = null;
+  let updateData: Record<string, unknown> = {};
+  let browserResult: Record<string, unknown> = {};
+  let formula = '';
+  let verification = {
+    importFunctionsExternalUrlAccessAllowed: false,
+    formulaValue: '',
+    errorMessage: '',
+  };
+  const verifyToken = await resolveGoogleAccessToken({
+    input: rawInput,
+    requiredScopes: SHEETS_VERIFY_SCOPES,
+  });
+  if (!verifyToken.ok) {
+    throw new Error(verifyToken.message);
+  }
+  let accessResult = { clicked: false, screenshotPath: '' };
+  let lastRenderError = '';
+
+  for (const candidateUrl of imageUrlCandidates) {
+    formula = `=IMAGE("${candidateUrl.replace(/"/g, '""')}",4,${formulaHeightPx},${formulaWidthPx})`;
+    const candidateUpdate = await updateHandler({
+      toolId: TOOL_ID,
+      action: 'sheets.spreadsheets.values.update',
+      input: {
+        ...rawInput,
+        action: 'sheets.spreadsheets.values.update',
+        pathParams: {
+          ...inputPathParams,
+          spreadsheetId,
+          range,
+        },
+        query: {
+          ...inputQuery,
+          valueInputOption: 'USER_ENTERED',
+        },
+        body: {
+          range,
+          majorDimension: 'ROWS',
+          values: [[formula]],
+        },
+      },
+    });
+    updateResult = candidateUpdate as Record<string, unknown>;
+    updateData = isObjectRecord(updateResult.data)
+      ? (updateResult.data as Record<string, unknown>)
+      : {};
+    browserResult = isObjectRecord(updateData.browserResult)
+      ? (updateData.browserResult as Record<string, unknown>)
+      : {};
+    const resolvedTabId = toTabId(browserResult.tabId) ?? toTabId(initialBrowserResult.tabId);
+    const liveSheetUrl = buildRangeFocusedSheetUrl(
+      spreadsheetId,
+      range,
+      pickString(browserResult.url, initialBrowserResult.url)
+    );
+    if (resolvedTabId !== undefined) {
+      await browserCall(
+        { runTool, sleep, unwrapToolResult },
+        'navigate',
+        {
+          tabId: resolvedTabId,
+          url: liveSheetUrl,
+          openInBackground: true,
+          background: true,
+          active: false,
+        },
+        'custom_web_google_sheets: focus target range before verifying image',
+        45_000
+      ).catch(() => ({}));
+      await sleep(1_200);
+      accessResult = await maybeAllowSheetsExternalDataAccess(resolvedTabId);
+    }
+
+    await sleep(accessResult.clicked ? 2_000 : 1_000);
+    verification = await readRenderedCellState({
+      accessToken: verifyToken.accessToken,
+      spreadsheetId,
+      range,
+    });
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (
+        !verification.errorMessage ||
+        !/allow access|external url/i.test(verification.errorMessage) ||
+        resolvedTabId === undefined
+      ) {
+        break;
+      }
+      await sleep(1_500);
+      const retryAccessResult = await maybeAllowSheetsExternalDataAccess(resolvedTabId);
+      accessResult = {
+        clicked: accessResult.clicked || retryAccessResult.clicked,
+        screenshotPath: pickString(retryAccessResult.screenshotPath, accessResult.screenshotPath),
+      };
+      await sleep(2_000);
+      verification = await readRenderedCellState({
+        accessToken: verifyToken.accessToken,
+        spreadsheetId,
+        range,
+      });
+    }
+
+    if (verification.formulaValue === formula && !verification.errorMessage) {
+      imageUrl = candidateUrl;
+      break;
+    }
+
+    lastRenderError =
+      verification.errorMessage ||
+      `Google Sheets did not retain the expected image formula in ${range}.`;
+  }
+
+  if (!updateResult) {
+    throw new Error('Google Sheets image insertion did not produce an update result.');
+  }
+  if (verification.formulaValue !== formula) {
+    throw new Error(`Google Sheets did not retain the expected image formula in ${range}.`);
+  }
+  if (verification.errorMessage) {
+    throw new Error(`Google Sheets did not render the image in ${range}: ${lastRenderError}`);
+  }
+
+  const mergedData = {
+    ...updateData,
+    ...(accessResult.clicked ? { externalDataAccessAllowed: true } : {}),
+    ...(accessResult.screenshotPath ? { screenshotPath: accessResult.screenshotPath } : {}),
+    importFunctionsExternalUrlAccessAllowed: verification.importFunctionsExternalUrlAccessAllowed,
+  };
+
+  return {
+    ...(updateResult as Record<string, unknown>),
+    success: true,
+    appId: APP_ID,
+    data: {
+      ...mergedData,
+      spreadsheetId,
+      range,
+      imageFormula: formula,
+      imageUrl,
+      driveFileId,
+      driveWebViewLink,
+      sourceImagePath: localImagePath,
+      insertionMode: 'image_formula',
+      columnWidthPx,
+      rowHeightPx,
+      imageWidthPx: formulaWidthPx,
+      imageHeightPx: formulaHeightPx,
+    },
+  };
 };
 
 const parseAction = (input: Record<string, unknown>): string => {
@@ -41,6 +872,15 @@ const main = async () => {
     const rawInput = resolveToolInput({ requireAction: true });
     action = parseAction(rawInput);
     canonicalAction = ACTION_ALIASES[action] ?? action;
+    if (canonicalAction === CUSTOM_INSERT_IMAGE_ACTION) {
+      const output = await handleInsertImageAction(rawInput);
+      emitAndExit({
+        ...(output as Record<string, unknown>),
+        action,
+        canonicalAction,
+      });
+      return;
+    }
     const handler = GENERATED_ACTION_HANDLERS[canonicalAction];
     if (!handler) {
       throw new Error(`Unsupported action "${action}" for ${TOOL_ID}.`);
@@ -70,7 +910,7 @@ const main = async () => {
       status: 500,
       error: message,
       tabId: '',
-      appId: 'google_sheets',
+      appId: APP_ID,
     });
   }
 };

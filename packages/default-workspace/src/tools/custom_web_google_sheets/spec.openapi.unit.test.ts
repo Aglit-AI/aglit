@@ -15,10 +15,15 @@ describe('custom_web_google_sheets spec', () => {
     const spec = loadSpecSource();
 
     expect(spec).toContain('"x-aglit-action-contract-source": "google-discovery"');
-    expect(spec).toContain('"sheet_create"');
-    expect(spec).toContain('"sheet_batch_update"');
-    expect(spec).toContain('"sheet_values_update"');
-    expect(spec).toContain('"sheet_create": "sheets.spreadsheets.create"');
+    expect(spec).toContain('"create_sheet"');
+    expect(spec).toContain('"update_sheet"');
+    expect(spec).toContain('"batch_update_values"');
+    expect(spec).toContain('"update_values"');
+    expect(spec).toContain('"insert_image"');
+    expect(spec).toContain('"create_sheet": "sheets.spreadsheets.create"');
+    expect(spec).toContain('"update_values": "sheets.spreadsheets.values.update"');
+    expect(spec).toContain('"insert_image": "custom_web_google_sheets.insert_image"');
+    expect(spec).not.toContain('"spreadsheets.values.update"');
   });
 
   it('exposes verbatim per-action path/body schema from discovery', () => {
@@ -28,6 +33,8 @@ describe('custom_web_google_sheets spec', () => {
       /"sheets\.spreadsheets\.values\.update"[\s\S]*?"pathParams"[\s\S]*?"required"[\s\S]*?"spreadsheetId"[\s\S]*?"range"/
     );
     expect(actionSchemas).toMatch(/"sheets\.spreadsheets\.values\.update"[\s\S]*?"body"/);
+    expect(actionSchemas).toContain('"custom_web_google_sheets.insert_image"');
+    expect(actionSchemas).toContain('"imagePath"');
   });
 
   it('uses API-first implementation with live-view navigation output', () => {

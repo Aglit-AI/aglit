@@ -69,7 +69,7 @@ type GoogleSession = {
   };
 };
 
-type GoogleTokenResolution =
+export type GoogleTokenResolution =
   | {
       ok: true;
       accessToken: string;
@@ -364,7 +364,7 @@ const hasAllScopes = (actualScopes: string[], requiredScopes: string[]): boolean
   return requiredScopes.every(scope => hasScope(scope));
 };
 
-const resolveGoogleAccessToken = async (options: {
+export const resolveGoogleAccessToken = async (options: {
   input: Record<string, unknown>;
   requiredScopes: string[];
 }): Promise<GoogleTokenResolution> => {

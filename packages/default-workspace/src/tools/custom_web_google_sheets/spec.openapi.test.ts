@@ -28,22 +28,40 @@ describe('custom_web_google_sheets spec', () => {
       ] ?? {};
 
     expect(actionEnum).toEqual(
-      expect.arrayContaining(['sheet_create', 'sheet_batch_update', 'sheet_values_update'])
+      expect.arrayContaining([
+        'create_sheet',
+        'update_sheet',
+        'batch_update_values',
+        'update_values',
+        'insert_image',
+      ])
     );
     expect(spec?.['x-aglit-action-contract-source']).toBe('google-discovery');
     expect(
       spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
         'x_aglit_ai_action_aliases'
-      ]?.sheet_create
+      ]?.create_sheet
     ).toBe('sheets.spreadsheets.create');
     expect(
       spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
         'x_aglit_ai_action_presentation'
-      ]?.sheet_create?.actionLabel
+      ]?.create_sheet?.actionLabel
     ).toBe('Create Sheet');
-    expect(actionPresentation?.sheet_batch_update?.actionLabel).toBe('Update Sheet');
-    expect(actionPresentation?.sheet_values_update?.actionLabel).toBe('Update Values');
-    expect(actionPresentation?.sheet_metadata_search?.actionLabel).toBe('Search Sheet Metadata');
+    expect(actionPresentation?.update_sheet?.actionLabel).toBe('Update Sheet');
+    expect(actionPresentation?.batch_update_values?.actionLabel).toBe('Update Values');
+    expect(actionPresentation?.update_values?.actionLabel).toBe('Update Values');
+    expect(actionPresentation?.insert_image?.actionLabel).toBe('Insert Image');
+    expect(actionPresentation?.search_sheet_metadata?.actionLabel).toBe('Search Sheet Metadata');
+    expect(
+      spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
+        'x_aglit_ai_action_aliases'
+      ]?.update_values
+    ).toBe('sheets.spreadsheets.values.update');
+    expect(
+      spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
+        'x_aglit_ai_action_aliases'
+      ]?.insert_image
+    ).toBe('custom_web_google_sheets.insert_image');
   });
 
   it('exposes verbatim per-action path/body schema from discovery', () => {
@@ -55,6 +73,9 @@ describe('custom_web_google_sheets spec', () => {
       expect.arrayContaining(['spreadsheetId', 'range'])
     );
     expect(updateInput?.properties?.body).toBeTruthy();
+    expect(
+      actionSchemas?.inputSchemasByAction?.['custom_web_google_sheets.insert_image']
+    ).toBeTruthy();
   });
 
   it('does not hardcode a fallback spreadsheet URL in runtime', () => {
