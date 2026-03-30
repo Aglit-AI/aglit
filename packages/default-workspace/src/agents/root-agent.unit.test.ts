@@ -36,3 +36,13 @@ test('Root agent includes default custom web AI tools', () => {
     assert.ok(ROOT_AGENT_TOOLS.includes(toolId as (typeof ROOT_AGENT_TOOLS)[number]));
   }
 });
+
+test('Root agent does not expose approvals as a normal tool', () => {
+  assert.equal(rootTools.has('p1_approvals'), false);
+  assert.equal(ROOT_AGENT_TOOLS.includes('p1_approvals' as any), false);
+});
+
+test('Root agent prompt includes proactive environment recovery guidance', () => {
+  assert.match(ROOT_AGENT.systemPrompt, /Be proactive about environment recovery/i);
+  assert.match(ROOT_AGENT.systemPrompt, /Never approve your own pending tool executions/i);
+});
