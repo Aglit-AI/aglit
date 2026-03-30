@@ -10,7 +10,10 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { DisplayInfo } from '../../desktop/types';
-import { isBackgroundInputAllowed } from '../utils/background-input-whitelist';
+import {
+  isBackgroundInputAllowed,
+  shouldAvoidForegroundFallback,
+} from '../utils/background-input-whitelist';
 
 /**
  * Type tool - types text into a specific application window without stealing focus
@@ -175,6 +178,8 @@ export class DesktopTypeTool extends BaseDesktopTool {
         targetPid !== null &&
         targetPid > 0 &&
         isBackgroundInputAllowed({ appId, appName, action: 'type' });
+      const avoidForegroundFallback =
+        !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'type' });
       let method: string = this.desktopService.getAutomationMethod();
       let inputMode: 'background' | 'global_event' = 'global_event';
 
@@ -204,6 +209,11 @@ export class DesktopTypeTool extends BaseDesktopTool {
         inputMode = 'background';
         console.log('✅ [DesktopType] Text typed using background CGEvent process targeting');
       } else {
+        if (avoidForegroundFallback) {
+          throw new Error(
+            `Background typing is required for ${appName}, but the current typing request cannot be delivered without foreground focus.`
+          );
+        }
         console.warn(
           '⚠️  [DesktopType] Background typing unavailable; falling back to foreground automation.'
         );

@@ -377,6 +377,7 @@ export type ToolRunRequest = {
   timeoutMs?: number;
   hiddenFromConversation?: boolean;
   skipDeferredPolling?: boolean;
+  userInitiated?: boolean;
 };
 
 export type WebToolChildError = {
@@ -1538,7 +1539,11 @@ export const finalizeWebToolOutput = <T extends object>(
 };
 
 export const resolveAgentId = (): string => {
-  return 'root-agent';
+  return (
+    toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
+    toNonEmptyString(process.env.AGENT_ID) ||
+    'root-agent'
+  );
 };
 
 const resolveAssetAgentId = (): string =>
@@ -1789,9 +1794,9 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.AGLIT_TOOL_ID);
-  // Web SDK child-tool calls are always executed under root-agent.
-  // This intentionally bypasses delegated agent restrictions for shared web flows.
-  const agentId = 'root-agent';
+  // Child-tool calls should stay in the current agent/session context so app/web tools do not
+  // accidentally reuse another agent's browser/debugger sessions.
+  const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const assetAgentId = request.agentId || resolveAssetAgentId();
   const parentReason = resolveParentToolReason();
@@ -1914,9 +1919,9 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const toolArgs: ToolArguments = {
     ...requestArgs,
     x_aglit_ai_tool_reason: composeToolReason(request.reason, parentReason),
-    // Child tool calls are executed under an already-approved custom tool invocation.
-    // Mark them as user-initiated so they don't trigger nested approval loops.
-    __userInitiated: true,
+    // Hidden child calls already bypass nested approvals in the backend. Keep user-initiated
+    // opt-in so background-only desktop/browser flows do not regress into focus-stealing fallbacks.
+    ...(request.userInitiated === true ? { __userInitiated: true } : {}),
   };
 
   const apiKey = resolveApiKey();

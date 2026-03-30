@@ -4,6 +4,10 @@ import { KeyModifierState } from '../platforms/IDesktopAutomation';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import {
+  isBackgroundInputAllowed,
+  shouldAvoidForegroundFallback,
+} from '../utils/background-input-whitelist';
 
 const KEY_ACTION_VALUES = new Set(['press', 'tap', 'down', 'up']);
 
@@ -87,6 +91,95 @@ const normalizeKeys = (args: Record<string, any>): string[] => {
   }
 
   throw new Error('key or keys is required');
+};
+
+const resolveMacBackgroundKeyCode = (rawKey: string): number => {
+  const normalized = rawKey.trim().toLowerCase();
+  const map: Record<string, number> = {
+    a: 0,
+    s: 1,
+    d: 2,
+    f: 3,
+    h: 4,
+    g: 5,
+    z: 6,
+    x: 7,
+    c: 8,
+    v: 9,
+    b: 11,
+    q: 12,
+    w: 13,
+    e: 14,
+    r: 15,
+    y: 16,
+    t: 17,
+    '1': 18,
+    '2': 19,
+    '3': 20,
+    '4': 21,
+    '6': 22,
+    '5': 23,
+    '=': 24,
+    '9': 25,
+    '7': 26,
+    '-': 27,
+    '8': 28,
+    '0': 29,
+    ']': 30,
+    o: 31,
+    u: 32,
+    '[': 33,
+    i: 34,
+    p: 35,
+    enter: 36,
+    return: 36,
+    l: 37,
+    j: 38,
+    "'": 39,
+    k: 40,
+    ';': 41,
+    '\\': 42,
+    ',': 43,
+    '/': 44,
+    n: 45,
+    m: 46,
+    '.': 47,
+    tab: 48,
+    space: 49,
+    '`': 50,
+    delete: 51,
+    backspace: 51,
+    escape: 53,
+    esc: 53,
+    command: 55,
+    cmd: 55,
+    shift: 56,
+    option: 58,
+    alt: 58,
+    control: 59,
+    ctrl: 59,
+    right_shift: 60,
+    right_option: 61,
+    right_alt: 61,
+    right_control: 62,
+    home: 115,
+    pageup: 116,
+    pagedown: 121,
+    end: 119,
+    left: 123,
+    leftarrow: 123,
+    right: 124,
+    rightarrow: 124,
+    down: 125,
+    downarrow: 125,
+    up: 126,
+    uparrow: 126,
+  };
+  const keyCode = map[normalized];
+  if (typeof keyCode !== 'number') {
+    throw new Error(`Unsupported key "${rawKey}" for background key input`);
+  }
+  return keyCode;
 };
 
 /**
@@ -198,8 +291,47 @@ export class DesktopKeyTool extends BaseDesktopTool {
 
       let focusAttempted = false;
       let focusSucceeded = false;
+      const targetPid =
+        typeof targetWindow?.ownerProcessId === 'number' && targetWindow.ownerProcessId > 0
+          ? targetWindow.ownerProcessId
+          : !isDesktopTarget
+            ? await this.desktopService.getPidByBundleId(appId)
+            : null;
+      const backgroundKeyAllowed =
+        !isDesktopTarget && isBackgroundInputAllowed({ appId, appName, action: 'key' });
+      const canUseBackgroundKey =
+        backgroundKeyAllowed &&
+        ((targetPid !== null && targetPid > 0) ||
+          // On macOS the background key path uses CGEventPost and does not truly
+          // require a process-targeted PID, so allow whitelisted apps to proceed
+          // even if window enumeration failed to hydrate ownerProcessId.
+          process.platform === 'darwin');
+      const avoidForegroundFallback =
+        !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'key' });
+      let method = this.desktopService.getAutomationMethod();
+      let inputMode: 'background' | 'foreground' = 'foreground';
 
       const keyAction = async () => {
+        if (canUseBackgroundKey) {
+          if (keys.length !== 1) {
+            throw new Error(
+              `Background key input for ${appName} currently supports exactly one key at a time.`
+            );
+          }
+          await this.desktopService.sendKeyToProcess(
+            targetPid && targetPid > 0 ? targetPid : 0,
+            resolveMacBackgroundKeyCode(keys[0]),
+            modifiers
+          );
+          method = 'background_process';
+          inputMode = 'background';
+          return;
+        }
+        if (avoidForegroundFallback) {
+          throw new Error(
+            `Background key input is required for ${appName}, but the current key request cannot be delivered without foreground focus.`
+          );
+        }
         if (!isDesktopTarget && targetWindow && windowId !== undefined) {
           focusAttempted = true;
           try {
@@ -222,6 +354,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
           holdMs,
           modifiers,
         });
+        method = this.desktopService.getAutomationMethod();
       };
 
       if (isDesktopTarget) {
@@ -257,8 +390,8 @@ export class DesktopKeyTool extends BaseDesktopTool {
         modifiers,
         focusAttempted,
         focusSucceeded,
-        method: this.desktopService.getAutomationMethod(),
-        inputMode: 'foreground',
+        method,
+        inputMode,
         windowId: originalWindowId ?? windowId,
         windowTitle: targetWindow?.title,
         timestamp: new Date().toISOString(),
@@ -275,7 +408,8 @@ export class DesktopKeyTool extends BaseDesktopTool {
           `**Keys:** ${keys.join(' + ')}\n` +
           `**Event:** ${event}\n` +
           (holdMs !== undefined ? `**Hold:** ${holdMs}ms\n` : '') +
-          `**Method:** ${this.desktopService.getAutomationMethod()}\n` +
+          `**Method:** ${method}\n` +
+          `**Input Mode:** ${inputMode}\n` +
           `**Focus:** ${
             !focusAttempted
               ? 'Not requested'

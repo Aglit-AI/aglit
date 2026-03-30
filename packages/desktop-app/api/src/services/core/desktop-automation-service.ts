@@ -2911,7 +2911,7 @@ export class DesktopService {
    */
   async sendKeyToProcess(
     pid: number,
-    keyCode: number,
+    keyCode: number | DesktopKey,
     modifiers?: KeyModifierState
   ): Promise<{ success: boolean; error?: string }> {
     if (!automationHasMethod(this.automation, 'sendKeyToProcess')) {
@@ -2920,7 +2920,8 @@ export class DesktopService {
         error: 'Background key sending is not supported on this platform',
       };
     }
-    return await this.automation.sendKeyToProcess(pid, keyCode, modifiers);
+    const resolvedKeyCode = typeof keyCode === 'number' ? keyCode : this.resolveKeyCode(keyCode);
+    return await this.automation.sendKeyToProcess(pid, resolvedKeyCode, modifiers);
   }
 
   /**

@@ -712,6 +712,60 @@ const inferPreviewAssetKind = (value: string): CustomPreviewAssetKind => {
   return 'file';
 };
 
+const scorePreviewAssetUrl = (value: string): number => {
+  const normalized = value.trim().toLowerCase();
+  if (
+    normalized.startsWith('/session-assets/') ||
+    normalized.startsWith('session-assets/') ||
+    normalized.includes('/session-assets/')
+  ) {
+    return 4;
+  }
+  if (/^https?:\/\//.test(normalized) || /^data:/.test(normalized)) {
+    return 3;
+  }
+  if (
+    normalized.startsWith('/users/') ||
+    normalized.startsWith('/var/') ||
+    normalized.startsWith('/private/')
+  ) {
+    return 1;
+  }
+  if (normalized.startsWith('/')) {
+    return 2;
+  }
+  return 0;
+};
+
+const prioritizePreviewAssets = (
+  assets: CustomPreviewAsset[],
+  options?: { preferLastImage?: boolean }
+): CustomPreviewAsset[] => {
+  const ranked = [...assets];
+  ranked.sort((left, right) => {
+    const kindDelta = Number(right.kind === 'image') - Number(left.kind === 'image');
+    if (kindDelta !== 0) {
+      return kindDelta;
+    }
+    const urlDelta = scorePreviewAssetUrl(right.url) - scorePreviewAssetUrl(left.url);
+    if (urlDelta !== 0) {
+      return urlDelta;
+    }
+    return 0;
+  });
+
+  if (options?.preferLastImage) {
+    const lastImage = [...assets]
+      .reverse()
+      .find(asset => asset.kind === 'image' && scorePreviewAssetUrl(asset.url) >= 2);
+    if (lastImage) {
+      return [lastImage, ...ranked.filter(asset => asset.url !== lastImage.url)];
+    }
+  }
+
+  return ranked;
+};
+
 const pushPreviewAssetCandidate = (
   source: unknown,
   candidates: CustomPreviewAsset[],
@@ -800,14 +854,7 @@ const collectPreviewAssetsFromRecord = (
     }
   }
 
-  if (options?.preferLastImage) {
-    const lastImage = [...candidates].reverse().find(asset => asset.kind === 'image');
-    if (lastImage) {
-      return [lastImage, ...candidates.filter(asset => asset.url !== lastImage.url)];
-    }
-  }
-
-  return candidates;
+  return prioritizePreviewAssets(candidates, options);
 };
 
 const buildGenericRequestPreviewPayload = (

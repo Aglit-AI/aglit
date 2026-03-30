@@ -16,7 +16,10 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ClickActionType, DisplayInfo } from '../../desktop/types';
-import { isBackgroundInputAllowed } from '../utils/background-input-whitelist';
+import {
+  isBackgroundInputAllowed,
+  shouldAvoidForegroundFallback,
+} from '../utils/background-input-whitelist';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -478,6 +481,8 @@ export class DesktopClickTool extends BaseDesktopTool {
             targetPid !== null &&
             backgroundClickType !== null &&
             isBackgroundInputAllowed({ appId, appName, action: 'click' });
+          const avoidForegroundFallback =
+            !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'click' });
 
           if (allowBackground && targetPid && backgroundClickType) {
             const backgroundResult = await this.desktopService.clickInProcess(
@@ -496,6 +501,15 @@ export class DesktopClickTool extends BaseDesktopTool {
             }
             console.warn(
               `⚠️  [DesktopClick] Background click failed (${backgroundResult.error || 'unknown error'}). Falling back to focus + global click.`
+            );
+            if (avoidForegroundFallback) {
+              throw new Error(
+                `Background click failed for ${appName} (${backgroundResult.error || 'unknown error'}). Foreground fallback is disabled for this app to preserve focus.`
+              );
+            }
+          } else if (avoidForegroundFallback) {
+            throw new Error(
+              `Background click is required for ${appName}, but the current click request cannot be delivered without foreground focus.`
             );
           }
 

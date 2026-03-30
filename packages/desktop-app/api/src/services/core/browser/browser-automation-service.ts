@@ -1143,7 +1143,49 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return false;
     }
     const normalized = windowId.trim().toLowerCase();
-    return normalized.startsWith('aglit-self:');
+    return normalized.startsWith('aglit-self:') || normalized.startsWith('electron-automation:');
+  }
+
+  private async isElectronAutomationWindowTargetAsync(windowId?: string): Promise<boolean> {
+    if (this.isElectronAutomationWindowTarget(windowId)) {
+      return true;
+    }
+    if (typeof windowId !== 'string') {
+      return false;
+    }
+    const trimmedWindowId = windowId.trim();
+    if (!trimmedWindowId) {
+      return false;
+    }
+    if (this.isKnownDesktopSessionWindow(trimmedWindowId)) {
+      return true;
+    }
+
+    try {
+      const windowIdentity = await this.windowManagementServiceRef.getWindowIdentity(
+        trimmedWindowId,
+        {
+          includeOffScreen: true,
+        }
+      );
+      const appId =
+        typeof windowIdentity?.appId === 'string' && windowIdentity.appId.trim().length > 0
+          ? windowIdentity.appId.trim().toLowerCase()
+          : '';
+      if (!appId) {
+        return false;
+      }
+      return !new Set([
+        'com.apple.safari',
+        'com.google.chrome',
+        'com.google.chrome.canary',
+        'com.brave.browser',
+        'com.microsoft.edgemac',
+        'org.mozilla.firefox',
+      ]).has(appId);
+    } catch {
+      return false;
+    }
   }
 
   private isExtensionAutomationSession(
@@ -3321,7 +3363,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const windowId = requestedWindowId;
-    if (this.isElectronAutomationWindowTarget(windowId)) {
+    if (await this.isElectronAutomationWindowTargetAsync(windowId)) {
       this.untrackExtensionSession(sessionId);
       return {
         sessionId,
@@ -3424,6 +3466,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   ): string | undefined {
     const sessionId = super.resolveSessionIdForAgent(agentId, requestedSessionId, windowId);
     if (this.isElectronAutomationWindowTarget(windowId)) {
+      if (requestedSessionId) {
+        return sessionId;
+      }
       const windowScopedSessionId = super.resolveSessionIdForAgent(agentId, undefined, windowId);
       return windowScopedSessionId ?? sessionId;
     }

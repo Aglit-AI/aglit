@@ -127,9 +127,10 @@ export class AttachDebuggerTool extends BaseBrowserTool {
     }
     const tabId = this.getTabId(args);
     const contextSessionId = context?.sessionId;
+    const requestedSessionId = targetWindowId ? undefined : contextSessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
-      contextSessionId,
+      requestedSessionId,
       targetWindowId
     );
     if (!sessionId) {

@@ -4,7 +4,10 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { DisplayInfo } from '../../desktop/types';
-import { isBackgroundInputAllowed } from '../utils/background-input-whitelist';
+import {
+  isBackgroundInputAllowed,
+  shouldAvoidForegroundFallback,
+} from '../utils/background-input-whitelist';
 
 /**
  * Scroll tool - performs scroll operations in the target window without stealing focus
@@ -146,6 +149,8 @@ export class DesktopScrollTool extends BaseDesktopTool {
         targetPid !== null &&
         targetPid > 0 &&
         isBackgroundInputAllowed({ appId, appName, action: 'scroll' });
+      const avoidForegroundFallback =
+        !initiatedByUser && shouldAvoidForegroundFallback({ appId, appName, action: 'scroll' });
       let method: string | undefined;
       let inputMode: 'background' | 'global_event' = 'global_event';
 
@@ -159,10 +164,20 @@ export class DesktopScrollTool extends BaseDesktopTool {
           console.warn(
             `⚠️  [DesktopScroll] Background scroll failed (${result.error || 'unknown error'}). Fallback to global event.`
           );
+          if (avoidForegroundFallback) {
+            throw new Error(
+              `Background scroll failed for ${appName} (${result.error || 'unknown error'}). Foreground fallback is disabled for this app to preserve focus.`
+            );
+          }
         }
       }
 
       if (!method) {
+        if (avoidForegroundFallback) {
+          throw new Error(
+            `Background scroll is required for ${appName}, but the current scroll request cannot be delivered without foreground focus.`
+          );
+        }
         const foregroundScroll = async () => {
           if (!initiatedByUser) {
             try {

@@ -90,6 +90,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       resolveSessionIdForAgent: jest.fn(() => undefined),
       ensureSessionForAgent: jest.fn(),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -173,6 +174,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
         windowId: 'browser-window-1',
       }),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -251,6 +253,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       resolveSessionIdForAgent: jest.fn(() => undefined),
       ensureSessionForAgent: jest.fn(),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -329,6 +332,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       resolveSessionIdForAgent: jest.fn(() => undefined),
       ensureSessionForAgent: jest.fn(),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -411,6 +415,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
           'web-auto-custom-web-chatgpt-myra-personalization-chat-session-123--run-tool-abc123',
       }),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -503,6 +508,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
         tabId: 644937837,
       }),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -585,6 +591,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
         windowId: '644937837',
       }),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -679,6 +686,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
         tabId: 644937837,
       }),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -769,6 +777,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
         browserType: 'chrome',
       })),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
       getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
     } as unknown as BrowserService;
@@ -846,6 +855,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       resolveSessionIdForAgent: jest.fn(() => undefined),
       ensureSessionForAgent: jest.fn(),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -916,6 +926,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       resolveSessionIdForAgent: jest.fn(() => undefined),
       ensureSessionForAgent: jest.fn(),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 
@@ -961,6 +972,181 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     expect(browserSessionTool.execute).not.toHaveBeenCalled();
     expect(browserActionTool.execute).not.toHaveBeenCalled();
 
+    resolveSpy.mockRestore();
+  });
+
+  it('allows tab-scoped browser actions on window-scoped electron automation sessions without tabId', async () => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      if (tokenName === 'WindowManagementService') {
+        return {
+          getWindowIdentity: jest.fn().mockResolvedValue(null),
+        };
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserService = {
+      generateBrowserId: jest.fn(() => 'browser-generated'),
+      generateSessionId: jest.fn(() => 'session-fresh'),
+      resolveSessionIdForAgent: jest.fn(() => 'electron-session-1'),
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        sessionId: 'electron-session-1',
+        windowId: '989',
+        runtime: 'electron-automation',
+      }),
+      getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => ({
+        sessionId: 'electron-session-1',
+        windowId: '989',
+        runtime: 'electron-automation',
+      })),
+      triggerBackgroundCapture: jest.fn(),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn(),
+      stopActionRecording: jest.fn(),
+    } as unknown as ChromeExtensionService;
+
+    const provider = new BrowserProvider(
+      browserService,
+      browserProfileService,
+      sessionManager,
+      chromeExtensionService
+    );
+
+    const context: ToolExecutionContext = {
+      agentId: 'ws-agent',
+      sessionId: 'chat-session-123',
+    };
+
+    const result = await provider.callTool(
+      'p1_browser',
+      {
+        action: 'query_dom',
+        windowId: '989',
+        tabIndex: 1,
+        selector: 'textarea',
+      },
+      context
+    );
+
+    expect(result.isError).toBe(false);
+    expect(
+      browserSessionTool.execute.mock.calls.length + browserActionTool.execute.mock.calls.length
+    ).toBe(1);
+    expect(browserService.getSessionForAgent).toHaveBeenCalledWith('ws-agent', undefined, '989');
+    resolveSpy.mockRestore();
+  });
+
+  it('infers electron automation for real app windows without requiring tabId', async () => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      if (tokenName === 'WindowManagementService') {
+        return {
+          getWindowIdentity: jest.fn().mockResolvedValue({
+            windowId: '1024',
+            appId: 'com.meridian.desktop',
+            appName: 'Meridian',
+            windowName: 'Meridian',
+          }),
+        };
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserService = {
+      generateBrowserId: jest.fn(() => 'browser-generated'),
+      generateSessionId: jest.fn(() => 'session-fresh'),
+      resolveSessionIdForAgent: jest.fn(() => undefined),
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        sessionId: 'chat-session-123',
+        windowId: '1024',
+        runtime: 'playwright',
+      }),
+      getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
+      triggerBackgroundCapture: jest.fn(),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn(),
+      stopActionRecording: jest.fn(),
+    } as unknown as ChromeExtensionService;
+
+    const provider = new BrowserProvider(
+      browserService,
+      browserProfileService,
+      sessionManager,
+      chromeExtensionService
+    );
+
+    const context: ToolExecutionContext = {
+      agentId: 'ws-agent',
+      sessionId: 'chat-session-123',
+    };
+
+    const result = await provider.callTool(
+      'p1_browser',
+      {
+        action: 'click',
+        windowId: '1024',
+        x: 100,
+        y: 200,
+      },
+      context
+    );
+
+    expect(result.isError).toBe(false);
+    const executedCalls =
+      browserActionTool.execute.mock.calls.length > 0
+        ? browserActionTool.execute.mock.calls
+        : browserSessionTool.execute.mock.calls;
+    const [toolArgs] = executedCalls[0];
+    expect(toolArgs).toEqual(
+      expect.objectContaining({
+        action: 'click',
+        windowId: '1024',
+        runtime: 'electron-automation',
+      })
+    );
     resolveSpy.mockRestore();
   });
 });
@@ -1159,6 +1345,7 @@ describe('BrowserProvider operation queue keying', () => {
       resolveSessionIdForAgent: jest.fn(() => undefined),
       ensureSessionForAgent: jest.fn(),
       getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn(() => undefined),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
 

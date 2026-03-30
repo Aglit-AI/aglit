@@ -4024,7 +4024,7 @@ export class PlaywrightBrowserProvider {
       context = await browser.newContext();
     }
 
-    const preferred = this.selectPreferredElectronAutomationPage(
+    const preferred = await this.selectPreferredElectronAutomationPage(
       existingContexts.length > 0 ? existingContexts : [context],
       params.appId
     );
@@ -9218,15 +9218,32 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return score;
   }
 
-  private selectPreferredElectronAutomationPage(
+  private async selectPreferredElectronAutomationPage(
     contexts: BrowserContext[],
     appIdHint?: string
-  ): { context: BrowserContext; page: Page } | null {
+  ): Promise<{ context: BrowserContext; page: Page } | null> {
     let best: { context: BrowserContext; page: Page; score: number } | null = null;
     for (const context of contexts) {
       const pages = context.pages();
       for (const page of pages) {
-        const score = this.scoreElectronAutomationPage(page, appIdHint);
+        let score = this.scoreElectronAutomationPage(page, appIdHint);
+        try {
+          const visibility = await page.evaluate(() => ({
+            isVisible: document.visibilityState === 'visible' && !document.hidden,
+            hasFocus:
+              typeof document.hasFocus === 'function'
+                ? document.hasFocus()
+                : document.visibilityState === 'visible',
+          }));
+          if (visibility.isVisible) {
+            score += 120;
+          }
+          if (visibility.hasFocus) {
+            score += 80;
+          }
+        } catch {
+          // Ignore evaluation failures and fall back to URL-only scoring.
+        }
         if (!best || score > best.score) {
           best = { context, page, score };
         }
@@ -9246,7 +9263,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const allPages = session.context.pages();
 
       if (this.isElectronAutomationRuntime(session.runtime)) {
-        const preferred = this.selectPreferredElectronAutomationPage(
+        const preferred = await this.selectPreferredElectronAutomationPage(
           [session.context],
           session.automationAppId
         );

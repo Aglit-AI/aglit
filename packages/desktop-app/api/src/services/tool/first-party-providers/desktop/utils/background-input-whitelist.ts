@@ -1,20 +1,30 @@
 import path from 'path';
 
-export type BackgroundInputAction = 'click' | 'type' | 'scroll';
+export type BackgroundInputAction = 'click' | 'type' | 'scroll' | 'key';
 
 interface BackgroundInputEntry {
   appIds: string[];
   actions: BackgroundInputAction[];
+  avoidForegroundFallback?: boolean;
 }
+
+const MACOS_BACKGROUND_INPUT: BackgroundInputEntry[] = [
+  {
+    appIds: ['com.meridian.desktop', 'meridian'],
+    actions: ['click', 'type', 'scroll', 'key'],
+    avoidForegroundFallback: true,
+  },
+];
 
 const WINDOWS_BACKGROUND_INPUT: BackgroundInputEntry[] = [
   {
     appIds: ['notepad.exe', 'notepad'],
-    actions: ['click', 'type', 'scroll'],
+    actions: ['click', 'type', 'scroll', 'key'],
   },
 ];
 
 const BACKGROUND_INPUT_WHITELIST: Partial<Record<NodeJS.Platform, BackgroundInputEntry[]>> = {
+  darwin: MACOS_BACKGROUND_INPUT,
   win32: WINDOWS_BACKGROUND_INPUT,
 };
 
@@ -47,7 +57,7 @@ export const isBackgroundInputAllowed = (options: {
   const platform = options.platform ?? process.platform;
   const entries = BACKGROUND_INPUT_WHITELIST[platform] ?? [];
   if (entries.length === 0) {
-    return !STRICT_BACKGROUND_WHITELIST;
+    return BACKGROUND_INPUT_ENABLED && !STRICT_BACKGROUND_WHITELIST;
   }
 
   const candidates = [
@@ -59,8 +69,46 @@ export const isBackgroundInputAllowed = (options: {
     return false;
   }
 
-  return entries.some(entry => {
+  const matchedEntry = entries.find(entry => {
     if (!entry.actions.includes(options.action)) {
+      return false;
+    }
+    return entry.appIds.some(id => candidates.includes(id.toLowerCase()));
+  });
+
+  if (matchedEntry) {
+    return true;
+  }
+
+  if (!BACKGROUND_INPUT_ENABLED) {
+    return false;
+  }
+
+  return false;
+};
+
+export const shouldAvoidForegroundFallback = (options: {
+  appId?: string | null;
+  appName?: string | null;
+  action: BackgroundInputAction;
+  platform?: NodeJS.Platform;
+}): boolean => {
+  const platform = options.platform ?? process.platform;
+  const entries = BACKGROUND_INPUT_WHITELIST[platform] ?? [];
+  if (entries.length === 0) {
+    return false;
+  }
+
+  const candidates = [
+    ...normalizeIdentifier(options.appId ?? undefined),
+    ...normalizeIdentifier(options.appName ?? undefined),
+  ];
+  if (candidates.length === 0) {
+    return false;
+  }
+
+  return entries.some(entry => {
+    if (!entry.avoidForegroundFallback || !entry.actions.includes(options.action)) {
       return false;
     }
     return entry.appIds.some(id => candidates.includes(id.toLowerCase()));

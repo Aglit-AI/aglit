@@ -73,4 +73,51 @@ describe('AttachDebuggerTool', () => {
       .join('\n');
     expect(contentText).toContain('Attached to electron automation window "4312".');
   });
+
+  it('does not reuse the chat session id when attaching to an electron window', async () => {
+    const resolveSessionIdForAgent = jest.fn().mockReturnValue(undefined);
+    const getOrCreateSession = jest.fn().mockResolvedValue({
+      sessionId: 'browser-session-4312',
+      windowId: '4312',
+      page: {
+        url: () => 'app://meridian',
+        title: async () => 'Meridian',
+      },
+    });
+    const getLightweightMetadata = jest.fn().mockResolvedValue({
+      metadata: {
+        sessionStats: { consoleLogs: 0 },
+        pageOverview: { activity: { consoleLogs: [] } },
+        paths: {},
+      },
+      preview: 'attached',
+    });
+
+    const browserService = {
+      resolveSessionIdForAgent,
+      generateSessionId: jest.fn().mockReturnValue('browser-session-4312'),
+      getOrCreateSession,
+      getLightweightMetadata,
+      toSharedPath: jest.fn().mockImplementation((value: string) => value),
+    } as unknown as BrowserService;
+
+    const tool = new AttachDebuggerTool(browserService);
+    const context = { agentId: 'agent-1', sessionId: 'chat-session-1' } as ToolExecutionContext;
+
+    await (tool as any).executeWithBrowser(
+      {
+        action: 'attach_debugger',
+        windowId: '4312',
+      },
+      context
+    );
+
+    expect(resolveSessionIdForAgent).toHaveBeenCalledWith('agent-1', undefined, '4312');
+    expect(getOrCreateSession).toHaveBeenCalledWith(
+      'browser-session-4312',
+      expect.any(Object),
+      'agent-1',
+      '4312'
+    );
+  });
 });
