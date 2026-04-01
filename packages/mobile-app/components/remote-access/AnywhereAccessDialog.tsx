@@ -226,10 +226,7 @@ export function AnywhereAccessDialog({
                         ref={ref => {
                           pinInputRefs.current[0] = ref;
                         }}
-                        style={[
-                          styles.twoFactorCodeInput,
-                          twoFactorCode.length === 0 && styles.twoFactorCodeInputPlaceholder,
-                        ]}
+                        style={styles.twoFactorCodeInput}
                         value={twoFactorCode}
                         onChangeText={text => {
                           const digits = text.replace(/\D/g, '').slice(0, 6);
@@ -242,7 +239,7 @@ export function AnywhereAccessDialog({
                         autoCorrect={false}
                         autoCapitalize="none"
                         textContentType="oneTimeCode"
-                        placeholder={t('mobile.twoFactor.codePlaceholder')}
+                        placeholder="000000"
                         placeholderTextColor="rgba(96, 165, 250, 0.3)"
                       />
                     </View>

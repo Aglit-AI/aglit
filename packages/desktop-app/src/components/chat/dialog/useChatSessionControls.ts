@@ -12,6 +12,7 @@ import { executeTool } from '../../../hooks/useToolsAPI';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+import { scheduleForegroundResume } from '../../../utils/foregroundResume';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 
 type HandleStreamPayload = {
@@ -274,25 +275,34 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
       return;
     }
 
+    let pendingResumeReconnect: ReturnType<typeof scheduleForegroundResume> | null = null;
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible' && sessionIdRef.current) {
-        void reconnectSession();
-        const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-        if (targetAgentId) {
-          void sessionEventsManager
-            .subscribeToSession(sessionIdRef.current!, targetAgentId)
-            .catch(err => {
-              console.warn(
-                '[ChatDialogController] Failed to resubscribe on visibility change',
-                err
-              );
-            });
-        }
+        pendingResumeReconnect?.cancel();
+        pendingResumeReconnect = scheduleForegroundResume(() => {
+          if (!sessionIdRef.current) {
+            return;
+          }
+          void reconnectSession();
+          const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+          if (targetAgentId) {
+            void sessionEventsManager
+              .subscribeToSession(sessionIdRef.current!, targetAgentId)
+              .catch(err => {
+                console.warn(
+                  '[ChatDialogController] Failed to resubscribe on visibility change',
+                  err
+                );
+              });
+          }
+        });
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      pendingResumeReconnect?.cancel();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [agentId, currentSession?.agentId, isOpen, reconnectSession, resolvedAgent?.id, sessionIdRef]);

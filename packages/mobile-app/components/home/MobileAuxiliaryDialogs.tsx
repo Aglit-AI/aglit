@@ -120,6 +120,7 @@ export function ChatLandingAglitPickerModal({
   const selectedComputerName = pendingComputerName ?? currentComputerName;
   const hasSelectedComputer = Boolean(pendingComputerName || activeDeviceId);
   const workspaceLoading = Boolean(switchingDeviceId && isWorkspaceTab);
+  const hasVisibleWorkspaceOptions = sections.some(section => section.options.length > 0);
   const tabSubtitle = isWorkspaceTab
     ? selectedComputerName
       ? `Choose a workspace on ${selectedComputerName}.`
@@ -213,7 +214,18 @@ export function ChatLandingAglitPickerModal({
                 showsVerticalScrollIndicator={false}
               >
                 {isWorkspaceTab ? (
-                  !hasSelectedComputer ? (
+                  devices.length === 0 && !hasSelectedComputer && !hasVisibleWorkspaceOptions ? (
+                    <View style={styles.devicePickerEmpty}>
+                      <Text style={styles.devicePickerEmptyText}>No computers registered.</Text>
+                      <TouchableOpacity
+                        style={styles.devicePickerEmptyLinkButton}
+                        onPress={onOpenComputerSetup}
+                        activeOpacity={0.82}
+                      >
+                        <Text style={styles.devicePickerEmptyLink}>Tap here to set one up.</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : !hasSelectedComputer && !hasVisibleWorkspaceOptions ? (
                     <View style={styles.devicePickerEmpty}>
                       <Text style={styles.devicePickerEmptyText}>
                         Select a computer to view its workspaces.

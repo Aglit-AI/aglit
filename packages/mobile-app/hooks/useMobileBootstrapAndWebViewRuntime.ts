@@ -2,6 +2,7 @@ import { AppState, Platform } from 'react-native';
 import { useCallback, useEffect, useRef } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const {
@@ -10,6 +11,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     accessTokenVersion,
     chatWebViewRef,
     accessTokenRef,
+    publicSessionIdRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,
     clientInstanceIdRef,
@@ -52,6 +54,7 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     signingKeysStorageKey,
     encryptionKeysStorageKey,
     csrfTokenRef,
+    apiBaseUrl,
   } = props;
   const didBootstrapRef = useRef(false);
   const syncMountedWebViewBridgeStateRef = useRef<(reason: string) => boolean>(() => false);
@@ -279,6 +282,7 @@ true;
         const storedRefreshToken = await SecureStore.getItemAsync(refreshTokenStorageKey);
         const storedEmail = await SecureStore.getItemAsync(userEmailStorageKey);
         const storedProvider = await SecureStore.getItemAsync(oauthProviderStorageKey);
+        const storedPublicSessionId = await SecureStore.getItemAsync('aglit_public_session_id');
         const storedCsrfToken = await SecureStore.getItemAsync(csrfTokenStorageKey);
         const storedRemoteSessionToken = await SecureStore.getItemAsync(
           remoteSessionTokenStorageKey
@@ -288,7 +292,7 @@ true;
         const storedActiveDeviceId = await SecureStore.getItemAsync(activeRemoteDeviceStorageKey);
         const storedClientInstanceId = await SecureStore.getItemAsync(clientInstanceStorageKey);
 
-        if (storedEmail) {
+        if (storedEmail && !userEmail) {
           setUserEmail(storedEmail);
         }
         if (
@@ -300,8 +304,15 @@ true;
         ) {
           oauthProviderRef.current = storedProvider;
         }
-        if (storedCsrfToken) {
+        if (storedCsrfToken && !csrfTokenRef.current) {
           csrfTokenRef.current = storedCsrfToken;
+        }
+        if (
+          storedPublicSessionId &&
+          storedPublicSessionId.trim().length > 0 &&
+          !publicSessionIdRef.current
+        ) {
+          publicSessionIdRef.current = storedPublicSessionId.trim();
         }
         if (storedSessionMap) {
           try {
@@ -338,7 +349,7 @@ true;
           ) {
             setWebViewReloadKey((prev: number) => prev + 1);
           }
-        } else if (storedRemoteSessionToken) {
+        } else if (storedRemoteSessionToken && !remoteSessionTokenRef.current) {
           remoteSessionTokenRef.current = storedRemoteSessionToken;
           if (
             !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-legacy-remote-session')
@@ -435,11 +446,8 @@ true;
         }
         const canRestoreCookieBackedSession =
           Boolean(storedEmail) &&
-          Boolean(storedCsrfToken) &&
-          (storedProvider === 'facebook' ||
-            storedProvider === 'x' ||
-            storedProvider === 'apple' ||
-            storedProvider === 'email');
+          Boolean(publicSessionIdRef.current) &&
+          Boolean(storedCsrfToken);
 
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
@@ -448,12 +456,73 @@ true;
           setIsRestoringSession(true);
           await refreshAccessToken();
         } else if (canRestoreCookieBackedSession) {
-          setHasSession(true);
-          setAuthError(null);
-          setIsRestoringSession(false);
+          const sessionId = publicSessionIdRef.current;
+          const csrfToken = csrfTokenRef.current;
+          const cookieHeaders: Record<string, string> = {};
+          if (sessionId) {
+            const cookieParts = [`aglit_session_id=${encodeURIComponent(sessionId)}`];
+            if (csrfToken) {
+              cookieParts.push(`aglit_csrf_token=${encodeURIComponent(csrfToken)}`);
+              cookieHeaders['X-AGLIT-CSRF'] = csrfToken;
+            }
+            cookieHeaders.Cookie = cookieParts.join('; ');
+          }
+
+          try {
+            const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+            const response = await publicApiClient.request('/users/me', {}, { headers: cookieHeaders });
+            if (!response.ok) {
+              throw new Error(`cookie-backed session probe failed (${response.status})`);
+            }
+            const payload = await response.json().catch(() => null);
+            const recoveredEmail =
+              typeof payload?.user?.email === 'string' && payload.user.email.trim().length > 0
+                ? payload.user.email.trim().toLowerCase()
+                : null;
+            if (recoveredEmail) {
+              setUserEmail(recoveredEmail);
+              await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
+            }
+            setHasSession(true);
+            setAuthError(null);
+            setIsRestoringSession(false);
+            console.log('[auth] Restored validated cookie-backed session via /users/me probe');
+          } catch (error) {
+            console.warn('[auth] Stored cookie-backed session is invalid, clearing it:', error);
+            publicSessionIdRef.current = null;
+            csrfTokenRef.current = null;
+            await SecureStore.deleteItemAsync('aglit_public_session_id');
+            await SecureStore.deleteItemAsync(csrfTokenStorageKey);
+            setHasSession(false);
+            setIsRestoringSession(false);
+          }
         } else {
-          setHasSession(false);
-          setIsRestoringSession(false);
+          try {
+            const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
+            const response = await publicApiClient.request('/users/me', {});
+            if (response.ok) {
+              const payload = await response.json().catch(() => null);
+              const recoveredEmail =
+                typeof payload?.user?.email === 'string' && payload.user.email.trim().length > 0
+                  ? payload.user.email.trim().toLowerCase()
+                  : null;
+              if (recoveredEmail) {
+                setUserEmail(recoveredEmail);
+                await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
+              }
+              setHasSession(true);
+              setAuthError(null);
+              setIsRestoringSession(false);
+              console.log('[auth] Restored cookie-backed session via /users/me bootstrap probe');
+            } else {
+              setHasSession(false);
+              setIsRestoringSession(false);
+            }
+          } catch (error) {
+            console.warn('[auth] Failed cookie-backed bootstrap probe:', error);
+            setHasSession(false);
+            setIsRestoringSession(false);
+          }
         }
       } catch (error) {
         console.warn('Failed to bootstrap auth tokens', error);
@@ -483,6 +552,7 @@ true;
     inferSigningAlgorithm,
     oauthProviderRef,
     oauthProviderStorageKey,
+    publicSessionIdRef,
     refreshAccessToken,
     refreshTokenRef,
     refreshTokenStorageKey,
@@ -503,6 +573,7 @@ true;
     signingKeysRef,
     signingKeysStorageKey,
     activeRemoteDeviceStorageKey,
+    apiBaseUrl,
     userEmailStorageKey,
   ]);
 

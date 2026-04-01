@@ -129,7 +129,6 @@ export function useHomePageLifecycle({
       loadHomeReferences: runLoadHomeReferences,
       loadHomeWidgets: runLoadHomeWidgets,
     } = homeResourceLoadersRef.current;
-
     void runLoadAgents();
     void runLoadChats(chatFetchLimitDefault, { reset: true });
     void runLoadTasks();

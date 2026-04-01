@@ -1,7 +1,13 @@
 import type { CSSProperties } from 'react';
 
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
-import { getScopedPackageResourceUrl } from '@/config/api';
+import {
+  getDesktopLocalPackageResourceUrl,
+  getScopedPackageResourceUrl,
+  isRemoteDesktopPagePath,
+  isRemotePublicChatPagePath,
+  isRemoteWorkspacePagePath,
+} from '@/config/api';
 import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 
 import { useEffect, useMemo, useState } from 'react';
@@ -22,6 +28,14 @@ const normalizeReferenceAssetRelativePath = (value: string | undefined): string 
   return normalized.length > 0 ? normalized : undefined;
 };
 
+const isRemoteSurfacePath = (pathname: string): boolean =>
+  pathname.startsWith('/remote-access/') ||
+  pathname.startsWith('/public-') ||
+  isRemoteWorkspacePagePath(pathname) ||
+  isRemotePublicChatPagePath(pathname) ||
+  isRemoteDesktopPagePath(pathname) ||
+  /^\/agents\/[^/]+\/chats/.test(pathname);
+
 const resolveWorkspaceBrandingAssetUrl = (
   workspace: Pick<AglitWorkspace, 'kind' | 'workspaceId'>,
   relativePath: string | undefined
@@ -35,10 +49,11 @@ const resolveWorkspaceBrandingAssetUrl = (
     return undefined;
   }
 
-  return getScopedPackageResourceUrl(
-    buildWorkspaceReferenceAssetPath(workspaceId, normalizedPath),
-    workspaceId
-  );
+  const path = buildWorkspaceReferenceAssetPath(workspaceId, normalizedPath);
+  const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
+  return isRemoteSurfacePath(pathname)
+    ? getScopedPackageResourceUrl(path, workspaceId)
+    : getDesktopLocalPackageResourceUrl(path);
 };
 
 const resolveWorkspaceCompanyLogoUrl = (
@@ -54,7 +69,11 @@ const resolveWorkspaceCompanyLogoUrl = (
   }
 
   // Always derive from the same-origin icon proxy endpoint to avoid CORS-tainted canvases.
-  return getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId);
+  const path = buildWorkspaceReferenceIconPath(workspaceId);
+  const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
+  return isRemoteSurfacePath(pathname)
+    ? getScopedPackageResourceUrl(path, workspaceId)
+    : getDesktopLocalPackageResourceUrl(path);
 };
 
 type ResolvedWorkspaceFont = {

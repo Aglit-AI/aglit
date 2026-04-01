@@ -38,6 +38,7 @@ import {
   resolveManagedAgentSource,
   resolveManagedTaskSource,
 } from '@/utils/aglitWorkspace';
+import { scheduleForegroundResume } from '@/utils/foregroundResume';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
@@ -131,6 +132,9 @@ const isPageActiveForPolling = (): boolean => {
   }
   return document.visibilityState === 'visible' && window.document.hasFocus();
 };
+
+const isElectronDesktopShell = (): boolean =>
+  typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 
 const hasTaskCategory = (task: Record<string, unknown>, category: string): boolean =>
   Array.isArray(task.categories) &&
@@ -827,13 +831,26 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   useEffect(() => {
     if (isScopedRemoteWorkspace || agents.length === 0) return;
 
+    let remoteStatusCheckInFlight = false;
+    let lastDeferredCheckAt = 0;
+    let pendingResumeCheck: ReturnType<typeof scheduleForegroundResume> | null = null;
+
     // Use setTimeout to defer the status checks after the initial render
     const deferredCheck = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       if (!isPageActiveForPolling()) {
         return;
       }
+      const now = Date.now();
+      if (remoteStatusCheckInFlight || now - lastDeferredCheckAt < 2000) {
+        return;
+      }
+      lastDeferredCheckAt = now;
 
       const checkRemoteStatus = async () => {
+        remoteStatusCheckInFlight = true;
         try {
           const result = await executeTool({
             toolName: 'p1_agent',
@@ -881,10 +898,12 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
           } catch (fallbackError) {
             console.error('Failed fallback remote status check:', fallbackError);
           }
+        } finally {
+          remoteStatusCheckInFlight = false;
         }
       };
 
-      checkRemoteStatus();
+      void checkRemoteStatus();
     };
 
     // Run the first check after the render is complete
@@ -894,17 +913,25 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     const interval = setInterval(deferredCheck, 30000);
 
     const handlePageResume = () => {
-      deferredCheck();
+      pendingResumeCheck?.cancel();
+      pendingResumeCheck = scheduleForegroundResume(() => {
+        deferredCheck();
+      });
     };
 
-    window.addEventListener('focus', handlePageResume);
-    document.addEventListener('visibilitychange', handlePageResume);
+    if (!isElectronDesktopShell()) {
+      window.addEventListener('focus', handlePageResume);
+      document.addEventListener('visibilitychange', handlePageResume);
+    }
 
     return () => {
+      pendingResumeCheck?.cancel();
       clearTimeout(initialCheckTimer);
       clearInterval(interval);
-      window.removeEventListener('focus', handlePageResume);
-      document.removeEventListener('visibilitychange', handlePageResume);
+      if (!isElectronDesktopShell()) {
+        window.removeEventListener('focus', handlePageResume);
+        document.removeEventListener('visibilitychange', handlePageResume);
+      }
     };
   }, [agents.length, isScopedRemoteWorkspace, scopedAgents]);
 
@@ -1283,6 +1310,33 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     [setCurrentAgent, onNavigateToAgents]
   );
 
+  const openTaskSession = useCallback(
+    (sessionId?: string, options?: { mode?: ChatUIMode }) => {
+      const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+      const mode = options?.mode === 'voice' ? 'voice' : 'text';
+      if (trimmedSessionId) {
+        if (isScopedRemoteWorkspace) {
+          navigateToRemoteScopedChatSession(trimmedSessionId, { mode });
+          setCurrentView('chat');
+          return;
+        }
+        if (!canUseWindowedOverlay && typeof window !== 'undefined') {
+          try {
+            const currentUrl = new URL(window.location.href);
+            currentUrl.searchParams.set('sessionId', trimmedSessionId);
+            currentUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
+            const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+            window.history.replaceState({}, '', nextUrl);
+          } catch (error) {
+            console.warn('[DashboardPage] Failed to update URL while opening task chat:', error);
+          }
+        }
+      }
+      setCurrentView('chat');
+    },
+    [canUseWindowedOverlay, isScopedRemoteWorkspace, setCurrentView]
+  );
+
   const handleLaunchTask = useCallback(
     async (taskEntry: { id: string; runTaskId: string | null; taskName: string }) => {
       if (runTaskMutation.isPending) {
@@ -1319,8 +1373,9 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID,
               taskEntry.taskName
             );
-            navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
-            setCurrentView('chat');
+          }
+          if (taskSessionId) {
+            openTaskSession(taskSessionId, { mode: 'text' });
           } else {
             console.warn('[DashboardPage] Task launch did not return a sessionId', {
               taskId: resolvedTaskId,
@@ -1335,7 +1390,14 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         setRunningTaskId(current => (current === taskEntry.id ? null : current));
       }
     },
-    [isScopedRemoteWorkspace, runTaskMutation, selectedWorkspace, setCurrentView, t, toast]
+    [
+      isScopedRemoteWorkspace,
+      openTaskSession,
+      runTaskMutation,
+      selectedWorkspace,
+      t,
+      toast,
+    ]
   );
   const handleOpenTaskSettings = useCallback((taskId: string) => {
     setActiveTaskSettingsTaskId(taskId);

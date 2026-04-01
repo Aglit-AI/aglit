@@ -45,7 +45,7 @@ export function MobileLoginPage() {
         emailAddress={state.emailAddress}
         verificationCode={state.verificationCode}
         emailPlaceholder="allen@aglit.ai"
-        verificationCodePlaceholder="6-digit code"
+        verificationCodePlaceholder="000000"
         requestEmailCodeLabel="Email me a code"
         verifyEmailCodeLabel="Sign in with code"
         requestDemoAccessLabel="Request to be added"

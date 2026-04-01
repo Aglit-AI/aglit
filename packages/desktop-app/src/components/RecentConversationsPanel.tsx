@@ -31,10 +31,14 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { scheduleForegroundResume } from '../utils/foregroundResume';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { resolveToolReason } from './chat/utils/toolReason';
 import { SecureImage } from './shared/SecureMedia';
+
+const isElectronDesktopShell = (): boolean =>
+  typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 
 /*
 // ActivePausedAction type for tool approvals
@@ -780,6 +784,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const conversationListRef = React.useRef<HTMLDivElement>(null);
   const historyFetchInFlightRef = React.useRef(false);
+  const lastResumeRefreshAtRef = React.useRef(0);
   const fetchSummaries = React.useCallback(
     async (limit: number, offset = 0) => {
       const normalizedOffset = Math.max(0, offset);
@@ -926,19 +931,34 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
 
+    let pendingResumeRefresh: ReturnType<typeof scheduleForegroundResume> | null = null;
+
     const handlePageResume = () => {
-      if (!isPageActiveForRecentConversationPolling()) {
-        return;
-      }
-      void fetchSummaries(requestedLimit);
+      pendingResumeRefresh?.cancel();
+      pendingResumeRefresh = scheduleForegroundResume(() => {
+        if (!isPageActiveForRecentConversationPolling()) {
+          return;
+        }
+        const now = Date.now();
+        if (historyFetchInFlightRef.current || now - lastResumeRefreshAtRef.current < 2000) {
+          return;
+        }
+        lastResumeRefreshAtRef.current = now;
+        void fetchSummaries(requestedLimit);
+      });
     };
 
-    window.addEventListener('focus', handlePageResume);
-    document.addEventListener('visibilitychange', handlePageResume);
+    if (!isElectronDesktopShell()) {
+      window.addEventListener('focus', handlePageResume);
+      document.addEventListener('visibilitychange', handlePageResume);
+    }
 
     return () => {
-      window.removeEventListener('focus', handlePageResume);
-      document.removeEventListener('visibilitychange', handlePageResume);
+      pendingResumeRefresh?.cancel();
+      if (!isElectronDesktopShell()) {
+        window.removeEventListener('focus', handlePageResume);
+        document.removeEventListener('visibilitychange', handlePageResume);
+      }
     };
   }, [fetchSummaries, includeRecentHistory, requestedLimit]);
 

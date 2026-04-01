@@ -49,13 +49,31 @@ export function useBufferedImageSwap<T>(
      * fails to load.
      */
     keepPreviousOnError?: boolean;
+    /**
+     * Reset buffered state when the identity of the rendered content changes.
+     * This avoids showing the previous stream's image under a new stream title.
+     */
+    resetKey?: string | null;
   }
 ): BufferedImageSwapResult<T> {
   const keepPreviousOnError = opts?.keepPreviousOnError ?? true;
+  const resetKey = opts?.resetKey ?? null;
   const [src, setSrc] = useState<string | undefined>(nextSrc);
   const [value, setValue] = useState<T>(nextValue);
   const [isPending, setIsPending] = useState(false);
   const requestIdRef = useRef(0);
+  const lastResetKeyRef = useRef<string | null>(resetKey);
+
+  useEffect(() => {
+    if (lastResetKeyRef.current === resetKey) {
+      return;
+    }
+    lastResetKeyRef.current = resetKey;
+    requestIdRef.current += 1;
+    setSrc(nextSrc);
+    setValue(nextValue);
+    setIsPending(false);
+  }, [nextSrc, nextValue, resetKey]);
 
   useEffect(() => {
     // Always keep value aligned when src is stable.
@@ -109,4 +127,3 @@ export function useBufferedImageSwap<T>(
 
   return { src, value, isPending };
 }
-

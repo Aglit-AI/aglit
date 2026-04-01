@@ -185,20 +185,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     if (explicitDomainPattern) {
       return explicitDomainPattern.slice(2);
     }
-    const companyId =
-      typeof workspaceAccessHint?.companyId === 'string'
-        ? workspaceAccessHint.companyId.trim().toLowerCase()
-        : '';
-    const organizationId =
-      typeof workspaceAccessHint?.organizationId === 'string'
-        ? workspaceAccessHint.organizationId.trim()
-        : '';
-    const teamId =
-      typeof workspaceAccessHint?.teamId === 'string' ? workspaceAccessHint.teamId.trim() : '';
-    if (!companyId || organizationId || teamId) {
-      return null;
-    }
-    return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(companyId) ? companyId : null;
+    return null;
   }, [workspaceAccessHint]);
   const companyScopedEmailLabel = useMemo(() => {
     const companyName =
@@ -255,13 +242,23 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     if (typeof raw !== 'string' || raw.trim().length === 0) {
       return null;
     }
+    const trimmedRaw = raw.trim();
+    if (
+      /^https?:\/\//i.test(trimmedRaw) ||
+      trimmedRaw.startsWith('/') ||
+      trimmedRaw.startsWith('./') ||
+      trimmedRaw.startsWith('../') ||
+      trimmedRaw.startsWith('assets/')
+    ) {
+      return trimmedRaw;
+    }
     if (normalizedWorkspaceId) {
       return getScopedPackageResourceUrl(
         buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
         normalizedWorkspaceId
       );
     }
-    return raw.trim();
+    return trimmedRaw;
   }, [workspaceAccessHint, workspaceId]);
   const apiKeyFromQuery = useMemo(() => {
     if (typeof window === 'undefined') {

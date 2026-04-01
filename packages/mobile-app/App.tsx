@@ -16,6 +16,7 @@ import {
 import { HOME_PERSONALIZATION_SESSION_ID, buildRootAgentSession } from '@aglit-ai/types';
 import { useFonts } from 'expo-font';
 import * as Linking from 'expo-linking';
+import * as SecureStore from 'expo-secure-store';
 
 import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
 import {
@@ -70,6 +71,7 @@ import {
   MAX_RAIL_EXAMPLE_PHRASE_CHARS,
   MOBILE_HOME_BACKGROUND_ROTATE_INTERVAL_MS,
   OAUTH_PROVIDER_STORAGE_KEY,
+  PUBLIC_SESSION_ID_STORAGE_KEY,
   PRIMARY_BUILD_SHORTCUT_KEYS,
   PUSH_TOKEN_STORAGE_KEY,
   REFRESH_TOKEN_STORAGE_KEY,
@@ -123,7 +125,6 @@ import { useAuthSession } from './hooks/core/useAuthSession';
 import { useHomePageLifecycle } from './hooks/pages/useHomePageLifecycle';
 import { useHomePageState } from './hooks/pages/useHomePageState';
 import { useLoginPageState } from './hooks/pages/useLoginPageState';
-import { useNewChatPageState } from './hooks/pages/useNewChatPageState';
 import { useUserSettingsActions } from './hooks/settings/useUserSettingsActions';
 import { useHomeResourceState } from './hooks/state/useHomeResourceState';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
@@ -165,6 +166,7 @@ import { usePreviewAssets } from './hooks/usePreviewAssets';
 import { usePushNotifications } from './hooks/usePushNotifications';
 import { useRemoteSessionState } from './hooks/useRemoteSessionState';
 import { useTypedTranslation } from './i18n';
+import { createMobilePublicApiClient } from './lib/publicApiClient';
 import {
   buildHomeScopeValueForChatLandingAglit,
   firstNonEmptyString,
@@ -172,6 +174,12 @@ import {
   resolveAgentTarget,
   toTrimmedString,
 } from './lib/mobileAppHelpers';
+import {
+  MOBILE_SPOOF_STATE_STORAGE_KEY,
+  normalizeMobileSpoofState,
+  isAglitEmployeeEmail,
+  normalizeSpoofEmail,
+} from './lib/mobileSpoofing';
 import {
   isProtectedSessionAssetUrl,
   resolveConversationPreviewFramePath,
@@ -196,6 +204,7 @@ import {
   pickPreferredRemoteDesktopDeviceId,
 } from './remote-access/deviceSessionSelection';
 import { useMobileAccountDrawerStore } from './stores/mobile-account-drawer-store';
+import { useMobileAccountSettingsDrawerStore } from './stores/mobile-account-settings-drawer-store';
 import { useMobileChatHistoryStateStore } from './stores/mobile-chat-history-state-store';
 import { useMobileHomeRefreshStore } from './stores/mobile-home-refresh-store';
 import { useMobileInfoWebDialogStore } from './stores/mobile-info-web-dialog-store';
@@ -205,6 +214,7 @@ import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type {
   ActiveChatTarget,
   AuthPayload,
+  CompanyRoleRecord,
   MobileChatLandingFeedResponse,
   MobileHomeReferencesResponse,
   MobileHomeWidgetsResponse,
@@ -221,6 +231,7 @@ function AppContent(): React.JSX.Element {
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTokenRef = useRef<string | null>(null);
   const oauthProviderRef = useRef<'google' | 'apple' | 'facebook' | 'x' | 'email'>('google');
+  const publicSessionIdRef = useRef<string | null>(null);
   const csrfTokenRef = useRef<string | null>(null);
   const accessExpiryRef = useRef<number | null>(null);
   const refreshAccessTokenRef = useRef<(() => Promise<void> | void) | undefined>(undefined);
@@ -320,6 +331,7 @@ function AppContent(): React.JSX.Element {
   const { isBiometricUnlocked, isBiometricChecking, biometricError, requestBiometricUnlock } =
     useMobileBiometricGate({
       hasSession,
+      isRestoringSession,
       t,
     });
 
@@ -338,10 +350,17 @@ function AppContent(): React.JSX.Element {
   const twoFactorTargetDeviceIdRef = useRef<string | null>(null);
   const suppressAutoTwoFactorDialogRef = useRef(false);
   const clientInstanceIdRef = useRef<string | null>(null);
+  const clearAuthStateRef = useRef<(message?: string) => Promise<void>>(async () => {});
+  const spoofTokenRef = useRef<string | null>(null);
+  const [spoofEmail, setSpoofEmail] = useState<string | null>(null);
+  const [spoofEmailInput, setSpoofEmailInput] = useState('');
 
   const showNavDrawer = useMobileNavDrawerStore(state => state.showNavDrawer);
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
   const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
+  const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
+    state => state.setDrawerState
+  );
   const setInfoModal = useMobileInfoWebDialogStore(state => state.setInfoModal);
   const homeRefreshing = useMobileHomeRefreshStore(state => state.refreshing);
   const runHomeRefresh = useMobileHomeRefreshStore(state => state.runRefresh);
@@ -356,6 +375,7 @@ function AppContent(): React.JSX.Element {
   const [chatLandingDraft, setChatLandingDraft] = useState('');
   const [chatLandingSubmitting, setChatLandingSubmitting] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
+  const isAglitEmployee = isAglitEmployeeEmail(userEmail);
 
   const [selectedChatLandingAglitId, setSelectedChatLandingAglitId] = useState('');
   const hasUserSelectedChatLandingAglitRef = useRef(false);
@@ -407,6 +427,242 @@ function AppContent(): React.JSX.Element {
       analytics_platform: mobileAnalyticsPlatform,
     });
   }, [mobileAnalyticsPlatform]);
+
+  const buildActorAuthHeadersForSpoofing = useCallback((): Record<string, string> => {
+    const sessionId = publicSessionIdRef.current;
+    const csrfToken = csrfTokenRef.current;
+    if (sessionId && csrfToken) {
+      const cookieParts = [`aglit_session_id=${encodeURIComponent(sessionId)}`];
+      cookieParts.push(`aglit_csrf_token=${encodeURIComponent(csrfToken)}`);
+      return {
+        Cookie: cookieParts.join('; '),
+        'X-AGLIT-CSRF': csrfToken,
+      };
+    }
+
+    const token = accessTokenRef.current;
+    if (token && token.length > 0) {
+      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      return {
+        Authorization: bearerToken,
+        'X-Aglit-Authorization': bearerToken,
+      };
+    }
+
+    return {};
+  }, [accessTokenRef, csrfTokenRef, publicSessionIdRef]);
+
+  const persistSpoofState = useCallback(
+    async (
+      nextState:
+        | {
+            spoofToken: string;
+            targetEmail: string;
+            actorEmail?: string | null;
+            expiresAt?: string | null;
+          }
+        | null
+    ) => {
+      if (nextState) {
+        const normalizedTargetEmail = normalizeSpoofEmail(nextState.targetEmail);
+        const normalizedActorEmail = normalizeSpoofEmail(nextState.actorEmail);
+        if (!normalizedTargetEmail || !nextState.spoofToken.trim()) {
+          throw new Error('Invalid spoof state');
+        }
+        const storedState = {
+          spoofToken: nextState.spoofToken.trim(),
+          targetEmail: normalizedTargetEmail,
+          actorEmail: normalizedActorEmail,
+          expiresAt: nextState.expiresAt ?? null,
+          activatedAt: new Date().toISOString(),
+        };
+        await SecureStore.setItemAsync(
+          MOBILE_SPOOF_STATE_STORAGE_KEY,
+          JSON.stringify(storedState)
+        );
+        spoofTokenRef.current = storedState.spoofToken;
+        setSpoofEmail(storedState.targetEmail);
+        setSpoofEmailInput(storedState.targetEmail);
+      } else {
+        await SecureStore.deleteItemAsync(MOBILE_SPOOF_STATE_STORAGE_KEY);
+        spoofTokenRef.current = null;
+        setSpoofEmail(null);
+        setSpoofEmailInput('');
+      }
+      setAccessTokenVersion(version => version + 1);
+      setWebViewReloadKey(version => version + 1);
+    },
+    [setAccessTokenVersion, setWebViewReloadKey]
+  );
+
+  const applySpoofing = useCallback(async () => {
+    if (!hasSession || !isAglitEmployee) {
+      return;
+    }
+    const normalized = normalizeSpoofEmail(spoofEmailInput);
+    if (!normalized) {
+      Alert.alert('Invalid email', 'Enter a valid email address to spoof.');
+      return;
+    }
+    try {
+      if (!publicSessionIdRef.current && !accessTokenRef.current) {
+        const refreshFn = refreshAccessTokenRef.current;
+        if (refreshFn) {
+          await refreshFn();
+        }
+      }
+      const actorHeaders = buildActorAuthHeadersForSpoofing();
+      if (
+        !actorHeaders.Authorization &&
+        !actorHeaders['X-Aglit-Authorization'] &&
+        !(actorHeaders.Cookie && actorHeaders['X-AGLIT-CSRF'])
+      ) {
+        throw new Error('Actor authentication expired. Sign in again and retry spoofing.');
+      }
+      const response = (await fetch(
+        `${API_BASE_URL.replace(/\/$/, '')}/spoof/current`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...actorHeaders,
+          },
+          body: JSON.stringify({ targetEmail: normalized }),
+        }
+      ).then(async res => ({
+        ok: res.ok,
+        status: res.status,
+        body: (await res.json().catch(() => null)) as
+          | {
+              success?: boolean;
+              spoofToken?: string;
+              expiresAt?: string | null;
+              actor?: { email?: string };
+              subject?: { email?: string };
+              error?: string;
+              message?: string;
+            }
+          | null,
+      }))) as {
+        ok: boolean;
+        status: number;
+        body:
+          | {
+              success?: boolean;
+              spoofToken?: string;
+              expiresAt?: string | null;
+              actor?: { email?: string };
+              subject?: { email?: string };
+              error?: string;
+              message?: string;
+            }
+          | null;
+      };
+      const payload = response.body;
+      if (!response.ok || !payload?.success || !payload.spoofToken || !payload.subject?.email) {
+        throw new Error(
+          payload?.error || payload?.message || `Failed to start spoofing (${response.status})`
+        );
+      }
+      await persistSpoofState({
+        spoofToken: payload.spoofToken,
+        targetEmail: payload.subject.email,
+        actorEmail: payload.actor?.email ?? userEmail,
+        expiresAt: payload.expiresAt ?? null,
+      });
+    } catch (error) {
+      Alert.alert(
+        'Spoofing failed',
+        error instanceof Error ? error.message : 'Failed to start spoofing.'
+      );
+    }
+  }, [
+    hasSession,
+    isAglitEmployee,
+    persistSpoofState,
+    spoofEmailInput,
+    userEmail,
+    accessTokenRef,
+    publicSessionIdRef,
+    refreshAccessTokenRef,
+    buildActorAuthHeadersForSpoofing,
+  ]);
+
+  const stopSpoofing = useCallback(async () => {
+    try {
+      if (spoofTokenRef.current) {
+        await fetch(`${API_BASE_URL.replace(/\/$/, '')}/spoof/current`, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${spoofTokenRef.current}`,
+            'X-Aglit-Authorization': `Bearer ${spoofTokenRef.current}`,
+          },
+        });
+      }
+    } catch (error) {
+      console.warn('[mobile-spoof] Failed to revoke spoof token:', error);
+    } finally {
+      await persistSpoofState(null);
+    }
+  }, [persistSpoofState]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const restoreSpoofing = async () => {
+      const stored = await SecureStore.getItemAsync(MOBILE_SPOOF_STATE_STORAGE_KEY).catch(() => null);
+      let parsedStored: unknown = null;
+      if (stored) {
+        try {
+          parsedStored = JSON.parse(stored);
+        } catch {
+          parsedStored = null;
+        }
+      }
+      const normalized = normalizeMobileSpoofState(parsedStored);
+      if (cancelled) {
+        return;
+      }
+      spoofTokenRef.current = normalized?.spoofToken ?? null;
+      setSpoofEmail(normalized?.targetEmail ?? null);
+      setSpoofEmailInput(normalized?.targetEmail ?? '');
+    };
+    void restoreSpoofing();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (hasSession || !spoofTokenRef.current) {
+      return;
+    }
+    void persistSpoofState(null);
+  }, [hasSession, persistSpoofState]);
+
+  useEffect(() => {
+    if (isAglitEmployee || !spoofEmail) {
+      return;
+    }
+    void persistSpoofState(null);
+  }, [isAglitEmployee, persistSpoofState, spoofEmail]);
+
+  useEffect(() => {
+    setAccountSettingsDrawerState({
+      isAglitEmployee,
+      spoofEmail,
+      spoofEmailInput,
+      setSpoofEmailInput,
+      applySpoofing,
+      stopSpoofing,
+    });
+  }, [
+    applySpoofing,
+    isAglitEmployee,
+    setAccountSettingsDrawerState,
+    spoofEmail,
+    spoofEmailInput,
+    stopSpoofing,
+  ]);
 
   const renderChatLoadingScreen = useCallback(
     () => (
@@ -502,7 +758,9 @@ function AppContent(): React.JSX.Element {
     buildSignedRequest,
   } = useMobileRemoteAuthTransport({
     accessTokenRef,
+    spoofTokenRef,
     oauthProviderRef,
+    publicSessionIdRef,
     csrfTokenRef,
     remoteSessionTokenRef,
     signingKeysRef,
@@ -535,6 +793,7 @@ function AppContent(): React.JSX.Element {
   useEffect(() => {
     remoteDevicesRef.current = remoteDevices;
   }, [remoteDevices]);
+  const [accessibleCompanyRoles, setAccessibleCompanyRoles] = useState<CompanyRoleRecord[]>([]);
   const activeRemoteDeviceShared = useMemo(() => {
     const activeDeviceId = activeRemoteDeviceId?.trim();
     if (!activeDeviceId) {
@@ -544,6 +803,60 @@ function AppContent(): React.JSX.Element {
       device => device.deviceId === activeDeviceId && device.shared === true
     );
   }, [activeRemoteDeviceId, remoteDevices]);
+  const mobilePublicApiClient = useMemo(() => createMobilePublicApiClient(API_BASE_URL), []);
+  useEffect(() => {
+    if (!hasSession) {
+      setAccessibleCompanyRoles([]);
+      return;
+    }
+
+    let cancelled = false;
+    const loadAccessibleCompanyRoles = async () => {
+      try {
+        const response = await mobilePublicApiClient.request('/companies/me/roles', {}, {
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders(),
+          },
+        });
+        if (!response.ok) {
+          if (!cancelled) {
+            setAccessibleCompanyRoles([]);
+          }
+          return;
+        }
+
+        const payload = await response.json().catch(() => null);
+        const roles = Array.isArray(payload?.roles)
+          ? (payload.roles as CompanyRoleRecord[])
+          : [];
+        if (!cancelled) {
+          console.log('[company-roles] Loaded accessible roles', {
+            count: roles.length,
+            sample: roles.slice(0, 5).map(role => ({
+              companyId: role.companyId ?? null,
+              organizationId: role.organizationId ?? null,
+              teamId: role.teamId ?? null,
+              scopeType: role.scopeType ?? null,
+              scopeId: role.scopeId ?? null,
+              role: role.role ?? null,
+            })),
+          });
+          setAccessibleCompanyRoles(roles);
+        }
+      } catch (error) {
+        console.warn('[company-roles] Failed to load accessible company roles:', error);
+        if (!cancelled) {
+          setAccessibleCompanyRoles([]);
+        }
+      }
+    };
+
+    void loadAccessibleCompanyRoles();
+    return () => {
+      cancelled = true;
+    };
+  }, [buildAuthHeaders, hasSession, mobilePublicApiClient]);
   useMobileProviderSettings({
     apiBaseUrl: API_BASE_URL,
     hasSession,
@@ -668,6 +981,7 @@ function AppContent(): React.JSX.Element {
     activeRemoteDeviceId,
     accessTokenVersion,
     accessTokenRef,
+    spoofTokenRef,
     remoteSessionTokenRef,
     remoteSessionIdRef,
     clientInstanceIdRef,
@@ -675,6 +989,7 @@ function AppContent(): React.JSX.Element {
     encryptionKeysRef,
     derivedAesKeyRef,
     userEmail,
+    spoofEmail,
     loadedChatTargetKey,
     remoteSessionCookieResetKey,
     openBuilderChat,
@@ -718,6 +1033,7 @@ function AppContent(): React.JSX.Element {
     refreshTimeoutRef,
     refreshTokenRef,
     accessExpiryRef,
+    publicSessionIdRef,
     csrfTokenRef,
     cancelPendingChatSchedule,
     pendingChatTargetRef,
@@ -773,6 +1089,7 @@ function AppContent(): React.JSX.Element {
     pendingXOAuthRequestRef,
     logAppEvent,
   });
+  clearAuthStateRef.current = clearAuthState;
   const { chatHtmlContent, chatHtmlTargetKey, prefetchChatHtml } = useMobileChatHtmlPrefetch({
     hasSession,
     activeChat,
@@ -808,14 +1125,12 @@ function AppContent(): React.JSX.Element {
     executeFileTool,
   } = useMobileToolExecutors({
     hasSession,
+    apiBaseUrl: API_BASE_URL,
+    buildAuthHeaders,
     refreshAccessTokenSafely,
     resolveAgentTarget,
     rootAgentId: ROOT_AGENT_ID,
     activeRemoteDeviceIdRef,
-    appendRemoteAccessDeviceId,
-    remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
-    buildSignedRequest,
-    decryptResponseData,
     handleAccountDeleted,
   });
 
@@ -851,6 +1166,7 @@ function AppContent(): React.JSX.Element {
     deviceSetupRequired: DEVICE_SETUP_REQUIRED,
     desktopUnreachable: DESKTOP_UNREACHABLE,
     connectionLost: CONNECTION_LOST,
+    hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
   });
 
   const { loadAgents, loadChats } = useMobileAgentsAndChats({
@@ -924,12 +1240,15 @@ function AppContent(): React.JSX.Element {
       setAvailableHomeReferences,
       setHomeWidgets,
       setHomeWidgetsLoading,
+      setAgentsError,
+      setChatsError,
       homeWidgetsRefreshInFlightRef,
       loadAgents,
       resolveAgentTarget,
       activeRemoteDeviceIdRef,
       remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
       rootAgentId: ROOT_AGENT_ID,
+      desktopUnreachable: DESKTOP_UNREACHABLE,
     });
 
   useHomePreferences({
@@ -972,6 +1291,7 @@ function AppContent(): React.JSX.Element {
     loadTasks,
     loadHomeReferences,
     loadHomeWidgets,
+    suppressAutoTwoFactorDialogRef,
     t,
   });
   const { openNavDrawer } = useMobileChatSearchNavigation({
@@ -1061,6 +1381,8 @@ function AppContent(): React.JSX.Element {
     hasSession,
     resolveAgentTarget,
     activeRemoteDeviceId,
+    activeRemoteDeviceShared,
+    accessibleCompanyRoles,
     activeRemoteDeviceIdRef,
     activeChat,
     warmingChatTarget,
@@ -1141,6 +1463,7 @@ function AppContent(): React.JSX.Element {
     agentsError,
     chatsError,
     accessTokenRef,
+    clearAuthStateRef,
     buildAuthHeaders,
     clientInstanceIdRef,
     generateNonce,
@@ -1182,6 +1505,7 @@ function AppContent(): React.JSX.Element {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
+    suppressAutoTwoFactorDialogRef,
   });
 
   const { homeBuildShortcuts } = useMobileBuildShortcuts({
@@ -1211,6 +1535,7 @@ function AppContent(): React.JSX.Element {
     chatLandingPreviewImageHeaders,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
+    rootAgentId: ROOT_AGENT_ID,
     hasUserSelectedChatLandingAglitRef,
     setSelectedChatLandingAglitId,
     setSelectedHomeScopeValue,
@@ -1403,40 +1728,6 @@ function AppContent(): React.JSX.Element {
     onOpenPrivacy: handlePrivacyPress,
   });
 
-  useNewChatPageState({
-    sectionMaxWidth,
-    windowHeight,
-    chatLandingTitleLabel,
-    chatLandingDescription,
-    canCycleWorkspaceAgents,
-    cycleWorkspaceAgent,
-    chatLandingThemeStyles,
-    chatLandingDraft,
-    setChatLandingDraft,
-    selectedChatLandingAgentName,
-    chatLandingComposerPlaceholder,
-    chatLandingSubmitting,
-    openChatLandingAgent,
-    handleSubmitChatLanding,
-    chatLandingDisplayedSuggestionItems,
-    chatLandingPrimaryMusicPreview,
-    chatLandingMusicPreviews,
-    chatLandingPreviewImageHeaders,
-    ignoreSuggestionPressUntilRef,
-    setMainScrollEnabled,
-    appendChatLandingSuggestionBatch,
-    chatLandingUseWorkspaceTaskRailOnly,
-    chatLandingRefreshingSuggestions,
-    hasActiveChatLandingPersonalizationRun,
-    chatLandingPersonalizeDialogOpen,
-    setChatLandingPersonalizeDialogOpen,
-    handleShuffleChatLandingSuggestions,
-    handlePersonalizeChatLandingSuggestions,
-    agentsError,
-    chatsError,
-    openTwoFactorDialogForDevice,
-  });
-
   useHomePageState({
     sectionMaxWidth,
     scopedHomeWidgets,
@@ -1490,7 +1781,43 @@ function AppContent(): React.JSX.Element {
   });
 
   const mainPageContent =
-    selectedMainSection === 'chat' ? <MobileNewChatPage /> : <MobileHomePage />;
+    selectedMainSection === 'chat' ? (
+      <MobileNewChatPage
+        sectionMaxWidth={sectionMaxWidth}
+        windowHeight={windowHeight}
+        chatLandingTitleLabel={chatLandingTitleLabel}
+        chatLandingDescription={chatLandingDescription}
+        canCycleWorkspaceAgents={canCycleWorkspaceAgents}
+        cycleWorkspaceAgent={cycleWorkspaceAgent}
+        chatLandingThemeStyles={chatLandingThemeStyles}
+        chatLandingDraft={chatLandingDraft}
+        setChatLandingDraft={setChatLandingDraft}
+        selectedChatLandingAgentName={selectedChatLandingAgentName}
+        chatLandingComposerPlaceholder={chatLandingComposerPlaceholder}
+        chatLandingSubmitting={chatLandingSubmitting}
+        openChatLandingAgent={openChatLandingAgent}
+        handleSubmitChatLanding={handleSubmitChatLanding}
+        chatLandingDisplayedSuggestionItems={chatLandingDisplayedSuggestionItems}
+        chatLandingPrimaryMusicPreview={chatLandingPrimaryMusicPreview}
+        chatLandingMusicPreviews={chatLandingMusicPreviews}
+        chatLandingPreviewImageHeaders={chatLandingPreviewImageHeaders}
+        ignoreSuggestionPressUntilRef={ignoreSuggestionPressUntilRef}
+        setMainScrollEnabled={setMainScrollEnabled}
+        appendChatLandingSuggestionBatch={appendChatLandingSuggestionBatch}
+        chatLandingUseWorkspaceTaskRailOnly={chatLandingUseWorkspaceTaskRailOnly}
+        chatLandingRefreshingSuggestions={chatLandingRefreshingSuggestions}
+        hasActiveChatLandingPersonalizationRun={hasActiveChatLandingPersonalizationRun}
+        chatLandingPersonalizeDialogOpen={chatLandingPersonalizeDialogOpen}
+        setChatLandingPersonalizeDialogOpen={setChatLandingPersonalizeDialogOpen}
+        handleShuffleChatLandingSuggestions={handleShuffleChatLandingSuggestions}
+        handlePersonalizeChatLandingSuggestions={handlePersonalizeChatLandingSuggestions}
+        agentsError={agentsError}
+        chatsError={chatsError}
+        openTwoFactorDialogForDevice={openTwoFactorDialogForDevice}
+      />
+    ) : (
+      <MobileHomePage />
+    );
   const dialogs = (
     <>
       <MobileChatHistoryDrawer />

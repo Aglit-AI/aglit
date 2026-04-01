@@ -61,6 +61,12 @@ export function MobileAccountDrawerPanel(props: any) {
     setShowLanguageDropdown,
     languagePreference,
     handleLanguageChange,
+    isAglitEmployee,
+    spoofEmail,
+    spoofEmailInput,
+    setSpoofEmailInput,
+    applySpoofing,
+    stopSpoofing,
     isClearingSessionData,
     confirmClearSessionData,
     isDeletingAccount,
@@ -126,6 +132,12 @@ export function MobileAccountDrawerPanel(props: any) {
       setShowLanguageDropdown={setShowLanguageDropdown}
       languagePreference={languagePreference}
       onLanguageChange={handleLanguageChange}
+      isAglitEmployee={isAglitEmployee}
+      spoofEmail={spoofEmail}
+      spoofEmailInput={spoofEmailInput}
+      setSpoofEmailInput={setSpoofEmailInput}
+      onApplySpoofing={applySpoofing}
+      onStopSpoofing={stopSpoofing}
       isClearingSessionData={isClearingSessionData}
       onClearSessionData={confirmClearSessionData}
       isDeletingAccount={isDeletingAccount}

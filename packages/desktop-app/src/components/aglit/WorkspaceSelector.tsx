@@ -1,6 +1,6 @@
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { SecureImage } from '@/components/shared/SecureMedia';
-import { getScopedPackageResourceUrl } from '@/config/api';
+import { getDesktopLocalPackageResourceUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -135,10 +135,7 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
   if (!rawLogo || !workspaceId) {
     return null;
   }
-  return getScopedPackageResourceUrl(
-    buildWorkspaceReferenceIconPath(workspaceId, { logo: rawLogo }),
-    workspaceId
-  );
+  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId, { logo: rawLogo }));
 };
 
 const DefaultWorkspaceIcon = ({ className }: { className: string }) => (

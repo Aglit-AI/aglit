@@ -2,7 +2,11 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { REMOTE_ACCESS_PREFIXES, RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
+import {
+  REMOTE_ACCESS_PREFIXES,
+  RuntimeApiEndpoint,
+  requestRuntimeApi,
+} from '@aglit-ai/types';
 import { Loader2, Smartphone } from 'lucide-react';
 
 import App from '../App';
@@ -195,7 +199,6 @@ export function RemoteWorkspacePage() {
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
   const [error, setError] = useState<string | null>(null);
-
   const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
@@ -627,11 +630,7 @@ export function RemoteWorkspacePage() {
           onDownloadClick={handleMobileAppDownloadClick}
         />
       ) : null}
-      <ApiKeyLoginDialog
-        isOpen={showLoginDialog}
-        onSuccess={handleLoginSuccess}
-        authMode={publicAuthMode}
-      />
+      <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} authMode={publicAuthMode} />
       {isInitializing && !isAuthenticated ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-slate-300">

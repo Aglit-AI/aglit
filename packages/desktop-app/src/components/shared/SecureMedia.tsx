@@ -53,6 +53,20 @@ const ASSET_PROCESSING_STATUS = 202;
 const DEFAULT_ASSET_RETRY_DELAY_MS = 1000;
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1']);
 
+const isDesktopLocalShell = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const pathname = window.location?.pathname || '';
+  return (
+    Boolean((window as { electronAPI?: unknown }).electronAPI) &&
+    !pathname.startsWith('/remote-access/') &&
+    !pathname.startsWith('/public-') &&
+    !isRemotePublicChatPagePath(pathname) &&
+    !isRemoteWorkspacePagePath(pathname)
+  );
+};
+
 export const APP_SCHEME =
   import.meta.env.VITE_APP_SCHEME || (import.meta.env.DEV ? 'aglit-ai-dev' : 'aglit-ai');
 export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;
@@ -89,6 +103,9 @@ type SessionAssetHostFileContext = {
 };
 
 function getRemoteMediaScope(): RemoteMediaScope {
+  if (isDesktopLocalShell()) {
+    return null;
+  }
   return getResolvedRemoteAccessScope();
 }
 
@@ -188,6 +205,10 @@ const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
 
 export function resolveScopedSecureMediaUrl(url: string | undefined): string | undefined {
   if (!url) {
+    return url;
+  }
+
+  if (isDesktopLocalShell()) {
     return url;
   }
 

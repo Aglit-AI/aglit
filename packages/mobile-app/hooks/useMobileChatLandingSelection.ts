@@ -260,6 +260,8 @@ export function useMobileChatLandingSelection(props: any) {
   const {
     agents,
     availableHomeReferences,
+    activeRemoteDeviceShared,
+    accessibleCompanyRoles,
     rootAgentId,
     rootAgentName,
     rootAgentTagline,
@@ -314,6 +316,8 @@ export function useMobileChatLandingSelection(props: any) {
   } = useMobileChatLandingWorkspaceSelector({
     agents,
     availableHomeReferences,
+    activeRemoteDeviceShared,
+    accessibleCompanyRoles,
     rootChatLandingAssistant,
     rootAgentId,
     rootAgentName,

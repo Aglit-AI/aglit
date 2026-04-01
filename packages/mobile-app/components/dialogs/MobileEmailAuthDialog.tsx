@@ -135,12 +135,9 @@ export function MobileEmailAuthDialog({
                           {isSigningIn ? 'SENDING' : 'RESEND'}
                         </Text>
                       </TouchableOpacity>
-                    </View>
+                  </View>
                   <TextInput
-                    style={[
-                      styles.twoFactorCodeInput,
-                      verificationCode.length === 0 && styles.twoFactorCodeInputPlaceholder,
-                    ]}
+                    style={styles.twoFactorCodeInput}
                     value={verificationCode}
                     onChangeText={onVerificationCodeChange}
                     placeholder={verificationCodePlaceholder}

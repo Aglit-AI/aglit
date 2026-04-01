@@ -10,9 +10,11 @@ const BIOMETRIC_AUTH_TIMEOUT_MS = 15000;
 
 export function useMobileBiometricGate({
   hasSession,
+  isRestoringSession,
   t,
 }: {
   hasSession: boolean;
+  isRestoringSession: boolean;
   t: (...args: any[]) => string;
 }) {
   const [isBiometricUnlocked, setIsBiometricUnlocked] = useState(
@@ -27,6 +29,7 @@ export function useMobileBiometricGate({
   const biometricInitialAttemptedRef = useRef(false);
   const biometricAutoRetryBlockedRef = useRef(false);
   const lastBiometricUnlockRef = useRef<number | null>(null);
+  const previousHasSessionRef = useRef(hasSession);
 
   const clearBiometricTimer = useCallback(() => {
     if (biometricTimerRef.current) {
@@ -134,6 +137,15 @@ export function useMobileBiometricGate({
           return true;
         }
 
+        // Avoid freezing the UI on automatic passcode-only prompts, which often time out in dev/simulator.
+        if (!isManual && hasDeviceCredential && !hasBiometrics) {
+          setIsBiometricUnlocked(true);
+          setBiometricError(null);
+          biometricAutoRetryBlockedRef.current = false;
+          lastBiometricUnlockRef.current = Date.now();
+          return true;
+        }
+
         const result = await authenticateBiometricWithTimeout({
           promptMessage: hasBiometrics ? BIOMETRIC_PROMPT_TITLE : 'Enter device PIN',
           fallbackLabel: 'Use Passcode',
@@ -188,6 +200,8 @@ export function useMobileBiometricGate({
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
       return;
     }
+    const hadSession = previousHasSessionRef.current;
+    previousHasSessionRef.current = hasSession;
     if (!hasSession) {
       biometricInitialAttemptedRef.current = false;
       biometricAutoRetryBlockedRef.current = false;
@@ -198,6 +212,14 @@ export function useMobileBiometricGate({
         clearTimeout(biometricInitialTimerRef.current);
         biometricInitialTimerRef.current = null;
       }
+      return;
+    }
+    if (!hadSession && !isRestoringSession) {
+      lastBiometricUnlockRef.current = Date.now();
+      setIsBiometricUnlocked(true);
+      setBiometricError(null);
+      biometricAutoRetryBlockedRef.current = false;
+      biometricInitialAttemptedRef.current = false;
       return;
     }
     if (biometricInitialAttemptedRef.current) {
@@ -220,7 +242,7 @@ export function useMobileBiometricGate({
         biometricInitialTimerRef.current = null;
       }
     };
-  }, [hasSession, requestBiometricUnlock]);
+  }, [hasSession, isRestoringSession, requestBiometricUnlock]);
 
   useEffect(() => {
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {

@@ -786,7 +786,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     src: frameSrc,
     value: currentFrame,
     isPending: framePending,
-  } = useBufferedImageSwap(desiredFrameSrc, selectedFrame);
+  } = useBufferedImageSwap(desiredFrameSrc, selectedFrame, {
+    resetKey: `${sessionId ?? 'unknown-session'}:${streamId ?? 'unknown-stream'}`,
+  });
   const [failedFramePaths, setFailedFramePaths] = useState<string[]>([]);
   const displayedFramePath = currentFrame?.path ?? null;
   const displayedFrameFailed =

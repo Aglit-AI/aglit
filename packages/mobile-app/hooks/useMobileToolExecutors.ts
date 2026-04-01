@@ -1,48 +1,52 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
+import type { ToolExecutionRequest, ToolExecutionResponse } from '@aglit-ai/types';
+import type { PublicApiRoutePath } from '@aglit-ai/public-api-client';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileToolExecutors(props: any) {
+  const toolExecuteRoute = '/users/me/agents/:agentId/tools/execute' as PublicApiRoutePath;
   const {
     hasSession,
+    apiBaseUrl,
+    buildAuthHeaders,
     refreshAccessTokenSafely,
     resolveAgentTarget,
     rootAgentId,
     activeRemoteDeviceIdRef,
-    appendRemoteAccessDeviceId,
-    remoteAccessApiUrl,
-    buildSignedRequest,
-    decryptResponseData,
     handleAccountDeleted,
   } = props;
+  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
-  const parseToolExecutionResult = useCallback(
-    (payload: unknown): Record<string, unknown> | null => {
+  const parseToolExecutionResult = useCallback((payload: unknown): Record<string, unknown> | null => {
+    if (!payload || typeof payload !== 'object') {
+      return null;
+    }
+    return payload as Record<string, unknown>;
+  }, []);
+
+  const normalizeStructuredToolResult = useCallback(
+    (payload: Record<string, unknown>): Record<string, unknown> => {
       const toRecord = (value: unknown): Record<string, unknown> | null =>
         value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-      const hasMeaningfulKeys = (
-        value: Record<string, unknown> | null
-      ): value is Record<string, unknown> => Boolean(value && Object.keys(value).length > 0);
-      const isToolResultRecord = (
-        value: Record<string, unknown> | null
-      ): value is Record<string, unknown> =>
-        Boolean(
-          value &&
-          (typeof value.success === 'boolean' ||
-            typeof value.isError === 'boolean' ||
-            Array.isArray(value.content) ||
-            hasMeaningfulKeys(toRecord(value._meta)))
-        );
-      const parseTextContent = (value: unknown): Record<string, unknown> | null => {
-        if (!Array.isArray(value)) {
+      const parseJsonRecordString = (value: unknown): Record<string, unknown> | null => {
+        if (typeof value !== 'string') {
           return null;
         }
-        for (const item of value) {
-          const record = toRecord(item);
-          const text = typeof record?.text === 'string' ? record.text : null;
-          if (!text || record?.type !== 'text') {
-            continue;
+        const trimmed = value.trim();
+        if (!trimmed) {
+          return null;
+        }
+        const candidates = [trimmed];
+        const successPrefix = 'Tool execution successful:';
+        if (trimmed.startsWith(successPrefix)) {
+          const stripped = trimmed.slice(successPrefix.length).trim();
+          if (stripped) {
+            candidates.push(stripped);
           }
+        }
+        for (const candidate of candidates) {
           try {
-            const parsed = JSON.parse(text);
+            const parsed = JSON.parse(candidate);
             const parsedRecord = toRecord(parsed);
             if (parsedRecord) {
               return parsedRecord;
@@ -53,59 +57,38 @@ export function useMobileToolExecutors(props: any) {
         }
         return null;
       };
-
-      const topLevel = toRecord(payload);
-      if (!topLevel) {
+      const parseTextContent = (value: unknown): Record<string, unknown> | null => {
+        if (!Array.isArray(value)) {
+          return null;
+        }
+        for (const item of value) {
+          const record = toRecord(item);
+          if (record?.type !== 'text' || typeof record.text !== 'string') {
+            continue;
+          }
+          const parsed = parseJsonRecordString(record.text);
+          if (parsed) {
+            return parsed;
+          }
+        }
         return null;
-      }
+      };
 
-      const resultRecord = toRecord(topLevel.result);
-      const metaRecord = toRecord(resultRecord?._meta);
-      const metaResultRecord = toRecord(metaRecord?.result);
-      const resultContent = resultRecord ? resultRecord.content : undefined;
-      if (hasMeaningfulKeys(metaResultRecord)) {
-        return metaResultRecord;
-      }
+      const resultRecord = toRecord(payload.result) ?? payload;
+      const metaRecord = toRecord(resultRecord._meta);
+      const metaResultRecord =
+        toRecord(metaRecord?.result) ??
+        parseJsonRecordString(metaRecord?.result) ??
+        toRecord(toRecord(metaRecord?.structuredResponse)?.result) ??
+        parseJsonRecordString(toRecord(metaRecord?.structuredResponse)?.result);
+      const textRecord = parseTextContent(resultRecord.content);
 
-      if (isToolResultRecord(resultRecord)) {
-        return resultRecord;
-      }
-
-      if (metaRecord && typeof metaRecord.success === 'boolean') {
-        return metaRecord;
-      }
-
-      const contentRecord = parseTextContent(resultContent);
-      if (contentRecord) {
-        return contentRecord;
-      }
-
-      const topMetaRecord = toRecord(topLevel._meta);
-      const topMetaResultRecord = toRecord(topMetaRecord?.result);
-      const topLevelContent = topLevel.content;
-      if (hasMeaningfulKeys(topMetaResultRecord)) {
-        return topMetaResultRecord;
-      }
-
-      if (isToolResultRecord(topLevel)) {
-        return topLevel;
-      }
-
-      if (topMetaRecord && typeof topMetaRecord.success === 'boolean') {
-        return topMetaRecord;
-      }
-
-      const topContentRecord = parseTextContent(topLevelContent);
-      if (topContentRecord) {
-        return topContentRecord;
-      }
-
-      return topLevel;
+      return metaResultRecord ?? metaRecord ?? textRecord ?? resultRecord;
     },
     []
   );
 
-  const executeTool = useCallback(
+  const executeToolEnvelope = useCallback(
     async (
       toolName: 'p1_task' | 'p1_chat' | 'p1_agent' | 'p1_system' | 'p1_file',
       args: Record<string, unknown>,
@@ -120,13 +103,9 @@ export function useMobileToolExecutors(props: any) {
 
       const executeOnce = async (): Promise<Response> => {
         const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
-        const toolUrl = appendRemoteAccessDeviceId(
-          `${remoteAccessApiUrl}/agents/${encodeURIComponent(
-            resolvedAgent.baseAgentId
-          )}/tools/execute`,
-          resolvedAgent.deviceId
-        );
-        const requestPayload = {
+        const requestPayload: ToolExecutionRequest = {
+          jsonrpc: '2.0',
+          id: `mobile-${toolName}-${Date.now().toString(36)}`,
           params: {
             name: toolName,
             arguments: {
@@ -135,15 +114,20 @@ export function useMobileToolExecutors(props: any) {
             },
           },
         };
-        const signedRequest = buildSignedRequest('POST', requestPayload, {
-          encrypt: true,
-        });
-        return fetch(toolUrl, {
-          method: 'POST',
-          headers: signedRequest.headers,
-          credentials: 'include',
-          body: signedRequest.body,
-        });
+        return await publicApiClient.request(
+          toolExecuteRoute,
+          {
+            agentId: resolvedAgent.baseAgentId,
+            request: requestPayload,
+            ...(resolvedAgent.deviceId ? { remoteDeviceId: resolvedAgent.deviceId } : {}),
+          },
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders(),
+            },
+          }
+        );
       };
 
       let response = await executeOnce();
@@ -165,9 +149,23 @@ export function useMobileToolExecutors(props: any) {
         throw error;
       }
 
-      const rawData = await response.json();
-      const decryptedData = decryptResponseData(rawData);
-      const parsedResult = parseToolExecutionResult(decryptedData);
+      const rawData = (await response.json()) as ToolExecutionResponse;
+      if (rawData.error) {
+        throw new Error(rawData.error.message || requestLabel);
+      }
+      const resultRecord =
+        rawData.result && typeof rawData.result === 'object'
+          ? (rawData.result as Record<string, unknown>)
+          : null;
+      if (resultRecord?.isError === true && allowIsError) {
+        const detail =
+          Array.isArray(resultRecord.content) &&
+          typeof (resultRecord.content[0] as { text?: unknown } | undefined)?.text === 'string'
+            ? ((resultRecord.content[0] as { text: string }).text ?? null)
+            : null;
+        throw new Error(detail || requestLabel);
+      }
+      const parsedResult = parseToolExecutionResult(rawData);
       if (!parsedResult) {
         throw new Error(`Invalid ${toolName} response`);
       }
@@ -179,28 +177,57 @@ export function useMobileToolExecutors(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      appendRemoteAccessDeviceId,
-      buildSignedRequest,
-      decryptResponseData,
+      apiBaseUrl,
+      buildAuthHeaders,
       handleAccountDeleted,
       hasSession,
       parseToolExecutionResult,
+      publicApiClient,
       refreshAccessTokenSafely,
-      remoteAccessApiUrl,
       resolveAgentTarget,
       rootAgentId,
+      toolExecuteRoute,
     ]
+  );
+
+  const executeStructuredTool = useCallback(
+    async (
+      toolName: 'p1_task' | 'p1_chat' | 'p1_agent' | 'p1_system',
+      args: Record<string, unknown>,
+      reason: string,
+      missingSessionMessage: string,
+      requestLabel: string,
+      allowIsError = true
+    ) => {
+      const envelope = await executeToolEnvelope(
+        toolName,
+        args,
+        reason,
+        missingSessionMessage,
+        requestLabel,
+        allowIsError
+      );
+      return normalizeStructuredToolResult(envelope);
+    },
+    [executeToolEnvelope, normalizeStructuredToolResult]
   );
 
   const executeTaskTool = useCallback(
     async (args: Record<string, unknown>, reason: string) =>
-      executeTool('p1_task', args, reason, 'Sign in to run tasks.', 'Task action failed', true),
-    [executeTool]
+      executeStructuredTool(
+        'p1_task',
+        args,
+        reason,
+        'Sign in to run tasks.',
+        'Task action failed',
+        true
+      ),
+    [executeStructuredTool]
   );
 
   const executeChatTool = useCallback(
     async (args: Record<string, unknown>, reason: string) =>
-      executeTool(
+      executeStructuredTool(
         'p1_chat',
         args,
         reason,
@@ -208,12 +235,12 @@ export function useMobileToolExecutors(props: any) {
         'Chat action failed',
         true
       ),
-    [executeTool]
+    [executeStructuredTool]
   );
 
   const executeAgentTool = useCallback(
     async (args: Record<string, unknown>, reason: string) =>
-      executeTool(
+      executeStructuredTool(
         'p1_agent',
         args,
         reason,
@@ -221,12 +248,12 @@ export function useMobileToolExecutors(props: any) {
         'Agent action failed',
         true
       ),
-    [executeTool]
+    [executeStructuredTool]
   );
 
   const executeSystemTool = useCallback(
     async (args: Record<string, unknown>, reason: string) =>
-      executeTool(
+      executeStructuredTool(
         'p1_system',
         args,
         reason,
@@ -234,12 +261,12 @@ export function useMobileToolExecutors(props: any) {
         'System action failed',
         false
       ),
-    [executeTool]
+    [executeStructuredTool]
   );
 
   const executeFileTool = useCallback(
     async (args: Record<string, unknown>, reason: string) =>
-      executeTool(
+      executeToolEnvelope(
         'p1_file',
         args,
         reason,
@@ -247,10 +274,11 @@ export function useMobileToolExecutors(props: any) {
         'File action failed',
         true
       ),
-    [executeTool]
+    [executeToolEnvelope]
   );
 
   return {
+    normalizeStructuredToolResult,
     parseToolExecutionResult,
     executeTaskTool,
     executeChatTool,

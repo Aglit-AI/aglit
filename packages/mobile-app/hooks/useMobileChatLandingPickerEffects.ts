@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 
 import { useMobileMainSectionStore } from '../stores/mobile-main-section-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
+import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 
 export function useMobileChatLandingPickerEffects(props: any) {
   const {
@@ -38,7 +39,16 @@ export function useMobileChatLandingPickerEffects(props: any) {
     const preferredOption =
       chatLandingAglitOptions.find((option: any) => option.id === preferredChatLandingAglitId) ??
       null;
-    if (!hasSelectedOption) {
+    const shouldAdoptPreferredWorkspace =
+      Boolean(preferredOption) &&
+      preferredOption.id !== selectedChatLandingAglitId &&
+      (!hasUserSelectedChatLandingAglitRef.current ||
+        !selectedChatLandingAglitId ||
+        selectedChatLandingAglitId === DEFAULT_CHAT_LANDING_AGLIT_ID) &&
+      (!hasSelectedOption ||
+        !selectedChatLandingAglitId ||
+        selectedChatLandingAglitId === DEFAULT_CHAT_LANDING_AGLIT_ID);
+    if (!hasSelectedOption || shouldAdoptPreferredWorkspace) {
       hasUserSelectedChatLandingAglitRef.current = false;
       setSelectedChatLandingAglitId(preferredChatLandingAglitId);
       if (preferredOption) {

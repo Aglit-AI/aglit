@@ -120,11 +120,22 @@ export function useMobileAgentsAndChats(props: any) {
 
       if (!response.ok) {
         if (response.status === 404) {
+          console.warn('[loadAgents] Ignoring 404 from agents list for current device context', {
+            activeDeviceId: activeRemoteDeviceIdRef.current,
+            reason: errorBody?.reason ?? null,
+            message: errorBody?.message ?? null,
+          });
           setAgents([]);
-          setAgentsError(desktopUnreachable);
+          setAgentsError(null);
           return;
         }
         if (response.status >= 500) {
+          console.warn('[loadAgents] Marking desktop unreachable after server error', {
+            status: response.status,
+            activeDeviceId: activeRemoteDeviceIdRef.current,
+            reason: errorBody?.reason ?? null,
+            message: errorBody?.message ?? null,
+          });
           setAgents([]);
           setAgentsError(desktopUnreachable);
           return;
@@ -378,20 +389,35 @@ export function useMobileAgentsAndChats(props: any) {
 
         if (!response.ok) {
           if (response.status === 404) {
+            console.warn('[loadChats] Ignoring 404 from chats list for current device context', {
+              activeDeviceId: activeRemoteDeviceIdRef.current,
+              attemptedDeviceId,
+              reason: errorBody?.reason ?? null,
+              message: errorBody?.message ?? null,
+              incremental,
+            });
             if (!incremental) {
               setChats([]);
               setTotalChatCount(0);
-              setChatsError(desktopUnreachable);
+              setChatsError(null);
             }
             logAppEvent('chat_list_load_failed', {
               fetch_limit: effectiveLimit,
               incremental,
               status_code: response.status,
-              error_type: 'desktop_unreachable',
+              error_type: 'empty_chat_list',
             });
             return;
           }
           if (response.status >= 500) {
+            console.warn('[loadChats] Marking desktop unreachable after server error', {
+              status: response.status,
+              activeDeviceId: activeRemoteDeviceIdRef.current,
+              attemptedDeviceId,
+              reason: errorBody?.reason ?? null,
+              message: errorBody?.message ?? null,
+              incremental,
+            });
             if (!incremental) {
               setChats([]);
               setTotalChatCount(0);

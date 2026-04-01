@@ -118,6 +118,9 @@ import type {
   ChatDialogWorkspaceBrandingScope,
   StreamPreferences,
 } from './types';
+
+const isElectronDesktopShell = (): boolean =>
+  typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 import { useAutoApproveHandler, useAutoApproveSync } from './useAutoApproveHandler';
 import { useAvatarOverlay } from './useAvatarOverlay';
 import { useChatDialogLiveStreamsView } from './useChatDialogLiveStreamsView';
@@ -2957,10 +2960,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const llmChunkSessionRef = useRef<string | null>(null);
 
   const [windowFocused, setWindowFocused] = useState(() =>
-    typeof document !== 'undefined' ? document.hasFocus() : true
+    isElectronDesktopShell() ? true : typeof document !== 'undefined' ? document.hasFocus() : true
   );
 
   useEffect(() => {
+    if (isElectronDesktopShell()) {
+      setWindowFocused(true);
+      return;
+    }
     const handleFocus = () => setWindowFocused(true);
     const handleBlur = () => setWindowFocused(false);
     const handleVisibilityChange = () => {

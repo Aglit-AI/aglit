@@ -398,8 +398,8 @@ const DeviceRegistrationOverviewTab: React.FC<{
   return (
     <div className="space-y-6 py-6">
       <DetailSectionCard
-        title="Registration scope"
-        description="How this device is published for remote access."
+        title="Shared scope"
+        description="Where this device is shared for remote access."
       >
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-lg font-semibold text-blue-100">
@@ -409,8 +409,8 @@ const DeviceRegistrationOverviewTab: React.FC<{
           <div className="rounded-2xl border border-slate-800/60 bg-slate-950/60 p-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <InfoRow
-                label="Registration"
-                value={registration.registrationType === 'personal' ? 'Personal' : 'Scoped'}
+                label="Share type"
+                value={registration.registrationType === 'personal' ? 'Personal' : 'Scoped share'}
               />
               <InfoRow label="Status" value={registration.enabled ? 'Enabled' : 'Disabled'} />
               {registration.scopeType ? (
@@ -569,6 +569,7 @@ export function SecuritySessionsPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [revokingDeviceShareId, setRevokingDeviceShareId] = useState<string | null>(null);
   const [revokingAll, setRevokingAll] = useState(false);
   const [cancellingChallengeId, setCancellingChallengeId] = useState<string | null>(null);
   const [showSessionDocs, setShowSessionDocs] = useState(false);
@@ -576,6 +577,8 @@ export function SecuritySessionsPage() {
   const [showRegisterDeviceDialog, setShowRegisterDeviceDialog] = useState(false);
   const [registerDeviceError, setRegisterDeviceError] = useState<string | null>(null);
   const [registerDeviceBusy, setRegisterDeviceBusy] = useState(false);
+  const [deviceNameDraft, setDeviceNameDraft] = useState('');
+  const [deviceNameSaving, setDeviceNameSaving] = useState(false);
   const [scopeType, setScopeType] = useState<RemoteDeviceScopeType>('company');
   const [scopeCompanyId, setScopeCompanyId] = useState('');
   const [scopeOrganizationId, setScopeOrganizationId] = useState('');
@@ -737,6 +740,13 @@ export function SecuritySessionsPage() {
   useEffect(() => {
     void refreshRegistrationContext();
   }, [refreshRegistrationContext]);
+
+  useEffect(() => {
+    if (!showRegisterDeviceDialog) {
+      return;
+    }
+    setDeviceNameDraft(remoteUserAccessStatus?.deviceName || '');
+  }, [remoteUserAccessStatus?.deviceName, showRegisterDeviceDialog]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -989,8 +999,20 @@ export function SecuritySessionsPage() {
     scopeType,
   ]);
 
-  const allItems = useMemo<SecurityListItem[]>(() => [...sessions, ...deviceRegistrations], [
-    deviceRegistrations,
+  const currentDeviceShares = useMemo(
+    () =>
+      remoteUserAccessStatus?.deviceId
+        ? deviceRegistrations.filter(
+            item =>
+              item.registration.registrationType === 'scoped' &&
+              item.registration.deviceId === remoteUserAccessStatus.deviceId
+          )
+        : [],
+    [deviceRegistrations, remoteUserAccessStatus?.deviceId]
+  );
+
+  const allItems = useMemo<SecurityListItem[]>(() => [...sessions, ...currentDeviceShares], [
+    currentDeviceShares,
     sessions,
   ]);
 
@@ -1043,10 +1065,10 @@ export function SecuritySessionsPage() {
       },
       {
         id: 'devices',
-        label: 'Registered devices',
+        label: 'Companies, orgs, or teams this device is shared with',
         items: deviceSectionItems,
       },
-    ].filter(section => section.items.length > 0);
+    ];
   }, [filteredItems]);
 
   // Clear selection if it no longer exists, but don't auto-select
@@ -1069,9 +1091,9 @@ export function SecuritySessionsPage() {
     async (sessionId: string) => {
       setRevokingSessionId(sessionId);
       try {
-      const response = await typedApi.delete('/system/security/remote-sessions/{sessionId}', {
-        params: { sessionId },
-      });
+        const response = await typedApi.delete('/system/security/remote-sessions/{sessionId}', {
+          params: { sessionId },
+        });
 
         if (!response?.success || !response.summary) {
           throw new Error('Failed to revoke session');
@@ -1132,15 +1154,142 @@ export function SecuritySessionsPage() {
     }
   }, [applySummary, t]);
 
+  const handleRevokeScopedDevice = useCallback(
+    async (registration: RemoteDeviceRegistrationRecord) => {
+      if (
+        registration.registrationType !== 'scoped' ||
+        !registration.scopeType ||
+        !registration.scopeId
+      ) {
+        return;
+      }
+
+      const confirmed =
+        typeof window === 'undefined'
+          ? true
+          : window.confirm(
+              `Revoke this device's shared access for ${formatRegistrationScopeLabel(registration)}?`
+            );
+      if (!confirmed) {
+        return;
+      }
+
+      const itemId = `device:${registration.registrationType}:${registration.scopeType}:${registration.scopeId}:${registration.deviceId}`;
+      setRevokingDeviceShareId(itemId);
+      try {
+        const revokePath = `/oauth/remote-devices/scoped?deviceId=${encodeURIComponent(
+          registration.deviceId
+        )}&scopeType=${encodeURIComponent(registration.scopeType)}&scopeId=${encodeURIComponent(
+          registration.scopeId
+        )}`;
+        const response = await typedApi.call<{
+          success?: boolean;
+          error?: string;
+          message?: string;
+        }>({
+          method: 'DELETE',
+          path: revokePath,
+        });
+
+        if (!response?.success) {
+          throw new Error(
+            response?.error || response?.message || 'Failed to revoke shared device access'
+          );
+        }
+
+        await refreshRemoteDeviceRegistrations();
+      } catch (err) {
+        console.error('❌ Failed to revoke scoped remote device:', err);
+        alert(err instanceof Error ? err.message : 'Failed to revoke shared device access');
+      } finally {
+        setRevokingDeviceShareId(null);
+      }
+    },
+    [refreshRemoteDeviceRegistrations]
+  );
+
+  const persistRemoteDeviceName = useCallback(
+    async (nextDeviceNameRaw: string): Promise<string> => {
+      const nextDeviceName = nextDeviceNameRaw.trim();
+      if (!nextDeviceName) {
+        throw new Error('Device name is required.');
+      }
+
+      const localStatus = remoteUserAccessStatus;
+      setDeviceNameSaving(true);
+      try {
+        const settingsResponse = await typedApi.call<{ success?: boolean; error?: string }>({
+          method: 'PUT',
+          path: '/system/user-settings',
+          body: {
+            remoteAccessDeviceName: nextDeviceName,
+          },
+        });
+
+        if (!settingsResponse?.success) {
+          throw new Error(settingsResponse?.error || 'Failed to save device name');
+        }
+
+        if (localStatus?.deviceId && localStatus.tunnelUrl) {
+          const syncResponse = await typedApi.call<{
+            success?: boolean;
+            error?: string;
+            message?: string;
+          }>({
+            method: 'POST',
+            path: '/oauth/remote-devices',
+            body: {
+              deviceId: localStatus.deviceId,
+              deviceName: nextDeviceName,
+              tunnelUrl: localStatus.tunnelUrl,
+              enabled: true,
+            },
+          });
+
+          if (!syncResponse?.success) {
+            throw new Error(
+              syncResponse?.error || syncResponse?.message || 'Failed to sync device name'
+            );
+          }
+        }
+
+        setRemoteUserAccessStatus(prev =>
+          prev
+            ? {
+                ...prev,
+                deviceName: nextDeviceName,
+              }
+            : prev
+        );
+        setDeviceNameDraft(nextDeviceName);
+        await Promise.all([refreshRemoteUserAccessStatus(), refreshRemoteDeviceRegistrations()]);
+        return nextDeviceName;
+      } finally {
+        setDeviceNameSaving(false);
+      }
+    },
+    [refreshRemoteDeviceRegistrations, refreshRemoteUserAccessStatus, remoteUserAccessStatus]
+  );
+
   const handleOpenRegisterDeviceDialog = useCallback(() => {
     setRegisterDeviceError(null);
+    setDeviceNameDraft(remoteUserAccessStatus?.deviceName || '');
     setShowRegisterDeviceDialog(true);
-  }, []);
+  }, [remoteUserAccessStatus?.deviceName]);
 
   const handleCloseRegisterDeviceDialog = useCallback(() => {
     setShowRegisterDeviceDialog(false);
     setRegisterDeviceError(null);
   }, []);
+
+  const handleSaveDeviceName = useCallback(async () => {
+    setRegisterDeviceError(null);
+    try {
+      await persistRemoteDeviceName(deviceNameDraft);
+    } catch (err) {
+      setRegisterDeviceError(err instanceof Error ? err.message : 'Failed to save device name');
+    }
+  }, [deviceNameDraft, persistRemoteDeviceName]);
 
   const handleRegisterScopedDevice = useCallback(async () => {
     const localStatus = remoteUserAccessStatus;
@@ -1152,13 +1301,16 @@ export function SecuritySessionsPage() {
     }
 
     if (!isAglitEmployee && availableScopeTypes.length === 0) {
-      setRegisterDeviceError('You do not have admin access to any company, organization, or team scope.');
+      setRegisterDeviceError(
+        'You do not have admin access to any company, organization, or team scope.'
+      );
       return;
     }
 
     const trimmedCompanyId = scopeCompanyId.trim().toLowerCase();
     const trimmedOrganizationId = scopeOrganizationId.trim();
     const trimmedTeamId = scopeTeamId.trim();
+    const trimmedDeviceName = deviceNameDraft.trim();
     const resolvedScopeId =
       scopeType === 'company'
         ? trimmedCompanyId
@@ -1168,6 +1320,10 @@ export function SecuritySessionsPage() {
 
     if (!trimmedCompanyId) {
       setRegisterDeviceError('Company ID is required.');
+      return;
+    }
+    if (!trimmedDeviceName) {
+      setRegisterDeviceError('Device name is required.');
       return;
     }
     if (scopeType === 'organization' && !trimmedOrganizationId) {
@@ -1186,23 +1342,26 @@ export function SecuritySessionsPage() {
     setRegisterDeviceBusy(true);
     setRegisterDeviceError(null);
     try {
-      const response = await typedApi.call<{ success?: boolean; error?: string; message?: string }>(
-        {
-          method: 'POST',
-          path: '/oauth/remote-devices/scoped',
-          body: {
-            deviceId: localStatus.deviceId,
-            deviceName: localStatus.deviceName,
-            tunnelUrl: localStatus.tunnelUrl,
-            enabled: true,
-            scopeType,
-            scopeId: resolvedScopeId,
-            companyId: trimmedCompanyId,
-            ...(trimmedOrganizationId ? { organizationId: trimmedOrganizationId } : {}),
-            ...(trimmedTeamId ? { teamId: trimmedTeamId } : {}),
-          },
-        }
-      );
+      const resolvedDeviceName = await persistRemoteDeviceName(trimmedDeviceName);
+      const response = await typedApi.call<{
+        success?: boolean;
+        error?: string;
+        message?: string;
+      }>({
+        method: 'POST',
+        path: '/oauth/remote-devices/scoped',
+        body: {
+          deviceId: localStatus.deviceId,
+          deviceName: resolvedDeviceName,
+          tunnelUrl: localStatus.tunnelUrl,
+          enabled: true,
+          scopeType,
+          scopeId: resolvedScopeId,
+          companyId: trimmedCompanyId,
+          ...(trimmedOrganizationId ? { organizationId: trimmedOrganizationId } : {}),
+          ...(trimmedTeamId ? { teamId: trimmedTeamId } : {}),
+        },
+      });
 
       if (!response?.success) {
         throw new Error(response?.error || response?.message || 'Failed to register scoped device');
@@ -1218,8 +1377,10 @@ export function SecuritySessionsPage() {
       setRegisterDeviceBusy(false);
     }
   }, [
+    deviceNameDraft,
     availableScopeTypes.length,
     isAglitEmployee,
+    persistRemoteDeviceName,
     refreshRemoteDeviceRegistrations,
     remoteUserAccessStatus,
     scopeCompanyId,
@@ -1233,7 +1394,7 @@ export function SecuritySessionsPage() {
       {
         id: 'all',
         label: 'All',
-        count: sessions.length + deviceRegistrations.length,
+        count: sessions.length + currentDeviceShares.length,
       },
       {
         id: 'sessions',
@@ -1242,29 +1403,56 @@ export function SecuritySessionsPage() {
       },
       {
         id: 'devices',
-        label: 'Registered devices',
-        count: deviceRegistrations.length,
+        label: 'Shared scopes',
+        count: currentDeviceShares.length,
       },
     ],
-    [deviceRegistrations.length, sessions.length, t]
+    [currentDeviceShares.length, sessions.length, t]
   );
 
   const detailActions = useMemo<ActionConfig[]>(() => {
-    if (!selectedItem || selectedItem.kind !== 'session') {
+    if (!selectedItem) {
+      return [];
+    }
+    if (selectedItem.kind === 'session') {
+      return [
+        {
+          id: 'revoke-session',
+          label: t('common.action.revokeAccess'),
+          variant: 'secondary',
+          disabled:
+            revokingSessionId !== null && revokingSessionId !== selectedItem.session.sessionId,
+          loading: revokingSessionId === selectedItem.session.sessionId,
+          onClick: () => handleRevokeSession(selectedItem.session.sessionId),
+        },
+      ];
+    }
+    if (
+      selectedItem.registration.registrationType !== 'scoped' ||
+      !selectedItem.registration.scopeType ||
+      !selectedItem.registration.scopeId
+    ) {
       return [];
     }
     return [
       {
-        id: 'revoke-session',
-        label: t('common.action.revokeAccess'),
+        id: 'revoke-device-share',
+        label: 'Revoke shared status',
         variant: 'secondary',
         disabled:
-          revokingSessionId !== null && revokingSessionId !== selectedItem.session.sessionId,
-        loading: revokingSessionId === selectedItem.session.sessionId,
-        onClick: () => handleRevokeSession(selectedItem.session.sessionId),
+          revokingDeviceShareId !== null && revokingDeviceShareId !== selectedItem.id,
+        loading: revokingDeviceShareId === selectedItem.id,
+        onClick: () => handleRevokeScopedDevice(selectedItem.registration),
       },
     ];
-  }, [handleRevokeSession, revokingSessionId, selectedItem, t]);
+  }, [
+    handleRevokeScopedDevice,
+    handleRevokeSession,
+    revokingDeviceShareId,
+    revokingSessionId,
+    selectedItem,
+    t,
+  ]);
 
   const deviceChallenges = useMemo(
     () =>
@@ -1299,7 +1487,7 @@ export function SecuritySessionsPage() {
     return [
       {
         id: 'overview',
-        label: 'Registration details',
+        label: 'Shared access details',
         component: DeviceRegistrationOverviewTab,
         additionalProps: {
           formatDateTime,
@@ -1336,10 +1524,10 @@ export function SecuritySessionsPage() {
           filters={filters}
           activeFilter={activeFilter}
           onFilterChange={setActiveFilter}
-          pageTitle={t('builder.securitySessions.title')}
-          pageDescription="Review active sessions and remote device registrations."
+          pageTitle={t('common.nav.sessions')}
+          pageDescription={t('security.sessions.pageDescription')}
           emptyStateTitle="No security activity yet"
-          emptyStateDescription="Remote sessions and registered devices will appear here."
+          emptyStateDescription="Remote sessions and this device's scoped shares will appear here."
           noResultsTitle={t('security.sessions.noResultsTitle')}
           noResultsDescription={t('security.sessions.noResultsDescription')}
           titleAction={<DocsButton onClick={handleOpenSessionDocs} />}
@@ -1348,7 +1536,7 @@ export function SecuritySessionsPage() {
               <button
                 type="button"
                 onClick={handleOpenRegisterDeviceDialog}
-                className="inline-flex items-center gap-2 rounded-full border border-sky-400/40 px-3 py-1.5 text-sm font-medium text-sky-100 transition hover:border-sky-300 hover:text-white"
+                className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
               >
                 <Plus className="h-4 w-4" />
                 <span>Register device</span>
@@ -1374,7 +1562,7 @@ export function SecuritySessionsPage() {
           tabs={detailTabs}
           actions={detailActions}
           title={
-            selectedItem?.name ?? (activeFilter === 'devices' ? 'Device registration' : t('security.sessions.session'))
+            selectedItem?.name ?? (activeFilter === 'devices' ? 'Device share' : t('security.sessions.session'))
           }
           titleIcon={sessionTitleIcon}
           subtitle={
@@ -1388,7 +1576,7 @@ export function SecuritySessionsPage() {
                 : buildDeviceRegistrationDescription(selectedItem.registration)
               : undefined
           }
-          emptyStateTitle="Select a session or device"
+          emptyStateTitle="Select a session or shared scope"
           emptyStateDescription="Choose a security entry to inspect details and available actions."
           onBack={() => setSelectedItemId(null)}
         />
@@ -1432,6 +1620,36 @@ export function SecuritySessionsPage() {
                   The current machine needs an active remote-access tunnel before it can be shared.
                 </p>
               )}
+              <label className="mt-4 block space-y-2">
+                <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
+                  Device name
+                </span>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <input
+                    type="text"
+                    value={deviceNameDraft}
+                    onChange={event => setDeviceNameDraft(event.target.value)}
+                    placeholder={remoteUserAccessStatus?.deviceName || 'This computer'}
+                    className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveDeviceName()}
+                    disabled={
+                      deviceNameSaving ||
+                      deviceNameDraft.trim().length === 0 ||
+                      deviceNameDraft.trim() === (remoteUserAccessStatus?.deviceName || '').trim()
+                    }
+                    className="inline-flex items-center justify-center rounded-full border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {deviceNameSaving ? 'Saving…' : 'Save name'}
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  This label is shown in remote approvals, session lists, and the mobile computer
+                  picker.
+                </p>
+              </label>
             </div>
 
             {!isAglitEmployee && availableScopeTypes.length === 0 ? (
@@ -1568,6 +1786,8 @@ export function SecuritySessionsPage() {
                 onClick={() => void handleRegisterScopedDevice()}
                 disabled={
                   registerDeviceBusy ||
+                  deviceNameSaving ||
+                  deviceNameDraft.trim().length === 0 ||
                   !remoteUserAccessStatus?.tunnelUrl ||
                   (!isAglitEmployee && availableScopeTypes.length === 0)
                 }

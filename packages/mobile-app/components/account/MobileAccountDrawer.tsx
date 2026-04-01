@@ -1,4 +1,12 @@
-import { ActivityIndicator, Image, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 
 import { SOCIAL_LINKS } from '@aglit-ai/types';
 import {
@@ -69,6 +77,12 @@ export function MobileAccountDrawer(props: any) {
     setShowLanguageDropdown,
     languagePreference,
     onLanguageChange,
+    isAglitEmployee,
+    spoofEmail,
+    spoofEmailInput,
+    setSpoofEmailInput,
+    onApplySpoofing,
+    onStopSpoofing,
     isClearingSessionData,
     onClearSessionData,
     isDeletingAccount,
@@ -122,6 +136,49 @@ export function MobileAccountDrawer(props: any) {
                 </TouchableOpacity>
               ))}
             </View>
+
+            {isAglitEmployee ? (
+              <View style={styles.spoofDevSection}>
+                <View style={styles.spoofDevHeader}>
+                  <AlertTriangle size={16} color="#a16207" strokeWidth={2.2} />
+                  <Text style={styles.spoofDevTitle}>Employee spoofing</Text>
+                </View>
+                <Text style={styles.spoofDevDescription}>
+                  Spoof the mobile container as another user for testing. This only appears for
+                  `@aglit.ai` accounts.
+                </Text>
+                <TextInput
+                  value={spoofEmailInput}
+                  onChangeText={setSpoofEmailInput}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  placeholder="allen@aglit.ai"
+                  placeholderTextColor="rgba(120,53,15,0.55)"
+                  style={styles.spoofDevInput}
+                />
+                <View style={styles.spoofDevActions}>
+                  <TouchableOpacity style={styles.spoofApplyButton} onPress={onApplySpoofing}>
+                    <Text style={styles.spoofApplyButtonText}>
+                      {spoofEmail ? 'Update spoofing' : 'Start spoofing'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.spoofStopButton,
+                      !spoofEmail && styles.spoofStopButtonDisabled,
+                    ]}
+                    onPress={onStopSpoofing}
+                    disabled={!spoofEmail}
+                  >
+                    <Text style={styles.spoofStopButtonText}>Stop spoofing</Text>
+                  </TouchableOpacity>
+                </View>
+                {spoofEmail ? (
+                  <Text style={styles.spoofDevActiveLabel}>Currently spoofing {spoofEmail}</Text>
+                ) : null}
+              </View>
+            ) : null}
 
             <View style={styles.providerSettingsSection}>
               <View style={styles.providerSettingsHeader}>

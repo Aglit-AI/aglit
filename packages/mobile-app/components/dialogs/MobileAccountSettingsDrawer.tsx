@@ -85,6 +85,18 @@ export function MobileAccountSettingsDrawer() {
       typeof drawerState.handleLanguageChange === 'function'
         ? drawerState.handleLanguageChange
         : () => {},
+    isAglitEmployee: drawerState.isAglitEmployee === true,
+    spoofEmail: typeof drawerState.spoofEmail === 'string' ? drawerState.spoofEmail : null,
+    spoofEmailInput:
+      typeof drawerState.spoofEmailInput === 'string' ? drawerState.spoofEmailInput : '',
+    setSpoofEmailInput:
+      typeof drawerState.setSpoofEmailInput === 'function'
+        ? drawerState.setSpoofEmailInput
+        : () => {},
+    applySpoofing:
+      typeof drawerState.applySpoofing === 'function' ? drawerState.applySpoofing : () => {},
+    stopSpoofing:
+      typeof drawerState.stopSpoofing === 'function' ? drawerState.stopSpoofing : () => {},
     confirmClearSessionData:
       typeof drawerState.confirmClearSessionData === 'function'
         ? drawerState.confirmClearSessionData

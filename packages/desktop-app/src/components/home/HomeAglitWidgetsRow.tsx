@@ -25,10 +25,14 @@ import {
 } from 'recharts';
 
 import { typedApi } from '../../api/desktop-api';
-import { getScopedPackageResourceUrl } from '../../config/api';
+import { getDesktopLocalPackageResourceUrl } from '../../config/api';
 import { useRendererCoolingMode } from '../../hooks/useRendererCoolingMode';
+import { scheduleForegroundResume } from '../../utils/foregroundResume';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { SecureImage } from '../shared/SecureMedia';
+
+const isElectronDesktopShell = (): boolean =>
+  typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 
 type WidgetDataDocument = {
   schemaVersion: string;
@@ -510,37 +514,27 @@ const widgetMatchesScope = (
   );
 };
 
-const normalizeWidgetAssetUrl = (
-  url: string | undefined,
-  workspaceId?: string | undefined
-): string | undefined => {
+const normalizeWidgetAssetUrl = (url: string | undefined): string | undefined => {
   if (typeof url !== 'string' || url.trim().length === 0) {
     return undefined;
   }
   if (!url.startsWith('/system/package-resources/')) {
     return url;
   }
-  return getScopedPackageResourceUrl(url, workspaceId);
+  return getDesktopLocalPackageResourceUrl(url);
 };
 
 const normalizeWidgetAssetUrls = (widget: HomeWidgetItem): HomeWidgetItem => {
-  const managedSource = asRecord(widget.managedSource);
-  const workspaceId =
-    typeof managedSource?.workspaceId === 'string' && managedSource.workspaceId.trim().length > 0
-      ? managedSource.workspaceId.trim()
-      : undefined;
-
   return {
     ...widget,
-    iconUrl: normalizeWidgetAssetUrl(widget.iconUrl, workspaceId),
+    iconUrl: normalizeWidgetAssetUrl(widget.iconUrl),
     media: Array.isArray(widget.media)
       ? widget.media.map(media => ({
           ...media,
-          url: normalizeWidgetAssetUrl(media.url, workspaceId) ?? media.url,
+          url: normalizeWidgetAssetUrl(media.url) ?? media.url,
           ...(typeof media.thumbnailUrl === 'string'
             ? {
-                thumbnailUrl:
-                  normalizeWidgetAssetUrl(media.thumbnailUrl, workspaceId) ?? media.thumbnailUrl,
+                thumbnailUrl: normalizeWidgetAssetUrl(media.thumbnailUrl) ?? media.thumbnailUrl,
               }
             : {}),
         }))
@@ -1199,6 +1193,7 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
   useEffect(() => {
     let refreshTimer: number | null = null;
     let cancelled = false;
+    let pendingResumeRefresh: ReturnType<typeof scheduleForegroundResume> | null = null;
     const activeIntervalMs = coolingActive ? 20_000 : 8_000;
     const idleIntervalMs = 60_000;
 
@@ -1218,29 +1213,40 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
     };
 
     const handleFocusRefresh = () => {
-      void loadWidgets({ silent: true });
+      pendingResumeRefresh?.cancel();
+      pendingResumeRefresh = scheduleForegroundResume(() => {
+        void loadWidgets({ silent: true });
+      });
     };
 
     const handleVisibilityRefresh = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void loadWidgets({ silent: true });
+        pendingResumeRefresh?.cancel();
+        pendingResumeRefresh = scheduleForegroundResume(() => {
+          void loadWidgets({ silent: true });
+        });
       }
     };
 
     void loadWidgets();
     scheduleNextRefresh();
-    window.addEventListener('focus', handleFocusRefresh);
-    if (typeof document !== 'undefined') {
+    if (!isElectronDesktopShell()) {
+      window.addEventListener('focus', handleFocusRefresh);
+    }
+    if (typeof document !== 'undefined' && !isElectronDesktopShell()) {
       document.addEventListener('visibilitychange', handleVisibilityRefresh);
     }
 
     return () => {
       cancelled = true;
+      pendingResumeRefresh?.cancel();
       if (refreshTimer !== null) {
         window.clearTimeout(refreshTimer);
       }
-      window.removeEventListener('focus', handleFocusRefresh);
-      if (typeof document !== 'undefined') {
+      if (!isElectronDesktopShell()) {
+        window.removeEventListener('focus', handleFocusRefresh);
+      }
+      if (typeof document !== 'undefined' && !isElectronDesktopShell()) {
         document.removeEventListener('visibilitychange', handleVisibilityRefresh);
       }
     };

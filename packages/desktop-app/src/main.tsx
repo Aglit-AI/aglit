@@ -49,8 +49,9 @@ const isRemoteWorkspaceMode =
   !isRemoteDesktopMode &&
   (initialRemoteAccessScope === 'workspace' ||
     isWorkspaceScopedPath ||
-    hasWorkspaceReferenceId ||
-    startupSearchParams.get('surface')?.trim().toLowerCase() === 'home');
+    ((startupSearchParams.get('surface')?.trim().toLowerCase() === 'home' ||
+      hasWorkspaceReferenceId) &&
+      (isRemotePublicChatPagePath(startupPathname) || startupPathname.includes('/remote-access/'))));
 if (isRemoteDesktopMode && !chatMode) {
   (window as any).__CHAT_MODE__ = 'user';
   (window as any).__REMOTE_CHAT_SCOPE__ = 'user';
@@ -60,6 +61,33 @@ if (isRemoteWorkspaceMode && !chatMode) {
   (window as any).__CHAT_MODE__ = 'workspace';
   (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
   chatMode = 'workspace';
+}
+const shouldTreatAsRemoteChat =
+  chatMode === 'public' ||
+  chatMode === 'workspace' ||
+  chatMode === 'user' ||
+  isTwoFactorMode ||
+  isRemotePublicChatPagePath(window.location.pathname) ||
+  window.location.pathname.startsWith('/public-') ||
+  window.location.pathname.includes('/remote-access') ||
+  /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
+if (!isRemoteDesktopMode && !isRemoteWorkspaceMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
+  delete (window as any).__CHAT_MODE__;
+  delete (window as any).__REMOTE_CHAT_SCOPE__;
+  delete (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
+  delete (window as any).__REMOTE_CHAT_BASE_PATH__;
+  delete (window as any).__REMOTE_RUNTIME__;
+  const injectedBaseUrl =
+    typeof (window as any).__API_BASE_URL__ === 'string'
+      ? (window as any).__API_BASE_URL__.trim()
+      : '';
+  if (injectedBaseUrl.startsWith('http://') && injectedBaseUrl.includes('/remote-access/')) {
+    try {
+      (window as any).__API_BASE_URL__ = new URL(injectedBaseUrl).origin;
+    } catch {
+      // Ignore malformed injected URLs; config/api.ts also sanitizes on read.
+    }
+  }
 }
 const isRemoteChatMode =
   chatMode === 'public' ||

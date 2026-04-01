@@ -8,7 +8,8 @@ const resolveChatLandingWorkspaceLogoUri = (
   option: ChatLandingAglitOption,
   remoteAccessApiUrl: string,
   activeRemoteDeviceId: string | null,
-  appendRemoteAccessDeviceId: (url: string, deviceId?: string | null) => string
+  appendRemoteAccessDeviceId: (url: string, deviceId?: string | null) => string,
+  rootAgentId?: string | null
 ): string | null => {
   if (option.kind !== 'reference') {
     return null;
@@ -19,16 +20,16 @@ const resolveChatLandingWorkspaceLogoUri = (
     return rawLogo;
   }
 
-  if (rawLogo) {
-    const normalizedLogoPath = rawLogo.startsWith('/') ? rawLogo : `/${rawLogo}`;
-    return appendRemoteAccessDeviceId(
-      `${remoteAccessApiUrl}${normalizedLogoPath}`,
-      activeRemoteDeviceId
-    );
-  }
+  const trimmedRootAgentId = typeof rootAgentId === 'string' ? rootAgentId.trim() : '';
+  const iconPath = `${remoteAccessApiUrl}/system/package-resources/references/${encodeURIComponent(
+    option.id
+  )}/icon`;
+  const iconUrl = trimmedRootAgentId
+    ? `${iconPath}?agentId=${encodeURIComponent(trimmedRootAgentId)}`
+    : iconPath;
 
   return appendRemoteAccessDeviceId(
-    `${remoteAccessApiUrl}/system/package-resources/references/${encodeURIComponent(option.id)}/icon`,
+    iconUrl,
     activeRemoteDeviceId
   );
 };
@@ -44,6 +45,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     chatLandingPreviewImageHeaders,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
+    rootAgentId,
     hasUserSelectedChatLandingAglitRef,
     setSelectedChatLandingAglitId,
     setSelectedHomeScopeValue,
@@ -67,14 +69,6 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     state => state.setDialogData
   );
 
-  const unlinkedRemoteDevices = useMemo(
-    () => remoteDevices.filter((device: any) => !remoteSessionByDevice[device.deviceId]),
-    [remoteDevices, remoteSessionByDevice]
-  );
-  const devicePickerDevices = useMemo(
-    () => (devicePickerMode === 'add' ? unlinkedRemoteDevices : remoteDevices),
-    [devicePickerMode, unlinkedRemoteDevices, remoteDevices]
-  );
   const linkedDeviceIds = useMemo(() => {
     const linked: Record<string, boolean> = {};
     for (const deviceId of Object.keys(remoteSessionByDevice)) {
@@ -82,6 +76,22 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     }
     return linked;
   }, [remoteSessionByDevice]);
+  const fallbackLinkedDevices = useMemo(() => {
+    return Object.keys(remoteSessionByDevice).map(deviceId => ({
+      deviceId,
+      deviceName:
+        deviceId === activeRemoteDeviceId?.trim()
+          ? activeRemoteDeviceId?.trim() || deviceId
+          : deviceId,
+    }));
+  }, [activeRemoteDeviceId, remoteSessionByDevice]);
+  const fallbackActiveDeviceName = useMemo(() => {
+    const activeId = activeRemoteDeviceId?.trim();
+    if (!activeId) {
+      return null;
+    }
+    return activeId;
+  }, [activeRemoteDeviceId]);
   const activeRemoteDeviceName = useMemo(() => {
     const activeId = activeRemoteDeviceId?.trim();
     if (!activeId) {
@@ -89,8 +99,50 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     }
     const activeDevice = remoteDevices.find((device: any) => device.deviceId === activeId);
     const name = activeDevice?.deviceName?.trim();
-    return name && name.length > 0 ? name : null;
-  }, [activeRemoteDeviceId, remoteDevices]);
+    return name && name.length > 0 ? name : fallbackActiveDeviceName;
+  }, [activeRemoteDeviceId, fallbackActiveDeviceName, remoteDevices]);
+  const unifiedRemoteDevices = useMemo(() => {
+    const byId = new Map<string, any>();
+
+    for (const device of remoteDevices) {
+      if (device?.deviceId) {
+        byId.set(device.deviceId, device);
+      }
+    }
+
+    for (const linkedDevice of fallbackLinkedDevices) {
+      if (!byId.has(linkedDevice.deviceId)) {
+        byId.set(linkedDevice.deviceId, linkedDevice);
+      }
+    }
+
+    const activeId = activeRemoteDeviceId?.trim();
+    if (activeId && !byId.has(activeId)) {
+      byId.set(activeId, {
+        deviceId: activeId,
+        deviceName: activeRemoteDeviceName ?? activeId,
+      });
+    }
+
+    const orderedDevices = Array.from(byId.values());
+    if (!activeId) {
+      return orderedDevices;
+    }
+
+    return orderedDevices.sort((left: any, right: any) => {
+      if (left.deviceId === activeId) return -1;
+      if (right.deviceId === activeId) return 1;
+      return 0;
+    });
+  }, [activeRemoteDeviceId, activeRemoteDeviceName, fallbackLinkedDevices, remoteDevices]);
+  const unlinkedRemoteDevices = useMemo(
+    () => unifiedRemoteDevices.filter((device: any) => !remoteSessionByDevice[device.deviceId]),
+    [remoteSessionByDevice, unifiedRemoteDevices]
+  );
+  const devicePickerDevices = useMemo(
+    () => (devicePickerMode === 'add' ? unlinkedRemoteDevices : unifiedRemoteDevices),
+    [devicePickerMode, unifiedRemoteDevices, unlinkedRemoteDevices]
+  );
   const currentComputerName = activeRemoteDeviceName;
 
   const chatLandingPickerSections = useMemo(
@@ -108,7 +160,8 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
               option,
               remoteAccessApiUrl,
               activeRemoteDeviceId,
-              appendRemoteAccessDeviceId
+              appendRemoteAccessDeviceId,
+              rootAgentId
             );
             if (!uri) {
               return null;
@@ -126,6 +179,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       chatLandingAglitSections,
       chatLandingPreviewImageHeaders,
       remoteAccessApiUrl,
+      rootAgentId,
       resolveChatLandingWorkspaceLogoUri,
     ]
   );
@@ -135,12 +189,14 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
         selectedChatLandingAglit,
         remoteAccessApiUrl,
         activeRemoteDeviceId,
-        appendRemoteAccessDeviceId
+        appendRemoteAccessDeviceId,
+        rootAgentId
       ),
     [
       activeRemoteDeviceId,
       appendRemoteAccessDeviceId,
       remoteAccessApiUrl,
+      rootAgentId,
       resolveChatLandingWorkspaceLogoUri,
       selectedChatLandingAglit,
     ]
@@ -194,7 +250,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       styles,
       sections: chatLandingPickerSections,
       selectedId: selectedChatLandingAglitId,
-      devices: devicePickerDevices,
+      devices: unifiedRemoteDevices,
       remoteDevicesLoading,
       activeDeviceId: activeRemoteDeviceId ?? null,
       linkedDeviceIds,
@@ -212,10 +268,10 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     activeRemoteDeviceId,
     chatLandingPickerSections,
     currentComputerName,
-    devicePickerDevices,
     handleSelectChatLandingAglit,
     linkedDeviceIds,
     openTwoFactorDialogForDevice,
+    unifiedRemoteDevices,
     refreshChatLandingAglits,
     remoteDevicesLoading,
     selectedChatLandingAglitId,
@@ -225,6 +281,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
 
   return {
     devicePickerDevices,
+    unifiedRemoteDevices,
     linkedDeviceIds,
     currentComputerName,
     chatLandingPickerSections,

@@ -49,6 +49,7 @@ type UseChatOverlayStateProps = {
   activeRemoteDeviceId: string | null;
   accessTokenVersion: number;
   accessTokenRef: MutableRefObject<string | null>;
+  spoofTokenRef: MutableRefObject<string | null>;
   remoteSessionTokenRef: MutableRefObject<string | null>;
   remoteSessionIdRef: MutableRefObject<string | null>;
   clientInstanceIdRef: MutableRefObject<string | null>;
@@ -56,6 +57,7 @@ type UseChatOverlayStateProps = {
   encryptionKeysRef: MutableRefObject<EncryptionKeysRecord | null>;
   derivedAesKeyRef: MutableRefObject<ArrayBuffer | Uint8Array | null>;
   userEmail: string | null;
+  spoofEmail?: string | null;
   loadedChatTargetKey: string | null;
   remoteSessionCookieResetKey: number;
   openBuilderChat: (target: ActiveChatTarget) => void;
@@ -147,6 +149,7 @@ export function useChatOverlayState({
   activeRemoteDeviceId,
   accessTokenVersion,
   accessTokenRef,
+  spoofTokenRef,
   remoteSessionTokenRef,
   remoteSessionIdRef,
   clientInstanceIdRef,
@@ -154,6 +157,7 @@ export function useChatOverlayState({
   encryptionKeysRef,
   derivedAesKeyRef,
   userEmail,
+  spoofEmail,
   loadedChatTargetKey,
   remoteSessionCookieResetKey,
   openBuilderChat,
@@ -193,7 +197,7 @@ export function useChatOverlayState({
       return null;
     }
 
-    const token = accessTokenRef.current;
+    const token = spoofTokenRef.current || accessTokenRef.current;
     const remoteSessionToken = remoteSessionTokenRef.current;
     const uri = buildChatUrl(renderedChatTarget.agentId, {
       sessionId: renderedChatTarget.sessionId,
@@ -226,6 +230,7 @@ export function useChatOverlayState({
     activeRemoteDeviceId,
     accessTokenRef,
     remoteSessionTokenRef,
+    spoofTokenRef,
   ]);
 
   const closeChatModal = useCallback(() => {
@@ -262,8 +267,8 @@ export function useChatOverlayState({
 
   const webViewBridgeScript = useMemo(() => {
     return buildMobileWebViewBridgeScript({
-      currentAccessToken: accessTokenRef.current,
-      userEmail,
+      currentAccessToken: spoofTokenRef.current || accessTokenRef.current,
+      userEmail: spoofEmail ?? userEmail,
       renderedChatTarget,
       parseCompositeAgentId,
       remoteSessionIdToRestore: remoteSessionIdRef.current,
@@ -293,6 +298,8 @@ export function useChatOverlayState({
     renderedChatTarget?.mode,
     renderedChatTarget?.sessionId,
     signingKeysRef,
+    spoofEmail,
+    spoofTokenRef,
     userEmail,
   ]);
 

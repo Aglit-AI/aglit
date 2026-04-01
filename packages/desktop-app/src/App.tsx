@@ -33,7 +33,7 @@ import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard
 import { SecureImage } from './components/shared/SecureMedia';
 import {
   getApiBaseUrl,
-  getScopedPackageResourceUrl,
+  getDesktopLocalPackageResourceUrl,
   isRemotePublicChatPagePath,
   isRemoteWorkspacePagePath,
 } from './config/api';
@@ -42,7 +42,6 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
-import { useRendererCoolingMode } from './hooks/useRendererCoolingMode';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
@@ -53,6 +52,7 @@ import { AgentsPage } from './pages/agent/AgentsPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
+import { AdminConsolePage, CompanyDevicesPage } from './pages/company/CompanyDevicesPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { DevicesPage } from './pages/devices/DevicesPage';
 import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
@@ -198,10 +198,7 @@ const resolveWorkspaceLogoSrc = (workspaceId?: string, companyLogoUrl?: string):
   if (!normalizedReferenceId) {
     return null;
   }
-  return getScopedPackageResourceUrl(
-    buildWorkspaceReferenceIconPath(normalizedReferenceId),
-    normalizedReferenceId
-  );
+  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(normalizedReferenceId));
 };
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'AGLIT_SIDEBAR_COLLAPSED';
@@ -217,7 +214,6 @@ const DEVELOPER_ONLY_VIEWS: View[] = [
   'devices-tv',
   'devices-smart-home',
   'devices-printers',
-  'security-sessions',
   'widgets',
   'apps',
   'browser',
@@ -231,15 +227,33 @@ type WorkspaceAccessResponse = {
   canAccessWorkspacePage?: boolean;
 };
 
+type RemoteDevicesAccessResponse = {
+  success?: boolean;
+  registrations?: Array<unknown>;
+};
+
+type RemoteSessionsAccessResponse = {
+  success?: boolean;
+  summary?: Pick<RemoteSessionSummary, 'sessions'>;
+};
+
 const canAccessView = (
   view: View,
   options: {
     developerModeEnabled: boolean;
     canAccessWorkspacePage: boolean;
+    canAccessCompanyDevicesPage: boolean;
+    canAccessRemoteSessionsPage: boolean;
   }
 ): boolean => {
   if (view === 'aglits') {
     return options.canAccessWorkspacePage;
+  }
+  if (view === 'company-devices') {
+    return options.canAccessCompanyDevicesPage;
+  }
+  if (view === 'security-sessions') {
+    return options.canAccessRemoteSessionsPage;
   }
   if (isDeveloperOnlyView(view)) {
     return options.developerModeEnabled;
@@ -261,7 +275,6 @@ export default function App({
   hideRemoteWorkspaceBanner = false,
 }: AppProps = {}) {
   const { t } = useTypedTranslation();
-  const { coolingActive } = useRendererCoolingMode();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(false);
@@ -290,12 +303,27 @@ export default function App({
   }, []);
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle('aglit-cooling-mode', coolingActive);
-    return () => {
-      root.classList.remove('aglit-cooling-mode');
-    };
-  }, [coolingActive]);
+    if (typeof window === 'undefined') {
+      return;
+    }
+    delete (window as any).__CHAT_MODE__;
+    delete (window as any).__REMOTE_CHAT_SCOPE__;
+    delete (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
+    delete (window as any).__REMOTE_CHAT_BASE_PATH__;
+    const injectedBaseUrl = typeof (window as any).__API_BASE_URL__ === 'string'
+      ? (window as any).__API_BASE_URL__.trim()
+      : '';
+    if (
+      injectedBaseUrl.startsWith('http://') &&
+      injectedBaseUrl.includes('/remote-access/')
+    ) {
+      try {
+        (window as any).__API_BASE_URL__ = new URL(injectedBaseUrl).origin;
+      } catch {
+        // Ignore malformed injected URLs; config/api.ts also sanitizes on read.
+      }
+    }
+  }, []);
 
   const hasUnsavedChanges = useUnsavedChangesStore(state => state.hasUnsavedChanges());
   const unsavedChangesMessage = useUnsavedChangesStore(state => state.getWarningMessage());
@@ -491,7 +519,9 @@ export default function App({
   );
   const developerModeEnabled = providerSettingsStore(state => state.developerModeEnabled);
   const [hasWorkspaceAdminAccess, setHasWorkspaceAdminAccess] = useState(false);
-  const canAccessWorkspacePage = developerModeEnabled || hasWorkspaceAdminAccess;
+  const [hasCompanyDevicesPage, setHasCompanyDevicesPage] = useState(false);
+  const [hasRemoteSessionsPage, setHasRemoteSessionsPage] = useState(false);
+  const canAccessWorkspacePage = hasWorkspaceAdminAccess;
   const proactiveUILearningEnabled = providerSettingsStore(
     state => state.proactiveUILearningEnabled
   );
@@ -930,6 +960,8 @@ export default function App({
           !canAccessView('aglits', {
             developerModeEnabled,
             canAccessWorkspacePage,
+            canAccessCompanyDevicesPage: hasCompanyDevicesPage,
+            canAccessRemoteSessionsPage: hasRemoteSessionsPage,
           })
         ) {
           setCurrentView('new-chat');
@@ -1007,6 +1039,8 @@ export default function App({
   }, [
     canAccessWorkspacePage,
     developerModeEnabled,
+    hasCompanyDevicesPage,
+    hasRemoteSessionsPage,
     isDesktop,
     isOverlayWindow,
     requestTaskNavigation,
@@ -1860,26 +1894,65 @@ export default function App({
   useEffect(() => {
     if (!isAuthResolved || !isAuthenticated || !user) {
       setHasWorkspaceAdminAccess(false);
+      setHasCompanyDevicesPage(false);
+      setHasRemoteSessionsPage(false);
       return;
     }
 
     let cancelled = false;
     void (async () => {
-      try {
-        const response = await typedApi.call<WorkspaceAccessResponse>({
+      const [workspaceAccess, remoteDevices, remoteSessions] = await Promise.allSettled([
+        typedApi.call<WorkspaceAccessResponse>({
           method: 'GET',
           path: '/system/package-resources/access',
-        });
-        if (!cancelled) {
-          setHasWorkspaceAdminAccess(response?.canAccessWorkspacePage === true);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setHasWorkspaceAdminAccess(false);
-        }
+        }),
+        typedApi.call<RemoteDevicesAccessResponse>({
+          method: 'GET',
+          path: '/oauth/remote-devices',
+        }),
+        typedApi.call<RemoteSessionsAccessResponse>({
+          method: 'GET',
+          path: '/system/security/remote-sessions',
+        }),
+      ]);
+
+      if (cancelled) {
+        return;
+      }
+
+      setHasWorkspaceAdminAccess(
+        workspaceAccess.status === 'fulfilled' &&
+          workspaceAccess.value?.canAccessWorkspacePage === true
+      );
+      setHasCompanyDevicesPage(
+        remoteDevices.status === 'fulfilled' &&
+          remoteDevices.value?.success === true &&
+          Array.isArray(remoteDevices.value.registrations) &&
+          remoteDevices.value.registrations.length > 0
+      );
+      setHasRemoteSessionsPage(
+        remoteSessions.status === 'fulfilled' &&
+          remoteSessions.value?.success === true &&
+          Array.isArray(remoteSessions.value.summary?.sessions) &&
+          remoteSessions.value.summary.sessions.length > 0
+      );
+
+      if (workspaceAccess.status === 'rejected') {
         console.warn(
-          '⚠️ [App] Failed to resolve Aglit workspace access:',
-          error instanceof Error ? error.message : error
+          '⚠️ [App] Failed to resolve workspace access:',
+          workspaceAccess.reason instanceof Error ? workspaceAccess.reason.message : workspaceAccess.reason
+        );
+      }
+      if (remoteDevices.status === 'rejected') {
+        console.warn(
+          '⚠️ [App] Failed to resolve company devices visibility:',
+          remoteDevices.reason instanceof Error ? remoteDevices.reason.message : remoteDevices.reason
+        );
+      }
+      if (remoteSessions.status === 'rejected') {
+        console.warn(
+          '⚠️ [App] Failed to resolve remote sessions visibility:',
+          remoteSessions.reason instanceof Error ? remoteSessions.reason.message : remoteSessions.reason
         );
       }
     })();
@@ -2235,6 +2308,8 @@ export default function App({
         !canAccessView(view, {
           developerModeEnabled,
           canAccessWorkspacePage,
+          canAccessCompanyDevicesPage: hasCompanyDevicesPage,
+          canAccessRemoteSessionsPage: hasRemoteSessionsPage,
         })
       ) {
         setCurrentView('new-chat');
@@ -2254,7 +2329,15 @@ export default function App({
       }
       setCurrentView(view);
     },
-    [canAccessWorkspacePage, currentView, developerModeEnabled, hasUnsavedChanges, setCurrentView]
+    [
+      canAccessWorkspacePage,
+      currentView,
+      developerModeEnabled,
+      hasCompanyDevicesPage,
+      hasRemoteSessionsPage,
+      hasUnsavedChanges,
+      setCurrentView,
+    ]
   );
 
   const handleConfirmNavigation = useCallback(() => {
@@ -2266,6 +2349,8 @@ export default function App({
       !canAccessView(pendingNavigationView, {
         developerModeEnabled,
         canAccessWorkspacePage,
+        canAccessCompanyDevicesPage: hasCompanyDevicesPage,
+        canAccessRemoteSessionsPage: hasRemoteSessionsPage,
       })
     ) {
       setCurrentView('new-chat');
@@ -2278,18 +2363,34 @@ export default function App({
     }
     setCurrentView(pendingNavigationView);
     setPendingNavigationView(null);
-  }, [canAccessWorkspacePage, developerModeEnabled, pendingNavigationView, setCurrentView]);
+  }, [
+    canAccessWorkspacePage,
+    developerModeEnabled,
+    hasCompanyDevicesPage,
+    hasRemoteSessionsPage,
+    pendingNavigationView,
+    setCurrentView,
+  ]);
 
   useEffect(() => {
     if (
       !canAccessView(currentView, {
         developerModeEnabled,
         canAccessWorkspacePage,
+        canAccessCompanyDevicesPage: hasCompanyDevicesPage,
+        canAccessRemoteSessionsPage: hasRemoteSessionsPage,
       })
     ) {
       setCurrentView('new-chat');
     }
-  }, [canAccessWorkspacePage, currentView, developerModeEnabled, setCurrentView]);
+  }, [
+    canAccessWorkspacePage,
+    currentView,
+    developerModeEnabled,
+    hasCompanyDevicesPage,
+    hasRemoteSessionsPage,
+    setCurrentView,
+  ]);
 
   useEffect(() => {
     if (!remoteScoped) {
@@ -2488,6 +2589,8 @@ export default function App({
             onToggleCollapse={handleToggleSidebarCollapse}
             remoteScoped={remoteScoped}
             canAccessWorkspacePage={canAccessWorkspacePage}
+            canAccessCompanyDevicesPage={hasCompanyDevicesPage}
+            canAccessRemoteSessionsPage={hasRemoteSessionsPage}
           />
 
           <main className="relative flex-1">
@@ -2734,6 +2837,24 @@ export default function App({
                         }`}
                       >
                         <DevicesSmartHomePage />
+                      </div>
+                    )}
+                    {currentView === 'company-devices' && (
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          showWorkspaceBanner ? 'pt-10' : ''
+                        }`}
+                      >
+                        <CompanyDevicesPage canAccessCompanyDevicesPage={hasCompanyDevicesPage} />
+                      </div>
+                    )}
+                    {currentView === 'admin-console' && (
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          showWorkspaceBanner ? 'pt-10' : ''
+                        }`}
+                      >
+                        <AdminConsolePage />
                       </div>
                     )}
                     {currentView === 'security-sessions' && (

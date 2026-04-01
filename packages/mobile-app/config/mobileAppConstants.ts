@@ -21,6 +21,7 @@ export const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 export const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
 export const PUSH_TOKEN_STORAGE_KEY = 'aglit_push_token';
 export const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
+export const PUBLIC_SESSION_ID_STORAGE_KEY = 'aglit_public_session_id';
 export const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
 export const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 export const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';

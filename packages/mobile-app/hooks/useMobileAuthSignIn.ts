@@ -6,7 +6,11 @@ import * as Device from 'expo-device';
 import * as Linking from 'expo-linking';
 import * as SecureStore from 'expo-secure-store';
 import type { CreateUserWithOAuthRequest } from '@aglit-ai/types';
-import type { PublicApiRouteInput, PublicApiRoutePath } from '@aglit-ai/public-api-client';
+import {
+  PublicApiClientError,
+  type PublicApiRouteInput,
+  type PublicApiRoutePath,
+} from '@aglit-ai/public-api-client';
 import {
   buildXPkceAuthorizeUrl,
   createOAuthNonce,
@@ -36,6 +40,85 @@ const isNetworkFetchError = (error: unknown): boolean => {
     return false;
   }
   return error.name === 'TypeError' || /network request failed/i.test(error.message);
+};
+
+const logEmailAuthFailure = (
+  surface: 'request-code' | 'verify-code' | 'demo-eligibility',
+  url: string,
+  error: unknown
+): void => {
+  if (error instanceof PublicApiClientError) {
+    console.warn('[email auth] Public API failure', {
+      surface,
+      url,
+      status: error.status,
+      path: error.path,
+      message: error.message,
+      errorName: error.name,
+    });
+    return;
+  }
+
+  if (error instanceof Error) {
+    console.warn('[email auth] Request failure', {
+      surface,
+      url,
+      message: error.message,
+      errorName: error.name,
+      isNetworkFetchError: isNetworkFetchError(error),
+    });
+    return;
+  }
+
+  console.warn('[email auth] Unknown failure', {
+    surface,
+    url,
+    errorType: typeof error,
+  });
+};
+
+const getEmailAuthDisplayError = (
+  error: unknown,
+  apiBaseUrl: string,
+  surfaceLabel: string,
+  fallbackMessage: string
+): string => {
+  if (error instanceof PublicApiClientError) {
+    const trimmedMessage = error.message?.trim();
+    return trimmedMessage && trimmedMessage.length > 0 ? trimmedMessage : fallbackMessage;
+  }
+
+  if (isNetworkFetchError(error)) {
+    return createDevApiNetworkError(apiBaseUrl, surfaceLabel).message;
+  }
+
+  if (error instanceof Error) {
+    const trimmedMessage = error.message.trim();
+    return trimmedMessage.length > 0 ? trimmedMessage : fallbackMessage;
+  }
+
+  return fallbackMessage;
+};
+
+const getEmailVerifyDisplayError = (error: unknown): string => {
+  if (error instanceof PublicApiClientError) {
+    const trimmedMessage = error.message?.trim();
+    return trimmedMessage && trimmedMessage.length > 0
+      ? trimmedMessage
+      : 'Unable to verify code. Please request a new code and try again.';
+  }
+
+  if (error instanceof Error) {
+    const trimmedMessage = error.message.trim();
+    if (/network request failed/i.test(trimmedMessage)) {
+      return 'Unable to verify code right now. Please request a new code and try again.';
+    }
+    return trimmedMessage.length > 0
+      ? trimmedMessage
+      : 'Unable to verify code. Please request a new code and try again.';
+  }
+
+  return 'Unable to verify code. Please request a new code and try again.';
 };
 
 type EmailAuthPath =
@@ -93,6 +176,7 @@ export function useMobileAuthSignIn(props: any) {
     applyAuthPayload,
     scheduleRefresh,
     accessExpiryRef,
+    publicSessionIdRef,
     csrfTokenRef,
     oauthProviderRef,
     refreshTokenRef,
@@ -132,6 +216,7 @@ export function useMobileAuthSignIn(props: any) {
   const [isEmailCodeSent, setIsEmailCodeSent] = useState(false);
   const [isEmailIneligible, setIsEmailIneligible] = useState(false);
   const [hasRequestedDemoAccess, setHasRequestedDemoAccess] = useState(false);
+  const emailVerifyInFlight = { current: false };
   const resolvePublicApiUrl = useCallback(
     <Path extends PublicApiRoutePath>(
       path: Path,
@@ -193,7 +278,19 @@ export function useMobileAuthSignIn(props: any) {
   const fetchEmailAuth = useCallback(
     async <Path extends EmailAuthPath>(path: Path, payload: PublicApiRouteInput<Path>) => {
       const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
-      return await publicApiClient.invoke(path, payload);
+      const url = publicApiClient.resolveUrl(path, payload);
+      try {
+        return await publicApiClient.invoke(path, payload);
+      } catch (error) {
+        const surface =
+          path === '/auth/email/request-code'
+            ? 'request-code'
+            : path === '/auth/email/verify-code'
+              ? 'verify-code'
+              : 'demo-eligibility';
+        logEmailAuthFailure(surface, url, error);
+        throw error;
+      }
     },
     [apiBaseUrl]
   );
@@ -238,15 +335,17 @@ export function useMobileAuthSignIn(props: any) {
       setVerificationCode('');
       logAppEvent('signin_email_code_requested', {});
     } catch (error) {
-      const displayError = isNetworkFetchError(error)
-        ? createDevApiNetworkError(apiBaseUrl, 'Email sign in')
-        : error;
-      setAuthError(
-        displayError instanceof Error ? displayError.message : 'Unable to send verification code.'
+      const displayError = getEmailAuthDisplayError(
+        error,
+        apiBaseUrl,
+        'Email sign in',
+        'Unable to send verification code.'
       );
+      setAuthError(displayError);
       logAppEvent('signin_failed', {
         provider: 'email',
-        reason: displayError instanceof Error ? displayError.name : 'unknown',
+        reason:
+          error instanceof Error && error.name.trim().length > 0 ? error.name : 'unknown',
       });
     } finally {
       setIsSigningIn(false);
@@ -283,6 +382,9 @@ export function useMobileAuthSignIn(props: any) {
   }, [emailAddress, logAppEvent, setAuthError, setIsSigningIn, submitDemoRequest]);
 
   const handleVerifyEmailCode = useCallback(async () => {
+    if (emailVerifyInFlight.current) {
+      return;
+    }
     const normalizedEmail = emailAddress.trim().toLowerCase();
     const normalizedCode = verificationCode.trim();
     if (!normalizedEmail || !normalizedCode) {
@@ -291,6 +393,7 @@ export function useMobileAuthSignIn(props: any) {
     }
 
     try {
+      emailVerifyInFlight.current = true;
       setAuthError(null);
       setIsSigningIn(true);
       const payload = await fetchEmailAuth('/auth/email/verify-code', {
@@ -302,9 +405,12 @@ export function useMobileAuthSignIn(props: any) {
         csrfTokenRef.current = payload.csrfToken;
         await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
       }
+      if (typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0) {
+        publicSessionIdRef.current = payload.sessionId.trim();
+      }
 
-      await clearStoredRefreshToken();
       oauthProviderRef.current = 'email';
+      await clearStoredRefreshToken();
       await SecureStore.setItemAsync(oauthProviderStorageKey, 'email');
       await applyAuthPayload(payload);
       setHasSession(true);
@@ -319,15 +425,15 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(null);
       logAppEvent('signin_completed', { provider: 'email' });
     } catch (error) {
-      const displayError = isNetworkFetchError(error)
-        ? createDevApiNetworkError(apiBaseUrl, 'Email sign in')
-        : error;
-      setAuthError(displayError instanceof Error ? displayError.message : 'Unable to verify code.');
+      const displayError = getEmailVerifyDisplayError(error);
+      setAuthError(displayError);
       logAppEvent('signin_failed', {
         provider: 'email',
-        reason: displayError instanceof Error ? displayError.name : 'unknown',
+        reason:
+          error instanceof Error && error.name.trim().length > 0 ? error.name : 'unknown',
       });
     } finally {
+      emailVerifyInFlight.current = false;
       setIsSigningIn(false);
     }
   }, [
@@ -336,8 +442,10 @@ export function useMobileAuthSignIn(props: any) {
     csrfTokenRef,
     csrfTokenStorageKey,
     emailAddress,
+    emailVerifyInFlight,
     fetchEmailAuth,
     logAppEvent,
+    publicSessionIdRef,
     oauthProviderRef,
     oauthProviderStorageKey,
     readResponseMessage,

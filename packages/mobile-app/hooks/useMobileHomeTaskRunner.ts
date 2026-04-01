@@ -37,6 +37,7 @@ type UseMobileHomeTaskRunnerProps = {
   loadTasks: () => Promise<void> | void;
   loadHomeReferences: () => Promise<void> | void;
   loadHomeWidgets: () => Promise<void> | void;
+  suppressAutoTwoFactorDialogRef: MutableRefObject<boolean>;
   t: TypedTFunction;
 };
 
@@ -62,11 +63,19 @@ const extractTaskRunSessionId = (payload: TaskRunPayload): string | null => {
     return null;
   }
   const run = toObjectRecord(top.run);
+  const data = toObjectRecord(top.data);
+  const dataRun = toObjectRecord(data?.run);
   const actionSnapshot = toObjectRecord(top.actionSnapshot);
   const triggerSnapshot = toObjectRecord(top.triggerSnapshot);
   const topMeta = toObjectRecord(top._meta);
 
   const directCandidates = [
+    toTrimmedString(dataRun?.sessionId),
+    toTrimmedString(dataRun?.session_id),
+    toTrimmedString(dataRun?.taskSessionId),
+    toTrimmedString(dataRun?.task_session_id),
+    toTrimmedString(data?.sessionId),
+    toTrimmedString(data?.session_id),
     toTrimmedString(run?.sessionId),
     toTrimmedString(run?.session_id),
     toTrimmedString(run?.taskSessionId),
@@ -87,11 +96,20 @@ const extractTaskRunSessionId = (payload: TaskRunPayload): string | null => {
   }
 
   const taskId =
+    toTrimmedString(data?.taskId) ??
+    toTrimmedString(data?.task_id) ??
+    toTrimmedString(dataRun?.taskId) ??
+    toTrimmedString(dataRun?.task_id) ??
     toTrimmedString(top.taskId) ??
     toTrimmedString(top.task_id) ??
     toTrimmedString(run?.taskId) ??
     toTrimmedString(run?.task_id);
   const runId =
+    toTrimmedString(data?.runId) ??
+    toTrimmedString(data?.run_id) ??
+    toTrimmedString(dataRun?.runId) ??
+    toTrimmedString(dataRun?.run_id) ??
+    toTrimmedString(dataRun?.id) ??
     toTrimmedString(top.runId) ??
     toTrimmedString(top.run_id) ??
     toTrimmedString(run?.runId) ??
@@ -161,7 +179,14 @@ const extractTaskRunId = (payload: TaskRunPayload): string | null => {
     return null;
   }
   const run = toObjectRecord(top.run);
+  const data = toObjectRecord(top.data);
+  const dataRun = toObjectRecord(data?.run);
   return (
+    toTrimmedString(data?.runId) ??
+    toTrimmedString(data?.run_id) ??
+    toTrimmedString(dataRun?.runId) ??
+    toTrimmedString(dataRun?.run_id) ??
+    toTrimmedString(dataRun?.id) ??
     toTrimmedString(top.runId) ??
     toTrimmedString(top.run_id) ??
     toTrimmedString(run?.runId) ??
@@ -176,11 +201,17 @@ const extractTaskRunAgentId = (payload: TaskRunPayload): string | null => {
     return null;
   }
   const run = toObjectRecord(top.run);
+  const data = toObjectRecord(top.data);
+  const dataRun = toObjectRecord(data?.run);
   const actionSnapshot = toObjectRecord(top.actionSnapshot);
   const triggerSnapshot = toObjectRecord(top.triggerSnapshot);
   const topMeta = toObjectRecord(top._meta);
 
   return (
+    toTrimmedString(dataRun?.agentId) ??
+    toTrimmedString(dataRun?.agent_id) ??
+    toTrimmedString(data?.agentId) ??
+    toTrimmedString(data?.agent_id) ??
     toTrimmedString(run?.agentId) ??
     toTrimmedString(run?.agent_id) ??
     toTrimmedString(actionSnapshot?.agentId) ??
@@ -211,15 +242,33 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
     loadTasks,
     loadHomeReferences,
     loadHomeWidgets,
+    suppressAutoTwoFactorDialogRef,
     t,
   } = props;
   const setTaskRunnerState = useMobileTaskRunnerStore(state => state.setTaskRunnerState);
 
   const runTaskFromHome = useCallback(
     async (task: TaskRecord) => {
-      if (runningTaskId || isRestoringSession) {
+      console.log('[mobile task launch] enter runTaskFromHome', {
+        tappedTaskId: task.id,
+        isRestoringSession,
+        runningTaskId,
+      });
+      if (runningTaskId) {
+        console.log('[mobile task launch] skipping launch because another task is already running', {
+          tappedTaskId: task.id,
+          runningTaskId,
+          isRestoringSession,
+        });
         return;
       }
+      if (isRestoringSession) {
+        console.log('[mobile task launch] launching during restore flow', {
+          tappedTaskId: task.id,
+          isRestoringSession,
+        });
+      }
+      suppressAutoTwoFactorDialogRef.current = true;
       setRunningTaskId(task.id);
       logAppEvent('task_launch_started', {
         source: 'mobile_home',
@@ -238,6 +287,14 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
           },
           `UI: Launch task ${task.id} from mobile home`
         );
+        console.log('[mobile task launch] run result summary', {
+          taskId: task.id,
+          topKeys: Object.keys(runResult),
+          dataKeys: Object.keys(toObjectRecord(runResult.data) ?? {}),
+          runId: extractTaskRunId(runResult),
+          sessionId: extractTaskRunSessionId(runResult),
+          agentId: extractTaskRunAgentId(runResult),
+        });
         logAppEvent('task_launch_completed', {
           source: 'mobile_home',
           task_id: task.id,
@@ -337,6 +394,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
       selectedChatLandingAgentIdRef,
       selectedChatLandingAglitIdRef,
       setRunningTaskId,
+      suppressAutoTwoFactorDialogRef,
       t,
     ]
   );

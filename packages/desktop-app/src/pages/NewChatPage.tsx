@@ -12,7 +12,7 @@ import {
   createSketchCanvasId,
 } from '@/components/chat/sketch/sketchConstants';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getRemoteWorkspaceIdFromLocation, getScopedPackageResourceUrl } from '@/config/api';
+import { getDesktopLocalPackageResourceUrl, getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
@@ -45,6 +45,8 @@ import type {
   HomePersonalization,
   HomePersonalizationTheme,
   LiveStream,
+  Provider,
+  SessionConversation,
   SessionMessage,
   SessionTodoItem,
   TimeBasedTrigger,
@@ -55,6 +57,7 @@ import {
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
+  normalizeSessionProvider,
 } from '@aglit-ai/types';
 import {
   ChevronLeft,
@@ -87,6 +90,7 @@ import { type PendingAttachmentState, useAttachmentStore } from '../stores/attac
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
+import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import {
@@ -721,7 +725,7 @@ const resolveWorkspaceTaskIconUrl = (
   if (!rawLogo || !workspaceId) {
     return undefined;
   }
-  return getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId);
+  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
 };
 
 const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType: string): File => {
@@ -775,6 +779,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const forcedReferenceId = React.useMemo(() => {
     const activeReferenceId = activeWorkspaceAccess?.workspaceId?.trim();
@@ -919,6 +924,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [selectedAssistantId, workspaceAgents]
   );
   const agentId = selectedAssistant?.id || selectedAssistantId || ROOT_AGENT_ID;
+  const selectedAgentRecord = React.useMemo(
+    () => agents.find(candidate => candidate.id === agentId) || null,
+    [agentId, agents]
+  );
   const referencePrimaryAgentName =
     selectedWorkspace.kind === 'reference'
       ? workspaceReferenceResources.agents[0]?.name
@@ -938,6 +947,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       : agentId === primaryAssistantId
         ? selectedWorkspace.primaryAssistantExamplePhrases
         : undefined;
+  const fallbackSessionProvider = React.useMemo<Provider>(
+    () => normalizeSessionProvider(selectedAgentRecord?.providerSettings?.chatProvider),
+    [selectedAgentRecord?.providerSettings?.chatProvider]
+  );
   const [detectedCliExamplePhrases, setDetectedCliExamplePhrases] = React.useState<string[]>([]);
   const agentExamplePhrases = React.useMemo(
     () =>
@@ -1339,6 +1352,42 @@ export const NewChatPage = React.memo(function NewChatPage() {
           }),
     [homeTasks, selectedWorkspace, tasks, workspaceReferenceResources.tasks]
   );
+  const openChatViewForSession = React.useCallback(
+    (sessionId?: string, options?: { mode?: 'text' | 'voice'; forceInApp?: boolean }) => {
+      const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+      const mode = options?.mode === 'voice' ? 'voice' : 'text';
+      const forceInApp = options?.forceInApp === true;
+      if (trimmedSessionId) {
+        if (isRemoteScopedLocation()) {
+          navigateToRemoteScopedChatSession(trimmedSessionId, { mode });
+          setCurrentView('chat');
+          return;
+        }
+        // Desktop overlay mode should stay on New Chat; chat focus/open is handled
+        // by the backend deep-link flow and avatar overlay APIs.
+        if (canUseWindowedOverlay && !forceInApp) {
+          return;
+        } else if (typeof window !== 'undefined') {
+          try {
+            const currentUrl = new URL(window.location.href);
+            currentUrl.searchParams.set('sessionId', trimmedSessionId);
+            currentUrl.searchParams.set('agent', agentId);
+            currentUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
+            const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+            window.history.replaceState({}, '', nextUrl);
+          } catch (error) {
+            console.warn(
+              '[NewChatPage] Failed to update URL while opening personalization chat:',
+              error
+            );
+          }
+        }
+      }
+      setCurrentView(canUseWindowedOverlay && !forceInApp ? 'new-chat' : 'chat');
+    },
+    [agentId, canUseWindowedOverlay, setCurrentView]
+  );
+
   const taskRailItems = React.useMemo(
     () =>
       workspaceTaskEntries
@@ -1360,6 +1409,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
               try {
                 const isRemoteWorkspace = isRemoteScopedLocation();
                 const resolvedTaskId = task.runTaskId;
+                console.log('[NewChatPage] Task rail click', {
+                  taskId: task.id,
+                  runTaskId: resolvedTaskId,
+                  taskName,
+                  isRemoteWorkspace,
+                  canUseWindowedOverlay,
+                });
                 if (!resolvedTaskId) {
                   throw new Error(`Workspace task is unavailable: ${task.id}`);
                 }
@@ -1380,22 +1436,73 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       }
                     : {}),
                 });
-                if (isRemoteWorkspace) {
-                  const taskSessionId = getTaskRunSessionIdFromRunResponse(runResult);
-                  if (taskSessionId) {
+                console.log('[NewChatPage] Task rail run result', {
+                  taskId: resolvedTaskId,
+                  runId: runResult.runId,
+                  responseSessionId: runResult.sessionId ?? null,
+                });
+                const taskSessionId = getTaskRunSessionIdFromRunResponse(runResult);
+                console.log('[NewChatPage] Task rail resolved session', {
+                  taskId: resolvedTaskId,
+                  runId: runResult.runId,
+                  taskSessionId,
+                });
+                if (taskSessionId) {
+                  if (isRemoteWorkspace) {
                     markOptimisticRemoteSessionActive(
                       taskSessionId,
                       agentId,
                       taskName || agentDisplayName
                     );
-                    navigateToRemoteScopedChatSession(taskSessionId, { mode: 'text' });
-                    setCurrentView('chat');
-                  } else {
-                    console.warn('[NewChatPage] Task launch did not return a sessionId', {
+                    console.log('[NewChatPage] Task rail opening chat view', {
                       taskId: resolvedTaskId,
-                      runId: runResult.runId,
+                      taskSessionId,
+                      path: 'remote-scoped-chat',
+                    });
+                    openChatViewForSession(taskSessionId, {
+                      mode: 'text',
+                      forceInApp: false,
                     });
                   }
+                  if (!isRemoteWorkspace) {
+                    const syntheticConversation: SessionConversation = {
+                      id: taskSessionId,
+                      agentId,
+                      agentName: taskName || agentDisplayName,
+                      sessionPath: '',
+                      startTime: new Date(),
+                      lastActivity: new Date(),
+                      title: taskName || agentDisplayName,
+                      messages: [],
+                      toolExecutions: [],
+                      sessionContext: {
+                        providerSettings: {
+                          chatProvider: fallbackSessionProvider,
+                          chatModel: undefined,
+                          visionProvider: fallbackSessionProvider,
+                          visionModel: undefined,
+                        },
+                      } as SessionConversation['sessionContext'],
+                    };
+                    console.log('[NewChatPage] Task rail requesting session navigation', {
+                      taskId: resolvedTaskId,
+                      taskSessionId,
+                      agentId,
+                      provider: fallbackSessionProvider,
+                    });
+                    requestSessionNavigation({
+                      agentId,
+                      provider: fallbackSessionProvider,
+                      session: syntheticConversation,
+                      source: 'manual',
+                      createdAt: Date.now(),
+                    });
+                  }
+                } else {
+                  console.warn('[NewChatPage] Task launch did not return a sessionId', {
+                    taskId: resolvedTaskId,
+                    runId: runResult.runId,
+                  });
                 }
               } catch (error) {
                 console.error('[NewChatPage] Failed to launch task:', error);
@@ -1414,11 +1521,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
           return !isVagueSuggestionTaskTitle(item.title);
         }),
     [
+      agentDisplayName,
+      agentId,
+      fallbackSessionProvider,
+      markOptimisticRemoteSessionActive,
+      openChatViewForSession,
+      requestSessionNavigation,
       runTaskMutation,
-      setCurrentView,
       selectedWorkspace,
       showError,
-      showSuccess,
       updateTaskMutation.isPending,
       useWorkspaceTaskRailOnly,
       workspaceTaskEntries,
@@ -1731,40 +1842,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   React.useEffect(() => {
     refreshRandomSuggestionsRef.current = refreshRandomSuggestions;
   }, [refreshRandomSuggestions]);
-
-  const openChatViewForSession = React.useCallback(
-    (sessionId?: string, options?: { mode?: 'text' | 'voice' }) => {
-      const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-      const mode = options?.mode === 'voice' ? 'voice' : 'text';
-      if (trimmedSessionId) {
-        if (isRemoteScopedLocation()) {
-          navigateToRemoteScopedChatSession(trimmedSessionId, { mode });
-          setCurrentView('chat');
-          return;
-        }
-        // Desktop overlay mode should stay on New Chat; chat focus/open is handled
-        // by the backend deep-link flow and avatar overlay APIs.
-        if (canUseWindowedOverlay) {
-          return;
-        } else if (typeof window !== 'undefined') {
-          try {
-            const currentUrl = new URL(window.location.href);
-            currentUrl.searchParams.set('sessionId', trimmedSessionId);
-            currentUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
-            const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
-            window.history.replaceState({}, '', nextUrl);
-          } catch (error) {
-            console.warn(
-              '[NewChatPage] Failed to update URL while opening personalization chat:',
-              error
-            );
-          }
-        }
-      }
-      setCurrentView(canUseWindowedOverlay ? 'new-chat' : 'chat');
-    },
-    [canUseWindowedOverlay, setCurrentView]
-  );
 
   const handlePersonalizeSuggestions = React.useCallback(async () => {
     setPersonalizeDialogOpen(false);

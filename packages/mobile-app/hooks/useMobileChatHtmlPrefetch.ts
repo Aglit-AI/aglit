@@ -184,13 +184,17 @@ export function useMobileChatHtmlPrefetch(props: any) {
         }
 
         const html = await response.text();
-        const sanitized = sanitizeRemoteChatHtml(html, target.agentId, {
-          sessionId: target.sessionId,
-          context: target.context,
-          examplePhraseFilter: target.examplePhraseFilter,
-          mode: target.mode ?? undefined,
-          deviceId: activeRemoteDeviceId,
-        });
+        const sanitized = sanitizeRemoteChatHtml(
+          html,
+          target.agentId,
+          {
+            sessionId: target.sessionId,
+            context: target.context,
+            examplePhraseFilter: target.examplePhraseFilter,
+            mode: target.mode ?? undefined,
+            deviceId: activeRemoteDeviceId,
+          }
+        );
 
         if (chatHtmlInFlightKeyRef.current !== targetKey) {
           return;

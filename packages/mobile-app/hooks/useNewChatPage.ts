@@ -9,6 +9,7 @@ import {
 } from '../components/home/mobilePersonalizationRefresh';
 import { useChatLandingSuggestions } from '../components/home/useChatLandingSuggestions';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
+import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
 import { useMobileChatLandingBackgroundSelection } from './useMobileChatLandingBackgroundSelection';
 import { useMobileChatLandingMediaAssets } from './useMobileChatLandingMediaAssets';
 import { useMobileChatLandingPickerEffects } from './useMobileChatLandingPickerEffects';
@@ -54,15 +55,6 @@ const resolveProviderOverrideFromPhrase = (
     return 'gemini';
   }
   return null;
-};
-
-const shuffleItems = <T>(items: readonly T[]): T[] => {
-  const next = [...items];
-  for (let index = next.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(Math.random() * (index + 1));
-    [next[index], next[swapIndex]] = [next[swapIndex], next[index]];
-  }
-  return next;
 };
 
 const firstNonEmptyString = (
@@ -211,10 +203,60 @@ export function useNewChatPage(props: Record<string, unknown>) {
     workspaceId?: string | null
   ) => Promise<void> | void;
 
+  const launchTaskFromSuggestion = useCallback(
+    (task: TaskRecord, source: 'workspace-feed' | 'task-list') => {
+      console.log('[mobile chat landing] invoking task suggestion handler', {
+        source,
+        taskId: task.id,
+        taskName: typeof task.name === 'string' ? task.name : null,
+        taskTitle: typeof task.title === 'string' ? task.title : null,
+      });
+      let launchResult: Promise<void> | void;
+      try {
+        const latestRunTask =
+          (useMobileTaskRunnerStore.getState().runTask as ((task: TaskRecord) => Promise<void>) | null) ??
+          null;
+        const taskRunner = latestRunTask ?? runTaskFromHome;
+        if (typeof taskRunner !== 'function') {
+          throw new Error('Task runner unavailable');
+        }
+        console.log('[mobile chat landing] resolved task runner', {
+          source,
+          taskId: task.id,
+          runnerSource: latestRunTask ? 'store' : 'prop',
+        });
+        launchResult = taskRunner(task);
+      } catch (error) {
+        console.error('[mobile chat landing] task suggestion handler threw synchronously', {
+          source,
+          taskId: task.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+      void Promise.resolve(launchResult).catch(error => {
+        console.error('[mobile chat landing] task suggestion handler failed', {
+          source,
+          taskId: task.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    },
+    [runTaskFromHome]
+  );
+
   const chatLandingTaskItems = useMemo(() => {
     const itemsById = new Map<string, Record<string, unknown>>();
 
     for (const task of chatLandingFeedTaskItems) {
+      const matchedTask = chatLandingSortedTasks.find(candidate => candidate.id === task.id);
+      const matchedTaskRecord = matchedTask ? (matchedTask as Record<string, unknown>) : null;
+      const matchedPreview = matchedTaskRecord ? extractTaskPreviewMetadata(matchedTaskRecord) : {};
+      const previewImageUrl = firstNonEmptyString(
+        typeof task.imageUrl === 'string' ? task.imageUrl : null,
+        matchedPreview.imageUrl,
+        typeof matchedTaskRecord?.imageUrl === 'string' ? (matchedTaskRecord.imageUrl as string) : null
+      );
       itemsById.set(`task-${task.id}`, {
         id: `task-${task.id}`,
         title:
@@ -223,14 +265,11 @@ export function useNewChatPage(props: Record<string, unknown>) {
             : t('mobileApp.tasks.untitledTask'),
         description: task.description,
         icon: ClipboardCheck,
-        imageUrl: resolveChatLandingRenderableAssetUrl(task.imageUrl),
-        thumbUrl: resolveChatLandingRenderableAssetUrl(task.imageUrl),
+        imageUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
+        thumbUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
         isPersonalized: task.isPersonalized === true,
         onPress: () => {
-          const matchedTask = chatLandingSortedTasks.find(candidate => candidate.id === task.id);
-          if (matchedTask) {
-            void runTaskFromHome(matchedTask);
-          }
+          launchTaskFromSuggestion((matchedTask ?? task) as TaskRecord, 'workspace-feed');
         },
       });
     }
@@ -258,7 +297,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
         thumbUrl: resolveChatLandingRenderableAssetUrl(previewImageUrl),
         isPersonalized: false,
         onPress: () => {
-          void runTaskFromHome(task);
+          launchTaskFromSuggestion(task, 'task-list');
         },
       });
     }
@@ -267,8 +306,8 @@ export function useNewChatPage(props: Record<string, unknown>) {
   }, [
     chatLandingFeedTaskItems,
     chatLandingSortedTasks,
+    launchTaskFromSuggestion,
     resolveChatLandingRenderableAssetUrl,
-    runTaskFromHome,
     t,
   ]);
 
@@ -381,6 +420,9 @@ export function useNewChatPage(props: Record<string, unknown>) {
     selectedChatLandingAgentExamplePhrases,
     selectedChatLandingAgentId,
   ]);
+  const shouldUseWorkspaceTaskRail =
+    chatLandingUseWorkspaceTaskRailOnly ||
+    (selectedChatLandingAglit.kind === 'reference' && chatLandingTaskItems.length > 0);
 
   const {
     suggestionItems: chatLandingSuggestionItems,
@@ -389,8 +431,8 @@ export function useNewChatPage(props: Record<string, unknown>) {
   } = useChatLandingSuggestions({
     personalization: resolvedChatLandingPersonalization as never,
     photos: chatLandingMobilePhotos as never,
-    taskItems: (chatLandingUseWorkspaceTaskRailOnly ? chatLandingTaskItems : []) as never,
-    useWorkspaceTaskRailOnly: chatLandingUseWorkspaceTaskRailOnly,
+    taskItems: chatLandingTaskItems as never,
+    useWorkspaceTaskRailOnly: shouldUseWorkspaceTaskRail,
     onSelectMessage: handleSelectChatLandingSuggestionMessage,
     onRequestMorePhotos: loadMoreChatLandingMobilePhotos as () => Promise<never[]>,
   });
@@ -422,10 +464,10 @@ export function useNewChatPage(props: Record<string, unknown>) {
     if (chatLandingExamplePhraseSuggestionItems.length === 0) {
       return renderableChatLandingSuggestionItems;
     }
-    return shuffleItems([
+    return [
       ...renderableChatLandingSuggestionItems,
       ...chatLandingExamplePhraseSuggestionItems,
-    ]);
+    ];
   }, [chatLandingExamplePhraseSuggestionItems, renderableChatLandingSuggestionItems]);
 
   const hasActiveChatLandingPersonalizationRun = useMemo(
@@ -437,7 +479,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
   );
 
   const handleShuffleChatLandingSuggestions = useCallback(() => {
-    if (chatLandingRefreshingSuggestions || chatLandingUseWorkspaceTaskRailOnly) {
+    if (chatLandingRefreshingSuggestions || shouldUseWorkspaceTaskRail) {
       return;
     }
     setChatLandingRefreshingSuggestions(true);
@@ -450,9 +492,9 @@ export function useNewChatPage(props: Record<string, unknown>) {
     });
   }, [
     chatLandingRefreshingSuggestions,
-    chatLandingUseWorkspaceTaskRailOnly,
     refreshChatLandingSuggestions,
     setChatLandingRefreshingSuggestions,
+    shouldUseWorkspaceTaskRail,
   ]);
 
   const handlePersonalizeChatLandingSuggestions = useCallback(async () => {

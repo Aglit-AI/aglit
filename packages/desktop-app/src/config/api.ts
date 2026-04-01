@@ -23,10 +23,45 @@ const getInjectedBaseUrl = (): string | null => {
   if (typeof injected === 'string') {
     const trimmed = normalizeLegacyWorkspaceApiPath(injected.trim());
     if (trimmed.length > 0) {
+      const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+      if (!isRemoteRuntimeSurfacePath(pathname) && /^https?:\/\//i.test(trimmed)) {
+        try {
+          const url = new URL(trimmed);
+          if (url.pathname.startsWith('/remote-access/')) {
+            return url.origin;
+          }
+        } catch {
+          // Preserve the original injected base if URL parsing fails.
+        }
+      }
       return trimmed;
     }
   }
   return null;
+};
+
+const normalizeLoopbackBaseUrl = (value: string): string => {
+  if (typeof window === 'undefined' || !/^https?:\/\//i.test(value)) {
+    return value;
+  }
+
+  try {
+    const normalized = new URL(value);
+    const rendererHost = window.location?.hostname?.trim() || '';
+    const loopbackHosts = new Set(['localhost', '127.0.0.1']);
+    if (
+      loopbackHosts.has(normalized.hostname) &&
+      loopbackHosts.has(rendererHost) &&
+      normalized.hostname !== rendererHost
+    ) {
+      normalized.hostname = rendererHost;
+      return normalized.toString();
+    }
+  } catch {
+    // Ignore malformed absolute URLs and preserve the original input.
+  }
+
+  return value;
 };
 
 // @ts-ignore -- Vite injects import.meta.env; ts-jest compiles to CJS in tests.
@@ -77,6 +112,14 @@ export const isRemotePublicChatPagePath = (pathname: string): boolean =>
 export const isRemoteDesktopPagePath = (pathname: string): boolean =>
   pathname === REMOTE_DESKTOP_PATH_PREFIX || pathname.startsWith(`${REMOTE_DESKTOP_PATH_PREFIX}/`);
 
+const isRemoteRuntimeSurfacePath = (pathname: string): boolean =>
+  isRemoteWorkspacePagePath(pathname) ||
+  isRemotePublicChatPagePath(pathname) ||
+  isRemoteDesktopPagePath(pathname) ||
+  pathname.startsWith('/remote-access/') ||
+  pathname.startsWith('/public-') ||
+  /^\/agents\/[^/]+\/chats/.test(pathname);
+
 const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null => {
   if (
     pathname !== REMOTE_WORKSPACES_PATH_PREFIX &&
@@ -96,23 +139,26 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   try {
-    const fromQuery = normalizeAgentId(
-      new URLSearchParams(window.location.search).get('workspaceId')
-    );
-    if (fromQuery) {
+    const fromQuery = normalizeAgentId(new URLSearchParams(window.location.search).get('workspaceId'));
+    if (fromQuery && isRemoteRuntimeSurfacePath(pathname)) {
       return fromQuery;
     }
   } catch {
     // Ignore malformed query strings.
   }
 
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   return extractRemoteWorkspaceIdFromPathname(pathname) || getInjectedRemoteWorkspaceId();
 };
 
 export const getResolvedRemoteAccessScope = (): RemoteAccessScope => {
   if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  if (!isRemoteRuntimeSurfacePath(pathname)) {
     return null;
   }
 
@@ -134,7 +180,6 @@ export const getResolvedRemoteAccessScope = (): RemoteAccessScope => {
     return workspaceId ? 'workspace' : 'public';
   }
 
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   if (isRemoteWorkspacePagePath(pathname)) {
     return 'workspace';
   }
@@ -145,11 +190,16 @@ export const getResolvedRemoteAccessScope = (): RemoteAccessScope => {
     return workspaceId ? 'workspace' : 'public';
   }
 
-  return workspaceId ? 'workspace' : null;
+  return null;
 };
 
 const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
   if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  if (!isRemoteRuntimeSurfacePath(pathname)) {
     return null;
   }
 
@@ -204,6 +254,14 @@ const normalizeRelativePath = (path: string): string => {
     return '';
   }
   return path.startsWith('/') ? path : `/${path}`;
+};
+
+const stripRemoteApiPrefixForLocalDesktop = (path: string): string => {
+  const normalized = normalizeRelativePath(normalizeLegacyWorkspaceApiPath(path));
+  return normalized.replace(
+    /^\/remote-access\/(?:public|workspaces?|user)\/api(?=\/|$)/,
+    ''
+  );
 };
 
 const normalizeAgentId = (value: unknown): string | null => {
@@ -385,9 +443,18 @@ const joinBaseWithPath = (baseUrl: string, path: string): string => {
 const getApiBaseUrlInternal = (): string => {
   const injected = getInjectedBaseUrl();
   if (injected) {
-    return injected.replace(/\/$/, '');
+    return normalizeLoopbackBaseUrl(injected).replace(/\/$/, '');
   }
-  return fallbackBaseUrl.replace(/\/$/, '');
+  return normalizeLoopbackBaseUrl(fallbackBaseUrl).replace(/\/$/, '');
+};
+
+const getDesktopLocalApiBaseUrlInternal = (): string => {
+  if (typeof window !== 'undefined' && !window.location.origin.startsWith('file://')) {
+    const rendererHost = window.location.hostname?.trim() || '127.0.0.1';
+    const apiPort = import.meta.env.VITE_API_PORT || '49117';
+    return `http://${rendererHost}:${apiPort}`;
+  }
+  return getApiBaseUrlInternal();
 };
 
 const resolveDefaultPort = (): string => {
@@ -406,6 +473,8 @@ const resolveDefaultPort = (): string => {
 };
 
 export const getApiBaseUrl = (): string => getApiBaseUrlInternal();
+
+export const getDesktopLocalApiBaseUrl = (): string => getDesktopLocalApiBaseUrlInternal();
 
 export const API_CONFIG = {
   get BASE_URL(): string {
@@ -455,17 +524,31 @@ export const getApiUrl = (path: string = '') => {
 
 export const getScopedPackageResourceUrl = (path: string, workspaceId?: string | null): string => {
   const baseUrl = getApiUrl(path);
+  const normalizedDebugPath = normalizeRelativePath(normalizeLegacyWorkspaceApiPath(path));
   const normalizedReferenceId =
     typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : null;
   if (!normalizedReferenceId || typeof window === 'undefined') {
     return baseUrl;
   }
 
-  const chatMode = (window as any).__CHAT_MODE__;
-  const isRemoteScopedSurface =
-    chatMode === 'public' ||
-    chatMode === 'user' ||
-    window.location.pathname.includes('/remote-access/');
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  const isRemoteScopedSurface = isRemoteRuntimeSurfacePath(pathname);
+  if (
+    typeof console !== 'undefined' &&
+    normalizedDebugPath.includes('/system/package-resources/references/') &&
+    normalizedDebugPath.endsWith('/icon')
+  ) {
+    console.info('[WorkspaceIconDebug]', {
+      pathname,
+      chatMode: (window as any).__CHAT_MODE__ ?? null,
+      remoteScope: (window as any).__REMOTE_CHAT_SCOPE__ ?? null,
+      injectedApiBaseUrl: (window as any).__API_BASE_URL__ ?? null,
+      remoteRuntimeApiBasePath: (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ ?? null,
+      remoteChatBasePath: (window as any).__REMOTE_CHAT_BASE_PATH__ ?? null,
+      baseUrl,
+      isRemoteScopedSurface,
+    });
+  }
   if (!isRemoteScopedSurface) {
     return baseUrl;
   }
@@ -479,4 +562,15 @@ export const getScopedPackageResourceUrl = (path: string, workspaceId?: string |
   } catch {
     return baseUrl;
   }
+};
+
+export const getDesktopLocalPackageResourceUrl = (path: string): string => {
+  const normalizedPath = stripRemoteApiPrefixForLocalDesktop(path);
+  if (typeof window !== 'undefined') {
+    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+    if (isRemoteRuntimeSurfacePath(pathname)) {
+      return getApiUrl(normalizedPath);
+    }
+  }
+  return joinBaseWithPath(getDesktopLocalApiBaseUrlInternal(), normalizedPath);
 };

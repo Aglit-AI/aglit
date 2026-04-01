@@ -1,5 +1,8 @@
 import { useCallback } from 'react';
+import * as SecureStore from 'expo-secure-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
+
+const LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY = 'aglit_last_known_home_references';
 
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -133,18 +136,53 @@ export function useMobileHomeResources(props: any) {
     setAvailableHomeReferences,
     setHomeWidgets,
     setHomeWidgetsLoading,
+    setAgentsError,
+    setChatsError,
     homeWidgetsRefreshInFlightRef,
     loadAgents,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
     remoteAccessApiUrl,
     rootAgentId,
+    desktopUnreachable,
   } = props;
   const chatLandingAglitRefreshing = useChatLandingPickerStateStore(
     state => state.chatLandingAglitRefreshing
   );
   const setChatLandingAglitRefreshing = useChatLandingPickerStateStore(
     state => state.setChatLandingAglitRefreshing
+  );
+
+  const clearDesktopUnreachableIfHealthy = useCallback(() => {
+    if (typeof setAgentsError === 'function') {
+      setAgentsError((current: string | null) =>
+        current === desktopUnreachable ? null : current
+      );
+    }
+    if (typeof setChatsError === 'function') {
+      setChatsError((current: string | null) => (current === desktopUnreachable ? null : current));
+    }
+  }, [desktopUnreachable, setAgentsError, setChatsError]);
+
+  const appendRootAgentId = useCallback(
+    (url: string): string => {
+      const trimmedRootAgentId =
+        typeof rootAgentId === 'string' ? rootAgentId.trim() : '';
+      if (!trimmedRootAgentId) {
+        return url;
+      }
+      try {
+        const nextUrl = new URL(url);
+        if (!nextUrl.searchParams.get('agentId')) {
+          nextUrl.searchParams.set('agentId', trimmedRootAgentId);
+        }
+        return nextUrl.toString();
+      } catch {
+        const separator = url.includes('?') ? '&' : '?';
+        return `${url}${separator}agentId=${encodeURIComponent(trimmedRootAgentId)}`;
+      }
+    },
+    [rootAgentId]
   );
 
   const loadTasks = useCallback(async () => {
@@ -190,7 +228,7 @@ export function useMobileHomeResources(props: any) {
 
     try {
       const referencesUrl = appendRemoteAccessDeviceId(
-        `${remoteAccessApiUrl}/system/package-resources/references`,
+        appendRootAgentId(`${remoteAccessApiUrl}/system/package-resources/references`),
         activeRemoteDeviceIdRef.current
       );
       const response = await fetchWithRetry(
@@ -212,8 +250,32 @@ export function useMobileHomeResources(props: any) {
           onAccountDeleted: handleAccountDeleted,
         }
       );
+      if (response.status === 304) {
+        console.log('[home-references] Preserving cached references after 304', {
+          deviceId: activeRemoteDeviceIdRef.current || null,
+          rootAgentId,
+        });
+        clearDesktopUnreachableIfHealthy();
+        return;
+      }
       if (!response.ok) {
-        setAvailableHomeReferences([]);
+        console.warn('[home-references] Failed to load references', {
+          status: response.status,
+          statusText: response.statusText,
+          deviceId: activeRemoteDeviceIdRef.current || null,
+          rootAgentId,
+        });
+        try {
+          const stored = await SecureStore.getItemAsync(LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY);
+          if (stored) {
+            const parsed = JSON.parse(stored);
+            if (Array.isArray(parsed)) {
+              setAvailableHomeReferences(parsed);
+            }
+          }
+        } catch {
+          // Ignore stale cache parse errors and leave current references intact.
+        }
         return;
       }
 
@@ -221,6 +283,8 @@ export function useMobileHomeResources(props: any) {
       const data = decryptResponseData(rawData);
       const normalized = (Array.isArray(data?.references) ? data.references : [])
         .map((reference: any) => {
+          const metadata =
+            reference?.metadata && typeof reference.metadata === 'object' ? reference.metadata : {};
           const id = toTrimmedString(reference?.id) || '';
           const slug = toTrimmedString(reference?.slug) || '';
           const scopeType =
@@ -239,10 +303,18 @@ export function useMobileHomeResources(props: any) {
           const teamId =
             toTrimmedString(reference?.teamId) || (scopeType === 'team' ? scopeId : undefined);
           const displayName = toTrimmedString(reference?.displayName);
-          const companyName = toTrimmedString(reference?.companyName) || displayName;
-          const organizationName = toTrimmedString(reference?.organizationName);
-          const teamName = toTrimmedString(reference?.teamName);
-          const companyLogoUrl = toTrimmedString(reference?.companyLogoUrl);
+          const companyName =
+            toTrimmedString(reference?.companyName) ||
+            toTrimmedString(metadata.companyName) ||
+            displayName;
+          const organizationName =
+            toTrimmedString(reference?.organizationName) ||
+            toTrimmedString(metadata.organizationName);
+          const teamName =
+            toTrimmedString(reference?.teamName) || toTrimmedString(metadata.teamName);
+          const companyLogoUrl =
+            toTrimmedString(reference?.companyLogoUrl) ||
+            toTrimmedString(metadata.companyLogoUrl);
           const primaryAssistantAgentId = toTrimmedString(reference?.primaryAssistantAgentId);
           const primaryAssistantName = toTrimmedString(reference?.primaryAssistantName);
           const primaryAssistantShortDescription = toTrimmedString(
@@ -282,7 +354,19 @@ export function useMobileHomeResources(props: any) {
             right.displayName || right.slug || right.id
           )
         );
-      setAvailableHomeReferences(dedupeHomeReferences(normalized));
+      console.log('[home-references] Loaded references', {
+        count: normalized.length,
+        deviceId: activeRemoteDeviceIdRef.current || null,
+        rootAgentId,
+        workspaceIds: normalized.map((reference: any) => reference.id),
+      });
+      clearDesktopUnreachableIfHealthy();
+      const deduped = dedupeHomeReferences(normalized);
+      setAvailableHomeReferences(deduped);
+      void SecureStore.setItemAsync(
+        LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY,
+        JSON.stringify(deduped)
+      ).catch(() => {});
     } catch (error) {
       console.warn('Failed to load home references', error);
       const reason = getRemoteSessionErrorReason(error);
@@ -292,14 +376,26 @@ export function useMobileHomeResources(props: any) {
       if (needsKeyReset) {
         resetRemoteAccessCredentials(reason ?? 'remote_session_required');
       }
-      setAvailableHomeReferences([]);
+      try {
+        const stored = await SecureStore.getItemAsync(LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) {
+            setAvailableHomeReferences(parsed);
+          }
+        }
+      } catch {
+        // Ignore stale cache parse errors and leave current references intact.
+      }
     }
   }, [
     activeRemoteDeviceIdRef,
+    appendRootAgentId,
     appendRemoteAccessDeviceId,
     buildAuthHeaders,
     dedupeHomeReferences,
     decryptResponseData,
+    clearDesktopUnreachableIfHealthy,
     fetchWithRetry,
     getRemoteSessionErrorReason,
     hasSession,
@@ -309,6 +405,9 @@ export function useMobileHomeResources(props: any) {
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
     setAvailableHomeReferences,
+    setAgentsError,
+    setChatsError,
+    rootAgentId,
   ]);
 
   const refreshChatLandingAglits = useCallback(async () => {
@@ -321,7 +420,7 @@ export function useMobileHomeResources(props: any) {
     try {
       const requestBody = {};
       const syncUrl = appendRemoteAccessDeviceId(
-        `${remoteAccessApiUrl}/system/package-resources/references/sync-server`,
+        appendRootAgentId(`${remoteAccessApiUrl}/system/package-resources/references/sync-server`),
         activeRemoteDeviceIdRef.current
       );
       const response = await fetchWithRetry(
@@ -399,6 +498,7 @@ export function useMobileHomeResources(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
+    appendRootAgentId,
     appendRemoteAccessDeviceId,
     buildAuthHeaders,
     chatLandingAglitRefreshing,
@@ -476,6 +576,7 @@ export function useMobileHomeResources(props: any) {
         const rawData = await response.json();
         const data = decryptResponseData(rawData);
         const nextWidgets = Array.isArray(data?.widgets) ? data.widgets : [];
+        clearDesktopUnreachableIfHealthy();
         if (__DEV__) {
           const primitiveCounts = nextWidgets.reduce((acc: Record<string, number>, widget: any) => {
             const primitive = typeof widget?.primitive === 'string' ? widget.primitive : 'unknown';
@@ -509,6 +610,7 @@ export function useMobileHomeResources(props: any) {
       appendRemoteAccessDeviceId,
       buildAuthHeaders,
       decryptResponseData,
+      clearDesktopUnreachableIfHealthy,
       fetchWithRetry,
       getRemoteSessionErrorReason,
       hasSession,

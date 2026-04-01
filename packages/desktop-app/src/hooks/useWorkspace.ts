@@ -38,6 +38,15 @@ type AglitReferenceSyncResponse = {
   error?: string;
 };
 
+type CompanyRoleRecord = {
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  role?: string;
+};
+
 let lastLoadedWorkspaceReferencesCache: AglitReferenceSummary[] | null = null;
 const lastResolvedWorkspaceCache = new Map<string, AglitWorkspace>();
 
@@ -56,6 +65,14 @@ const normalizePhraseList = (value: unknown): string[] => {
 
   return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
 };
+
+const toComparisonToken = (value?: string | null): string =>
+  (value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 const normalizeRemoteAccessAllowedEmailPatterns = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
@@ -78,6 +95,90 @@ const normalizeRemoteAccessAllowedEmailPatterns = (value: unknown): string[] => 
     unique.add(normalized);
   }
   return Array.from(unique);
+};
+
+const normalizeCompanyRoles = (value: unknown): CompanyRoleRecord[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const normalized: CompanyRoleRecord[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    const record = entry as Record<string, unknown>;
+    const scopeType =
+      record.scopeType === 'company' ||
+      record.scopeType === 'organization' ||
+      record.scopeType === 'team'
+        ? record.scopeType
+        : undefined;
+    normalized.push({
+      ...(scopeType ? { scopeType } : {}),
+      ...(toTrimmedString(record.scopeId) ? { scopeId: toTrimmedString(record.scopeId) } : {}),
+      ...(toTrimmedString(record.companyId)
+        ? { companyId: toTrimmedString(record.companyId) }
+        : {}),
+      ...(toTrimmedString(record.organizationId)
+        ? { organizationId: toTrimmedString(record.organizationId) }
+        : {}),
+      ...(toTrimmedString(record.teamId) ? { teamId: toTrimmedString(record.teamId) } : {}),
+      ...(toTrimmedString(record.role) ? { role: toTrimmedString(record.role) } : {}),
+    });
+  }
+
+  return normalized;
+};
+
+const matchesAccessibleCompanyRole = (
+  reference: AglitReferenceSummary,
+  role: CompanyRoleRecord
+): boolean => {
+  const scopeType = toTrimmedString(role.scopeType);
+  if (scopeType === 'team') {
+    return (
+      Boolean(role.teamId && reference.teamId) &&
+      toComparisonToken(role.teamId) === toComparisonToken(reference.teamId)
+    );
+  }
+
+  if (scopeType === 'organization') {
+    return (
+      Boolean(role.organizationId && reference.organizationId) &&
+      toComparisonToken(role.organizationId) === toComparisonToken(reference.organizationId)
+    );
+  }
+
+  return (
+    Boolean(role.companyId && reference.companyId) &&
+    toComparisonToken(role.companyId) === toComparisonToken(reference.companyId)
+  );
+};
+
+const filterReferencesForAccessibleCompanyRoles = (
+  references: AglitReferenceSummary[],
+  roles: CompanyRoleRecord[]
+): AglitReferenceSummary[] => {
+  if (roles.length === 0) {
+    return [];
+  }
+
+  const managedReferences = references.filter(reference =>
+    Boolean(
+      toTrimmedString(
+        reference.scopeType ||
+          reference.scopeId ||
+          reference.companyId ||
+          reference.organizationId ||
+          reference.teamId
+      )
+    )
+  );
+
+  return managedReferences.filter(reference =>
+    roles.some(role => matchesAccessibleCompanyRole(reference, role))
+  );
 };
 
 const normalizeWebsiteBrandingFont = (value: unknown): AglitWebsiteBrandingFont | undefined => {
@@ -422,6 +523,24 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   return window.location.pathname.includes('/remote-access/');
 };
 
+const shouldApplyAccessibleRoleFiltering = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled) {
+    return true;
+  }
+
+  const chatMode = (window as any).__CHAT_MODE__;
+  if (chatMode === 'public' || chatMode === 'user' || chatMode === 'two-factor') {
+    return true;
+  }
+
+  return window.location.pathname.includes('/remote-access/');
+};
+
 const buildRemoteApiCandidateUrls = (path: string): string[] => {
   if (typeof window === 'undefined') {
     return [];
@@ -439,6 +558,31 @@ const buildRemoteApiCandidateUrls = (path: string): string[] => {
       urls.add(directUrl);
     } catch {
       // Ignore malformed direct URL and keep primary route.
+    }
+  }
+
+  return Array.from(urls);
+};
+
+const buildRemotePublicApiCandidateUrls = (path: string): string[] => {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const urls = new Set<string>();
+
+  if (window.location.origin && !window.location.origin.startsWith('file://')) {
+    urls.add(`${window.location.origin}${normalizedPath}`);
+  }
+
+  const desktopDirectUrl = getDesktopDirectUrl();
+  if (desktopDirectUrl) {
+    try {
+      const directOrigin = new URL(desktopDirectUrl).origin;
+      urls.add(`${directOrigin}${normalizedPath}`);
+    } catch {
+      // Ignore malformed direct URL and keep current-origin candidate.
     }
   }
 
@@ -589,6 +733,39 @@ const syncDirectRemoteReferences = async (
   return false;
 };
 
+const loadDirectRemoteCompanyRoles = async (): Promise<CompanyRoleRecord[] | null> => {
+  if (!shouldUseDirectRemoteReferenceFetch()) {
+    return null;
+  }
+
+  const rolePaths = ['/api/companies/me/roles', '/companies/me/roles'];
+  let sawSuccessfulResponse = false;
+  for (const rolePath of rolePaths) {
+    const candidateUrls = buildRemotePublicApiCandidateUrls(rolePath);
+    for (const targetUrl of candidateUrls) {
+      try {
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: getDirectRemoteFetchHeaders(),
+          credentials: 'include',
+        });
+        if (!response.ok) {
+          continue;
+        }
+        sawSuccessfulResponse = true;
+        const payload = (await response.json().catch(() => null)) as
+          | { success?: boolean; roles?: unknown }
+          | null;
+        return normalizeCompanyRoles(payload?.roles);
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return sawSuccessfulResponse ? [] : null;
+};
+
 export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const queryClient = useQueryClient();
   const agents = useAgentStore(state => state.agents);
@@ -605,15 +782,22 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const [hasLoadedReferences, setHasLoadedReferences] = useState(
     () => lastLoadedWorkspaceReferencesCache !== null
   );
-
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
+    const applyAccessibleRoleFiltering = shouldApplyAccessibleRoleFiltering();
     const scopeFilters = applyScopeFilters
       ? buildScopeFilterPayloadFromActiveAccess(activeAccess)
       : {};
     const remoteReferences = await loadDirectRemoteReferences(scopeFilters);
     if (applyScopeFilters) {
-      return dedupeReferencesByIdForSourceMode(remoteReferences ?? [], sourceMode);
+      const accessibleCompanyRoles = applyAccessibleRoleFiltering
+        ? await loadDirectRemoteCompanyRoles()
+        : null;
+      const filteredReferences =
+        accessibleCompanyRoles
+          ? filterReferencesForAccessibleCompanyRoles(remoteReferences ?? [], accessibleCompanyRoles)
+          : remoteReferences ?? [];
+      return dedupeReferencesByIdForSourceMode(filteredReferences, sourceMode);
     }
     const searchParams = new URLSearchParams();
     searchParams.set('includeInternal', '1');

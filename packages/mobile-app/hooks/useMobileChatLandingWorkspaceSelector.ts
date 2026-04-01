@@ -1,5 +1,10 @@
 import { useMemo } from 'react';
-import type { AgentSummary, HomeTrackedReference, MobileManagedSource } from '../types/mobileApp';
+import type {
+  AgentSummary,
+  CompanyRoleRecord,
+  HomeTrackedReference,
+  MobileManagedSource,
+} from '../types/mobileApp';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
 const DEFAULT_WORKSPACE_LABEL = 'User';
@@ -330,10 +335,37 @@ const matchesAgentId = (agentId: string, candidateId: string): boolean => {
   return parseCompositeAgentId(normalizedCandidateId).agentId === normalizedAgentId;
 };
 
+const matchesAccessibleCompanyRole = (
+  reference: HomeTrackedReference,
+  role: CompanyRoleRecord
+): boolean => {
+  const scopeType = firstLocalNonEmptyString(role.scopeType);
+  if (scopeType === 'team') {
+    return (
+      Boolean(role.teamId && reference.teamId) &&
+      toComparisonToken(role.teamId) === toComparisonToken(reference.teamId)
+    );
+  }
+
+  if (scopeType === 'organization') {
+    return (
+      Boolean(role.organizationId && reference.organizationId) &&
+      toComparisonToken(role.organizationId) === toComparisonToken(reference.organizationId)
+    );
+  }
+
+  return (
+    Boolean(role.companyId && reference.companyId) &&
+    toComparisonToken(role.companyId) === toComparisonToken(reference.companyId)
+  );
+};
+
 export function useMobileChatLandingWorkspaceSelector(props: any) {
   const {
     agents,
     availableHomeReferences,
+    activeRemoteDeviceShared,
+    accessibleCompanyRoles,
     rootChatLandingAssistant,
     rootAgentId,
     rootAgentName,
@@ -341,25 +373,86 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     defaultChatLandingAglitId,
     selectedChatLandingAglitId,
   } = props;
+  const visibleHomeReferences = useMemo(() => {
+    const shouldApplyManagedWorkspaceFiltering =
+      activeRemoteDeviceShared || accessibleCompanyRoles.length > 0;
+    const managedReferences = shouldApplyManagedWorkspaceFiltering
+      ? availableHomeReferences.filter((reference: HomeTrackedReference) =>
+          Boolean(
+            firstLocalNonEmptyString(
+              reference.scopeType,
+              reference.scopeId,
+              reference.companyId,
+              reference.organizationId,
+              reference.teamId
+            )
+          )
+        )
+      : availableHomeReferences;
+
+    if (!shouldApplyManagedWorkspaceFiltering) {
+      return managedReferences;
+    }
+
+    if (accessibleCompanyRoles.length === 0) {
+      return [];
+    }
+
+    const matchingReferences = managedReferences.filter((reference: HomeTrackedReference) =>
+      Boolean(
+        accessibleCompanyRoles.some((role: CompanyRoleRecord) =>
+          matchesAccessibleCompanyRole(reference, role)
+        )
+      )
+    );
+
+    console.log('[mobile workspace filter]', {
+      activeRemoteDeviceShared,
+      roleCount: accessibleCompanyRoles.length,
+      managedReferenceCount: managedReferences.length,
+      matchingReferenceCount: matchingReferences.length,
+      sampleManagedScopes: managedReferences.slice(0, 5).map((reference: HomeTrackedReference) => ({
+        id: reference.id,
+        companyId: reference.companyId ?? null,
+        organizationId: reference.organizationId ?? null,
+        teamId: reference.teamId ?? null,
+        scopeType: reference.scopeType ?? null,
+        scopeId: reference.scopeId ?? null,
+      })),
+      sampleRoles: accessibleCompanyRoles.slice(0, 5).map((role: CompanyRoleRecord) => ({
+        companyId: role.companyId ?? null,
+        organizationId: role.organizationId ?? null,
+        teamId: role.teamId ?? null,
+        scopeType: role.scopeType ?? null,
+        scopeId: role.scopeId ?? null,
+        role: role.role ?? null,
+      })),
+    });
+
+    return matchingReferences;
+  }, [accessibleCompanyRoles, activeRemoteDeviceShared, availableHomeReferences]);
+  const hasManagedWorkspaceOptions = visibleHomeReferences.length > 0;
 
   const chatLandingAglitOptions = useMemo(() => {
     const byId = new Map<string, any>();
-    byId.set(defaultChatLandingAglitId, {
-      id: defaultChatLandingAglitId,
-      label: DEFAULT_WORKSPACE_LABEL,
-      kind: 'default',
-      primaryAssistantAgentId: rootChatLandingAssistant.id || rootAgentId,
-      primaryAssistantName:
-        firstLocalNonEmptyString(rootChatLandingAssistant.name, rootAgentName) ?? rootAgentName,
-      primaryAssistantShortDescription:
-        firstLocalNonEmptyString(
-          rootChatLandingAssistant.shortDescription,
-          rootChatLandingAssistant.description,
-          rootAgentTagline
-        ) ?? rootAgentTagline,
-    });
+    if (!hasManagedWorkspaceOptions) {
+      byId.set(defaultChatLandingAglitId, {
+        id: defaultChatLandingAglitId,
+        label: DEFAULT_WORKSPACE_LABEL,
+        kind: 'default',
+        primaryAssistantAgentId: rootChatLandingAssistant.id || rootAgentId,
+        primaryAssistantName:
+          firstLocalNonEmptyString(rootChatLandingAssistant.name, rootAgentName) ?? rootAgentName,
+        primaryAssistantShortDescription:
+          firstLocalNonEmptyString(
+            rootChatLandingAssistant.shortDescription,
+            rootChatLandingAssistant.description,
+            rootAgentTagline
+          ) ?? rootAgentTagline,
+      });
+    }
 
-    for (const reference of availableHomeReferences) {
+    for (const reference of visibleHomeReferences) {
       if (!reference.id || byId.has(reference.id)) {
         continue;
       }
@@ -476,12 +569,13 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     });
   }, [
     agents,
-    availableHomeReferences,
     defaultChatLandingAglitId,
+    hasManagedWorkspaceOptions,
     rootAgentId,
     rootAgentName,
     rootAgentTagline,
     rootChatLandingAssistant,
+    visibleHomeReferences,
   ]);
 
   const chatLandingAglitSections = useMemo(() => {
@@ -533,9 +627,12 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     ]
   );
 
-  const chatLandingBadgeTitle = selectedChatLandingAglit.scopeLabel ?? 'Personal';
-  const chatLandingBadgeSubtitle =
-    selectedChatLandingAglit.primaryLabel ?? selectedChatLandingAglit.label;
+  const chatLandingBadgeTitle = hasManagedWorkspaceOptions
+    ? (selectedChatLandingAglit.scopeLabel ?? 'Workspace')
+    : 'Workspace';
+  const chatLandingBadgeSubtitle = hasManagedWorkspaceOptions
+    ? (selectedChatLandingAglit.primaryLabel ?? selectedChatLandingAglit.label)
+    : 'No shared workspace';
 
   return {
     chatLandingAglitOptions,

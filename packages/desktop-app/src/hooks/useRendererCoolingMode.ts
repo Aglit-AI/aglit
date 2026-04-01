@@ -10,6 +10,9 @@ const isDocumentVisible = (): boolean =>
 const isWindowFocused = (): boolean =>
   typeof document === 'undefined' || typeof document.hasFocus !== 'function' || document.hasFocus();
 
+const isElectronDesktopShell = (): boolean =>
+  typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
+
 type CoolingSnapshot = {
   hasFocus: boolean;
   isVisible: boolean;
@@ -18,9 +21,14 @@ type CoolingSnapshot = {
 };
 
 export function useRendererCoolingMode(idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS): CoolingSnapshot {
+  const electronDesktopShell = isElectronDesktopShell();
   const [lastActivityAt, setLastActivityAt] = useState(() => Date.now());
-  const [hasFocus, setHasFocus] = useState<boolean>(() => isWindowFocused());
-  const [isVisible, setIsVisible] = useState<boolean>(() => isDocumentVisible());
+  const [hasFocus, setHasFocus] = useState<boolean>(() =>
+    electronDesktopShell ? true : isWindowFocused()
+  );
+  const [isVisible, setIsVisible] = useState<boolean>(() =>
+    electronDesktopShell ? true : isDocumentVisible()
+  );
   const [now, setNow] = useState(() => Date.now());
   const lastActivityMarkAtRef = useRef(lastActivityAt);
 
@@ -45,27 +53,31 @@ export function useRendererCoolingMode(idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS):
       setNow(Date.now());
     }, IDLE_STATE_POLL_MS);
 
-    window.addEventListener('focus', refreshFocusAndVisibility);
-    window.addEventListener('blur', refreshFocusAndVisibility);
     window.addEventListener('keydown', markActivity, { passive: true });
     window.addEventListener('pointerdown', markActivity, { passive: true });
     window.addEventListener('pointermove', markActivity, { passive: true });
     window.addEventListener('wheel', markActivity, { passive: true });
     window.addEventListener('touchstart', markActivity, { passive: true });
-    document.addEventListener('visibilitychange', refreshFocusAndVisibility);
+    if (!electronDesktopShell) {
+      window.addEventListener('focus', refreshFocusAndVisibility);
+      window.addEventListener('blur', refreshFocusAndVisibility);
+      document.addEventListener('visibilitychange', refreshFocusAndVisibility);
+    }
 
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener('focus', refreshFocusAndVisibility);
-      window.removeEventListener('blur', refreshFocusAndVisibility);
       window.removeEventListener('keydown', markActivity);
       window.removeEventListener('pointerdown', markActivity);
       window.removeEventListener('pointermove', markActivity);
       window.removeEventListener('wheel', markActivity);
       window.removeEventListener('touchstart', markActivity);
-      document.removeEventListener('visibilitychange', refreshFocusAndVisibility);
+      if (!electronDesktopShell) {
+        window.removeEventListener('focus', refreshFocusAndVisibility);
+        window.removeEventListener('blur', refreshFocusAndVisibility);
+        document.removeEventListener('visibilitychange', refreshFocusAndVisibility);
+      }
     };
-  }, []);
+  }, [electronDesktopShell]);
 
   return useMemo(() => {
     const isIdle = now - lastActivityAt >= Math.max(10_000, idleTimeoutMs);

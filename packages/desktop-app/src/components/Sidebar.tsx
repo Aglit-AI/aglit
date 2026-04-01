@@ -19,6 +19,7 @@ import {
   Accessibility,
   BookOpen,
   Bot,
+  BriefcaseBusiness,
   Boxes,
   BrainCircuit,
   CalendarClock,
@@ -33,7 +34,6 @@ import {
   Puzzle,
   Settings,
   Shield,
-  Smartphone,
   Terminal,
   Tv,
   User,
@@ -75,6 +75,8 @@ interface SidebarProps {
   onToggleCollapse?: () => void;
   remoteScoped?: boolean;
   canAccessWorkspacePage?: boolean;
+  canAccessCompanyDevicesPage?: boolean;
+  canAccessRemoteSessionsPage?: boolean;
 }
 
 export const Sidebar = memo(function Sidebar({
@@ -85,6 +87,8 @@ export const Sidebar = memo(function Sidebar({
   onToggleCollapse,
   remoteScoped = false,
   canAccessWorkspacePage = false,
+  canAccessCompanyDevicesPage = false,
+  canAccessRemoteSessionsPage = false,
 }: SidebarProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('Sidebar');
@@ -110,6 +114,9 @@ export const Sidebar = memo(function Sidebar({
     checkAuth,
   } = useAuth();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
+  const normalizedUserEmail =
+    typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const isAglitEmployee = normalizedUserEmail.endsWith('@aglit.ai');
   const [shouldMountRecentConversations, setShouldMountRecentConversations] = React.useState(
     () => !remoteScoped
   );
@@ -418,6 +425,31 @@ export const Sidebar = memo(function Sidebar({
       return;
     }
 
+    if (
+      pendingNavigation.source === 'manual' &&
+      !remoteScoped &&
+      pendingNavigation.session?.id &&
+      pendingNavigation.agentId
+    ) {
+      try {
+        const currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.set('sessionId', pendingNavigation.session.id);
+        currentUrl.searchParams.set('agent', pendingNavigation.agentId);
+        currentUrl.searchParams.set('mode', 'chat');
+        const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+        console.log('[Sidebar] Opening manual pending navigation in app chat view', {
+          sessionId: pendingNavigation.session.id,
+          agentId: pendingNavigation.agentId,
+        });
+      } catch (error) {
+        console.warn('[Sidebar] Failed to update URL for manual pending navigation:', error);
+      }
+      onNavigate?.('chat');
+      consumeNavigation();
+      return;
+    }
+
     openChatDialog(
       pendingNavigation.session,
       pendingNavigation.provider,
@@ -427,7 +459,7 @@ export const Sidebar = memo(function Sidebar({
       console.error('Failed to open pending navigation session:', error);
     });
     consumeNavigation();
-  }, [pendingNavigation, consumeNavigation, openChatDialog, savedModel]);
+  }, [consumeNavigation, onNavigate, openChatDialog, pendingNavigation, remoteScoped, savedModel]);
 
   const refreshSetupStatus = React.useCallback(async () => {
     if (remoteScoped) {
@@ -749,7 +781,6 @@ export const Sidebar = memo(function Sidebar({
   const toolsAndSkillsLabel = `${t('common.nav.tools')} & ${t('common.nav.skills')}`;
 
   const securityGroupViews: View[] = [
-    'security-sessions',
     'apps',
     'browser',
     'container',
@@ -759,6 +790,7 @@ export const Sidebar = memo(function Sidebar({
     'devices-printers',
   ];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
+  const isRemoteSessionsActive = isActiveView('security-sessions');
   const isWorkspacesSectionActive = isActiveView('aglits');
   const primaryNavButtonClass = (active: boolean): string =>
     `group flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
@@ -779,12 +811,6 @@ export const Sidebar = memo(function Sidebar({
     Icon: SidebarIcon;
     title: string;
   }> = [
-    {
-      view: 'security-sessions',
-      label: t('common.sidebar.security.items.sessions.label'),
-      Icon: Smartphone,
-      title: t('common.sidebar.security.items.sessions.description'),
-    },
     {
       view: 'apps',
       label: t('common.sidebar.security.items.apps.label'),
@@ -861,12 +887,37 @@ export const Sidebar = memo(function Sidebar({
       title: t('common.nav.tasks'),
     },
     {
-      key: 'widgets',
-      view: 'widgets',
-      label: t('home.widgets.title'),
-      Icon: LayoutGrid,
-      active: isActiveView('widgets'),
-      title: t('home.widgets.subtitle'),
+      key: 'security',
+      view: 'security-sessions',
+      label: t('common.nav.sessions'),
+      Icon: Shield,
+      active: isRemoteSessionsActive,
+      title: t('common.nav.sessions'),
+    },
+    {
+      key: 'company-devices',
+      view: 'company-devices',
+      label: t('common.nav.company'),
+      Icon: BriefcaseBusiness,
+      active: isActiveView('company-devices'),
+      title: t('builder.companyDevices.title'),
+    },
+    {
+      key: 'aglits',
+      view: 'aglits',
+      label: t('common.nav.aglits'),
+      Icon: Boxes,
+      active: isWorkspacesSectionActive,
+      title: t('common.sidebar.aglitsDescription'),
+      onClick: handleOpenWorkspacePage,
+    },
+    {
+      key: 'admin-console',
+      view: 'admin-console',
+      label: t('common.nav.adminConsole'),
+      Icon: Settings,
+      active: isActiveView('admin-console'),
+      title: t('common.nav.adminConsole'),
     },
     {
       key: 'tools',
@@ -877,21 +928,12 @@ export const Sidebar = memo(function Sidebar({
       title: toolsAndSkillsLabel,
     },
     {
-      key: 'security',
-      view: 'security-sessions',
-      label: t('common.nav.security'),
-      Icon: Shield,
-      active: isSecuritySectionActive,
-      title: t('common.nav.security'),
-    },
-    {
-      key: 'aglits',
-      view: 'aglits',
-      label: t('common.nav.aglits'),
-      Icon: Boxes,
-      active: isWorkspacesSectionActive,
-      title: t('common.sidebar.aglitsDescription'),
-      onClick: handleOpenWorkspacePage,
+      key: 'widgets',
+      view: 'widgets',
+      label: t('home.widgets.title'),
+      Icon: LayoutGrid,
+      active: isActiveView('widgets'),
+      title: t('home.widgets.subtitle'),
     },
   ];
   const visiblePrimaryPillItems = primaryPillItems.filter(item => {
@@ -903,6 +945,15 @@ export const Sidebar = memo(function Sidebar({
     }
     if (item.key === 'aglits') {
       return canAccessWorkspacePage;
+    }
+    if (item.key === 'security') {
+      return canAccessRemoteSessionsPage;
+    }
+    if (item.key === 'company-devices') {
+      return canAccessCompanyDevicesPage;
+    }
+    if (item.key === 'admin-console') {
+      return isAglitEmployee;
     }
     return developerModeEnabled;
   });

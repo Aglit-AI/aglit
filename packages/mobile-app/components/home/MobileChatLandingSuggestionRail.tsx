@@ -23,6 +23,7 @@ import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-au
 import { LinearGradient } from 'expo-linear-gradient';
 import { ChevronRight, Music4, Newspaper, Pause, Play, Sparkles } from 'lucide-react-native';
 
+import { useMobileTaskRunnerStore } from '../../stores/mobile-task-runner-store';
 import {
   type MobileChatLandingMusicPreview,
   type MobileChatLandingSuggestionItem,
@@ -34,7 +35,6 @@ const CARD_HEIGHT = 60;
 const TALL_CARD_WIDTH = 224;
 const TALL_CARD_HEIGHT = 88;
 const CARD_GAP = 10;
-const AUTO_SCROLL_SPEED_PX_PER_SECOND = 30;
 const PROTECTED_ASSET_PATH_REGEX = /\/remote-access\/user\/api\/session-assets\//i;
 
 const buildImageSource = (
@@ -140,17 +140,6 @@ const MobileMusicPreviewSheet = ({
   onClose: () => void;
   imageRequestHeaders?: Record<string, string>;
 }) => {
-  const audioSource = useMemo(
-    () => (visible ? buildAudioSource(preview?.audioUrl, imageRequestHeaders) : null),
-    [imageRequestHeaders, preview?.audioUrl, visible]
-  );
-  const player = useAudioPlayer(audioSource, {
-    updateInterval: 250,
-    downloadFirst: true,
-    keepAudioSessionActive: false,
-  });
-  const status = useAudioPlayerStatus(player);
-
   useEffect(() => {
     void setAudioModeAsync({
       playsInSilentMode: true,
@@ -161,35 +150,8 @@ const MobileMusicPreviewSheet = ({
     });
   }, []);
 
-  useEffect(() => {
-    if (!visible || !preview?.audioUrl) {
-      player.pause();
-      return;
-    }
-
-    let cancelled = false;
-    const startPlayback = async () => {
-      try {
-        await player.seekTo(0);
-      } catch {
-        // Ignore seek failures for sources that are still loading.
-      }
-      if (!cancelled) {
-        player.play();
-      }
-    };
-
-    void startPlayback();
-
-    return () => {
-      cancelled = true;
-      player.pause();
-    };
-  }, [player, preview?.audioUrl, visible]);
-
-  const progressRatio =
-    status.duration > 0 ? Math.min(Math.max(status.currentTime / status.duration, 0), 1) : 0;
   const artworkSource = buildImageSource(preview?.albumArtUrl, imageRequestHeaders);
+  const hasAudioSource = typeof preview?.audioUrl === 'string' && preview.audioUrl.trim().length > 0;
 
   return (
     <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
@@ -233,42 +195,13 @@ const MobileMusicPreviewSheet = ({
                   )}
                 </View>
 
-                <View style={styles.previewControlsRow}>
-                  <TouchableOpacity
-                    style={styles.previewPlayButton}
-                    onPress={() => {
-                      if (status.playing) {
-                        player.pause();
-                        return;
-                      }
-                      player.play();
-                    }}
-                    activeOpacity={0.88}
-                  >
-                    {status.isBuffering ? (
-                      <ActivityIndicator size="small" color="#f8fafc" />
-                    ) : status.playing ? (
-                      <Pause size={18} color="#f8fafc" strokeWidth={2.4} />
-                    ) : (
-                      <Play size={18} color="#f8fafc" strokeWidth={2.4} />
-                    )}
-                  </TouchableOpacity>
-
-                  <View style={styles.previewProgressColumn}>
-                    <View style={styles.previewProgressTrack}>
-                      <View
-                        style={[
-                          styles.previewProgressFill,
-                          { width: `${Math.max(4, progressRatio * 100)}%` },
-                        ]}
-                      />
-                    </View>
-                    <View style={styles.previewTimeRow}>
-                      <Text style={styles.previewTimeLabel}>{formatTime(status.currentTime)}</Text>
-                      <Text style={styles.previewTimeLabel}>{formatTime(status.duration)}</Text>
-                    </View>
-                  </View>
-                </View>
+                {hasAudioSource ? (
+                  <MobileMusicPreviewSheetControls
+                    audioUrl={preview!.audioUrl!}
+                    visible={visible}
+                    imageRequestHeaders={imageRequestHeaders}
+                  />
+                ) : null}
 
                 {preview?.prompt ? (
                   <View style={styles.previewPromptCard}>
@@ -282,6 +215,95 @@ const MobileMusicPreviewSheet = ({
         </View>
       </TouchableWithoutFeedback>
     </Modal>
+  );
+};
+
+const MobileMusicPreviewSheetControls = ({
+  audioUrl,
+  visible,
+  imageRequestHeaders,
+}: {
+  audioUrl: string;
+  visible: boolean;
+  imageRequestHeaders?: Record<string, string>;
+}) => {
+  const audioSource = useMemo(
+    () => (visible ? buildAudioSource(audioUrl, imageRequestHeaders) : null),
+    [audioUrl, imageRequestHeaders, visible]
+  );
+  const player = useAudioPlayer(audioSource, {
+    updateInterval: 250,
+    downloadFirst: true,
+    keepAudioSessionActive: false,
+  });
+  const status = useAudioPlayerStatus(player);
+
+  useEffect(() => {
+    if (!visible) {
+      player.pause();
+      return;
+    }
+
+    let cancelled = false;
+    const startPlayback = async () => {
+      try {
+        await player.seekTo(0);
+      } catch {
+        // Ignore seek failures for sources that are still loading.
+      }
+      if (!cancelled) {
+        player.play();
+      }
+    };
+
+    void startPlayback();
+
+    return () => {
+      cancelled = true;
+      player.pause();
+    };
+  }, [player, visible]);
+
+  const progressRatio =
+    status.duration > 0 ? Math.min(Math.max(status.currentTime / status.duration, 0), 1) : 0;
+
+  return (
+    <View style={styles.previewControlsRow}>
+      <TouchableOpacity
+        style={styles.previewPlayButton}
+        onPress={() => {
+          if (status.playing) {
+            player.pause();
+            return;
+          }
+          player.play();
+        }}
+        activeOpacity={0.88}
+      >
+        {status.isBuffering ? (
+          <ActivityIndicator size="small" color="#f8fafc" />
+        ) : status.playing ? (
+          <Pause size={18} color="#f8fafc" strokeWidth={2.4} />
+        ) : (
+          <Play size={18} color="#f8fafc" strokeWidth={2.4} />
+        )}
+      </TouchableOpacity>
+
+      <View style={styles.previewProgressColumn}>
+        <View style={styles.previewProgressTrack}>
+          <View
+            style={[
+              styles.previewProgressFill,
+              { width: `${Math.max(4, progressRatio * 100)}%` },
+            ]}
+          />
+        </View>
+        <View style={styles.previewTimeRow}>
+          <Text style={styles.previewTimeLabel}>{formatTime(status.currentTime)}</Text>
+          <Text style={styles.previewTimeLabel}>{formatTime(status.duration)}</Text>
+        </View>
+      </View>
+    </View>
   );
 };
 
@@ -635,7 +657,6 @@ export const MobileChatLandingSuggestionRail = ({
   imageRequestHeaders?: Record<string, string>;
 }) => {
   const scrollRef = useRef<ScrollViewType | null>(null);
-  const autoScrollResumeAtRef = useRef(0);
   const isUserInteractingRef = useRef(false);
   const offsetRef = useRef(0);
   const contentWidthRef = useRef(0);
@@ -677,7 +698,6 @@ export const MobileChatLandingSuggestionRail = ({
     }
     offsetRef.current = 0;
     lastFrameTimestampRef.current = 0;
-    autoScrollResumeAtRef.current = Date.now() + 8000;
     requestMoreItemsReadyRef.current = true;
     scrollRef.current?.scrollTo({ x: 0, animated: false });
     setVisibleImageWindow({
@@ -720,48 +740,6 @@ export const MobileChatLandingSuggestionRail = ({
     }
   };
 
-  useEffect(() => {
-    if (visibleItems.length <= 1) {
-      offsetRef.current = 0;
-      lastFrameTimestampRef.current = 0;
-      scrollRef.current?.scrollTo({ x: 0, animated: false });
-      return;
-    }
-
-    let frameId = 0;
-    const tick = (timestamp: number) => {
-      if (lastFrameTimestampRef.current === 0) {
-        lastFrameTimestampRef.current = timestamp;
-      }
-      const elapsedMs = Math.min(timestamp - lastFrameTimestampRef.current, 64);
-      lastFrameTimestampRef.current = timestamp;
-
-      if (
-        !isUserInteractingRef.current &&
-        Date.now() >= autoScrollResumeAtRef.current &&
-        scrollRef.current
-      ) {
-        const maxOffset = Math.max(0, contentWidthRef.current - viewportWidthRef.current);
-        if (maxOffset > 0) {
-          const nextOffset = Math.min(
-            offsetRef.current + (AUTO_SCROLL_SPEED_PX_PER_SECOND * elapsedMs) / 1000,
-            maxOffset
-          );
-          offsetRef.current = nextOffset;
-          scrollRef.current.scrollTo({ x: nextOffset, animated: false });
-          maybeRequestMoreItems(nextOffset);
-        }
-      }
-
-      frameId = requestAnimationFrame(tick);
-    };
-
-    frameId = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(frameId);
-    };
-  }, [visibleItems.length]);
-
   if (visibleItems.length === 0) {
     return null;
   }
@@ -783,21 +761,6 @@ export const MobileChatLandingSuggestionRail = ({
           showsHorizontalScrollIndicator={false}
           nestedScrollEnabled
           scrollEventThrottle={16}
-          onTouchStart={() => {
-            isUserInteractingRef.current = true;
-            autoScrollResumeAtRef.current = Date.now() + 1200;
-            onInteractionStart();
-          }}
-          onTouchEnd={() => {
-            isUserInteractingRef.current = false;
-            autoScrollResumeAtRef.current = Date.now() + 900;
-            onInteractionEnd();
-          }}
-          onTouchCancel={() => {
-            isUserInteractingRef.current = false;
-            autoScrollResumeAtRef.current = Date.now() + 900;
-            onInteractionEnd();
-          }}
           onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
             const nextOffset = event.nativeEvent.contentOffset.x;
             offsetRef.current = nextOffset;
@@ -806,20 +769,14 @@ export const MobileChatLandingSuggestionRail = ({
           }}
           onScrollBeginDrag={() => {
             isUserInteractingRef.current = true;
-            autoScrollResumeAtRef.current = Date.now() + 1800;
-            ignorePressUntilRef.current = Date.now() + 250;
             onInteractionStart();
           }}
           onScrollEndDrag={() => {
             isUserInteractingRef.current = false;
-            autoScrollResumeAtRef.current = Date.now() + 1400;
-            ignorePressUntilRef.current = Date.now() + 180;
             onInteractionEnd();
           }}
           onMomentumScrollEnd={() => {
             isUserInteractingRef.current = false;
-            autoScrollResumeAtRef.current = Date.now() + 1400;
-            ignorePressUntilRef.current = Date.now() + 120;
             onInteractionEnd();
           }}
           onContentSizeChange={width => {
@@ -835,13 +792,49 @@ export const MobileChatLandingSuggestionRail = ({
               loadImages={index >= visibleImageWindow.start && index <= visibleImageWindow.end}
               imageRequestHeaders={imageRequestHeaders}
               onPress={() => {
-                if (Date.now() < ignorePressUntilRef.current) {
+                if (isUserInteractingRef.current || Date.now() < ignorePressUntilRef.current) {
+                  console.log('[mobile chat landing] ignored suggestion press', {
+                    id: item.id,
+                    title: item.title,
+                    reason: isUserInteractingRef.current ? 'user-interacting' : 'suppressed-until',
+                    ignoreUntil: ignorePressUntilRef.current,
+                  });
                   return;
                 }
+                console.log('[mobile chat landing] suggestion pressed', {
+                  id: item.id,
+                  title: item.title,
+                  hasMusicPreview: Boolean(item.musicPreview),
+                });
                 onInteractionEnd();
                 if (item.musicPreview) {
                   setSelectedMusicPreview(item.musicPreview);
                   return;
+                }
+                if (item.id.startsWith('task-')) {
+                  const runTask = useMobileTaskRunnerStore.getState().runTask as
+                    | ((task: { id: string; title?: string }) => Promise<void>)
+                    | null;
+                  if (runTask) {
+                    const taskId = item.id.slice('task-'.length);
+                    console.log('[mobile chat landing] launching task directly from rail', {
+                      itemId: item.id,
+                      taskId,
+                      title: item.title,
+                    });
+                    void runTask({ id: taskId, title: item.title }).catch(error => {
+                      console.error('[mobile chat landing] direct rail task launch failed', {
+                        itemId: item.id,
+                        taskId,
+                        error: error instanceof Error ? error.message : String(error),
+                      });
+                    });
+                    return;
+                  }
+                  console.warn('[mobile chat landing] missing task runner for task card press', {
+                    itemId: item.id,
+                    title: item.title,
+                  });
                 }
                 item.onPress();
               }}

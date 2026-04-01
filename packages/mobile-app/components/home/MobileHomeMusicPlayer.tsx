@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ImageSourcePropType } from 'react-native';
 import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -71,18 +71,7 @@ export function MobileHomeMusicPlayer({
     return preview ? [preview] : [];
   }, [playlist, preview]);
   const [trackIndex, setTrackIndex] = useState(0);
-  const resumePlaybackOnTrackChangeRef = useRef(false);
   const activePreview = normalizedPlaylist[trackIndex] ?? preview;
-  const audioSource = useMemo(
-    () => buildAudioSource(activePreview?.audioUrl, imageRequestHeaders),
-    [activePreview?.audioUrl, imageRequestHeaders]
-  );
-  const player = useAudioPlayer(audioSource, {
-    updateInterval: 250,
-    downloadFirst: true,
-    keepAudioSessionActive: false,
-  });
-  const status = useAudioPlayerStatus(player);
 
   useEffect(() => {
     void setAudioModeAsync({
@@ -101,14 +90,195 @@ export function MobileHomeMusicPlayer({
     setTrackIndex(0);
   }, [normalizedPlaylist.length, trackIndex]);
 
-  useEffect(() => {
-    if (!activePreview?.audioUrl) {
-      player.pause();
+  if (!activePreview) {
+    return null;
+  }
+
+  return (
+    <MobileHomeMusicPlayerContent
+      activePreview={activePreview}
+      normalizedPlaylist={normalizedPlaylist}
+      trackIndex={trackIndex}
+      setTrackIndex={setTrackIndex}
+      imageRequestHeaders={imageRequestHeaders}
+      compact={compact}
+    />
+  );
+}
+
+function MobileHomeMusicPlayerContent({
+  activePreview,
+  normalizedPlaylist,
+  trackIndex,
+  setTrackIndex,
+  imageRequestHeaders,
+  compact,
+}: {
+  activePreview: MobileChatLandingMusicPreview;
+  normalizedPlaylist: MobileChatLandingMusicPreview[];
+  trackIndex: number;
+  setTrackIndex: Dispatch<SetStateAction<number>>;
+  imageRequestHeaders?: Record<string, string>;
+  compact: boolean;
+}) {
+  const resumePlaybackOnTrackChangeRef = useRef(false);
+  const artworkSource = buildImageSource(activePreview.albumArtUrl, imageRequestHeaders);
+  const hasAudioSource =
+    typeof activePreview.audioUrl === 'string' && activePreview.audioUrl.trim().length > 0;
+  const canGoNext = normalizedPlaylist.length > 1;
+  const waveformBars = useMemo(
+    () =>
+      createSuggestionWaveformBars(
+        `${activePreview.title ?? 'track'}:${activePreview.artist ?? ''}`
+      ),
+    [activePreview.artist, activePreview.title]
+  );
+
+  if (!hasAudioSource) {
+    if (compact) {
+      return (
+        <View style={styles.compactPlayerCard}>
+          <LinearGradient
+            colors={['rgba(255,255,255,0.14)', 'rgba(148,163,184,0.08)', 'rgba(2,6,23,0.34)']}
+            locations={[0, 0.46, 1]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFillObject}
+          />
+          <View style={styles.compactPlayerInnerBorder} pointerEvents="none" />
+
+          <View style={styles.compactPlayerContent}>
+            <View style={styles.compactWaveColumn}>
+              <Text style={styles.compactTrackTitle} numberOfLines={1}>
+                {activePreview.title}
+              </Text>
+              <View style={styles.compactWaveformRow}>
+                {waveformBars.map((bar, index) => (
+                  <View
+                    key={`${activePreview.title}-bar-${index}`}
+                    style={[
+                      styles.compactWaveformBar,
+                      {
+                        height: 7 + bar * 12,
+                        opacity: 0.3,
+                        backgroundColor: 'rgba(191,219,254,0.46)',
+                      },
+                    ]}
+                  />
+                ))}
+              </View>
+            </View>
+
+            <View style={styles.compactControlsRow}>
+              <TouchableOpacity
+                style={[styles.compactControlButton, styles.compactControlButtonDisabled]}
+                activeOpacity={0.86}
+                disabled
+              >
+                <Play size={15} color="rgba(248,250,252,0.45)" strokeWidth={2.3} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.compactControlButton,
+                  !canGoNext && styles.compactControlButtonDisabled,
+                ]}
+                onPress={() => {
+                  if (!canGoNext) {
+                    return;
+                  }
+                  setTrackIndex(current => (current + 1) % normalizedPlaylist.length);
+                }}
+                activeOpacity={0.86}
+                disabled={!canGoNext}
+              >
+                <SkipForward
+                  size={15}
+                  color={canGoNext ? '#f8fafc' : 'rgba(248,250,252,0.45)'}
+                  strokeWidth={2.2}
+                />
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      );
     }
-  }, [activePreview?.audioUrl, player]);
+
+    return (
+      <View style={styles.playerCard}>
+        <LinearGradient
+          colors={['rgba(59,130,246,0.22)', 'rgba(14,165,233,0.12)', 'rgba(2,6,23,0.8)']}
+          locations={[0, 0.34, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFillObject}
+        />
+        <View style={styles.playerInnerBorder} pointerEvents="none" />
+
+        <View style={styles.playerRow}>
+          <View style={styles.artworkFrame}>
+            {artworkSource ? (
+              <Image source={artworkSource} style={styles.artwork} resizeMode="cover" />
+            ) : (
+              <View style={styles.artworkFallback}>
+                <Music4 size={20} color="#cffafe" strokeWidth={2.1} />
+              </View>
+            )}
+          </View>
+
+          <View style={styles.playerTextColumn}>
+            <Text style={styles.playerEyebrow}>Your soundtrack</Text>
+            <Text style={styles.playerTitle} numberOfLines={1}>
+              {activePreview.title}
+            </Text>
+            {activePreview.artist ? (
+              <Text style={styles.playerArtist} numberOfLines={1}>
+                {activePreview.artist}
+              </Text>
+            ) : null}
+          </View>
+
+          <TouchableOpacity
+            style={[styles.playButton, styles.playButtonDisabled]}
+            activeOpacity={0.86}
+            disabled
+          >
+            <Play size={18} color="rgba(248,250,252,0.45)" strokeWidth={2.3} />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.progressTrack}>
+          <View style={[styles.progressFill, { width: '3%' }]} />
+        </View>
+
+        <View style={styles.metaRow}>
+          <Text style={styles.timeLabel}>0:00</Text>
+          {activePreview.prompt ? (
+            <Text style={styles.promptLabel} numberOfLines={1}>
+              {activePreview.prompt}
+            </Text>
+          ) : (
+            <View />
+          )}
+          <Text style={styles.timeLabel}>0:00</Text>
+        </View>
+      </View>
+    );
+  }
+
+  const audioSource = useMemo(
+    () => buildAudioSource(activePreview.audioUrl, imageRequestHeaders),
+    [activePreview.audioUrl, imageRequestHeaders]
+  );
+  const player = useAudioPlayer(audioSource, {
+    updateInterval: 250,
+    downloadFirst: true,
+    keepAudioSessionActive: false,
+  });
+  const status = useAudioPlayerStatus(player);
 
   useEffect(() => {
-    if (!activePreview?.audioUrl || !resumePlaybackOnTrackChangeRef.current) {
+    if (!resumePlaybackOnTrackChangeRef.current) {
       return;
     }
     resumePlaybackOnTrackChangeRef.current = false;
@@ -118,24 +288,10 @@ export function MobileHomeMusicPlayer({
     return () => {
       clearTimeout(timeoutId);
     };
-  }, [activePreview?.audioUrl, player]);
-
-  if (!activePreview) {
-    return null;
-  }
+  }, [player]);
 
   const progressRatio =
     status.duration > 0 ? Math.min(Math.max(status.currentTime / status.duration, 0), 1) : 0;
-  const artworkSource = buildImageSource(activePreview.albumArtUrl, imageRequestHeaders);
-  const playbackDisabled = !activePreview.audioUrl;
-  const canGoNext = normalizedPlaylist.length > 1;
-  const waveformBars = useMemo(
-    () =>
-      createSuggestionWaveformBars(
-        `${activePreview.title ?? 'track'}:${activePreview.artist ?? ''}`
-      ),
-    [activePreview.artist, activePreview.title]
-  );
   const activeWaveIndex = Math.max(
     1,
     Math.round(progressRatio * Math.max(waveformBars.length - 1, 1))
@@ -184,12 +340,8 @@ export function MobileHomeMusicPlayer({
             <TouchableOpacity
               style={[
                 styles.compactControlButton,
-                playbackDisabled && styles.compactControlButtonDisabled,
               ]}
               onPress={() => {
-                if (playbackDisabled) {
-                  return;
-                }
                 if (status.playing) {
                   player.pause();
                   return;
@@ -197,7 +349,6 @@ export function MobileHomeMusicPlayer({
                 player.play();
               }}
               activeOpacity={0.86}
-              disabled={playbackDisabled}
             >
               {status.isBuffering ? (
                 <ActivityIndicator size="small" color="#f8fafc" />
@@ -271,11 +422,8 @@ export function MobileHomeMusicPlayer({
         </View>
 
         <TouchableOpacity
-          style={[styles.playButton, playbackDisabled && styles.playButtonDisabled]}
+          style={styles.playButton}
           onPress={() => {
-            if (playbackDisabled) {
-              return;
-            }
             if (status.playing) {
               player.pause();
               return;
@@ -283,7 +431,6 @@ export function MobileHomeMusicPlayer({
             player.play();
           }}
           activeOpacity={0.86}
-          disabled={playbackDisabled}
         >
           {status.isBuffering ? (
             <ActivityIndicator size="small" color="#f8fafc" />

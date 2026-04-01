@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
+import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 
 const HOME_RESOURCE_SCOPE_STORAGE_KEY = 'aglit_home_resource_scope';
 const CHAT_LANDING_WORKSPACE_STORAGE_KEY = 'aglit_chat_landing_workspace_id';
@@ -55,8 +56,10 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
       try {
         const stored = await SecureStore.getItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY);
         if (!cancelled && typeof stored === 'string' && stored.trim().length > 0) {
-          setSelectedChatLandingAglitId(stored.trim());
-          hasUserSelectedChatLandingAglitRef.current = true;
+          const normalizedStoredWorkspaceId = stored.trim();
+          setSelectedChatLandingAglitId(normalizedStoredWorkspaceId);
+          hasUserSelectedChatLandingAglitRef.current =
+            normalizedStoredWorkspaceId !== DEFAULT_CHAT_LANDING_AGLIT_ID;
         }
       } catch {
         // Ignore preference read failures.

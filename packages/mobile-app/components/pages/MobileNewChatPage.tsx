@@ -6,7 +6,7 @@ import {
   DEVICE_SETUP_REQUIRED,
 } from '../../config/mobileRuntimeConfig';
 import { useTypedTranslation } from '../../i18n';
-import { useMobileChatPageStore } from '../../stores/mobile-chat-page-store';
+import type { NewChatPageViewState } from '../../stores/mobile-chat-page-store';
 import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
 import { MobileNewChatSuggestionsSection } from '../home/MobileNewChatSuggestionsSection';
@@ -14,12 +14,8 @@ import { MobileNewChatTitleSection } from '../home/MobileNewChatTitleSection';
 import { VoiceBarsIcon } from '../icons/VoiceBarsIcon';
 import { MobileDesktopStatusBanner } from './MobileDesktopStatusBanner';
 
-export function MobileNewChatPage() {
+export function MobileNewChatPage(state: NewChatPageViewState) {
   const { t } = useTypedTranslation();
-  const state = useMobileChatPageStore(store => store.pageState);
-  if (!state) {
-    return null;
-  }
 
   const {
     sectionMaxWidth,
