@@ -71,6 +71,16 @@ export interface DefaultsArchiveInput {
   customTools: unknown[];
 }
 
+type CustomToolWithStorage = {
+  id?: unknown;
+  tool?: {
+    id?: unknown;
+  };
+  storage?: {
+    toolPath?: unknown;
+  };
+};
+
 /**
  * Serialize a record, converting dates to ISO strings
  */
@@ -113,6 +123,32 @@ export function generateArchiveFilename(name: string, timestamp: string, suffix 
     .replace(/^-+|-+$/g, '');
   const normalizedTimestamp = timestamp.replace(/[:.]/g, '-');
   return `${normalizedName}-${suffix}-${normalizedTimestamp}.zip`;
+}
+
+function resolveBundledToolDirectories(customTools: unknown[]): string[] {
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+
+  for (const entry of customTools as CustomToolWithStorage[]) {
+    const rawToolPath = entry?.storage?.toolPath;
+    if (typeof rawToolPath !== 'string') {
+      continue;
+    }
+
+    const normalizedPath = rawToolPath
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^default-workspace\//, '')
+      .replace(/^\/+|\/+$/g, '');
+    if (!normalizedPath || seen.has(normalizedPath)) {
+      continue;
+    }
+
+    seen.add(normalizedPath);
+    resolved.push(normalizedPath);
+  }
+
+  return resolved;
 }
 
 /**
@@ -269,18 +305,19 @@ export function buildAgentArchive(
   // Add tool directories if provided
   if (toolsDir) {
     if (fs.existsSync(toolsDir)) {
-      // Add each tool directory under defaults/tools/directories/default-workspace/<tool-id>/
-      const toolDirs = fs.readdirSync(toolsDir).filter((name: string) => {
-        const fullPath = path.join(toolsDir, name);
-        return fs.statSync(fullPath).isDirectory() && !name.startsWith('.');
-      });
+      const toolDirs = resolveBundledToolDirectories(customTools);
+      let addedToolDirs = 0;
 
       for (const toolDir of toolDirs) {
         const toolPath = path.join(toolsDir, toolDir);
+        if (!fs.existsSync(toolPath) || !fs.statSync(toolPath).isDirectory()) {
+          continue;
+        }
         zip.addLocalFolder(toolPath, `defaults/tools/directories/default-workspace/${toolDir}`);
+        addedToolDirs += 1;
       }
 
-      if (toolDirs.length > 0) {
+      if (addedToolDirs > 0) {
         archive.metadata.counts.toolDirectoriesIncluded = true;
         updateArchiveMetadata(zip, archive.metadata);
       }

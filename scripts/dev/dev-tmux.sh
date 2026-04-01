@@ -51,8 +51,8 @@ fi
 # Ensure default-workspace is built before starting panes (desktop depends on the package)
 cd "$PROJECT_ROOT"
 echo "🔨 Building @aglit-ai/default-workspace defaults..."
-pnpm --filter @aglit-ai/default-workspace run deploy:dev >/tmp/aglit-default-workspace-build.log 2>&1 || {
-  echo "❌ Failed to deploy default-workspace. See /tmp/aglit-default-workspace-build.log"
+pnpm --filter @aglit-ai/default-workspace run build:dev >/tmp/aglit-default-workspace-build.log 2>&1 || {
+  echo "❌ Failed to build default-workspace. See /tmp/aglit-default-workspace-build.log"
   cat /tmp/aglit-default-workspace-build.log
   exit 1
 }

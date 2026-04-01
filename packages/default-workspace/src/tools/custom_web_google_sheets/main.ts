@@ -24,6 +24,7 @@ const CUSTOM_INSERT_IMAGE_ACTION = 'custom_web_google_sheets.insert_image';
 const ACTION_ALIASES: Record<string, string> = {
   create_sheet: 'sheets.spreadsheets.create',
   update_sheet: 'sheets.spreadsheets.batchUpdate',
+  batch_update: 'sheets.spreadsheets.batchUpdate',
   get_sheet_metadata: 'sheets.spreadsheets.developerMetadata.get',
   search_sheet_metadata: 'sheets.spreadsheets.developerMetadata.search',
   get_sheet: 'sheets.spreadsheets.get',
@@ -43,6 +44,7 @@ const ACTION_ALIASES: Record<string, string> = {
   insert_image_in_cell: CUSTOM_INSERT_IMAGE_ACTION,
   sheet_batch_update: 'sheets.spreadsheets.batchUpdate',
   sheet_create: 'sheets.spreadsheets.create',
+  'spreadsheets.batchUpdate': 'sheets.spreadsheets.batchUpdate',
   'spreadsheets.create': 'sheets.spreadsheets.create',
   create_spreadsheet: 'sheets.spreadsheets.create',
   sheet_metadata_get: 'sheets.spreadsheets.developerMetadata.get',

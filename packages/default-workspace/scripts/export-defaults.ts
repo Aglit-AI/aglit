@@ -26,6 +26,21 @@ async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Prom
   await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
 }
 
+async function resolveManifestModulePath(distDirName: string): Promise<string> {
+  const preferred = path.resolve(__dirname, `../${distDirName}/src/manifest.js`);
+  try {
+    await fs.access(preferred);
+    return preferred;
+  } catch {
+    if (distDirName !== 'dist') {
+      const fallback = path.resolve(__dirname, '../dist/src/manifest.js');
+      await fs.access(fallback);
+      return fallback;
+    }
+    throw new Error(`Missing compiled manifest at ${preferred}`);
+  }
+}
+
 async function run(): Promise<void> {
   const outputRootArg = process.argv[2];
   const distDirName = resolveDistDirName();
@@ -33,9 +48,10 @@ async function run(): Promise<void> {
   const outputRoot = outputRootArg
     ? path.resolve(process.cwd(), outputRootArg)
     : path.join(distRoot, 'defaults');
-  const { DEFAULT_WORKSPACE_PACKAGE } = (await import(
-    `../${distDirName}/src/manifest.js`
-  )) as typeof import('../dist/src/manifest.js');
+  const manifestModulePath = await resolveManifestModulePath(distDirName);
+  const { DEFAULT_WORKSPACE_PACKAGE } = (await import(manifestModulePath)) as typeof import(
+    '../dist/src/manifest.js'
+  );
 
   const { resources } = DEFAULT_WORKSPACE_PACKAGE;
   const primaryAssistant = resources.agents.find(
