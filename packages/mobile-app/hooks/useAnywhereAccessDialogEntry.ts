@@ -32,6 +32,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
     deviceSetupRequired,
     desktopUnreachable,
     connectionLost,
+    hasOpenChatTarget,
   } = props;
   const {
     allowAnyDeviceForTwoFactorRef,
@@ -77,6 +78,15 @@ export function useAnywhereAccessDialogEntry(props: any) {
 
   const openTwoFactorDialogForDevice = useCallback(
     (deviceId: string | null, options?: { allowAnyDevice?: boolean; mode?: 'connect' | 'add' }) => {
+      console.log('[2FA] Opening Anywhere Access dialog', {
+        source: 'native',
+        requestedDeviceId: deviceId,
+        allowAnyDevice: Boolean(options?.allowAnyDevice),
+        mode: options?.mode ?? 'connect',
+        activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
+        currentTargetDeviceId: twoFactorTargetDeviceIdRef.current,
+      });
       allowAnyDeviceForTwoFactorRef.current = Boolean(options?.allowAnyDevice);
       twoFactorFlowRef.current = options?.mode ?? 'connect';
       if (deviceId) {
@@ -235,6 +245,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
   useEffect(() => {
     if (
       needsSetupDialog &&
+      !hasOpenChatTarget &&
       !openedAnywhereAccessDialogRef.current &&
       !suppressAutoTwoFactorDialogRef.current
     ) {
@@ -243,6 +254,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
     }
   }, [
     needsSetupDialog,
+    hasOpenChatTarget,
     openTwoFactorDialogForDevice,
     openedAnywhereAccessDialogRef,
     suppressAutoTwoFactorDialogRef,
@@ -263,15 +275,16 @@ export function useAnywhereAccessDialogEntry(props: any) {
   useEffect(() => {
     if (
       needsRemoteAuthRepair &&
+      !hasOpenChatTarget &&
       !openedAnywhereAccessDialogRef.current &&
       !suppressAutoTwoFactorDialogRef.current
     ) {
-      console.log('[2FA] Incomplete Anywhere Access state detected - showing setup dialog');
       openedAnywhereAccessDialogRef.current = true;
       openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
     }
   }, [
     needsRemoteAuthRepair,
+    hasOpenChatTarget,
     openTwoFactorDialogForDevice,
     openedAnywhereAccessDialogRef,
     suppressAutoTwoFactorDialogRef,
@@ -280,6 +293,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
   useEffect(() => {
     if (
       shouldAutoOpenNoDevicesSetup &&
+      !hasOpenChatTarget &&
       !autoPromptedForNoDevicesRef.current &&
       !openedAnywhereAccessDialogRef.current &&
       !suppressAutoTwoFactorDialogRef.current
@@ -291,6 +305,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
   }, [
     openTwoFactorDialogForDevice,
     openedAnywhereAccessDialogRef,
+    hasOpenChatTarget,
     shouldAutoOpenNoDevicesSetup,
     suppressAutoTwoFactorDialogRef,
   ]);

@@ -27,7 +27,6 @@ import { SubscriptionService } from '../core/services/subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 import {
-  buildEphemeralImpersonationUser,
   getEmailDomain,
   hasAglitScopeAdminAccess,
   hasAglitScopeReadAccess,
@@ -35,7 +34,6 @@ import {
   normalizeAglitScopeDescriptor,
   normalizeCompanyDomain,
   normalizeCompanyScopeDescriptor,
-  normalizeEmail,
   resolveApprovalRoleForScope,
   resolveRequiredApprovalRole,
   resolveRequiredAglitAdminRole,
@@ -57,6 +55,7 @@ import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
+import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 
 // Import Cloudflare Workers types
 import type { KVNamespace, R2Bucket } from '@cloudflare/workers-types';
@@ -73,12 +72,20 @@ const isSecureRequest = (requestUrl: string): boolean => {
 };
 
 type AuthenticatedContextUser = AuthenticatedScopeUser;
+type AuthContext = {
+  actor: AuthenticatedContextUser;
+  subject: AuthenticatedContextUser;
+  isImpersonating: boolean;
+  source: 'session' | 'oauth-token' | 'spoof-token';
+};
 
 type Variables = {
   userService: UserInformationService;
   authService: AuthorizationService;
   subscriptionService?: SubscriptionService;
   authenticatedUser?: AuthenticatedContextUser;
+  authenticatedActor?: AuthenticatedContextUser;
+  authContext?: AuthContext;
   sessionId?: string | null;
   sessionCsrfToken?: string | null;
 };
@@ -139,6 +146,8 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   APNS_TEAM_ID: string;
   APNS_USE_SANDBOX?: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
+  AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
+  AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?: string;
   GOOGLE_OAUTH_REFRESH_TOKEN?: string;
   GOOGLE_OAUTH_ACCESS_TOKEN?: string;
   GOOGLE_OAUTH_FROM_EMAIL?: string;
@@ -237,6 +246,9 @@ type RemoteDeviceRegistrationListRow = {
   teamId?: string;
   ownerUserId?: string;
   ownerEmail?: string;
+  registeredByUserId?: string;
+  registeredByEmail?: string;
+  registeredByRole?: 'company_admin' | 'organization_admin' | 'team_admin' | 'aglit_employee';
 };
 
 const DEMO_ACCOUNT_HASH_LENGTH = 12;
@@ -341,6 +353,9 @@ type ScopedRemoteDeviceListRow = {
   teamId?: string;
   ownerUserId?: string;
   ownerEmail?: string;
+  registeredByUserId?: string;
+  registeredByEmail?: string;
+  registeredByRole?: MemberRole | 'aglit_employee';
 };
 
 /**
@@ -473,6 +488,21 @@ const normalizeScopedRemoteDeviceListRow = (
       typeof record.ownerEmail === 'string' && record.ownerEmail.trim().length > 0
         ? record.ownerEmail.trim().toLowerCase()
         : undefined,
+    registeredByUserId:
+      typeof record.registeredByUserId === 'string' && record.registeredByUserId.trim().length > 0
+        ? record.registeredByUserId.trim()
+        : undefined,
+    registeredByEmail:
+      typeof record.registeredByEmail === 'string' && record.registeredByEmail.trim().length > 0
+        ? record.registeredByEmail.trim().toLowerCase()
+        : undefined,
+    registeredByRole:
+      record.registeredByRole === 'company_admin' ||
+      record.registeredByRole === 'organization_admin' ||
+      record.registeredByRole === 'team_admin' ||
+      record.registeredByRole === 'aglit_employee'
+        ? record.registeredByRole
+        : undefined,
   };
 };
 
@@ -522,6 +552,15 @@ const toScopedDeviceRegistrationRow = (
   teamId: device.teamId,
   ownerUserId: device.ownerUserId,
   ownerEmail: device.ownerEmail,
+  registeredByUserId: device.registeredByUserId,
+  registeredByEmail: device.registeredByEmail,
+  registeredByRole:
+    device.registeredByRole === 'company_admin' ||
+    device.registeredByRole === 'organization_admin' ||
+    device.registeredByRole === 'team_admin' ||
+    device.registeredByRole === 'aglit_employee'
+      ? device.registeredByRole
+      : undefined,
 });
 
 const MAX_TUNNEL_PROXY_ATTEMPTS = 5;
@@ -562,15 +601,10 @@ const REMOTE_SESSION_COOKIE_NAMES = ['aglit_remote_session', 'aglit_remote_sessi
 const AGLIT_REFERENCE_PREFIX = 'aglit-reference:';
 const AGLIT_ARTIFACT_PREFIX = 'aglit-artifact/';
 const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
-const COMPANY_MEMBERSHIP_SCOPE_PREFIX = 'company-membership-scope:';
 const COMPANY_MEMBERSHIP_USER_PREFIX = 'company-membership-user:';
 const DEFAULT_COMPANY_SCOPE_ID = 'Default';
 const MAX_AGLIT_REFERENCE_AUDIT_ENTRIES = 200;
 const AGLIT_REFERENCE_METADATA_HEADER = 'x-aglit-reference-metadata';
-const BUILTIN_COMPANY_ALLOWLIST = new Map<string, { companyId: string; companyName: string }>([
-  ['aglit.ai', { companyId: 'aglit.ai', companyName: 'Aglit AI, Inc.' }],
-]);
-
 type AglitReferenceScopeType = 'team' | 'organization' | 'company';
 type AglitReferenceSourceType = 'local_path' | 'zip_url' | 'package';
 type AglitReferenceAction = 'created' | 'updated' | 'refreshed' | 'deleted';
@@ -680,6 +714,170 @@ function base64urlEncode(input: string | Uint8Array): string {
     base64 = btoa(binary);
   }
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+}
+
+const REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY';
+const REMOTE_WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
+const REMOTE_WORKER_IDENTITY_VERSION = 'v1';
+let remoteWorkerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
+
+function decodeBase64DerOrPem(input: string, pemLabel: string): Uint8Array {
+  const trimmed = input.trim();
+  const normalized = trimmed.includes(`BEGIN ${pemLabel}`)
+    ? trimmed
+        .replace(new RegExp(`-----BEGIN ${pemLabel}-----`, 'g'), '')
+        .replace(new RegExp(`-----END ${pemLabel}-----`, 'g'), '')
+        .replace(/\s/g, '')
+    : trimmed.replace(/\s/g, '');
+
+  const binaryString = atob(normalized);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let index = 0; index < binaryString.length; index += 1) {
+    bytes[index] = binaryString.charCodeAt(index);
+  }
+  return bytes;
+}
+
+async function importRemoteWorkerIdentityPrivateKey(env: Env): Promise<CryptoKey> {
+  if (!remoteWorkerIdentityPrivateKeyPromise) {
+    const privateKeyMaterial = env[REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV]?.trim();
+    if (!privateKeyMaterial) {
+      throw new Error(`${REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV} is not configured`);
+    }
+    const keyBytes = decodeBase64DerOrPem(privateKeyMaterial, 'PRIVATE KEY');
+    const keyBuffer = new ArrayBuffer(keyBytes.byteLength);
+    new Uint8Array(keyBuffer).set(keyBytes);
+    remoteWorkerIdentityPrivateKeyPromise = crypto.subtle.importKey(
+      'pkcs8',
+      keyBuffer,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+  }
+  return remoteWorkerIdentityPrivateKeyPromise;
+}
+
+function serializeTunnelRequestBody(body: unknown): string {
+  if (body == null) {
+    return '';
+  }
+  if (typeof body === 'string') {
+    return body;
+  }
+  if (body instanceof Uint8Array) {
+    let text = '';
+    for (let index = 0; index < body.length; index += 1) {
+      text += String.fromCharCode(body[index]);
+    }
+    return text;
+  }
+  return JSON.stringify(body);
+}
+
+async function sha256Base64url(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return base64urlEncode(new Uint8Array(digest));
+}
+
+function buildRemoteWorkerIdentityPayload(input: {
+  method: string;
+  path: string;
+  email: string;
+  userId: string;
+  authMode: string;
+  timestamp: string;
+  nonce: string;
+  bodyHash: string;
+}): string {
+  return [
+    `version=${REMOTE_WORKER_IDENTITY_VERSION}`,
+    `method=${input.method.toUpperCase()}`,
+    `path=${input.path}`,
+    `email=${input.email}`,
+    `userId=${input.userId}`,
+    `authMode=${input.authMode}`,
+    `timestamp=${input.timestamp}`,
+    `nonce=${input.nonce}`,
+    `bodyHash=${input.bodyHash}`,
+  ].join('\n');
+}
+
+async function attachRemoteWorkerIdentityHeaders(
+  env: Env,
+  headers: Record<string, string>,
+  input: {
+    method: string;
+    path: string;
+    body?: unknown;
+    email: string;
+    userId: string;
+    authMode: string;
+  }
+): Promise<void> {
+  const privateKey = await importRemoteWorkerIdentityPrivateKey(env);
+  const timestamp = String(Date.now());
+  const nonceBytes = new Uint8Array(16);
+  crypto.getRandomValues(nonceBytes);
+  const nonce = Array.from(nonceBytes)
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+  const bodyHash = await sha256Base64url(serializeTunnelRequestBody(input.body));
+  const payload = buildRemoteWorkerIdentityPayload({
+    method: input.method,
+    path: input.path,
+    email: input.email.trim().toLowerCase(),
+    userId: input.userId.trim(),
+    authMode: input.authMode.trim().toLowerCase(),
+    timestamp,
+    nonce,
+    bodyHash,
+  });
+  const signature = await crypto.subtle.sign(
+    { name: 'RSASSA-PKCS1-v1_5' },
+    privateKey,
+    new TextEncoder().encode(payload)
+  );
+
+  headers['x-aglit-worker-identity-version'] = REMOTE_WORKER_IDENTITY_VERSION;
+  headers['x-aglit-worker-identity-algorithm'] = REMOTE_WORKER_IDENTITY_ALGORITHM;
+  headers['x-aglit-worker-identity-timestamp'] = timestamp;
+  headers['x-aglit-worker-identity-nonce'] = nonce;
+  headers['x-aglit-worker-identity-signature'] = btoa(
+    String.fromCharCode(...new Uint8Array(signature))
+  );
+}
+
+async function createSignedTunnelAuthHeaders(
+  c: WorkerContext,
+  input: {
+    oauthEmail: string;
+    userId: string;
+    path: string;
+    method: string;
+    body?: unknown;
+  }
+): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    Authorization: c.req.header('Authorization') || '',
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/plain, */*',
+    'cf-access-authenticated-user-email': input.oauthEmail,
+    'x-cloudflare-oauth-email': input.oauthEmail,
+    'x-aglit-user-email': input.oauthEmail,
+    'x-aglit-user-id': input.userId,
+    'x-aglit-auth-mode': 'oauth',
+  };
+  forwardRemoteUserToken(c, headers);
+  await attachRemoteWorkerIdentityHeaders(c.env, headers, {
+    method: input.method,
+    path: input.path,
+    body: input.body,
+    email: input.oauthEmail,
+    userId: input.userId,
+    authMode: 'oauth',
+  });
+  return headers;
 }
 
 /**
@@ -1583,6 +1781,8 @@ const parseCookieValue = (cookieHeader: string | null, name: string): string | n
   return null;
 };
 
+const SPOOF_TOKEN_COOKIE_NAME = 'aglit_spoof_token';
+
 const appendRemoteChatDeviceCookie = (
   headers: Headers,
   requestUrl: string,
@@ -1834,62 +2034,267 @@ const listCompanyMembershipsForUser = async (
   return records.filter((record): record is CompanyMembershipScopeRecord => record !== null);
 };
 
-type DeviceActingContextErrorStatus = 403 | 404;
-
-const resolveDeviceActingContext = async (
-  c: WorkerContext,
+const withImplicitCompanyMembership = async (
+  env: Env,
   authenticatedUser: AuthenticatedContextUser,
-  asUserEmailRaw: unknown
-): Promise<
-  | {
-      ok: true;
-      actor: AuthenticatedContextUser;
-      subject: AuthenticatedContextUser;
-      memberships: CompanyMembershipScopeRecord[];
+  memberships: CompanyMembershipScopeRecord[]
+): Promise<CompanyMembershipScopeRecord[]> => {
+  const companyId = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
+  if (!companyId || !(await isCompanyDomainRegistered(env, companyId))) {
+    return memberships;
+  }
+
+  const hasCompanyMembership = memberships.some(
+    membership =>
+      membership.scopeType === 'company' &&
+      normalizeCompanyDomain(membership.companyId) === companyId
+  );
+  if (hasCompanyMembership) {
+    return memberships;
+  }
+
+  return [
+    {
+      id: `implicit-company:${companyId}:${authenticatedUser.id}`,
+      userId: authenticatedUser.id,
+      userEmail: authenticatedUser.email,
+      scopeType: 'company',
+      scopeId: companyId,
+      companyId,
+      role: 'member',
+      createdAt: '',
+      updatedAt: '',
+      createdByUserId: authenticatedUser.id,
+      createdByEmail: authenticatedUser.email,
+    },
+    ...memberships,
+  ];
+};
+
+const parseCompanyMembershipScopeRecordFromUserEntry = (
+  key: string,
+  raw: string
+): CompanyMembershipScopeRecord | null => {
+  try {
+    const parsed = JSON.parse(raw) as CompanyMembershipScopeRecord;
+    const inferred = inferMembershipFieldsFromUserKey(key);
+    const inferredUserId =
+      key.startsWith(COMPANY_MEMBERSHIP_USER_PREFIX) &&
+      key.length > COMPANY_MEMBERSHIP_USER_PREFIX.length
+        ? key
+            .slice(COMPANY_MEMBERSHIP_USER_PREFIX.length)
+            .split(':')[0]
+            ?.trim() || undefined
+        : undefined;
+    const scopeType = parsed.scopeType ?? inferred.scopeType;
+    const scopeId =
+      typeof parsed.scopeId === 'string' && parsed.scopeId.trim().length > 0
+        ? parsed.scopeId
+        : inferred.scopeId;
+    const role = parsed.role ?? inferred.role;
+    const companyId =
+      typeof parsed.companyId === 'string' && parsed.companyId.trim().length > 0
+        ? parsed.companyId.trim()
+        : '';
+    if (
+      typeof scopeType !== 'string' ||
+      typeof scopeId !== 'string' ||
+      scopeId.trim().length === 0 ||
+      !companyId ||
+      typeof role !== 'string'
+    ) {
+      return null;
     }
-  | { ok: false; status: DeviceActingContextErrorStatus; error: string }
-> => {
-  const asUserEmail = normalizeEmail(asUserEmailRaw);
-  if (!asUserEmail) {
-    await ensureDefaultCompanyMembershipsForUser(c.env, authenticatedUser);
     return {
-      ok: true,
-      actor: authenticatedUser,
-      subject: authenticatedUser,
-      memberships: await listCompanyMembershipsForUser(c.env, authenticatedUser.id),
-    };
+      ...parsed,
+      scopeType,
+      scopeId: scopeId.trim(),
+      companyId,
+      userId:
+        typeof parsed.userId === 'string' && parsed.userId.trim().length > 0
+          ? parsed.userId.trim()
+          : inferredUserId,
+      userEmail:
+        typeof parsed.userEmail === 'string' && parsed.userEmail.trim().length > 0
+          ? parsed.userEmail.trim().toLowerCase()
+          : undefined,
+      role,
+      organizationId:
+        typeof parsed.organizationId === 'string' && parsed.organizationId.trim().length > 0
+          ? parsed.organizationId.trim()
+          : undefined,
+      teamId:
+        typeof parsed.teamId === 'string' && parsed.teamId.trim().length > 0
+          ? parsed.teamId.trim()
+          : undefined,
+    } satisfies CompanyMembershipScopeRecord;
+  } catch {
+    return null;
   }
+};
 
-  if (!isAglitEmail(authenticatedUser.email)) {
-    return {
-      ok: false,
-      status: 403,
-      error: 'asUserEmail impersonation is restricted to @aglit.ai users.',
-    };
-  }
+const listAllCompanyMemberships = async (env: Env): Promise<CompanyMembershipScopeRecord[]> => {
+  const records: CompanyMembershipScopeRecord[] = [];
+  let cursor: string | undefined;
 
-  const userService = c.get('userService') as UserInformationService;
-  const targetUser = await userService.getUserByEmail(asUserEmail);
-  const subject: AuthenticatedContextUser = targetUser
-    ? {
-        id: targetUser.id,
-        userId: targetUser.userId || targetUser.id,
-        email: targetUser.email,
-        firstName: targetUser.firstName || '',
-        lastName: targetUser.lastName || '',
-        picture: targetUser.picture,
+  do {
+    const listed = await env.USER_REGISTRY.list({
+      prefix: COMPANY_MEMBERSHIP_USER_PREFIX,
+      limit: 1000,
+      ...(cursor ? { cursor } : {}),
+    });
+
+    const rows = await Promise.all(
+      listed.keys.map(async entry => {
+        const raw = await env.USER_REGISTRY.get(entry.name);
+        if (!raw) {
+          return null;
+        }
+        return parseCompanyMembershipScopeRecordFromUserEntry(entry.name, raw);
+      })
+    );
+    for (const row of rows) {
+      if (row) {
+        records.push(row);
       }
-    : await buildEphemeralImpersonationUser(asUserEmail);
+    }
 
-  if (targetUser) {
-    await ensureDefaultCompanyMembershipsForUser(c.env, subject);
+    cursor = listed.list_complete ? undefined : listed.cursor;
+  } while (cursor);
+
+  return records;
+};
+
+const membershipFallsWithinScope = (
+  membership: CompanyMembershipScopeRecord,
+  scope: {
+    scopeType: 'company' | 'organization' | 'team';
+    scopeId: string;
+    companyId: string;
+    organizationId?: string;
+    teamId?: string;
+  }
+): boolean => {
+  if (normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(scope.companyId)) {
+    return false;
   }
 
+  if (scope.scopeType === 'company') {
+    return true;
+  }
+
+  if (scope.scopeType === 'organization') {
+    const membershipOrganizationId =
+      membership.organizationId ||
+      (membership.scopeType === 'organization' ? membership.scopeId : undefined);
+    return membershipOrganizationId === scope.organizationId;
+  }
+
+  const membershipTeamId =
+    membership.teamId || (membership.scopeType === 'team' ? membership.scopeId : undefined);
+  return membershipTeamId === scope.teamId;
+};
+
+const listRemoteDeviceRegistrationsForScope = async (
+  env: Env,
+  scope: {
+    scopeType: 'company' | 'organization' | 'team';
+    scopeId: string;
+    companyId: string;
+    organizationId?: string;
+    teamId?: string;
+  },
+  options?: {
+    includeDisabled?: boolean;
+  }
+): Promise<RemoteDeviceRegistrationListRow[]> => {
+  const memberships = await listAllCompanyMemberships(env);
+  const scopedUsers = new Map<string, { userId: string; email?: string }>();
+
+  for (const membership of memberships) {
+    if (!membershipFallsWithinScope(membership, scope)) {
+      continue;
+    }
+    if (!membership.userId) {
+      continue;
+    }
+    const userId = membership.userId.trim();
+    if (!userId) {
+      continue;
+    }
+    const existing = scopedUsers.get(userId);
+    if (!existing) {
+      scopedUsers.set(userId, {
+        userId,
+        email: membership.userEmail,
+      });
+      continue;
+    }
+    if (!existing.email && membership.userEmail) {
+      scopedUsers.set(userId, {
+        userId,
+        email: membership.userEmail,
+      });
+    }
+  }
+
+  const personalRegistrations = (
+    await Promise.all(
+      Array.from(scopedUsers.values()).map(async scopedUser => {
+        const existingStr = await env.USER_TUNNELS.get(scopedUser.userId, {
+          type: 'text',
+          cacheTtlBypass: true,
+        } as any);
+        if (!existingStr) {
+          return [];
+        }
+        let personalRecord: UserTunnelRecord | null = null;
+        try {
+          personalRecord = JSON.parse(existingStr) as UserTunnelRecord;
+        } catch {
+          personalRecord = null;
+        }
+        if (!personalRecord) {
+          return [];
+        }
+        const subject = {
+          id: scopedUser.userId,
+          userId: scopedUser.userId,
+          email: scopedUser.email || '',
+          firstName: '',
+          lastName: '',
+        } satisfies AuthenticatedContextUser;
+        return getStoredDevices(personalRecord)
+          .filter(device => options?.includeDisabled || device.enabled !== false)
+          .map(device => toPersonalDeviceRegistrationRow(subject, device));
+      })
+    )
+  ).flat();
+
+  const scopedRegistrations = (await listScopedRemoteDevicesForScope(env, scope, options)).map(
+    toScopedDeviceRegistrationRow
+  );
+
+  return [...personalRegistrations, ...scopedRegistrations].sort(
+    (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
+  );
+};
+
+const resolveCurrentDeviceActingContext = async (
+  c: WorkerContext,
+  authenticatedUser: AuthenticatedContextUser
+): Promise<{
+  actor: AuthenticatedContextUser;
+  subject: AuthenticatedContextUser;
+  memberships: CompanyMembershipScopeRecord[];
+}> => {
+  const authContext = c.get('authContext') as AuthContext | undefined;
+  const actor = authContext?.actor ?? authenticatedUser;
+  const subject = authContext?.subject ?? authenticatedUser;
   return {
-    ok: true,
-    actor: authenticatedUser,
+    actor,
     subject,
-    memberships: targetUser ? await listCompanyMembershipsForUser(c.env, subject.id) : [],
+    memberships: await listCompanyMembershipsForUser(c.env, subject.id),
   };
 };
 
@@ -2005,6 +2410,43 @@ const listScopedRemoteDevicesForUser = async (
   );
 };
 
+const listScopedRemoteDevicesForScope = async (
+  env: Env,
+  scope: {
+    scopeType: 'company' | 'organization' | 'team';
+    scopeId: string;
+  },
+  options?: {
+    includeDisabled?: boolean;
+  }
+): Promise<ScopedRemoteDeviceListRow[]> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return [];
+  }
+
+  const prefix = scopedRemoteDeviceScopePrefix(scope.scopeType, scope.scopeId);
+  const listed = await env.SCOPED_REMOTE_DEVICES.list({ prefix, limit: 200 });
+  const rows = await Promise.all(
+    listed.keys.map(async entry => {
+      const raw = await env.SCOPED_REMOTE_DEVICES?.get(entry.name);
+      if (!raw) {
+        return null;
+      }
+      try {
+        return normalizeScopedRemoteDeviceListRow(JSON.parse(raw), entry.name);
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return rows
+    .filter((row): row is ScopedRemoteDeviceListRow => {
+      return Boolean(row && (options?.includeDisabled || row.enabled !== false));
+    })
+    .sort((left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left));
+};
+
 const scopedRemoteDeviceKey = (
   scopeType: 'company' | 'organization' | 'team',
   scopeId: string,
@@ -2104,38 +2546,82 @@ const upsertScopedRemoteDevice = async (
   );
 };
 
-const syncScopedRemoteDeviceForUser = async (
-  env: Env,
-  authenticatedUser: AuthenticatedContextUser | undefined,
-  device: Pick<
-    DeviceRegistration,
-    'deviceId' | 'deviceName' | 'enabled' | 'registeredAt' | 'lastSeen' | 'lastUpdated'
-  >
-): Promise<void> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return;
+const resolveScopedDeviceManagementContext = async (
+  c: WorkerContext,
+  authenticatedUser: AuthenticatedContextUser,
+  input: {
+    scopeType?: 'company' | 'organization' | 'team';
+    scopeId?: string;
+    companyId?: string;
+    organizationId?: string;
+    teamId?: string;
   }
-
-  const normalizedDeviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
-  if (!normalizedDeviceId) {
-    return;
-  }
-
-  const scope = await resolveCompanyScopedRemoteDeviceScopeForUser(env, authenticatedUser);
+): Promise<
+  | {
+      ok: true;
+      acting: {
+        actor: AuthenticatedContextUser;
+        subject: AuthenticatedContextUser;
+        memberships: CompanyMembershipScopeRecord[];
+      };
+      scope: {
+        scopeType: 'company' | 'organization' | 'team';
+        scopeId: string;
+        companyId: string;
+        organizationId?: string;
+        teamId?: string;
+      };
+      roleUsed: MemberRole | 'aglit_employee';
+    }
+  | {
+      ok: false;
+      status: 400 | 403 | 404;
+      error: string;
+      message: string;
+    }
+> => {
+  const acting = await resolveCurrentDeviceActingContext(c, authenticatedUser);
+  const scope = input.scopeType
+    ? normalizeCompanyScopeDescriptor({
+        scopeType: input.scopeType,
+        scopeId: input.scopeId || '',
+        companyId: input.companyId,
+        organizationId: input.organizationId,
+        teamId: input.teamId,
+      })
+    : null;
   if (!scope) {
-    return;
+    return {
+      ok: false,
+      status: 400,
+      error: 'Bad Request',
+      message:
+        'A valid scope is required. organization scopes require companyId; team scopes require companyId and organizationId.',
+    };
   }
 
-  await upsertScopedRemoteDevice(env, {
-    actor: authenticatedUser,
-    subject: authenticatedUser,
+  const roleUsed = isAglitEmail(acting.actor.email)
+    ? 'aglit_employee'
+    : resolveApprovalRoleForScope(
+        acting.memberships,
+        scope,
+        resolveRequiredApprovalRole(scope.scopeType)
+      );
+  if (!roleUsed) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Forbidden',
+      message: `Admin access is required to manage devices for ${scope.scopeType} scope ${scope.scopeId}.`,
+    };
+  }
+
+  return {
+    ok: true,
+    acting,
     scope,
-    device: {
-      ...device,
-      tunnelUrl: '',
-    },
-    roleUsed: isAglitEmail(authenticatedUser?.email) ? 'aglit_employee' : 'company_admin',
-  });
+    roleUsed,
+  };
 };
 
 const deleteScopedRemoteDeviceForUser = async (
@@ -2195,22 +2681,6 @@ const deleteScopedRemoteDevicesForUserRecord = async (
   );
 };
 
-const membershipScopeKey = (record: {
-  scopeType: 'organization' | 'team';
-  scopeId: string;
-  userId: string;
-  role: 'member';
-}): string =>
-  `${COMPANY_MEMBERSHIP_SCOPE_PREFIX}${record.scopeType}:${record.scopeId}:${record.userId}:${record.role}`;
-
-const membershipUserKey = (record: {
-  scopeType: 'organization' | 'team';
-  scopeId: string;
-  userId: string;
-  role: 'member';
-}): string =>
-  `${COMPANY_MEMBERSHIP_USER_PREFIX}${record.userId}:${record.scopeType}:${record.scopeId}:${record.role}`;
-
 const inferMembershipFieldsFromUserKey = (
   key: string
 ): {
@@ -2243,127 +2713,6 @@ const inferMembershipFieldsFromUserKey = (
     scopeId: scopeIdRaw?.trim() || undefined,
     role,
   };
-};
-
-const ensureDefaultCompanyMembershipsForUser = async (
-  env: Env,
-  authenticatedUser: AuthenticatedContextUser
-): Promise<void> => {
-  const companyDomain = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
-  if (!companyDomain) {
-    return;
-  }
-
-  const registeredCompany = await resolveRegisteredCompany(env, companyDomain);
-  if (!registeredCompany) {
-    return;
-  }
-
-  const companyId = normalizeCompanyDomain(registeredCompany.companyId) || companyDomain;
-  const memberships = await listCompanyMembershipsForUser(env, authenticatedUser.id);
-  const companyMemberships = memberships.filter(
-    membership => normalizeCompanyDomain(membership.companyId || '') === companyId
-  );
-  const hasDefaultOrganization = companyMemberships.some(
-    membership =>
-      (membership.scopeType === 'organization' &&
-        membership.scopeId === DEFAULT_COMPANY_SCOPE_ID) ||
-      membership.organizationId === DEFAULT_COMPANY_SCOPE_ID
-  );
-  const hasDefaultTeam = companyMemberships.some(
-    membership =>
-      (membership.scopeType === 'team' && membership.scopeId === DEFAULT_COMPANY_SCOPE_ID) ||
-      membership.teamId === DEFAULT_COMPANY_SCOPE_ID
-  );
-  if (hasDefaultOrganization && hasDefaultTeam) {
-    return;
-  }
-
-  const nowIso = new Date().toISOString();
-  const writes: Array<Promise<void>> = [];
-
-  if (!hasDefaultOrganization) {
-    const membership: CompanyMembershipScopeRecord = {
-      id: crypto.randomUUID(),
-      userId: authenticatedUser.id,
-      userEmail: authenticatedUser.email,
-      scopeType: 'organization',
-      scopeId: DEFAULT_COMPANY_SCOPE_ID,
-      companyId,
-      organizationId: DEFAULT_COMPANY_SCOPE_ID,
-      role: 'member',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      createdByUserId: authenticatedUser.id,
-      createdByEmail: authenticatedUser.email,
-    };
-    writes.push(
-      env.USER_REGISTRY.put(
-        membershipScopeKey({
-          scopeType: 'organization',
-          scopeId: DEFAULT_COMPANY_SCOPE_ID,
-          userId: authenticatedUser.id,
-          role: 'member',
-        }),
-        JSON.stringify(membership)
-      )
-    );
-    writes.push(
-      env.USER_REGISTRY.put(
-        membershipUserKey({
-          scopeType: 'organization',
-          scopeId: DEFAULT_COMPANY_SCOPE_ID,
-          userId: authenticatedUser.id,
-          role: 'member',
-        }),
-        JSON.stringify(membership)
-      )
-    );
-  }
-
-  if (!hasDefaultTeam) {
-    const membership: CompanyMembershipScopeRecord = {
-      id: crypto.randomUUID(),
-      userId: authenticatedUser.id,
-      userEmail: authenticatedUser.email,
-      scopeType: 'team',
-      scopeId: DEFAULT_COMPANY_SCOPE_ID,
-      companyId,
-      organizationId: DEFAULT_COMPANY_SCOPE_ID,
-      teamId: DEFAULT_COMPANY_SCOPE_ID,
-      role: 'member',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      createdByUserId: authenticatedUser.id,
-      createdByEmail: authenticatedUser.email,
-    };
-    writes.push(
-      env.USER_REGISTRY.put(
-        membershipScopeKey({
-          scopeType: 'team',
-          scopeId: DEFAULT_COMPANY_SCOPE_ID,
-          userId: authenticatedUser.id,
-          role: 'member',
-        }),
-        JSON.stringify(membership)
-      )
-    );
-    writes.push(
-      env.USER_REGISTRY.put(
-        membershipUserKey({
-          scopeType: 'team',
-          scopeId: DEFAULT_COMPANY_SCOPE_ID,
-          userId: authenticatedUser.id,
-          role: 'member',
-        }),
-        JSON.stringify(membership)
-      )
-    );
-  }
-
-  if (writes.length > 0) {
-    await Promise.all(writes);
-  }
 };
 
 const resolveAssociatedCompanyForUser = async (
@@ -2414,7 +2763,11 @@ const assertCanReadAglitScope = async (
   if (!authenticatedUser?.email) {
     return false;
   }
-  const memberships = await listCompanyMembershipsForUser(env, authenticatedUser.id);
+  const memberships = await withImplicitCompanyMembership(
+    env,
+    authenticatedUser,
+    await listCompanyMembershipsForUser(env, authenticatedUser.id)
+  );
   return hasAglitScopeReadAccess(authenticatedUser, memberships, scopeType, scopeId);
 };
 
@@ -2431,6 +2784,9 @@ const assertCanAdminAglitScope = async (
 ): Promise<boolean> => {
   if (!authenticatedUser?.email) {
     return false;
+  }
+  if (isAglitEmail(authenticatedUser.email)) {
+    return true;
   }
   const memberships = await listCompanyMembershipsForUser(env, authenticatedUser.id);
   return hasAglitScopeAdminAccess(memberships, scope);
@@ -3163,6 +3519,72 @@ app.use('*', async (c, next) => {
   });
 });
 
+const extractBearerToken = (c: WorkerContext): string | null => {
+  const authHeader =
+    c.req.header('x-aglit-authorization') ??
+    c.req.header('Authorization') ??
+    c.req.header('authorization');
+  if (!authHeader?.startsWith('Bearer ')) {
+    return null;
+  }
+  const token = authHeader.substring(7).trim();
+  return token || null;
+};
+
+const setAuthenticatedContext = (
+  c: WorkerContext,
+  authContext: AuthContext,
+  session: { sessionId?: string | null; csrfToken?: string | null } = {}
+) => {
+  c.set('authenticatedActor', authContext.actor);
+  c.set('authenticatedUser', authContext.subject);
+  c.set('authContext', authContext);
+  c.set('sessionId', session.sessionId ?? null);
+  c.set('sessionCsrfToken', session.csrfToken ?? null);
+};
+
+const resolveSpoofActorSession = async (
+  authService: AuthorizationService,
+  actorSessionId?: string | null
+): Promise<{ sessionId?: string | null; csrfToken?: string | null }> => {
+  if (typeof actorSessionId !== 'string' || actorSessionId.trim().length === 0) {
+    return {};
+  }
+  const session = await authService.validateSession(actorSessionId.trim());
+  if (!session) {
+    return {};
+  }
+  return {
+    sessionId: session.sessionId,
+    csrfToken: session.csrfToken ?? null,
+  };
+};
+
+const resolveStoredUserByEmail = async (
+  userService: UserInformationService,
+  email: string,
+  fallbackId?: string
+): Promise<AuthenticatedContextUser> => {
+  const existing = await userService.getUserByEmail(email).catch(() => null);
+  if (existing) {
+    return {
+      id: existing.id,
+      userId: existing.userId || existing.id,
+      email: existing.email,
+      firstName: existing.firstName || '',
+      lastName: existing.lastName || '',
+      picture: existing.picture,
+    };
+  }
+  return {
+    id: fallbackId || email,
+    userId: fallbackId || email,
+    email,
+    firstName: '',
+    lastName: '',
+  };
+};
+
 // Authentication middleware (for protected routes)
 const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   if (c.get('authenticatedUser')) {
@@ -3173,14 +3595,111 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
 
-  // Check for Bearer token - if present, prefer it over cookies
-  // This is important for mobile apps that may send cookies automatically
-  // but intend to use Bearer token auth (which is CSRF-safe)
-  const authHeader = c.req.header('Authorization');
-  const hasBearerToken = authHeader && authHeader.startsWith('Bearer ');
+  const bearerToken = extractBearerToken(c);
+  const hasBearerToken = Boolean(bearerToken);
+
+  if (bearerToken?.startsWith('aglit_spoof_')) {
+    const spoofRecord = await authService.validateSpoofToken(bearerToken);
+    if (!spoofRecord) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Invalid or expired spoof token',
+        },
+        401
+      );
+    }
+
+    const actor =
+      (await resolveStoredUserByEmail(
+        userService,
+        spoofRecord.actorEmail,
+        spoofRecord.actorUserId
+      ).catch(() => null)) ??
+      ({
+        id: spoofRecord.actorUserId,
+        userId: spoofRecord.actorUserId,
+        email: spoofRecord.actorEmail,
+        firstName: '',
+        lastName: '',
+      } satisfies AuthenticatedContextUser);
+    const subject =
+      (await resolveStoredUserByEmail(
+        userService,
+        spoofRecord.subjectEmail,
+        spoofRecord.subjectUserId
+      ).catch(() => null)) ??
+      ({
+        id: spoofRecord.subjectUserId,
+        userId: spoofRecord.subjectUserId,
+        email: spoofRecord.subjectEmail,
+        firstName: spoofRecord.subjectFirstName || '',
+        lastName: spoofRecord.subjectLastName || '',
+        picture: spoofRecord.subjectPicture,
+      } satisfies AuthenticatedContextUser);
+
+    setAuthenticatedContext(
+      c,
+      {
+        actor,
+        subject,
+        isImpersonating: true,
+        source: 'spoof-token',
+      },
+      await resolveSpoofActorSession(authService, spoofRecord.actorSessionId)
+    );
+    await next();
+    return;
+  }
 
   // Prefer session cookie authentication (unless Bearer token is present)
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
+  const spoofTokenFromCookie = parseCookieValue(cookieHeader, SPOOF_TOKEN_COOKIE_NAME)?.trim();
+  if (spoofTokenFromCookie && !hasBearerToken) {
+    const spoofRecord = await authService.validateSpoofToken(spoofTokenFromCookie);
+    if (spoofRecord) {
+      const actor =
+        (await resolveStoredUserByEmail(
+          userService,
+          spoofRecord.actorEmail,
+          spoofRecord.actorUserId
+        ).catch(() => null)) ??
+        ({
+          id: spoofRecord.actorUserId,
+          userId: spoofRecord.actorUserId,
+          email: spoofRecord.actorEmail,
+          firstName: '',
+          lastName: '',
+        } satisfies AuthenticatedContextUser);
+      const subject =
+        (await resolveStoredUserByEmail(
+          userService,
+          spoofRecord.subjectEmail,
+          spoofRecord.subjectUserId
+        ).catch(() => null)) ??
+        ({
+          id: spoofRecord.subjectUserId,
+          userId: spoofRecord.subjectUserId,
+          email: spoofRecord.subjectEmail,
+          firstName: spoofRecord.subjectFirstName || '',
+          lastName: spoofRecord.subjectLastName || '',
+          picture: spoofRecord.subjectPicture,
+        } satisfies AuthenticatedContextUser);
+
+      setAuthenticatedContext(
+        c,
+        {
+          actor,
+          subject,
+          isImpersonating: true,
+          source: 'spoof-token',
+        },
+        await resolveSpoofActorSession(authService, spoofRecord.actorSessionId)
+      );
+      await next();
+      return;
+    }
+  }
   // Never log raw Cookie headers (they can contain session IDs, CSRF tokens, etc.).
   const cookieNames =
     cookieHeader
@@ -3234,8 +3753,24 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
         lastName: userProfile?.lastName ?? '',
         picture: userProfile?.picture,
       });
-      c.set('sessionId', sessionId);
-      c.set('sessionCsrfToken', session.csrfToken);
+      const authenticatedUser = {
+        id: session.userId,
+        userId: userProfile?.userId ?? session.userId,
+        email: session.email,
+        firstName: userProfile?.firstName ?? '',
+        lastName: userProfile?.lastName ?? '',
+        picture: userProfile?.picture,
+      } satisfies AuthenticatedContextUser;
+      setAuthenticatedContext(
+        c,
+        {
+          actor: authenticatedUser,
+          subject: authenticatedUser,
+          isImpersonating: false,
+          source: 'session',
+        },
+        { sessionId, csrfToken: session.csrfToken }
+      );
 
       await next();
       return;
@@ -3244,7 +3779,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 
   // Fall back to Google OAuth bearer token authentication
   // authHeader already defined above
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!bearerToken) {
     return c.json(
       {
         error: 'Unauthorized',
@@ -3255,7 +3790,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
     );
   }
 
-  const accessToken = authHeader.substring(7);
+  const accessToken = bearerToken;
   const googleUserInfo = await authService.verifyGoogleToken(accessToken);
 
   if (!googleUserInfo) {
@@ -3297,16 +3832,20 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
     });
   }
 
-  c.set('authenticatedUser', {
+  const authenticatedUser = {
     id: resolvedUserId,
     userId: resolvedPublicUserId,
     email: googleUserInfo.email,
     firstName: googleUserInfo.given_name || '',
     lastName: googleUserInfo.family_name || '',
     picture: googleUserInfo.picture,
+  } satisfies AuthenticatedContextUser;
+  setAuthenticatedContext(c, {
+    actor: authenticatedUser,
+    subject: authenticatedUser,
+    isImpersonating: false,
+    source: 'oauth-token',
   });
-  c.set('sessionId', null);
-  c.set('sessionCsrfToken', null);
 
   await next();
 };
@@ -3327,12 +3866,35 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
+  const bearerToken = extractBearerToken(c);
+
+  if (bearerToken?.startsWith('aglit_spoof_')) {
+    const spoofRecord = await authService.validateSpoofToken(bearerToken);
+    if (spoofRecord) {
+      const actor = await resolveStoredUserByEmail(
+        userService,
+        spoofRecord.actorEmail,
+        spoofRecord.actorUserId
+      );
+      const subject = await resolveStoredUserByEmail(
+        userService,
+        spoofRecord.subjectEmail,
+        spoofRecord.subjectUserId
+      );
+      setAuthenticatedContext(c, {
+        actor,
+        subject,
+        isImpersonating: true,
+        source: 'spoof-token',
+      });
+    }
+  }
 
   // Try session cookie authentication
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
 
-  if (sessionId) {
+  if (!c.get('authenticatedUser') && sessionId) {
     const session = await authService.validateSession(sessionId);
     if (session) {
       let userProfile: User | null = null;
@@ -3342,25 +3904,31 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
       } catch (error) {
         // Ignore - just use what we have
       }
-
-      c.set('authenticatedUser', {
+      const authenticatedUser = {
         id: session.userId,
         userId: userProfile?.userId ?? session.userId,
         email: session.email,
         firstName: userProfile?.firstName ?? '',
         lastName: userProfile?.lastName ?? '',
         picture: userProfile?.picture,
-      });
-      c.set('sessionId', sessionId);
-      c.set('sessionCsrfToken', session.csrfToken);
+      } satisfies AuthenticatedContextUser;
+      setAuthenticatedContext(
+        c,
+        {
+          actor: authenticatedUser,
+          subject: authenticatedUser,
+          isImpersonating: false,
+          source: 'session',
+        },
+        { sessionId, csrfToken: session.csrfToken }
+      );
     }
   }
 
   // Try bearer token if no session
   if (!c.get('authenticatedUser')) {
-    const authHeader = c.req.header('Authorization');
-    if (authHeader?.startsWith('Bearer ')) {
-      const accessToken = authHeader.substring(7);
+    if (bearerToken) {
+      const accessToken = bearerToken;
       const googleUserInfo = await authService.verifyGoogleToken(accessToken);
 
       if (googleUserInfo) {
@@ -3386,16 +3954,20 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
           });
         }
 
-        c.set('authenticatedUser', {
+        const authenticatedUser = {
           id: resolvedUserId,
           userId: resolvedPublicUserId,
           email: googleUserInfo.email,
           firstName: googleUserInfo.given_name || '',
           lastName: googleUserInfo.family_name || '',
           picture: googleUserInfo.picture,
+        } satisfies AuthenticatedContextUser;
+        setAuthenticatedContext(c, {
+          actor: authenticatedUser,
+          subject: authenticatedUser,
+          isImpersonating: false,
+          source: 'oauth-token',
         });
-        c.set('sessionId', null);
-        c.set('sessionCsrfToken', null);
       }
     }
   }
@@ -3407,6 +3979,10 @@ const USER_WORKER_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/microsoft\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/client-config$/),
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
+  buildRouteMatcher('OPTIONS', /^\/remote-access\/(?:public|user)\/api\/session\/sync$/),
+  buildRouteMatcher('POST', /^\/remote-access\/(?:public|user)\/api\/session\/sync$/),
+  buildRouteMatcher('OPTIONS', /^\/session\/sync$/),
+  buildRouteMatcher('POST', /^\/session\/sync$/),
   buildRouteMatcher('POST', /^\/create-with-oauth$/),
   buildRouteMatcher('POST', /^\/auth\/email\/demo-eligibility$/),
   buildRouteMatcher('POST', /^\/auth\/email\/request-code$/),
@@ -6116,54 +6692,34 @@ app.get('/me', requireAuth, async c => {
     );
   }
 
-  let effectiveUser = authenticatedUser;
-  let isEphemeralImpersonation = false;
-  const asUserEmail = (c.req.query('asUserEmail') || '').trim().toLowerCase();
-  if (asUserEmail) {
-    if (!isAglitEmail(authenticatedUser.email)) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'asUserEmail impersonation is restricted to @aglit.ai users',
-        },
-        403
-      );
-    }
-    const userService = c.get('userService') as UserInformationService;
-    const targetUser = await userService.getUserByEmail(asUserEmail);
-    if (!targetUser) {
-      effectiveUser = await buildEphemeralImpersonationUser(asUserEmail);
-      isEphemeralImpersonation = true;
-    } else {
-      effectiveUser = {
-        id: targetUser.id,
-        userId: targetUser.userId || targetUser.id,
-        email: targetUser.email,
-        firstName: targetUser.firstName || '',
-        lastName: targetUser.lastName || '',
-        picture: targetUser.picture,
-      };
-    }
-  }
-
-  if (!isEphemeralImpersonation) {
-    try {
-      await ensureDefaultCompanyMembershipsForUser(c.env, effectiveUser);
-    } catch (error) {
-      console.warn('[UserManagement] Failed to ensure default company memberships:', {
-        userId: effectiveUser.id,
-        email: effectiveUser.email,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  const associatedCompany = await resolveAssociatedCompanyForUser(c.env, effectiveUser);
+  const associatedCompany = await resolveAssociatedCompanyForUser(c.env, authenticatedUser);
   return c.json({
     user: {
-      ...effectiveUser,
+      ...authenticatedUser,
       ...(associatedCompany ? { company: associatedCompany } : {}),
     },
+  });
+});
+
+// GET /me/session-transfer - Return active session details for cross-origin workspace sync
+app.get('/me/session-transfer', requireAuth, async c => {
+  const sessionId = c.get('sessionId');
+  const csrfToken = c.get('sessionCsrfToken');
+
+  if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+    return c.json(
+      {
+        success: false,
+        error: 'Active session unavailable',
+      },
+      400
+    );
+  }
+
+  return c.json({
+    success: true,
+    sessionId: sessionId.trim(),
+    csrfToken: typeof csrfToken === 'string' && csrfToken.trim().length > 0 ? csrfToken : null,
   });
 });
 
@@ -7345,7 +7901,6 @@ const registerRemoteAccess = async (c: any) => {
 
   await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
   await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
-  await syncScopedRemoteDeviceForUser(c.env, authenticatedUser, newDevice);
 
   return c.json({
     success: true,
@@ -7619,7 +8174,6 @@ app.post('/me/devices', requireAuth, async c => {
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
     await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
-    await syncScopedRemoteDeviceForUser(c.env, authenticatedUser, newDevice);
 
     return c.json({
       success: true,
@@ -7641,11 +8195,7 @@ app.post('/me/devices', requireAuth, async c => {
   }
 });
 
-/**
- * POST /me/devices/scoped
- * Register the current device into a company / organization / team scoped device registry.
- */
-app.post('/me/devices/scoped', requireAuth, async c => {
+const handleRegisterScopedRemoteDevice = async (c: WorkerContext) => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
 
@@ -7669,17 +8219,22 @@ app.post('/me/devices/scoped', requireAuth, async c => {
       companyId?: string;
       organizationId?: string;
       teamId?: string;
-      asUserEmail?: string;
     }>();
 
-    const acting = await resolveDeviceActingContext(c, authenticatedUser, body.asUserEmail);
-    if (!acting.ok) {
+    const management = await resolveScopedDeviceManagementContext(c, authenticatedUser, {
+      scopeType: body.scopeType,
+      scopeId: body.scopeId,
+      companyId: body.companyId,
+      organizationId: body.organizationId,
+      teamId: body.teamId,
+    });
+    if (!management.ok) {
       return c.json(
         {
-          error: acting.status === 403 ? 'Forbidden' : 'Not Found',
-          message: acting.error,
+          error: management.error,
+          message: management.message,
         },
-        acting.status
+        management.status
       );
     }
 
@@ -7713,26 +8268,6 @@ app.post('/me/devices/scoped', requireAuth, async c => {
       );
     }
 
-    const scope = body.scopeType
-      ? normalizeCompanyScopeDescriptor({
-          scopeType: body.scopeType,
-          scopeId: body.scopeId || '',
-          companyId: body.companyId,
-          organizationId: body.organizationId,
-          teamId: body.teamId,
-        })
-      : null;
-    if (!scope) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message:
-            'A valid scope is required. organization scopes require companyId; team scopes require companyId and organizationId.',
-        },
-        400
-      );
-    }
-
     const normalizedTunnel = normalizeTunnelOrigin(body.tunnelUrl, c.env);
     if (!normalizedTunnel.origin) {
       return c.json(
@@ -7744,28 +8279,11 @@ app.post('/me/devices/scoped', requireAuth, async c => {
       );
     }
 
-    const roleUsed = isAglitEmail(acting.actor.email)
-      ? 'aglit_employee'
-      : resolveApprovalRoleForScope(
-          acting.memberships,
-          scope,
-          resolveRequiredApprovalRole(scope.scopeType)
-        );
-    if (!roleUsed) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: `Admin access is required to register devices for ${scope.scopeType} scope ${scope.scopeId}.`,
-        },
-        403
-      );
-    }
-
     const now = new Date().toISOString();
     await upsertScopedRemoteDevice(c.env, {
-      actor: acting.actor,
-      subject: acting.subject,
-      scope,
+      actor: management.acting.actor,
+      subject: management.acting.subject,
+      scope: management.scope,
       device: {
         deviceId: body.deviceId.trim(),
         deviceName: body.deviceName.trim(),
@@ -7775,13 +8293,15 @@ app.post('/me/devices/scoped', requireAuth, async c => {
         lastUpdated: now,
         lastSeen: now,
       },
-      roleUsed,
+      roleUsed: management.roleUsed,
     });
 
     return c.json({
       success: true,
       deviceId: body.deviceId.trim(),
       deviceName: body.deviceName.trim(),
+      scopeType: management.scope.scopeType,
+      scopeId: management.scope.scopeId,
       message: 'Scoped device registered successfully',
     });
   } catch (error) {
@@ -7794,7 +8314,344 @@ app.post('/me/devices/scoped', requireAuth, async c => {
       500
     );
   }
+};
+
+/**
+ * POST /me/devices/scoped
+ * Register the current device into a company / organization / team scoped device registry.
+ */
+app.post('/me/devices/scoped', requireAuth, handleRegisterScopedRemoteDevice);
+
+/**
+ * GET /me/devices/scoped/scope
+ * List the devices explicitly shared into an exact company / organization / team scope.
+ */
+app.get('/me/devices/scoped/scope', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    if (!authenticatedUser?.id) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Authentication required',
+        },
+        401
+      );
+    }
+
+    const scopeTypeQuery = c.req.query('scopeType');
+    const scopeType =
+      scopeTypeQuery === 'company' ||
+      scopeTypeQuery === 'organization' ||
+      scopeTypeQuery === 'team'
+        ? scopeTypeQuery
+        : undefined;
+
+    const management = await resolveScopedDeviceManagementContext(c, authenticatedUser, {
+      scopeType,
+      scopeId: c.req.query('scopeId') || undefined,
+      companyId: c.req.query('companyId') || undefined,
+      organizationId: c.req.query('organizationId') || undefined,
+      teamId: c.req.query('teamId') || undefined,
+    });
+    if (!management.ok) {
+      return c.json(
+        {
+          error: management.error,
+          message: management.message,
+        },
+        management.status
+      );
+    }
+
+    const devices = await listScopedRemoteDevicesForScope(c.env, management.scope, {
+      includeDisabled: true,
+    });
+
+    return c.json({
+      success: true,
+      scope: management.scope,
+      devices: devices.map(device => ({
+        deviceId: device.deviceId,
+        deviceName: device.deviceName,
+        enabled: device.enabled !== false,
+        registeredAt: device.registeredAt,
+        lastUpdated: device.lastUpdated,
+        lastSeen: device.lastSeen,
+        scopeType: device.scopeType,
+        scopeId: device.scopeId,
+        companyId: device.companyId,
+        organizationId: device.organizationId,
+        teamId: device.teamId,
+        ownerUserId: device.ownerUserId,
+        ownerEmail: device.ownerEmail,
+        registeredByUserId: device.registeredByUserId,
+        registeredByEmail: device.registeredByEmail,
+        registeredByRole: device.registeredByRole,
+      })),
+      totalDevices: devices.length,
+    });
+  } catch (error) {
+    console.error('List scoped devices for scope error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
 });
+
+/**
+ * GET /me/devices/scoped/scope/registrations
+ * List all device registrations visible within an exact company / organization / team scope.
+ * This includes personal device registrations for members in that scope plus explicit scoped overrides.
+ */
+app.get('/me/devices/scoped/scope/registrations', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    if (!authenticatedUser?.id) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Authentication required',
+        },
+        401
+      );
+    }
+
+    const scopeTypeQuery = c.req.query('scopeType');
+    const scopeType =
+      scopeTypeQuery === 'company' ||
+      scopeTypeQuery === 'organization' ||
+      scopeTypeQuery === 'team'
+        ? scopeTypeQuery
+        : undefined;
+
+    const management = await resolveScopedDeviceManagementContext(c, authenticatedUser, {
+      scopeType,
+      scopeId: c.req.query('scopeId') || undefined,
+      companyId: c.req.query('companyId') || undefined,
+      organizationId: c.req.query('organizationId') || undefined,
+      teamId: c.req.query('teamId') || undefined,
+    });
+    if (!management.ok) {
+      return c.json(
+        {
+          error: management.error,
+          message: management.message,
+        },
+        management.status
+      );
+    }
+
+    const registrations = await listRemoteDeviceRegistrationsForScope(c.env, management.scope, {
+      includeDisabled: true,
+    });
+
+    return c.json({
+      success: true,
+      scope: management.scope,
+      registrations: registrations.map(registration => ({
+        registrationType: registration.registrationType,
+        deviceId: registration.deviceId,
+        deviceName: registration.deviceName,
+        enabled: registration.enabled,
+        shared: registration.shared,
+        registeredAt: registration.registeredAt,
+        lastUpdated: registration.lastUpdated,
+        lastSeen: registration.lastSeen,
+        scopeType: registration.scopeType,
+        scopeId: registration.scopeId,
+        companyId: registration.companyId,
+        organizationId: registration.organizationId,
+        teamId: registration.teamId,
+        ownerUserId: registration.ownerUserId,
+        ownerEmail: registration.ownerEmail,
+        registeredByUserId: registration.registeredByUserId,
+        registeredByEmail: registration.registeredByEmail,
+        registeredByRole: registration.registeredByRole,
+      })),
+      totalRegistrations: registrations.length,
+    });
+  } catch (error) {
+    console.error('List scope device registrations error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * POST /me/devices/scoped/scope
+ * Register an arbitrary device into an exact company / organization / team scope.
+ */
+app.post('/me/devices/scoped/scope', requireAuth, handleRegisterScopedRemoteDevice);
+
+/**
+ * DELETE /me/devices/scoped
+ * Revoke a specific scoped device registration without removing the personal device.
+ */
+const handleDeleteScopedRemoteDevice = async (c: WorkerContext) => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+
+    if (!authenticatedUser?.id) {
+      return c.json(
+        {
+          error: 'Unauthorized',
+          message: 'Authentication required',
+        },
+        401
+      );
+    }
+
+    const deviceId = c.req.query('deviceId')?.trim() || '';
+    const scopeType = c.req.query('scopeType')?.trim() || '';
+    const scopeId = c.req.query('scopeId')?.trim() || '';
+    const acting = await resolveCurrentDeviceActingContext(c, authenticatedUser);
+
+    if (!deviceId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'deviceId is required',
+        },
+        400
+      );
+    }
+
+    if (scopeType !== 'company' && scopeType !== 'organization' && scopeType !== 'team') {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'scopeType must be one of company, organization, or team',
+        },
+        400
+      );
+    }
+
+    if (!scopeId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'scopeId is required',
+        },
+        400
+      );
+    }
+
+    if (!c.env.SCOPED_REMOTE_DEVICES) {
+      return c.json({
+        success: true,
+        deviceId,
+        scopeType,
+        scopeId,
+        message: 'Scoped device registration removed successfully',
+      });
+    }
+
+    const key = scopedRemoteDeviceKey(scopeType, scopeId, deviceId);
+    const raw = await c.env.SCOPED_REMOTE_DEVICES.get(key);
+    if (!raw) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: 'Scoped device registration not found',
+        },
+        404
+      );
+    }
+
+    let existingRow: ScopedRemoteDeviceListRow | null = null;
+    try {
+      existingRow = normalizeScopedRemoteDeviceListRow(JSON.parse(raw), key);
+    } catch {
+      existingRow = null;
+    }
+
+    if (!existingRow) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: 'Scoped device registration not found',
+        },
+        404
+      );
+    }
+
+    const normalizedScope = normalizeCompanyScopeDescriptor({
+      scopeType,
+      scopeId,
+      companyId: existingRow.companyId,
+      organizationId: existingRow.organizationId,
+      teamId: existingRow.teamId,
+    });
+    if (!normalizedScope) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Invalid scoped device registration',
+        },
+        400
+      );
+    }
+
+    const roleUsed = isAglitEmail(acting.actor.email)
+      ? 'aglit_employee'
+      : resolveApprovalRoleForScope(
+          acting.memberships,
+          normalizedScope,
+          resolveRequiredApprovalRole(normalizedScope.scopeType)
+        );
+    if (!roleUsed) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: `Admin access is required to revoke devices for ${normalizedScope.scopeType} scope ${normalizedScope.scopeId}.`,
+        },
+        403
+      );
+    }
+
+    await c.env.SCOPED_REMOTE_DEVICES.delete(key);
+    infoLog(
+      `🧹 [UserManagement] Removed scoped ${normalizedScope.scopeType} device ${deviceId} from ${normalizedScope.scopeId}`
+    );
+
+    return c.json({
+      success: true,
+      deviceId,
+      scopeType: normalizedScope.scopeType,
+      scopeId: normalizedScope.scopeId,
+      message: 'Scoped device registration removed successfully',
+    });
+  } catch (error) {
+    console.error('Delete scoped device error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+};
+
+app.delete('/me/devices/scoped', requireAuth, handleDeleteScopedRemoteDevice);
+
+/**
+ * DELETE /me/devices/scoped/scope
+ * Revoke a specific scoped device registration from an exact company / organization / team scope.
+ */
+app.delete('/me/devices/scoped/scope', requireAuth, handleDeleteScopedRemoteDevice);
 
 /**
  * DELETE /me/devices/:deviceId
@@ -7826,8 +8683,10 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
       );
     }
 
+    const acting = await resolveCurrentDeviceActingContext(c, authenticatedUser);
+
     // Load existing record
-    const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
+    const existingStr = await c.env.USER_TUNNELS.get(acting.subject.id, {
       type: 'text',
       cacheTtlBypass: true,
     } as any);
@@ -7867,11 +8726,11 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
       );
     }
 
-    await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
-    await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
-    await deleteScopedRemoteDeviceForUser(c.env, authenticatedUser, deviceId);
+    await c.env.USER_TUNNELS.put(acting.subject.id, JSON.stringify(record));
+    await syncDemoSubdomainRegistration(c.env, acting.subject, record);
+    await deleteScopedRemoteDeviceForUser(c.env, acting.subject, deviceId);
 
-    infoLog(`📱 [UserManagement] Removed device ${deviceId} for user ${authenticatedUser.id}`);
+    infoLog(`📱 [UserManagement] Removed device ${deviceId} for user ${acting.subject.id}`);
 
     return c.json({
       success: true,
@@ -7909,20 +8768,10 @@ app.get('/me/devices', requireAuth, async c => {
       );
     }
 
-    const acting = await resolveDeviceActingContext(
+    const acting = await resolveCurrentDeviceActingContext(
       c,
-      authenticatedUser,
-      c.req.query('asUserEmail')
+      authenticatedUser
     );
-    if (!acting.ok) {
-      return c.json(
-        {
-          error: acting.status === 403 ? 'Forbidden' : 'Not Found',
-          message: acting.error,
-        },
-        acting.status
-      );
-    }
 
     const existingStr = await c.env.USER_TUNNELS.get(acting.subject.id, {
       type: 'text',
@@ -7970,7 +8819,23 @@ app.get('/me/devices', requireAuth, async c => {
     }
 
     for (const device of sharedDevices) {
-      if (devicesById.has(device.deviceId)) {
+      const existing = devicesById.get(device.deviceId);
+      if (existing) {
+        devicesById.set(device.deviceId, {
+          ...existing,
+          deviceName: device.deviceName || existing.deviceName,
+          enabled: existing.enabled || device.enabled !== false,
+          shared: true,
+          registeredAt: existing.registeredAt || device.registeredAt,
+          lastUpdated:
+            getDeviceSortTimestamp(device) > getDeviceSortTimestamp(existing)
+              ? device.lastUpdated
+              : existing.lastUpdated,
+          lastSeen:
+            getDeviceSortTimestamp(device) > getDeviceSortTimestamp(existing)
+              ? device.lastSeen
+              : existing.lastSeen,
+        });
         continue;
       }
       devicesById.set(device.deviceId, {
@@ -8016,6 +8881,9 @@ app.get('/me/devices', requireAuth, async c => {
         teamId: registration.teamId,
         ownerUserId: registration.ownerUserId,
         ownerEmail: registration.ownerEmail,
+        registeredByUserId: registration.registeredByUserId,
+        registeredByEmail: registration.registeredByEmail,
+        registeredByRole: registration.registeredByRole,
       })),
       totalDevices: (personalRecord?.devices?.length ?? 0) + sharedDevices.length,
       totalRegistrations: registrations.length,
@@ -8195,17 +9063,12 @@ app.get('/me/agents', requireAuth, async c => {
       );
     }
 
-    const baseHeaders: Record<string, string> = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'cf-access-authenticated-user-email': oauthEmail,
-      'x-cloudflare-oauth-email': oauthEmail,
-      'x-aglit-user-email': oauthEmail,
-      'x-aglit-user-id': userId,
-      'x-aglit-auth-mode': 'oauth',
-    };
-    forwardRemoteUserToken(c, baseHeaders);
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: '/remote-access/user/api/agents',
+      method: 'GET',
+    });
     const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
       userId,
       requestedDeviceId: requestedDeviceId ?? null,
@@ -8300,6 +9163,215 @@ app.get('/me/agents', requireAuth, async c => {
   }
 });
 
+const handleTypedToolExecutionProxy = async (c: Context) => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+    const agentId = c.req.param('agentId')?.trim();
+
+    infoLog(
+      `🔍 [Proxy] Tool execute: userId=${userId}, email=${oauthEmail}, agentId=${agentId ?? 'missing'}`
+    );
+
+    if (!userId || !oauthEmail) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Missing authentication data',
+        },
+        403
+      );
+    }
+
+    if (!agentId) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'agentId is required',
+        },
+        400
+      );
+    }
+
+    const tunnelRecord = await loadUserTunnelRecord(c, userId);
+
+    if (!tunnelRecord) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message:
+            'No remote access tunnel registered. Please enable remote access in desktop app.',
+        },
+        404
+      );
+    }
+
+    const requestedDeviceId = c.req.query('remoteDeviceId')?.trim() || c.req.query('deviceId')?.trim();
+    const requestedDevice = requestedDeviceId
+      ? findDeviceById(tunnelRecord, requestedDeviceId)
+      : null;
+
+    if (requestedDeviceId && !requestedDevice) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
+        },
+        404
+      );
+    }
+
+    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
+    if (enabledDevices.length === 0) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled or no devices are enabled',
+        },
+        403
+      );
+    }
+
+    if (!requestedDevice && enabledDevices.length > 1) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'Multiple devices are enabled. Provide a remoteDeviceId to target a device.',
+          availableDevices: enabledDevices.map(device => ({
+            deviceId: device.deviceId,
+            deviceName: device.deviceName,
+            enabled: device.enabled,
+            lastSeen: device.lastSeen,
+          })),
+        },
+        400
+      );
+    }
+
+    const requestBody = await c.req.text();
+    const queryEntries = Object.entries(c.req.query()).reduce<string[][]>((entries, [key, value]) => {
+      if (key === 'remoteDeviceId' || key === 'deviceId') {
+        return entries;
+      }
+      if (typeof value !== 'string') {
+        return entries;
+      }
+      entries.push([key, value]);
+      return entries;
+    }, []);
+    const queryString = new URLSearchParams(queryEntries).toString();
+    const relativePath = `/remote-access/user/api/agents/${encodeURIComponent(agentId)}/tools/execute${queryString ? `?${queryString}` : ''}`;
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: relativePath,
+      method: 'POST',
+      body: requestBody,
+    });
+    baseHeaders['content-type'] = 'application/json';
+    baseHeaders.accept = 'application/json';
+
+    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
+      userId,
+      requestedDeviceId: requestedDeviceId ?? null,
+      endpoint: '/me/agents/:agentId/tools/execute',
+    });
+
+    const device = enabledDevices[0];
+    const proxyResult = await proxyDesktopWithRetriesRaw(
+      c,
+      userId,
+      {
+        userId: tunnelRecord.userId,
+        devices: [device],
+      },
+      tunnelUrl => ({
+        url: buildTunnelPath(tunnelUrl, relativePath, c.env),
+        init: {
+          method: 'POST',
+          headers: baseHeaders,
+          body: requestBody,
+        },
+      })
+    );
+
+    if (!proxyResult.ok) {
+      if (proxyResult.reason === 'missing') {
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
+      }
+
+      if (proxyResult.reason === 'disabled') {
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Remote access is disabled',
+          },
+          403
+        );
+      }
+
+      console.error(
+        `❌ [Proxy] Failed to execute tool from desktop tunnel after retries for user ${userId}:`,
+        proxyResult.details
+      );
+
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+        },
+        502
+      );
+    }
+
+    const proxiedResponse = proxyResult.response;
+    if (proxiedResponse.status === 401) {
+      await logProxyAuthFailure('Tool execute', proxiedResponse, userId);
+    }
+    if (proxiedResponse.ok && device.deviceId && remoteSessionForward.remoteSession) {
+      await storeDeviceSessionTokenMapping(
+        c.env,
+        userId,
+        device.deviceId,
+        remoteSessionForward.remoteSession
+      );
+    }
+    const headers = new Headers(proxiedResponse.headers);
+    appendRemoteChatDeviceCookie(headers, c.req.url, device.deviceId);
+    if (remoteSessionForward.source === 'dropped-mismatch') {
+      clearRemoteSessionCookies(headers, c.req.url);
+    }
+    return new Response(proxiedResponse.body, {
+      status: proxiedResponse.status,
+      headers,
+    });
+  } catch (error) {
+    console.error('Tool execute proxy error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      },
+      500
+    );
+  }
+};
+
+/**
+ * POST /me/agents/:agentId/tools/execute
+ * Proxy typed tool execution request to the user's desktop tunnel.
+ */
+app.post('/me/agents/:agentId/tools/execute', requireAuth, handleTypedToolExecutionProxy);
+
 /**
  * GET /me/chats
  * Proxy request to user's desktop /chats endpoint
@@ -8389,17 +9461,12 @@ app.get('/me/chats', requireAuth, async c => {
     const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
     const queryString = new URLSearchParams(queryEntries).toString();
     const relativePath = `/remote-access/user/api/chats${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders: Record<string, string> = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'cf-access-authenticated-user-email': oauthEmail,
-      'x-cloudflare-oauth-email': oauthEmail,
-      'x-aglit-user-email': oauthEmail,
-      'x-aglit-user-id': userId,
-      'x-aglit-auth-mode': 'oauth',
-    };
-    forwardRemoteUserToken(c, baseHeaders);
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: relativePath,
+      method: 'GET',
+    });
     const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
       userId,
       requestedDeviceId: requestedDeviceId ?? null,
@@ -8567,17 +9634,12 @@ app.get('/me/chats/search', requireAuth, async c => {
     const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
     const queryString = new URLSearchParams(queryEntries).toString();
     const relativePath = `/remote-access/user/api/chats/search${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders: Record<string, string> = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'cf-access-authenticated-user-email': oauthEmail,
-      'x-cloudflare-oauth-email': oauthEmail,
-      'x-aglit-user-email': oauthEmail,
-      'x-aglit-user-id': userId,
-      'x-aglit-auth-mode': 'oauth',
-    };
-    forwardRemoteUserToken(c, baseHeaders);
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: relativePath,
+      method: 'GET',
+    });
     const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
       userId,
       requestedDeviceId: requestedDeviceId ?? null,
@@ -8752,17 +9814,12 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
     const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
     const queryString = new URLSearchParams(queryEntries).toString();
     const relativePath = `/remote-access/user/api/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders: Record<string, string> = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'cf-access-authenticated-user-email': oauthEmail,
-      'x-cloudflare-oauth-email': oauthEmail,
-      'x-aglit-user-email': oauthEmail,
-      'x-aglit-user-id': userId,
-      'x-aglit-auth-mode': 'oauth',
-    };
-    forwardRemoteUserToken(c, baseHeaders);
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: relativePath,
+      method: 'GET',
+    });
     const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
       userId,
       requestedDeviceId: requestedDeviceId ?? null,
@@ -8893,16 +9950,12 @@ app.get('/me/provider-settings', requireAuth, async c => {
       );
     }
 
-    const baseHeaders = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'cf-access-authenticated-user-email': oauthEmail,
-      'x-cloudflare-oauth-email': oauthEmail,
-      'x-aglit-user-email': oauthEmail,
-      'x-aglit-user-id': userId,
-      'x-aglit-auth-mode': 'oauth',
-    };
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: '/api/users/me/provider-settings',
+      method: 'GET',
+    });
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
       url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings', c.env),
@@ -9002,16 +10055,13 @@ app.put('/me/provider-settings', requireAuth, async c => {
 
     const requestBody = await c.req.json();
 
-    const baseHeaders = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'cf-access-authenticated-user-email': oauthEmail,
-      'x-cloudflare-oauth-email': oauthEmail,
-      'x-aglit-user-email': oauthEmail,
-      'x-aglit-user-id': userId,
-      'x-aglit-auth-mode': 'oauth',
-    };
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: '/api/users/me/provider-settings',
+      method: 'PUT',
+      body: requestBody,
+    });
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
       url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings', c.env),
@@ -9110,16 +10160,12 @@ app.get('/me/provider-models', requireAuth, async c => {
       );
     }
 
-    const baseHeaders = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'cf-access-authenticated-user-email': oauthEmail,
-      'x-cloudflare-oauth-email': oauthEmail,
-      'x-aglit-user-email': oauthEmail,
-      'x-aglit-user-id': userId,
-      'x-aglit-auth-mode': 'oauth',
-    };
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: '/api/users/me/provider-models',
+      method: 'GET',
+    });
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
       url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-models', c.env),
@@ -9217,16 +10263,12 @@ app.get('/me/computer-metrics', requireAuth, async c => {
       );
     }
 
-    const baseHeaders = {
-      Authorization: c.req.header('Authorization') || '',
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/plain, */*',
-      'cf-access-authenticated-user-email': oauthEmail,
-      'x-cloudflare-oauth-email': oauthEmail,
-      'x-aglit-user-email': oauthEmail,
-      'x-aglit-user-id': userId,
-      'x-aglit-auth-mode': 'oauth',
-    };
+    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
+      oauthEmail,
+      userId,
+      path: '/api/users/me/computer-metrics',
+      method: 'GET',
+    });
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
       url: buildTunnelPath(tunnelUrl, '/api/users/me/computer-metrics', c.env),
@@ -10880,7 +11922,7 @@ app.delete('/me/aglits/references/:workspaceId', requireAuth, async c => {
 });
 
 /**
- * GET /me/aglits?teamId=...&organizationId=...&companyId=...
+ * GET /me/workspaces?teamId=...&organizationId=...&companyId=...
  * Resolution order: team > organization > company.
  */
 const getEffectiveAglitsHandler = async (c: WorkerContext) => {
@@ -10895,13 +11937,18 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
     const companyId = (c.req.query('companyId') || '').trim();
 
     if (!teamId && !organizationId && !companyId) {
-      return c.json(
-        {
-          success: false,
-          error: 'Provide at least one of teamId, organizationId, companyId.',
+      const demoSubdomainHash = authenticatedUser ? resolveDemoAccountHash(authenticatedUser) : '';
+      return c.json({
+        success: true,
+        effectiveReferences: [],
+        demoSubdomainHash,
+        sourceReferences: {
+          team: [],
+          organization: [],
+          company: [],
         },
-        400
-      );
+        precedence: ['team', 'organization', 'company'],
+      });
     }
 
     if (
@@ -10973,9 +12020,12 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
       }
     }
 
+    const demoSubdomainHash = authenticatedUser ? resolveDemoAccountHash(authenticatedUser) : '';
+
     return c.json({
       success: true,
       effectiveReferences: Array.from(effectiveMap.values()),
+      demoSubdomainHash,
       sourceReferences: {
         team: filteredTeamReferences,
         organization: filteredOrganizationReferences,
@@ -10995,7 +12045,7 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
   }
 };
 
-app.get('/me/aglits', requireAuth, getEffectiveAglitsHandler);
+app.get('/me/workspaces', requireAuth, getEffectiveAglitsHandler);
 
 // 404 handler
 app.notFound(c => {

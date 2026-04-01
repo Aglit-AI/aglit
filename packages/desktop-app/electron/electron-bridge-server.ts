@@ -10,6 +10,7 @@
  * - POST /bridge/dialog - Show native dialog
  * - POST /bridge/focus - Focus the app window
  * - POST /bridge/open-chat - Open a chat session in the running app window
+ * - GET /bridge/windows - List active Electron windows for debugging/automation
  * - POST /bridge/touch-id - Request Touch ID authentication
  * - GET /bridge/app-info - Get app version, paths, etc.
  * - POST /bridge/updater/check - Check for updates
@@ -96,6 +97,31 @@ export async function startElectronBridgeServer(
         isPackaged: app.isPackaged,
         platform: process.platform,
         arch: process.arch,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  bridgeApp.get('/bridge/windows', (_req: Request, res: Response) => {
+    try {
+      const windows = BrowserWindow.getAllWindows()
+        .filter(win => !win.isDestroyed())
+        .map(win => ({
+          id: win.id,
+          title: win.getTitle(),
+          url: win.webContents.getURL(),
+          visible: win.isVisible(),
+          focused: win.isFocused(),
+          bounds: win.getBounds(),
+        }));
+
+      res.json({
+        success: true,
+        windows,
       });
     } catch (error: any) {
       res.status(500).json({
@@ -428,7 +454,7 @@ export async function startElectronBridgeServer(
   });
 
   // Execute JavaScript in renderer
-  // Optional: pass `targetWindow: "main" | "session-overlay" | "all"` to control which window(s) to execute in
+  // Optional: pass `targetWindow: "main" | "session-overlay"` or a concrete `windowId`
   bridgeApp.post('/bridge/execute-js', async (req: Request, res: Response) => {
     if (!executeJsBridgeEnabled) {
       return res.status(403).json({
@@ -448,7 +474,12 @@ export async function startElectronBridgeServer(
     }
 
     try {
-      const { code, timeout = 30000, targetWindow: targetWindowType = 'main' } = req.body;
+      const {
+        code,
+        timeout = 30000,
+        targetWindow: targetWindowType = 'main',
+        windowId,
+      } = req.body;
 
       if (!code || typeof code !== 'string') {
         return res.status(400).json({
@@ -464,7 +495,12 @@ export async function startElectronBridgeServer(
 
       let targetWindow: BrowserWindow | null = null;
 
-      if (targetWindowType === 'session-overlay') {
+      const normalizedWindowId =
+        typeof windowId === 'number' && Number.isFinite(windowId) ? windowId : null;
+
+      if (normalizedWindowId !== null) {
+        targetWindow = windows.find(win => win.id === normalizedWindowId) || null;
+      } else if (targetWindowType === 'session-overlay') {
         // Explicitly target the session overlay
         targetWindow =
           windows.find(win => win.webContents.getURL().includes('session-overlay')) || null;

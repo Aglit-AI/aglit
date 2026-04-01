@@ -1,4 +1,7 @@
-export type AuthzMatrixWorker = 'company-management-worker' | 'user-management-worker';
+export type AuthzMatrixWorker =
+  | 'company-management-worker'
+  | 'spoof-management-worker'
+  | 'user-management-worker';
 
 export type AuthzMatrixMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -17,8 +20,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     method: 'GET',
     path: '/me/roles',
     authn: 'Bearer token via requireAuth.',
-    authz:
-      'Authenticated user only. `asUserEmail` impersonation is restricted to `@aglit.ai` callers.',
+    authz: 'Authenticated user only. Effective subject is resolved centrally by auth middleware.',
     coveredBy: ['company-management-worker.e2e.test.ts'],
   },
   {
@@ -34,8 +36,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     method: 'GET',
     path: '/join-options',
     authn: 'Bearer token via requireAuth.',
-    authz:
-      'Requires company access. `asUserEmail` impersonation is restricted to `@aglit.ai` callers.',
+    authz: 'Requires company access for the current auth-context subject.',
     coveredBy: ['company-management-worker.e2e.test.ts'],
   },
   {
@@ -128,9 +129,33 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     method: 'GET',
     path: '/me',
     authn: 'Session cookie or bearer token via requireAuth.',
-    authz:
-      'Authenticated user only. `asUserEmail` impersonation is restricted to `@aglit.ai` callers.',
+    authz: 'Authenticated user only. Effective subject is resolved centrally by auth middleware.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'spoof-management-worker',
+    method: 'GET',
+    path: '/current',
+    authn: 'Session cookie, Google bearer token, or spoof token via requireAuth.',
+    authz: 'Returns spoof status for the current auth context.',
+    coveredBy: ['spoof-management-worker.e2e.test.ts'],
+  },
+  {
+    worker: 'spoof-management-worker',
+    method: 'POST',
+    path: '/current',
+    authn: 'Session cookie or Google bearer token via requireAuth.',
+    authz:
+      'Only non-impersonating `@aglit.ai` employees may mint spoof tokens. Spoof-token callers are denied.',
+    coveredBy: ['spoof-management-worker.e2e.test.ts'],
+  },
+  {
+    worker: 'spoof-management-worker',
+    method: 'DELETE',
+    path: '/current',
+    authn: 'Session cookie, Google bearer token, or spoof token via requireAuth.',
+    authz: 'Revokes the presented spoof token when the caller is currently impersonating.',
+    coveredBy: ['spoof-management-worker.e2e.test.ts'],
   },
   {
     worker: 'user-management-worker',
@@ -268,6 +293,60 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     authn: 'Bearer token via requireAuth.',
     authz: 'Authenticated user may list only devices under their own tunnel record.',
     coveredBy: ['authz-route-matrix.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'POST',
+    path: '/me/devices/scoped',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+    coveredBy: ['remote-access.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'GET',
+    path: '/me/devices/scoped/scope',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+    coveredBy: ['remote-access.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'GET',
+    path: '/me/devices/scoped/scope/registrations',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+    coveredBy: ['remote-access.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'POST',
+    path: '/me/devices/scoped/scope',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+    coveredBy: ['remote-access.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'DELETE',
+    path: '/me/devices/scoped',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+    coveredBy: ['remote-access.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'DELETE',
+    path: '/me/devices/scoped/scope',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+    coveredBy: ['remote-access.test.ts'],
   },
   {
     worker: 'user-management-worker',
@@ -464,7 +543,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'GET',
-    path: '/me/aglits',
+    path: '/me/workspaces',
     authn: 'Bearer token via requireAuth.',
     authz:
       'Effective reference resolution only for explicitly requested scopes the caller may read. Same exact scoped read rule as `/me/aglits/references`, with `@aglit.ai` read bypass.',

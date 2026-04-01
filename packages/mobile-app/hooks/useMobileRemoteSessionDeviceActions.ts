@@ -39,10 +39,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
   const setDeletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
     state => state.setDeletingRemoteDeviceIds
   );
-  const publicApiClient = useMemo(
-    () => createMobilePublicApiClient(apiBaseUrl, () => buildAuthHeaders()),
-    [apiBaseUrl, buildAuthHeaders]
-  );
+  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
   const deleteRemoteDevice = useCallback(
     async (deviceId: string) => {
@@ -54,9 +51,18 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       }));
 
       try {
-        const response = await publicApiClient.request('/users/me/devices/:deviceId', {
-          deviceId,
-        });
+        const response = await publicApiClient.request(
+          '/users/me/devices/:deviceId',
+          {
+            deviceId,
+          },
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders(),
+            },
+          }
+        );
 
         if (!response.ok) {
           const errorPayload = await response.json().catch(() => null);

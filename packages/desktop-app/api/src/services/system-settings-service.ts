@@ -36,6 +36,11 @@ export interface SystemSettings {
   enableAnywhereAccess?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
   /**
+   * Optional user-facing label for this computer in Anywhere Access flows.
+   * Defaults to the local computer hostname when unset.
+   */
+  remoteAccessDeviceName?: string;
+  /**
    * When enabled, show advanced workspace navigation and builder surfaces.
    * Default: false
    */

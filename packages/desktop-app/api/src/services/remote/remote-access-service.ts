@@ -93,13 +93,22 @@ export function getDeviceName(): string {
   return hostname.replace(/\.(local|localdomain|lan|home)$/i, '');
 }
 
+export function resolveDeviceName(deviceNameOverride?: string | null): string {
+  const trimmedOverride =
+    typeof deviceNameOverride === 'string' ? deviceNameOverride.trim() : '';
+  return trimmedOverride || getDeviceName();
+}
+
 /**
  * Get full device info for registration.
  */
-export function getDeviceInfo(): { deviceId: string; deviceName: string } {
+export function getDeviceInfo(deviceNameOverride?: string | null): {
+  deviceId: string;
+  deviceName: string;
+} {
   return {
     deviceId: getDeviceId(),
-    deviceName: getDeviceName(),
+    deviceName: resolveDeviceName(deviceNameOverride),
   };
 }
 
@@ -510,6 +519,14 @@ export class RemoteAccessService extends EventEmitter {
       );
       return null;
     }
+  }
+
+  private async getRegisteredDeviceInfo(): Promise<{ deviceId: string; deviceName: string }> {
+    const systemSettingsService = await this.resolveSystemSettingsService();
+    const remoteAccessDeviceName = systemSettingsService
+      ? await systemSettingsService.getSetting<string>('remoteAccessDeviceName').catch(() => undefined)
+      : undefined;
+    return getDeviceInfo(remoteAccessDeviceName);
   }
 
   public async refreshWorkerModeFromSettings(): Promise<boolean> {
@@ -6492,7 +6509,7 @@ export class RemoteAccessService extends EventEmitter {
     const normalizedTunnelUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
 
     // Get device identification for multi-device support
-    const { deviceId, deviceName } = getDeviceInfo();
+    const { deviceId, deviceName } = await this.getRegisteredDeviceInfo();
 
     this.log(
       `📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}, tunnelUrl=${normalizedTunnelUrl}`
@@ -6559,7 +6576,7 @@ export class RemoteAccessService extends EventEmitter {
    * with fallback to legacy endpoint for compatibility.
    */
   private async deregisterUserRemoteAccessFromAPI(_userId: string): Promise<void> {
-    const { deviceId, deviceName } = getDeviceInfo();
+    const { deviceId, deviceName } = await this.getRegisteredDeviceInfo();
 
     this.log(`📡 Deregistering device from API: deviceId=${deviceId}, deviceName=${deviceName}`);
 

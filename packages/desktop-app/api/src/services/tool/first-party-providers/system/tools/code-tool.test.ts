@@ -94,6 +94,7 @@ describe('CodeTool', () => {
 
     jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
     jest.spyOn(tool as any, 'ensureIsolatedCodeAgent').mockReturnValue('code-agent-codex-test');
+    jest.spyOn(tool as any, 'ensureSessionAutoApprove').mockResolvedValue(true);
     jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
       generateTerminalId: jest.fn().mockReturnValue('terminal-1'),
       getOrCreateSession,
@@ -138,6 +139,7 @@ describe('CodeTool', () => {
     const payload = (result as any)._meta?.result;
     expect(payload?.inheritTools).toBe(false);
     expect(payload?.toolContextMode).toBe('isolated');
+    expect(payload?.autoApproveToolsEnabled).toBe(true);
     expect(payload?.codeSessionId).toMatch(/^code-codex-/);
     expect(payload?.hint).toBeUndefined();
   });

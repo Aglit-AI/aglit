@@ -61,6 +61,7 @@ import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 import { buildHomePersonalizationScopeId } from '../utils/home-personalization-scope';
+import { resolveToolIcon } from '@aglit-ai/types';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -1368,6 +1369,60 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     };
   };
 
+  const resolveTaskRailImageUrl = (task: Record<string, unknown>): string | undefined => {
+    const preview = extractTaskPreviewMetadata(task);
+    if (preview.imageUrl) {
+      return preview.imageUrl;
+    }
+    const taskReferenceId = extractTaskReferenceId(task);
+    if (taskReferenceId) {
+      return `/remote-access/user/api/system/package-resources/references/${encodeURIComponent(
+        taskReferenceId
+      )}/icon`;
+    }
+
+    const sequence =
+      task.sequence && typeof task.sequence === 'object'
+        ? (task.sequence as Record<string, unknown>)
+        : null;
+    const tool =
+      sequence?.tool && typeof sequence.tool === 'object'
+        ? (sequence.tool as Record<string, unknown>)
+        : null;
+    const config =
+      tool?.config && typeof tool.config === 'object'
+        ? (tool.config as Record<string, unknown>)
+        : null;
+    const metadata =
+      config?.metadata && typeof config.metadata === 'object'
+        ? (config.metadata as Record<string, unknown>)
+        : null;
+    const toolId =
+      typeof config?.toolId === 'string' && config.toolId.trim().length > 0
+        ? config.toolId.trim()
+        : typeof tool?.id === 'string' && tool.id.trim().length > 0
+          ? tool.id.trim()
+          : 'task';
+    const resolvedIcon = resolveToolIcon(toolId, metadata);
+    if (typeof resolvedIcon !== 'string') {
+      return undefined;
+    }
+    const trimmedIcon = resolvedIcon.trim();
+    if (!trimmedIcon) {
+      return undefined;
+    }
+    if (
+      trimmedIcon.startsWith('data:') ||
+      trimmedIcon.startsWith('http://') ||
+      trimmedIcon.startsWith('https://') ||
+      trimmedIcon.startsWith('file://') ||
+      trimmedIcon.startsWith('/')
+    ) {
+      return trimmedIcon;
+    }
+    return undefined;
+  };
+
   const extractTaskReferenceId = (task: Record<string, unknown>): string | null => {
     const managedSource =
       task.managedSource && typeof task.managedSource === 'object'
@@ -1406,6 +1461,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const useWorkspaceTaskRailOnly = normalizedReferenceId !== null;
 
     try {
+      console.log('🔎 [ChatsRouter] rail-feed request', {
+        workspaceId: workspaceId || null,
+        scopeId,
+        useWorkspaceTaskRailOnly,
+      });
       const [personalization, tasks] = await Promise.all([
         personalizationService.read(scopeId),
         taskService.listTasks(),
@@ -1422,6 +1482,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         .map(task => {
           const taskRecord = task as unknown as Record<string, unknown>;
           const preview = extractTaskPreviewMetadata(taskRecord);
+          const imageUrl = resolveTaskRailImageUrl(taskRecord);
           const taskName =
             preview.title || (typeof task.name === 'string' && task.name.trim().length > 0)
               ? preview.title || task.name.trim()
@@ -1430,10 +1491,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             id: task.id,
             title: taskName,
             description: preview.description,
-            imageUrl: preview.imageUrl,
+            ...(imageUrl ? { imageUrl } : {}),
             isPersonalized: taskRecord.source === 'personalization',
           };
         });
+
+      console.log('✅ [ChatsRouter] rail-feed response', {
+        workspaceId: workspaceId || null,
+        scopeId,
+        totalTaskCount: tasks.length,
+        scopedTaskItemCount: scopedTaskItems.length,
+        useWorkspaceTaskRailOnly,
+        sampleTaskIds: scopedTaskItems.slice(0, 5).map(item => item.id),
+        backgroundCount: personalization?.backgrounds?.length ?? 0,
+        musicCount: personalization?.music?.length ?? 0,
+      });
 
       return res.status(200).json({
         success: true,
@@ -1444,6 +1516,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         taskItems: scopedTaskItems,
       });
     } catch (error) {
+      console.error('❌ [ChatsRouter] rail-feed failed', {
+        workspaceId: workspaceId || null,
+        scopeId,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return res.status(500).json({
         success: false,
         scopeId,

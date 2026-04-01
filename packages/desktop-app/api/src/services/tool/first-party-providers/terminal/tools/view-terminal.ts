@@ -446,22 +446,22 @@ The headless stream remains the source of truth. Please recreate the session wit
       .map(event => formatTerminalEvent(event))
       .filter((segment): segment is string => Boolean(segment && segment.trim().length > 0));
 
-    let newHistorySegments: string[] = [];
-    if (newEventSegments.length === 0 && history.length > previousHistoryIndex) {
-      newHistorySegments = history
-        .slice(previousHistoryIndex)
-        .map((entry: CommandHistoryEntry) => {
-          const segments: string[] = [];
-          if (entry.command) {
-            segments.push(entry.command.replace(/\r/g, ''));
-          }
-          if (entry.output) {
-            segments.push(entry.output.trimEnd());
-          }
-          return segments.join('\n').trim();
-        })
-        .filter(segment => segment.length > 0);
-    }
+    const newHistorySegments =
+      history.length > previousHistoryIndex
+        ? history
+            .slice(previousHistoryIndex)
+            .map((entry: CommandHistoryEntry) => {
+              const segments: string[] = [];
+              if (entry.command) {
+                segments.push(entry.command.replace(/\r/g, ''));
+              }
+              if (entry.output) {
+                segments.push(entry.output.trimEnd());
+              }
+              return segments.join('\n').trim();
+            })
+            .filter(segment => segment.length > 0)
+        : [];
 
     const hasNewOutput = newEventSegments.length > 0 || newHistorySegments.length > 0;
 
@@ -599,8 +599,36 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
       );
     }
 
-    const bufferSource = newEventSegments.length > 0 ? 'events' : 'command-history';
-    const newSegments = newEventSegments.length > 0 ? newEventSegments : newHistorySegments;
+    // Determine if a command is still running (no prompt returned yet)
+    const isProcessRunning = !!session.activeCommandEntryId;
+    const processStatus = isProcessRunning ? 'running' : 'idle';
+    const eventBuffer = newEventSegments.join('\n').trimEnd();
+    const historyBuffer = newHistorySegments.join('\n').trimEnd();
+
+    let terminalBuffer = newEventSegments.length > 0 ? eventBuffer : historyBuffer;
+    let bufferSource: 'events' | 'command-history' | 'backlog' =
+      newEventSegments.length > 0 ? 'events' : 'command-history';
+
+    if (!isProcessRunning) {
+      const backlogSnapshot = (await loadBacklogSnapshot())?.trimEnd() ?? '';
+      const sanitizedBacklog = sanitizeTerminalPreview(backlogSnapshot);
+      const backlogHasMeaningfulOutput =
+        sanitizedBacklog.length > 0 &&
+        (sanitizedBacklog.includes('\n') || sanitizedBacklog.length > 120);
+      const preferredNonBacklogLength = Math.max(eventBuffer.length, historyBuffer.length);
+      const shouldPreferBacklog =
+        backlogHasMeaningfulOutput &&
+        isFirstView &&
+        sanitizedBacklog.length > preferredNonBacklogLength + 80;
+
+      if (shouldPreferBacklog) {
+        terminalBuffer = sanitizedBacklog;
+        bufferSource = 'backlog';
+      } else if (historyBuffer.length > eventBuffer.length + 40) {
+        terminalBuffer = historyBuffer;
+        bufferSource = 'command-history';
+      }
+    }
 
     // Mark these buffers as delivered immediately so concurrent viewers do not re-read them.
     const nextEventIndex = events.length;
@@ -610,12 +638,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
     session.lastDeliveredCommandIndex = nextHistoryIndex;
     session.lastViewTimestamp = viewTimestamp;
 
-    const fullTerminalBuffer = newSegments.join('\n').trimEnd();
-    const terminalBuffer = fullTerminalBuffer;
-
-    // Determine if a command is still running (no prompt returned yet)
-    const isProcessRunning = !!session.activeCommandEntryId;
-    const processStatus = isProcessRunning ? 'running' : 'idle';
+    const fullTerminalBuffer = terminalBuffer;
 
     // Build structured response
     const terminalState = {

@@ -1,0 +1,270 @@
+import type { Request } from 'express';
+import { createHash, createPublicKey, verify } from 'crypto';
+
+const WORKER_IDENTITY_PUBLIC_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY';
+const WORKER_IDENTITY_VERSION = 'v1';
+const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
+const WORKER_IDENTITY_MAX_AGE_MS = 60 * 1000;
+const WORKER_IDENTITY_MAX_FUTURE_SKEW_MS = 15 * 1000;
+const WORKER_IDENTITY_NONCE_TTL_MS = WORKER_IDENTITY_MAX_AGE_MS + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS;
+
+const HEADER_WORKER_IDENTITY_SIGNATURE = 'x-aglit-worker-identity-signature';
+const HEADER_WORKER_IDENTITY_TIMESTAMP = 'x-aglit-worker-identity-timestamp';
+const HEADER_WORKER_IDENTITY_NONCE = 'x-aglit-worker-identity-nonce';
+const HEADER_WORKER_IDENTITY_ALGORITHM = 'x-aglit-worker-identity-algorithm';
+const HEADER_WORKER_IDENTITY_VERSION = 'x-aglit-worker-identity-version';
+const VERIFIED_WORKER_IDENTITY_CACHE_KEY = Symbol.for('aglit.remoteWorkerIdentityVerification');
+
+const seenNonces = new Map<string, number>();
+
+export interface RemoteWorkerIdentityClaims {
+  email: string;
+  userId: string | null;
+  authMode: string;
+}
+
+export type RemoteWorkerIdentityVerificationResult =
+  | {
+      ok: true;
+      claims: RemoteWorkerIdentityClaims;
+    }
+  | {
+      ok: false;
+      code:
+        | 'REMOTE_WORKER_IDENTITY_MISSING'
+        | 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+        | 'REMOTE_WORKER_IDENTITY_EXPIRED'
+        | 'REMOTE_WORKER_IDENTITY_REPLAYED'
+        | 'REMOTE_WORKER_IDENTITY_INVALID';
+      message: string;
+    };
+
+function normalizeHeaderValue(value: string | string[] | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0 ? normalizeHeaderValue(value[0]) : null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function serializeRequestBody(body: unknown): string {
+  if (body == null) {
+    return '';
+  }
+  if (typeof body === 'string') {
+    return body;
+  }
+  if (Buffer.isBuffer(body)) {
+    return body.toString('utf8');
+  }
+  if (body instanceof Uint8Array) {
+    return Buffer.from(body).toString('utf8');
+  }
+  return JSON.stringify(body);
+}
+
+function base64UrlEncode(buffer: Buffer): string {
+  return buffer
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function sha256Base64Url(value: string): string {
+  return base64UrlEncode(createHash('sha256').update(value, 'utf8').digest());
+}
+
+function normalizeBase64Der(keyMaterial: string): Buffer {
+  const trimmed = keyMaterial.trim();
+  if (trimmed.includes('BEGIN PUBLIC KEY')) {
+    const pemContents = trimmed
+      .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+      .replace(/-----END PUBLIC KEY-----/g, '')
+      .replace(/\s/g, '');
+    return Buffer.from(pemContents, 'base64');
+  }
+  return Buffer.from(trimmed, 'base64');
+}
+
+function buildWorkerIdentityPayload(input: {
+  method: string;
+  path: string;
+  email: string;
+  userId: string | null;
+  authMode: string;
+  timestamp: string;
+  nonce: string;
+  bodyHash: string;
+}): string {
+  return [
+    `version=${WORKER_IDENTITY_VERSION}`,
+    `method=${input.method.toUpperCase()}`,
+    `path=${input.path}`,
+    `email=${input.email}`,
+    `userId=${input.userId ?? ''}`,
+    `authMode=${input.authMode}`,
+    `timestamp=${input.timestamp}`,
+    `nonce=${input.nonce}`,
+    `bodyHash=${input.bodyHash}`,
+  ].join('\n');
+}
+
+function cleanupSeenNonces(now: number): void {
+  for (const [nonce, expiresAt] of seenNonces.entries()) {
+    if (expiresAt <= now) {
+      seenNonces.delete(nonce);
+    }
+  }
+}
+
+type VerifiedWorkerIdentityCacheEntry = {
+  signature: string;
+  timestamp: string;
+  nonce: string;
+  claims: RemoteWorkerIdentityClaims;
+};
+
+function claimsEqual(
+  left: RemoteWorkerIdentityClaims,
+  right: RemoteWorkerIdentityClaims
+): boolean {
+  return left.email === right.email && left.userId === right.userId && left.authMode === right.authMode;
+}
+
+export function verifyRemoteWorkerIdentity(
+  req: Request,
+  claims: RemoteWorkerIdentityClaims
+): RemoteWorkerIdentityVerificationResult {
+  const signature = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_SIGNATURE]);
+  const timestamp = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_TIMESTAMP]);
+  const nonce = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_NONCE]);
+  const algorithm = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_ALGORITHM]);
+  const version = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_VERSION]);
+
+  if (!signature || !timestamp || !nonce || !algorithm || !version) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_MISSING',
+      message: 'Missing signed worker identity headers',
+    };
+  }
+
+  if (algorithm !== WORKER_IDENTITY_ALGORITHM || version !== WORKER_IDENTITY_VERSION) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Unsupported worker identity signature metadata',
+    };
+  }
+
+  const publicKeyMaterial = process.env[WORKER_IDENTITY_PUBLIC_KEY_ENV]?.trim();
+  if (!publicKeyMaterial) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING',
+      message: `${WORKER_IDENTITY_PUBLIC_KEY_ENV} is not configured`,
+    };
+  }
+
+  const issuedAt = Number.parseInt(timestamp, 10);
+  if (!Number.isFinite(issuedAt)) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Worker identity timestamp is invalid',
+    };
+  }
+
+  const now = Date.now();
+  if (issuedAt < now - WORKER_IDENTITY_MAX_AGE_MS || issuedAt > now + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_EXPIRED',
+      message: 'Worker identity signature expired',
+    };
+  }
+
+  const cachedVerification = (req as Request & {
+    [VERIFIED_WORKER_IDENTITY_CACHE_KEY]?: VerifiedWorkerIdentityCacheEntry;
+  })[VERIFIED_WORKER_IDENTITY_CACHE_KEY];
+  if (
+    cachedVerification &&
+    cachedVerification.signature === signature &&
+    cachedVerification.timestamp === timestamp &&
+    cachedVerification.nonce === nonce &&
+    claimsEqual(cachedVerification.claims, claims)
+  ) {
+    return {
+      ok: true,
+      claims,
+    };
+  }
+
+  cleanupSeenNonces(now);
+  if (seenNonces.has(nonce)) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_REPLAYED',
+      message: 'Worker identity nonce was already used',
+    };
+  }
+
+  const bodyHash = sha256Base64Url(serializeRequestBody(req.body));
+  const path = req.originalUrl || req.url || req.path || '/';
+  const payload = buildWorkerIdentityPayload({
+    method: req.method,
+    path,
+    email: claims.email,
+    userId: claims.userId,
+    authMode: claims.authMode,
+    timestamp,
+    nonce,
+    bodyHash,
+  });
+
+  try {
+    const publicKey = createPublicKey({
+      key: normalizeBase64Der(publicKeyMaterial),
+      format: 'der',
+      type: 'spki',
+    });
+    const isValid = verify(
+      'sha256',
+      Buffer.from(payload, 'utf8'),
+      publicKey,
+      Buffer.from(signature, 'base64')
+    );
+
+    if (!isValid) {
+      return {
+        ok: false,
+        code: 'REMOTE_WORKER_IDENTITY_INVALID',
+        message: 'Worker identity signature verification failed',
+      };
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: error instanceof Error ? error.message : 'Worker identity verification failed',
+    };
+  }
+
+  seenNonces.set(nonce, now + WORKER_IDENTITY_NONCE_TTL_MS);
+  (req as Request & {
+    [VERIFIED_WORKER_IDENTITY_CACHE_KEY]?: VerifiedWorkerIdentityCacheEntry;
+  })[VERIFIED_WORKER_IDENTITY_CACHE_KEY] = {
+    signature,
+    timestamp,
+    nonce,
+    claims: { ...claims },
+  };
+  return {
+    ok: true,
+    claims,
+  };
+}

@@ -55,6 +55,7 @@ const WORKERS = [
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
 const SECRET_VARS = [
   'AGLIT_EMAIL_LOGIN_SIGNING_KEY',
+  'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
   'GOOGLE_CLIENT_SECRET',
   'GOOGLE_OAUTH_REFRESH_TOKEN',
   'GOOGLE_OAUTH_ACCESS_TOKEN',
@@ -93,13 +94,14 @@ const ENV_OVERRIDES = [
 const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
   DOMAIN_NAME: 'localhost',
+  REMOTE_DEMO_DOMAIN_ROOT: 'localhost',
   DEV_APP_HOST: 'localhost:8787',
   DEV_ALLOWED_ORIGINS:
     process.env.DEV_ALLOWED_ORIGINS ||
-    'http://localhost:8787,http://localhost:6173,http://localhost:5173,http://localhost:5174,http://localhost:8081,http://127.0.0.1:8787,http://localhost:49117,http://localhost:49118,http://localhost:49119',
+    'http://localhost:8787,http://localhost:6173,http://localhost:5173,http://localhost:5174,http://localhost:8081,http://127.0.0.1:5174,http://127.0.0.1:8787,http://localhost:49117,http://localhost:49118,http://localhost:49119',
   // Point to desktop-app Vite dev server for HMR support in remote chat
   // Set to empty string to use static chat-dist instead
-  DEV_VITE_SERVER_URL: process.env.DEV_VITE_SERVER_URL || 'http://localhost:5174',
+  DEV_VITE_SERVER_URL: process.env.DEV_VITE_SERVER_URL || 'http://127.0.0.1:5174',
   APNS_USE_SANDBOX: 'true', // Use sandbox APNs for iOS simulator
 };
 const RESET = '\x1b[0m';

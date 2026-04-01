@@ -38,6 +38,11 @@ export const pickPreferredRemoteDesktopDeviceId = (
       return Boolean(deviceId) && device.enabled !== false && deviceId !== normalizedExcludeId;
     })
     .sort((left, right) => {
+      const leftShared = left.shared === true;
+      const rightShared = right.shared === true;
+      if (leftShared !== rightShared) {
+        return rightShared ? 1 : -1;
+      }
       const leftHasSession = hasStoredRemoteSessionForDevice(sessionMap, left.deviceId);
       const rightHasSession = hasStoredRemoteSessionForDevice(sessionMap, right.deviceId);
       if (leftHasSession !== rightHasSession) {

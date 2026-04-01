@@ -11,6 +11,7 @@ import {
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
+import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 
 type HonoRequestContext = Context;
 
@@ -122,52 +123,9 @@ const findDeviceById = (
 type AuthenticatedUser = {
   id?: string;
   email: string;
-  source: 'oauth-token' | 'session' | 'remote-session';
+  source: 'oauth-token' | 'session' | 'remote-session' | 'spoof-token';
   accessToken?: string;
-};
-
-const SPOOF_EMAIL_QUERY_PARAM = 'spoofEmail';
-const SPOOF_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const isAglitEmployeeEmail = (email: string): boolean =>
-  email.trim().toLowerCase().endsWith('@aglit.ai');
-
-const normalizeSpoofEmail = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (!normalized || !SPOOF_EMAIL_RE.test(normalized)) {
-    return null;
-  }
-  return normalized;
-};
-
-const extractSpoofEmailFromReferer = (refererHeader: string | null): string | null => {
-  if (!refererHeader || refererHeader.trim().length === 0) {
-    return null;
-  }
-  try {
-    const refererUrl = new URL(refererHeader);
-    return normalizeSpoofEmail(refererUrl.searchParams.get(SPOOF_EMAIL_QUERY_PARAM));
-  } catch {
-    return null;
-  }
-};
-
-const resolveSpoofEmailForRequest = (
-  c: HonoRequestContext,
-  authenticatedUser: AuthenticatedUser
-): string | null => {
-  if (!isAglitEmployeeEmail(authenticatedUser.email)) {
-    return null;
-  }
-  const requestUrl = new URL(c.req.url);
-  const fromQuery = normalizeSpoofEmail(requestUrl.searchParams.get(SPOOF_EMAIL_QUERY_PARAM));
-  if (fromQuery) {
-    return fromQuery;
-  }
-  return extractSpoofEmailFromReferer(c.req.header('referer') ?? c.req.header('Referer') ?? null);
+  actorEmail?: string;
 };
 
 interface RemoteChatEnv {
@@ -175,6 +133,8 @@ interface RemoteChatEnv {
   EMAIL_TO_USER_ID: KVNamespace;
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
+  SCOPED_REMOTE_DEVICES?: KVNamespace;
+  AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   ENVIRONMENT: string;
   DEBUG?: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
@@ -189,6 +149,7 @@ interface RemoteChatEnv {
   DEV_VITE_SERVER_URL?: string;
   /** Host for API endpoints in dev mode (e.g., localhost:8787) */
   DEV_APP_HOST?: string;
+  REMOTE_DEMO_DOMAIN_ROOT?: string;
 }
 
 type Variables = {
@@ -196,6 +157,217 @@ type Variables = {
   userService: UserInformationService;
 };
 export type RemoteChatVariables = Variables;
+
+type CompanyMembershipScopeRecord = {
+  userId: string;
+  userEmail?: string;
+  scopeType: 'company' | 'organization' | 'team';
+  scopeId: string;
+  companyId: string;
+  organizationId?: string;
+  teamId?: string;
+  role?: string;
+};
+
+type ScopedRemoteDeviceRecord = {
+  deviceId: string;
+  enabled?: boolean;
+  ownerUserId?: string;
+  ownerEmail?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+};
+
+const COMPANY_MEMBERSHIP_USER_PREFIX = 'company-membership-user:';
+const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
+const normalizeCompanyDomain = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  return normalized.length > 0 ? normalized : null;
+};
+
+const getEmailDomain = (email: string | null | undefined): string | null => {
+  if (typeof email !== 'string') {
+    return null;
+  }
+  const normalized = email.trim().toLowerCase();
+  const atIndex = normalized.lastIndexOf('@');
+  if (atIndex <= 0 || atIndex >= normalized.length - 1) {
+    return null;
+  }
+  return normalized.slice(atIndex + 1);
+};
+
+const getCompanyDirectoryKey = (companyDomain: string): string =>
+  `${AGLIT_COMPANY_DIRECTORY_PREFIX}${companyDomain}`;
+
+const isCompanyDomainAllowed = async (
+  env: RemoteChatEnv,
+  companyDomain: string
+): Promise<boolean> => {
+  const normalizedDomain = normalizeCompanyDomain(companyDomain);
+  if (!normalizedDomain) {
+    return false;
+  }
+  if (BUILTIN_COMPANY_ALLOWLIST.has(normalizedDomain)) {
+    return true;
+  }
+  const existing = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain), 'text');
+  return typeof existing === 'string' && existing.trim().length > 0;
+};
+
+const scopedRemoteDeviceScopePrefix = (
+  scopeType: 'company' | 'organization' | 'team',
+  scopeId: string
+): string => `workspace-device:scope:${scopeType}:${scopeId}:`;
+
+const listCompanyMembershipsForUser = async (
+  env: RemoteChatEnv,
+  userId: string
+): Promise<CompanyMembershipScopeRecord[]> => {
+  const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
+  if (!normalizedUserId) {
+    return [];
+  }
+
+  const listed = await env.USER_REGISTRY.list({
+    prefix: `${COMPANY_MEMBERSHIP_USER_PREFIX}${normalizedUserId}:`,
+    limit: 300,
+  });
+
+  const records = await Promise.all(
+    listed.keys.map(async entry => {
+      const raw = await env.USER_REGISTRY.get(entry.name, 'text');
+      if (!raw) {
+        return null;
+      }
+      try {
+        const parsed = JSON.parse(raw) as CompanyMembershipScopeRecord;
+        if (
+          !parsed ||
+          typeof parsed.scopeType !== 'string' ||
+          typeof parsed.scopeId !== 'string' ||
+          typeof parsed.companyId !== 'string'
+        ) {
+          return null;
+        }
+        return parsed;
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return records.filter((record): record is CompanyMembershipScopeRecord => record !== null);
+};
+
+const buildScopedRemoteDeviceScopePrefixes = (
+  memberships: CompanyMembershipScopeRecord[]
+): string[] => {
+  const prefixes = new Set<string>();
+
+  for (const membership of memberships) {
+    const normalizedCompanyId = normalizeCompanyDomain(membership.companyId);
+    if (normalizedCompanyId) {
+      prefixes.add(scopedRemoteDeviceScopePrefix('company', normalizedCompanyId));
+    }
+
+    if (membership.scopeType === 'company' && membership.scopeId?.trim()) {
+      prefixes.add(scopedRemoteDeviceScopePrefix('company', membership.scopeId.trim()));
+    }
+
+    const organizationId =
+      typeof membership.organizationId === 'string' ? membership.organizationId.trim() : '';
+    if (organizationId) {
+      prefixes.add(scopedRemoteDeviceScopePrefix('organization', organizationId));
+    }
+
+    if (membership.scopeType === 'organization' && membership.scopeId?.trim()) {
+      prefixes.add(scopedRemoteDeviceScopePrefix('organization', membership.scopeId.trim()));
+    }
+
+    const teamId = typeof membership.teamId === 'string' ? membership.teamId.trim() : '';
+    if (teamId) {
+      prefixes.add(scopedRemoteDeviceScopePrefix('team', teamId));
+    }
+
+    if (membership.scopeType === 'team' && membership.scopeId?.trim()) {
+      prefixes.add(scopedRemoteDeviceScopePrefix('team', membership.scopeId.trim()));
+    }
+  }
+
+  return Array.from(prefixes.values());
+};
+
+const loadScopedSharedDeviceForUser = async (
+  env: RemoteChatEnv,
+  userId: string,
+  deviceId: string
+): Promise<ScopedRemoteDeviceRecord | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+
+  const memberships = await listCompanyMembershipsForUser(env, userId);
+  const prefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
+  for (const prefix of prefixes) {
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`, 'text');
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+      if (parsed && parsed.enabled !== false) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed records and continue searching other accessible scopes.
+    }
+  }
+
+  return null;
+};
+
+const loadCompanyScopedSharedDeviceForEmailDomain = async (
+  env: RemoteChatEnv,
+  email: string | null | undefined,
+  deviceId: string
+): Promise<ScopedRemoteDeviceRecord | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+  const normalizedDeviceId = deviceId.trim();
+  const companyId = normalizeCompanyDomain(getEmailDomain(email));
+  if (!normalizedDeviceId || !companyId) {
+    return null;
+  }
+  if (!(await isCompanyDomainAllowed(env, companyId))) {
+    return null;
+  }
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(
+    `${scopedRemoteDeviceScopePrefix('company', companyId)}device:${normalizedDeviceId}`,
+    'text'
+  );
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+    return parsed && parsed.enabled !== false ? parsed : null;
+  } catch {
+    return null;
+  }
+};
 
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
@@ -236,6 +408,10 @@ const SAFE_COOKIE_NAMES = new Set([
   'CF_Authorization',
 ]);
 const REMOTE_SESSION_COOKIE_NAMES = new Set(['aglit_remote_session', 'aglit_remote_session_token']);
+const REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY';
+const REMOTE_WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
+const REMOTE_WORKER_IDENTITY_VERSION = 'v1';
+let remoteWorkerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
 const CHALLENGE_DEVICE_PREFIX = 'challenge-device:';
 const CHALLENGE_DEVICE_TTL_SECONDS = 10 * 60;
 const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:';
@@ -314,6 +490,110 @@ const loadChallengeDeviceMapping = async (
     console.warn('[RemoteChatProxy] Failed to load challenge->device mapping', error);
   }
   return null;
+};
+
+const base64urlEncode = (input: Uint8Array): string => {
+  let binary = '';
+  for (let index = 0; index < input.length; index += 1) {
+    binary += String.fromCharCode(input[index]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+};
+
+const decodeBase64DerOrPem = (input: string, pemLabel: string): Uint8Array => {
+  const trimmed = input.trim();
+  const normalized = trimmed.includes(`BEGIN ${pemLabel}`)
+    ? trimmed
+        .replace(new RegExp(`-----BEGIN ${pemLabel}-----`, 'g'), '')
+        .replace(new RegExp(`-----END ${pemLabel}-----`, 'g'), '')
+        .replace(/\s/g, '')
+    : trimmed.replace(/\s/g, '');
+
+  const binaryString = atob(normalized);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let index = 0; index < binaryString.length; index += 1) {
+    bytes[index] = binaryString.charCodeAt(index);
+  }
+  return bytes;
+};
+
+const importRemoteWorkerIdentityPrivateKey = async (env: RemoteChatEnv): Promise<CryptoKey> => {
+  if (!remoteWorkerIdentityPrivateKeyPromise) {
+    const privateKeyMaterial = env[REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV]?.trim();
+    if (!privateKeyMaterial) {
+      throw new Error(`${REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV} is not configured`);
+    }
+    const keyBytes = decodeBase64DerOrPem(privateKeyMaterial, 'PRIVATE KEY');
+    const keyBuffer = new ArrayBuffer(keyBytes.byteLength);
+    new Uint8Array(keyBuffer).set(keyBytes);
+    remoteWorkerIdentityPrivateKeyPromise = crypto.subtle.importKey(
+      'pkcs8',
+      keyBuffer,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+  }
+  return remoteWorkerIdentityPrivateKeyPromise;
+};
+
+const serializeTunnelRequestBody = (body: unknown): string => {
+  if (body == null) {
+    return '';
+  }
+  if (typeof body === 'string') {
+    return body;
+  }
+  if (body instanceof Uint8Array) {
+    let text = '';
+    for (let index = 0; index < body.length; index += 1) {
+      text += String.fromCharCode(body[index]);
+    }
+    return text;
+  }
+  if (body instanceof ArrayBuffer) {
+    return new TextDecoder().decode(new Uint8Array(body));
+  }
+  return JSON.stringify(body);
+};
+
+const sha256Base64url = async (value: string): Promise<string> => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return base64urlEncode(new Uint8Array(digest));
+};
+
+const buildRemoteWorkerIdentityPayload = (input: {
+  method: string;
+  path: string;
+  email: string;
+  userId: string;
+  authMode: string;
+  timestamp: string;
+  nonce: string;
+  bodyHash: string;
+}): string =>
+  [
+    `version=${REMOTE_WORKER_IDENTITY_VERSION}`,
+    `method=${input.method.toUpperCase()}`,
+    `path=${input.path}`,
+    `email=${input.email}`,
+    `userId=${input.userId}`,
+    `authMode=${input.authMode}`,
+    `timestamp=${input.timestamp}`,
+    `nonce=${input.nonce}`,
+    `bodyHash=${input.bodyHash}`,
+  ].join('\n');
+
+const shouldAttachRemoteWorkerIdentity = (targetUrl: string): boolean => {
+  try {
+    const parsed = new URL(targetUrl);
+    return (
+      parsed.pathname === REMOTE_ACCESS_PREFIXES.user ||
+      parsed.pathname.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/`)
+    );
+  } catch {
+    return false;
+  }
 };
 
 const storeRemoteSessionDeviceMapping = async (
@@ -872,38 +1152,44 @@ const buildSessionSyncOrigins = (env: RemoteChatEnv): Set<string> => {
   return new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
 };
 
+const isAllowedVanitySessionSyncOrigin = (origin: string, env: RemoteChatEnv): boolean => {
+  try {
+    const parsed = new URL(origin);
+    const hostname = parsed.hostname.trim().toLowerCase();
+    if (!hostname) {
+      return false;
+    }
+
+    if (parsed.protocol === 'https:' && hostname.endsWith('.aglit.ai')) {
+      return true;
+    }
+
+    if (env.ENVIRONMENT !== 'production' && parsed.protocol === 'http:') {
+      const demoDomainRoot =
+        (env.REMOTE_DEMO_DOMAIN_ROOT || 'localhost').trim().toLowerCase() || 'localhost';
+      return hostname === demoDomainRoot || hostname.endsWith(`.${demoDomainRoot}`);
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+};
+
 const SESSION_SYNC_PUBLIC_PATH = `${REMOTE_ACCESS_PREFIXES.public}/session/sync`;
 const SESSION_SYNC_USER_PATH = `${REMOTE_ACCESS_PREFIXES.user}/session/sync`;
 const SESSION_SYNC_LEGACY_PATH = '/session/sync';
+const WEB_SPOOF_TOKEN_COOKIE_NAME = 'aglit_spoof_token';
+const WEB_SPOOF_TARGET_EMAIL_COOKIE_NAME = 'aglit_spoof_target_email';
+const WEB_SPOOF_ACTOR_EMAIL_COOKIE_NAME = 'aglit_spoof_actor_email';
 const SESSION_SYNC_PATHS = [SESSION_SYNC_PUBLIC_PATH, SESSION_SYNC_USER_PATH];
-const REMOTE_AGENT_CACHE_TTL_MS = 10_000;
-const REMOTE_AGENT_FAILURE_CACHE_TTL_MS = 60_000;
-const REMOTE_AGENT_METADATA_TIMEOUT_MS = 3_000;
-const agentListCache = new Map<
-  string,
-  {
-    timestamp: number;
-    agentIds: string[];
-    fallback: boolean;
-  }
->();
-
-const cacheFallbackAgentVerification = (tunnelOrigin: string, agentId: string): void => {
-  const cached = agentListCache.get(tunnelOrigin);
-  const cachedAgentIds = cached?.agentIds ?? [];
-  const agentIds = cachedAgentIds.includes(agentId) ? cachedAgentIds : [...cachedAgentIds, agentId];
-  agentListCache.set(tunnelOrigin, {
-    agentIds,
-    timestamp: Date.now(),
-    fallback: true,
-  });
-};
 
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
 const ACCESS_TOKEN_EXPIRES_COOKIE = 'aglit_access_token_expires_at';
 const AGENT_ID_COOKIE = 'aglit_chat_agent_id';
 const DEVICE_ID_COOKIE = 'aglit_chat_device_id';
+const SPOOF_TOKEN_COOKIE = 'aglit_spoof_token';
 
 const parseCookieValue = (cookieHeader: string | null | undefined, name: string): string | null => {
   if (!cookieHeader) {
@@ -1673,7 +1959,10 @@ const handleSessionSync = async (c: HonoRequestContext) => {
   const sessionSyncOrigins = buildSessionSyncOrigins(env);
   try {
     const origin = c.req.header('Origin');
-    if (!origin || !sessionSyncOrigins.has(origin)) {
+    if (
+      !origin ||
+      (!sessionSyncOrigins.has(origin) && !isAllowedVanitySessionSyncOrigin(origin, env))
+    ) {
       return respondWithError(
         c,
         {
@@ -1687,14 +1976,55 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     }
 
     const authService = c.get('authService') as AuthorizationService;
-    const { sessionId, csrfToken, accessToken, refreshToken, accessTokenExpiresAt } =
-      await c.req.json<{
+    const contentType = (c.req.header('content-type') || '').toLowerCase();
+    let sessionId: string | undefined;
+    let csrfToken: string | undefined;
+    let accessToken: string | undefined;
+    let refreshToken: string | undefined;
+    let accessTokenExpiresAt: string | null | undefined;
+    let spoofToken: string | undefined;
+    let spoofTargetEmail: string | undefined;
+    let spoofActorEmail: string | undefined;
+    let redirectTo: string | undefined;
+
+    if (
+      contentType.includes('application/x-www-form-urlencoded') ||
+      contentType.includes('multipart/form-data')
+    ) {
+      const formData = await c.req.formData();
+      const readString = (key: string): string | undefined => {
+        const value = formData.get(key);
+        return typeof value === 'string' ? value : undefined;
+      };
+      sessionId = readString('sessionId');
+      csrfToken = readString('csrfToken');
+      accessToken = readString('accessToken');
+      refreshToken = readString('refreshToken');
+      accessTokenExpiresAt = readString('accessTokenExpiresAt') ?? null;
+      spoofToken = readString('spoofToken');
+      spoofTargetEmail = readString('spoofTargetEmail');
+      spoofActorEmail = readString('spoofActorEmail');
+      redirectTo = readString('redirectTo');
+    } else {
+      const payload = await c.req.json<{
         sessionId?: string;
         csrfToken?: string;
         accessToken?: string;
         refreshToken?: string;
         accessTokenExpiresAt?: string | null;
+        spoofToken?: string | null;
+        spoofTargetEmail?: string | null;
+        spoofActorEmail?: string | null;
       }>();
+      sessionId = payload.sessionId;
+      csrfToken = payload.csrfToken;
+      accessToken = payload.accessToken;
+      refreshToken = payload.refreshToken;
+      accessTokenExpiresAt = payload.accessTokenExpiresAt;
+      spoofToken = payload.spoofToken ?? undefined;
+      spoofTargetEmail = payload.spoofTargetEmail ?? undefined;
+      spoofActorEmail = payload.spoofActorEmail ?? undefined;
+    }
 
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       return respondWithError(
@@ -1752,10 +2082,12 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     // Secure flag depends on request protocol (same code path for dev/prod)
     const isSecure = new URL(c.req.url).protocol === 'https:';
 
+    const sameSitePolicy = env.ENVIRONMENT === 'production' ? 'Strict' : 'Lax';
+
     const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${authService.getSecureCookieOptions(
       {
         secure: isSecure,
-        sameSite: 'Strict',
+        sameSite: sameSitePolicy,
         maxAgeSeconds: Math.floor((new Date(session.expiresAt).getTime() - Date.now()) / 1000),
       }
     )}`;
@@ -1764,7 +2096,7 @@ const handleSessionSync = async (c: HonoRequestContext) => {
     const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${authService.getCsrfCookieOptions(
       {
         secure: isSecure,
-        sameSite: 'Strict',
+        sameSite: sameSitePolicy,
       }
     )}`;
     c.header('Set-Cookie', csrfCookie, { append: true });
@@ -1780,6 +2112,47 @@ const handleSessionSync = async (c: HonoRequestContext) => {
       expiresInSeconds,
     });
 
+    const buildClientCookie = (name: string, value: string | null, maxAgeSeconds?: number): string =>
+      `${name}=${encodeURIComponent(value ?? '')}; Path=/; SameSite=${sameSitePolicy}${
+        isSecure ? '; Secure' : ''
+      }${typeof maxAgeSeconds === 'number' ? `; Max-Age=${maxAgeSeconds}` : '; Max-Age=0'}`;
+
+    c.header(
+      'Set-Cookie',
+      buildClientCookie(
+        WEB_SPOOF_TOKEN_COOKIE_NAME,
+        typeof spoofToken === 'string' && spoofToken.trim().length > 0 ? spoofToken.trim() : null,
+        typeof spoofToken === 'string' && spoofToken.trim().length > 0 ? 60 * 60 * 8 : undefined
+      ),
+      { append: true }
+    );
+    c.header(
+      'Set-Cookie',
+      buildClientCookie(
+        WEB_SPOOF_TARGET_EMAIL_COOKIE_NAME,
+        typeof spoofTargetEmail === 'string' && spoofTargetEmail.trim().length > 0
+          ? spoofTargetEmail.trim().toLowerCase()
+          : null,
+        typeof spoofTargetEmail === 'string' && spoofTargetEmail.trim().length > 0
+          ? 60 * 60 * 8
+          : undefined
+      ),
+      { append: true }
+    );
+    c.header(
+      'Set-Cookie',
+      buildClientCookie(
+        WEB_SPOOF_ACTOR_EMAIL_COOKIE_NAME,
+        typeof spoofActorEmail === 'string' && spoofActorEmail.trim().length > 0
+          ? spoofActorEmail.trim().toLowerCase()
+          : null,
+        typeof spoofActorEmail === 'string' && spoofActorEmail.trim().length > 0
+          ? 60 * 60 * 8
+          : undefined
+      ),
+      { append: true }
+    );
+
     if (accessToken || refreshToken || accessTokenExpiresAt) {
       await authService.storeSessionTokens(normalizedSessionId, {
         accessToken: accessToken ?? undefined,
@@ -1793,6 +2166,35 @@ const handleSessionSync = async (c: HonoRequestContext) => {
       c.header('Access-Control-Allow-Origin', origin);
       c.header('Access-Control-Allow-Credentials', 'true');
       c.header('Vary', 'Origin');
+    }
+
+    if (typeof redirectTo === 'string' && redirectTo.trim().length > 0) {
+      try {
+        const requestUrl = new URL(c.req.url);
+        const redirectUrl = new URL(redirectTo.trim(), requestUrl);
+        if (redirectUrl.pathname === '/remote-access/user/desktop') {
+          redirectUrl.pathname = '/workspaces';
+        }
+        const originalHost =
+          c.req.header('x-original-host') ?? c.req.header('x-forwarded-host') ?? requestUrl.host;
+        const expectedOrigin = `${requestUrl.protocol}//${originalHost}`;
+        const allowLocalRedirect =
+          env.ENVIRONMENT !== 'production' &&
+          (redirectUrl.hostname === 'localhost' ||
+            redirectUrl.hostname.endsWith('.localhost') ||
+            redirectUrl.hostname === '127.0.0.1');
+        if (
+          redirectUrl.origin === requestUrl.origin ||
+          redirectUrl.origin === expectedOrigin ||
+          allowLocalRedirect
+        ) {
+          const response = c.redirect(redirectUrl.toString(), 302);
+          applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(getRemoteEnv(c)));
+          return response;
+        }
+      } catch (error) {
+        console.warn('[RemoteChatProxy] Invalid session sync redirect target:', error);
+      }
     }
 
     const response = c.json({ success: true });
@@ -1821,6 +2223,18 @@ const resolveAuthenticatedUser = async (
   const env = getRemoteEnv(c);
 
   const mapTokenToUser = async (token: string) => {
+    if (token.startsWith('aglit_spoof_')) {
+      const spoofRecord = await authService.validateSpoofToken(token);
+      if (!spoofRecord) {
+        return null;
+      }
+      return {
+        email: spoofRecord.subjectEmail,
+        id: spoofRecord.subjectUserId,
+        actorEmail: spoofRecord.actorEmail,
+        source: 'spoof-token' as const,
+      };
+    }
     const info = await authService.verifyGoogleToken(token);
     if (!info?.email) {
       return null;
@@ -1869,8 +2283,9 @@ const resolveAuthenticatedUser = async (
         return {
           email: mappedUser.email,
           id: mappedUser.id,
-          source: 'remote-session',
+          source: mappedUser.source === 'spoof-token' ? 'spoof-token' : 'remote-session',
           accessToken: tokenFromQuery,
+          actorEmail: mappedUser.actorEmail,
         };
       }
     }
@@ -1895,13 +2310,27 @@ const resolveAuthenticatedUser = async (
       return {
         email: mappedUser.email,
         id: mappedUser.id,
-        source: 'oauth-token',
+        source: mappedUser.source ?? 'oauth-token',
         accessToken: token,
+        actorEmail: mappedUser.actorEmail,
       };
     }
   }
 
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie') ?? null;
+  const spoofTokenFromCookie = parseCookieValue(cookieHeader, SPOOF_TOKEN_COOKIE);
+  if (spoofTokenFromCookie) {
+    const mappedUser = await mapTokenToUser(spoofTokenFromCookie.trim());
+    if (mappedUser) {
+      return {
+        email: mappedUser.email,
+        id: mappedUser.id,
+        source: mappedUser.source ?? 'spoof-token',
+        accessToken: spoofTokenFromCookie.trim(),
+        actorEmail: mappedUser.actorEmail,
+      };
+    }
+  }
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
   const cookieAccessToken = parseCookieValue(cookieHeader, ACCESS_TOKEN_COOKIE);
   const cookieRefreshToken = parseCookieValue(cookieHeader, REFRESH_TOKEN_COOKIE);
@@ -1928,8 +2357,9 @@ const resolveAuthenticatedUser = async (
       return {
         email: mappedUser.email,
         id: mappedUser.id,
-        source: 'oauth-token',
+        source: mappedUser.source ?? 'oauth-token',
         accessToken: cookieAccessToken,
+        actorEmail: mappedUser.actorEmail,
       };
     }
   }
@@ -2126,14 +2556,90 @@ const getTunnelRegistration = async (
   }
 };
 
+const resolveTunnelRegistrationForRequestedDevice = async (
+  c: HonoRequestContext,
+  userId: string,
+  requestedDeviceId: string | null,
+  viewerEmail?: string | null
+): Promise<{
+  tunnelInfo: TunnelRegistration | null;
+  ownerUserId: string;
+  sharedDevice: ScopedRemoteDeviceRecord | null;
+}> => {
+  const directTunnelInfo = await getTunnelRegistration(c, userId);
+  if (!requestedDeviceId) {
+    return {
+      tunnelInfo: directTunnelInfo,
+      ownerUserId: userId,
+      sharedDevice: null,
+    };
+  }
+
+  if (directTunnelInfo && findDeviceById(directTunnelInfo, requestedDeviceId)) {
+    return {
+      tunnelInfo: directTunnelInfo,
+      ownerUserId: userId,
+      sharedDevice: null,
+    };
+  }
+
+  const sharedDevice =
+    (await loadScopedSharedDeviceForUser(getRemoteEnv(c), userId, requestedDeviceId)) ??
+    (viewerEmail
+      ? await loadCompanyScopedSharedDeviceForEmailDomain(
+          getRemoteEnv(c),
+          viewerEmail,
+          requestedDeviceId
+        )
+      : null);
+  const sharedOwnerUserId =
+    typeof sharedDevice?.ownerUserId === 'string' ? sharedDevice.ownerUserId.trim() : '';
+  if (!sharedOwnerUserId || sharedOwnerUserId === userId) {
+    return {
+      tunnelInfo: directTunnelInfo,
+      ownerUserId: userId,
+      sharedDevice,
+    };
+  }
+
+  const ownerTunnelInfo = await getTunnelRegistration(c, sharedOwnerUserId);
+  if (!ownerTunnelInfo || !findDeviceById(ownerTunnelInfo, requestedDeviceId)) {
+    return {
+      tunnelInfo: directTunnelInfo,
+      ownerUserId: userId,
+      sharedDevice,
+    };
+  }
+
+  infoLog('[RemoteChatProxy] Resolved shared device tunnel owner', {
+    requestedDeviceId,
+    viewerUserId: userId,
+    ownerUserId: sharedOwnerUserId,
+    scopeType: sharedDevice?.scopeType ?? null,
+    scopeId: sharedDevice?.scopeId ?? null,
+  });
+
+  return {
+    tunnelInfo: ownerTunnelInfo,
+    ownerUserId: sharedOwnerUserId,
+    sharedDevice,
+  };
+};
+
 const resolveWorkspaceTunnelBaseUrl = async (
   c: HonoRequestContext,
   userId: string,
   requestedDeviceId: string | null,
   requestedDeviceSource: 'query' | 'agent' | 'cookie' | null,
-  nonce: string
+  nonce: string,
+  viewerEmail?: string | null
 ): Promise<string | Response> => {
-  const tunnelInfo = await getTunnelRegistration(c, userId);
+  const { tunnelInfo } = await resolveTunnelRegistrationForRequestedDevice(
+    c,
+    userId,
+    requestedDeviceId,
+    viewerEmail
+  );
   if (!tunnelInfo) {
     return respondWithError(
       c,
@@ -2268,7 +2774,12 @@ const resolveAgentBaseUrl = async (
     userEmail: authenticatedUser.email,
   });
 
-  const tunnelInfo = await getTunnelRegistration(c, user.id);
+  const { tunnelInfo } = await resolveTunnelRegistrationForRequestedDevice(
+    c,
+    user.id,
+    deviceId ?? null,
+    authenticatedUser.email
+  );
 
   infoLog('[RemoteChatProxy] resolveAgentBaseUrl tunnel check:', {
     userId: user.id,
@@ -2373,149 +2884,13 @@ const resolveAgentBaseUrl = async (
     );
   }
 
-  if (!originalAgentId) {
-    return tunnelOrigin;
-  }
-
-  // Use originalAgentId (without device suffix) for agent verification
-  const agentIdForVerification = originalAgentId;
-
-  const cachedAgents = agentListCache.get(tunnelOrigin);
-  const cacheTtlMs =
-    cachedAgents?.fallback === true ? REMOTE_AGENT_FAILURE_CACHE_TTL_MS : REMOTE_AGENT_CACHE_TTL_MS;
-  const cacheFresh = cachedAgents && Date.now() - cachedAgents.timestamp < cacheTtlMs;
-
-  let agentVerified = false;
-
-  if (cacheFresh && cachedAgents.agentIds.includes(agentIdForVerification)) {
-    agentVerified = true;
-  } else {
-    if (!cacheFresh) {
-      agentListCache.delete(tunnelOrigin);
-    }
-    console.info('[RemoteChatProxy] Resolving agent metadata via tunnel', {
-      agentId,
-      userId: user.id,
+  if (originalAgentId) {
+    infoLog('[RemoteChatProxy] Skipping server-side remote agent metadata probe', {
+      agentId: originalAgentId,
+      deviceId: deviceId ?? null,
       tunnelOrigin,
+      reason: 'remote_agent_routes_require_client_e2e_session',
     });
-    try {
-      const headers = new Headers();
-      headers.set('Accept', 'application/json');
-      headers.set('X-Cloudflare-OAuth-Email', authenticatedUser.email);
-      if (authenticatedUser.accessToken) {
-        headers.set('Authorization', `Bearer ${authenticatedUser.accessToken}`);
-      } else {
-        const safeCookies = filterSafeCookies(c.req.header('cookie') ?? c.req.header('Cookie'));
-        if (safeCookies) {
-          headers.set('Cookie', safeCookies);
-        }
-      }
-
-      // Forward remote session token for 2FA-authenticated requests
-      const originalCookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
-      const remoteSessionCookie =
-        parseCookieValue(originalCookieHeader, 'aglit_remote_session') ??
-        parseCookieValue(originalCookieHeader, 'aglit_remote_session_token');
-      const remoteSessionHeader =
-        c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session');
-      if (remoteSessionHeader) {
-        headers.set('x-aglit-remote-session', remoteSessionHeader);
-      } else if (remoteSessionCookie) {
-        headers.set('x-aglit-remote-session', remoteSessionCookie);
-      }
-
-      const agentsUrl = `${tunnelOrigin.replace(/\/$/, '')}/remote-access/user/api/agents`;
-      const hasSessionToken = !!(remoteSessionHeader || remoteSessionCookie);
-      console.debug('[RemoteChatProxy] Fetching remote agent list', {
-        agentId,
-        originalAgentId: agentIdForVerification,
-        deviceId,
-        agentsUrl,
-        userEmail: authenticatedUser.email,
-        hasSessionToken,
-        sessionTokenSource: remoteSessionHeader
-          ? 'header'
-          : remoteSessionCookie
-            ? 'cookie'
-            : 'none',
-      });
-      const metadataFetchController = new AbortController();
-      const metadataFetchTimeout = setTimeout(
-        () => metadataFetchController.abort(),
-        REMOTE_AGENT_METADATA_TIMEOUT_MS
-      );
-      let agentResponse: Response;
-      try {
-        agentResponse = await fetch(agentsUrl, {
-          method: 'GET',
-          headers,
-          signal: metadataFetchController.signal,
-        });
-      } finally {
-        clearTimeout(metadataFetchTimeout);
-      }
-      if (!agentResponse.ok) {
-        console.warn('[RemoteChatProxy] Failed to load agent metadata', {
-          status: agentResponse.status,
-          statusText: agentResponse.statusText,
-          agentId: agentIdForVerification,
-        });
-        cacheFallbackAgentVerification(tunnelOrigin, agentIdForVerification);
-        agentVerified = true;
-      } else {
-        const payload = (await agentResponse.json()) as {
-          agents?: Array<{
-            id: string;
-          }>;
-        };
-        const agentIds = (payload.agents ?? []).map(agent => agent.id);
-        agentListCache.set(tunnelOrigin, { agentIds, timestamp: Date.now(), fallback: false });
-        // Use originalAgentId for verification (without device suffix)
-        const targetAgent = agentIds.includes(agentIdForVerification);
-        if (!targetAgent) {
-          console.warn('[RemoteChatProxy] Agent not found in metadata response', {
-            requestedAgentId: agentIdForVerification,
-            compositeAgentId: agentId,
-            availableAgentIds: agentIds.slice(0, 25),
-            totalRemoteAgents: agentIds.length,
-          });
-          return respondWithError(
-            c,
-            {
-              status: 404,
-              code: 'agent_not_found',
-              title: 'Agent Not Found',
-              message: 'The requested agent could not be found.',
-              hint: 'Verify the agent exists in your desktop app.',
-              actions: [{ label: 'Retry', href: c.req.url }],
-            },
-            nonce
-          );
-        }
-
-        // With user-level anywhere access, if the user authenticated and agent exists, access is granted
-        agentVerified = true;
-      }
-    } catch (error) {
-      console.warn('[RemoteChatProxy] Error retrieving agent metadata', error);
-      cacheFallbackAgentVerification(tunnelOrigin, agentIdForVerification);
-      agentVerified = true;
-    }
-  }
-
-  if (!agentVerified) {
-    return respondWithError(
-      c,
-      {
-        status: 404,
-        code: 'anywhere_access_disabled',
-        title: 'Anywhere Access is disabled',
-        message: 'This agent is not published for Anywhere Access.',
-        hint: 'Enable Anywhere Access for this agent in the desktop app and then reload this page.',
-        actions: [{ label: 'Retry', href: c.req.url }],
-      },
-      nonce
-    );
   }
 
   return tunnelOrigin;
@@ -2525,14 +2900,15 @@ const resolveAgentBaseUrl = async (
  * Create a proxied request. For GET/HEAD requests, pass null for bodyBuffer.
  * For requests with a body, pre-buffer it to allow retries (ReadableStream can only be consumed once).
  */
-const createProxiedRequest = (
+const createProxiedRequest = async (
+  env: RemoteChatEnv,
   original: Request,
   targetUrl: string,
   user: AuthenticatedUser,
   _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
   options?: { stripRemoteSessionHeader?: boolean; remoteSessionOverride?: string | null }
-): Request => {
+): Promise<Request> => {
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
@@ -2620,6 +2996,43 @@ const createProxiedRequest = (
   // Use pre-buffered body for retry support
   if (bodyBuffer !== null) {
     init.body = bodyBuffer;
+  }
+
+  if (shouldAttachRemoteWorkerIdentity(targetUrl) && user.id) {
+    const privateKey = await importRemoteWorkerIdentityPrivateKey(env);
+    const timestamp = String(Date.now());
+    const nonceBytes = new Uint8Array(16);
+    crypto.getRandomValues(nonceBytes);
+    const nonce = Array.from(nonceBytes)
+      .map(byte => byte.toString(16).padStart(2, '0'))
+      .join('');
+    const bodyHash = await sha256Base64url(serializeTunnelRequestBody(bodyBuffer));
+    const identityAuthMode = 'oauth';
+    const identityPath = `${targetUrlObj.pathname}${targetUrlObj.search}`;
+    const payload = buildRemoteWorkerIdentityPayload({
+      method: original.method,
+      path: identityPath,
+      email: user.email.trim().toLowerCase(),
+      userId: user.id.trim(),
+      authMode: identityAuthMode,
+      timestamp,
+      nonce,
+      bodyHash,
+    });
+    const signature = await crypto.subtle.sign(
+      { name: 'RSASSA-PKCS1-v1_5' },
+      privateKey,
+      new TextEncoder().encode(payload)
+    );
+    headers.set('x-aglit-auth-mode', identityAuthMode);
+    headers.set('x-aglit-worker-identity-version', REMOTE_WORKER_IDENTITY_VERSION);
+    headers.set('x-aglit-worker-identity-algorithm', REMOTE_WORKER_IDENTITY_ALGORITHM);
+    headers.set('x-aglit-worker-identity-timestamp', timestamp);
+    headers.set('x-aglit-worker-identity-nonce', nonce);
+    headers.set(
+      'x-aglit-worker-identity-signature',
+      btoa(String.fromCharCode(...new Uint8Array(signature)))
+    );
   }
 
   return new Request(targetUrl, init);
@@ -2999,36 +3412,31 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   }
 
-  const spoofEmail = resolveSpoofEmailForRequest(c, authenticatedUser);
-  const proxiedAuthenticatedUser: AuthenticatedUser = spoofEmail
-    ? { ...authenticatedUser, email: spoofEmail }
-    : authenticatedUser;
+  const proxiedAuthenticatedUser: AuthenticatedUser = authenticatedUser;
   const forwardedSearchParams = new URLSearchParams(url.searchParams);
-  forwardedSearchParams.delete(SPOOF_EMAIL_QUERY_PARAM);
   const forwardedSearchSuffix = forwardedSearchParams.toString();
   const forwardedSearch = forwardedSearchSuffix ? `?${forwardedSearchSuffix}` : '';
 
   infoLog('[RemoteChatProxy] Identity context', {
-    actorEmail: authenticatedUser.email,
-    spoofEmail: spoofEmail ?? null,
+    actorEmail: authenticatedUser.actorEmail ?? authenticatedUser.email,
     forwardedEmail: proxiedAuthenticatedUser.email,
   });
 
   const userService = c.get('userService') as UserInformationService;
-  let user = await userService.getUserByEmail(authenticatedUser.email);
+  let user = await userService.getUserByEmail(proxiedAuthenticatedUser.email);
   if (!user) {
     // Auto-create user if not found (supports local dev where user registry is empty)
     try {
-      const emailUsername = authenticatedUser.email.split('@')[0] || 'User';
+      const emailUsername = proxiedAuthenticatedUser.email.split('@')[0] || 'User';
       // Extract raw ID from prefixed format (e.g., "google_123456" -> "123456")
       // This is needed because authenticatedUser.id is already prefixed but createUser will prefix it again
-      const rawExternalId = (authenticatedUser.id || authenticatedUser.email).replace(
+      const rawExternalId = (proxiedAuthenticatedUser.id || proxiedAuthenticatedUser.email).replace(
         /^google_/,
         ''
       );
       const createResult = await userService.createUser(
         {
-          email: authenticatedUser.email,
+          email: proxiedAuthenticatedUser.email,
           firstName: emailUsername,
           lastName: '',
           provider: 'google',
@@ -3037,7 +3445,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         rawExternalId
       );
       user = createResult.user;
-      infoLog(`✅ [RemoteChatProxy] Auto-created user for ${authenticatedUser.email}`);
+      infoLog(`✅ [RemoteChatProxy] Auto-created user for ${proxiedAuthenticatedUser.email}`);
     } catch (createError) {
       console.error('[RemoteChatProxy] Failed to auto-create user:', createError);
       return respondWithError(
@@ -3239,7 +3647,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
     }
 
-    const tunnelInfo = await getTunnelRegistration(c, user.id);
+    const { tunnelInfo } = await resolveTunnelRegistrationForRequestedDevice(
+      c,
+      user.id,
+      requestedDeviceId,
+      proxiedAuthenticatedUser.email
+    );
     if (!tunnelInfo) {
       return respondWithError(
         c,
@@ -3275,7 +3688,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const target = new URL(base);
       // Preserve all query params except deviceId (handled by proxy routing).
       for (const [key, value] of url.searchParams.entries()) {
-        if (key === 'deviceId' || key === SPOOF_EMAIL_QUERY_PARAM) {
+        if (key === 'deviceId') {
           continue;
         }
         target.searchParams.append(key, value);
@@ -3351,7 +3764,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
       const targetUrl = buildAuthTargetUrl(`${tunnelOrigin}${forwardedPath}`);
       try {
-        const proxyRequest = createProxiedRequest(
+        const proxyRequest = await createProxiedRequest(
+          env,
           c.req.raw,
           targetUrl,
           proxiedAuthenticatedUser,
@@ -3405,7 +3819,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           user.id,
           requestedDeviceId,
           requestedDeviceSource,
-          nonce
+          nonce,
+          proxiedAuthenticatedUser.email
         )
       : await resolveAgentBaseUrl(
           c,
@@ -3894,13 +4309,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     try {
       // Buffer body for retry support - ReadableStream can only be consumed once
       const buildRequest = () =>
-        createProxiedRequest(c.req.raw, targetUrl, proxiedAuthenticatedUser, agentId, bodyBuffer, {
+        createProxiedRequest(env, c.req.raw, targetUrl, proxiedAuthenticatedUser, agentId, bodyBuffer, {
           stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
           remoteSessionOverride: remoteSessionHeaderOverride,
         });
 
       const executeFetch = async (): Promise<Response> => {
-        const request = buildRequest();
+        const request = await buildRequest();
         const acceptHeader = request.headers.get('accept') ?? '';
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
         const fetchOptions = isEventStream

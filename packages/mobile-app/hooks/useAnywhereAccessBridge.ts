@@ -17,6 +17,7 @@ export function useAnywhereAccessBridge(props: any) {
     agentsError,
     chatsError,
     accessTokenRef,
+    clearAuthStateRef,
     buildAuthHeaders,
     clientInstanceIdRef,
     generateNonce,
@@ -58,6 +59,7 @@ export function useAnywhereAccessBridge(props: any) {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
+    suppressAutoTwoFactorDialogRef,
   } = props;
 
   const runtime = {
@@ -78,6 +80,7 @@ export function useAnywhereAccessBridge(props: any) {
     agentsError,
     chatsError,
     accessTokenRef,
+    clearAuthStateRef,
     buildAuthHeaders,
     clientInstanceIdRef,
     generateNonce,
@@ -104,6 +107,7 @@ export function useAnywhereAccessBridge(props: any) {
     persistRemoteSessionMap,
     pickPreferredRemoteDeviceId,
     runtime,
+    suppressAutoTwoFactorDialogRef,
   });
 
   const { handleWebViewMessage } = useMobileChatWebViewBridge({

@@ -77,6 +77,15 @@ export type HomeTrackedReference = {
   primaryAssistantExamplePhrases?: string[];
 };
 
+export type CompanyRoleRecord = {
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  role?: string;
+};
+
 export type ChatLandingAglitOption = {
   id: string;
   label: string;

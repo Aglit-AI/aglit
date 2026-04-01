@@ -64,6 +64,7 @@ import { PushNotificationService } from './services/remote/push-notification-ser
 import { SystemSettingsService } from './services/system-settings-service.js';
 import { PausedToolService } from './services/agent/paused-tool-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
+import { verifyRemoteWorkerIdentity } from './utils/remote-worker-identity.js';
 import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator.js';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
@@ -500,9 +501,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       code: 'AGLIT_REFERENCE_SCOPE_ONLY',
       message: `API key is scoped to a package reference and cannot access ${resourceLabel}.`,
     });
+  const DEFAULT_DEMO_DOMAIN_ROOT =
+    process.env.NODE_ENV === 'production' ? 'demo.aglit.ai' : 'localhost';
   const DEMO_DOMAIN_ROOT =
-    (process.env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() ||
-    'demo.aglit.ai';
+    (process.env.REMOTE_DEMO_DOMAIN_ROOT || DEFAULT_DEMO_DOMAIN_ROOT).trim().toLowerCase() ||
+    DEFAULT_DEMO_DOMAIN_ROOT;
   const isDemoFallbackHost = (req: any): boolean => {
     const candidates = [
       req?.headers?.['x-aglit-original-host'],
@@ -609,26 +612,41 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   const ensureAnywhereAccessEnabled: RequestHandler = async (req, res, next) => {
+    const cloudflareEmail =
+      (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+      (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+    const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+
+    if (!cloudflareEmail || (authMode !== 'oauth' && authMode !== 'oauth-token')) {
+      return res.status(401).json({
+        error: 'remote_worker_identity_required',
+        message: 'Signed Aglit AI worker identity is required for remote settings access.',
+      });
+    }
+
+    const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
+      email: cloudflareEmail,
+      userId: (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
+      authMode,
+    });
+    if (!workerIdentityVerification.ok) {
+      const status =
+        workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+          ? 503
+          : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
+              workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
+            ? 401
+            : 403;
+      return res.status(status).json({
+        error:
+          status === 503 ? 'remote_worker_identity_unavailable' : 'remote_worker_identity_invalid',
+        code: workerIdentityVerification.code,
+        message: workerIdentityVerification.message,
+      });
+    }
+
     try {
-      const info = await remoteAccessSvc.getUserRemoteAccessInfo();
-      if (!info.enabled) {
-        // If Anywhere Access is disabled but request has OAuth authentication from
-        // Cloudflare Worker, allow it through - the user is authenticated and the
-        // Worker already validated their access rights
-        const cloudflareEmail =
-          (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-          (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-        const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
-
-        if (cloudflareEmail && (authMode === 'oauth' || authMode === 'oauth-token')) {
-          return next();
-        }
-
-        return res.status(403).json({
-          error: 'anywhere_access_disabled',
-          message: 'Anywhere Access must be enabled to use remote user chat endpoints.',
-        });
-      }
+      await remoteAccessSvc.getUserRemoteAccessInfo();
       next();
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to verify anywhere access state:', error);

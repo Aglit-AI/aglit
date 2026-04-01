@@ -97,6 +97,22 @@ const authState: {
   facebookTokenResult: MockFacebookTokenResult | null;
   xTokenResult: MockXTokenResult | null;
   xRequestTokenResult: MockXRequestTokenResult | null;
+  spoofRecord:
+    | {
+        token: string;
+        record: {
+          actorUserId: string;
+          actorEmail: string;
+          actorSessionId?: string | null;
+          subjectUserId: string;
+          subjectEmail: string;
+          subjectFirstName?: string;
+          subjectLastName?: string;
+          subjectPicture?: string;
+          expiresAt: string;
+        };
+      }
+    | null;
 } = {
   session: null,
   bearerUser: null,
@@ -104,6 +120,7 @@ const authState: {
   facebookTokenResult: null,
   xTokenResult: null,
   xRequestTokenResult: null,
+  spoofRecord: null,
 };
 
 const globalWithCrypto = globalThis as typeof globalThis & {
@@ -192,6 +209,43 @@ const mockAuthService = {
   refreshAccessToken: jest.fn(async () => null),
   storeSessionTokens: jest.fn(async () => undefined),
   getSessionTokens: jest.fn(async () => null),
+  createSpoofToken: jest.fn(
+    async (input: {
+      actorUserId: string;
+      actorEmail: string;
+      actorSessionId?: string | null;
+      subjectUserId: string;
+      subjectEmail: string;
+      subjectFirstName?: string;
+      subjectLastName?: string;
+      subjectPicture?: string;
+    }) => {
+    const result = {
+      token: 'aglit_spoof_testtoken',
+      record: {
+        actorUserId: input.actorUserId,
+        actorEmail: input.actorEmail,
+        actorSessionId: input.actorSessionId ?? null,
+        subjectUserId: input.subjectUserId,
+        subjectEmail: input.subjectEmail,
+        subjectFirstName: input.subjectFirstName,
+        subjectLastName: input.subjectLastName,
+        subjectPicture: input.subjectPicture,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    };
+    authState.spoofRecord = result;
+    return result;
+    }
+  ),
+  validateSpoofToken: jest.fn(async (token: string) =>
+    authState.spoofRecord?.token === token ? authState.spoofRecord.record : null
+  ),
+  invalidateSpoofToken: jest.fn(async (token: string) => {
+    if (authState.spoofRecord?.token === token) {
+      authState.spoofRecord = null;
+    }
+  }),
 };
 
 jest.mock('../../services/authorization-service', () => {
@@ -317,6 +371,7 @@ describe('User management auth routes', () => {
     authState.facebookTokenResult = null;
     authState.xTokenResult = null;
     authState.xRequestTokenResult = null;
+    authState.spoofRecord = null;
     jest.clearAllMocks();
   });
 
@@ -451,6 +506,7 @@ describe('User management auth routes', () => {
     expect(payload.user?.id).toBe('google_google-42');
   });
 
+
   it('adds allow-listed company association to /me using email domain and auto-default org', async () => {
     const env = createEnv();
     const now = new Date().toISOString();
@@ -509,7 +565,7 @@ describe('User management auth routes', () => {
     };
     expect(payload.user?.company?.companyId).toBe('meridian.ai');
     expect(payload.user?.company?.companyName).toBe('meridian.ai');
-    expect(payload.user?.company?.organizationId).toBe('Default');
+    expect(payload.user?.company?.organizationId).toBeUndefined();
 
     const defaultOrgMembership = await env.USER_REGISTRY.get(
       'company-membership-user:google_google-77:organization:Default:member'
@@ -517,8 +573,8 @@ describe('User management auth routes', () => {
     const defaultTeamMembership = await env.USER_REGISTRY.get(
       'company-membership-user:google_google-77:team:Default:member'
     );
-    expect(defaultOrgMembership).toBeTruthy();
-    expect(defaultTeamMembership).toBeTruthy();
+    expect(defaultOrgMembership).toBeNull();
+    expect(defaultTeamMembership).toBeNull();
   });
 
   it('returns demo eligibility when the user email domain is allow-listed', async () => {
@@ -766,193 +822,9 @@ describe('User management auth routes', () => {
       user?: { company?: { companyId?: string; organizationId?: string } };
     };
     expect(payload.user?.company?.companyId).toBe('aglit.ai');
-    expect(payload.user?.company?.organizationId).toBe('Default');
+    expect(payload.user?.company?.organizationId).toBeUndefined();
   });
 
-  it('rejects /me asUserEmail impersonation for non-@aglit.ai users', async () => {
-    const env = createEnv();
-    const now = new Date().toISOString();
-    await env.USER_REGISTRY.put(
-      'user:google_google-610',
-      JSON.stringify({
-        id: 'google_google-610',
-        userId: 'public-google-610',
-        email: 'allen@aglit.ai',
-        firstName: 'Meridian',
-        lastName: 'Member',
-        createdAt: now,
-        updatedAt: now,
-        provider: 'google',
-        plan: 'Free',
-        isAutomaticRenewalDisabled: false,
-      })
-    );
-    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-610');
-    await env.USER_REGISTRY.put(
-      'user:google_google-611',
-      JSON.stringify({
-        id: 'google_google-611',
-        userId: 'public-google-611',
-        email: 'allen@aglit.ai',
-        firstName: 'Other',
-        lastName: 'User',
-        createdAt: now,
-        updatedAt: now,
-        provider: 'google',
-        plan: 'Free',
-        isAutomaticRenewalDisabled: false,
-      })
-    );
-    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-611');
-
-    authState.bearerUser = {
-      id: 'google-610',
-      email: 'allen@aglit.ai',
-      given_name: 'Meridian',
-      family_name: 'Member',
-    };
-
-    const response = await app.request(
-      '/me?asUserEmail=allen@aglit.ai',
-      {
-        method: 'GET',
-        headers: {
-          Authorization: 'Bearer bearer-token',
-        },
-      },
-      env
-    );
-
-    expect(response.status).toBe(403);
-    const payload = (await response.json()) as { message?: string };
-    expect(payload.message).toContain('restricted to @aglit.ai users');
-  });
-
-  it('allows /me asUserEmail impersonation for @aglit.ai users', async () => {
-    const env = createEnv();
-    const now = new Date().toISOString();
-    await env.USER_REGISTRY.put(
-      'user:google_google-620',
-      JSON.stringify({
-        id: 'google_google-620',
-        userId: 'public-google-620',
-        email: 'admin@aglit.ai',
-        firstName: 'Admin',
-        lastName: 'Aglit',
-        createdAt: now,
-        updatedAt: now,
-        provider: 'google',
-        plan: 'Free',
-        isAutomaticRenewalDisabled: false,
-      })
-    );
-    await env.EMAIL_TO_USER_ID.put('admin@aglit.ai', 'google_google-620');
-    await env.USER_REGISTRY.put(
-      'user:google_google-621',
-      JSON.stringify({
-        id: 'google_google-621',
-        userId: 'public-google-621',
-        email: 'allen@aglit.ai',
-        firstName: 'Target',
-        lastName: 'User',
-        createdAt: now,
-        updatedAt: now,
-        provider: 'google',
-        plan: 'Free',
-        isAutomaticRenewalDisabled: false,
-      })
-    );
-    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-621');
-    await env.USER_REGISTRY.put(
-      'aglit-company:meridian.ai',
-      JSON.stringify({
-        domain: 'meridian.ai',
-        firstSeenAt: now,
-        lastSeenAt: now,
-      })
-    );
-
-    authState.bearerUser = {
-      id: 'google-620',
-      email: 'admin@aglit.ai',
-      given_name: 'Admin',
-      family_name: 'Aglit',
-    };
-
-    const response = await app.request(
-      '/me?asUserEmail=allen@aglit.ai',
-      {
-        method: 'GET',
-        headers: {
-          Authorization: 'Bearer bearer-token',
-        },
-      },
-      env
-    );
-
-    expect(response.status).toBe(200);
-    const payload = (await response.json()) as {
-      user?: { email?: string; company?: { companyId?: string } };
-    };
-    expect(payload.user?.email).toBe('allen@aglit.ai');
-    expect(payload.user?.company?.companyId).toBe('meridian.ai');
-  });
-
-  it('allows /me asUserEmail impersonation for non-existent users when the caller is @aglit.ai', async () => {
-    const env = createEnv();
-    const now = new Date().toISOString();
-    await env.USER_REGISTRY.put(
-      'user:google_google-622',
-      JSON.stringify({
-        id: 'google_google-622',
-        userId: 'public-google-622',
-        email: 'admin@aglit.ai',
-        firstName: 'Admin',
-        lastName: 'Aglit',
-        createdAt: now,
-        updatedAt: now,
-        provider: 'google',
-        plan: 'Free',
-        isAutomaticRenewalDisabled: false,
-      })
-    );
-    await env.EMAIL_TO_USER_ID.put('admin@aglit.ai', 'google_google-622');
-    await env.USER_REGISTRY.put(
-      'aglit-company:meridian.ai',
-      JSON.stringify({
-        domain: 'meridian.ai',
-        firstSeenAt: now,
-        lastSeenAt: now,
-      })
-    );
-
-    authState.bearerUser = {
-      id: 'google-622',
-      email: 'admin@aglit.ai',
-      given_name: 'Admin',
-      family_name: 'Aglit',
-    };
-
-    const response = await app.request(
-      '/me?asUserEmail=allen@aglit.ai',
-      {
-        method: 'GET',
-        headers: {
-          Authorization: 'Bearer bearer-token',
-        },
-      },
-      env
-    );
-
-    expect(response.status).toBe(200);
-    const payload = (await response.json()) as {
-      user?: { id?: string; userId?: string; email?: string; company?: { companyId?: string } };
-    };
-    expect(payload.user?.email).toBe('allen@aglit.ai');
-    expect(payload.user?.id).toMatch(/^spoof_[a-f0-9]{24}$/);
-    expect(payload.user?.userId).toBe(payload.user?.id);
-    expect(payload.user?.company?.companyId).toBe('meridian.ai');
-  });
 
   it('rejects bearer tokens that fail validation', async () => {
     const response = await app.request(
@@ -3336,7 +3208,7 @@ describe('User management auth routes', () => {
     expect(scopedListPayload.error).toContain('not authorized');
 
     const effectiveResponse = await app.request(
-      '/me/aglits?companyId=aglit.ai',
+      '/me/workspaces?companyId=aglit.ai',
       {
         method: 'GET',
         headers: {
@@ -3495,7 +3367,7 @@ describe('User management auth routes', () => {
     ).toBe(true);
 
     const effectiveResponse = await app.request(
-      '/me/aglits?companyId=acme.com',
+      '/me/workspaces?companyId=acme.com',
       {
         method: 'GET',
         headers: {
@@ -3526,14 +3398,6 @@ describe('User management auth routes', () => {
     };
 
     const env = createEnv();
-    await putCompanyMembership(env, {
-      userId: 'google_google-304',
-      userEmail: 'builder@aglit.ai',
-      scopeType: 'company',
-      scopeId: 'aglit.ai',
-      companyId: 'aglit.ai',
-      role: 'company_admin',
-    });
     const createResponse = await app.request(
       '/me/aglits/references',
       {
@@ -3612,6 +3476,46 @@ describe('User management auth routes', () => {
           entry.actorEmail === 'builder@aglit.ai'
       )
     ).toBe(true);
+  });
+
+  it('allows @aglit.ai employees to create company-scoped aglit references without scoped admin membership', async () => {
+    authState.bearerUser = {
+      id: 'google-304b',
+      email: 'support@aglit.ai',
+      given_name: 'Support',
+      family_name: 'Aglit',
+    };
+
+    const env = createEnv();
+    const createResponse = await app.request(
+      '/me/aglits/references',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'company',
+          scopeId: 'aglit.ai',
+          sourceType: 'package',
+          source: 'package:@aglit-ai/aglit-workspace',
+          slug: 'aglit-support-pack',
+          displayName: 'Aglit Support Pack',
+        }),
+      },
+      env
+    );
+
+    expect(createResponse.status).toBe(201);
+    const createPayload = (await createResponse.json()) as {
+      success?: boolean;
+      reference?: { id?: string; scopeType?: string; scopeId?: string };
+    };
+    expect(createPayload.success).toBe(true);
+    expect(typeof createPayload.reference?.id).toBe('string');
+    expect(createPayload.reference?.scopeType).toBe('company');
+    expect(createPayload.reference?.scopeId).toBe('aglit.ai');
   });
 
   it('guards scoped aglit audit history by company domain access', async () => {

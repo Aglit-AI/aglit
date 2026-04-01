@@ -12,15 +12,18 @@ import type {
   ProviderModelSettings,
   PushNotificationDeliveryResult,
   PushNotificationPayload,
+  ToolExecutionRequest,
+  ToolExecutionResponse,
   User,
   UserDevicesResponse,
 } from '@aglit-ai/types';
+import type { PublicApiClientRoutePath as SchemaPublicApiClientRoutePath } from '@aglit-ai/types/generated/public-api-types';
 
 type MaybePromise<T> = T | Promise<T>;
 type HeadersInput = HeadersInit | undefined;
 type QueryValue = string | number | boolean | null | undefined;
 type QueryRecord = Record<string, QueryValue | QueryValue[]>;
-type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type TargetKind = 'api' | 'root';
 type ResponseKind = 'json' | 'arrayBuffer' | 'text' | 'void';
 
@@ -169,6 +172,25 @@ export type PublicApiRefreshTokenResponse = {
 };
 
 export type PublicApiDeleteAccountResponse = DeleteUserResponse;
+export type PublicApiSpoofTokenResponse = {
+  success: boolean;
+  spoofToken?: string;
+  expiresAt?: string | null;
+  active?: boolean;
+  actor?: {
+    userId?: string;
+    email: string;
+  };
+  subject?: {
+    userId?: string;
+    email: string;
+    firstName?: string;
+    lastName?: string;
+    picture?: string;
+  };
+  error?: string;
+  message?: string;
+};
 
 export type PublicApiLogoutResponse = {
   success: boolean;
@@ -200,7 +222,72 @@ export type PublicApiScopedRemoteDeviceRegistrationInput = {
   companyId?: string;
   organizationId?: string;
   teamId?: string;
-  asUserEmail?: string;
+};
+
+export type PublicApiScopedRemoteDeviceDeleteInput = {
+  deviceId: string;
+  scopeType: PublicApiRemoteDeviceScopeType;
+  scopeId: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+};
+
+export type PublicApiScopedRemoteDeviceListInput = {
+  scopeType: PublicApiRemoteDeviceScopeType;
+  scopeId: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+};
+
+export type PublicApiScopedRemoteDeviceListRecord = {
+  deviceId: string;
+  deviceName: string;
+  enabled?: boolean;
+  registeredAt?: string;
+  lastUpdated?: string;
+  lastSeen?: string;
+  scopeType?: PublicApiRemoteDeviceScopeType;
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  ownerUserId?: string;
+  ownerEmail?: string;
+  registeredByUserId?: string;
+  registeredByEmail?: string;
+  registeredByRole?: 'company_admin' | 'organization_admin' | 'team_admin' | 'aglit_employee';
+};
+
+export type PublicApiScopedRemoteDeviceListResponse = {
+  success: boolean;
+  scope?: {
+    scopeType: PublicApiRemoteDeviceScopeType;
+    scopeId: string;
+    companyId: string;
+    organizationId?: string;
+    teamId?: string;
+  };
+  devices?: PublicApiScopedRemoteDeviceListRecord[];
+  totalDevices?: number;
+  error?: string;
+  message?: string;
+};
+
+export type PublicApiScopedRemoteDeviceRegistrationListResponse = {
+  success: boolean;
+  scope?: {
+    scopeType: PublicApiRemoteDeviceScopeType;
+    scopeId: string;
+    companyId: string;
+    organizationId?: string;
+    teamId?: string;
+  };
+  registrations?: PublicApiRemoteDeviceRegistrationRecord[];
+  totalRegistrations?: number;
+  error?: string;
+  message?: string;
 };
 
 export type PublicApiDeviceMutationResponse = DeviceRegistrationResponse & {
@@ -358,7 +445,7 @@ export interface PublicApiRoutes {
     output: PublicApiRefreshTokenResponse;
   };
   '/users/me': {
-    input: { asUserEmail?: string };
+    input: {};
     output: PublicApiUserResponse;
   };
   '/users/me/logout': {
@@ -369,19 +456,35 @@ export interface PublicApiRoutes {
     input: { reason?: string };
     output: PublicApiDeleteAccountResponse;
   };
+  '/spoof/current': {
+    input: {} | { targetEmail: string };
+    output: PublicApiSpoofTokenResponse;
+  };
   '/users/me/demo-eligibility': {
     input: {};
     output: PublicApiPublishEligibility;
   };
   '/users/me/devices': {
-    input:
-      | { asUserEmail?: string }
-      | (PublicApiRemoteDeviceRegistrationInput & { asUserEmail?: string });
+    input: {} | PublicApiRemoteDeviceRegistrationInput;
     output: PublicApiDeviceListResponse | PublicApiDeviceMutationResponse;
   };
   '/users/me/devices/scoped': {
-    input: PublicApiScopedRemoteDeviceRegistrationInput;
-    output: PublicApiDeviceMutationResponse;
+    input: PublicApiScopedRemoteDeviceRegistrationInput | PublicApiScopedRemoteDeviceDeleteInput;
+    output: PublicApiDeviceMutationResponse | PublicApiDeviceDeleteResponse;
+  };
+  '/users/me/devices/scoped/scope': {
+    input:
+      | PublicApiScopedRemoteDeviceListInput
+      | PublicApiScopedRemoteDeviceRegistrationInput
+      | PublicApiScopedRemoteDeviceDeleteInput;
+    output:
+      | PublicApiScopedRemoteDeviceListResponse
+      | PublicApiDeviceMutationResponse
+      | PublicApiDeviceDeleteResponse;
+  };
+  '/users/me/devices/scoped/scope/registrations': {
+    input: PublicApiScopedRemoteDeviceListInput;
+    output: PublicApiScopedRemoteDeviceRegistrationListResponse;
   };
   '/users/me/devices/:deviceId': {
     input: { deviceId: string };
@@ -390,6 +493,14 @@ export interface PublicApiRoutes {
   '/users/me/agents': {
     input: { remoteDeviceId?: string };
     output: unknown;
+  };
+  '/users/me/agents/:agentId/tools/execute': {
+    input: {
+      agentId: string;
+      request: ToolExecutionRequest;
+      remoteDeviceId?: string;
+    };
+    output: ToolExecutionResponse;
   };
   '/users/me/chats': {
     input: { limit?: number; offset?: number; remoteDeviceId?: string };
@@ -430,7 +541,7 @@ export interface PublicApiRoutes {
     };
     output: PublicApiPushSendResponse;
   };
-  '/users/me/aglits': {
+  '/users/me/workspaces': {
     input: {
       companyId?: string;
       organizationId?: string;
@@ -511,7 +622,7 @@ export interface PublicApiRoutes {
     output: PublicApiTelemetryResponse;
   };
   '/companies/me/roles': {
-    input: { asUserEmail?: string };
+    input: {};
     output: {
       success: boolean;
       roles?: PublicApiCompanyRole[];
@@ -522,14 +633,12 @@ export interface PublicApiRoutes {
       companyId: string;
       limit?: number;
       cursor?: string | number;
-      asUserEmail?: string;
     };
     output: unknown;
   };
   '/companies/join-options': {
     input: {
       companyId: string;
-      asUserEmail?: string;
     };
     output: unknown;
   };
@@ -537,28 +646,24 @@ export interface PublicApiRoutes {
     input:
       | {
           companyId: string;
-          asUserEmail?: string;
         }
       | {
           companyId: string;
           scopeType: 'organization' | 'team';
           scopeId: string;
           organizationId?: string;
-          asUserEmail?: string;
         };
     output: unknown;
   };
   '/companies/join-requests/pending': {
     input: {
       companyId: string;
-      asUserEmail?: string;
     };
     output: unknown;
   };
   '/companies/join-requests/:requestId/approve': {
     input: {
       requestId: string;
-      asUserEmail?: string;
     };
     output: unknown;
   };
@@ -566,7 +671,6 @@ export interface PublicApiRoutes {
     input: {
       requestId: string;
       reason?: string;
-      asUserEmail?: string;
     };
     output: unknown;
   };
@@ -639,7 +743,7 @@ type RouteSpec<Path extends PublicApiRoutePath> = {
 
 export type PublicApiHeaderResolver = <Path extends PublicApiRoutePath>(context: {
   path: Path;
-  input: PublicApiRouteInput<Path>;
+  input: NoInfer<PublicApiRouteInput<Path>>;
   method: HttpMethod;
 }) => MaybePromise<HeadersInput>;
 
@@ -663,6 +767,7 @@ export type PublicApiRuntimeRouteDefinition = {
   path: PublicApiRoutePath;
   target: TargetKind;
   methods: HttpMethod[];
+  description: string;
 };
 
 export class PublicApiClientError extends Error {
@@ -829,7 +934,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me',
-    buildQuery: input => ({ asUserEmail: input.asUserEmail }),
   },
   '/users/me/logout': {
     method: 'POST',
@@ -845,6 +949,13 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     buildPath: () => '/users/me/delete-account',
     buildJsonBody: input => input,
   },
+  '/spoof/current': {
+    method: 'GET',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: () => '/spoof/current',
+    buildJsonBody: input => ('targetEmail' in input ? { targetEmail: input.targetEmail } : undefined),
+  },
   '/users/me/demo-eligibility': {
     method: 'GET',
     target: 'api',
@@ -856,9 +967,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/devices',
-    buildQuery: input => ({
-      asUserEmail: 'asUserEmail' in input ? input.asUserEmail : undefined,
-    }),
     buildJsonBody: input =>
       'deviceId' in input
         ? {
@@ -874,7 +982,49 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/devices/scoped',
-    buildJsonBody: input => input,
+    buildQuery: input =>
+      'tunnelUrl' in input
+        ? undefined
+        : {
+            deviceId: input.deviceId,
+            scopeType: input.scopeType,
+            scopeId: input.scopeId,
+            companyId: input.companyId,
+            organizationId: input.organizationId,
+            teamId: input.teamId,
+          },
+    buildJsonBody: input => ('tunnelUrl' in input ? input : undefined),
+  },
+  '/users/me/devices/scoped/scope': {
+    method: 'GET',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: () => '/users/me/devices/scoped/scope',
+    buildQuery: input =>
+      'tunnelUrl' in input
+        ? undefined
+        : {
+            deviceId: 'deviceId' in input ? input.deviceId : undefined,
+            scopeType: input.scopeType,
+            scopeId: input.scopeId,
+            companyId: input.companyId,
+            organizationId: input.organizationId,
+            teamId: input.teamId,
+          },
+    buildJsonBody: input => ('tunnelUrl' in input ? input : undefined),
+  },
+  '/users/me/devices/scoped/scope/registrations': {
+    method: 'GET',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: () => '/users/me/devices/scoped/scope/registrations',
+    buildQuery: input => ({
+      scopeType: input.scopeType,
+      scopeId: input.scopeId,
+      companyId: input.companyId,
+      organizationId: input.organizationId,
+      teamId: input.teamId,
+    }),
   },
   '/users/me/devices/:deviceId': {
     method: 'DELETE',
@@ -889,6 +1039,15 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/users/me/agents',
     buildQuery: input => ({ remoteDeviceId: input.remoteDeviceId }),
+  },
+  '/users/me/agents/:agentId/tools/execute': {
+    method: 'POST',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/users/me/agents/:agentId/tools/execute', { agentId: input.agentId }),
+    buildQuery: input => ({ remoteDeviceId: input.remoteDeviceId }),
+    buildJsonBody: input => input.request,
   },
   '/users/me/chats': {
     method: 'GET',
@@ -960,11 +1119,11 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     buildPath: () => '/users/me/push/send',
     buildJsonBody: input => input,
   },
-  '/users/me/aglits': {
+  '/users/me/workspaces': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
-    buildPath: () => '/users/me/aglits',
+    buildPath: () => '/users/me/workspaces',
     buildQuery: input => ({
       companyId: input.companyId,
       organizationId: input.organizationId,
@@ -1053,7 +1212,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/companies/me/roles',
-    buildQuery: input => ({ asUserEmail: input.asUserEmail }),
   },
   '/companies/members': {
     method: 'GET',
@@ -1064,7 +1222,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
       companyId: input.companyId,
       limit: input.limit,
       cursor: input.cursor,
-      asUserEmail: input.asUserEmail,
     }),
   },
   '/companies/join-options': {
@@ -1074,7 +1231,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     buildPath: () => '/companies/join-options',
     buildQuery: input => ({
       companyId: input.companyId,
-      asUserEmail: input.asUserEmail,
     }),
   },
   '/companies/join-requests': {
@@ -1087,7 +1243,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
         ? undefined
         : {
             companyId: input.companyId,
-            asUserEmail: input.asUserEmail,
           },
     buildJsonBody: input =>
       'scopeType' in input
@@ -1096,7 +1251,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
             scopeType: input.scopeType,
             scopeId: input.scopeId,
             organizationId: input.organizationId,
-            asUserEmail: input.asUserEmail,
           }
         : undefined,
   },
@@ -1107,7 +1261,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     buildPath: () => '/companies/join-requests/pending',
     buildQuery: input => ({
       companyId: input.companyId,
-      asUserEmail: input.asUserEmail,
     }),
   },
   '/companies/join-requests/:requestId/approve': {
@@ -1118,7 +1271,7 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
       buildPathWithParams('/companies/join-requests/:requestId/approve', {
         requestId: input.requestId,
       }),
-    buildJsonBody: input => ({ asUserEmail: input.asUserEmail }),
+    buildJsonBody: () => ({}),
   },
   '/companies/join-requests/:requestId/reject': {
     method: 'POST',
@@ -1130,7 +1283,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
       }),
     buildJsonBody: input => ({
       reason: input.reason,
-      asUserEmail: input.asUserEmail,
     }),
   },
   '/subscriptions/checkout': {
@@ -1213,9 +1365,18 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
 const getRouteSpec = <Path extends PublicApiRoutePath>(path: Path): RouteSpec<Path> =>
   routeSpecs[path] as RouteSpec<Path>;
 
+type PublicApiClientRoutesMissingFromSchema = Exclude<keyof PublicApiRoutes, SchemaPublicApiClientRoutePath>;
+const PUBLIC_API_CLIENT_SCHEMA_CHECK: PublicApiClientRoutesMissingFromSchema extends never
+  ? true
+  : never = true;
+void PUBLIC_API_CLIENT_SCHEMA_CHECK;
+
 const routeMethodVariants: Partial<Record<PublicApiRoutePath, HttpMethod[]>> = {
   '/users/me/devices': ['POST'],
+  '/users/me/devices/scoped': ['DELETE'],
+  '/users/me/devices/scoped/scope': ['POST', 'DELETE'],
   '/users/me/provider-settings': ['PUT'],
+  '/spoof/current': ['POST', 'DELETE'],
   '/users/me/push/devices': ['POST'],
   '/users/me/aglits/references': ['POST'],
   '/users/me/aglits/references/:workspaceId/artifact': ['PUT'],
@@ -1229,6 +1390,7 @@ export const PUBLIC_API_RUNTIME_ROUTE_DEFINITIONS: PublicApiRuntimeRouteDefiniti
   path,
   target: spec.target,
   methods: Array.from(new Set([spec.method, ...(routeMethodVariants[path] ?? [])])),
+  description: path,
 }));
 
 const resolveFetchImpl = (
@@ -1244,13 +1406,28 @@ const resolveFetchImpl = (
 
 const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   path: Path,
-  input: PublicApiRouteInput<Path>
+  input: NoInfer<PublicApiRouteInput<Path>>
 ): HttpMethod => {
   if (path === '/users/me/devices' && 'deviceId' in input) {
     return 'POST';
   }
+  if (path === '/users/me/devices/scoped' && !('tunnelUrl' in input)) {
+    return 'DELETE';
+  }
+  if (path === '/users/me/devices/scoped/scope' && 'tunnelUrl' in input) {
+    return 'POST';
+  }
+  if (path === '/users/me/devices/scoped/scope' && 'deviceId' in input) {
+    return 'DELETE';
+  }
   if (path === '/users/me/provider-settings' && 'providerSettings' in input) {
     return 'PUT';
+  }
+  if (path === '/spoof/current' && 'targetEmail' in input) {
+    return 'POST';
+  }
+  if (path === '/spoof/current' && !('targetEmail' in input)) {
+    return 'DELETE';
   }
   if (path === '/users/me/push/devices' && 'pushToken' in input) {
     return 'POST';
@@ -1275,7 +1452,7 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
 
 const resolveResponseKind = <Path extends PublicApiRoutePath>(
   path: Path,
-  input: PublicApiRouteInput<Path>
+  input: NoInfer<PublicApiRouteInput<Path>>
 ): ResponseKind => {
   if (path === '/users/me/aglits/references/:workspaceId/artifact' && 'artifact' in input) {
     return 'json';
@@ -1293,7 +1470,7 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
 
   const resolveUrl = <Path extends PublicApiRoutePath>(
     path: Path,
-    input: PublicApiRouteInput<Path>
+    input: NoInfer<PublicApiRouteInput<Path>>
   ): string => {
     const spec = getRouteSpec(path);
     const base = spec.target === 'api' ? bases.apiBaseUrl : bases.rootBaseUrl;
@@ -1304,7 +1481,7 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
 
   const request = async <Path extends PublicApiRoutePath>(
     path: Path,
-    input: PublicApiRouteInput<Path>,
+    input: NoInfer<PublicApiRouteInput<Path>>,
     options?: PublicApiInvokeOptions
   ): Promise<Response> => {
     const spec = getRouteSpec(path);
@@ -1347,7 +1524,7 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
 
   const invoke = async <Path extends PublicApiRoutePath>(
     path: Path,
-    input: PublicApiRouteInput<Path>,
+    input: NoInfer<PublicApiRouteInput<Path>>,
     options?: PublicApiInvokeOptions
   ): Promise<PublicApiRouteOutput<Path>> => {
     const url = resolveUrl(path, input);

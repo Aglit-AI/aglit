@@ -1,4 +1,5 @@
 import { APP_CHAT_BASE_URL } from '../config';
+import { getWebSpoofToken } from '../lib/spoofing';
 import { getSigningHeaders } from './requestSigning';
 import {
   decryptPayload,
@@ -10,8 +11,6 @@ import {
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDeviceId';
-const REMOTE_SPOOF_EMAIL_QUERY_PARAM = 'spoofEmail';
-const REMOTE_SPOOF_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
   'signing_key_missing',
@@ -183,43 +182,6 @@ const appendDeviceIdToPath = (path: string, deviceId: string | null): string => 
   return `${path}${separator}deviceId=${encodeURIComponent(deviceId)}`;
 };
 
-export const getRemoteSpoofEmail = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  try {
-    const value = new URLSearchParams(window.location.search).get(REMOTE_SPOOF_EMAIL_QUERY_PARAM);
-    if (!value) {
-      return null;
-    }
-    const normalized = value.trim().toLowerCase();
-    if (!normalized || !REMOTE_SPOOF_EMAIL_RE.test(normalized)) {
-      return null;
-    }
-    return normalized;
-  } catch {
-    return null;
-  }
-};
-
-export const appendSpoofEmailToPath = (path: string): string => {
-  const spoofEmail = getRemoteSpoofEmail();
-  if (!spoofEmail || !path.startsWith('/remote-access/user/')) {
-    return path;
-  }
-
-  try {
-    const parsed = new URL(path, 'https://app.aglit.ai');
-    if (!parsed.searchParams.has(REMOTE_SPOOF_EMAIL_QUERY_PARAM)) {
-      parsed.searchParams.set(REMOTE_SPOOF_EMAIL_QUERY_PARAM, spoofEmail);
-    }
-    return `${parsed.pathname}${parsed.search}`;
-  } catch {
-    const separator = path.includes('?') ? '&' : '?';
-    return `${path}${separator}${REMOTE_SPOOF_EMAIL_QUERY_PARAM}=${encodeURIComponent(spoofEmail)}`;
-  }
-};
-
 const buildRemoteSessionError = (
   message: string,
   status: number,
@@ -265,9 +227,16 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
     ...(options.headers || {}),
   };
   const remoteSessionToken = getRemoteSessionToken();
+  const spoofToken = getWebSpoofToken();
 
   if (remoteSessionToken && !hasHeader(headers, 'x-aglit-remote-session')) {
     headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+  }
+  if (spoofToken && !hasHeader(headers, 'authorization')) {
+    headers.Authorization = `Bearer ${spoofToken}`;
+    if (!hasHeader(headers, 'x-aglit-authorization')) {
+      headers['X-Aglit-Authorization'] = `Bearer ${spoofToken}`;
+    }
   }
 
   const isMutating =
@@ -326,9 +295,8 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
 
   const pinnedDeviceId = getPinnedRemoteDeviceId();
   const resolvedPath = appendDeviceIdToPath(path, pinnedDeviceId);
-  const resolvedPathWithSpoof = appendSpoofEmailToPath(resolvedPath);
 
-  const response = await fetch(`${APP_CHAT_BASE_URL}${resolvedPathWithSpoof}`, {
+  const response = await fetch(`${APP_CHAT_BASE_URL}${resolvedPath}`, {
     method,
     headers,
     body,

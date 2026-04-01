@@ -92,6 +92,7 @@ export type {
 export * from './agent-types';
 export * from './intro-phrase-assets';
 export type * from './generated/desktop-api-types';
+export * as PublicApiSchema from './generated/public-api-types';
 // Runtime API types - exported selectively to avoid conflicts with message-types
 export type {
   // Schema types (unique to Runtime API)

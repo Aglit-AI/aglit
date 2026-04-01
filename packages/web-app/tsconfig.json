@@ -17,7 +17,14 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "baseUrl": "."
+    "baseUrl": ".",
+    "paths": {
+      "@aglit-ai/types": ["../types/src/index.ts"],
+      "@aglit-ai/types/*": ["../types/src/*"],
+      "@aglit-ai/public-api-client": ["../public-api-client/src/index.ts"],
+      "@aglit-ai/public-api-client/*": ["../public-api-client/src/*"],
+      "@aglit-ai/shared-ui": ["../shared-ui/src/index.ts"]
+    }
   },
   "include": ["src"],
   "exclude": ["../shared-ui"],

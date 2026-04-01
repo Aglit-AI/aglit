@@ -7,7 +7,6 @@ import { Hono, type Context, type Next } from 'hono';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
 import {
-  buildEphemeralImpersonationUser,
   canManageScopedMembership,
   canReviewJoinRequest,
   getEmailDomain,
@@ -25,6 +24,7 @@ import {
   type ScopeMembershipRecord,
   type ScopeType,
 } from '../services/company-scope-access-service';
+import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import { createDefaultDenyAuthMiddleware } from './middleware/default-deny-auth-policy';
 
 import type { DatadogLogsEnv } from '../core/datadog-logs';
@@ -35,11 +35,19 @@ type ProposalStatus = 'pending' | 'approved' | 'rejected';
 type JoinRequestStatus = 'pending' | 'approved' | 'rejected';
 
 type AuthenticatedContextUser = AuthenticatedScopeUser;
+type AuthContext = {
+  actor: AuthenticatedContextUser;
+  subject: AuthenticatedContextUser;
+  isImpersonating: boolean;
+  source: 'oauth-token' | 'spoof-token';
+};
 
 type Variables = {
   userService: UserInformationService;
   authService: AuthorizationService;
   authenticatedUser?: AuthenticatedContextUser;
+  authenticatedActor?: AuthenticatedContextUser;
+  authContext?: AuthContext;
 };
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
@@ -123,11 +131,6 @@ const PROPOSAL_PREFIX = 'aglit-proposal:';
 const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
 const JOIN_REQUEST_PREFIX = 'company-membership-request:';
 const JOIN_REQUEST_USER_PREFIX = 'company-membership-request-user:';
-const BUILTIN_COMPANY_ALLOWLIST = new Map<string, { companyId: string; companyName: string }>([
-  ['aglit.ai', { companyId: 'aglit.ai', companyName: 'Aglit AI, Inc.' }],
-]);
-const DEFAULT_SCOPE_ID = 'Default';
-
 const app = new Hono<WorkerContext>();
 
 const normalizeScopeType = (value: unknown): ScopeType | null => {
@@ -197,6 +200,51 @@ const assertCompanyDomainAllowed = async (env: Env, companyDomain: string): Prom
   }
 };
 
+const buildImplicitCompanyMembership = async (
+  env: Env,
+  user: AuthenticatedContextUser
+): Promise<MembershipRecord | null> => {
+  const companyId = normalizeCompanyDomain(getEmailDomain(user.email));
+  if (!companyId) {
+    return null;
+  }
+  try {
+    await assertCompanyDomainAllowed(env, companyId);
+  } catch {
+    return null;
+  }
+  return {
+    id: `implicit-company:${companyId}:${user.id}`,
+    userId: user.id,
+    userEmail: user.email,
+    scopeType: 'company',
+    scopeId: companyId,
+    companyId,
+    role: 'member',
+    createdAt: '',
+    updatedAt: '',
+    createdByUserId: user.id,
+    createdByEmail: user.email,
+  };
+};
+
+const withImplicitCompanyMembership = async (
+  env: Env,
+  user: AuthenticatedContextUser,
+  memberships: MembershipRecord[]
+): Promise<MembershipRecord[]> => {
+  const implicitMembership = await buildImplicitCompanyMembership(env, user);
+  if (!implicitMembership) {
+    return memberships;
+  }
+  const alreadyPresent = memberships.some(
+    membership =>
+      membership.scopeType === 'company' &&
+      normalizeCompanyDomain(membership.companyId) === implicitMembership.companyId
+  );
+  return alreadyPresent ? memberships : [implicitMembership, ...memberships];
+};
+
 const normalizeJoinScopeType = (value: unknown): JoinRequestScopeType | null =>
   value === 'organization' || value === 'team' ? value : null;
 
@@ -215,23 +263,54 @@ const parsePositiveInt = (
   return Math.min(parsed, max);
 };
 
-const listJsonByPrefix = async <T>(env: Env, prefix: string, limit = 1000): Promise<T[]> => {
-  const listed = await env.USER_REGISTRY.list({ prefix, limit });
-  const records: Array<T | null> = await Promise.all(
-    listed.keys.map(async entry => {
-      const raw = await env.USER_REGISTRY.get(entry.name);
-      if (!raw) {
-        return null;
-      }
-      try {
-        return JSON.parse(raw) as unknown as T;
-      } catch {
-        return null;
-      }
-    })
-  );
+const KV_LIST_PAGE_LIMIT = 999;
 
-  return records.filter((entry): entry is T => entry !== null);
+const listJsonByPrefix = async <T>(env: Env, prefix: string, limit = 1000): Promise<T[]> => {
+  const maxResults = Number.isFinite(limit) && limit > 0 ? Math.max(1, Math.floor(limit)) : 1000;
+  const records: T[] = [];
+  let cursor: string | undefined;
+
+  while (records.length < maxResults) {
+    const batchLimit = Math.min(KV_LIST_PAGE_LIMIT, maxResults - records.length);
+    const listed = await env.USER_REGISTRY.list({
+      prefix,
+      limit: batchLimit,
+      ...(cursor ? { cursor } : {}),
+    });
+    if (!listed.keys.length) {
+      break;
+    }
+
+    const parsedRecords: Array<T | null> = await Promise.all(
+      listed.keys.map(async entry => {
+        const raw = await env.USER_REGISTRY.get(entry.name);
+        if (!raw) {
+          return null;
+        }
+        try {
+          return JSON.parse(raw) as unknown as T;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    for (const record of parsedRecords) {
+      if (record !== null) {
+        records.push(record);
+      }
+      if (records.length >= maxResults) {
+        break;
+      }
+    }
+
+    if (listed.list_complete || !listed.cursor) {
+      break;
+    }
+    cursor = listed.cursor;
+  }
+
+  return records;
 };
 
 const loadMembershipsForUser = async (env: Env, userId: string): Promise<MembershipRecord[]> => {
@@ -298,12 +377,9 @@ const roleLabel = (role: MemberRole): string => {
   return 'Member';
 };
 
-type ActingContextErrorStatus = 403 | 404;
-
 const resolveActingContext = async (
   c: Context<WorkerContext>,
-  authenticatedUser: AuthenticatedContextUser,
-  asUserEmailRaw: unknown
+  authenticatedUser: AuthenticatedContextUser
 ): Promise<
   | {
       ok: true;
@@ -311,169 +387,38 @@ const resolveActingContext = async (
       subject: AuthenticatedContextUser;
       memberships: MembershipRecord[];
     }
-  | { ok: false; status: ActingContextErrorStatus; error: string }
+  | { ok: false; status: 403 | 404; error: string }
 > => {
-  const asUserEmail = normalizeEmail(asUserEmailRaw);
-  if (!asUserEmail) {
-    await ensureDefaultMembershipsForUser(c.env, authenticatedUser);
-    return {
-      ok: true,
-      actor: authenticatedUser,
-      subject: authenticatedUser,
-      memberships: await loadMembershipsForUser(c.env, authenticatedUser.id),
-    };
-  }
-
-  if (!isAglitEmail(authenticatedUser.email)) {
-    return {
-      ok: false,
-      status: 403,
-      error: 'asUserEmail impersonation is restricted to @aglit.ai users.',
-    };
-  }
-
-  const userService = c.get('userService') as UserInformationService;
-  const targetUser = await userService.getUserByEmail(asUserEmail);
-  const subject: AuthenticatedContextUser = targetUser
-    ? {
-        id: targetUser.id,
-        userId: targetUser.userId || targetUser.id,
-        email: targetUser.email,
-        firstName: targetUser.firstName || '',
-        lastName: targetUser.lastName || '',
-        picture: targetUser.picture,
-      }
-    : await buildEphemeralImpersonationUser(asUserEmail);
-
-  if (targetUser) {
-    await ensureDefaultMembershipsForUser(c.env, subject);
-  }
-
+  const memberships = await withImplicitCompanyMembership(
+    c.env,
+    authenticatedUser,
+    await loadMembershipsForUser(c.env, authenticatedUser.id)
+  );
   return {
     ok: true,
     actor: authenticatedUser,
-    subject,
-    memberships: targetUser ? await loadMembershipsForUser(c.env, subject.id) : [],
+    subject: authenticatedUser,
+    memberships,
   };
 };
 
-const ensureDefaultMembershipsForUser = async (
-  env: Env,
-  user: AuthenticatedContextUser
-): Promise<void> => {
-  const companyId = normalizeCompanyDomain(getEmailDomain(user.email));
-  if (!companyId) {
-    return;
+const resolveAuthContextActing = async (
+  c: Context<WorkerContext>,
+  authContext: AuthContext
+) => {
+  if (!authContext.isImpersonating) {
+    return await resolveActingContext(c, authContext.actor);
   }
-  try {
-    await assertCompanyDomainAllowed(env, companyId);
-  } catch {
-    return;
-  }
-
-  const memberships = await loadMembershipsForUser(env, user.id);
-  const companyMemberships = memberships.filter(
-    membership => normalizeCompanyDomain(membership.companyId) === companyId
-  );
-  const hasDefaultOrganization = companyMemberships.some(
-    membership =>
-      (membership.scopeType === 'organization' && membership.scopeId === DEFAULT_SCOPE_ID) ||
-      membership.organizationId === DEFAULT_SCOPE_ID
-  );
-  const hasDefaultTeam = companyMemberships.some(
-    membership =>
-      (membership.scopeType === 'team' && membership.scopeId === DEFAULT_SCOPE_ID) ||
-      membership.teamId === DEFAULT_SCOPE_ID
-  );
-  if (hasDefaultOrganization && hasDefaultTeam) {
-    return;
-  }
-
-  const nowIso = new Date().toISOString();
-  const writes: Array<Promise<void>> = [];
-
-  if (!hasDefaultOrganization) {
-    const membership: MembershipRecord = {
-      id: crypto.randomUUID(),
-      userId: user.id,
-      userEmail: user.email,
-      scopeType: 'organization',
-      scopeId: DEFAULT_SCOPE_ID,
-      companyId,
-      organizationId: DEFAULT_SCOPE_ID,
-      role: 'member',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      createdByUserId: user.id,
-      createdByEmail: user.email,
-    };
-    writes.push(
-      env.USER_REGISTRY.put(
-        membershipKeyByScope({
-          scopeType: membership.scopeType,
-          scopeId: membership.scopeId,
-          userId: membership.userId,
-          role: membership.role,
-        }),
-        JSON.stringify(membership)
-      )
-    );
-    writes.push(
-      env.USER_REGISTRY.put(
-        membershipKeyByUser({
-          scopeType: membership.scopeType,
-          scopeId: membership.scopeId,
-          userId: membership.userId,
-          role: membership.role,
-        }),
-        JSON.stringify(membership)
-      )
-    );
-  }
-
-  if (!hasDefaultTeam) {
-    const membership: MembershipRecord = {
-      id: crypto.randomUUID(),
-      userId: user.id,
-      userEmail: user.email,
-      scopeType: 'team',
-      scopeId: DEFAULT_SCOPE_ID,
-      companyId,
-      organizationId: DEFAULT_SCOPE_ID,
-      teamId: DEFAULT_SCOPE_ID,
-      role: 'member',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      createdByUserId: user.id,
-      createdByEmail: user.email,
-    };
-    writes.push(
-      env.USER_REGISTRY.put(
-        membershipKeyByScope({
-          scopeType: membership.scopeType,
-          scopeId: membership.scopeId,
-          userId: membership.userId,
-          role: membership.role,
-        }),
-        JSON.stringify(membership)
-      )
-    );
-    writes.push(
-      env.USER_REGISTRY.put(
-        membershipKeyByUser({
-          scopeType: membership.scopeType,
-          scopeId: membership.scopeId,
-          userId: membership.userId,
-          role: membership.role,
-        }),
-        JSON.stringify(membership)
-      )
-    );
-  }
-
-  if (writes.length > 0) {
-    await Promise.all(writes);
-  }
+  return {
+    ok: true as const,
+    actor: authContext.actor,
+    subject: authContext.subject,
+    memberships: await withImplicitCompanyMembership(
+      c.env,
+      authContext.subject,
+      await loadMembershipsForUser(c.env, authContext.subject.id)
+    ),
+  };
 };
 
 // Service initialization middleware
@@ -489,7 +434,7 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
     return;
   }
 
-  const authHeader = c.req.header('Authorization');
+  const authHeader = c.req.header('Authorization') ?? c.req.header('authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -501,6 +446,61 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
 
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
+
+  if (accessToken.startsWith('aglit_spoof_')) {
+    const spoofRecord = await authService.validateSpoofToken(accessToken);
+    if (!spoofRecord) {
+      return c.json({ success: false, error: 'Invalid or expired spoof token' }, 401);
+    }
+    const actorUser =
+      (await userService.getUserByEmail(spoofRecord.actorEmail).catch(() => null)) ??
+      ({
+        id: spoofRecord.actorUserId,
+        userId: spoofRecord.actorUserId,
+        email: spoofRecord.actorEmail,
+        firstName: '',
+        lastName: '',
+      } as const);
+    const subjectUser =
+      (await userService.getUserByEmail(spoofRecord.subjectEmail).catch(() => null)) ??
+      ({
+        id: spoofRecord.subjectUserId,
+        userId: spoofRecord.subjectUserId,
+        email: spoofRecord.subjectEmail,
+        firstName: spoofRecord.subjectFirstName || '',
+        lastName: spoofRecord.subjectLastName || '',
+        picture: spoofRecord.subjectPicture,
+      } as const);
+    const actor: AuthenticatedContextUser = {
+      id: actorUser.id,
+      userId: actorUser.userId || actorUser.id,
+      email: actorUser.email,
+      firstName: actorUser.firstName || '',
+      lastName: actorUser.lastName || '',
+      ...('picture' in actorUser && typeof actorUser.picture === 'string'
+        ? { picture: actorUser.picture }
+        : {}),
+    };
+    const subject: AuthenticatedContextUser = {
+      id: subjectUser.id,
+      userId: subjectUser.userId || subjectUser.id,
+      email: subjectUser.email,
+      firstName: subjectUser.firstName || '',
+      lastName: subjectUser.lastName || '',
+      picture: subjectUser.picture,
+    };
+    c.set('authenticatedActor', actor);
+    c.set('authenticatedUser', subject);
+    c.set('authContext', {
+      actor,
+      subject,
+      isImpersonating: true,
+      source: 'spoof-token',
+    });
+    await next();
+    return;
+  }
+
   const googleUserInfo = await authService.verifyGoogleToken(accessToken);
   if (!googleUserInfo?.email) {
     return c.json({ success: false, error: 'Invalid or expired access token' }, 401);
@@ -511,14 +511,22 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
     return c.json({ success: false, error: 'User account not found' }, 404);
   }
 
-  c.set('authenticatedUser', {
+  const authenticatedUser = {
     id: existingUser.id,
     userId: existingUser.userId || existingUser.id,
     email: googleUserInfo.email,
     firstName: googleUserInfo.given_name || '',
     lastName: googleUserInfo.family_name || '',
     picture: googleUserInfo.picture,
-  } satisfies AuthenticatedContextUser);
+  } satisfies AuthenticatedContextUser;
+  c.set('authenticatedActor', authenticatedUser);
+  c.set('authenticatedUser', authenticatedUser);
+  c.set('authContext', {
+    actor: authenticatedUser,
+    subject: authenticatedUser,
+    isImpersonating: false,
+    source: 'oauth-token',
+  });
 
   await next();
 };
@@ -526,8 +534,8 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
 app.use('*', createDefaultDenyAuthMiddleware([], requireAuth));
 
 app.get('/me/roles', requireAuth, async c => {
-  const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
-  const acting = await resolveActingContext(c, authenticatedUser, c.req.query('asUserEmail'));
+  const authContext = c.get('authContext') as AuthContext;
+  const acting = await resolveAuthContextActing(c, authContext);
   if (!acting.ok) {
     if (acting.status === 403) {
       return c.json({ success: false, error: acting.error }, 403);
@@ -544,8 +552,8 @@ app.get('/me/roles', requireAuth, async c => {
 
 app.get('/members', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
-    const acting = await resolveActingContext(c, authenticatedUser, c.req.query('asUserEmail'));
+    const authContext = c.get('authContext') as AuthContext;
+    const acting = await resolveAuthContextActing(c, authContext);
     if (!acting.ok) {
       if (acting.status === 403) {
         return c.json({ success: false, error: acting.error }, 403);
@@ -630,37 +638,12 @@ app.get('/members', requireAuth, async c => {
     }
 
     const users = Array.from(byUser.values())
-      .map(entry => {
-        const scopes = [...entry.scopes];
-        const hasDefaultOrganizationScope = scopes.some(
-          scope => scope.scopeType === 'organization' && scope.scopeId === DEFAULT_SCOPE_ID
-        );
-        const hasDefaultTeamScope = scopes.some(
-          scope => scope.scopeType === 'team' && scope.scopeId === DEFAULT_SCOPE_ID
-        );
-        if (!hasDefaultOrganizationScope) {
-          scopes.push({
-            scopeType: 'organization',
-            scopeId: DEFAULT_SCOPE_ID,
-            role: 'member',
-            roleLabel: roleLabel('member'),
-          });
-        }
-        if (!hasDefaultTeamScope) {
-          scopes.push({
-            scopeType: 'team',
-            scopeId: DEFAULT_SCOPE_ID,
-            role: 'member',
-            roleLabel: roleLabel('member'),
-          });
-        }
-        return {
-          userId: entry.userId,
-          userEmail: entry.userEmail,
-          roles: Array.from(entry.roles.values()).sort((a, b) => a.localeCompare(b)),
-          scopes: scopes.sort((a, b) => a.scopeId.localeCompare(b.scopeId)),
-        };
-      })
+      .map(entry => ({
+        userId: entry.userId,
+        userEmail: entry.userEmail,
+        roles: Array.from(entry.roles.values()).sort((a, b) => a.localeCompare(b)),
+        scopes: [...entry.scopes].sort((a, b) => a.scopeId.localeCompare(b.scopeId)),
+      }))
       .sort((a, b) => a.userEmail.localeCompare(b.userEmail));
 
     const items = users.slice(cursor, cursor + limit);
@@ -669,20 +652,7 @@ app.get('/members', requireAuth, async c => {
         userId: acting.subject.id,
         userEmail: acting.subject.email,
         roles: [roleLabel('member')],
-        scopes: [
-          {
-            scopeType: 'organization',
-            scopeId: DEFAULT_SCOPE_ID,
-            role: 'member',
-            roleLabel: roleLabel('member'),
-          },
-          {
-            scopeType: 'team',
-            scopeId: DEFAULT_SCOPE_ID,
-            role: 'member',
-            roleLabel: roleLabel('member'),
-          },
-        ],
+        scopes: [],
       };
       if (items.length >= limit && limit > 0) {
         items[items.length - 1] = selfEntry;
@@ -744,8 +714,8 @@ app.get('/members', requireAuth, async c => {
 
 app.get('/join-options', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
-    const acting = await resolveActingContext(c, authenticatedUser, c.req.query('asUserEmail'));
+    const authContext = c.get('authContext') as AuthContext;
+    const acting = await resolveAuthContextActing(c, authContext);
     if (!acting.ok) {
       if (acting.status === 403) {
         return c.json({ success: false, error: acting.error }, 403);
@@ -776,12 +746,6 @@ app.get('/join-options', requireAuth, async c => {
       string,
       { teamId: string; organizationId?: string; memberCount: number }
     >();
-    orgMap.set(DEFAULT_SCOPE_ID, { organizationId: DEFAULT_SCOPE_ID, memberCount: 0 });
-    teamMap.set(DEFAULT_SCOPE_ID, {
-      teamId: DEFAULT_SCOPE_ID,
-      organizationId: DEFAULT_SCOPE_ID,
-      memberCount: 0,
-    });
     for (const membership of companyMemberships) {
       const organizationId =
         membership.organizationId ||
@@ -800,8 +764,7 @@ app.get('/join-options', requireAuth, async c => {
         const existingTeam = teamMap.get(teamId);
         teamMap.set(teamId, {
           teamId,
-          organizationId:
-            membership.organizationId || existingTeam?.organizationId || DEFAULT_SCOPE_ID,
+          organizationId: membership.organizationId || existingTeam?.organizationId,
           memberCount: (existingTeam?.memberCount ?? 0) + 1,
         });
       }
@@ -864,8 +827,8 @@ app.get('/join-options', requireAuth, async c => {
 
 app.get('/join-requests', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
-    const acting = await resolveActingContext(c, authenticatedUser, c.req.query('asUserEmail'));
+    const authContext = c.get('authContext') as AuthContext;
+    const acting = await resolveAuthContextActing(c, authContext);
     if (!acting.ok) {
       if (acting.status === 403) {
         return c.json({ success: false, error: acting.error }, 403);
@@ -924,8 +887,8 @@ app.get('/join-requests', requireAuth, async c => {
 
 app.get('/join-requests/pending', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
-    const acting = await resolveActingContext(c, authenticatedUser, c.req.query('asUserEmail'));
+    const authContext = c.get('authContext') as AuthContext;
+    const acting = await resolveAuthContextActing(c, authContext);
     if (!acting.ok) {
       if (acting.status === 403) {
         return c.json({ success: false, error: acting.error }, 403);
@@ -977,15 +940,14 @@ app.get('/join-requests/pending', requireAuth, async c => {
 
 app.post('/join-requests', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
     const body = await c.req.json<{
       companyId?: string;
       scopeType?: JoinRequestScopeType;
       scopeId?: string;
       organizationId?: string;
-      asUserEmail?: string;
     }>();
-    const acting = await resolveActingContext(c, authenticatedUser, body.asUserEmail);
+    const authContext = c.get('authContext') as AuthContext;
+    const acting = await resolveAuthContextActing(c, authContext);
     if (!acting.ok) {
       if (acting.status === 403) {
         return c.json({ success: false, error: acting.error }, 403);
@@ -1086,11 +1048,8 @@ app.post('/join-requests', requireAuth, async c => {
 
 app.post('/join-requests/:requestId/approve', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
-    const body = await c.req
-      .json<{ asUserEmail?: string }>()
-      .catch(() => ({}) as { asUserEmail?: string });
-    const acting = await resolveActingContext(c, authenticatedUser, body.asUserEmail);
+    const authContext = c.get('authContext') as AuthContext;
+    const acting = await resolveAuthContextActing(c, authContext);
     if (!acting.ok) {
       if (acting.status === 403) {
         return c.json({ success: false, error: acting.error }, 403);
@@ -1160,7 +1119,7 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
         ...(request.scopeType === 'organization'
           ? { organizationId: request.scopeId }
           : {
-              organizationId: request.organizationId || DEFAULT_SCOPE_ID,
+              organizationId: request.organizationId,
               teamId: request.scopeId,
             }),
         role: 'member',
@@ -1222,11 +1181,11 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
 
 app.post('/join-requests/:requestId/reject', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
     const body = await c.req
-      .json<{ reason?: string; asUserEmail?: string }>()
-      .catch(() => ({}) as { reason?: string; asUserEmail?: string });
-    const acting = await resolveActingContext(c, authenticatedUser, body.asUserEmail);
+      .json<{ reason?: string }>()
+      .catch(() => ({}) as { reason?: string });
+    const authContext = c.get('authContext') as AuthContext;
+    const acting = await resolveAuthContextActing(c, authContext);
     if (!acting.ok) {
       if (acting.status === 403) {
         return c.json({ success: false, error: acting.error }, 403);

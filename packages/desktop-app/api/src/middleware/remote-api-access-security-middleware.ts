@@ -22,6 +22,7 @@ import {
   DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
   HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX,
 } from '../utils/home-personalization-scope.js';
+import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
 /**
@@ -76,8 +77,11 @@ const REMOTE_USER_EMAIL_HEADERS = [
 const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization', 'authorization'];
 const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
 const DEMO_AGENT_ID = (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
+const DEFAULT_DEMO_DOMAIN_ROOT =
+  process.env.NODE_ENV === 'production' ? 'demo.aglit.ai' : 'localhost';
 const DEMO_DOMAIN_ROOT =
-  (process.env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() || 'demo.aglit.ai';
+  (process.env.REMOTE_DEMO_DOMAIN_ROOT || DEFAULT_DEMO_DOMAIN_ROOT).trim().toLowerCase() ||
+  DEFAULT_DEMO_DOMAIN_ROOT;
 const DEMO_ALLOWED_HOSTS = new Set([DEMO_DOMAIN_ROOT, 'localhost', '127.0.0.1', '::1']);
 const BEARER_PREFIX = 'bearer ';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
@@ -896,7 +900,30 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             (authMode === 'oauth' || authMode === 'oauth-token') &&
             cloudflareEmail === remoteUserEmail
           ) {
-            // Worker already validated OAuth - trust it
+            const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
+              email: cloudflareEmail,
+              userId:
+                (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
+              authMode,
+            });
+            if (!workerIdentityVerification.ok) {
+              const status =
+                workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+                  ? 503
+                  : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
+                      workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
+                    ? 401
+                    : 403;
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid worker identity for ${cloudflareEmail}: ${workerIdentityVerification.message}`
+              );
+              return res.status(status).json({
+                error: status === 503 ? 'Service Unavailable' : 'Unauthorized',
+                message: workerIdentityVerification.message,
+                code: workerIdentityVerification.code,
+              });
+            }
+
             req.remoteUser = {
               email: cloudflareEmail,
               id:

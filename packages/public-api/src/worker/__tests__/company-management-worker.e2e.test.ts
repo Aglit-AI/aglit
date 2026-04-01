@@ -124,6 +124,83 @@ describe('Company management worker', () => {
     expect(response.status).toBe(401);
   });
 
+  it('returns an implicit company member role for allow-listed email domains without stored memberships', async () => {
+    const env = createEnv();
+    await allowlistCompany(env, 'meridian.ai');
+    await seedUser(env, {
+      id: 'google-member',
+      userId: 'member-public',
+      email: 'allen@aglit.ai',
+    });
+
+    authState.bearerUser = {
+      id: 'member-google-sub',
+      email: 'allen@aglit.ai',
+      given_name: 'Member',
+      family_name: 'Meridian',
+    };
+
+    const response = await app.request('/me/roles', { method: 'GET', headers: authHeaders() }, env);
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      roles?: Array<{ scopeType?: string; scopeId?: string; companyId?: string; role?: string }>;
+    };
+    expect(payload.roles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scopeType: 'company',
+          scopeId: 'meridian.ai',
+          companyId: 'meridian.ai',
+          role: 'member',
+        }),
+      ])
+    );
+  });
+
+  it('pages membership reads for /me/roles without exceeding Cloudflare KV list limits', async () => {
+    const env = createEnv();
+    await seedUser(env, {
+      id: 'google-admin',
+      userId: 'admin-public',
+      email: 'admin@aglit.ai',
+    });
+    await allowlistCompany(env, 'aglit.ai');
+    await seedMembership(env, {
+      userId: 'google-admin',
+      userEmail: 'admin@aglit.ai',
+      role: 'company_admin',
+      scopeType: 'company',
+      scopeId: 'aglit.ai',
+      companyId: 'aglit.ai',
+    });
+
+    const originalList = env.USER_REGISTRY.list.bind(env.USER_REGISTRY);
+    const listSpy = jest.fn(originalList);
+    env.USER_REGISTRY.list = listSpy as typeof env.USER_REGISTRY.list;
+
+    authState.bearerUser = {
+      id: 'admin-google-sub',
+      email: 'admin@aglit.ai',
+      given_name: 'Admin',
+      family_name: 'Aglit',
+    };
+
+    const response = await app.request(
+      '/me/roles',
+      {
+        method: 'GET',
+        headers: authHeaders(),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(listSpy).toHaveBeenCalled();
+    for (const call of listSpy.mock.calls) {
+      expect((call[0]?.limit as number | undefined) ?? 0).toBeLessThanOrEqual(999);
+    }
+  });
+
   it('enforces allow-listed company domains for membership writes', async () => {
     const env = createEnv();
     await seedUser(env, {
@@ -307,7 +384,7 @@ describe('Company management worker', () => {
     expect(approvedPayload.proposal?.approvals?.[0]?.roleUsed).toBe('team_admin');
   });
 
-  it('includes default organization and team join options for every company', async () => {
+  it('does not include synthetic default organization and team join options for every company', async () => {
     const env = createEnv();
     await allowlistCompany(env, 'meridian.ai');
     await seedUser(env, {
@@ -360,14 +437,11 @@ describe('Company management worker', () => {
       organizations?: Array<{ organizationId: string }>;
       teams?: Array<{ teamId: string; organizationId?: string }>;
     };
-    expect(payload.organizations?.some(org => org.organizationId === 'Default')).toBe(true);
-    expect(payload.teams?.some(team => team.teamId === 'Default')).toBe(true);
-    expect(
-      payload.teams?.some(team => team.teamId === 'Default' && team.organizationId === 'Default')
-    ).toBe(true);
+    expect(payload.organizations?.some(org => org.organizationId === 'Default')).toBe(false);
+    expect(payload.teams?.some(team => team.teamId === 'Default')).toBe(false);
   });
 
-  it('includes implicit default team scope in company members response', async () => {
+  it('does not inject implicit default team scope in company members response', async () => {
     const env = createEnv();
     await allowlistCompany(env, 'meridian.ai');
     await seedUser(env, {
@@ -436,10 +510,10 @@ describe('Company management worker', () => {
       }>;
     };
     expect(
-      payload.users?.every(user =>
+      payload.users?.some(user =>
         user.scopes?.some(scope => scope.scopeType === 'team' && scope.scopeId === 'Default')
       )
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('includes the acting user in first page of members response', async () => {
@@ -506,10 +580,10 @@ describe('Company management worker', () => {
     const self = payload.users?.find(user => user.userEmail === 'allen@aglit.ai');
     expect(
       self?.scopes?.some(scope => scope.scopeType === 'organization' && scope.scopeId === 'Default')
-    ).toBe(true);
+    ).toBe(false);
     expect(
       self?.scopes?.some(scope => scope.scopeType === 'team' && scope.scopeId === 'Default')
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('repairs legacy membership rows to return user emails in members response', async () => {
@@ -797,155 +871,6 @@ describe('Company management worker', () => {
     expect(approvedPayload.membership?.scopeId).toBe('team-alpha');
   });
 
-  it('rejects asUserEmail impersonation for non-aglit users', async () => {
-    const env = createEnv();
-    await allowlistCompany(env, 'meridian.ai');
-    await seedUser(env, {
-      id: 'google-member',
-      userId: 'member-public',
-      email: 'allen@aglit.ai',
-    });
-    await seedUser(env, {
-      id: 'google-other',
-      userId: 'other-public',
-      email: 'allen@aglit.ai',
-    });
-    await seedUser(env, {
-      id: 'google-admin',
-      userId: 'admin-public',
-      email: 'admin@aglit.ai',
-    });
-
-    authState.bearerUser = {
-      id: 'admin-google-sub',
-      email: 'admin@aglit.ai',
-      given_name: 'Admin',
-      family_name: 'Aglit',
-    };
-    await app.request(
-      '/memberships',
-      {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          userEmail: 'allen@aglit.ai',
-          role: 'member',
-          scopeType: 'company',
-          scopeId: 'meridian.ai',
-          companyId: 'meridian.ai',
-        }),
-      },
-      env
-    );
-    await app.request(
-      '/memberships',
-      {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          userEmail: 'allen@aglit.ai',
-          role: 'member',
-          scopeType: 'company',
-          scopeId: 'meridian.ai',
-          companyId: 'meridian.ai',
-        }),
-      },
-      env
-    );
-
-    authState.bearerUser = {
-      id: 'member-google-sub',
-      email: 'allen@aglit.ai',
-      given_name: 'Member',
-      family_name: 'Meridian',
-    };
-    const response = await app.request(
-      '/join-options?companyId=meridian.ai&asUserEmail=allen@aglit.ai',
-      { method: 'GET', headers: authHeaders() },
-      env
-    );
-    expect(response.status).toBe(403);
-  });
-
-  it('allows asUserEmail impersonation for aglit users', async () => {
-    const env = createEnv();
-    await allowlistCompany(env, 'meridian.ai');
-    await seedUser(env, {
-      id: 'google-member',
-      userId: 'member-public',
-      email: 'allen@aglit.ai',
-    });
-    await seedUser(env, {
-      id: 'google-admin',
-      userId: 'admin-public',
-      email: 'admin@aglit.ai',
-    });
-
-    authState.bearerUser = {
-      id: 'admin-google-sub',
-      email: 'admin@aglit.ai',
-      given_name: 'Admin',
-      family_name: 'Aglit',
-    };
-    await app.request(
-      '/memberships',
-      {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          userEmail: 'allen@aglit.ai',
-          role: 'member',
-          scopeType: 'company',
-          scopeId: 'meridian.ai',
-          companyId: 'meridian.ai',
-        }),
-      },
-      env
-    );
-
-    const response = await app.request(
-      '/join-options?companyId=meridian.ai&asUserEmail=allen@aglit.ai',
-      { method: 'GET', headers: authHeaders() },
-      env
-    );
-    expect(response.status).toBe(200);
-    const payload = (await response.json()) as {
-      myMemberships?: Array<{ companyId?: string }>;
-    };
-    expect(payload.myMemberships?.some(m => m.companyId === 'meridian.ai')).toBe(true);
-  });
-
-  it('allows asUserEmail impersonation for non-existent users when the caller is @aglit.ai', async () => {
-    const env = createEnv();
-    await allowlistCompany(env, 'meridian.ai');
-    await seedUser(env, {
-      id: 'google-admin',
-      userId: 'admin-public',
-      email: 'admin@aglit.ai',
-    });
-
-    authState.bearerUser = {
-      id: 'admin-google-sub',
-      email: 'admin@aglit.ai',
-      given_name: 'Admin',
-      family_name: 'Aglit',
-    };
-
-    const response = await app.request(
-      '/join-options?companyId=meridian.ai&asUserEmail=allen@aglit.ai',
-      { method: 'GET', headers: authHeaders() },
-      env
-    );
-    expect(response.status).toBe(200);
-    const payload = (await response.json()) as {
-      success?: boolean;
-      myRoles?: string[];
-      myMemberships?: Array<{ companyId?: string }>;
-    };
-    expect(payload.success).toBe(true);
-    expect(payload.myRoles).toEqual([]);
-    expect(payload.myMemberships).toEqual([]);
-  });
 
   it('limits pending join-request visibility and rejection to the exact scoped admins', async () => {
     const env = createEnv();

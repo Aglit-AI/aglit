@@ -63,7 +63,6 @@ const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const HEADER_SERVER_ENCRYPTION_KEY = 'x-aglit-server-encryption-key';
 const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
-const HEADER_RESPONSE_PLAINTEXT = 'x-aglit-response-plaintext';
 const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
 
 /**
@@ -87,10 +86,46 @@ const getMainServerUrl = (): string => {
   return `http://${getMainServerHost()}:${getMainServerPort()}`;
 };
 
-const proxyPackageResourceBinary = async (res: Response, targetPath: string): Promise<void> => {
+const FORWARDED_MAIN_SERVER_REMOTE_HEADERS = [
+  'accept',
+  'authorization',
+  'x-aglit-authorization',
+  'x-aglit-user-token',
+  'x-aglit-auth-mode',
+  'x-aglit-user-email',
+  'x-aglit-user-id',
+  'x-cloudflare-oauth-email',
+  'cf-access-authenticated-user-email',
+  'x-aglit-worker-identity-version',
+  'x-aglit-worker-identity-algorithm',
+  'x-aglit-worker-identity-timestamp',
+  'x-aglit-worker-identity-nonce',
+  'x-aglit-worker-identity-signature',
+] as const;
+
+const buildMainServerProxyHeaders = (
+  req: Request,
+  base: Record<string, string> = {}
+): Record<string, string> => {
+  const headers: Record<string, string> = { ...base };
+  for (const headerName of FORWARDED_MAIN_SERVER_REMOTE_HEADERS) {
+    const value = req.get(headerName);
+    if (typeof value === 'string' && value.trim().length > 0) {
+      headers[headerName] = value.trim();
+    }
+  }
+  return headers;
+};
+
+const proxyPackageResourceBinary = async (
+  req: Request,
+  res: Response,
+  targetPath: string
+): Promise<void> => {
   const targetUrl = `${getMainServerUrl()}${targetPath}`;
   const response = await fetch(targetUrl, {
     method: 'GET',
+    headers: buildMainServerProxyHeaders(req),
   });
 
   if (!response.ok) {
@@ -927,23 +962,6 @@ const getClientInstanceId = (req: RemoteAccessRequest): string | null => {
 const getDeviceLabel = (req: RemoteAccessRequest): string | null =>
   getHeaderValue(req, HEADER_DEVICE_LABEL);
 
-const PLAINTEXT_RESPONSE_PATHS = new Set(['/agents']);
-
-const isPlaintextResponseRequested = (req: RemoteAccessRequest, isSafeMethod: boolean): boolean => {
-  if (!isSafeMethod) {
-    return false;
-  }
-  const headerValue = getHeaderValue(req, HEADER_RESPONSE_PLAINTEXT);
-  if (!headerValue) {
-    return false;
-  }
-  const normalized = headerValue.toLowerCase();
-  if (normalized !== '1' && normalized !== 'true') {
-    return false;
-  }
-  return PLAINTEXT_RESPONSE_PATHS.has(req.path);
-};
-
 interface SignatureInfo {
   nonce: string | null;
   signature: string | null;
@@ -1014,12 +1032,9 @@ const userChatCryptoMiddleware: RequestHandler = (req, res, next) => {
 
   const method = req.method.toUpperCase();
   const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-  const allowPlaintextResponse = isPlaintextResponseRequested(remoteReq, isSafeMethod);
   const remoteSessionService = container.resolve(RemoteSessionService);
 
-  if (!allowPlaintextResponse) {
-    wrapResponseEncryption(response, encryptionKey, remoteSessionService);
-  }
+  wrapResponseEncryption(response, encryptionKey, remoteSessionService);
 
   if (!isSafeMethod) {
     const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
@@ -1358,7 +1373,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const response = res as Response;
     const method = req.method.toUpperCase();
     const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-    const allowPlaintextResponse = isPlaintextResponseRequested(remoteReq, isSafeMethod);
 
     const twoFactorRequired = await resolveTwoFactorRequirement();
     if (!twoFactorRequired) {
@@ -1372,11 +1386,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         requiresTwoFactor: true,
         reason: 'challenge_required',
       });
-    }
-
-    if (allowPlaintextResponse) {
-      console.log(`🔓 [2FA] Allowing plaintext response without session (path=${req.path})`);
-      return next();
     }
 
     const remoteSessionService = container.resolve(RemoteSessionService);
@@ -1486,9 +1495,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         }
         remoteReq.encryptionKey = encryptionContext.key;
         remoteReq.encryptionKeyAlgorithm = encryptionContext.algorithm;
-        if (!allowPlaintextResponse) {
-          wrapResponseEncryption(response, encryptionContext.key, remoteSessionService);
-        }
+        wrapResponseEncryption(response, encryptionContext.key, remoteSessionService);
         if (!isSafeMethod) {
           const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
           if (!remoteSessionService.isEncryptedEnvelope(payload)) {
@@ -2263,6 +2270,187 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         res.status(500).json({
           success: false,
           error: error?.message || 'Failed to initialize session',
+        });
+      }
+    })
+  );
+
+  apiRouter.get(
+    '/chats/home-personalization',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /chats/home-personalization', async (req, res) => {
+      try {
+        const agentId = req.agentId;
+        if (!agentId || agentId.trim().length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent ID is required',
+          });
+        }
+
+        const searchParams = new URLSearchParams();
+        searchParams.set('agentId', agentId);
+
+        const scopeId =
+          typeof req.query?.scopeId === 'string' && req.query.scopeId.trim().length > 0
+            ? req.query.scopeId.trim()
+            : null;
+        const workspaceId =
+          typeof req.query?.workspaceId === 'string' && req.query.workspaceId.trim().length > 0
+            ? req.query.workspaceId.trim()
+            : null;
+
+        if (scopeId) {
+          searchParams.set('scopeId', scopeId);
+        }
+        if (workspaceId) {
+          searchParams.set('workspaceId', workspaceId);
+        }
+
+        console.log('🔎 [UserChat] Proxying home personalization', {
+          agentId,
+          workspaceId,
+          scopeId,
+          deviceId:
+            typeof req.query?.deviceId === 'string' ? req.query.deviceId.trim() || null : null,
+          remoteUserEmail: req.remoteUser?.email ?? null,
+          hasRemoteSession: Boolean(req.remoteSession),
+        });
+
+        const mainServerPort = getMainServerPort();
+        const targetUrl = `http://localhost:${mainServerPort}/chats/home-personalization?${searchParams.toString()}`;
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+        });
+
+        const contentType = response.headers.get('content-type') ?? '';
+        let data: any;
+        if (contentType.includes('application/json')) {
+          data = await response.json().catch(() => ({}));
+        } else {
+          const text = await response.text().catch(() => '');
+          data = { success: false, error: text || 'Unexpected response format' };
+        }
+
+        if (!response.ok) {
+          console.warn('⚠️ [UserChat] Home personalization proxy returned error', {
+            agentId,
+            workspaceId,
+            scopeId,
+            status: response.status,
+            statusText: response.statusText,
+            bodyPreview:
+              typeof data?.error === 'string' ? data.error : JSON.stringify(data).slice(0, 300),
+          });
+          return res.status(response.status).json(data);
+        }
+
+        console.log('✅ [UserChat] Home personalization proxy succeeded', {
+          agentId,
+          workspaceId,
+          scopeId: data?.scopeId ?? scopeId,
+          hasPersonalization: Boolean(data?.personalization),
+          backgroundCount: data?.personalization?.backgrounds?.length ?? 0,
+          musicCount: data?.personalization?.music?.length ?? 0,
+        });
+
+        res.json(data);
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to proxy home personalization:', error);
+        res.status(500).json({
+          success: false,
+          error:
+            error instanceof Error ? error.message : 'Failed to fetch home personalization',
+        });
+      }
+    })
+  );
+
+  apiRouter.get(
+    '/chats/rail-feed',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /chats/rail-feed', async (req, res) => {
+      try {
+        const agentId = req.agentId;
+        if (!agentId || agentId.trim().length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'Agent ID is required',
+          });
+        }
+
+        const searchParams = new URLSearchParams();
+        searchParams.set('agentId', agentId);
+
+        const workspaceId =
+          typeof req.query?.workspaceId === 'string' && req.query.workspaceId.trim().length > 0
+            ? req.query.workspaceId.trim()
+            : null;
+        if (workspaceId) {
+          searchParams.set('workspaceId', workspaceId);
+        }
+
+        console.log('🔎 [UserChat] Proxying rail feed', {
+          agentId,
+          workspaceId,
+          deviceId:
+            typeof req.query?.deviceId === 'string' ? req.query.deviceId.trim() || null : null,
+          remoteUserEmail: req.remoteUser?.email ?? null,
+          hasRemoteSession: Boolean(req.remoteSession),
+        });
+
+        const mainServerPort = getMainServerPort();
+        const targetUrl = `http://localhost:${mainServerPort}/chats/rail-feed?${searchParams.toString()}`;
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+        });
+
+        const contentType = response.headers.get('content-type') ?? '';
+        let data: any;
+        if (contentType.includes('application/json')) {
+          data = await response.json().catch(() => ({}));
+        } else {
+          const text = await response.text().catch(() => '');
+          data = { success: false, error: text || 'Unexpected response format' };
+        }
+
+        if (!response.ok) {
+          console.warn('⚠️ [UserChat] Rail feed proxy returned error', {
+            agentId,
+            workspaceId,
+            status: response.status,
+            statusText: response.statusText,
+            bodyPreview:
+              typeof data?.error === 'string' ? data.error : JSON.stringify(data).slice(0, 300),
+          });
+          return res.status(response.status).json(data);
+        }
+
+        console.log('✅ [UserChat] Rail feed proxy succeeded', {
+          agentId,
+          workspaceId,
+          scopeId: data?.scopeId ?? null,
+          taskItemCount: Array.isArray(data?.taskItems) ? data.taskItems.length : 0,
+          useWorkspaceTaskRailOnly: data?.useWorkspaceTaskRailOnly === true,
+          backgroundCount: data?.personalization?.backgrounds?.length ?? 0,
+        });
+
+        res.json(data);
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to proxy rail feed:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to load rail feed',
+          personalization: null,
+          taskItems: [],
         });
       }
     })
@@ -3369,9 +3557,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
           const response = await fetch(targetUrl, {
             method: 'GET',
-            headers: {
+            headers: buildMainServerProxyHeaders(req, {
               Accept: 'application/json',
-            },
+            }),
           });
 
           const contentType = response.headers.get('content-type') ?? '';
@@ -3437,9 +3625,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           }`;
           const response = await fetch(targetUrl, {
             method: 'GET',
-            headers: {
+            headers: buildMainServerProxyHeaders(req, {
               Accept: 'application/json',
-            },
+            }),
           });
 
           const contentType = response.headers.get('content-type') ?? '';
@@ -3479,10 +3667,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           const targetUrl = `${getMainServerUrl()}/system/package-resources/references/sync-server`;
           const response = await fetch(targetUrl, {
             method: 'POST',
-            headers: {
+            headers: buildMainServerProxyHeaders(req, {
               Accept: 'application/json',
               'Content-Type': 'application/json',
-            },
+            }),
             body: JSON.stringify(req.body ?? {}),
           });
 
@@ -3550,9 +3738,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
           const response = await fetch(targetUrl, {
             method: 'GET',
-            headers: {
+            headers: buildMainServerProxyHeaders(req, {
               Accept: 'application/json',
-            },
+            }),
           });
 
           const contentType = response.headers.get('content-type') ?? '';
@@ -3610,7 +3798,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             });
           }
 
-          await proxyPackageResourceBinary(res, buildTargetPath(req));
+          await proxyPackageResourceBinary(req, res, buildTargetPath(req));
         } catch (error) {
           console.error(`❌ [UserChat] Failed to proxy ${metricName}:`, error);
           res.status(500).json({

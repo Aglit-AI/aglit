@@ -23,6 +23,7 @@ interface Env {
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   REMOTE_DEMO_DOMAIN_ROOT?: string;
+  DEV_APP_HOST?: string;
   DEBUG?: string;
   SUBDOMAIN_ANALYTICS?: AnalyticsEngineDataset;
 }
@@ -45,8 +46,34 @@ const DEMO_HASH_COOKIE_NAME = 'aglit_demo_hash';
 const DEMO_HASH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24;
 const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 
+const getDefaultDemoDomainRoot = (env: Env): string =>
+  env.ENVIRONMENT === 'production' ? 'demo.aglit.ai' : 'localhost';
+
+const getLocalRemoteWorkspaceRuntimeOrigin = (): string => 'http://localhost:49218';
+const getLocalPublicApiOrigin = (): string => 'http://localhost:8787';
+const getLocalDesktopViteOrigin = (): string => 'http://localhost:5174';
+
 const getDemoDomainRoot = (env: Env): string =>
-  (env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() || 'demo.aglit.ai';
+  (env.REMOTE_DEMO_DOMAIN_ROOT || getDefaultDemoDomainRoot(env)).trim().toLowerCase() ||
+  getDefaultDemoDomainRoot(env);
+
+const getAppHostOrigin = (env: Env): string => {
+  if (env.ENVIRONMENT === 'production') {
+    return 'https://app.aglit.ai';
+  }
+  const devAllowedOrigins = typeof (env as Env & { DEV_ALLOWED_ORIGINS?: string }).DEV_ALLOWED_ORIGINS === 'string'
+    ? (env as Env & { DEV_ALLOWED_ORIGINS?: string }).DEV_ALLOWED_ORIGINS!
+        .split(',')
+        .map(entry => entry.trim())
+        .filter(Boolean)
+    : [];
+  const configuredHost =
+    devAllowedOrigins.find(origin => origin.includes(':6173')) || (env.DEV_APP_HOST || 'localhost:6173').trim();
+  if (/^https?:\/\//i.test(configuredHost)) {
+    return configuredHost.replace(/\/$/, '');
+  }
+  return `http://${configuredHost.replace(/\/$/, '')}`;
+};
 
 const normalizeSubdomainHash = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
@@ -157,8 +184,14 @@ const resolveSubdomainHash = (
   const demoDomainRoot = getDemoDomainRoot(env);
   const normalizedHost = hostname.trim().toLowerCase();
   const demoHostSuffix = `.${demoDomainRoot}`;
+  const isLocalDevRootAlias =
+    env.ENVIRONMENT !== 'production' &&
+    (normalizedHost === 'aglit.ai' ||
+      normalizedHost === 'localhost' ||
+      normalizedHost === '127.0.0.1' ||
+      normalizedHost === '::1');
 
-  if (normalizedHost === demoDomainRoot) {
+  if (normalizedHost === demoDomainRoot || isLocalDevRootAlias) {
     const queryHash = normalizeSubdomainHash(url.searchParams.get(DEMO_HASH_QUERY_PARAM));
     if (queryHash) {
       return {
@@ -227,8 +260,18 @@ const resolveSubdomainHash = (
   };
 };
 
-const buildDemoHashCookie = (subdomainHash: string): string =>
-  `${DEMO_HASH_COOKIE_NAME}=${encodeURIComponent(subdomainHash)}; Path=/; Max-Age=${DEMO_HASH_COOKIE_MAX_AGE_SECONDS}; Secure; HttpOnly; SameSite=Lax`;
+const buildDemoHashCookie = (subdomainHash: string, env: Env): string => {
+  const attributes = [
+    `Path=/`,
+    `Max-Age=${DEMO_HASH_COOKIE_MAX_AGE_SECONDS}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (env.ENVIRONMENT === 'production') {
+    attributes.push('Secure');
+  }
+  return `${DEMO_HASH_COOKIE_NAME}=${encodeURIComponent(subdomainHash)}; ${attributes.join('; ')}`;
+};
 
 // Logging utility function
 function logEvent(c: any, eventType: string, data: any) {
@@ -283,20 +326,25 @@ app.use('*', async (c, next) => {
 
 const RESERVED_PUBLIC_HOSTS = new Set(['app', 'api', 'demo', 'store', 'www']);
 
-const extractWorkspaceSubdomainCandidate = (hostname: string): string | null => {
+const extractWorkspaceSubdomainCandidate = (hostname: string, env: Env): string | null => {
   const normalizedHost = hostname.trim().toLowerCase();
-  if (!normalizedHost.endsWith('.aglit.ai')) {
-    return null;
+  const candidateHosts = ['.aglit.ai'];
+  if (env.ENVIRONMENT !== 'production') {
+    candidateHosts.push(`.${getDemoDomainRoot(env)}`);
   }
-  const labels = normalizedHost.split('.');
-  if (labels.length !== 3) {
-    return null;
+
+  for (const suffix of candidateHosts) {
+    if (!normalizedHost.endsWith(suffix)) {
+      continue;
+    }
+    const candidate = normalizedHost.slice(0, -suffix.length);
+    if (!candidate || candidate.includes('.') || RESERVED_PUBLIC_HOSTS.has(candidate)) {
+      return null;
+    }
+    return candidate;
   }
-  const candidate = labels[0];
-  if (!candidate || RESERVED_PUBLIC_HOSTS.has(candidate)) {
-    return null;
-  }
-  return candidate;
+
+  return null;
 };
 
 const shouldInjectWorkspaceScope = (pathname: string): boolean => {
@@ -306,9 +354,103 @@ const shouldInjectWorkspaceScope = (pathname: string): boolean => {
   return pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/');
 };
 
-const buildWorkspaceProxyUrl = (url: URL, record: WorkspaceSubdomainRecord): URL => {
+const extractWorkspaceIdFromWorkspacePath = (pathname: string): string | null => {
+  if (pathname !== '/workspaces' && !pathname.startsWith('/workspaces/')) {
+    return null;
+  }
+  const suffix = pathname.slice('/workspaces'.length).replace(/^\/+/, '');
+  if (!suffix) {
+    return null;
+  }
+  const workspaceId = suffix.split('/')[0]?.trim() || '';
+  return workspaceId ? decodeURIComponent(workspaceId) : null;
+};
+
+const resolveWorkspaceRuntimeContext = (
+  requestUrl: URL,
+  headers: Headers
+): {
+  workspaceId: string | null;
+  deviceId: string | null;
+} => {
+  const workspaceIdFromQuery = requestUrl.searchParams.get('workspaceId')?.trim() || null;
+  const deviceIdFromQuery = requestUrl.searchParams.get('deviceId')?.trim() || null;
+  if (workspaceIdFromQuery && deviceIdFromQuery) {
+    return {
+      workspaceId: workspaceIdFromQuery,
+      deviceId: deviceIdFromQuery,
+    };
+  }
+
+  const cookieHeader = headers.get('cookie');
+  const cookieDeviceId = parseCookie(cookieHeader, 'aglit_chat_device_id');
+  const referer = headers.get('referer');
+  if (!referer) {
+    return {
+      workspaceId: workspaceIdFromQuery,
+      deviceId: deviceIdFromQuery || cookieDeviceId,
+    };
+  }
+
+  try {
+    const refererUrl = new URL(referer, requestUrl);
+    return {
+      workspaceId:
+        workspaceIdFromQuery || extractWorkspaceIdFromWorkspacePath(refererUrl.pathname) || null,
+      deviceId:
+        deviceIdFromQuery ||
+        refererUrl.searchParams.get('deviceId')?.trim() ||
+        cookieDeviceId ||
+        null,
+    };
+  } catch {
+    return {
+      workspaceId: workspaceIdFromQuery,
+      deviceId: deviceIdFromQuery || cookieDeviceId,
+    };
+  }
+};
+
+const shouldProxyDemoRequestViaAppHost = (pathname: string): boolean => {
+  if (pathname === '/' || pathname.length === 0) {
+    return true;
+  }
+
+  return (
+    pathname.startsWith('/api') ||
+    pathname.startsWith('/auth') ||
+    pathname.startsWith('/remote-access/public') ||
+    pathname.startsWith('/remote-access/workspaces') ||
+    pathname.startsWith('/remote-access/user/desktop') ||
+    pathname === '/remote-access/user/api/session/sync' ||
+    pathname.startsWith('/agents') ||
+    pathname.startsWith('/chats') ||
+    pathname.startsWith('/models')
+  );
+};
+
+const shouldProxyDemoRequestViaDesktopVite = (pathname: string): boolean => {
+  if (pathname.startsWith('/@vite')) {
+    return true;
+  }
+  if (pathname.startsWith('/@react-refresh')) {
+    return true;
+  }
+  if (pathname.startsWith('/@fs/')) {
+    return true;
+  }
+  if (pathname.startsWith('/src/')) {
+    return true;
+  }
+  if (pathname.startsWith('/node_modules/')) {
+    return true;
+  }
+  return pathname === '/logo-icon.png' || pathname === '/aglit-splash-screen.mp4';
+};
+
+const buildWorkspaceProxyUrl = (url: URL, record: WorkspaceSubdomainRecord, env: Env): URL => {
   const targetPath = url.pathname === '/' ? '/remote-access/public' : url.pathname;
-  const proxyUrl = new URL(`https://app.aglit.ai${targetPath}`);
+  const proxyUrl = new URL(`${getAppHostOrigin(env)}${targetPath}`);
   proxyUrl.search = url.search;
   if (shouldInjectWorkspaceScope(targetPath)) {
     if (!proxyUrl.searchParams.has('workspaceId')) {
@@ -319,6 +461,64 @@ const buildWorkspaceProxyUrl = (url: URL, record: WorkspaceSubdomainRecord): URL
     }
   }
   return proxyUrl;
+};
+
+const buildDemoAppProxyUrl = (url: URL, env: Env, headers: Headers): URL => {
+  if (
+    env.ENVIRONMENT !== 'production' &&
+    (url.pathname === '/remote-access/user/api/session/sync' ||
+      url.pathname === '/remote-access/public/api/session/sync' ||
+      url.pathname === '/session/sync')
+  ) {
+    const proxyUrl = new URL(`${getLocalPublicApiOrigin()}${url.pathname}`);
+    proxyUrl.search = url.search;
+    return proxyUrl;
+  }
+
+  const proxyUrl = new URL(`${getAppHostOrigin(env)}${url.pathname}`);
+  proxyUrl.search = url.search;
+  if (url.pathname.startsWith('/remote-access/workspaces/')) {
+    const workspaceContext = resolveWorkspaceRuntimeContext(url, headers);
+    if (workspaceContext.workspaceId && !proxyUrl.searchParams.has('workspaceId')) {
+      proxyUrl.searchParams.set('workspaceId', workspaceContext.workspaceId);
+    }
+    if (workspaceContext.deviceId && !proxyUrl.searchParams.has('deviceId')) {
+      proxyUrl.searchParams.set('deviceId', workspaceContext.deviceId);
+    }
+  }
+  return proxyUrl;
+};
+
+const buildDesktopViteProxyUrl = (url: URL): URL => {
+  const proxyUrl = new URL(`${getLocalDesktopViteOrigin()}${url.pathname}`);
+  proxyUrl.search = url.search;
+  return proxyUrl;
+};
+
+const isLocalWorkspaceRuntimeFallbackEligible = (_url: URL, env: Env): boolean => {
+  if (env.ENVIRONMENT === 'production') {
+    return false;
+  }
+
+  return _url.pathname === '/workspaces' || _url.pathname.startsWith('/workspaces/');
+};
+
+const buildLocalWorkspaceRuntimeProxyUrl = (url: URL): URL => {
+  const proxyUrl = new URL(`${getLocalRemoteWorkspaceRuntimeOrigin()}${url.pathname}`);
+  proxyUrl.search = url.search;
+  return proxyUrl;
+};
+
+const buildProxyRequest = (url: URL, request: Request, originalHost: string): Request => {
+  const headers = new Headers(request.headers);
+  headers.set('x-forwarded-host', originalHost);
+  headers.set('x-original-host', originalHost);
+  return new Request(url.toString(), {
+    method: request.method,
+    headers,
+    body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+    redirect: 'manual',
+  });
 };
 
 // Health check endpoint
@@ -335,7 +535,13 @@ app.get('/health', async c => {
 app.all('*', async c => {
   const startTime = Date.now();
   const url = new URL(c.req.url);
-  const hostname = url.hostname;
+  const requestHostHeader =
+    c.req.header('x-forwarded-host') ?? c.req.header('host') ?? c.req.header('Host') ?? url.host;
+  const requestHostWithPort = requestHostHeader
+    .split(',')
+    .map(entry => entry.trim())
+    .find(Boolean) || url.host;
+  const hostname = requestHostWithPort.replace(/:\d+$/, '').trim().toLowerCase() || url.hostname;
   const demoDomainRoot = getDemoDomainRoot(c.env as Env);
 
   // Exclude app.aglit.ai - let Cloudflare Pages handle it
@@ -368,14 +574,14 @@ app.all('*', async c => {
     ip: c.req.header('cf-connecting-ip'),
   });
 
-  const workspaceSubdomainCandidate = extractWorkspaceSubdomainCandidate(hostname);
+  const workspaceSubdomainCandidate = extractWorkspaceSubdomainCandidate(hostname, c.env as Env);
   if (workspaceSubdomainCandidate) {
     const workspaceSubdomainService = c.get('workspaceSubdomainService');
     const workspaceRecord = await workspaceSubdomainService.getBySubdomain(
       workspaceSubdomainCandidate
     );
     if (workspaceRecord) {
-      const proxyUrl = buildWorkspaceProxyUrl(url, workspaceRecord);
+      const proxyUrl = buildWorkspaceProxyUrl(url, workspaceRecord, c.env as Env);
       logEvent(c, 'WORKSPACE_SUBDOMAIN_FOUND', {
         hostname,
         subdomainHash: workspaceRecord.subdomain,
@@ -383,7 +589,7 @@ app.all('*', async c => {
         proxyUrl: proxyUrl.toString(),
       });
 
-      const proxiedRequest = new Request(proxyUrl.toString(), c.req.raw);
+      const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
       return fetch(proxiedRequest);
     }
   }
@@ -423,6 +629,30 @@ app.all('*', async c => {
     source: resolved.source,
   });
 
+  if (shouldProxyDemoRequestViaAppHost(url.pathname)) {
+    const proxyUrl = buildDemoAppProxyUrl(url, c.env as Env, c.req.raw.headers);
+    logEvent(c, 'DEMO_APP_PROXY', {
+      hostname,
+      subdomainHash,
+      proxyUrl: proxyUrl.toString(),
+    });
+
+    const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
+    return fetch(proxiedRequest);
+  }
+
+  if ((c.env as Env).ENVIRONMENT !== 'production' && shouldProxyDemoRequestViaDesktopVite(url.pathname)) {
+    const proxyUrl = buildDesktopViteProxyUrl(url);
+    logEvent(c, 'DEMO_DESKTOP_VITE_PROXY', {
+      hostname,
+      subdomainHash,
+      proxyUrl: proxyUrl.toString(),
+    });
+
+    const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
+    return fetch(proxiedRequest);
+  }
+
   // Look up subdomain registration
   try {
     const storage = c.get('storage');
@@ -432,6 +662,32 @@ app.all('*', async c => {
     );
 
     if (!registration) {
+      if (isLocalWorkspaceRuntimeFallbackEligible(url, c.env as Env)) {
+        const localWorkspaceProxyUrl = buildLocalWorkspaceRuntimeProxyUrl(url);
+        logEvent(c, 'LOCAL_WORKSPACE_RUNTIME_FALLBACK', {
+          hostname,
+          subdomainHash,
+          proxyUrl: localWorkspaceProxyUrl.toString(),
+        });
+
+        const proxiedRequest = buildProxyRequest(
+          localWorkspaceProxyUrl,
+          c.req.raw,
+          requestHostWithPort
+        );
+        const response = await fetch(proxiedRequest);
+        const responseHeaders = new Headers(response.headers);
+        normalizeProxiedSetCookies(responseHeaders);
+        if (resolved.source === 'demo-query') {
+          responseHeaders.append('set-cookie', buildDemoHashCookie(subdomainHash, c.env as Env));
+        }
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: responseHeaders,
+        });
+      }
+
       logEvent(c, 'SUBDOMAIN_NOT_FOUND', {
         hostname,
         subdomainHash,
@@ -614,8 +870,8 @@ app.all('*', async c => {
         } else {
           // This is an internal redirect - rewrite to use subdomain
           const rewrittenLocationUrl = new URL(locationHeader, proxyUrl);
-          rewrittenLocationUrl.protocol = 'https:';
-          rewrittenLocationUrl.host = hostname;
+          rewrittenLocationUrl.protocol = url.protocol;
+          rewrittenLocationUrl.host = requestHostWithPort;
           if (
             hostname === demoDomainRoot &&
             !rewrittenLocationUrl.searchParams.has(DEMO_HASH_QUERY_PARAM)
@@ -635,8 +891,11 @@ app.all('*', async c => {
       }
     }
 
-    if (hostname === demoDomainRoot && resolved.source === 'demo-query') {
-      responseHeaders.append('set-cookie', buildDemoHashCookie(subdomainHash));
+    if (
+      resolved.source === 'demo-query' &&
+      (hostname === demoDomainRoot || (c.env as Env).ENVIRONMENT !== 'production')
+    ) {
+      responseHeaders.append('set-cookie', buildDemoHashCookie(subdomainHash, c.env as Env));
     }
 
     logEvent(c, 'REQUEST_COMPLETE', {

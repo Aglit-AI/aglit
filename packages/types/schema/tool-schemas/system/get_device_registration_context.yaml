@@ -1,0 +1,53 @@
+$defs:
+  P1SystemGetDeviceRegistrationContextInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_device_registration_context
+        description: Load the current user, local device status, registrations, and manageable company scopes for remote device registration.
+      companyId:
+        type: string
+        description: Optional company id to load scope options for, including Aglit employee access to arbitrary accounts.
+      includeCompanyOverviews:
+        type: boolean
+        description: When false, skip company overview lookups and return only roles and current registrations.
+  P1SystemGetDeviceRegistrationContextOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get_device_registration_context
+      success:
+        type: boolean
+      currentUser:
+        type: object
+      localDevice:
+        type: object
+      registrations:
+        type: array
+        items:
+          type: object
+      roles:
+        type: array
+        items:
+          type: object
+      manageableCompanyIds:
+        type: array
+        items:
+          type: string
+      companyOverviews:
+        type: array
+        items:
+          type: object
+      availableScopes:
+        type: array
+        items:
+          type: object
+    required:
+      - action
+      - success
+    additionalProperties: true

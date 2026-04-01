@@ -83,6 +83,31 @@ const getMainServerHost = (): string => {
   return '127.0.0.1';
 };
 const getMainServerUrl = (): string => `http://${getMainServerHost()}:${getMainServerPort()}`;
+const FORWARDED_MAIN_SERVER_REMOTE_HEADERS = [
+  'x-aglit-chat-reference',
+  'x-aglit-public-chat-key',
+  'x-aglit-api-key',
+  'x-aglit-scoped-chat-reference',
+  'x-aglit-session-owner',
+  'x-aglit-public-chat-session',
+  'x-aglit-remote-session',
+  'x-aglit-remote-session-token',
+  'cookie',
+] as const;
+
+const buildMainServerProxyHeaders = (
+  req: Request,
+  base: Record<string, string> = {}
+): Record<string, string> => {
+  const headers: Record<string, string> = { ...base };
+  for (const headerName of FORWARDED_MAIN_SERVER_REMOTE_HEADERS) {
+    const value = req.get(headerName);
+    if (typeof value === 'string' && value.trim().length > 0) {
+      headers[headerName] = value.trim();
+    }
+  }
+  return headers;
+};
 
 const proxyDesktopSessionRequest = async (
   req: RemoteAccessRequest,
@@ -721,10 +746,15 @@ const readTrimmedQueryString = (value: unknown): string | undefined => {
 const getTrimmedQueryParam = (req: RemoteAccessRequest, key: string): string | undefined =>
   readTrimmedQueryString(req.query?.[key]);
 
-const proxyPackageResourceBinary = async (res: Response, targetPath: string): Promise<void> => {
+const proxyPackageResourceBinary = async (
+  req: Request,
+  res: Response,
+  targetPath: string
+): Promise<void> => {
   const targetUrl = `${getMainServerUrl()}${targetPath}`;
   const response = await fetch(targetUrl, {
     method: 'GET',
+    headers: buildMainServerProxyHeaders(req),
   });
 
   if (!response.ok) {
@@ -2916,7 +2946,7 @@ export function createRemoteAccessScopedChatRouters(
             });
           }
 
-          await proxyPackageResourceBinary(res, buildTargetPath(req));
+          await proxyPackageResourceBinary(req, res, buildTargetPath(req));
         } catch (error) {
           console.error(`❌ [PublicChat] Failed to proxy ${metricName}:`, error);
           res.status(500).json({
@@ -2972,6 +3002,7 @@ export function createRemoteAccessScopedChatRouters(
         }
 
         await proxyPackageResourceBinary(
+          req,
           res,
           `/system/package-resources/references/${encodeURIComponent(requestedReferenceId)}/icon`
         );

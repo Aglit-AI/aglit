@@ -28,6 +28,7 @@ import {
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
 import { getRemoteInfraConfig } from '../config/remote-config';
+import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
 
 const USER_CHAT_ENABLED = getRemoteInfraConfig().features.userChatEnabled;
 
@@ -94,6 +95,42 @@ export function createPushNotificationRouter(
       res.status(401).json({
         success: false,
         error: 'Unauthorized: missing Cloudflare authentication headers',
+      });
+      return;
+    }
+
+    const authMode = req.headers['x-aglit-auth-mode'];
+    const normalizedAuthMode =
+      typeof authMode === 'string'
+        ? authMode.trim().toLowerCase()
+        : Array.isArray(authMode)
+          ? authMode[0]?.trim().toLowerCase()
+          : null;
+    if (normalizedAuthMode !== 'oauth' && normalizedAuthMode !== 'oauth-token') {
+      res.status(401).json({
+        success: false,
+        error: 'Unauthorized: signed worker identity is required',
+      });
+      return;
+    }
+
+    const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
+      email: email.toLowerCase(),
+      userId: (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
+      authMode: normalizedAuthMode,
+    });
+    if (!workerIdentityVerification.ok) {
+      const status =
+        workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+          ? 503
+          : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
+              workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
+            ? 401
+            : 403;
+      res.status(status).json({
+        success: false,
+        error: workerIdentityVerification.message,
+        code: workerIdentityVerification.code,
       });
       return;
     }

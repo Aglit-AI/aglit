@@ -7,6 +7,10 @@ import type { Plugin } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const remoteAccessTarget =
+  process.env.REMOTE_CHAT_URL ||
+  process.env.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN ||
+  `http://localhost:${process.env.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'}`;
 
 function appHtmlPlugin(): Plugin {
   return {
@@ -19,6 +23,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/@') ||
           url.startsWith('/node_modules') ||
           url.startsWith('/api') ||
+          url.startsWith('/workspaces') ||
           url.startsWith('/remote-access') ||
           url.startsWith('/agents') ||
           url.startsWith('/chats') ||
@@ -104,17 +109,46 @@ export default defineConfig(({ mode }) => ({
         // Rewrite cookie domain from localhost:8787 to localhost:6173 for session cookies
         cookieDomainRewrite: { '*': '' },
       },
+      '/auth': {
+        target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
+        cookieDomainRewrite: { '*': '' },
+      },
+      '/remote-access/user/api/session/sync': {
+        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
+        cookieDomainRewrite: { '*': '' },
+      },
+      '/workspaces': {
+        target: 'http://localhost:8788',
+        changeOrigin: true,
+        secure: false,
+        cookieDomainRewrite: { '*': '' },
+        headers: {
+          'x-forwarded-host': 'localhost:8788',
+          'x-original-host': 'localhost:8788',
+        },
+      },
       // Proxy remote-access routes for Anywhere Access chat
       // Set REMOTE_CHAT_URL env var to override
       // ws: true enables WebSocket upgrade proxying for /voice/ws
       '/remote-access/user': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: remoteAccessTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/public': {
+        target: remoteAccessTarget,
+        changeOrigin: true,
+        secure: false,
+        ws: true,
+        cookieDomainRewrite: { '*': '' },
+      },
+      '/remote-access/workspaces': {
         target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
         changeOrigin: true,
         secure: false,
@@ -150,6 +184,11 @@ export default defineConfig(({ mode }) => ({
     alias: {
       '@': '/src',
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
+      '@aglit-ai/types/generated/public-api-types': resolve(
+        __dirname,
+        '../types/src/generated/public-api-types.ts'
+      ),
+      '@aglit-ai/public-api-client': resolve(__dirname, '../public-api-client/src/index.ts'),
     },
   },
   define: {
@@ -177,7 +216,7 @@ export default defineConfig(({ mode }) => ({
     }),
   },
   optimizeDeps: {
-    include: ['@aglit-ai/types'],
+    exclude: ['@aglit-ai/types', '@aglit-ai/public-api-client'],
     force: true, // Always re-optimize deps to prevent stale cache issues
   },
 }));

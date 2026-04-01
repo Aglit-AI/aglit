@@ -930,6 +930,10 @@ export class ToolTool extends BaseAgentBuilderTool {
           continue;
         }
 
+        if (toolId === 'p1_approvals') {
+          continue;
+        }
+
         if (tool.requiresAuth) {
           const oauthProviderId = await toolsProviderService.getOAuthProviderIdForTool(tool.name);
           const connection = oauthProviderId

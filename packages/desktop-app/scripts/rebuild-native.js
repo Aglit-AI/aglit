@@ -83,7 +83,11 @@ function main() {
 
   // electron-rebuild expects the project directory (it will locate node_modules + package.json beneath).
   const moduleDir = PROJECT_ROOT;
-  const whichModules = 'better-sqlite3,node-pty,sharp';
+  // Rebuild the Electron-sensitive native modules here and manage sharp separately below.
+  // electron-rebuild currently descends into a nested @xenova/transformers copy of sharp,
+  // which fails local dev boot on macOS even though the top-level sharp package can be
+  // fixed and validated by the post-step install:sharp flow.
+  const whichModules = 'better-sqlite3,node-pty';
 
   console.log(`[rebuild-native] Electron version: ${electronVersion}`);
   console.log(`[rebuild-native] Module dir: ${moduleDir}`);

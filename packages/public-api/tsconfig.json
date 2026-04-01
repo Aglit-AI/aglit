@@ -15,7 +15,11 @@
     "forceConsistentCasingInFileNames": true,
     "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
-    "types": ["@cloudflare/workers-types", "node", "jest"]
+    "types": ["@cloudflare/workers-types", "node", "jest"],
+    "baseUrl": ".",
+    "paths": {
+      "@aglit-ai/types/generated/*": ["../types/dist/generated/*"]
+    }
   },
   "include": ["src/**/*"],
   "exclude": [

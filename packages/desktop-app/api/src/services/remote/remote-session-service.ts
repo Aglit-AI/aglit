@@ -759,12 +759,11 @@ export class RemoteSessionService {
       };
     }
 
-    const serverEncryptionKeys = this.generateServerEncryptionKeyPair(encryptionKeyAlgorithm);
-
     // Successful verification
     challenge.status = 'verified';
     challenge.verifiedAt = this.now();
     challenge.code = null;
+    const serverEncryptionKeys = this.generateServerEncryptionKeyPair(encryptionKeyAlgorithm);
 
     // Revoke any existing active sessions for the same device fingerprint
     for (const session of this.sessions.values()) {
@@ -784,13 +783,11 @@ export class RemoteSessionService {
     const summary = this.inferUserAgentSummary(context.userAgent) ?? challenge.userAgentSummary;
     const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? challenge.userAgent ?? null;
     const normalizedIp = this.normalizeIpAddress(context.ipAddress ?? challenge.ipAddress ?? null);
-
     const location = this.lookupLocationForIp(normalizedIp);
 
     // Validate signing public key if provided
     let validatedSigningKey: string | null = null;
     let validatedKeyAlgorithm: SigningKeyAlgorithm | null = null;
-
     if (context.signingPublicKey) {
       const algorithm = context.signingKeyAlgorithm ?? 'Ed25519';
       if (this.isValidSigningPublicKey(context.signingPublicKey, algorithm)) {

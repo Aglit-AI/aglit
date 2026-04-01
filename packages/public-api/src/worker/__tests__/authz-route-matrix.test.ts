@@ -10,6 +10,10 @@ const WORKER_ROUTE_SOURCES = [
     filename: 'company-management-worker.ts',
   },
   {
+    worker: 'spoof-management-worker',
+    filename: 'spoof-management-worker.ts',
+  },
+  {
     worker: 'user-management-worker',
     filename: 'user-management-worker.ts',
   },

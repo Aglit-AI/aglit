@@ -1,0 +1,2105 @@
+openapi: 3.1.0
+info:
+  title: Aglit Public API
+  version: 1.0.0
+  description: Schema-backed route manifest for the Aglit public API worker.
+servers:
+  - url: https://app.aglit.ai
+    description: Production public API origin
+  - url: http://localhost:8787
+    description: Local development public API origin
+paths:
+  /{userId}/agents/{agentId}:
+    delete:
+      operationId: delete_userId_agents_agentId
+      summary: DELETE /{userId}/agents/{agentId}
+      description: Schema entry for DELETE /{userId}/agents/{agentId}.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_userId_agents_agentId
+      summary: GET /{userId}/agents/{agentId}
+      description: Schema entry for GET /{userId}/agents/{agentId}.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_userId_agents_agentId
+      summary: PUT /{userId}/agents/{agentId}
+      description: Schema entry for PUT /{userId}/agents/{agentId}.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /{userId}/agents/{agentId}/info:
+    delete:
+      operationId: delete_userId_agents_agentId_info
+      summary: DELETE /{userId}/agents/{agentId}/info
+      description: Schema entry for DELETE /{userId}/agents/{agentId}/info.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_userId_agents_agentId_info
+      summary: GET /{userId}/agents/{agentId}/info
+      description: Schema entry for GET /{userId}/agents/{agentId}/info.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_userId_agents_agentId_info
+      summary: PUT /{userId}/agents/{agentId}/info
+      description: Schema entry for PUT /{userId}/agents/{agentId}/info.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /{userId}/agents/{agentId}/picture:
+    get:
+      operationId: get_userId_agents_agentId_picture
+      summary: GET /{userId}/agents/{agentId}/picture
+      description: Schema entry for GET /{userId}/agents/{agentId}/picture.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_userId_agents_agentId_picture
+      summary: PUT /{userId}/agents/{agentId}/picture
+      description: Schema entry for PUT /{userId}/agents/{agentId}/picture.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/aglits/proposals:
+    get:
+      operationId: get_api_companies_aglits_proposals
+      summary: GET /api/companies/aglits/proposals
+      description: Schema entry for GET /api/companies/aglits/proposals.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_companies_aglits_proposals
+      summary: POST /api/companies/aglits/proposals
+      description: Schema entry for POST /api/companies/aglits/proposals.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/aglits/proposals/{proposalId}/approve:
+    post:
+      operationId: post_api_companies_aglits_proposals_proposalId_approve
+      summary: POST /api/companies/aglits/proposals/{proposalId}/approve
+      description: Schema entry for POST /api/companies/aglits/proposals/{proposalId}/approve.
+      parameters:
+        - name: proposalId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/aglits/proposals/{proposalId}/reject:
+    post:
+      operationId: post_api_companies_aglits_proposals_proposalId_reject
+      summary: POST /api/companies/aglits/proposals/{proposalId}/reject
+      description: Schema entry for POST /api/companies/aglits/proposals/{proposalId}/reject.
+      parameters:
+        - name: proposalId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/join-options:
+    get:
+      operationId: get_api_companies_join_options
+      summary: GET /api/companies/join-options
+      description: Schema entry for GET /api/companies/join-options.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/join-requests:
+    get:
+      operationId: get_api_companies_join_requests
+      summary: GET /api/companies/join-requests
+      description: Schema entry for GET /api/companies/join-requests.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_companies_join_requests
+      summary: POST /api/companies/join-requests
+      description: Schema entry for POST /api/companies/join-requests.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/join-requests/{requestId}/approve:
+    post:
+      operationId: post_api_companies_join_requests_requestId_approve
+      summary: POST /api/companies/join-requests/{requestId}/approve
+      description: Schema entry for POST /api/companies/join-requests/{requestId}/approve.
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/join-requests/{requestId}/reject:
+    post:
+      operationId: post_api_companies_join_requests_requestId_reject
+      summary: POST /api/companies/join-requests/{requestId}/reject
+      description: Schema entry for POST /api/companies/join-requests/{requestId}/reject.
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/join-requests/pending:
+    get:
+      operationId: get_api_companies_join_requests_pending
+      summary: GET /api/companies/join-requests/pending
+      description: Schema entry for GET /api/companies/join-requests/pending.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/me/roles:
+    get:
+      operationId: get_api_companies_me_roles
+      summary: GET /api/companies/me/roles
+      description: Schema entry for GET /api/companies/me/roles.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/members:
+    get:
+      operationId: get_api_companies_members
+      summary: GET /api/companies/members
+      description: Schema entry for GET /api/companies/members.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/companies/memberships:
+    post:
+      operationId: post_api_companies_memberships
+      summary: POST /api/companies/memberships
+      description: Schema entry for POST /api/companies/memberships.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/demo-requests:
+    post:
+      operationId: post_api_demo_requests
+      summary: POST /api/demo-requests
+      description: Schema entry for POST /api/demo-requests.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/spoof/current:
+    delete:
+      operationId: delete_api_spoof_current
+      summary: DELETE /api/spoof/current
+      description: Schema entry for DELETE /api/spoof/current.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_api_spoof_current
+      summary: GET /api/spoof/current
+      description: Schema entry for GET /api/spoof/current.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_spoof_current
+      summary: POST /api/spoof/current
+      description: Schema entry for POST /api/spoof/current.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/subscriptions/cancel:
+    post:
+      operationId: post_api_subscriptions_cancel
+      summary: POST /api/subscriptions/cancel
+      description: Schema entry for POST /api/subscriptions/cancel.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/subscriptions/checkout:
+    post:
+      operationId: post_api_subscriptions_checkout
+      summary: POST /api/subscriptions/checkout
+      description: Schema entry for POST /api/subscriptions/checkout.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/subscriptions/receipts:
+    get:
+      operationId: get_api_subscriptions_receipts
+      summary: GET /api/subscriptions/receipts
+      description: Schema entry for GET /api/subscriptions/receipts.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/subscriptions/status:
+    get:
+      operationId: get_api_subscriptions_status
+      summary: GET /api/subscriptions/status
+      description: Schema entry for GET /api/subscriptions/status.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/subscriptions/upgrade:
+    post:
+      operationId: post_api_subscriptions_upgrade
+      summary: POST /api/subscriptions/upgrade
+      description: Schema entry for POST /api/subscriptions/upgrade.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/subscriptions/webhook:
+    get:
+      operationId: get_api_subscriptions_webhook
+      summary: GET /api/subscriptions/webhook
+      description: Schema entry for GET /api/subscriptions/webhook.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_subscriptions_webhook
+      summary: POST /api/subscriptions/webhook
+      description: Schema entry for POST /api/subscriptions/webhook.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/{userId}/agents/{agentId}:
+    delete:
+      operationId: delete_api_users_userId_agents_agentId
+      summary: DELETE /api/users/{userId}/agents/{agentId}
+      description: Schema entry for DELETE /api/users/{userId}/agents/{agentId}.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_api_users_userId_agents_agentId
+      summary: GET /api/users/{userId}/agents/{agentId}
+      description: Schema entry for GET /api/users/{userId}/agents/{agentId}.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_api_users_userId_agents_agentId
+      summary: PUT /api/users/{userId}/agents/{agentId}
+      description: Schema entry for PUT /api/users/{userId}/agents/{agentId}.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/{userId}/agents/{agentId}/info:
+    delete:
+      operationId: delete_api_users_userId_agents_agentId_info
+      summary: DELETE /api/users/{userId}/agents/{agentId}/info
+      description: Schema entry for DELETE /api/users/{userId}/agents/{agentId}/info.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_api_users_userId_agents_agentId_info
+      summary: GET /api/users/{userId}/agents/{agentId}/info
+      description: Schema entry for GET /api/users/{userId}/agents/{agentId}/info.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_api_users_userId_agents_agentId_info
+      summary: PUT /api/users/{userId}/agents/{agentId}/info
+      description: Schema entry for PUT /api/users/{userId}/agents/{agentId}/info.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/{userId}/agents/{agentId}/picture:
+    get:
+      operationId: get_api_users_userId_agents_agentId_picture
+      summary: GET /api/users/{userId}/agents/{agentId}/picture
+      description: Schema entry for GET /api/users/{userId}/agents/{agentId}/picture.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_api_users_userId_agents_agentId_picture
+      summary: PUT /api/users/{userId}/agents/{agentId}/picture
+      description: Schema entry for PUT /api/users/{userId}/agents/{agentId}/picture.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/auth/email/demo-eligibility:
+    post:
+      operationId: post_api_users_auth_email_demo_eligibility
+      summary: POST /api/users/auth/email/demo-eligibility
+      description: Schema entry for POST /api/users/auth/email/demo-eligibility.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/auth/email/request-code:
+    post:
+      operationId: post_api_users_auth_email_request_code
+      summary: POST /api/users/auth/email/request-code
+      description: Schema entry for POST /api/users/auth/email/request-code.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/auth/email/verify-code:
+    post:
+      operationId: post_api_users_auth_email_verify_code
+      summary: POST /api/users/auth/email/verify-code
+      description: Schema entry for POST /api/users/auth/email/verify-code.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/create-with-oauth:
+    post:
+      operationId: post_api_users_create_with_oauth
+      summary: POST /api/users/create-with-oauth
+      description: Schema entry for POST /api/users/create-with-oauth.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me:
+    delete:
+      operationId: delete_api_users_me
+      summary: DELETE /api/users/me
+      description: Schema entry for DELETE /api/users/me.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_api_users_me
+      summary: GET /api/users/me
+      description: Schema entry for GET /api/users/me.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_api_users_me
+      summary: PUT /api/users/me
+      description: Schema entry for PUT /api/users/me.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/session-transfer:
+    get:
+      operationId: get_api_users_me_session_transfer
+      summary: GET /api/users/me/session-transfer
+      description: Schema entry for GET /api/users/me/session-transfer.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/agents:
+    get:
+      operationId: get_api_users_me_agents
+      summary: GET /api/users/me/agents
+      description: Schema entry for GET /api/users/me/agents.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/agents/{agentId}/tools/execute:
+    post:
+      operationId: post_api_users_me_agents_agentId_tools_execute
+      summary: POST /api/users/me/agents/{agentId}/tools/execute
+      description: Schema entry for POST /api/users/me/agents/{agentId}/tools/execute.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/workspaces:
+    get:
+      operationId: get_api_users_me_workspaces
+      summary: GET /api/users/me/workspaces
+      description: Schema entry for GET /api/users/me/workspaces.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/aglits/company-allowlist:
+    get:
+      operationId: get_api_users_me_aglits_company_allowlist
+      summary: GET /api/users/me/aglits/company-allowlist
+      description: Schema entry for GET /api/users/me/aglits/company-allowlist.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_users_me_aglits_company_allowlist
+      summary: POST /api/users/me/aglits/company-allowlist
+      description: Schema entry for POST /api/users/me/aglits/company-allowlist.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/aglits/references:
+    get:
+      operationId: get_api_users_me_aglits_references
+      summary: GET /api/users/me/aglits/references
+      description: Schema entry for GET /api/users/me/aglits/references.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_users_me_aglits_references
+      summary: POST /api/users/me/aglits/references
+      description: Schema entry for POST /api/users/me/aglits/references.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/aglits/references/{workspaceId}:
+    delete:
+      operationId: delete_api_users_me_aglits_references_workspaceId
+      summary: DELETE /api/users/me/aglits/references/{workspaceId}
+      description: Schema entry for DELETE /api/users/me/aglits/references/{workspaceId}.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_api_users_me_aglits_references_workspaceId
+      summary: PUT /api/users/me/aglits/references/{workspaceId}
+      description: Schema entry for PUT /api/users/me/aglits/references/{workspaceId}.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/aglits/references/{workspaceId}/artifact:
+    get:
+      operationId: get_api_users_me_aglits_references_workspaceId_artifact
+      summary: GET /api/users/me/aglits/references/{workspaceId}/artifact
+      description: Schema entry for GET /api/users/me/aglits/references/{workspaceId}/artifact.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_api_users_me_aglits_references_workspaceId_artifact
+      summary: PUT /api/users/me/aglits/references/{workspaceId}/artifact
+      description: Schema entry for PUT /api/users/me/aglits/references/{workspaceId}/artifact.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/aglits/references/{workspaceId}/history:
+    get:
+      operationId: get_api_users_me_aglits_references_workspaceId_history
+      summary: GET /api/users/me/aglits/references/{workspaceId}/history
+      description: Schema entry for GET /api/users/me/aglits/references/{workspaceId}/history.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/aglits/references/{workspaceId}/refresh:
+    post:
+      operationId: post_api_users_me_aglits_references_workspaceId_refresh
+      summary: POST /api/users/me/aglits/references/{workspaceId}/refresh
+      description: Schema entry for POST /api/users/me/aglits/references/{workspaceId}/refresh.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/chats:
+    get:
+      operationId: get_api_users_me_chats
+      summary: GET /api/users/me/chats
+      description: Schema entry for GET /api/users/me/chats.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/chats/{sessionId}:
+    get:
+      operationId: get_api_users_me_chats_sessionId
+      summary: GET /api/users/me/chats/{sessionId}
+      description: Schema entry for GET /api/users/me/chats/{sessionId}.
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/chats/search:
+    get:
+      operationId: get_api_users_me_chats_search
+      summary: GET /api/users/me/chats/search
+      description: Schema entry for GET /api/users/me/chats/search.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/computer-metrics:
+    get:
+      operationId: get_api_users_me_computer_metrics
+      summary: GET /api/users/me/computer-metrics
+      description: Schema entry for GET /api/users/me/computer-metrics.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/default-workspace:
+    get:
+      operationId: get_api_users_me_default_workspace
+      summary: GET /api/users/me/default-workspace
+      description: Schema entry for GET /api/users/me/default-workspace.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/delete-account:
+    post:
+      operationId: post_api_users_me_delete_account
+      summary: POST /api/users/me/delete-account
+      description: Schema entry for POST /api/users/me/delete-account.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/demo-eligibility:
+    get:
+      operationId: get_api_users_me_demo_eligibility
+      summary: GET /api/users/me/demo-eligibility
+      description: Schema entry for GET /api/users/me/demo-eligibility.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/devices:
+    get:
+      operationId: get_api_users_me_devices
+      summary: GET /api/users/me/devices
+      description: Schema entry for GET /api/users/me/devices.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_users_me_devices
+      summary: POST /api/users/me/devices
+      description: Schema entry for POST /api/users/me/devices.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/devices/{deviceId}:
+    delete:
+      operationId: delete_api_users_me_devices_deviceId
+      summary: DELETE /api/users/me/devices/{deviceId}
+      description: Schema entry for DELETE /api/users/me/devices/{deviceId}.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/devices/scoped:
+    delete:
+      operationId: delete_api_users_me_devices_scoped
+      summary: DELETE /api/users/me/devices/scoped
+      description: Schema entry for DELETE /api/users/me/devices/scoped.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_users_me_devices_scoped
+      summary: POST /api/users/me/devices/scoped
+      description: Schema entry for POST /api/users/me/devices/scoped.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/devices/scoped/scope:
+    delete:
+      operationId: delete_api_users_me_devices_scoped_scope
+      summary: DELETE /api/users/me/devices/scoped/scope
+      description: Schema entry for DELETE /api/users/me/devices/scoped/scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_api_users_me_devices_scoped_scope
+      summary: GET /api/users/me/devices/scoped/scope
+      description: Schema entry for GET /api/users/me/devices/scoped/scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_users_me_devices_scoped_scope
+      summary: POST /api/users/me/devices/scoped/scope
+      description: Schema entry for POST /api/users/me/devices/scoped/scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/devices/scoped/scope/registrations:
+    get:
+      operationId: get_api_users_me_devices_scoped_scope_registrations
+      summary: GET /api/users/me/devices/scoped/scope/registrations
+      description: Schema entry for GET /api/users/me/devices/scoped/scope/registrations.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/logout:
+    post:
+      operationId: post_api_users_me_logout
+      summary: POST /api/users/me/logout
+      description: Schema entry for POST /api/users/me/logout.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/provider-models:
+    get:
+      operationId: get_api_users_me_provider_models
+      summary: GET /api/users/me/provider-models
+      description: Schema entry for GET /api/users/me/provider-models.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/provider-settings:
+    get:
+      operationId: get_api_users_me_provider_settings
+      summary: GET /api/users/me/provider-settings
+      description: Schema entry for GET /api/users/me/provider-settings.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_api_users_me_provider_settings
+      summary: PUT /api/users/me/provider-settings
+      description: Schema entry for PUT /api/users/me/provider-settings.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/devices:
+    get:
+      operationId: get_api_users_me_push_devices
+      summary: GET /api/users/me/push/devices
+      description: Schema entry for GET /api/users/me/push/devices.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_users_me_push_devices
+      summary: POST /api/users/me/push/devices
+      description: Schema entry for POST /api/users/me/push/devices.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/devices/{deviceId}:
+    delete:
+      operationId: delete_api_users_me_push_devices_deviceId
+      summary: DELETE /api/users/me/push/devices/{deviceId}
+      description: Schema entry for DELETE /api/users/me/push/devices/{deviceId}.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/diagnostic:
+    post:
+      operationId: post_api_users_me_push_diagnostic
+      summary: POST /api/users/me/push/diagnostic
+      description: Schema entry for POST /api/users/me/push/diagnostic.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/send:
+    post:
+      operationId: post_api_users_me_push_send
+      summary: POST /api/users/me/push/send
+      description: Schema entry for POST /api/users/me/push/send.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/remote-access:
+    delete:
+      operationId: delete_api_users_me_remote_access
+      summary: DELETE /api/users/me/remote-access
+      description: Schema entry for DELETE /api/users/me/remote-access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_api_users_me_remote_access
+      summary: GET /api/users/me/remote-access
+      description: Schema entry for GET /api/users/me/remote-access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_users_me_remote_access
+      summary: POST /api/users/me/remote-access
+      description: Schema entry for POST /api/users/me/remote-access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/oauth/meta/exchange:
+    post:
+      operationId: post_api_users_oauth_meta_exchange
+      summary: POST /api/users/oauth/meta/exchange
+      description: Schema entry for POST /api/users/oauth/meta/exchange.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/oauth/microsoft/client-config:
+    get:
+      operationId: get_api_users_oauth_microsoft_client_config
+      summary: GET /api/users/oauth/microsoft/client-config
+      description: Schema entry for GET /api/users/oauth/microsoft/client-config.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/oauth/x/client-config:
+    get:
+      operationId: get_api_users_oauth_x_client_config
+      summary: GET /api/users/oauth/x/client-config
+      description: Schema entry for GET /api/users/oauth/x/client-config.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/oauth/x/request-token:
+    get:
+      operationId: get_api_users_oauth_x_request_token
+      summary: GET /api/users/oauth/x/request-token
+      description: Schema entry for GET /api/users/oauth/x/request-token.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/refresh-token:
+    post:
+      operationId: post_api_users_refresh_token
+      summary: POST /api/users/refresh-token
+      description: Schema entry for POST /api/users/refresh-token.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/telemetry:
+    post:
+      operationId: post_api_users_telemetry
+      summary: POST /api/users/telemetry
+      description: Schema entry for POST /api/users/telemetry.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /auth/apple/callback:
+    post:
+      operationId: post_auth_apple_callback
+      summary: POST /auth/apple/callback
+      description: Schema entry for POST /auth/apple/callback.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /auth/email/demo-eligibility:
+    post:
+      operationId: post_auth_email_demo_eligibility
+      summary: POST /auth/email/demo-eligibility
+      description: Schema entry for POST /auth/email/demo-eligibility.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /auth/email/request-code:
+    post:
+      operationId: post_auth_email_request_code
+      summary: POST /auth/email/request-code
+      description: Schema entry for POST /auth/email/request-code.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /auth/email/verify-code:
+    post:
+      operationId: post_auth_email_verify_code
+      summary: POST /auth/email/verify-code
+      description: Schema entry for POST /auth/email/verify-code.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /create-with-oauth:
+    post:
+      operationId: post_create_with_oauth
+      summary: POST /create-with-oauth
+      description: Schema entry for POST /create-with-oauth.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /health:
+    get:
+      operationId: get_health
+      summary: GET /health
+      description: Schema entry for GET /health.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me:
+    delete:
+      operationId: delete_me
+      summary: DELETE /me
+      description: Schema entry for DELETE /me.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_me
+      summary: GET /me
+      description: Schema entry for GET /me.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_me
+      summary: PUT /me
+      description: Schema entry for PUT /me.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/agents:
+    get:
+      operationId: get_me_agents
+      summary: GET /me/agents
+      description: Schema entry for GET /me/agents.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/agents/{agentId}/tools/execute:
+    post:
+      operationId: post_me_agents_agentId_tools_execute
+      summary: POST /me/agents/{agentId}/tools/execute
+      description: Schema entry for POST /me/agents/{agentId}/tools/execute.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/workspaces:
+    get:
+      operationId: get_me_workspaces
+      summary: GET /me/workspaces
+      description: Schema entry for GET /me/workspaces.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/aglits/company-allowlist:
+    get:
+      operationId: get_me_aglits_company_allowlist
+      summary: GET /me/aglits/company-allowlist
+      description: Schema entry for GET /me/aglits/company-allowlist.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_me_aglits_company_allowlist
+      summary: POST /me/aglits/company-allowlist
+      description: Schema entry for POST /me/aglits/company-allowlist.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/aglits/references:
+    get:
+      operationId: get_me_aglits_references
+      summary: GET /me/aglits/references
+      description: Schema entry for GET /me/aglits/references.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_me_aglits_references
+      summary: POST /me/aglits/references
+      description: Schema entry for POST /me/aglits/references.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/session-transfer:
+    get:
+      operationId: get_me_session_transfer
+      summary: GET /me/session-transfer
+      description: Schema entry for GET /me/session-transfer.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/aglits/references/{workspaceId}:
+    delete:
+      operationId: delete_me_aglits_references_workspaceId
+      summary: DELETE /me/aglits/references/{workspaceId}
+      description: Schema entry for DELETE /me/aglits/references/{workspaceId}.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_me_aglits_references_workspaceId
+      summary: PUT /me/aglits/references/{workspaceId}
+      description: Schema entry for PUT /me/aglits/references/{workspaceId}.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/aglits/references/{workspaceId}/artifact:
+    get:
+      operationId: get_me_aglits_references_workspaceId_artifact
+      summary: GET /me/aglits/references/{workspaceId}/artifact
+      description: Schema entry for GET /me/aglits/references/{workspaceId}/artifact.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_me_aglits_references_workspaceId_artifact
+      summary: PUT /me/aglits/references/{workspaceId}/artifact
+      description: Schema entry for PUT /me/aglits/references/{workspaceId}/artifact.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/aglits/references/{workspaceId}/history:
+    get:
+      operationId: get_me_aglits_references_workspaceId_history
+      summary: GET /me/aglits/references/{workspaceId}/history
+      description: Schema entry for GET /me/aglits/references/{workspaceId}/history.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/aglits/references/{workspaceId}/refresh:
+    post:
+      operationId: post_me_aglits_references_workspaceId_refresh
+      summary: POST /me/aglits/references/{workspaceId}/refresh
+      description: Schema entry for POST /me/aglits/references/{workspaceId}/refresh.
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/chats:
+    get:
+      operationId: get_me_chats
+      summary: GET /me/chats
+      description: Schema entry for GET /me/chats.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/chats/{sessionId}:
+    get:
+      operationId: get_me_chats_sessionId
+      summary: GET /me/chats/{sessionId}
+      description: Schema entry for GET /me/chats/{sessionId}.
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/chats/search:
+    get:
+      operationId: get_me_chats_search
+      summary: GET /me/chats/search
+      description: Schema entry for GET /me/chats/search.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/computer-metrics:
+    get:
+      operationId: get_me_computer_metrics
+      summary: GET /me/computer-metrics
+      description: Schema entry for GET /me/computer-metrics.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/default-workspace:
+    get:
+      operationId: get_me_default_workspace
+      summary: GET /me/default-workspace
+      description: Schema entry for GET /me/default-workspace.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/delete-account:
+    post:
+      operationId: post_me_delete_account
+      summary: POST /me/delete-account
+      description: Schema entry for POST /me/delete-account.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/demo-eligibility:
+    get:
+      operationId: get_me_demo_eligibility
+      summary: GET /me/demo-eligibility
+      description: Schema entry for GET /me/demo-eligibility.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/devices:
+    get:
+      operationId: get_me_devices
+      summary: GET /me/devices
+      description: Schema entry for GET /me/devices.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_me_devices
+      summary: POST /me/devices
+      description: Schema entry for POST /me/devices.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/devices/{deviceId}:
+    delete:
+      operationId: delete_me_devices_deviceId
+      summary: DELETE /me/devices/{deviceId}
+      description: Schema entry for DELETE /me/devices/{deviceId}.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/devices/scoped:
+    delete:
+      operationId: delete_me_devices_scoped
+      summary: DELETE /me/devices/scoped
+      description: Schema entry for DELETE /me/devices/scoped.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_me_devices_scoped
+      summary: POST /me/devices/scoped
+      description: Schema entry for POST /me/devices/scoped.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/devices/scoped/scope:
+    delete:
+      operationId: delete_me_devices_scoped_scope
+      summary: DELETE /me/devices/scoped/scope
+      description: Schema entry for DELETE /me/devices/scoped/scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_me_devices_scoped_scope
+      summary: GET /me/devices/scoped/scope
+      description: Schema entry for GET /me/devices/scoped/scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_me_devices_scoped_scope
+      summary: POST /me/devices/scoped/scope
+      description: Schema entry for POST /me/devices/scoped/scope.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/devices/scoped/scope/registrations:
+    get:
+      operationId: get_me_devices_scoped_scope_registrations
+      summary: GET /me/devices/scoped/scope/registrations
+      description: Schema entry for GET /me/devices/scoped/scope/registrations.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/logout:
+    post:
+      operationId: post_me_logout
+      summary: POST /me/logout
+      description: Schema entry for POST /me/logout.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/provider-models:
+    get:
+      operationId: get_me_provider_models
+      summary: GET /me/provider-models
+      description: Schema entry for GET /me/provider-models.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/provider-settings:
+    get:
+      operationId: get_me_provider_settings
+      summary: GET /me/provider-settings
+      description: Schema entry for GET /me/provider-settings.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    put:
+      operationId: put_me_provider_settings
+      summary: PUT /me/provider-settings
+      description: Schema entry for PUT /me/provider-settings.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/push/devices:
+    get:
+      operationId: get_me_push_devices
+      summary: GET /me/push/devices
+      description: Schema entry for GET /me/push/devices.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_me_push_devices
+      summary: POST /me/push/devices
+      description: Schema entry for POST /me/push/devices.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/push/devices/{deviceId}:
+    delete:
+      operationId: delete_me_push_devices_deviceId
+      summary: DELETE /me/push/devices/{deviceId}
+      description: Schema entry for DELETE /me/push/devices/{deviceId}.
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/push/diagnostic:
+    post:
+      operationId: post_me_push_diagnostic
+      summary: POST /me/push/diagnostic
+      description: Schema entry for POST /me/push/diagnostic.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/push/send:
+    post:
+      operationId: post_me_push_send
+      summary: POST /me/push/send
+      description: Schema entry for POST /me/push/send.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/remote-access:
+    delete:
+      operationId: delete_me_remote_access
+      summary: DELETE /me/remote-access
+      description: Schema entry for DELETE /me/remote-access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    get:
+      operationId: get_me_remote_access
+      summary: GET /me/remote-access
+      description: Schema entry for GET /me/remote-access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_me_remote_access
+      summary: POST /me/remote-access
+      description: Schema entry for POST /me/remote-access.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /oauth/meta/exchange:
+    post:
+      operationId: post_oauth_meta_exchange
+      summary: POST /oauth/meta/exchange
+      description: Schema entry for POST /oauth/meta/exchange.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /oauth/microsoft/client-config:
+    get:
+      operationId: get_oauth_microsoft_client_config
+      summary: GET /oauth/microsoft/client-config
+      description: Schema entry for GET /oauth/microsoft/client-config.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /oauth/x/client-config:
+    get:
+      operationId: get_oauth_x_client_config
+      summary: GET /oauth/x/client-config
+      description: Schema entry for GET /oauth/x/client-config.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /oauth/x/request-token:
+    get:
+      operationId: get_oauth_x_request_token
+      summary: GET /oauth/x/request-token
+      description: Schema entry for GET /oauth/x/request-token.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /refresh-token:
+    post:
+      operationId: post_refresh_token
+      summary: POST /refresh-token
+      description: Schema entry for POST /refresh-token.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /telemetry:
+    post:
+      operationId: post_telemetry
+      summary: POST /telemetry
+      description: Schema entry for POST /telemetry.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+components:
+  schemas:
+    GenericObject:
+      type: object
+      additionalProperties: true

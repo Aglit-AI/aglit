@@ -2171,6 +2171,22 @@ if (envPreset === 'development' && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
 
+if (
+  app?.commandLine &&
+  parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false)
+) {
+  // Keep Chromium from backgrounding/occluding the renderer when the explicit
+  // "disable background throttling" escape hatch is enabled.
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  if (process.platform === 'win32') {
+    app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  }
+  console.log(
+    '[Performance] Disabled Chromium renderer backgrounding due to AGLIT_DISABLE_BACKGROUND_THROTTLING=1'
+  );
+}
+
 // Reset remote config cache to pick up newly loaded env vars
 // This must happen BEFORE any code calls getManagementApiBaseUrl()
 resetRemoteInfraConfigCache();
@@ -2876,6 +2892,11 @@ function focusMainApplicationWindow(options?: { forceReveal?: boolean }): void {
   }
   logMacDockState('focusMainApplicationWindow:before');
   if (mainWindow) {
+    try {
+      mainWindow.setFocusable(true);
+    } catch {
+      // Ignore platform/builds that do not support focusable toggles.
+    }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
@@ -6364,6 +6385,9 @@ async function initializeServices() {
         if (
           req.path.startsWith('/api/') ||
           req.path.startsWith('/mcp/') ||
+          req.path.startsWith('/remote-access/user/api/') ||
+          req.path.startsWith('/remote-access/workspaces/api/') ||
+          req.path.startsWith('/remote-access/public/api/') ||
           req.path.startsWith('/agents/') ||
           req.path.startsWith('/chats/') ||
           req.path.startsWith('/health') ||
@@ -7554,6 +7578,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   mainWindow.once('show', () => {
     appendStartupProfile('browserWindow_show');
     logMacDockState('mainWindow:show');
+    try {
+      mainWindow?.setFocusable(true);
+    } catch {
+      // Ignore unsupported platforms/builds.
+    }
     setMainWindowBackgroundThrottling(false, 'show');
   });
 
@@ -7564,6 +7593,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   mainWindow.on('focus', () => {
     logMacDockState('mainWindow:focus');
+    try {
+      mainWindow?.setFocusable(true);
+    } catch {
+      // Ignore unsupported platforms/builds.
+    }
     setMainWindowBackgroundThrottling(false, 'focus');
   });
 
@@ -7577,6 +7611,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   mainWindow.on('restore', () => {
+    try {
+      mainWindow?.setFocusable(true);
+    } catch {
+      // Ignore unsupported platforms/builds.
+    }
     setMainWindowBackgroundThrottling(false, 'restore');
   });
 
@@ -8190,18 +8229,22 @@ if (shouldStartElectronApp) {
             if (uploadData && uploadData.bytes) {
               let payloadStr = uploadData.bytes.toString('utf8');
               const desktopPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
-              payloadStr = payloadStr.replace(
-                new RegExp(`http://localhost:${desktopPort}/`, 'g'),
-                'https://aglit.ai/'
-              );
-              payloadStr = payloadStr.replace(
-                new RegExp(`http://localhost:${desktopPort}`, 'g'),
-                'https://aglit.ai'
-              );
-              payloadStr = payloadStr.replace(
-                new RegExp(`localhost:${desktopPort}`, 'g'),
-                'aglit.ai'
-              );
+              const loopbackOrigins = [
+                `http://localhost:${desktopPort}`,
+                `http://127.0.0.1:${desktopPort}`,
+              ];
+              for (const loopbackOrigin of loopbackOrigins) {
+                const escapedOrigin = loopbackOrigin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const originPattern = new RegExp(`${escapedOrigin}/`, 'g');
+                const bareOriginPattern = new RegExp(escapedOrigin, 'g');
+                const bareHostPattern = new RegExp(
+                  loopbackOrigin.replace(/^https?:\/\//, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                  'g'
+                );
+                payloadStr = payloadStr.replace(originPattern, 'https://aglit.ai/');
+                payloadStr = payloadStr.replace(bareOriginPattern, 'https://aglit.ai');
+                payloadStr = payloadStr.replace(bareHostPattern, 'aglit.ai');
+              }
 
               try {
                 const payload = JSON.parse(payloadStr);
@@ -8248,8 +8291,12 @@ if (shouldStartElectronApp) {
           delete responseHeaders['Access-Control-Allow-Methods'];
           delete responseHeaders['Access-Control-Allow-Headers'];
           delete responseHeaders['Access-Control-Allow-Credentials'];
+          const requestOrigin =
+            details.requestHeaders?.Origin ||
+            details.requestHeaders?.origin ||
+            null;
           responseHeaders['Access-Control-Allow-Origin'] = [
-            `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
+            requestOrigin || `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
           ];
           responseHeaders['Access-Control-Allow-Methods'] = [
             'GET, POST, PUT, PATCH, DELETE, OPTIONS',
@@ -9038,6 +9085,11 @@ if (shouldStartElectronApp) {
     logMacDockState('app:activate:before');
 
     if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.setFocusable(true);
+      } catch {
+        // Ignore unsupported platforms/builds.
+      }
       mainWindow.show();
       mainWindow.focus();
     } else if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {

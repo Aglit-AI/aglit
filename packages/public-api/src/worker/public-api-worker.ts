@@ -12,6 +12,7 @@ import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
+import spoofManagementApp from './spoof-management-worker';
 import storeApp from './agent-store-worker';
 import {
   PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG,
@@ -106,6 +107,7 @@ const ALLOWED_ORIGINS = [
   'http://localhost:8788',
   'http://localhost:49117',
   'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174',
   'http://127.0.0.1:6173',
   'http://127.0.0.1:7173',
   'http://127.0.0.1:8787',
@@ -361,6 +363,7 @@ function escapeHtml(text: string): string {
 app.route('/', userManagementApp);
 app.route('/api/users', userManagementApp);
 app.route('/api/companies', companyManagementApp);
+app.route('/api/spoof', spoofManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/subdomains', subdomainManagementApp);
 app.route('/api/push', pushNotificationApp);
@@ -531,10 +534,18 @@ validatePublicApiRouteSpecCoverage({
     },
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
-      routes: companyManagementApp.routes,
+      routes: userManagementApp.routes,
     },
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[2],
+      routes: companyManagementApp.routes,
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[3],
+      routes: spoofManagementApp.routes,
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[4],
       routes: subscriptionManagementApp.routes,
     },
   ],

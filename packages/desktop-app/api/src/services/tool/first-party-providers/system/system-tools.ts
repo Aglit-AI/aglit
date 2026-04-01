@@ -154,6 +154,7 @@ import { MusicTool } from './tools/music-tool';
 import { VideoTool } from './tools/video-tool';
 import { AvatarTool } from './tools/avatar-tool';
 import { DeviceTool } from './tools/device-tool';
+import { DeviceRegistrationTool } from './tools/device-registration-tool';
 import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
 import { OfficeTool } from './tools/office-tool';
 import { PhotosTool } from './tools/photos-tool';
@@ -377,6 +378,7 @@ export class SystemToolsProvider {
   private photosTool: PhotosTool;
   private profileTool: ProfileTool;
   private deviceTool: DeviceTool;
+  private deviceRegistrationTool: DeviceRegistrationTool;
 
   // Consolidated tools
   // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
@@ -470,6 +472,7 @@ export class SystemToolsProvider {
     this.photosTool = new PhotosTool();
     this.profileTool = new ProfileTool();
     this.deviceTool = new DeviceTool();
+    this.deviceRegistrationTool = new DeviceRegistrationTool();
 
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -626,6 +629,9 @@ export class SystemToolsProvider {
         switch (action) {
           case 'list_tools':
             return this.listToolsTool.execute(args, context);
+          case 'get_device_registration_context':
+          case 'register_device':
+            return this.deviceRegistrationTool.execute(args, context);
           case 'view_action_input_schema':
             return this.handleViewActionInputSchema(args, context);
           case 'get_system_prompt':

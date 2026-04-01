@@ -16,6 +16,7 @@ import {
   createDesktopPublicApiClient,
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
+import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
 
 /**
  * Extended request interface with authenticated user session
@@ -63,11 +64,31 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       // Check if request comes from Cloudflare Worker (which already validated OAuth)
-      const cloudflareEmail = req.headers['x-cloudflare-oauth-email'] as string;
+      const cloudflareEmail = req.headers['x-cloudflare-oauth-email'] as string | undefined;
+      const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
 
-      if (cloudflareEmail) {
-        // Trust the Cloudflare Worker's authentication
-        req.userEmail = cloudflareEmail;
+      if (cloudflareEmail && (authMode === 'oauth' || authMode === 'oauth-token')) {
+        const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
+          email: cloudflareEmail.trim().toLowerCase(),
+          userId: (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
+          authMode,
+        });
+        if (!workerIdentityVerification.ok) {
+          const status =
+            workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+              ? 503
+              : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
+                  workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
+                ? 401
+                : 403;
+          return res.status(status).json({
+            error: status === 503 ? 'Service Unavailable' : 'Unauthorized',
+            message: workerIdentityVerification.message,
+            code: workerIdentityVerification.code,
+          });
+        }
+
+        req.userEmail = workerIdentityVerification.claims.email;
         // Don't set userId - let the handler look it up by email
         return next();
       }

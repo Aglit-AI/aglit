@@ -1927,7 +1927,7 @@ describe('package-resources router pointer mode', () => {
 
         expect(fetchMock).toHaveBeenCalledTimes(2);
         const effectiveFetchUrl = String(fetchMock.mock.calls[1]?.[0] || '');
-        expect(effectiveFetchUrl).toContain('https://app.aglit.ai/api/users/me/aglits');
+        expect(effectiveFetchUrl).toContain('https://app.aglit.ai/api/users/me/workspaces');
       } finally {
         (global as any).fetch = originalFetch;
         if (originalPublicApiBaseUrl === undefined) {
@@ -2109,7 +2109,7 @@ describe('package-resources router pointer mode', () => {
 
         expect(fetchMock).toHaveBeenCalledTimes(2);
         const effectiveFetchUrl = String(fetchMock.mock.calls[1]?.[0] || '');
-        expect(effectiveFetchUrl).toContain('http://localhost:8787/api/users/me/aglits');
+        expect(effectiveFetchUrl).toContain('http://localhost:8787/api/users/me/workspaces');
       } finally {
         (global as any).fetch = originalFetch;
         if (originalPublicApiBaseUrl === undefined) {
@@ -2438,7 +2438,7 @@ describe('package-resources router pointer mode', () => {
           statusText: 'OK',
         };
       }
-      if (url.includes('/users/me/aglits')) {
+      if (url.includes('/users/me/workspaces')) {
         effectiveFetchCount += 1;
         const effectiveReferences =
           effectiveFetchCount >= 2
@@ -2706,7 +2706,7 @@ describe('package-resources router pointer mode', () => {
       expect(result.ran).toBe(true);
       expect(result.syncedServerReferences).toBe(0);
       expect(
-        fetchMock.mock.calls.some(call => String(call[0] || '').includes('/users/me/aglits'))
+        fetchMock.mock.calls.some(call => String(call[0] || '').includes('/users/me/workspaces'))
       ).toBe(false);
 
       const stored = await storage.get('package-resources', 'reference:ws_server_pkg_auto');

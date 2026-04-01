@@ -2776,6 +2776,19 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       }, 250);
     };
 
+    if (shouldPreventMainFocus) {
+      // Failsafe: if overlay shutdown stalls, never leave the main window in a
+      // non-focusable state for more than a short period.
+      setTimeout(() => {
+        if (mainWindow.isDestroyed()) return;
+        try {
+          mainWindow.setFocusable(true);
+        } catch {
+          // Ignore.
+        }
+      }, 1500);
+    }
+
     if (sessionIdOrKey) {
       // Just close the overlay - do NOT restore dialog in main app
       // Pass skipRestore=true to prevent main window from restoring the dialog

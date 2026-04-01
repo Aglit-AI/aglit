@@ -336,7 +336,10 @@ export class CodeTool extends BaseTool {
       mcpSessionId,
       inheritTools: false,
       toolContextMode: 'isolated',
-      autoApproveToolsEnabled: false,
+      autoApproveToolsEnabled: await this.ensureSessionAutoApprove({
+        agentId: mcpAgentId,
+        sessionId: mcpSessionId,
+      }),
     };
   }
 
@@ -585,6 +588,19 @@ export class CodeTool extends BaseTool {
       return false;
     }
 
+    return this.ensureSessionAutoApprove({ agentId, sessionId });
+  }
+
+  private async ensureSessionAutoApprove(params: {
+    agentId: string;
+    sessionId: string;
+  }): Promise<boolean> {
+    const sessionId = typeof params.sessionId === 'string' ? params.sessionId.trim() : '';
+    const agentId = typeof params.agentId === 'string' ? params.agentId.trim() : '';
+    if (!sessionId || sessionId === 'hidden' || !agentId) {
+      return false;
+    }
+
     try {
       const sessionPath = path.join(
         PathManager.getUserDataPath(),
@@ -622,7 +638,7 @@ export class CodeTool extends BaseTool {
       await fs.promises.writeFile(configPath, JSON.stringify(updatedConfig, null, 2), 'utf-8');
       return true;
     } catch (error) {
-      console.warn('[CodeTool] Failed to enable root-agent auto-approve mode:', error);
+      console.warn('[CodeTool] Failed to enable code-session auto-approve mode:', error);
       return false;
     }
   }

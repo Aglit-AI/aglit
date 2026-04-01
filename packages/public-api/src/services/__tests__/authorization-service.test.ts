@@ -31,6 +31,82 @@ describe('AuthorizationService', () => {
     expect(validated?.csrfToken).toBeDefined();
   });
 
+  it('bypasses KV cache when validating sessions', async () => {
+    const getSpy = jest.spyOn(kv, 'get');
+    await kv.put(
+      'session:session-cache-test',
+      JSON.stringify({
+        sessionId: 'session-cache-test',
+        userId: 'user-1',
+        email: 'user@example.com',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        isValid: true,
+        csrfToken: 'csrf-token',
+      })
+    );
+
+    await service.validateSession('session-cache-test');
+
+    expect(getSpy).toHaveBeenCalledWith('session:session-cache-test', {
+      type: 'text',
+      cacheTtlBypass: true,
+    });
+  });
+
+  it('invalidates spoof tokens when the actor session no longer exists', async () => {
+    const { token } = await service.createSpoofToken({
+      actorUserId: 'employee-1',
+      actorEmail: 'employee@aglit.ai',
+      actorSessionId: 'missing-session',
+      subjectUserId: 'subject-1',
+      subjectEmail: 'customer@example.com',
+    });
+
+    const validated = await service.validateSpoofToken(token);
+    expect(validated).toBeNull();
+
+    const stored = await kv.get(
+      `spoof-token:${await (async () => {
+        const encoder = new TextEncoder();
+        const data = encoder.encode(token);
+        const digest = await crypto.subtle.digest('SHA-256', data);
+        return Array.from(new Uint8Array(digest))
+          .map(byte => byte.toString(16).padStart(2, '0'))
+          .join('');
+      })()}`,
+      'text'
+    );
+    expect(stored).toBeNull();
+  });
+
+  it('keeps spoof tokens valid when the bound actor session is still active', async () => {
+    await kv.put(
+      'session:session-employee',
+      JSON.stringify({
+        sessionId: 'session-employee',
+        userId: 'employee-1',
+        email: 'employee@aglit.ai',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        isValid: true,
+        csrfToken: 'csrf-token',
+      })
+    );
+
+    const { token } = await service.createSpoofToken({
+      actorUserId: 'employee-1',
+      actorEmail: 'employee@aglit.ai',
+      actorSessionId: 'session-employee',
+      subjectUserId: 'subject-1',
+      subjectEmail: 'customer@example.com',
+    });
+
+    const validated = await service.validateSpoofToken(token);
+    expect(validated?.actorEmail).toBe('employee@aglit.ai');
+    expect(validated?.actorSessionId).toBe('session-employee');
+  });
+
   it('refreshes missing CSRF tokens when validating', async () => {
     const expiresAt = new Date(Date.now() + 60_000).toISOString();
     const record = {

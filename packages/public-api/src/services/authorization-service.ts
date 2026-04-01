@@ -5,9 +5,9 @@
 
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
-import { createHmac, randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes } from 'crypto';
 
-interface AuthSession {
+export interface AuthSession {
   sessionId: string;
   userId: string;
   email: string;
@@ -17,10 +17,24 @@ interface AuthSession {
   csrfToken: string;
 }
 
-interface SessionTokenRecord {
+export interface SessionTokenRecord {
   accessToken?: string;
   refreshToken?: string;
   expiresAt?: string;
+}
+
+export interface SpoofTokenRecord {
+  tokenId: string;
+  actorUserId: string;
+  actorEmail: string;
+  actorSessionId?: string | null;
+  subjectUserId: string;
+  subjectEmail: string;
+  subjectFirstName?: string;
+  subjectLastName?: string;
+  subjectPicture?: string;
+  issuedAt: string;
+  expiresAt: string;
 }
 
 interface GoogleUserInfo {
@@ -253,6 +267,8 @@ export class AuthorizationService {
   private readonly SESSION_COOKIE_NAME = 'aglit_session_id';
   private readonly CSRF_COOKIE_NAME = 'aglit_csrf_token';
   private readonly SESSION_TOKEN_PREFIX = 'session-token:';
+  private readonly SPOOF_TOKEN_PREFIX = 'spoof-token:';
+  private readonly SPOOF_TOKEN_DURATION = 8 * 60 * 60 * 1000; // 8 hours
 
   constructor(sessionsKV: KVNamespace) {
     this.sessions = sessionsKV;
@@ -1108,7 +1124,10 @@ export class AuthorizationService {
     }
 
     try {
-      const sessionData = await this.sessions.get(`session:${sessionId}`, 'text');
+      const sessionData = await this.sessions.get(`session:${sessionId}`, {
+        type: 'text',
+        cacheTtlBypass: true,
+      } as any);
 
       if (!sessionData) {
         console.log('❌ [AuthService] Session not found:', sessionId.substring(0, 8) + '...');
@@ -1324,6 +1343,97 @@ export class AuthorizationService {
       await this.sessions.delete(`${this.SESSION_TOKEN_PREFIX}${sessionId}`);
       return null;
     }
+  }
+
+  private hashSpoofToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  private spoofTokenStorageKey(token: string): string {
+    return `${this.SPOOF_TOKEN_PREFIX}${this.hashSpoofToken(token)}`;
+  }
+
+  async createSpoofToken(input: {
+    actorUserId: string;
+    actorEmail: string;
+    actorSessionId?: string | null;
+    subjectUserId: string;
+    subjectEmail: string;
+    subjectFirstName?: string;
+    subjectLastName?: string;
+    subjectPicture?: string;
+    expiresAt?: string;
+  }): Promise<{ token: string; record: SpoofTokenRecord }> {
+    const issuedAt = new Date();
+    const resolvedExpiresAt = input.expiresAt
+      ? new Date(input.expiresAt)
+      : new Date(issuedAt.getTime() + this.SPOOF_TOKEN_DURATION);
+    const token = `aglit_spoof_${randomBytes(32).toString('hex')}`;
+    const record: SpoofTokenRecord = {
+      tokenId: randomBytes(16).toString('hex'),
+      actorUserId: input.actorUserId,
+      actorEmail: input.actorEmail.trim().toLowerCase(),
+      actorSessionId: input.actorSessionId ?? null,
+      subjectUserId: input.subjectUserId,
+      subjectEmail: input.subjectEmail.trim().toLowerCase(),
+      ...(input.subjectFirstName ? { subjectFirstName: input.subjectFirstName } : {}),
+      ...(input.subjectLastName ? { subjectLastName: input.subjectLastName } : {}),
+      ...(input.subjectPicture ? { subjectPicture: input.subjectPicture } : {}),
+      issuedAt: issuedAt.toISOString(),
+      expiresAt: resolvedExpiresAt.toISOString(),
+    };
+    const ttlSeconds = Math.max(
+      1,
+      Math.floor((resolvedExpiresAt.getTime() - issuedAt.getTime()) / 1000)
+    );
+    await this.sessions.put(this.spoofTokenStorageKey(token), JSON.stringify(record), {
+      expirationTtl: ttlSeconds,
+    });
+    return { token, record };
+  }
+
+  async validateSpoofToken(token: string): Promise<SpoofTokenRecord | null> {
+    const normalized = typeof token === 'string' ? token.trim() : '';
+    if (!normalized.startsWith('aglit_spoof_')) {
+      return null;
+    }
+    const data = await this.sessions.get(this.spoofTokenStorageKey(normalized), 'text');
+    if (!data) {
+      return null;
+    }
+    try {
+      const record = JSON.parse(data) as SpoofTokenRecord;
+      const actorEmail = record.actorEmail.trim().toLowerCase();
+      if (!actorEmail.endsWith('@aglit.ai')) {
+        await this.invalidateSpoofToken(normalized);
+        return null;
+      }
+      if (typeof record.actorSessionId === 'string' && record.actorSessionId.trim().length > 0) {
+        const actorSession = await this.validateSession(record.actorSessionId.trim());
+        if (!actorSession || actorSession.email.trim().toLowerCase() !== actorEmail) {
+          await this.invalidateSpoofToken(normalized);
+          return null;
+        }
+      }
+      const expiresAt = new Date(record.expiresAt);
+      if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+        await this.invalidateSpoofToken(normalized);
+        return null;
+      }
+      return record;
+    } catch (error) {
+      console.error('❌ [AuthService] Failed to parse spoof token record:', error);
+      await this.invalidateSpoofToken(normalized);
+      return null;
+    }
+  }
+
+  async invalidateSpoofToken(token: string): Promise<void> {
+    const normalized = typeof token === 'string' ? token.trim() : '';
+    if (!normalized.startsWith('aglit_spoof_')) {
+      return;
+    }
+    await this.sessions.delete(this.spoofTokenStorageKey(normalized));
   }
 
   /**

@@ -11,6 +11,10 @@ import type { AglitWidgetDataDocument, AglitWidgetDefinition } from '@aglit-ai/t
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import {
+  OAuthStorageHelper,
+  type UnifiedOAuthStorage,
+} from '../services/core/oauth-storage-schema';
+import {
   getManagedResourcesSnapshot,
   invalidateManagedResourcesSnapshotCache,
 } from '../services/package/managed-aglit-pointer-service';
@@ -22,6 +26,7 @@ import { LocalToolsProviderService } from '../services/tool/local-tools-provider
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
+import { UserOAuthRouter } from './user-oauth-router';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';
@@ -2535,7 +2540,7 @@ function resolvePublicApiBaseUrl(): string {
 }
 
 function buildEffectiveReferencesEndpointCandidates(baseUrl: string): string[] {
-  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/aglits', {})];
+  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/workspaces', {})];
 }
 
 function buildScopedReferencesEndpointCandidates(baseUrl: string): string[] {
@@ -3294,25 +3299,20 @@ async function loadGitReferenceHistory(
 async function getCurrentOAuthSession(
   storageManager: FileStorageManager
 ): Promise<{ accessToken: string | null; email: string | null }> {
-  const sessions = await storageManager.get<{
-    userSessions?: Record<
-      string,
-      {
-        session?: { isActive?: boolean };
-        tokens?: { accessToken?: string };
-        user?: { email?: string };
-      }
-    >;
-  }>('oauth', 'sessions');
+  const sessions = await storageManager.get<UnifiedOAuthStorage>(
+    OAuthStorageHelper.STORAGE_KEY,
+    'sessions'
+  );
 
   if (!sessions?.userSessions) {
     return { accessToken: null, email: null };
   }
 
-  const activeSession = Object.values(sessions.userSessions).find(
-    entry => entry?.session?.isActive
-  );
-  const accessToken = toOptionalTrimmedString(activeSession?.tokens?.accessToken) || null;
+  const activeSession = OAuthStorageHelper.getMostRecentSession(sessions);
+  const accessToken =
+    (await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager)) ||
+    toOptionalTrimmedString(activeSession?.tokens?.accessToken) ||
+    null;
   const email = toOptionalTrimmedString(activeSession?.user?.email) || null;
   return { accessToken, email };
 }
@@ -5145,6 +5145,7 @@ const ADMIN_ROLE_SET = new Set<NonNullable<CompanyRolePayload['role']>>([
   'organization_admin',
   'team_admin',
 ]);
+const DEMO_WORKSPACE_PUBLISHER_EMAIL = 'allen@aglit.ai';
 
 function isAglitEmployeeEmail(email?: string): boolean {
   const normalized = toOptionalTrimmedString(email);
@@ -5152,6 +5153,14 @@ function isAglitEmployeeEmail(email?: string): boolean {
     return false;
   }
   return normalized.toLowerCase().endsWith(`@${AGLIT_COMPANY_DOMAIN}`);
+}
+
+function isDemoWorkspacePublisherEmail(email?: string): boolean {
+  const normalized = toOptionalTrimmedString(email);
+  if (!normalized) {
+    return false;
+  }
+  return normalized.toLowerCase() === DEMO_WORKSPACE_PUBLISHER_EMAIL;
 }
 
 function hasAdminRole(roles: CompanyRolePayload[]): boolean {
@@ -5247,6 +5256,17 @@ async function fetchCurrentPublishEligibility(
     return {
       success: false,
       eligible: false,
+      userEmail,
+    };
+  }
+
+  if (isAglitEmployeeEmail(userEmail) || isDemoWorkspacePublisherEmail(userEmail)) {
+    return {
+      success: true,
+      eligible: true,
+      companyDomain: inferDefaultCompanyIdFromEmail(userEmail) || null,
+      companyId: inferDefaultCompanyIdFromEmail(userEmail) || null,
+      companyName: null,
       userEmail,
     };
   }
@@ -5986,6 +6006,23 @@ export function createPackageResourcesRouter(
         const session = await getCurrentOAuthSession(storageManager);
         const userEmail = toOptionalTrimmedString(session.email);
         const isAglitEmployee = isAglitEmployeeEmail(userEmail);
+        const publishEligibility = userEmail
+          ? await fetchCurrentPublishEligibility(storageManager).catch(error => {
+              console.warn(
+                '⚠️ [PackageResources] Failed to fetch publish eligibility for access check:',
+                error instanceof Error ? error.message : error
+              );
+              return {
+                success: false,
+                eligible: false,
+                userEmail,
+              } satisfies PublishEligibilityPayload;
+            })
+          : {
+              success: false,
+              eligible: false,
+              userEmail,
+            };
 
         let scopedRoles: CompanyRolePayload[] = [];
         if (session.accessToken) {
@@ -6001,7 +6038,7 @@ export function createPackageResourcesRouter(
 
         const hasScopedAdminRole = hasAdminRole(scopedRoles);
         const hasTeamAdminRole = scopedRoles.some(role => role.role === 'team_admin');
-        const canAccessWorkspacePage = isAglitEmployee || hasScopedAdminRole;
+        const canAccessWorkspacePage = publishEligibility.eligible === true;
 
         res.json({
           success: true,
@@ -6009,6 +6046,7 @@ export function createPackageResourcesRouter(
           isAglitEmployee,
           hasScopedAdminRole,
           hasTeamAdminRole,
+          publishEligible: publishEligibility.eligible === true,
           canAccessWorkspacePage,
         });
       },

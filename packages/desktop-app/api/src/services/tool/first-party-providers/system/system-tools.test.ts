@@ -237,6 +237,28 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(result).toEqual(delegatedResult);
   });
 
+  it('routes p1_system device registration actions through the device-registration tool', async () => {
+    const provider = createProviderWithStubs();
+    const delegatedResult = {
+      content: [{ type: 'text' as const, text: 'registered' }],
+      isError: false,
+    };
+    const registrationSpy = jest
+      .spyOn((provider as any).deviceRegistrationTool, 'execute')
+      .mockResolvedValue(delegatedResult as any);
+
+    const args = {
+      action: 'register_device',
+      scopeType: 'company',
+      companyId: 'aglit.ai',
+    };
+    const context = { id: 'register-device-1', sessionId: 'session-1', agentId: 'root-agent' } as any;
+    const result = await provider.executeTool('p1_system', args, context);
+
+    expect(registrationSpy).toHaveBeenCalledWith(args, context);
+    expect(result).toEqual(delegatedResult);
+  });
+
   it('returns a narrowed action schema for p1_system action=view_action_input_schema', async () => {
     const provider = createProviderWithStubs();
     provider.setToolsProviderService({

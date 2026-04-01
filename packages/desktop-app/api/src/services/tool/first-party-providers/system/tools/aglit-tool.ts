@@ -1,5 +1,7 @@
 import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import type { CallToolResult } from '@aglit-ai/types';
+import { existsSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
@@ -22,11 +24,13 @@ type AglitAction =
   | 'update_resource_selection'
   | 'refresh_references'
   | 'sync_server_references'
+  | 'get_workspace_details'
   | 'get_source_zip_url';
 
 type AglitToolInput = {
   action: AglitAction;
   workspaceId?: string;
+  workspaceSlug?: string;
   keyId?: string;
   name?: string;
   packagePath?: string;
@@ -92,7 +96,7 @@ export class AglitTool extends BaseTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: status, list_references, get_resources, get_history, get_diff, list_api_keys, create_api_key, delete_api_key, import_local, clone_repo, register_reference, publish, get_publish_eligibility, get_publish_status, update_resource_selection, refresh_references, sync_server_references, get_source_zip_url.'
+        'action is required. Valid actions: status, list_references, get_resources, get_history, get_diff, list_api_keys, create_api_key, delete_api_key, import_local, clone_repo, register_reference, publish, get_publish_eligibility, get_publish_status, update_resource_selection, refresh_references, sync_server_references, get_workspace_details, get_source_zip_url.'
       );
     }
 
@@ -330,6 +334,9 @@ export class AglitTool extends BaseTool {
           })
         );
 
+      case 'get_workspace_details':
+        return this.getWorkspaceDetails(args);
+
       case 'get_source_zip_url': {
         const workspaceId = trimToUndefined(args.workspaceId);
         if (!workspaceId) {
@@ -372,5 +379,186 @@ export class AglitTool extends BaseTool {
     }
 
     return payload;
+  }
+
+  private async getWorkspaceDetails(args: AglitToolInput): Promise<unknown> {
+    const workspaceId = trimToUndefined(args.workspaceId);
+    const explicitWorkspaceSlug = trimToUndefined(args.workspaceSlug);
+    const companyId = trimToUndefined(args.companyId);
+    const repoRoot = this.findRepoRoot();
+    const referenceDetails = await this.resolveWorkspaceReferenceDetails(workspaceId);
+    const workspaceSlug =
+      explicitWorkspaceSlug ||
+      this.extractWorkspaceSlug(referenceDetails) ||
+      this.deriveWorkspaceSlugFromCompanyId(companyId);
+
+    if (!workspaceSlug) {
+      throw new Error(
+        'Could not resolve workspace slug. Provide workspaceSlug or companyId, or ensure workspaceId matches a tracked reference.'
+      );
+    }
+
+    const sourceRoot = repoRoot
+      ? path.join(repoRoot, 'packages', 'enterprise-workspace', 'src', 'workspaces', workspaceSlug)
+      : undefined;
+    const sourceExists = Boolean(sourceRoot && existsSync(sourceRoot));
+    const paths = sourceRoot
+      ? {
+          root: sourceRoot,
+          agents: path.join(sourceRoot, 'agents'),
+          tasks: path.join(sourceRoot, 'tasks'),
+          tools: path.join(sourceRoot, 'tools'),
+          profiles: path.join(sourceRoot, 'profiles'),
+          conventions: path.join(sourceRoot, 'conventions'),
+          widgets: path.join(sourceRoot, 'widgets'),
+          manifest: path.join(sourceRoot, 'manifest.ts'),
+          index: path.join(sourceRoot, 'index.ts'),
+        }
+      : undefined;
+
+    return {
+      success: true,
+      workspaceId,
+      workspaceSlug,
+      companyId,
+      repoRoot,
+      sourceExists,
+      reference: referenceDetails || undefined,
+      paths,
+      files:
+        paths && sourceExists
+          ? {
+              agents: this.listDirectoryFiles(paths.agents),
+              tasks: this.listDirectoryFiles(paths.tasks),
+              tools: this.listDirectoryFiles(paths.tools),
+              profiles: this.listDirectoryFiles(paths.profiles),
+              conventions: this.listDirectoryFiles(paths.conventions),
+              widgets: this.listDirectoryFiles(paths.widgets),
+            }
+          : undefined,
+      guidance: sourceExists
+        ? [
+            'Workspace source root is the primary code location for workspace-specific agents, tasks, tools, and branding.',
+            'Check agents/ for agent prompts and tool lists, tasks/ for task definitions, and tools/ for workspace custom-tool wiring.',
+            'Use the reference metadata plus these source paths before searching the broader repo.',
+          ]
+        : [
+            'Workspace source root was not found under packages/enterprise-workspace/src/workspaces/<workspaceSlug>.',
+            'Use the returned reference metadata to locate the runtime package or add workspaceSlug/companyId explicitly.',
+          ],
+    };
+  }
+
+  private async resolveWorkspaceReferenceDetails(
+    workspaceId?: string
+  ): Promise<Record<string, unknown> | null> {
+    if (!workspaceId) {
+      return null;
+    }
+
+    const referencesPayload = (await this.requestJson(
+      'GET',
+      '/system/package-resources/references'
+    )) as Record<string, unknown> | unknown[];
+    const references = Array.isArray(referencesPayload)
+      ? referencesPayload
+      : Array.isArray((referencesPayload as Record<string, unknown>)?.references)
+        ? (((referencesPayload as Record<string, unknown>).references as unknown[]) ?? [])
+        : [];
+
+    const matchingReference = references.find(reference => {
+      if (!reference || typeof reference !== 'object') {
+        return false;
+      }
+      const record = reference as Record<string, unknown>;
+      return (
+        trimToUndefined(record.id) === workspaceId ||
+        trimToUndefined(record.workspaceId) === workspaceId ||
+        trimToUndefined(record.referenceId) === workspaceId
+      );
+    });
+
+    return matchingReference && typeof matchingReference === 'object'
+      ? (matchingReference as Record<string, unknown>)
+      : null;
+  }
+
+  private extractWorkspaceSlug(reference: Record<string, unknown> | null): string | undefined {
+    if (!reference) {
+      return undefined;
+    }
+
+    const candidates = [
+      trimToUndefined(reference.workspaceSlug),
+      trimToUndefined(reference.slug),
+      trimToUndefined(reference.packageName),
+      trimToUndefined(reference.source),
+      trimToUndefined(reference.sourcePath),
+      trimToUndefined(reference.packagePath),
+      trimToUndefined(reference.repositoryUrl),
+      trimToUndefined(reference.companyId),
+      trimToUndefined(reference.displayName),
+    ].filter(Boolean) as string[];
+
+    for (const candidate of candidates) {
+      const directWorkspaceMatch =
+        candidate.match(/packages\/enterprise-workspace\/src\/workspaces\/([^/]+)/) ||
+        candidate.match(/workspaces\/([^/]+)/) ||
+        candidate.match(/workspace-([a-z0-9-]+)/i);
+      if (directWorkspaceMatch?.[1]) {
+        return directWorkspaceMatch[1].toLowerCase();
+      }
+      const derivedFromDomain = this.deriveWorkspaceSlugFromCompanyId(candidate);
+      if (derivedFromDomain) {
+        return derivedFromDomain;
+      }
+    }
+
+    return undefined;
+  }
+
+  private deriveWorkspaceSlugFromCompanyId(companyId?: string): string | undefined {
+    const normalized = trimToUndefined(companyId)?.toLowerCase();
+    if (!normalized) {
+      return undefined;
+    }
+
+    const stripped = normalized
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .split('/')[0]
+      .split(':')[0]
+      .split('.')[0]
+      ?.replace(/[^a-z0-9-]/g, '-');
+
+    return stripped || undefined;
+  }
+
+  private findRepoRoot(): string | undefined {
+    let current = process.cwd();
+
+    while (true) {
+      const candidate = path.join(current, 'packages', 'enterprise-workspace', 'src', 'workspaces');
+      if (existsSync(candidate)) {
+        return current;
+      }
+
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return undefined;
+      }
+      current = parent;
+    }
+  }
+
+  private listDirectoryFiles(directoryPath: string): string[] {
+    if (!existsSync(directoryPath)) {
+      return [];
+    }
+
+    return readdirSync(directoryPath)
+      .filter(name => !name.startsWith('.'))
+      .sort()
+      .map(name => path.join(directoryPath, name));
   }
 }

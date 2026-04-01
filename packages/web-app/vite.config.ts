@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const remoteAccessTarget =
+  process.env.REMOTE_CHAT_URL ||
+  process.env.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN ||
+  `http://localhost:${process.env.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'}`;
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -31,15 +35,21 @@ export default defineConfig(({ mode }) => ({
         // Rewrite cookie domain for session cookies in dev
         cookieDomainRewrite: { '*': '' },
       },
+      '/auth': {
+        target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
+        changeOrigin: true,
+        secure: false,
+        cookieDomainRewrite: { '*': '' },
+      },
       '/remote-access/user': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: remoteAccessTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/public': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: remoteAccessTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
@@ -52,7 +62,7 @@ export default defineConfig(({ mode }) => ({
         cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/user/api/session/sync': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: remoteAccessTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
@@ -62,6 +72,11 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
+      '@aglit-ai/types/generated/public-api-types': resolve(
+        __dirname,
+        '../types/src/generated/public-api-types.ts'
+      ),
+      '@aglit-ai/public-api-client': resolve(__dirname, '../public-api-client/src/index.ts'),
       '@aglit-ai/shared-ui': resolve(__dirname, '../shared-ui/src/index.ts'),
     },
   },
@@ -80,7 +95,7 @@ export default defineConfig(({ mode }) => ({
   },
   optimizeDeps: {
     // Exclude workspace packages from pre-bundling to enable HMR
-    exclude: ['@aglit-ai/types', '@aglit-ai/shared-ui'],
+    exclude: ['@aglit-ai/types', '@aglit-ai/public-api-client', '@aglit-ai/shared-ui'],
     force: true, // Always re-optimize deps to prevent stale cache issues
   },
   esbuild: {

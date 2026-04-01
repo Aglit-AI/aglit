@@ -4,7 +4,6 @@ import { APP_CHAT_BASE_URL } from '../config';
 import { useTypedTranslation } from '../i18n';
 import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import {
-  appendSpoofEmailToPath,
   getPinnedRemoteDeviceId,
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -12,6 +11,7 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../utils/remoteSessionApi';
+import { getWebSpoofToken } from '../lib/spoofing';
 import {
   generateEncryptionKeyPair,
   hasEncryptionKey,
@@ -150,8 +150,7 @@ const buildRemoteChatAuthUrl = (deviceId?: string | null): string => {
   if (deviceId && deviceId.trim().length > 0) {
     url.searchParams.set('deviceId', deviceId.trim());
   }
-  const pathWithQuery = `${url.pathname}${url.search}`;
-  return `${base}${appendSpoofEmailToPath(pathWithQuery)}`;
+  return url.toString();
 };
 
 const ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE =
@@ -237,6 +236,11 @@ export function AnywhereAccessSetupDialog({
       const existingToken = getRemoteSessionToken();
       if (existingToken) {
         headers['X-Aglit-Remote-Session'] = existingToken;
+      }
+      const spoofToken = getWebSpoofToken();
+      if (spoofToken) {
+        headers.Authorization = `Bearer ${spoofToken}`;
+        headers['X-Aglit-Authorization'] = `Bearer ${spoofToken}`;
       }
 
       const response = await fetch(buildRemoteChatAuthUrl(pinnedDeviceIdRef.current), {
@@ -556,6 +560,12 @@ export function AnywhereAccessSetupDialog({
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
+          ...(getWebSpoofToken()
+            ? {
+                Authorization: `Bearer ${getWebSpoofToken()}`,
+                'X-Aglit-Authorization': `Bearer ${getWebSpoofToken()}`,
+              }
+            : {}),
         },
         credentials: 'include',
         body: JSON.stringify({

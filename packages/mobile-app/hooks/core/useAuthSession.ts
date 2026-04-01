@@ -16,7 +16,6 @@ import {
   APPLE_OAUTH_REDIRECT_URI,
   FACEBOOK_APP_ID,
   FACEBOOK_OAUTH_REDIRECT_URI,
-  GOOGLE_ANDROID_CLIENT_ID,
   GOOGLE_IOS_CLIENT_ID,
   GOOGLE_NATIVE_CALLBACK_URL,
   GOOGLE_OAUTH_REDIRECT_URI,
@@ -36,6 +35,7 @@ import { createMobilePublicApiClient } from '../../lib/publicApiClient';
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
 const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
+const PUBLIC_SESSION_ID_STORAGE_KEY = 'aglit_public_session_id';
 const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
@@ -119,6 +119,7 @@ export function useAuthSession(props: any) {
     refreshTimeoutRef,
     refreshTokenRef,
     accessExpiryRef,
+    publicSessionIdRef,
     csrfTokenRef,
     cancelPendingChatSchedule,
     pendingChatTargetRef,
@@ -203,6 +204,7 @@ export function useAuthSession(props: any) {
     async (message?: string) => {
       refreshTokenRef.current = null;
       accessExpiryRef.current = null;
+      publicSessionIdRef.current = null;
       csrfTokenRef.current = null;
       clearRefreshTimer();
       cancelPendingChatSchedule();
@@ -227,6 +229,7 @@ export function useAuthSession(props: any) {
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(USER_EMAIL_STORAGE_KEY);
       await SecureStore.deleteItemAsync(OAUTH_PROVIDER_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
       await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY);
       await SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
@@ -257,8 +260,10 @@ export function useAuthSession(props: any) {
       oauthProviderRef,
       OAUTH_PROVIDER_STORAGE_KEY,
       pendingChatTargetRef,
+      publicSessionIdRef,
       refreshInFlightRef,
       refreshTokenRef,
+      PUBLIC_SESSION_ID_STORAGE_KEY,
       REFRESH_TOKEN_STORAGE_KEY,
       remoteSessionIdRef,
       REMOTE_SESSION_ID_STORAGE_KEY,
@@ -324,6 +329,14 @@ export function useAuthSession(props: any) {
         setHasSession(false);
       }
 
+      if (payload.sessionId === null) {
+        publicSessionIdRef.current = null;
+        await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
+      } else if (typeof payload.sessionId === 'string' && payload.sessionId.length > 0) {
+        publicSessionIdRef.current = payload.sessionId;
+        await SecureStore.setItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY, payload.sessionId);
+      }
+
       if (payload.accessToken !== undefined) {
         updateAccessToken(payload.accessToken);
       }
@@ -343,6 +356,8 @@ export function useAuthSession(props: any) {
       accessExpiryRef,
       csrfTokenRef,
       clampExpiryToFallbackWindow,
+      publicSessionIdRef,
+      PUBLIC_SESSION_ID_STORAGE_KEY,
       refreshTokenRef,
       REFRESH_TOKEN_STORAGE_KEY,
       setHasSession,
@@ -392,6 +407,10 @@ export function useAuthSession(props: any) {
       setIsRestoringSession(false);
       return;
     }
+    const providerAtStart = oauthProviderRef.current;
+    const userEmailAtStart = userEmail ?? undefined;
+    const hasMatchingAuthContext = (): boolean =>
+      refreshTokenRef.current === refreshToken && oauthProviderRef.current === providerAtStart;
 
     setIsRestoringSession(true);
 
@@ -403,8 +422,8 @@ export function useAuthSession(props: any) {
       const fetchPromise = fetchWithRetry(
         mobilePublicApiClient.resolveUrl('/users/refresh-token', {
           refreshToken,
-          provider: oauthProviderRef.current,
-          userEmail: userEmail ?? undefined,
+          provider: providerAtStart,
+          userEmail: userEmailAtStart,
         }),
         () => ({
           method: 'POST',
@@ -412,8 +431,8 @@ export function useAuthSession(props: any) {
           credentials: 'include',
           body: JSON.stringify({
             refreshToken,
-            provider: oauthProviderRef.current,
-            userEmail: userEmail ?? undefined,
+            provider: providerAtStart,
+            userEmail: userEmailAtStart,
           }),
         })
       );
@@ -422,6 +441,14 @@ export function useAuthSession(props: any) {
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
+          if (!hasMatchingAuthContext()) {
+            console.warn('[auth] Ignoring stale refresh auth failure after auth context changed', {
+              providerAtStart,
+              currentProvider: oauthProviderRef.current,
+            });
+            setIsRestoringSession(false);
+            return;
+          }
           console.warn('Refresh token is no longer valid, signing out.');
           await clearAuthState('Your session expired. Please sign in again.');
           return;
@@ -444,6 +471,15 @@ export function useAuthSession(props: any) {
       }
 
       accessExpiryRef.current = clampExpiryToFallbackWindow(expiresAt);
+
+      if (!hasMatchingAuthContext()) {
+        console.warn('[auth] Ignoring stale refresh result after auth context changed', {
+          providerAtStart,
+          currentProvider: oauthProviderRef.current,
+        });
+        setIsRestoringSession(false);
+        return;
+      }
 
       await applyAuthPayload({
         ...data,
@@ -486,15 +522,14 @@ export function useAuthSession(props: any) {
   useEffect(() => {
     console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
     try {
-      const googleSignInConfig = {
+      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
         iosClientId: GOOGLE_IOS_CLIENT_ID,
         webClientId: GOOGLE_WEB_CLIENT_ID,
-        ...(GOOGLE_ANDROID_CLIENT_ID ? { androidClientId: GOOGLE_ANDROID_CLIENT_ID } : {}),
         scopes: ['openid', 'email', 'profile'],
         offlineAccess: true,
         forceCodeForRefreshToken: true,
       };
-      GoogleSignin.configure(googleSignInConfig as Parameters<typeof GoogleSignin.configure>[0]);
+      GoogleSignin.configure(googleSignInConfig);
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);
     }
@@ -513,6 +548,7 @@ export function useAuthSession(props: any) {
     accessTokenVersion,
     chatWebViewRef,
     accessTokenRef,
+    publicSessionIdRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,
     clientInstanceIdRef,
@@ -555,6 +591,7 @@ export function useAuthSession(props: any) {
     signingKeysStorageKey: SIGNING_KEYS_STORAGE_KEY,
     encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
     csrfTokenRef,
+    apiBaseUrl: API_BASE_URL,
   });
 
   const {
@@ -583,6 +620,7 @@ export function useAuthSession(props: any) {
     applyAuthPayload,
     scheduleRefresh,
     accessExpiryRef,
+    publicSessionIdRef,
     csrfTokenRef,
     oauthProviderRef,
     refreshTokenRef,

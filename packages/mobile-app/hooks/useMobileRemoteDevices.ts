@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import * as SecureStore from 'expo-secure-store';
 
 import {
   hasStoredRemoteSessionForDevice,
@@ -6,6 +7,8 @@ import {
   type RemoteDesktopDevice,
 } from '../remote-access/deviceSessionSelection';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
+
+const LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY = 'aglit_last_known_remote_devices';
 
 export function useMobileRemoteDevices(props: any) {
   const {
@@ -26,10 +29,19 @@ export function useMobileRemoteDevices(props: any) {
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
-  const publicApiClient = useMemo(
-    () => createMobilePublicApiClient(apiBaseUrl, () => buildAuthHeaders()),
-    [apiBaseUrl, buildAuthHeaders]
-  );
+  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
+  const loadStoredRemoteDevices = useCallback(async (): Promise<RemoteDesktopDevice[]> => {
+    try {
+      const stored = await SecureStore.getItemAsync(LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY);
+      if (!stored) {
+        return [];
+      }
+      const parsed = JSON.parse(stored);
+      return Array.isArray(parsed) ? (parsed as RemoteDesktopDevice[]) : [];
+    } catch {
+      return [];
+    }
+  }, []);
 
   const loadRemoteDevices = useCallback(async () => {
     if (!hasSession) {
@@ -39,20 +51,34 @@ export function useMobileRemoteDevices(props: any) {
     setRemoteDevicesLoading(true);
     setRemoteDevicesError(null);
     try {
-      const response = await publicApiClient.request('/users/me/devices', {});
+      const response = await publicApiClient.request('/users/me/devices', {}, {
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
+        },
+      });
 
       if (!response.ok) {
         const errorPayload = await response.json().catch(() => null);
         setRemoteDevicesError(errorPayload?.message || 'Failed to load devices');
-        setRemoteDevices([]);
+        const storedDevices = await loadStoredRemoteDevices();
+        setRemoteDevices(current => (current.length > 0 ? current : storedDevices));
         return;
       }
 
       const payload = await response.json().catch(() => null);
-      const devices = Array.isArray(payload?.devices)
+      const fetchedDevices = Array.isArray(payload?.devices)
         ? (payload.devices as RemoteDesktopDevice[])
         : [];
+      const storedDevices = await loadStoredRemoteDevices();
+      const devices = fetchedDevices.length > 0 ? fetchedDevices : storedDevices;
       setRemoteDevices(devices);
+      if (fetchedDevices.length > 0) {
+        void SecureStore.setItemAsync(
+          LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY,
+          JSON.stringify(fetchedDevices)
+        ).catch(() => {});
+      }
 
       const existingActive = activeRemoteDeviceIdRef.current;
       const pinnedDeviceId = pinnedRemoteDeviceIdRef.current;
@@ -78,9 +104,10 @@ export function useMobileRemoteDevices(props: any) {
       const firstAvailableDeviceId = devices[0]?.deviceId ?? null;
       const nextActiveDeviceId = hasPinnedDevice
         ? pinnedDeviceId
-        : hasExistingActive && (existingActiveHasSession || !preferredDeviceHasSession)
-          ? existingActive
-          : (firstAvailableDeviceId ?? preferredDeviceId ?? null);
+        : (preferredDeviceId ??
+            (hasExistingActive && (existingActiveHasSession || !preferredDeviceHasSession)
+              ? existingActive
+              : firstAvailableDeviceId ?? null));
 
       const legacySessionForNextActiveDevice =
         nextActiveDeviceId &&
@@ -125,6 +152,8 @@ export function useMobileRemoteDevices(props: any) {
     } catch (error) {
       console.warn('[remote-access] Failed to load devices:', error);
       setRemoteDevicesError('Failed to load devices');
+      const storedDevices = await loadStoredRemoteDevices();
+      setRemoteDevices(current => (current.length > 0 ? current : storedDevices));
     } finally {
       setRemoteDevicesLoading(false);
     }
@@ -133,6 +162,7 @@ export function useMobileRemoteDevices(props: any) {
     applyRemoteSessionForDevice,
     encryptionKeysRef,
     hasSession,
+    loadStoredRemoteDevices,
     persistRemoteSessionMap,
     pinnedRemoteDeviceIdRef,
     publicApiClient,

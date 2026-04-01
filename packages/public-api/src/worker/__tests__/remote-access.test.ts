@@ -61,6 +61,7 @@ describe('Remote access tunnel registration', () => {
   let emailToUserIdRegistry: InMemoryKV;
   let agentStore: InMemoryKV;
   let subdomainRegistry: InMemoryKV;
+  let scopedRemoteDevicesRegistry: InMemoryKV;
   let randomUuidSpy: jest.SpiedFunction<CryptoLike['randomUUID']> | undefined;
 
   const baseHeaders = {
@@ -78,6 +79,7 @@ describe('Remote access tunnel registration', () => {
     EMAIL_TO_USER_ID: emailToUserIdRegistry,
     ENTERPRISE_SEATS: createInMemoryKV(),
     AGENT_STORE: agentStore,
+    SCOPED_REMOTE_DEVICES: scopedRemoteDevicesRegistry,
     ENVIRONMENT: 'test',
     GOOGLE_CLIENT_ID: 'client',
     GOOGLE_CLIENT_SECRET: 'secret',
@@ -92,6 +94,7 @@ describe('Remote access tunnel registration', () => {
     emailToUserIdRegistry = createInMemoryKV();
     agentStore = createInMemoryKV();
     subdomainRegistry = createInMemoryKV();
+    scopedRemoteDevicesRegistry = createInMemoryKV();
     currentUserId = 'user-123';
     currentUserEmail = 'user@example.com';
     randomUuidSpy?.mockRestore();
@@ -244,7 +247,7 @@ describe('Multi-device remote access', () => {
     expect(record.devices[0].enabled).toBe(true);
   });
 
-  it('mirrors allow-listed company devices into scoped remote device KV', async () => {
+  it('does not mirror personal device registration into scoped remote device KV', async () => {
     currentUserEmail = 'owner@aglit.ai';
     const env = createEnv();
 
@@ -268,14 +271,32 @@ describe('Multi-device remote access', () => {
     const stored = await scopedRemoteDevicesRegistry.get(
       'workspace-device:scope:company:aglit.ai:device:device-aglit'
     );
-    expect(stored).not.toBeNull();
-    expect(JSON.parse(stored as string)).toMatchObject({
-      deviceId: 'device-aglit',
-      deviceName: 'Aglit-Mac',
-      enabled: true,
-      companyId: 'aglit.ai',
-      ownerEmail: 'owner@aglit.ai',
-    });
+    expect(stored).toBeNull();
+  });
+
+  it('does not mirror legacy remote-access registration into scoped remote device KV', async () => {
+    currentUserEmail = 'owner@aglit.ai';
+    const env = createEnv();
+
+    const response = await app.request(
+      '/me/remote-access',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          tunnelUrl: 'https://legacy.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+
+    const stored = await scopedRemoteDevicesRegistry.get(
+      'workspace-device:scope:company:aglit.ai:device:legacy'
+    );
+    expect(stored).toBeNull();
   });
 
   it('rejects scoped device registration when hierarchy fields are missing', async () => {
@@ -398,39 +419,269 @@ describe('Multi-device remote access', () => {
     expect(response.status).toBe(403);
   });
 
-  it('allows aglit employees to register a scoped device for another account', async () => {
-    currentUserEmail = 'owner@aglit.ai';
+
+  it('lists the devices shared into an exact scope for a scope admin', async () => {
     const env = createEnv();
 
+    await userRegistry.put(
+      'company-membership-user:user-123:organization:engineering:organization_admin',
+      JSON.stringify({
+        id: 'membership-org-admin',
+        userId: 'user-123',
+        userEmail: 'user@example.com',
+        companyId: 'meridian.ai',
+        scopeType: 'organization',
+        scopeId: 'engineering',
+        organizationId: 'engineering',
+        role: 'organization_admin',
+        createdAt: '2026-03-24T09:00:00.000Z',
+        updatedAt: '2026-03-24T09:00:00.000Z',
+      })
+    );
+
+    await scopedRemoteDevicesRegistry.put(
+      'workspace-device:scope:team:platform:device:device-shared',
+      JSON.stringify({
+        deviceId: 'device-shared',
+        deviceName: 'Shared-Mac',
+        enabled: true,
+        registeredAt: '2026-03-24T09:00:00.000Z',
+        lastUpdated: '2026-03-24T09:00:00.000Z',
+        scopeType: 'team',
+        scopeId: 'platform',
+        companyId: 'meridian.ai',
+        organizationId: 'engineering',
+        teamId: 'platform',
+        ownerEmail: 'allen@aglit.ai',
+        registeredByEmail: 'allen@aglit.ai',
+        registeredByRole: 'organization_admin',
+      })
+    );
+
     const response = await app.request(
-      '/me/devices/scoped',
+      '/me/devices/scoped/scope?scopeType=team&scopeId=platform&companyId=meridian.ai&organizationId=engineering',
       {
-        method: 'POST',
+        method: 'GET',
         headers: baseHeaders,
-        body: JSON.stringify({
-          deviceId: 'device-shared',
-          deviceName: 'Shared-Mac',
-          tunnelUrl: 'https://shared.trycloudflare.com',
-          scopeType: 'company',
-          scopeId: 'meridian.ai',
-          companyId: 'meridian.ai',
-          asUserEmail: 'allen@aglit.ai',
-        }),
       },
       env
     );
 
     expect(response.status).toBe(200);
-    const stored = await scopedRemoteDevicesRegistry.get(
-      'workspace-device:scope:company:meridian.ai:device:device-shared'
+    const payload = (await response.json()) as {
+      success?: boolean;
+      totalDevices?: number;
+      devices?: Array<{
+        deviceId: string;
+        registeredByEmail?: string;
+        registeredByRole?: string;
+      }>;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.totalDevices).toBe(1);
+    expect(payload.devices).toEqual([
+      expect.objectContaining({
+        deviceId: 'device-shared',
+        registeredByEmail: 'allen@aglit.ai',
+        registeredByRole: 'organization_admin',
+      }),
+    ]);
+  });
+
+  it('rejects exact-scope device listing for non-admin members', async () => {
+    const env = createEnv();
+
+    await userRegistry.put(
+      'company-membership-user:user-123:team:platform:member',
+      JSON.stringify({
+        id: 'membership-team-member',
+        userId: 'user-123',
+        userEmail: 'user@example.com',
+        companyId: 'meridian.ai',
+        scopeType: 'team',
+        scopeId: 'platform',
+        organizationId: 'engineering',
+        teamId: 'platform',
+        role: 'member',
+        createdAt: '2026-03-24T09:00:00.000Z',
+        updatedAt: '2026-03-24T09:00:00.000Z',
+      })
     );
-    expect(stored).not.toBeNull();
-    expect(JSON.parse(stored as string)).toMatchObject({
-      ownerEmail: 'allen@aglit.ai',
-      registeredByEmail: 'owner@aglit.ai',
-      scopeType: 'company',
-      companyId: 'meridian.ai',
-    });
+
+    const response = await app.request(
+      '/me/devices/scoped/scope?scopeType=team&scopeId=platform&companyId=meridian.ai&organizationId=engineering',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+
+  it('lists personal and scoped registrations for an exact company scope to aglit employees', async () => {
+    currentUserId = 'employee-1';
+    currentUserEmail = 'owner@aglit.ai';
+    const env = createEnv();
+
+    await userRegistry.put(
+      'company-membership-user:user-123:team:platform:member',
+      JSON.stringify({
+        id: 'membership-team-member',
+        userId: 'user-123',
+        userEmail: 'allen@aglit.ai',
+        companyId: 'meridian.ai',
+        scopeType: 'team',
+        scopeId: 'platform',
+        organizationId: 'engineering',
+        teamId: 'platform',
+        role: 'member',
+        createdAt: '2026-03-24T09:00:00.000Z',
+        updatedAt: '2026-03-24T09:00:00.000Z',
+      })
+    );
+    await tunnelRegistry.put(
+      'user-123',
+      JSON.stringify({
+        userId: 'user-123',
+        devices: [
+          {
+            deviceId: 'device-user',
+            deviceName: 'Developer Mac',
+            tunnelUrl: 'https://developer.trycloudflare.com',
+            enabled: true,
+            registeredAt: '2026-03-24T10:00:00.000Z',
+            lastUpdated: '2026-03-24T10:00:00.000Z',
+            lastSeen: '2026-03-24T10:00:00.000Z',
+          },
+        ],
+      })
+    );
+    await scopedRemoteDevicesRegistry.put(
+      'workspace-device:scope:company:meridian.ai:device:device-shared',
+      JSON.stringify({
+        deviceId: 'device-shared',
+        deviceName: 'Shared Demo Desktop',
+        enabled: true,
+        registeredAt: '2026-03-24T11:00:00.000Z',
+        lastUpdated: '2026-03-24T11:00:00.000Z',
+        lastSeen: '2026-03-24T11:00:00.000Z',
+        scopeType: 'company',
+        scopeId: 'meridian.ai',
+        companyId: 'meridian.ai',
+        ownerUserId: 'user-999',
+        ownerEmail: 'allen@aglit.ai',
+        registeredByUserId: 'employee-1',
+        registeredByEmail: 'owner@aglit.ai',
+        registeredByRole: 'aglit_employee',
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices/scoped/scope/registrations?scopeType=company&scopeId=meridian.ai&companyId=meridian.ai',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success?: boolean;
+      totalRegistrations?: number;
+      registrations?: Array<{
+        deviceId: string;
+        registrationType: 'personal' | 'scoped';
+        ownerEmail?: string;
+        registeredByEmail?: string;
+        registeredByRole?: string;
+      }>;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.totalRegistrations).toBe(2);
+    expect(payload.registrations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          deviceId: 'device-user',
+          registrationType: 'personal',
+          ownerEmail: 'allen@aglit.ai',
+        }),
+        expect.objectContaining({
+          deviceId: 'device-shared',
+          registrationType: 'scoped',
+          ownerEmail: 'allen@aglit.ai',
+          registeredByEmail: 'owner@aglit.ai',
+          registeredByRole: 'aglit_employee',
+        }),
+      ])
+    );
+  });
+
+  it('rejects exact-scope registration listing for non-admin members', async () => {
+    const env = createEnv();
+
+    await userRegistry.put(
+      'company-membership-user:user-123:team:platform:member',
+      JSON.stringify({
+        id: 'membership-team-member',
+        userId: 'user-123',
+        userEmail: 'user@example.com',
+        companyId: 'meridian.ai',
+        scopeType: 'team',
+        scopeId: 'platform',
+        organizationId: 'engineering',
+        teamId: 'platform',
+        role: 'member',
+        createdAt: '2026-03-24T09:00:00.000Z',
+        updatedAt: '2026-03-24T09:00:00.000Z',
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices/scoped/scope/registrations?scopeType=team&scopeId=platform&companyId=meridian.ai&organizationId=engineering',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it('revokes an exact-scope override device via the scope management endpoint', async () => {
+    currentUserEmail = 'owner@aglit.ai';
+    const env = createEnv();
+
+    await scopedRemoteDevicesRegistry.put(
+      'workspace-device:scope:company:meridian.ai:device:device-demo',
+      JSON.stringify({
+        deviceId: 'device-demo',
+        deviceName: 'Demo-Mac',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'meridian.ai',
+        companyId: 'meridian.ai',
+        ownerEmail: 'allen@aglit.ai',
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices/scoped/scope?deviceId=device-demo&scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'DELETE',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(
+      scopedRemoteDevicesRegistry.get('workspace-device:scope:company:meridian.ai:device:device-demo')
+    ).resolves.toBeNull();
   });
 
   it('rejects reserved trycloudflare api host when registering a device', async () => {
@@ -543,6 +794,82 @@ describe('Multi-device remote access', () => {
     expect(record.devices).toHaveLength(2);
     expect(record.devices.map((d: { deviceId: string }) => d.deviceId)).toContain('device-mac');
     expect(record.devices.map((d: { deviceId: string }) => d.deviceId)).toContain('device-win');
+  });
+
+  it('preserves shared=true in /me/devices when personal and scoped registrations overlap', async () => {
+    const env = createEnv();
+
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-overlap',
+          deviceName: 'Allens-MacBook-Pro-2',
+          tunnelUrl: 'https://mac.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    await userRegistry.put(
+      `company-membership-user:${currentUserId}:company:aglit.ai:member`,
+      JSON.stringify({
+        id: 'membership-overlap',
+        userId: currentUserId,
+        userEmail: currentUserEmail,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        role: 'member',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        createdByUserId: currentUserId,
+        createdByEmail: currentUserEmail,
+      })
+    );
+
+    await scopedRemoteDevicesRegistry.put(
+      'workspace-device:scope:company:aglit.ai:device:device-overlap',
+      JSON.stringify({
+        deviceId: 'device-overlap',
+        deviceName: 'Allens-MacBook-Pro-2',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        ownerUserId: currentUserId,
+        ownerEmail: currentUserEmail,
+        registeredAt: '2026-03-31T00:00:01.000Z',
+        lastUpdated: '2026-03-31T00:00:01.000Z',
+      })
+    );
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{ deviceId: string; shared: boolean }>;
+    };
+    expect(json.success).toBe(true);
+    expect(json.devices).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          deviceId: 'device-overlap',
+          shared: true,
+        }),
+      ])
+    );
   });
 
   it('deletes a specific device via DELETE /me/devices/:deviceId', async () => {
@@ -805,6 +1132,13 @@ describe('Multi-device remote access', () => {
     const json = (await response.json()) as {
       success: boolean;
       devices: Array<{ deviceId: string; deviceName: string; enabled: boolean; shared: boolean }>;
+      registrations?: Array<{
+        deviceId: string;
+        registrationType: 'personal' | 'scoped';
+        shared: boolean;
+        scopeType?: 'company' | 'organization' | 'team';
+        scopeId?: string;
+      }>;
       totalDevices: number;
     };
 
@@ -845,7 +1179,7 @@ describe('Multi-device remote access', () => {
     expect(json.totalDevices).toBe(3);
   });
 
-  it('lists mirrored aglit company devices for another aglit user on first /me/devices fetch', async () => {
+  it('does not expose another aglit user device through implicit company mirroring on first /me/devices fetch', async () => {
     const env = createEnv();
 
     currentUserId = 'owner-123';
@@ -885,22 +1219,15 @@ describe('Multi-device remote access', () => {
     };
 
     expect(json.success).toBe(true);
-    expect(json.devices).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          deviceId: 'device-aglit',
-          deviceName: 'Aglit-Mac',
-          enabled: true,
-        }),
-      ])
-    );
+    expect(json.devices).toEqual([]);
+    expect(json.totalDevices).toBe(0);
 
     await expect(
       userRegistry.get('company-membership-user:legal-123:organization:Default:member')
-    ).resolves.not.toBeNull();
+    ).resolves.toBeNull();
     await expect(
       userRegistry.get('company-membership-user:legal-123:team:Default:member')
-    ).resolves.not.toBeNull();
+    ).resolves.toBeNull();
   });
 
   it('migrates legacy single-device record to multi-device format', async () => {
@@ -1298,6 +1625,121 @@ describe('Remote user proxy signing behavior', () => {
     expect(response.status).toBe(401);
     expect(payload.reason).toBe('signature_required');
     expect(payload.requiresTwoFactor).toBe(true);
+    fetchSpy.mockRestore();
+  });
+
+  it('proxies typed tool execution through /me/agents/:agentId/tools/execute', async () => {
+    const keyPair = await crypto.subtle.generateKey(
+      {
+        name: 'RSASSA-PKCS1-v1_5',
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: 'SHA-256',
+      },
+      true,
+      ['sign', 'verify']
+    );
+    const pkcs8 = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+    const env = {
+      ...createEnv(),
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: Buffer.from(new Uint8Array(pkcs8)).toString(
+        'base64'
+      ),
+    };
+    await env.USER_TUNNELS.put(
+      'user-123',
+      JSON.stringify({
+        userId: 'user-123',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-win',
+            deviceName: 'Windows',
+            tunnelUrl: 'https://win-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    let forwardedBody: any = null;
+    let forwardedContentType: string | null = null;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request =
+        typeof input === 'string' ? new Request(input, init as RequestInit | undefined) : (input as Request);
+      const url = request.url;
+
+      if (
+        url.includes('win-tunnel.example.com') &&
+        url.includes('/remote-access/user/api/agents/root-agent/tools/execute')
+      ) {
+        forwardedContentType =
+          request.headers.get('content-type') ?? request.headers.get('Content-Type') ?? null;
+        const bodyText = await request.clone().text();
+        forwardedBody = bodyText ? JSON.parse(bodyText) : null;
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            result: {
+              content: [{ type: 'text', text: '{"runId":"run-123","sessionId":"task-task-123-run-123"}' }],
+              isError: false,
+              _meta: {
+                result: {
+                  runId: 'run-123',
+                  sessionId: 'task-task-123-run-123',
+                },
+              },
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const response = await app.fetch(
+      new Request('https://app.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=device-win', {
+        method: 'POST',
+        headers: new Headers(baseHeaders),
+        body: JSON.stringify({
+          params: {
+            name: 'p1_task',
+            arguments: {
+              action: 'run',
+              taskId: 'task-123',
+            },
+          },
+        }),
+      }),
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(forwardedContentType).toContain('application/json');
+    expect(forwardedBody).toEqual({
+      params: {
+        name: 'p1_task',
+        arguments: {
+          action: 'run',
+          taskId: 'task-123',
+        },
+      },
+    });
+    const payload = (await response.json()) as {
+      jsonrpc?: string;
+      result?: { _meta?: { result?: { runId?: string; sessionId?: string } } };
+    };
+    expect(payload.jsonrpc).toBe('2.0');
+    expect(payload.result?._meta?.result?.runId).toBe('run-123');
+    expect(payload.result?._meta?.result?.sessionId).toBe('task-task-123-run-123');
     fetchSpy.mockRestore();
   });
 });

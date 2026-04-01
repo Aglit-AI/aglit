@@ -143,6 +143,7 @@ if (process.platform === 'win32') {
 const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
 const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
+const DESKTOP_ONLY_MODE = String(process.env.AGLIT_DEV_DESKTOP_ONLY || '0') === '1';
 
 // Ports used by dev servers that should be cleaned up before starting.
 // Defaults are dev-safe and avoid touching production's 49117-series ports.
@@ -863,6 +864,12 @@ function cleanupDevPorts() {
 
 async function main() {
   log('Starting Development Watch with Dependency Management', colors.bright);
+  if (DESKTOP_ONLY_MODE) {
+    log(
+      'Desktop-only mode enabled: skipping web, public-api, default-workspace dev, and mobile watchers.',
+      colors.dim
+    );
+  }
 
   try {
     // Clean up any stale dev processes first
@@ -913,45 +920,47 @@ async function main() {
     log('Starting development watchers...', colors.yellow);
     const watchers = [];
 
-    watchers.push(runCommandBackground('node', ['scripts/sync/sync-agent-interface.js', '--watch'], ROOT_DIR, 'AGENT-INTERFACE-WATCH'));
-    watchers.push(runCommandBackground('node', ['scripts/sync/sync-tool-interface.js', '--watch'], ROOT_DIR, 'TOOL-INTERFACE-WATCH'));
-    watchers.push(runCommandBackground('node', ['scripts/sync/sync-task-interface.js', '--watch'], ROOT_DIR, 'TASK-INTERFACE-WATCH'));
+    if (!DESKTOP_ONLY_MODE) {
+      watchers.push(runCommandBackground('node', ['scripts/sync/sync-agent-interface.js', '--watch'], ROOT_DIR, 'AGENT-INTERFACE-WATCH'));
+      watchers.push(runCommandBackground('node', ['scripts/sync/sync-tool-interface.js', '--watch'], ROOT_DIR, 'TOOL-INTERFACE-WATCH'));
+      watchers.push(runCommandBackground('node', ['scripts/sync/sync-task-interface.js', '--watch'], ROOT_DIR, 'TASK-INTERFACE-WATCH'));
 
-    // Start watchers with reduced startup logging
-    watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/types', 'run', 'watch'], ROOT_DIR, 'TYPES-WATCH'));
-    await new Promise(resolve => setTimeout(resolve, 2000));
+      // Start watchers with reduced startup logging
+      watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/types', 'run', 'watch'], ROOT_DIR, 'TYPES-WATCH'));
+      await new Promise(resolve => setTimeout(resolve, 2000));
 
-    watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'watch'], ROOT_DIR, 'CRYPTO-WATCH'));
-    await new Promise(resolve => setTimeout(resolve, 2000));
+      watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'watch'], ROOT_DIR, 'CRYPTO-WATCH'));
+      await new Promise(resolve => setTimeout(resolve, 2000));
 
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--filter', '@aglit-ai/template-workspace', 'run', 'watch'],
-        ROOT_DIR,
-        'TEMPLATE-AGLIT-WATCH'
-      )
-    );
-    await new Promise(resolve => setTimeout(resolve, 2000));
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/template-workspace', 'run', 'watch'],
+          ROOT_DIR,
+          'TEMPLATE-AGLIT-WATCH'
+        )
+      );
+      await new Promise(resolve => setTimeout(resolve, 2000));
 
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--filter', '@aglit-ai/aglit-workspace', 'run', 'watch'],
-        ROOT_DIR,
-        'AGLIT-AGLIT-WATCH'
-      )
-    );
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'watch'],
-        ROOT_DIR,
-        'ENTERPRISE-WORKSPACE-WATCH'
-      )
-    );
-    await new Promise(resolve => setTimeout(resolve, 2000));
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/aglit-workspace', 'run', 'watch'],
+          ROOT_DIR,
+          'AGLIT-AGLIT-WATCH'
+        )
+      );
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'watch'],
+          ROOT_DIR,
+          'ENTERPRISE-WORKSPACE-WATCH'
+        )
+      );
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
 
     ensureApiEmitReadiness();
     await runCommand('pnpm', ['exec', 'tsc', '-p', './api/tsconfig.json'], DESKTOP_APP_DIR, 'API-BUILD');
@@ -991,52 +1000,50 @@ async function main() {
       )
     );
 
-    // Start web-app (landing page + app)
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--filter', '@aglit-ai/web-app', 'run', 'dev'],
-        ROOT_DIR,
-        'WEB-APP',
-        { failOnExit: false }
-      )
-    );
+    if (!DESKTOP_ONLY_MODE) {
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/web-app', 'run', 'dev'],
+          ROOT_DIR,
+          'WEB-APP',
+          { failOnExit: false }
+        )
+      );
 
-    // Start public-api (Cloudflare Workers local dev)
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--filter', '@aglit-ai/public-api', 'run', 'dev'],
-        ROOT_DIR,
-        'PUBLIC-API',
-        { failOnExit: false }
-      )
-    );
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/public-api', 'run', 'dev'],
+          ROOT_DIR,
+          'PUBLIC-API',
+          { failOnExit: false }
+        )
+      );
 
-    // Start default-workspace watcher (auto-build + deploy to local store)
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--filter', '@aglit-ai/default-workspace', 'run', 'dev'],
-        ROOT_DIR,
-        'DEFAULT-WORKSPACE',
-        { failOnExit: false }
-      )
-    );
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/default-workspace', 'run', 'dev'],
+          ROOT_DIR,
+          'DEFAULT-WORKSPACE',
+          { failOnExit: false }
+        )
+      );
 
-    // Start mobile-app (Expo)
-    const mobileScript = process.platform === 'win32' ? 'dev:android' : 'dev';
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--filter', '@aglit-ai/mobile-app', 'run', mobileScript],
-        ROOT_DIR,
-        `MOBILE-APP${process.platform === 'win32' ? '-ANDROID' : ''}`,
-        { failOnExit: false }
-      )
-    );
+      const mobileScript = process.platform === 'win32' ? 'dev:android' : 'dev';
+      watchers.push(
+        runCommandBackground(
+          'pnpm',
+          ['--filter', '@aglit-ai/mobile-app', 'run', mobileScript],
+          ROOT_DIR,
+          `MOBILE-APP${process.platform === 'win32' ? '-ANDROID' : ''}`,
+          { failOnExit: false }
+        )
+      );
+    }
 
-    const extensionWatcher = watchChromeExtensionChanges();
+    const extensionWatcher = DESKTOP_ONLY_MODE ? null : watchChromeExtensionChanges();
 
     log('Development environment ready.', colors.bright);
     log('Press Ctrl+C to stop all watchers', colors.dim);

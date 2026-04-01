@@ -5,6 +5,7 @@ import { clearAllSigningKeys } from '../utils/requestSigning';
 import { clearEncryptionKey } from '../utils/requestEncryption';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
 import { webPublicApiClient } from '../lib/publicApiClient';
+import { setStoredWebSpoofState } from '../lib/spoofing';
 
 interface User {
   id: string;
@@ -20,6 +21,7 @@ interface UseAuthResult {
   isLoading: boolean;
   isAuthenticated: boolean;
   signIn: () => void;
+  signInWithFacebook: () => void;
   signInWithX: () => Promise<void>;
   signInWithApple: () => void;
   signOut: () => Promise<void>;
@@ -36,10 +38,15 @@ const GOOGLE_CLIENT_ID =
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
 // Apple OAuth configuration - Services ID configured in Apple Developer Portal
 const APPLE_CLIENT_ID = import.meta.env.VITE_APPLE_CLIENT_ID || 'ai.aglit.signin';
+const FACEBOOK_APP_ID =
+  import.meta.env.VITE_FACEBOOK_APP_ID ||
+  import.meta.env.VITE_META_APP_ID ||
+  '1457037565868722';
 // Default redirect base for OAuth callbacks
 const DEFAULT_REDIRECT_BASE = import.meta.env.VITE_APP_HOST || 'https://app.aglit.ai';
 const OAUTH_CALLBACK_PATH = '/oauth/callback';
 const APPLE_OAUTH_CALLBACK_PATH = '/auth/apple/callback';
+const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const HOST_COOKIE_DOMAIN = '.aglit.ai';
 
 const isBrowser = typeof window !== 'undefined';
@@ -210,7 +217,8 @@ export const ensureHostSessionCookies = (payload: HostSessionPayload) => {
   }
 
   const setCookie = (name: string, value: string) => {
-    const secureAttributes = `path=/; secure; SameSite=Lax; Domain=${HOST_COOKIE_DOMAIN}`;
+    // Host-only cookies keep app.aglit.ai isolated from vanity subdomains.
+    const secureAttributes = 'path=/; secure; SameSite=Lax';
     document.cookie = `${name}=${encodeURIComponent(value)}; ${secureAttributes}`;
   };
 
@@ -227,11 +235,16 @@ export const redirectToLogin = () => {
     return;
   }
 
-  // Only redirect if we're on app.aglit.ai
-  const hostname = window.location.hostname;
-  if (hostname === 'app.aglit.ai' || hostname === 'localhost') {
-    const loginUrl = hostname === 'localhost' ? 'http://localhost:5173' : 'https://aglit.ai';
-    window.location.href = loginUrl;
+  const { hostname, origin, pathname } = window.location;
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0') {
+    if (pathname === '/') {
+      return;
+    }
+    window.location.href = `${origin}/`;
+    return;
+  }
+  if (hostname === 'app.aglit.ai') {
+    window.location.href = 'https://aglit.ai';
   }
 };
 
@@ -242,6 +255,7 @@ export function useAuth(): UseAuthResult {
   const clearAuth = useCallback(() => {
     setUser(null);
     setAnalyticsUserIdentity(null);
+    setStoredWebSpoofState(null);
   }, []);
 
   const checkAuth = useCallback(async () => {
@@ -299,6 +313,31 @@ export function useAuth(): UseAuthResult {
 
     storeXRequestTokenSecret(oauthToken, oauthTokenSecret);
     window.location.href = authUrl;
+  }, []);
+
+  const signInWithFacebook = useCallback(() => {
+    if (!FACEBOOK_APP_ID) {
+      console.error('[signInWithFacebook] Facebook App ID not configured');
+      alert('Facebook Sign In is not yet configured. Please use another sign-in option.');
+      return;
+    }
+
+    const state =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `${FACEBOOK_WEB_STATE_PREFIX}${crypto.randomUUID()}`
+        : `${FACEBOOK_WEB_STATE_PREFIX}${Math.random().toString(36).slice(2, 15)}`;
+    storeOAuthState(state);
+
+    const redirectUri = getOAuthRedirectUri();
+    const params = new URLSearchParams({
+      client_id: FACEBOOK_APP_ID,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'email,public_profile',
+      state,
+    });
+
+    window.location.href = `https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`;
   }, []);
 
   /**
@@ -394,6 +433,7 @@ export function useAuth(): UseAuthResult {
     isLoading,
     isAuthenticated: user !== null,
     signIn,
+    signInWithFacebook,
     signInWithX,
     signInWithApple,
     signOut,

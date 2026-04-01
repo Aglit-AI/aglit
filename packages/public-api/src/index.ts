@@ -14,4 +14,5 @@ export {
 
 // Workers
 export { default as SubdomainManagementWorker } from './worker/subdomain-management-worker';
+export { default as SpoofManagementWorker } from './worker/spoof-management-worker';
 export { default as UserManagementWorker } from './worker/user-management-worker';

@@ -8,9 +8,6 @@ import type {
 } from '../../../../agent/paused-tool-service';
 import type { AgentManagementService } from '../../../../agent/agent-management-service';
 import type { SystemSettingsService } from '../../../../system-settings-service';
-import { setSessionAutoApproveTools } from '../../../../chat/chat-orchestrator-service';
-import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
-import { PathManager } from '../../../../../utils/path-manager';
 import { requireBiometricToolApproval } from './biometric-approval';
 
 /**
@@ -121,12 +118,150 @@ export class ApprovalsTool extends BaseTool {
     }
   }
 
+  private normalizeNonEmptyString(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private normalizeTargetSessionId(value: unknown): string | null {
+    const normalized = this.normalizeNonEmptyString(value);
+    if (!normalized || normalized === 'hidden') {
+      return null;
+    }
+    return normalized;
+  }
+
+  private isSelfApprovalTarget(
+    context: ToolExecutionContext | undefined,
+    approval: PendingApprovalEntry,
+    sessionId: string
+  ): boolean {
+    const executionAgentId = this.normalizeNonEmptyString(context?.agentId);
+    const executionSessionId = this.normalizeNonEmptyString(context?.sessionId);
+    const targetAgentId = this.normalizeNonEmptyString(approval.agentId);
+    const targetSessionId =
+      this.normalizeNonEmptyString(approval.sessionId) ?? this.normalizeNonEmptyString(sessionId);
+
+    return Boolean(
+      executionAgentId &&
+        executionSessionId &&
+        targetAgentId &&
+        targetSessionId &&
+        executionAgentId === targetAgentId &&
+        executionSessionId === targetSessionId
+    );
+  }
+
+  private createSelfApprovalError(action: 'approve' | 'approve_all'): CallToolResult {
+    return this.createErrorResult(
+      action === 'approve'
+        ? 'Agents cannot approve their own pending tool executions for the same session.'
+        : 'Agents cannot approve_all for their own pending tool executions in the same session.',
+      { windowId: 'system' }
+    );
+  }
+
+  private async loadPendingApprovalsForSession(sessionId: string): Promise<PendingApprovalEntry[]> {
+    let pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    if (
+      pendingApprovals.length === 0 &&
+      typeof (this.toolApprovalService as PausedToolService).rehydratePendingApprovalsForSession ===
+        'function'
+    ) {
+      pendingApprovals = await (
+        this.toolApprovalService as PausedToolService
+      ).rehydratePendingApprovalsForSession(sessionId);
+    }
+    return pendingApprovals;
+  }
+
+  private async deriveSessionIdForApproval(
+    toolExecutionId: string | undefined
+  ): Promise<string | null> {
+    const normalizedToolExecutionId = this.normalizeNonEmptyString(toolExecutionId);
+    if (!normalizedToolExecutionId) {
+      return null;
+    }
+
+    const inMemoryEntry =
+      typeof this.toolApprovalService.getPendingApproval === 'function'
+        ? this.toolApprovalService.getPendingApproval(normalizedToolExecutionId)
+        : null;
+    const inMemorySessionId = this.normalizeTargetSessionId(inMemoryEntry?.sessionId);
+    if (inMemorySessionId) {
+      return inMemorySessionId;
+    }
+
+    const recovered = await this.toolApprovalService.rehydratePendingApproval(
+      normalizedToolExecutionId
+    );
+    return this.normalizeTargetSessionId(recovered?.sessionId);
+  }
+
+  private getGlobalPendingApprovals(): PendingApprovalEntry[] {
+    return this.toolApprovalService
+      .listAllPendingApprovals()
+      .filter(entry => entry.status === 'pending');
+  }
+
+  private async resolveSessionScopedPendingApprovals(options: {
+    sessionId?: string;
+    toolExecutionId?: string;
+  }): Promise<{ sessionId: string | null; pendingApprovals: PendingApprovalEntry[] }> {
+    let effectiveSessionId = this.normalizeTargetSessionId(options.sessionId);
+    let pendingApprovals = effectiveSessionId
+      ? await this.loadPendingApprovalsForSession(effectiveSessionId)
+      : [];
+
+    const normalizedToolExecutionId = this.normalizeNonEmptyString(options.toolExecutionId);
+    if (normalizedToolExecutionId && pendingApprovals.every(entry => entry.id !== normalizedToolExecutionId)) {
+      const derivedSessionId = await this.deriveSessionIdForApproval(normalizedToolExecutionId);
+      if (derivedSessionId && derivedSessionId !== effectiveSessionId) {
+        effectiveSessionId = derivedSessionId;
+        pendingApprovals = await this.loadPendingApprovalsForSession(derivedSessionId);
+      }
+    }
+
+    if (!effectiveSessionId) {
+      const globalPendingApprovals = this.getGlobalPendingApprovals();
+      if (normalizedToolExecutionId) {
+        const match = globalPendingApprovals.find(entry => entry.id === normalizedToolExecutionId);
+        const matchSessionId = this.normalizeTargetSessionId(match?.sessionId);
+        if (matchSessionId) {
+          effectiveSessionId = matchSessionId;
+          pendingApprovals = await this.loadPendingApprovalsForSession(matchSessionId);
+        }
+      } else {
+        const uniqueSessionIds = Array.from(
+          new Set(
+            globalPendingApprovals
+              .map(entry => this.normalizeTargetSessionId(entry.sessionId))
+              .filter((value): value is string => Boolean(value))
+          )
+        );
+        if (uniqueSessionIds.length === 1) {
+          effectiveSessionId = uniqueSessionIds[0]!;
+          pendingApprovals = await this.loadPendingApprovalsForSession(effectiveSessionId);
+        }
+      }
+    }
+
+    return {
+      sessionId: effectiveSessionId,
+      pendingApprovals,
+    };
+  }
+
   /**
    * List all pending tool approvals for the session
    */
   private async listPendingApprovals(sessionId: string): Promise<CallToolResult> {
     try {
-      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+      const { sessionId: effectiveSessionId, pendingApprovals } =
+        await this.resolveSessionScopedPendingApprovals({ sessionId });
 
       const summaries = pendingApprovals.map(entry => ({
         id: entry.id,
@@ -134,6 +269,7 @@ export class ApprovalsTool extends BaseTool {
         displayName: entry.presentation.displayName || entry.toolName,
         requestedAt: entry.requestedAt,
         agentId: entry.agentId,
+        sessionId: this.normalizeTargetSessionId(entry.sessionId) ?? effectiveSessionId,
       }));
 
       const message =
@@ -170,12 +306,20 @@ export class ApprovalsTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      let pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+      let { sessionId: effectiveSessionId, pendingApprovals } =
+        await this.resolveSessionScopedPendingApprovals({
+          sessionId,
+          toolExecutionId,
+        });
 
-      if (toolExecutionId && pendingApprovals.every(p => p.id !== toolExecutionId)) {
-        const recovered = await this.rehydratePendingApproval(sessionId, toolExecutionId);
+      if (
+        toolExecutionId &&
+        effectiveSessionId &&
+        pendingApprovals.every(p => p.id !== toolExecutionId)
+      ) {
+        const recovered = await this.rehydratePendingApproval(effectiveSessionId, toolExecutionId);
         if (recovered) {
-          pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+          pendingApprovals = await this.loadPendingApprovalsForSession(effectiveSessionId);
         }
       }
 
@@ -220,8 +364,18 @@ export class ApprovalsTool extends BaseTool {
         targetApproval = pendingApprovals[pendingApprovals.length - 1];
       }
 
+      const targetSessionId =
+        effectiveSessionId ??
+        this.normalizeTargetSessionId(targetApproval.sessionId) ??
+        this.normalizeTargetSessionId(sessionId) ??
+        'hidden';
+
+      if (this.isSelfApprovalTarget(context, targetApproval, targetSessionId)) {
+        return this.createSelfApprovalError('approve');
+      }
+
       const authResult = await requireBiometricToolApproval({
-        cacheKey: sessionId,
+        cacheKey: targetSessionId,
         reason: `Approve ${targetApproval.presentation.displayName || targetApproval.toolName}`,
         systemSettingsService: this.systemSettingsService,
         cacheTtlMs: 0,
@@ -242,7 +396,7 @@ export class ApprovalsTool extends BaseTool {
         {
           toolName: targetApproval.presentation.resolvedToolId || targetApproval.toolName,
           arguments: targetApproval.arguments,
-          sessionId,
+          sessionId: targetSessionId,
         },
         manualActionId
       );
@@ -283,12 +437,20 @@ export class ApprovalsTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      let pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+      let { sessionId: effectiveSessionId, pendingApprovals } =
+        await this.resolveSessionScopedPendingApprovals({
+          sessionId,
+          toolExecutionId,
+        });
 
-      if (toolExecutionId && pendingApprovals.every(p => p.id !== toolExecutionId)) {
-        const recovered = await this.rehydratePendingApproval(sessionId, toolExecutionId);
+      if (
+        toolExecutionId &&
+        effectiveSessionId &&
+        pendingApprovals.every(p => p.id !== toolExecutionId)
+      ) {
+        const recovered = await this.rehydratePendingApproval(effectiveSessionId, toolExecutionId);
         if (recovered) {
-          pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+          pendingApprovals = await this.loadPendingApprovalsForSession(effectiveSessionId);
         }
       }
 
@@ -335,6 +497,12 @@ export class ApprovalsTool extends BaseTool {
         targetApproval = pendingApprovals[pendingApprovals.length - 1];
       }
 
+      const targetSessionId =
+        effectiveSessionId ??
+        this.normalizeTargetSessionId(targetApproval.sessionId) ??
+        this.normalizeTargetSessionId(sessionId) ??
+        'hidden';
+
       // No Touch ID required for rejections - only approves need authentication
 
       // Call the existing rejection method
@@ -346,7 +514,7 @@ export class ApprovalsTool extends BaseTool {
           fallbackToolInfo: {
             toolName: targetApproval.presentation.resolvedToolId || targetApproval.toolName,
             arguments: targetApproval.arguments,
-            sessionId,
+            sessionId: targetSessionId,
           },
         }
       );
@@ -394,69 +562,29 @@ export class ApprovalsTool extends BaseTool {
     try {
       // Ensure storage is loaded before listing - fixes race condition during HMR/restart
       await this.toolApprovalService.ensureStorageLoaded();
-      let pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+      const resolvedScope = await this.resolveSessionScopedPendingApprovals({ sessionId });
+      const effectiveSessionId = resolvedScope.sessionId;
+      let pendingApprovals = resolvedScope.pendingApprovals;
 
-      // Debug: log what we're looking for and what we found
-      console.log(`🔍 [ApprovalsTool] approve_all called for sessionId: ${sessionId}`);
-      console.log(
-        `🔍 [ApprovalsTool] Found ${pendingApprovals.length} pending approvals for this session`
-      );
-      // Log all pending approvals in memory (not filtered by session)
-      const allPending = this.toolApprovalService.listAllPendingApprovals();
-      console.log(`🔍 [ApprovalsTool] Total pending approvals in memory: ${allPending.length}`);
-      if (allPending.length > 0) {
-        console.log(
-          `🔍 [ApprovalsTool] All pending approvals:`,
-          allPending.map(p => ({
-            id: p.id.slice(0, 8),
-            sessionId: p.sessionId,
-            toolName: p.toolName,
-            status: p.status,
-          }))
+      if (pendingApprovals.length === 0 && !effectiveSessionId) {
+        const globalPending = this.getGlobalPendingApprovals();
+        const uniqueSessionIds = Array.from(
+          new Set(
+            globalPending
+              .map(entry => this.normalizeTargetSessionId(entry.sessionId))
+              .filter((value): value is string => Boolean(value))
+          )
         );
-      }
-
-      if (pendingApprovals.length === 0) {
-        const fallbackAgentId = context?.agentId;
-        if (fallbackAgentId) {
-          const allPending = this.toolApprovalService.listAllPendingApprovals();
-          const fallback = allPending.filter(
-            entry =>
-              entry.agentId === fallbackAgentId &&
-              (entry.sessionId === sessionId || !entry.sessionId)
+        if (uniqueSessionIds.length > 1) {
+          return this.createErrorResult(
+            'Multiple pending approval sessions exist. Specify sessionId to approve all tools.',
+            { windowId: 'system' }
           );
-          if (fallback.length > 0) {
-            pendingApprovals = fallback;
-          }
         }
       }
 
       if (pendingApprovals.length === 0) {
-        const agentId = context?.agentId;
-        let agentModeEnabled = false;
-        if (agentId) {
-          try {
-            setSessionAutoApproveTools(sessionId, true);
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              agentId,
-              'sessions',
-              sessionId
-            );
-            await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
-            agentModeEnabled = true;
-            console.log(
-              `[ApprovalsTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`
-            );
-          } catch (err) {
-            console.warn(`[ApprovalsTool] Failed to enable autopilot: ${err}`);
-          }
-        }
-
-        const message = agentModeEnabled
-          ? 'No pending tool approvals. Autopilot enabled.'
-          : 'No pending tool approvals to approve.';
+        const message = 'No pending tool approvals to approve.';
 
         return this.createSuccessResult(
           {
@@ -464,7 +592,7 @@ export class ApprovalsTool extends BaseTool {
             success: true,
             approvedCount: 0,
             approvedTools: [],
-            agentModeEnabled,
+            agentModeEnabled: false,
             message,
           },
           'system',
@@ -474,7 +602,7 @@ export class ApprovalsTool extends BaseTool {
 
       if (!skipTouchId) {
         const authResult = await requireBiometricToolApproval({
-          cacheKey: sessionId,
+          cacheKey: effectiveSessionId ?? 'global-pending-approvals',
           reason: 'Approve all tools',
           systemSettingsService: this.systemSettingsService,
           cacheTtlMs: 0,
@@ -492,44 +620,25 @@ export class ApprovalsTool extends BaseTool {
       const attemptedApprovalIds = new Set<string>();
 
       const resolvePendingBatch = () => {
-        let batch = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
-        if (batch.length === 0 && context?.agentId) {
-          const fallback = this.toolApprovalService
-            .listAllPendingApprovals()
-            .filter(
-              entry =>
-                entry.agentId === context.agentId &&
-                (entry.sessionId === sessionId || !entry.sessionId)
-            );
-          if (fallback.length > 0) {
-            batch = fallback;
-          }
-        }
+        let batch = effectiveSessionId
+          ? this.toolApprovalService.listPendingApprovalsForSession(effectiveSessionId)
+          : this.getGlobalPendingApprovals();
         return batch.filter(entry => entry.status === 'pending');
       };
 
-      // Enable autopilot before approving the batch so any child approvals spawned by
-      // wrapper-resolution are auto-approved instead of leaving a straggler dialog.
-      const agentId = pendingApprovals[0]?.agentId || context?.agentId;
-      let agentModeEnabled = false;
-      try {
-        setSessionAutoApproveTools(sessionId, true);
-        if (agentId) {
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            agentId,
-            'sessions',
-            sessionId
-          );
-          await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
-        }
-        agentModeEnabled = true;
-        console.log(
-          `[ApprovalsTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`
-        );
-      } catch (err) {
-        console.warn(`[ApprovalsTool] Failed to enable autopilot: ${err}`);
+      if (
+        pendingApprovals.some(approval =>
+          this.isSelfApprovalTarget(
+            context,
+            approval,
+            effectiveSessionId ??
+              this.normalizeTargetSessionId(approval.sessionId) ??
+              this.normalizeTargetSessionId(sessionId) ??
+              'hidden'
+          )
+        )
+      ) {
+        return this.createSelfApprovalError('approve_all');
       }
 
       // Drain pending approvals in multiple passes because approving one wrapper may
@@ -548,7 +657,11 @@ export class ApprovalsTool extends BaseTool {
             await this.agentManagementService.approvePendingTool(approval.agentId, approval.id, {
               toolName: approval.presentation.resolvedToolId || approval.toolName,
               arguments: approval.arguments,
-              sessionId,
+              sessionId:
+                effectiveSessionId ??
+                this.normalizeTargetSessionId(approval.sessionId) ??
+                this.normalizeTargetSessionId(sessionId) ??
+                'hidden',
             });
             approvedTools.push(approval.presentation.displayName || approval.toolName);
           } catch (err) {
@@ -571,13 +684,12 @@ export class ApprovalsTool extends BaseTool {
         reason,
       });
 
-      const agentModeNote = agentModeEnabled ? ' Autopilot enabled.' : '';
       const approvedSummary = approvedTools.length > 0 ? approvedTools.join(', ') : 'None';
       const errorSummary = errors.length > 0 ? errors.join('; ') : 'None';
       const message =
         errors.length > 0 || remainingPendingCount > 0
           ? `Approved ${approvedTools.length} tool(s), ${errors.length} failed${remainingPendingCount > 0 ? `, ${remainingPendingCount} still pending` : ''}:\n- Approved: ${approvedSummary}\n- Errors: ${errorSummary}`
-          : `Approved all ${approvedTools.length} pending tool(s): ${approvedSummary}${reason ? ` (Reason: ${reason})` : ''}.${agentModeNote}`;
+          : `Approved all ${approvedTools.length} pending tool(s): ${approvedSummary}${reason ? ` (Reason: ${reason})` : ''}.`;
 
       return this.createSuccessResult(
         {
@@ -586,7 +698,7 @@ export class ApprovalsTool extends BaseTool {
           approvedCount: approvedTools.length,
           approvedTools,
           remainingPendingCount,
-          agentModeEnabled,
+          agentModeEnabled: false,
           message,
         },
         'system',
@@ -601,7 +713,7 @@ export class ApprovalsTool extends BaseTool {
   }
 
   private async rehydratePendingApproval(
-    sessionId: string,
+    sessionId: string | undefined,
     toolExecutionId: string
   ): Promise<PendingApprovalEntry | null> {
     return this.toolApprovalService.rehydratePendingApproval(toolExecutionId, { sessionId });

@@ -1,0 +1,65 @@
+$defs:
+  P1SystemRegisterDeviceInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: register_device
+        description: Register a personal or scoped remote-access device.
+      companyId:
+        type: string
+        description: Required for company, organization, and team scoped registrations.
+      scopeType:
+        type: string
+        enum:
+          - company
+          - organization
+          - team
+        description: Omit for personal registration.
+      scopeId:
+        type: string
+        description: Optional explicit scope id. Defaults from companyId, organizationId, or teamId.
+      organizationId:
+        type: string
+        description: Required for organization and team scoped registrations.
+      teamId:
+        type: string
+        description: Required for team scoped registrations.
+      deviceId:
+        type: string
+        description: Optional device id override. Defaults to the current local Anywhere Access device id.
+      deviceName:
+        type: string
+        description: Optional device name override. Defaults to the current local device name.
+      tunnelUrl:
+        type: string
+        description: Optional tunnel url override. Defaults to the current local Anywhere Access tunnel url.
+      enabled:
+        type: boolean
+        description: Whether the registration should be enabled.
+  P1SystemRegisterDeviceOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: register_device
+      success:
+        type: boolean
+      registrationMode:
+        type: string
+        enum:
+          - personal
+          - scoped
+      device:
+        type: object
+      scope:
+        type: object
+      response:
+        type: object
+    required:
+      - action
+      - success
+    additionalProperties: true

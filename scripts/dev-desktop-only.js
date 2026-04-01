@@ -4,15 +4,16 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const isWin = process.platform === 'win32';
 
-const command = isWin ? 'node' : 'sh';
-const args = isWin ? [path.join('scripts', 'dev', 'dev-watch.js')] : [path.join('dev.sh')];
-
-const child = spawn(command, args, {
+const child = spawn('node', [path.join('scripts', 'dev', 'dev-watch.js')], {
   cwd: root,
   stdio: 'inherit',
-  shell: isWin,
+  env: {
+    ...process.env,
+    AGLIT_DEV_DESKTOP_ONLY: '1',
+    AGLIT_DEV_LOG_DIR:
+      process.env.AGLIT_DEV_LOG_DIR || path.join('/tmp', 'aglit-dev-desktop-only-logs'),
+  },
 });
 
 child.on('exit', code => {

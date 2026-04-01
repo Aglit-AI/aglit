@@ -66,6 +66,11 @@ export default defineConfig(({ mode }) => ({
     alias: {
       '@': '/src',
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
+      '@aglit-ai/types/generated/public-api-types': resolve(
+        __dirname,
+        '../types/src/generated/public-api-types.ts'
+      ),
+      '@aglit-ai/public-api-client': resolve(__dirname, '../public-api-client/src/index.ts'),
     },
   },
   define: {
@@ -93,7 +98,7 @@ export default defineConfig(({ mode }) => ({
     }),
   },
   optimizeDeps: {
-    include: ['@aglit-ai/types'],
+    exclude: ['@aglit-ai/types', '@aglit-ai/public-api-client'],
     force: true, // Always re-optimize deps to prevent stale cache issues
   },
 }));

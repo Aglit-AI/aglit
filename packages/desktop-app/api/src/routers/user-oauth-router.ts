@@ -120,6 +120,8 @@ type SpoofState = {
   actorEmail: string;
   targetEmail: string;
   activatedAt: string;
+  spoofToken: string;
+  expiresAt?: string;
 };
 
 type LocalGoogleExchangeResult = {
@@ -631,7 +633,8 @@ export class UserOAuthRouter {
     if (
       !stored ||
       typeof stored.targetEmail !== 'string' ||
-      typeof stored.actorEmail !== 'string'
+      typeof stored.actorEmail !== 'string' ||
+      typeof stored.spoofToken !== 'string'
     ) {
       if (stored) {
         await this.setSpoofState(null);
@@ -640,7 +643,8 @@ export class UserOAuthRouter {
     }
     const storedActorEmail = stored.actorEmail.trim().toLowerCase();
     const targetEmail = stored.targetEmail.trim().toLowerCase();
-    if (!storedActorEmail || !targetEmail) {
+    const spoofToken = stored.spoofToken.trim();
+    if (!storedActorEmail || !targetEmail || !spoofToken) {
       await this.setSpoofState(null);
       return null;
     }
@@ -652,10 +656,15 @@ export class UserOAuthRouter {
     return {
       actorEmail: storedActorEmail,
       targetEmail,
+      spoofToken,
       activatedAt:
         typeof stored.activatedAt === 'string' && stored.activatedAt.trim().length > 0
           ? stored.activatedAt
           : new Date().toISOString(),
+      expiresAt:
+        typeof stored.expiresAt === 'string' && stored.expiresAt.trim().length > 0
+          ? stored.expiresAt
+          : undefined,
     };
   }
 
@@ -673,103 +682,32 @@ export class UserOAuthRouter {
       {
         actorEmail: state.actorEmail.trim().toLowerCase(),
         targetEmail: state.targetEmail.trim().toLowerCase(),
+        spoofToken: state.spoofToken.trim(),
         activatedAt: state.activatedAt,
+        expiresAt: state.expiresAt,
       } satisfies SpoofState
     );
   }
 
-  private async getEffectiveSpoofTargetEmail(session: UserOAuthSession): Promise<string | null> {
+  private async getEffectiveSpoofState(session: UserOAuthSession): Promise<SpoofState | null> {
     if (!this.isAglitEmployeeEmail(session.user.email)) {
       await this.setSpoofState(null);
       return null;
     }
-    const spoof = await this.getSpoofState(session.user.email);
-    return spoof?.targetEmail ?? null;
+    return await this.getSpoofState(session.user.email);
   }
 
-  private async fetchPublicApiUser(
-    accessToken: string,
-    actorEmail: string,
-    asUserEmail?: string
-  ): Promise<{
-    id: string;
-    userId: string;
-    email: string;
-    firstName: string;
-    lastName: string;
-    picture?: string;
-    company?: AssociatedCompanyInfo;
-  } | null> {
-    const normalizedToken = accessToken.startsWith('Bearer ')
-      ? accessToken
-      : `Bearer ${accessToken}`;
-    const response = await createDesktopPublicApiClient().request(
-      '/users/me',
-      { asUserEmail },
-      {
-        headers: createBearerAuthHeaders(normalizedToken),
-        signal: AbortSignal.timeout(7000),
+  private async buildPublicApiAuthHeaders(
+    session: UserOAuthSession,
+    options?: { useActorToken?: boolean }
+  ): Promise<HeadersInit | undefined> {
+    if (!options?.useActorToken) {
+      const spoof = await this.getEffectiveSpoofState(session);
+      if (spoof?.spoofToken) {
+        return createBearerAuthHeaders(spoof.spoofToken);
       }
-    );
-    if (!response.ok) {
-      return null;
     }
-    const payload = (await response.json()) as {
-      user?: {
-        id?: unknown;
-        userId?: unknown;
-        email?: unknown;
-        firstName?: unknown;
-        lastName?: unknown;
-        picture?: unknown;
-        company?: {
-          companyId?: unknown;
-          companyName?: unknown;
-          organizationId?: unknown;
-        };
-      };
-    };
-    const user = payload?.user;
-    if (!user || typeof user.id !== 'string' || typeof user.email !== 'string') {
-      return null;
-    }
-
-    const resolvedAsEmail = asUserEmail?.trim().toLowerCase();
-    if (
-      resolvedAsEmail &&
-      this.isAglitEmployeeEmail(actorEmail) &&
-      user.email.trim().toLowerCase() !== resolvedAsEmail
-    ) {
-      return null;
-    }
-
-    const company =
-      user.company && typeof user.company.companyId === 'string'
-        ? {
-            companyId: user.company.companyId.trim(),
-            ...(typeof user.company.companyName === 'string' &&
-            user.company.companyName.trim().length > 0
-              ? { companyName: user.company.companyName.trim() }
-              : {}),
-            ...(typeof user.company.organizationId === 'string' &&
-            user.company.organizationId.trim().length > 0
-              ? { organizationId: user.company.organizationId.trim() }
-              : {}),
-          }
-        : undefined;
-
-    return {
-      id: user.id,
-      userId:
-        typeof user.userId === 'string' && user.userId.trim().length > 0 ? user.userId : user.id,
-      email: user.email,
-      firstName: typeof user.firstName === 'string' ? user.firstName : '',
-      lastName: typeof user.lastName === 'string' ? user.lastName : '',
-      ...(typeof user.picture === 'string' && user.picture.trim().length > 0
-        ? { picture: user.picture }
-        : {}),
-      ...(company ? { company } : {}),
-    };
+    return createBearerAuthHeaders(session.tokens.accessToken);
   }
 
   /**
@@ -1757,29 +1695,58 @@ export class UserOAuthRouter {
         // Continue with existing session if refresh fails
       }
 
-      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(userSession);
-      const spoofedUser = spoofTargetEmail
-        ? await this.fetchPublicApiUser(
-            userSession.tokens.accessToken,
-            userSession.user.email,
-            spoofTargetEmail
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(userSession);
+      const response = publicApiHeaders
+        ? await createDesktopPublicApiClient().request(
+            '/users/me',
+            {},
+            {
+              headers: publicApiHeaders,
+              signal: AbortSignal.timeout(7000),
+            }
           )
         : null;
-
-      const baseUser = spoofedUser
+      const payload = response?.ok ? ((await response.json()) as { user?: Record<string, unknown> }) : null;
+      const baseUser = payload?.user
         ? {
             ...userSession.user,
-            ...spoofedUser,
+            id: typeof payload.user.id === 'string' ? payload.user.id : userSession.user.id,
+            userId:
+              typeof payload.user.userId === 'string' ? payload.user.userId : userSession.user.userId,
+            email:
+              typeof payload.user.email === 'string' ? payload.user.email : userSession.user.email,
+            firstName:
+              typeof payload.user.firstName === 'string'
+                ? payload.user.firstName
+                : userSession.user.firstName,
+            lastName:
+              typeof payload.user.lastName === 'string'
+                ? payload.user.lastName
+                : userSession.user.lastName,
+            picture:
+              typeof payload.user.picture === 'string' ? payload.user.picture : undefined,
           }
         : userSession.user;
 
       const companyAssociation =
-        spoofedUser?.company ||
-        (await this.getCompanyAssociationFromPublicApi(
-          userSession.tokens.accessToken,
-          baseUser.email,
-          spoofTargetEmail || undefined
-        ));
+        payload?.user &&
+        typeof payload.user.company === 'object' &&
+        payload.user.company !== null &&
+        typeof (payload.user.company as any).companyId === 'string'
+          ? {
+              companyId: (payload.user.company as any).companyId,
+              ...(typeof (payload.user.company as any).companyName === 'string'
+                ? { companyName: (payload.user.company as any).companyName }
+                : {}),
+              ...(typeof (payload.user.company as any).organizationId === 'string'
+                ? { organizationId: (payload.user.company as any).organizationId }
+                : {}),
+            }
+          : await this.getCompanyAssociationFromPublicApi(
+              userSession.tokens.accessToken,
+              baseUser.email
+            );
+      const spoof = await this.getEffectiveSpoofState(userSession);
       const userResponse = companyAssociation
         ? {
             ...baseUser,
@@ -1790,9 +1757,10 @@ export class UserOAuthRouter {
       res.json({
         user: userResponse,
         spoofing: {
-          active: Boolean(spoofTargetEmail),
-          targetEmail: spoofTargetEmail || null,
+          active: Boolean(spoof?.spoofToken),
+          targetEmail: spoof?.targetEmail || null,
           actorEmail: userSession.user.email,
+          expiresAt: spoof?.expiresAt || null,
         },
       });
     } catch (error) {
@@ -1838,23 +1806,19 @@ export class UserOAuthRouter {
       input:
         | {
             companyId: string;
-            asUserEmail?: string;
           }
         | {
             companyId: string;
             scopeType: 'organization' | 'team';
             scopeId: string;
             organizationId?: string;
-            asUserEmail?: string;
           }
         | {
             requestId: string;
-            asUserEmail?: string;
           }
         | {
             requestId: string;
             reason?: string;
-            asUserEmail?: string;
           };
     }
   ) {
@@ -1867,11 +1831,12 @@ export class UserOAuthRouter {
       const accessToken = session.tokens.accessToken.startsWith('Bearer ')
         ? session.tokens.accessToken
         : `Bearer ${session.tokens.accessToken}`;
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
       const response = await createDesktopPublicApiClient().request(
         options.route as never,
         options.input as never,
         {
-          headers: createBearerAuthHeaders(accessToken),
+          headers: publicApiHeaders ?? createBearerAuthHeaders(accessToken),
           signal: AbortSignal.timeout(10000),
         }
       );
@@ -1894,25 +1859,40 @@ export class UserOAuthRouter {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
-      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
       const response = await createDesktopPublicApiClient().request(
         '/companies/me/roles',
+        {},
         {
-          ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
-        },
-        {
-          headers: createBearerAuthHeaders(session.tokens.accessToken),
+          headers: publicApiHeaders,
           signal: AbortSignal.timeout(10000),
         }
       );
 
       const text = await response.text();
       const payload = text.length > 0 ? JSON.parse(text) : {};
+      if (!response.ok && response.status >= 500) {
+        console.warn(
+          '⚠️ [UserOAuthRouter] Failed to load company roles from public API, falling back to empty roles:',
+          response.status,
+          payload
+        );
+        return res.json({
+          success: true,
+          roles: [],
+          degraded: true,
+        });
+      }
       return res.status(response.status).json(payload);
     } catch (error) {
-      return res.status(500).json({
-        error: 'Failed to load company roles',
-        message: error instanceof Error ? error.message : 'Unknown error',
+      console.warn(
+        '⚠️ [UserOAuthRouter] Failed to load company roles, falling back to empty roles:',
+        error
+      );
+      return res.json({
+        success: true,
+        roles: [],
+        degraded: true,
       });
     }
   }
@@ -1924,14 +1904,12 @@ export class UserOAuthRouter {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
-      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
       const response = await createDesktopPublicApiClient().request(
         '/users/me/devices',
+        {},
         {
-          ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
-        },
-        {
-          headers: createBearerAuthHeaders(session.tokens.accessToken),
+          headers: publicApiHeaders,
           signal: AbortSignal.timeout(10000),
         }
       );
@@ -1947,6 +1925,39 @@ export class UserOAuthRouter {
     }
   }
 
+  private async registerRemoteDevice(req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const publicApiClient = createDesktopPublicApiClient() as unknown as {
+        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+      };
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
+      const response = await publicApiClient.request(
+        '/users/me/devices',
+        {
+          ...(req.body ?? {}),
+        },
+        {
+          headers: publicApiHeaders,
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to register remote device',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
   private async registerScopedRemoteDevice(req: Request, res: Response) {
     try {
       const session = await this.getCurrentActiveSession();
@@ -1954,15 +1965,17 @@ export class UserOAuthRouter {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
-      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
-      const response = await createDesktopPublicApiClient().request(
-        '/users/me/devices/scoped' as never,
+      const publicApiClient = createDesktopPublicApiClient() as unknown as {
+        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+      };
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
+      const response = await publicApiClient.request(
+        '/users/me/devices/scoped',
         {
           ...(req.body ?? {}),
-          ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
-        } as never,
+        },
         {
-          headers: createBearerAuthHeaders(session.tokens.accessToken),
+          headers: publicApiHeaders,
           signal: AbortSignal.timeout(10000),
         }
       );
@@ -1973,6 +1986,237 @@ export class UserOAuthRouter {
     } catch (error) {
       return res.status(500).json({
         error: 'Failed to register scoped device',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async getScopedRemoteDevicesForScope(req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const scopeType = typeof req.query.scopeType === 'string' ? req.query.scopeType.trim() : '';
+      const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId.trim() : '';
+      if (!scopeType || !scopeId) {
+        return res.status(400).json({ error: 'scopeType and scopeId are required' });
+      }
+
+      const publicApiClient = createDesktopPublicApiClient() as unknown as {
+        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+      };
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
+      const response = await publicApiClient.request(
+        '/users/me/devices/scoped/scope',
+        {
+          scopeType,
+          scopeId,
+          ...(typeof req.query.companyId === 'string' && req.query.companyId.trim()
+            ? { companyId: req.query.companyId.trim() }
+            : {}),
+          ...(typeof req.query.organizationId === 'string' && req.query.organizationId.trim()
+            ? { organizationId: req.query.organizationId.trim() }
+            : {}),
+          ...(typeof req.query.teamId === 'string' && req.query.teamId.trim()
+            ? { teamId: req.query.teamId.trim() }
+            : {}),
+        },
+        {
+          headers: publicApiHeaders,
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to load scoped devices for scope',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async getRemoteDeviceRegistrationsForScope(req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const scopeType = typeof req.query.scopeType === 'string' ? req.query.scopeType.trim() : '';
+      const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId.trim() : '';
+      if (!scopeType || !scopeId) {
+        return res.status(400).json({ error: 'scopeType and scopeId are required' });
+      }
+
+      const publicApiClient = createDesktopPublicApiClient() as unknown as {
+        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+      };
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
+      const response = await publicApiClient.request(
+        '/users/me/devices/scoped/scope/registrations',
+        {
+          scopeType,
+          scopeId,
+          ...(typeof req.query.companyId === 'string' && req.query.companyId.trim()
+            ? { companyId: req.query.companyId.trim() }
+            : {}),
+          ...(typeof req.query.organizationId === 'string' && req.query.organizationId.trim()
+            ? { organizationId: req.query.organizationId.trim() }
+            : {}),
+          ...(typeof req.query.teamId === 'string' && req.query.teamId.trim()
+            ? { teamId: req.query.teamId.trim() }
+            : {}),
+        },
+        {
+          headers: publicApiHeaders,
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to load device registrations for scope',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async registerScopedRemoteDeviceForScope(req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const publicApiClient = createDesktopPublicApiClient() as unknown as {
+        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+      };
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
+      const response = await publicApiClient.request(
+        '/users/me/devices/scoped/scope',
+        {
+          ...(req.body ?? {}),
+        },
+        {
+          headers: publicApiHeaders,
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to register scoped device for scope',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async deleteScopedRemoteDevice(req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const deviceId =
+        typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
+      const scopeType =
+        typeof req.query.scopeType === 'string' ? req.query.scopeType.trim() : '';
+      const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId.trim() : '';
+
+      if (!deviceId || !scopeType || !scopeId) {
+        return res.status(400).json({
+          error: 'deviceId, scopeType, and scopeId are required',
+        });
+      }
+
+      const publicApiClient = createDesktopPublicApiClient() as unknown as {
+        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+      };
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
+      const response = await publicApiClient.request(
+        '/users/me/devices/scoped',
+        {
+          deviceId,
+          scopeType,
+          scopeId,
+        },
+        {
+          headers: publicApiHeaders,
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to revoke scoped device',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async deleteScopedRemoteDeviceForScope(req: Request, res: Response) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
+      const scopeType = typeof req.query.scopeType === 'string' ? req.query.scopeType.trim() : '';
+      const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId.trim() : '';
+      if (!deviceId || !scopeType || !scopeId) {
+        return res.status(400).json({
+          error: 'deviceId, scopeType, and scopeId are required',
+        });
+      }
+
+      const publicApiClient = createDesktopPublicApiClient() as unknown as {
+        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+      };
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
+      const response = await publicApiClient.request(
+        '/users/me/devices/scoped/scope',
+        {
+          deviceId,
+          scopeType,
+          scopeId,
+          ...(typeof req.query.companyId === 'string' && req.query.companyId.trim()
+            ? { companyId: req.query.companyId.trim() }
+            : {}),
+          ...(typeof req.query.organizationId === 'string' && req.query.organizationId.trim()
+            ? { organizationId: req.query.organizationId.trim() }
+            : {}),
+          ...(typeof req.query.teamId === 'string' && req.query.teamId.trim()
+            ? { teamId: req.query.teamId.trim() }
+            : {}),
+        },
+        {
+          headers: publicApiHeaders,
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to revoke scoped device for scope',
         message: error instanceof Error ? error.message : 'Unknown error',
       });
     }
@@ -1995,10 +2239,7 @@ export class UserOAuthRouter {
       if (!session?.tokens?.accessToken) {
         return res.status(401).json({ success: false, error: 'Authentication required' });
       }
-      const accessToken = session.tokens.accessToken.startsWith('Bearer ')
-        ? session.tokens.accessToken
-        : `Bearer ${session.tokens.accessToken}`;
-      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
+      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
       const publicApiClient = createDesktopPublicApiClient();
       const fetchCompanyRoute = async <
         Path extends
@@ -2013,20 +2254,16 @@ export class UserOAuthRouter {
               companyId: string;
               limit?: number;
               cursor?: string | number;
-              asUserEmail?: string;
             }
           | {
               companyId: string;
-              asUserEmail?: string;
             }
-          | {
-              asUserEmail?: string;
-            },
+          | Record<string, never>,
         timeoutMs: number
       ): Promise<globalThis.Response | null> => {
         try {
           return await publicApiClient.request(path as never, input as never, {
-            headers: createBearerAuthHeaders(accessToken),
+            headers: publicApiHeaders,
             signal: AbortSignal.timeout(timeoutMs),
           });
         } catch {
@@ -2062,38 +2299,21 @@ export class UserOAuthRouter {
           companyId,
           limit: Math.max(1, Math.min(Number.isFinite(limit) ? limit : 25, 100)),
           ...(cursor ? { cursor } : {}),
-          ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
         },
         8000
       );
       const joinOptionsPromise = isFirstPage
         ? fetchCompanyRoute(
             '/companies/join-options',
-            {
-              companyId,
-              ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
-            },
+            { companyId },
             7000
           )
         : Promise.resolve(null);
       const joinRequestsPromise = isFirstPage
-        ? fetchCompanyRoute(
-            '/companies/join-requests',
-            {
-              companyId,
-              ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
-            },
-            7000
-          )
+        ? fetchCompanyRoute('/companies/join-requests', { companyId }, 7000)
         : Promise.resolve(null);
       const rolesPromise = isFirstPage
-        ? fetchCompanyRoute(
-            '/companies/me/roles',
-            {
-              ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
-            },
-            7000
-          )
+        ? fetchCompanyRoute('/companies/me/roles', {}, 7000)
         : Promise.resolve(null);
 
       const [membersResponse, joinOptionsResponse, joinRequestsResponse, rolesResponse] =
@@ -2194,16 +2414,10 @@ export class UserOAuthRouter {
   }
 
   private async submitJoinRequest(req: Request, res: Response) {
-    const session = await this.getCurrentActiveSession();
-    const spoofTargetEmail =
-      session && session.tokens?.accessToken
-        ? await this.getEffectiveSpoofTargetEmail(session)
-        : null;
     return this.proxyCompanyApi(req, res, {
       route: '/companies/join-requests',
       input: {
         ...(req.body ?? {}),
-        ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
       },
     });
   }
@@ -2213,16 +2427,10 @@ export class UserOAuthRouter {
     if (!companyId) {
       return res.status(400).json({ success: false, error: 'companyId is required' });
     }
-    const session = await this.getCurrentActiveSession();
-    const spoofTargetEmail =
-      session && session.tokens?.accessToken
-        ? await this.getEffectiveSpoofTargetEmail(session)
-        : null;
     return this.proxyCompanyApi(req, res, {
       route: '/companies/join-requests/pending',
       input: {
         companyId,
-        ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
       },
     });
   }
@@ -2232,17 +2440,11 @@ export class UserOAuthRouter {
     if (!requestId) {
       return res.status(400).json({ success: false, error: 'requestId is required' });
     }
-    const session = await this.getCurrentActiveSession();
-    const spoofTargetEmail =
-      session && session.tokens?.accessToken
-        ? await this.getEffectiveSpoofTargetEmail(session)
-        : null;
     return this.proxyCompanyApi(req, res, {
       route: '/companies/join-requests/:requestId/approve',
       input: {
         requestId,
         ...(req.body ?? {}),
-        ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
       },
     });
   }
@@ -2252,17 +2454,11 @@ export class UserOAuthRouter {
     if (!requestId) {
       return res.status(400).json({ success: false, error: 'requestId is required' });
     }
-    const session = await this.getCurrentActiveSession();
-    const spoofTargetEmail =
-      session && session.tokens?.accessToken
-        ? await this.getEffectiveSpoofTargetEmail(session)
-        : null;
     return this.proxyCompanyApi(req, res, {
       route: '/companies/join-requests/:requestId/reject',
       input: {
         requestId,
         ...(req.body ?? {}),
-        ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
       },
     });
   }
@@ -2286,10 +2482,11 @@ export class UserOAuthRouter {
     const spoof = await this.getSpoofState(session.user.email);
     return res.json({
       success: true,
-      active: Boolean(spoof?.targetEmail),
+      active: Boolean(spoof?.spoofToken),
       targetEmail: spoof?.targetEmail || null,
       actorEmail: session.user.email,
       activatedAt: spoof?.activatedAt || null,
+      expiresAt: spoof?.expiresAt || null,
     });
   }
 
@@ -2304,33 +2501,56 @@ export class UserOAuthRouter {
         .json({ success: false, error: 'Spoofing is restricted to @aglit.ai users.' });
     }
 
-    const userEmail =
+    const targetEmail =
       req.body && typeof req.body.userEmail === 'string'
         ? req.body.userEmail.trim().toLowerCase()
         : '';
-    if (!userEmail || !userEmail.includes('@')) {
+    if (!targetEmail || !targetEmail.includes('@')) {
       return res.status(400).json({ success: false, error: 'Valid userEmail is required.' });
     }
 
-    const targetUser = await this.fetchPublicApiUser(
-      session.tokens.accessToken,
-      session.user.email,
-      userEmail
+    const publicApiClient = createDesktopPublicApiClient() as unknown as {
+      request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+    };
+    const response = await publicApiClient.request(
+      '/spoof/current',
+      { targetEmail },
+      {
+        headers: await this.buildPublicApiAuthHeaders(session, { useActorToken: true }),
+        signal: AbortSignal.timeout(10000),
+      }
     );
-    if (!targetUser) {
-      return res.status(404).json({ success: false, error: 'Target user not found.' });
+    const payload = (await response.json().catch(() => null)) as
+      | {
+          success?: boolean;
+          spoofToken?: string;
+          expiresAt?: string | null;
+          actor?: { email?: string };
+          subject?: { email?: string };
+          error?: string;
+          message?: string;
+        }
+      | null;
+    if (!response.ok || !payload?.success || !payload.spoofToken || !payload.subject?.email) {
+      return res.status(response.status || 500).json({
+        success: false,
+        error: payload?.error || payload?.message || 'Failed to start spoofing',
+      });
     }
 
     await this.setSpoofState({
-      actorEmail: session.user.email.trim().toLowerCase(),
-      targetEmail: targetUser.email.trim().toLowerCase(),
+      actorEmail: (payload.actor?.email || session.user.email).trim().toLowerCase(),
+      targetEmail: payload.subject.email.trim().toLowerCase(),
+      spoofToken: payload.spoofToken,
       activatedAt: new Date().toISOString(),
+      expiresAt: payload.expiresAt ?? undefined,
     });
     return res.json({
       success: true,
       active: true,
-      targetEmail: targetUser.email.trim().toLowerCase(),
-      actorEmail: session.user.email,
+      targetEmail: payload.subject.email.trim().toLowerCase(),
+      actorEmail: payload.actor?.email || session.user.email,
+      expiresAt: payload.expiresAt ?? null,
     });
   }
 
@@ -2346,6 +2566,25 @@ export class UserOAuthRouter {
         .json({ success: false, error: 'Spoofing is restricted to @aglit.ai users.' });
     }
 
+    const spoof = await this.getSpoofState(session.user.email);
+    try {
+      if (spoof?.spoofToken) {
+        const publicApiClient = createDesktopPublicApiClient() as unknown as {
+          request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+        };
+        await publicApiClient.request(
+          '/spoof/current',
+          {},
+          {
+            headers: createBearerAuthHeaders(spoof.spoofToken),
+            signal: AbortSignal.timeout(10000),
+          }
+        );
+      }
+    } catch (error) {
+      console.warn('⚠️ [UserOAuthRouter] Failed to revoke spoof token:', error);
+    }
+
     await this.setSpoofState(null);
     return res.json({
       success: true,
@@ -2357,8 +2596,7 @@ export class UserOAuthRouter {
 
   private async getCompanyAssociationFromPublicApi(
     accessToken: string,
-    userEmail: string,
-    asUserEmail?: string
+    userEmail: string
   ): Promise<AssociatedCompanyInfo | null> {
     const normalizedToken = accessToken.startsWith('Bearer ')
       ? accessToken
@@ -2366,7 +2604,7 @@ export class UserOAuthRouter {
     try {
       const response = await createDesktopPublicApiClient().request(
         '/users/me',
-        { asUserEmail },
+        {},
         {
           headers: createBearerAuthHeaders(normalizedToken),
           signal: AbortSignal.timeout(5000),
@@ -2927,10 +3165,52 @@ export function createUserOAuthRouter(
       },
     },
     {
+      path: '/remote-devices',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['registerRemoteDevice'](req, res);
+      },
+    },
+    {
       path: '/remote-devices/scoped',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['registerScopedRemoteDevice'](req, res);
+      },
+    },
+    {
+      path: '/remote-devices/scoped',
+      method: 'DELETE',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['deleteScopedRemoteDevice'](req, res);
+      },
+    },
+    {
+      path: '/company/devices/scoped',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getScopedRemoteDevicesForScope'](req, res);
+      },
+    },
+    {
+      path: '/company/devices/registrations',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getRemoteDeviceRegistrationsForScope'](req, res);
+      },
+    },
+    {
+      path: '/company/devices/scoped',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['registerScopedRemoteDeviceForScope'](req, res);
+      },
+    },
+    {
+      path: '/company/devices/scoped',
+      method: 'DELETE',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['deleteScopedRemoteDeviceForScope'](req, res);
       },
     },
     {

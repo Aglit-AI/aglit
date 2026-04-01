@@ -299,6 +299,22 @@ export class WaitTool extends BaseTool {
                 ageMs !== null &&
                 ageMs >= ORPHANED_EXECUTION_MIN_AGE_MS
               ) {
+                // Avoid racing a just-finished tool execution that has not yet
+                // updated the first read of the tool-use file.
+                await sleep(Math.min(DEFAULT_POLL_INTERVAL_MS, 100));
+                try {
+                  const refreshedRaw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
+                  const refreshedParsed = JSON.parse(refreshedRaw) as any;
+                  const refreshedMetadata =
+                    refreshedParsed?.metadata && typeof refreshedParsed.metadata === 'object'
+                      ? refreshedParsed.metadata
+                      : {};
+                  if (refreshedMetadata?.isExecuting === false) {
+                    continue;
+                  }
+                } catch {
+                  // Fall through to orphan handling if the refresh read fails.
+                }
                 const fallbackHint =
                   buildCustomWebFallbackHint({
                     toolName: resolvedToolName,

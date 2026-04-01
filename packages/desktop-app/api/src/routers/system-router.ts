@@ -3110,8 +3110,12 @@ export function createSystemRouter(
     async (_req, res) => {
       try {
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+        const systemSettingsService = container.resolve(SystemSettingsService);
         const status = await remoteAccessService.getUserRemoteAccessInfo();
-        const deviceInfo = getDeviceInfo();
+        const remoteAccessDeviceName = await systemSettingsService.getSetting<string>(
+          'remoteAccessDeviceName'
+        );
+        const deviceInfo = getDeviceInfo(remoteAccessDeviceName);
 
         res.json({
           success: true,

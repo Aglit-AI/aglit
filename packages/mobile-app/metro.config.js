@@ -50,6 +50,12 @@ config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   react: path.join(mobileNodeModules, 'react'),
   'react-dom': path.join(mobileNodeModules, 'react-dom'),
+  '@aglit-ai/public-api-client': path.resolve(monorepoRoot, 'packages/public-api-client/src/index.ts'),
+  '@aglit-ai/types': path.resolve(monorepoRoot, 'packages/types/src/index.ts'),
+  '@aglit-ai/types/generated/public-api-types': path.resolve(
+    monorepoRoot,
+    'packages/types/src/generated/public-api-types.ts'
+  ),
 };
 
 // Enable symlink resolution for pnpm

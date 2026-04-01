@@ -1,4 +1,6 @@
 import { CallToolResult } from '@aglit-ai/types';
+import os from 'os';
+import path from 'path';
 import { container } from 'tsyringe';
 
 import type { ContainerRuntime } from '../../../../core/container-service';
@@ -189,6 +191,7 @@ const BACKLOG_FALLBACK_MAX_LINES = 180;
 const BACKLOG_FALLBACK_MAX_CHARS = 8000;
 const BACKLOG_FALLBACK_RETRY_ATTEMPTS = 12;
 const BACKLOG_FALLBACK_RETRY_DELAY_MS = 250;
+const SEND_INPUT_STALL_TIMEOUT_MS = 4000;
 const MAX_CHAINED_READ_ONLY_COMMANDS = 4;
 const INVALID_CHAINING_REASON =
   'Invalid command chaining syntax. Use non-empty segments: "<read-only> && <read-only>".';
@@ -211,6 +214,11 @@ const PAGER_NOISE_LINE_PATTERNS: RegExp[] = [
   /^nvm is not compatible with .*npm_config_prefix/i,
   /^Run `unset npm_config_prefix` to unset it\.$/i,
 ];
+
+interface QueryTrackingMarkers {
+  startMarker: string;
+  endMarker: string;
+}
 
 function normalizeNewlines(value: string): string {
   return value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -290,12 +298,50 @@ function sanitizeQueryOutput(rawOutput: string, commandContext: string): string 
   return filteredLines.join('\n').trim();
 }
 
+function extractTrackedQueryOutput(
+  rawOutput: string,
+  commandContext: string,
+  tracking?: QueryTrackingMarkers
+): string {
+  if (!rawOutput) {
+    return '';
+  }
+
+  if (!tracking) {
+    return sanitizeQueryOutput(rawOutput, commandContext);
+  }
+
+  const normalizedOutput = normalizeNewlines(rawOutput);
+  const startIndex = normalizedOutput.lastIndexOf(tracking.startMarker);
+  if (startIndex < 0) {
+    return sanitizeQueryOutput(rawOutput, commandContext);
+  }
+
+  let contentStart = startIndex + tracking.startMarker.length;
+  while (contentStart < normalizedOutput.length && normalizedOutput[contentStart] === '\n') {
+    contentStart += 1;
+  }
+
+  const endIndex = normalizedOutput.indexOf(tracking.endMarker, contentStart);
+  const scopedOutput =
+    endIndex >= 0
+      ? normalizedOutput.slice(contentStart, endIndex)
+      : normalizedOutput.slice(contentStart);
+
+  return sanitizeQueryOutput(scopedOutput, commandContext);
+}
+
 function getLatestMatchingCommandEntry(
   history: CommandHistoryEntry[],
-  commandForExecution: string
+  commandForExecution: string | string[]
 ): CommandHistoryEntry | undefined {
-  const normalizedTarget = normalizeRecordedCommand(commandForExecution);
-  if (!normalizedTarget) {
+  const normalizedTargets = (Array.isArray(commandForExecution)
+    ? commandForExecution
+    : [commandForExecution]
+  )
+    .map(candidate => normalizeRecordedCommand(candidate))
+    .filter(Boolean);
+  if (normalizedTargets.length === 0) {
     return undefined;
   }
 
@@ -305,7 +351,7 @@ function getLatestMatchingCommandEntry(
       continue;
     }
 
-    if (normalizeRecordedCommand(entry.command) === normalizedTarget) {
+    if (normalizedTargets.includes(normalizeRecordedCommand(entry.command))) {
       return entry;
     }
   }
@@ -350,11 +396,12 @@ function stripPagerNoiseLines(output: string): string {
 
 function trimBacklogForFallback(
   value: string,
-  commandContext?: string
+  commandContext?: string,
+  tracking?: QueryTrackingMarkers
 ): { output: string; truncated: boolean } {
   const scopedOutput =
     typeof commandContext === 'string' && commandContext.trim().length > 0
-      ? sanitizeQueryOutput(value, commandContext)
+      ? extractTrackedQueryOutput(value, commandContext, tracking)
       : '';
   const genericOutput = stripTrailingPromptLikeLines(
     stripPagerNoiseLines(sanitizeTerminalPreview(value).replace(/\r\n/g, '\n').trimEnd())
@@ -640,6 +687,64 @@ function ensureGitNoPagerAcrossChain(command: string): string {
   return split.segments.map(segment => ensureGitNoPager(segment)).join(' && ');
 }
 
+function quoteShellPathForCd(targetPath: string): string {
+  if (process.platform === 'win32') {
+    return `"${targetPath.replace(/"/g, '\\"')}"`;
+  }
+  return `'${targetPath.replace(/'/g, `'\\''`)}'`;
+}
+
+function buildTrackedExecutionCommand(command: string): {
+  command: string;
+  tracking?: QueryTrackingMarkers;
+} {
+  if (process.platform === 'win32') {
+    return { command };
+  }
+
+  const token = `AGLIT_QUERY_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const tracking = {
+    startMarker: `__${token}_START__`,
+    endMarker: `__${token}_END__`,
+  };
+
+  return {
+    command: [
+      `printf '%s\\n' '${tracking.startMarker}'`,
+      `{ ${command}; }`,
+      '__aglit_query_status=$?',
+      `printf '\\n%s:%s\\n' '${tracking.endMarker}' "$__aglit_query_status"`,
+    ].join('; '),
+    tracking,
+  };
+}
+
+function resolveRequestedWorkingDirectory(
+  requestedPath: unknown,
+  baseDirectory?: string
+): string | undefined {
+  if (typeof requestedPath !== 'string') {
+    return undefined;
+  }
+  const trimmed = requestedPath.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const expanded =
+    trimmed === '~'
+      ? os.homedir()
+      : trimmed.startsWith('~/')
+        ? path.join(os.homedir(), trimmed.slice(2))
+        : trimmed;
+
+  if (path.isAbsolute(expanded)) {
+    return path.resolve(expanded);
+  }
+
+  return path.resolve(baseDirectory ?? process.cwd(), expanded);
+}
+
 function buildNonInteractiveReadOnlyCommand(command: string, cdPrefix?: string | null): string {
   const commandWithGitPagerDisabled = ensureGitNoPagerAcrossChain(command);
   const baseCommand =
@@ -906,6 +1011,22 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
       const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
       sessionId = resolvedSessionId;
 
+      const agentId = context?.agentId;
+      let requestedWorkingDirectory: string | undefined;
+      if (agentId) {
+        try {
+          const sessionManager = container.resolve<SessionManager>(SessionManager);
+          requestedWorkingDirectory = resolveRequestedWorkingDirectory(
+            args.path,
+            sessionManager.getSessionPath(agentId, resolvedSessionId)
+          );
+        } catch {
+          requestedWorkingDirectory = resolveRequestedWorkingDirectory(args.path);
+        }
+      } else {
+        requestedWorkingDirectory = resolveRequestedWorkingDirectory(args.path);
+      }
+
       // Get or create terminal session
       let session = terminalService.getSession(resolvedTerminalId);
       if (!session || !session.isActive) {
@@ -928,37 +1049,89 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
       // Execute the command and rely on the higher-level soft-timeout manager instead of
       // imposing a separate tool-local deadline here.
       const parsedCommand = parseSafeCdPrefix(command);
+      const implicitCdPrefix =
+        !parsedCommand.cdPrefix &&
+        requestedWorkingDirectory &&
+        process.platform !== 'win32' &&
+        quoteShellPathForCd(requestedWorkingDirectory)
+          ? `cd ${quoteShellPathForCd(requestedWorkingDirectory)}`
+          : null;
       const commandForExecution = buildNonInteractiveReadOnlyCommand(
         parsedCommand.readOnlyCommand,
-        parsedCommand.cdPrefix
+        parsedCommand.cdPrefix ?? implicitCdPrefix
       );
-      const commandWithNewline = `${commandForExecution}\r`;
+      const trackedExecution = buildTrackedExecutionCommand(commandForExecution);
       const startTime = Date.now();
-      const sendInputPromise = terminalService
-        .sendInput(
+      const useDirectExecution = !shouldReuseExistingTerminal && session.headless === true;
+      let sendInputTimedOut = false;
+      let executionResult: { output?: string; duration: number } | null = null;
+
+      if (useDirectExecution) {
+        const directExecution = await terminalService.executeCommandInTerminal(
           resolvedTerminalId,
-          commandWithNewline,
-          true, // wait for output
+          trackedExecution.command,
+          {
+            sessionId: resolvedSessionId,
+          } as TerminalSecurityOptions,
           resolvedSessionId
-        )
-        .catch(error => {
-          throw error;
-        });
+        );
+        executionResult = {
+          output: directExecution.output,
+          duration:
+            typeof directExecution.duration === 'number'
+              ? directExecution.duration
+              : Date.now() - startTime,
+        };
+      } else {
+        const commandWithNewline = `${trackedExecution.command}\r`;
+        const sendInputPromise = terminalService
+          .sendInput(
+            resolvedTerminalId,
+            commandWithNewline,
+            true, // wait for output
+            resolvedSessionId
+          )
+          .catch(error => {
+            throw error;
+          });
 
-      const sendResult = await sendInputPromise;
-      const duration = Date.now() - startTime;
+        const sendInputOutcome = await Promise.race<
+          | { type: 'result'; value: { output?: string; duration: number } }
+          | { type: 'timeout' }
+        >([
+          sendInputPromise.then(value => ({ type: 'result' as const, value })),
+          sleep(SEND_INPUT_STALL_TIMEOUT_MS).then(() => ({ type: 'timeout' as const })),
+        ]);
 
-      const outputFromSendResult =
-        sendResult && typeof sendResult.output === 'string'
-          ? sanitizeQueryOutput(sendResult.output, commandForExecution || command)
+        if (sendInputOutcome.type === 'result') {
+          executionResult = sendInputOutcome.value;
+        } else {
+          sendInputTimedOut = true;
+        }
+      }
+
+      const duration =
+        executionResult && typeof executionResult.duration === 'number'
+          ? executionResult.duration
+          : Date.now() - startTime;
+
+      const outputFromExecutionResult =
+        executionResult && typeof executionResult.output === 'string'
+          ? extractTrackedQueryOutput(
+              executionResult.output,
+              commandForExecution || command,
+              trackedExecution.tracking
+            )
           : '';
       let historyFallbackOutput = '';
-      if (!outputFromSendResult) {
+      if (!outputFromExecutionResult) {
         try {
           const sessionHistory = terminalService.getSessionHistory(resolvedTerminalId);
           const latestEntry = getLatestMatchingCommandEntry(
             sessionHistory,
-            `${commandForExecution}\r`
+            useDirectExecution
+              ? [trackedExecution.command, commandForExecution]
+              : [`${trackedExecution.command}\r`, `${commandForExecution}\r`]
           );
           if (latestEntry) {
             const rawHistoryOutput =
@@ -966,9 +1139,10 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
                 ? latestEntry.rawOutput
                 : latestEntry.output || '';
             if (rawHistoryOutput) {
-              historyFallbackOutput = sanitizeQueryOutput(
+              historyFallbackOutput = extractTrackedQueryOutput(
                 rawHistoryOutput,
-                commandForExecution || command
+                commandForExecution || command,
+                trackedExecution.tracking
               );
             }
           }
@@ -982,7 +1156,7 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
 
       let backlogFallbackOutput = '';
       let backlogFallbackTrimmed = false;
-      if (!outputFromSendResult && !historyFallbackOutput) {
+      if (!outputFromExecutionResult && !historyFallbackOutput) {
         try {
           for (let attempt = 0; attempt < BACKLOG_FALLBACK_RETRY_ATTEMPTS; attempt += 1) {
             const backlogSnapshot = await terminalService.getTerminalBacklogSnapshot(
@@ -993,7 +1167,8 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
             if (typeof backlogSnapshot === 'string' && backlogSnapshot.trim().length > 0) {
               const trimmedBacklog = trimBacklogForFallback(
                 backlogSnapshot,
-                commandForExecution || command
+                commandForExecution || command,
+                trackedExecution.tracking
               );
               backlogFallbackOutput = trimmedBacklog.output;
               backlogFallbackTrimmed = trimmedBacklog.truncated;
@@ -1013,12 +1188,13 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
         }
       }
       const outputFromCommandHistoryFallback =
-        !outputFromSendResult && historyFallbackOutput.length > 0;
+        !outputFromExecutionResult && historyFallbackOutput.length > 0;
       const outputFromBacklogFallback =
-        !outputFromSendResult &&
+        !outputFromExecutionResult &&
         !outputFromCommandHistoryFallback &&
         backlogFallbackOutput.length > 0;
-      const resolvedOutput = outputFromSendResult || historyFallbackOutput || backlogFallbackOutput;
+      const resolvedOutput =
+        outputFromExecutionResult || historyFallbackOutput || backlogFallbackOutput;
 
       // Re-fetch session to get updated state
       const updatedSession = terminalService.getSession(resolvedTerminalId);
@@ -1067,7 +1243,7 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
 **Command:** \`${command}\`
 **Terminal:** \`${resolvedTerminalId}\`
 **Duration:** ${duration}ms
-**Reason:** ${reason}${outputSection}${slowQueryHint}`;
+**Reason:** ${reason}${sendInputTimedOut ? `\n\n_Note: Terminal output stalled after dispatch, so this response used the latest available history/backlog._` : ''}${outputSection}${slowQueryHint}`;
 
       const response: CallToolResult = {
         content: [
@@ -1089,6 +1265,7 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
           toolId: TERMINAL_SESSION_TOOL_ID,
           action: 'query',
           terminalSelectionMode: shouldReuseExistingTerminal ? 'reuse' : 'isolated',
+          timedOutWaitingForTerminal: sendInputTimedOut,
           outputFromCommandHistoryFallback,
           outputFromBacklogFallback,
           backlogFallbackTrimmed,
@@ -1164,17 +1341,24 @@ Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
   ): Promise<TerminalSession> {
     const agentId = context?.agentId;
     let resolvedWorkingDirectory: string | undefined;
+    let sessionPath: string | undefined;
 
     if (agentId) {
       try {
         const sessionManager = container.resolve<SessionManager>(SessionManager);
-        resolvedWorkingDirectory = sessionManager.getSessionPath(agentId, sessionId);
+        sessionPath = sessionManager.getSessionPath(agentId, sessionId);
+        resolvedWorkingDirectory = sessionPath;
       } catch (error) {
         console.warn(
           '⚠️ [QueryTool] Failed to resolve session path for auto-created terminal:',
           error
         );
       }
+    }
+
+    const requestedWorkingDirectory = resolveRequestedWorkingDirectory(args.path, sessionPath);
+    if (requestedWorkingDirectory) {
+      resolvedWorkingDirectory = requestedWorkingDirectory;
     }
 
     const securityOptions: TerminalSecurityOptions = {

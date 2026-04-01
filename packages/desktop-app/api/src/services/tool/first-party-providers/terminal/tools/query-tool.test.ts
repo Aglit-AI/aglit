@@ -124,12 +124,20 @@ describe('QueryTool backlog fallback', () => {
       generateTerminalId: jest.fn().mockReturnValue('terminal-generated'),
       getSession: jest.fn().mockImplementation(() => ({
         isActive: true,
+        headless: true,
         agentId: 'agent-1',
         activeCommandEntryId: null,
       })),
       getSessionHistory: jest.fn().mockImplementation(() => options?.history ?? []),
       sendInput: jest.fn().mockResolvedValue({
         output: options?.output ?? '',
+        duration: 12,
+      }),
+      executeCommandInTerminal: jest.fn().mockResolvedValue({
+        success: true,
+        output: options?.output ?? '',
+        error: '',
+        exitCode: 0,
         duration: 12,
       }),
       assertSessionCommandAllowed: jest.fn(),
@@ -162,7 +170,7 @@ describe('QueryTool backlog fallback', () => {
     if (process.platform !== 'win32') {
       expect(terminalService.sendInput).toHaveBeenCalledWith(
         'terminal-1',
-        expect.stringContaining('env PAGER=cat GIT_PAGER=cat LESS=FRX echo "fallback"\r'),
+        expect.stringContaining('env PAGER=cat GIT_PAGER=cat LESS=FRX echo "fallback"'),
         true,
         'session-1'
       );
@@ -265,14 +273,157 @@ describe('QueryTool backlog fallback', () => {
 
     expect(terminalService.generateTerminalId).toHaveBeenCalledTimes(1);
     expect(terminalService.getLatestTerminalId).not.toHaveBeenCalled();
-    expect(terminalService.sendInput).toHaveBeenCalledWith(
+    expect(terminalService.executeCommandInTerminal).toHaveBeenCalledWith(
       'terminal-generated',
-      expect.stringContaining('echo "isolated"\r'),
-      true,
+      expect.stringContaining('echo "isolated"'),
+      expect.objectContaining({
+        sessionId: 'session-isolated',
+      }),
       'session-isolated'
     );
+    expect(terminalService.sendInput).not.toHaveBeenCalled();
     expect(result._meta?.windowId).toBe('terminal-generated');
     expect(result._meta?.terminalSelectionMode).toBe('isolated');
+  });
+
+  it('uses the requested path as the working directory for isolated queries', async () => {
+    const tool = new QueryTool();
+    const createdSession = {
+      isActive: true,
+      headless: true,
+      agentId: 'agent-1',
+      activeCommandEntryId: null,
+    };
+    const terminalService = {
+      generateTerminalId: jest.fn().mockReturnValue('terminal-generated'),
+      getSession: jest
+        .fn()
+        .mockReturnValueOnce(undefined)
+        .mockReturnValue(createdSession),
+      getOrCreateSession: jest.fn().mockResolvedValue(createdSession),
+      assertSessionCommandAllowed: jest.fn(),
+      executeCommandInTerminal: jest.fn().mockResolvedValue({
+        success: true,
+        output: '',
+        error: '',
+        exitCode: 0,
+        duration: 12,
+      }),
+      getSessionHistory: jest.fn().mockReturnValue([]),
+      getTerminalBacklogSnapshot: jest.fn().mockResolvedValue(''),
+    } as any;
+
+    await tool.execute(
+      terminalService,
+      {
+        command: 'pwd',
+        path: '~/Projects/google-aglit',
+      },
+      {
+        sessionId: 'session-isolated-path',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    expect(terminalService.getOrCreateSession).toHaveBeenCalledWith(
+      'session-isolated-path',
+      expect.objectContaining({
+        windowId: 'terminal-generated',
+        workingDirectory: expect.stringContaining('/Projects/google-aglit'),
+      }),
+      'agent-1'
+    );
+  });
+
+  it('extracts only the tracked output for reused terminal queries', async () => {
+    const tool = new QueryTool();
+    const terminalService = makeTerminalService({ output: '', backlog: '' });
+    terminalService.sendInput = jest.fn().mockImplementation(
+      async (_windowId: string, input: string) => {
+        const normalized = input.replace(/\r/g, '');
+        const startMatch = normalized.match(/__AGLIT_QUERY_[A-Z0-9a-z_]+_START__/);
+        const endMatch = normalized.match(/__AGLIT_QUERY_[A-Z0-9a-z_]+_END__/);
+        const startMarker = startMatch?.[0] ?? '__MISSING_START__';
+        const endMarker = endMatch?.[0] ?? '__MISSING_END__';
+        return {
+          output: [
+            'stale prompt output',
+            startMarker,
+            'packages/default-workspace/src/tools/custom_web_gmail/spec.openapi.json:4:{',
+            'packages/default-workspace/src/tools/custom_web_gmail/index.ts:12:export class GmailTool {}',
+            `${endMarker}:0`,
+            'shell prompt>',
+          ].join('\r\n'),
+          duration: 12,
+        };
+      }
+    );
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'rg -n "gmail" packages/default-workspace/src/tools/custom_web_gmail',
+        windowId: 'terminal-reused-tracked',
+      },
+      {
+        sessionId: 'session-reused-tracked',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('custom_web_gmail/spec.openapi.json');
+    expect(text).toContain('custom_web_gmail/index.ts');
+    expect(text).not.toContain('stale prompt output');
+    expect(text).not.toContain('shell prompt>');
+  });
+
+  it('falls back to backlog output when a reused terminal query stalls after approval', async () => {
+    jest.useFakeTimers();
+    try {
+      const tool = new QueryTool();
+      const command = 'sed -n "1,20p" public/app.js';
+      const commandForExecution =
+        process.platform === 'win32' ? command : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+      const terminalService = makeTerminalService({ output: '', backlog: '' });
+      terminalService.sendInput = jest.fn().mockImplementation(
+        () => new Promise<{ output?: string; duration: number }>(() => {})
+      );
+      terminalService.getTerminalBacklogSnapshot = jest.fn().mockResolvedValue(
+        [
+          commandForExecution,
+          'const state = { selectedLabel: "inbox" };',
+          'function renderThreadList() {',
+          '  return state.selectedLabel;',
+          '}',
+          '➜ repo %',
+        ].join('\r\n')
+      );
+
+      const executionPromise = tool.execute(
+        terminalService,
+        {
+          command,
+          windowId: 'terminal-stalled',
+        },
+        {
+          sessionId: 'session-stalled',
+          agentId: 'agent-1',
+        } as any
+      );
+
+      await jest.advanceTimersByTimeAsync(4500);
+      const result = await executionPromise;
+
+      const text =
+        (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+      expect(text).toContain('renderThreadList');
+      expect(text).toContain('latest available history/backlog');
+      expect(result._meta?.outputFromBacklogFallback).toBe(true);
+      expect(result._meta?.timedOutWaitingForTerminal).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps safe cd-prefix and injects pager env after directory switch', async () => {
@@ -295,7 +446,7 @@ describe('QueryTool backlog fallback', () => {
       expect(terminalService.sendInput).toHaveBeenCalledWith(
         'terminal-3',
         expect.stringContaining(
-          'cd ~/Projects/aglit-ai && env PAGER=cat GIT_PAGER=cat LESS=FRX echo "fallback"\r'
+          'cd ~/Projects/aglit-ai && env PAGER=cat GIT_PAGER=cat LESS=FRX echo "fallback"'
         ),
         true,
         'session-3'
@@ -326,7 +477,7 @@ describe('QueryTool backlog fallback', () => {
       expect(terminalService.sendInput).toHaveBeenCalledWith(
         'terminal-git',
         expect.stringContaining(
-          'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager diff -- query-tool.ts\r'
+          'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager diff -- query-tool.ts'
         ),
         true,
         'session-git'
@@ -357,7 +508,7 @@ describe('QueryTool backlog fallback', () => {
       expect(terminalService.sendInput).toHaveBeenCalledWith(
         'terminal-git-chain',
         expect.stringContaining(
-          'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager status --short && git --no-pager log -n 1 --oneline\r'
+          'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager status --short && git --no-pager log -n 1 --oneline'
         ),
         true,
         'session-git-chain'

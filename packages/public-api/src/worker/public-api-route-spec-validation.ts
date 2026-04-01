@@ -1,4 +1,4 @@
-import { PUBLIC_API_RUNTIME_ROUTE_DEFINITIONS } from '@aglit-ai/public-api-client';
+import { PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS } from '@aglit-ai/types/generated/public-api-types';
 
 type RouteLike = {
   method: string;
@@ -12,47 +12,17 @@ type RouteValidationConfig = {
   exemptRouteKeys?: Iterable<string>;
 };
 
-const USER_ROUTE_EXEMPTIONS = new Set<string>([
-  'PUT /api/users/me',
-  'DELETE /api/users/me',
-  'DELETE /api/users/:userId/agents/:agentId',
-  'PUT /api/users/:userId/agents/:agentId/info',
-  'PUT /api/users/:userId/agents/:agentId/picture',
-  'DELETE /api/users/:userId/agents/:agentId/info',
-  'POST /api/users/me/remote-access',
-  'DELETE /api/users/me/remote-access',
-  'GET /api/users/me/remote-access',
-  'GET /api/users/me/default-workspace',
-  'GET /api/users/me/chats/:sessionId',
-  'GET /api/users/me/aglits/company-allowlist',
-  'POST /api/users/me/aglits/company-allowlist',
-  'PUT /api/users/me/aglits/references/:workspaceId',
-  'POST /api/users/me/aglits/references/:workspaceId/refresh',
-  'DELETE /api/users/me/aglits/references/:workspaceId',
-]);
-
-const COMPANY_ROUTE_EXEMPTIONS = new Set<string>([
-  'POST /api/companies/memberships',
-  'POST /api/companies/aglits/proposals',
-  'GET /api/companies/aglits/proposals',
-  'POST /api/companies/aglits/proposals/:proposalId/approve',
-  'POST /api/companies/aglits/proposals/:proposalId/reject',
-]);
-
-const SUBSCRIPTION_ROUTE_EXEMPTIONS = new Set<string>([
-  'GET /api/subscriptions/webhook',
-  'POST /api/subscriptions/webhook',
-]);
+const withServicePrefix = (path: string, prefix: string): string =>
+  path.startsWith(prefix) ? path : `${prefix}${path}`;
 
 const normalizeRouteKey = (method: string, path: string): string =>
   `${method.toUpperCase()} ${path}`;
 
 const buildExpectedRouteKeys = (): Set<string> => {
   const expected = new Set<string>();
-  for (const route of PUBLIC_API_RUNTIME_ROUTE_DEFINITIONS) {
-    const prefix = route.target === 'api' ? '/api' : '';
+  for (const route of PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS) {
     for (const method of route.methods) {
-      expected.add(normalizeRouteKey(method, `${prefix}${route.path}`));
+      expected.add(normalizeRouteKey(method, route.externalPath));
     }
   }
   return expected;
@@ -129,26 +99,33 @@ export const validatePublicApiRouteSpecCoverage = (options: {
 };
 
 export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
-  topLevelRouteKeys: ['POST /api/demo-requests'],
-  topLevelExemptRouteKeys: ['POST /auth/apple/callback', 'GET /health'],
+  topLevelRouteKeys: ['POST /api/demo-requests', 'POST /auth/apple/callback', 'GET /health'],
+  topLevelExemptRouteKeys: [] as string[],
   serviceConfigs: [
     {
-      label: 'users',
+      label: 'users-root',
       routes: [] as RouteLike[],
-      mapPath: (path: string) => (path.startsWith('/auth/') ? path : `/api/users${path}`),
-      exemptRouteKeys: USER_ROUTE_EXEMPTIONS,
+      mapPath: (path: string) => path,
+    },
+    {
+      label: 'users-api',
+      routes: [] as RouteLike[],
+      mapPath: (path: string) => withServicePrefix(path, '/api/users'),
     },
     {
       label: 'companies',
       routes: [] as RouteLike[],
-      mapPath: (path: string) => `/api/companies${path}`,
-      exemptRouteKeys: COMPANY_ROUTE_EXEMPTIONS,
+      mapPath: (path: string) => withServicePrefix(path, '/api/companies'),
+    },
+    {
+      label: 'spoof',
+      routes: [] as RouteLike[],
+      mapPath: (path: string) => withServicePrefix(path, '/api/spoof'),
     },
     {
       label: 'subscriptions',
       routes: [] as RouteLike[],
-      mapPath: (path: string) => `/api/subscriptions${path}`,
-      exemptRouteKeys: SUBSCRIPTION_ROUTE_EXEMPTIONS,
+      mapPath: (path: string) => withServicePrefix(path, '/api/subscriptions'),
     },
   ],
 } as const;

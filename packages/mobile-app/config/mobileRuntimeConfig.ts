@@ -1,5 +1,24 @@
 import { Platform } from 'react-native';
 
+const normalizeDevLoopbackHost = (value: string): string => {
+  if (!__DEV__) {
+    return value;
+  }
+  if (Platform.OS === 'android') {
+    return value;
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.hostname === 'localhost') {
+      parsed.hostname = '127.0.0.1';
+      return parsed.toString();
+    }
+  } catch {
+    // ignore parse failures
+  }
+  return value;
+};
+
 const normalizeLocalhostForAndroid = (value: string): string => {
   if (Platform.OS !== 'android') {
     return value;
@@ -54,9 +73,9 @@ const forceLocalhostForAndroidDev = (value: string): string => {
 const RAW_API_BASE_URL = resolvePlatformEnv('API_BASE_URL', 'https://app.aglit.ai/api');
 const RAW_CHAT_HOST_URL = resolvePlatformEnv('CHAT_HOST_URL') || undefined;
 
-let resolvedApiBaseUrl = normalizeLocalhostForAndroid(RAW_API_BASE_URL);
+let resolvedApiBaseUrl = normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_API_BASE_URL));
 let resolvedChatHostUrl = RAW_CHAT_HOST_URL
-  ? normalizeLocalhostForAndroid(RAW_CHAT_HOST_URL)
+  ? normalizeDevLoopbackHost(normalizeLocalhostForAndroid(RAW_CHAT_HOST_URL))
   : 'https://app.aglit.ai';
 if (!RAW_CHAT_HOST_URL) {
   try {
