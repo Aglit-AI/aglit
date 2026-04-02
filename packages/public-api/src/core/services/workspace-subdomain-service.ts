@@ -8,7 +8,7 @@ const RESERVED_SUBDOMAINS = new Set(['app', 'api', 'demo', 'store', 'www']);
 export type WorkspaceSubdomainRecord = {
   subdomain: string;
   workspaceId: string;
-  hash: string;
+  deviceId: string;
   createdAt: string;
   updatedAt: string;
   actorEmail: string;
@@ -67,13 +67,13 @@ export class WorkspaceSubdomainService {
   async register(input: {
     subdomain: string;
     workspaceId: string;
-    hash: string;
+    deviceId: string;
     actorEmail: string;
     actorUserId?: string;
   }): Promise<WorkspaceSubdomainRecord> {
     const normalizedSubdomain = this.normalizeSubdomain(input.subdomain);
     const normalizedWorkspaceId = input.workspaceId.trim();
-    const normalizedHash = input.hash.trim();
+    const normalizedDeviceId = input.deviceId.trim();
 
     const validationError = this.validateSubdomain(normalizedSubdomain);
     if (validationError) {
@@ -82,23 +82,17 @@ export class WorkspaceSubdomainService {
     if (!normalizedWorkspaceId) {
       throw new Error('workspaceId is required.');
     }
-    if (!normalizedHash) {
-      throw new Error('hash is required.');
+    if (!normalizedDeviceId) {
+      throw new Error('deviceId is required.');
     }
 
     const existingForSubdomain = await this.getBySubdomain(normalizedSubdomain);
-    if (
-      existingForSubdomain &&
-      existingForSubdomain.workspaceId !== normalizedWorkspaceId
-    ) {
+    if (existingForSubdomain && existingForSubdomain.workspaceId !== normalizedWorkspaceId) {
       throw new Error('That subdomain is already assigned to another workspace.');
     }
 
     const existingForWorkspace = await this.getByWorkspaceId(normalizedWorkspaceId);
-    if (
-      existingForWorkspace &&
-      existingForWorkspace.subdomain !== normalizedSubdomain
-    ) {
+    if (existingForWorkspace && existingForWorkspace.subdomain !== normalizedSubdomain) {
       await this.kv.delete(`${FORWARD_KEY_PREFIX}${existingForWorkspace.subdomain}`);
     }
 
@@ -106,7 +100,7 @@ export class WorkspaceSubdomainService {
     const nextRecord: WorkspaceSubdomainRecord = {
       subdomain: normalizedSubdomain,
       workspaceId: normalizedWorkspaceId,
-      hash: normalizedHash,
+      deviceId: normalizedDeviceId,
       createdAt: existingForSubdomain?.createdAt ?? now,
       updatedAt: now,
       actorEmail: input.actorEmail.trim().toLowerCase(),

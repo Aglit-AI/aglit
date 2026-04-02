@@ -7,13 +7,20 @@
 
 import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS } from '@aglit-ai/types';
 import { Hono } from 'hono';
-import userManagementApp from './user-management-worker';
+import userManagementApp, {
+  createPushNotificationManagementWorkerDependencies,
+  createRemoteComputerWorkerDependencies,
+  createWorkspaceManagementWorkerDependencies,
+} from './user-management-worker';
 import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
 import spoofManagementApp from './spoof-management-worker';
 import storeApp from './agent-store-worker';
+import { createRemoteComputerWorker } from './remote-computer-worker';
+import { createPushNotificationManagementWorker } from './push-notification-management-worker';
+import { createWorkspaceManagementWorker } from './workspace-management-worker';
 import {
   PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG,
   validatePublicApiRouteSpecCoverage,
@@ -57,6 +64,13 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 
 // Create main Hono app
 const app = new Hono<{ Bindings: Env; Variables: RemoteChatVariables }>();
+const remoteComputerApp = createRemoteComputerWorker(createRemoteComputerWorkerDependencies());
+const pushNotificationManagementApp = createPushNotificationManagementWorker(
+  createPushNotificationManagementWorkerDependencies()
+);
+const workspaceManagementApp = createWorkspaceManagementWorker(
+  createWorkspaceManagementWorkerDependencies()
+);
 
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
@@ -361,7 +375,13 @@ function escapeHtml(text: string): string {
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.route('/', userManagementApp);
+app.route('/', remoteComputerApp);
+app.route('/', pushNotificationManagementApp);
+app.route('/', workspaceManagementApp);
 app.route('/api/users', userManagementApp);
+app.route('/api/users', remoteComputerApp);
+app.route('/api/users', pushNotificationManagementApp);
+app.route('/api/users', workspaceManagementApp);
 app.route('/api/companies', companyManagementApp);
 app.route('/api/spoof', spoofManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
@@ -530,11 +550,21 @@ validatePublicApiRouteSpecCoverage({
   serviceConfigs: [
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[0],
-      routes: userManagementApp.routes,
+      routes: [
+        ...userManagementApp.routes,
+        ...remoteComputerApp.routes,
+        ...pushNotificationManagementApp.routes,
+        ...workspaceManagementApp.routes,
+      ],
     },
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
-      routes: userManagementApp.routes,
+      routes: [
+        ...userManagementApp.routes,
+        ...remoteComputerApp.routes,
+        ...pushNotificationManagementApp.routes,
+        ...workspaceManagementApp.routes,
+      ],
     },
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[2],

@@ -321,7 +321,10 @@ const loadScopedSharedDeviceForUser = async (
   const memberships = await listCompanyMembershipsForUser(env, userId);
   const prefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
   for (const prefix of prefixes) {
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`, 'text');
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(
+      `${prefix}device:${normalizedDeviceId}`,
+      'text'
+    );
     if (!raw) {
       continue;
     }
@@ -367,6 +370,45 @@ const loadCompanyScopedSharedDeviceForEmailDomain = async (
   } catch {
     return null;
   }
+};
+
+const loadScopedSharedDeviceByDeviceId = async (
+  env: RemoteChatEnv,
+  deviceId: string
+): Promise<ScopedRemoteDeviceRecord | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+
+  const listed = await env.SCOPED_REMOTE_DEVICES.list({
+    prefix: 'workspace-device:scope:',
+    limit: 500,
+  });
+
+  for (const entry of listed.keys) {
+    if (!entry.name.endsWith(`device:${normalizedDeviceId}`)) {
+      continue;
+    }
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, 'text');
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+      if (parsed && parsed.enabled !== false) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed records and continue searching.
+    }
+  }
+
+  return null;
 };
 
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
@@ -585,6 +627,20 @@ const buildRemoteWorkerIdentityPayload = (input: {
   ].join('\n');
 
 const shouldAttachRemoteWorkerIdentity = (targetUrl: string): boolean => {
+  try {
+    const parsed = new URL(targetUrl);
+    return (
+      parsed.pathname === REMOTE_ACCESS_PREFIXES.user ||
+      parsed.pathname.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/`) ||
+      parsed.pathname === REMOTE_ACCESS_PREFIXES.workspace ||
+      parsed.pathname.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/`)
+    );
+  } catch {
+    return false;
+  }
+};
+
+const shouldForwardBearerAuthToTarget = (targetUrl: string): boolean => {
   try {
     const parsed = new URL(targetUrl);
     return (
@@ -2112,7 +2168,11 @@ const handleSessionSync = async (c: HonoRequestContext) => {
       expiresInSeconds,
     });
 
-    const buildClientCookie = (name: string, value: string | null, maxAgeSeconds?: number): string =>
+    const buildClientCookie = (
+      name: string,
+      value: string | null,
+      maxAgeSeconds?: number
+    ): string =>
       `${name}=${encodeURIComponent(value ?? '')}; Path=/; SameSite=${sameSitePolicy}${
         isSecure ? '; Secure' : ''
       }${typeof maxAgeSeconds === 'number' ? `; Max-Age=${maxAgeSeconds}` : '; Max-Age=0'}`;
@@ -2591,7 +2651,8 @@ const resolveTunnelRegistrationForRequestedDevice = async (
           viewerEmail,
           requestedDeviceId
         )
-      : null);
+      : null) ??
+    (await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId));
   const sharedOwnerUserId =
     typeof sharedDevice?.ownerUserId === 'string' ? sharedDevice.ownerUserId.trim() : '';
   if (!sharedOwnerUserId || sharedOwnerUserId === userId) {
@@ -2944,7 +3005,7 @@ const createProxiedRequest = async (
   if (user.id) {
     headers.set('x-aglit-user-id', user.id);
   }
-  if (user.accessToken) {
+  if (user.accessToken && shouldForwardBearerAuthToTarget(targetUrl)) {
     headers.set('x-aglit-user-token', user.accessToken);
     headers.set('Authorization', `Bearer ${user.accessToken}`);
     headers.set('X-Aglit-Authorization', `Bearer ${user.accessToken}`);
@@ -3182,14 +3243,6 @@ const serveStaticChatPage = async (
 const handleChatRequest = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const url = new URL(c.req.url);
-  const requestedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || null;
-  const isWorkspaceAliasRequest =
-    requestedWorkspaceId !== null &&
-    !url.searchParams.get('agentId')?.trim() &&
-    (url.pathname === '/remote-access/user' || url.pathname.startsWith('/remote-access/user/'));
-  if (isWorkspaceAliasRequest) {
-    url.pathname = url.pathname.replace('/remote-access/user', '/remote-access/workspaces');
-  }
   const isAuthRequest =
     url.pathname === '/remote-access/user/api/chats/auth' ||
     url.pathname === '/remote-access/workspaces/api/chats/auth';
@@ -4309,10 +4362,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     try {
       // Buffer body for retry support - ReadableStream can only be consumed once
       const buildRequest = () =>
-        createProxiedRequest(env, c.req.raw, targetUrl, proxiedAuthenticatedUser, agentId, bodyBuffer, {
-          stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
-          remoteSessionOverride: remoteSessionHeaderOverride,
-        });
+        createProxiedRequest(
+          env,
+          c.req.raw,
+          targetUrl,
+          proxiedAuthenticatedUser,
+          agentId,
+          bodyBuffer,
+          {
+            stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
+            remoteSessionOverride: remoteSessionHeaderOverride,
+          }
+        );
 
       const executeFetch = async (): Promise<Response> => {
         const request = await buildRequest();

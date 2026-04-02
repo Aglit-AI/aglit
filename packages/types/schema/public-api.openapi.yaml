@@ -804,11 +804,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-  /api/users/me/aglits/company-allowlist:
+    post:
+      operationId: post_api_users_me_workspaces
+      summary: POST /api/users/me/workspaces
+      description: Schema entry for POST /api/users/me/workspaces.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/workspaces/company-allowlist:
     get:
-      operationId: get_api_users_me_aglits_company_allowlist
-      summary: GET /api/users/me/aglits/company-allowlist
-      description: Schema entry for GET /api/users/me/aglits/company-allowlist.
+      operationId: get_api_users_me_workspaces_company_allowlist
+      summary: GET /api/users/me/workspaces/company-allowlist
+      description: Schema entry for GET /api/users/me/workspaces/company-allowlist.
       responses:
         '200':
           description: Success
@@ -817,9 +828,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
     post:
-      operationId: post_api_users_me_aglits_company_allowlist
-      summary: POST /api/users/me/aglits/company-allowlist
-      description: Schema entry for POST /api/users/me/aglits/company-allowlist.
+      operationId: post_api_users_me_workspaces_company_allowlist
+      summary: POST /api/users/me/workspaces/company-allowlist
+      description: Schema entry for POST /api/users/me/workspaces/company-allowlist.
       responses:
         '200':
           description: Success
@@ -827,11 +838,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-  /api/users/me/aglits/references:
-    get:
-      operationId: get_api_users_me_aglits_references
-      summary: GET /api/users/me/aglits/references
-      description: Schema entry for GET /api/users/me/aglits/references.
+  /api/users/me/workspaces/{workspaceId}:
+    put:
+      operationId: put_api_users_me_workspaces_workspaceId
+      summary: PUT /api/users/me/workspaces/{workspaceId}
+      description: Schema entry for PUT /api/users/me/workspaces/{workspaceId}.
+      parameters:
+        - in: path
+          name: workspaceId
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: Success
@@ -839,25 +856,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-    post:
-      operationId: post_api_users_me_aglits_references
-      summary: POST /api/users/me/aglits/references
-      description: Schema entry for POST /api/users/me/aglits/references.
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-  /api/users/me/aglits/references/{workspaceId}:
     delete:
-      operationId: delete_api_users_me_aglits_references_workspaceId
-      summary: DELETE /api/users/me/aglits/references/{workspaceId}
-      description: Schema entry for DELETE /api/users/me/aglits/references/{workspaceId}.
+      operationId: delete_api_users_me_workspaces_workspaceId
+      summary: DELETE /api/users/me/workspaces/{workspaceId}
+      description: Schema entry for DELETE /api/users/me/workspaces/{workspaceId}.
       parameters:
-        - name: workspaceId
-          in: path
+        - in: path
+          name: workspaceId
           required: true
           schema:
             type: string
@@ -868,31 +873,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-    put:
-      operationId: put_api_users_me_aglits_references_workspaceId
-      summary: PUT /api/users/me/aglits/references/{workspaceId}
-      description: Schema entry for PUT /api/users/me/aglits/references/{workspaceId}.
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-  /api/users/me/aglits/references/{workspaceId}/artifact:
+  /api/users/me/workspaces/{workspaceId}/artifact:
     get:
-      operationId: get_api_users_me_aglits_references_workspaceId_artifact
-      summary: GET /api/users/me/aglits/references/{workspaceId}/artifact
-      description: Schema entry for GET /api/users/me/aglits/references/{workspaceId}/artifact.
+      operationId: get_api_users_me_workspaces_workspaceId_artifact
+      summary: GET /api/users/me/workspaces/{workspaceId}/artifact
+      description: Schema entry for GET /api/users/me/workspaces/{workspaceId}/artifact.
       parameters:
-        - name: workspaceId
-          in: path
+        - in: path
+          name: workspaceId
           required: true
           schema:
             type: string
@@ -900,19 +888,27 @@ paths:
         '200':
           description: Success
           content:
-            application/json:
+            application/octet-stream:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                type: string
+                format: binary
     put:
-      operationId: put_api_users_me_aglits_references_workspaceId_artifact
-      summary: PUT /api/users/me/aglits/references/{workspaceId}/artifact
-      description: Schema entry for PUT /api/users/me/aglits/references/{workspaceId}/artifact.
+      operationId: put_api_users_me_workspaces_workspaceId_artifact
+      summary: PUT /api/users/me/workspaces/{workspaceId}/artifact
+      description: Schema entry for PUT /api/users/me/workspaces/{workspaceId}/artifact.
       parameters:
-        - name: workspaceId
-          in: path
+        - in: path
+          name: workspaceId
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
       responses:
         '200':
           description: Success
@@ -920,14 +916,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-  /api/users/me/aglits/references/{workspaceId}/history:
+  /api/users/me/workspaces/{workspaceId}/history:
     get:
-      operationId: get_api_users_me_aglits_references_workspaceId_history
-      summary: GET /api/users/me/aglits/references/{workspaceId}/history
-      description: Schema entry for GET /api/users/me/aglits/references/{workspaceId}/history.
+      operationId: get_api_users_me_workspaces_workspaceId_history
+      summary: GET /api/users/me/workspaces/{workspaceId}/history
+      description: Schema entry for GET /api/users/me/workspaces/{workspaceId}/history.
       parameters:
-        - name: workspaceId
-          in: path
+        - in: path
+          name: workspaceId
           required: true
           schema:
             type: string
@@ -938,14 +934,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-  /api/users/me/aglits/references/{workspaceId}/refresh:
+  /api/users/me/workspaces/{workspaceId}/refresh:
     post:
-      operationId: post_api_users_me_aglits_references_workspaceId_refresh
-      summary: POST /api/users/me/aglits/references/{workspaceId}/refresh
-      description: Schema entry for POST /api/users/me/aglits/references/{workspaceId}/refresh.
+      operationId: post_api_users_me_workspaces_workspaceId_refresh
+      summary: POST /api/users/me/workspaces/{workspaceId}/refresh
+      description: Schema entry for POST /api/users/me/workspaces/{workspaceId}/refresh.
       parameters:
-        - name: workspaceId
-          in: path
+        - in: path
+          name: workspaceId
           required: true
           schema:
             type: string
@@ -1516,11 +1512,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-  /me/aglits/company-allowlist:
+    post:
+      operationId: post_me_workspaces
+      summary: POST /me/workspaces
+      description: Schema entry for POST /me/workspaces.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/workspaces/company-allowlist:
     get:
-      operationId: get_me_aglits_company_allowlist
-      summary: GET /me/aglits/company-allowlist
-      description: Schema entry for GET /me/aglits/company-allowlist.
+      operationId: get_me_workspaces_company_allowlist
+      summary: GET /me/workspaces/company-allowlist
+      description: Schema entry for GET /me/workspaces/company-allowlist.
       responses:
         '200':
           description: Success
@@ -1529,9 +1536,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/GenericObject'
     post:
-      operationId: post_me_aglits_company_allowlist
-      summary: POST /me/aglits/company-allowlist
-      description: Schema entry for POST /me/aglits/company-allowlist.
+      operationId: post_me_workspaces_company_allowlist
+      summary: POST /me/workspaces/company-allowlist
+      description: Schema entry for POST /me/workspaces/company-allowlist.
       responses:
         '200':
           description: Success
@@ -1539,11 +1546,77 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
-  /me/aglits/references:
+  /me/workspaces/{workspaceId}:
+    put:
+      operationId: put_me_workspaces_workspaceId
+      summary: PUT /me/workspaces/{workspaceId}
+      description: Schema entry for PUT /me/workspaces/{workspaceId}.
+      parameters:
+        - in: path
+          name: workspaceId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    delete:
+      operationId: delete_me_workspaces_workspaceId
+      summary: DELETE /me/workspaces/{workspaceId}
+      description: Schema entry for DELETE /me/workspaces/{workspaceId}.
+      parameters:
+        - in: path
+          name: workspaceId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/workspaces/{workspaceId}/artifact:
     get:
-      operationId: get_me_aglits_references
-      summary: GET /me/aglits/references
-      description: Schema entry for GET /me/aglits/references.
+      operationId: get_me_workspaces_workspaceId_artifact
+      summary: GET /me/workspaces/{workspaceId}/artifact
+      description: Schema entry for GET /me/workspaces/{workspaceId}/artifact.
+      parameters:
+        - in: path
+          name: workspaceId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+    put:
+      operationId: put_me_workspaces_workspaceId_artifact
+      summary: PUT /me/workspaces/{workspaceId}/artifact
+      description: Schema entry for PUT /me/workspaces/{workspaceId}/artifact.
+      parameters:
+        - in: path
+          name: workspaceId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
       responses:
         '200':
           description: Success
@@ -1551,10 +1624,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /me/workspaces/{workspaceId}/history:
+    get:
+      operationId: get_me_workspaces_workspaceId_history
+      summary: GET /me/workspaces/{workspaceId}/history
+      description: Schema entry for GET /me/workspaces/{workspaceId}/history.
+      parameters:
+        - in: path
+          name: workspaceId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/workspaces/{workspaceId}/refresh:
     post:
-      operationId: post_me_aglits_references
-      summary: POST /me/aglits/references
-      description: Schema entry for POST /me/aglits/references.
+      operationId: post_me_workspaces_workspaceId_refresh
+      summary: POST /me/workspaces/{workspaceId}/refresh
+      description: Schema entry for POST /me/workspaces/{workspaceId}/refresh.
+      parameters:
+        - in: path
+          name: workspaceId
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: Success
@@ -1567,112 +1665,6 @@ paths:
       operationId: get_me_session_transfer
       summary: GET /me/session-transfer
       description: Schema entry for GET /me/session-transfer.
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-  /me/aglits/references/{workspaceId}:
-    delete:
-      operationId: delete_me_aglits_references_workspaceId
-      summary: DELETE /me/aglits/references/{workspaceId}
-      description: Schema entry for DELETE /me/aglits/references/{workspaceId}.
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-    put:
-      operationId: put_me_aglits_references_workspaceId
-      summary: PUT /me/aglits/references/{workspaceId}
-      description: Schema entry for PUT /me/aglits/references/{workspaceId}.
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-  /me/aglits/references/{workspaceId}/artifact:
-    get:
-      operationId: get_me_aglits_references_workspaceId_artifact
-      summary: GET /me/aglits/references/{workspaceId}/artifact
-      description: Schema entry for GET /me/aglits/references/{workspaceId}/artifact.
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-    put:
-      operationId: put_me_aglits_references_workspaceId_artifact
-      summary: PUT /me/aglits/references/{workspaceId}/artifact
-      description: Schema entry for PUT /me/aglits/references/{workspaceId}/artifact.
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-  /me/aglits/references/{workspaceId}/history:
-    get:
-      operationId: get_me_aglits_references_workspaceId_history
-      summary: GET /me/aglits/references/{workspaceId}/history
-      description: Schema entry for GET /me/aglits/references/{workspaceId}/history.
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GenericObject'
-  /me/aglits/references/{workspaceId}/refresh:
-    post:
-      operationId: post_me_aglits_references_workspaceId_refresh
-      summary: POST /me/aglits/references/{workspaceId}/refresh
-      description: Schema entry for POST /me/aglits/references/{workspaceId}/refresh.
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
       responses:
         '200':
           description: Success

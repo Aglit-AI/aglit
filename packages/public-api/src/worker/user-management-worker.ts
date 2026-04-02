@@ -8,7 +8,6 @@
 import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
-  DeviceRegistrationRequest,
   EnterpriseSeatRecord,
   PublishableAgentInfo,
   PushNotificationPayload,
@@ -56,6 +55,17 @@ import {
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
+import {
+  type DeviceRegistration,
+  type ProxyAttemptRawResult,
+  type ProxyAttemptResult,
+  type ProxyRequestFactory,
+  type RemoteComputerContext,
+  type UserTunnelRecord,
+} from './remote-computer-worker-types';
+import type { RemoteComputerWorkerDependencies } from './remote-computer-worker';
+import type { PushNotificationManagementWorkerDependencies } from './push-notification-management-worker';
+import type { WorkspaceManagementWorkerDependencies } from './workspace-management-worker';
 
 // Import Cloudflare Workers types
 import type { KVNamespace, R2Bucket } from '@cloudflare/workers-types';
@@ -165,6 +175,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+const workspaceManagementInternalApp = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('*', async (c, next) => {
   initializeInfoLogging(c.env as Env);
   await next();
@@ -201,33 +212,6 @@ const toStatusCode = (status: number): ContentfulStatusCode => {
     return 200 as ContentfulStatusCode;
   }
   return normalized as ContentfulStatusCode;
-};
-
-/**
- * Represents a single device (desktop/machine) registered for remote access.
- * A user can have multiple devices registered.
- */
-type DeviceRegistration = {
-  deviceId: string; // Stable hash of machine identifiers
-  deviceName: string; // Human-readable name (e.g., "Allens-MacBook-Pro")
-  tunnelUrl: string;
-  enabled: boolean;
-  registeredAt: string;
-  lastUpdated: string;
-  lastSeen?: string; // For health monitoring
-};
-
-/**
- * User's remote access configuration stored in USER_TUNNELS KV.
- * Supports both legacy single-device and new multi-device formats.
- */
-type UserTunnelRecord = {
-  userId: string;
-  // Legacy single-device fields (still written for backwards compatibility with older clients/tests).
-  tunnelUrl?: string;
-  enabled?: boolean;
-  registeredAt?: string;
-  devices?: DeviceRegistration[];
 };
 
 type RemoteDeviceRegistrationListRow = {
@@ -304,38 +288,49 @@ const buildDemoSubdomainRegistration = (
   },
 });
 
+const deleteDemoSubdomainRegistrationByHash = async (
+  env: Env,
+  subdomainHash: string | null | undefined
+): Promise<void> => {
+  const normalized = subdomainHash?.trim();
+  if (!normalized) {
+    return;
+  }
+  await env.SUBDOMAIN_REGISTRY.delete(normalized);
+};
+
 const syncDemoSubdomainRegistration = async (
   env: Env,
   user: Pick<AuthenticatedScopeUser, 'userId' | 'id' | 'email'>,
   record: UserTunnelRecord | null
 ): Promise<void> => {
-  const subdomainHash = resolveDemoAccountHash(user);
-  if (!subdomainHash) {
+  const legacyUserHash = resolveDemoAccountHash(user);
+  if (legacyUserHash) {
+    await env.SUBDOMAIN_REGISTRY.delete(legacyUserHash);
+  }
+
+  const enabledDevices = record
+    ? getEnabledDevices(record).filter(device => Boolean(device.tunnelUrl))
+    : [];
+
+  if (enabledDevices.length === 0) {
+    infoLog(`🧹 [UserManagement] Removed demo subdomain mappings for ${user.email}`);
     return;
   }
 
-  const enabledDevices =
-    record?.devices?.filter(device => device.enabled && device.tunnelUrl) ?? [];
-  const effectiveDevice = enabledDevices[0] ?? null;
-
-  if (!effectiveDevice?.tunnelUrl) {
-    await env.SUBDOMAIN_REGISTRY.delete(subdomainHash);
-    infoLog(
-      `🧹 [UserManagement] Removed demo subdomain mapping ${subdomainHash} for ${user.email}`
-    );
-    return;
-  }
-
-  const timestamp =
-    effectiveDevice.lastUpdated || effectiveDevice.registeredAt || new Date().toISOString();
-  const registration = buildDemoSubdomainRegistration(
-    subdomainHash,
-    effectiveDevice.tunnelUrl,
-    timestamp
-  );
-  await env.SUBDOMAIN_REGISTRY.put(subdomainHash, JSON.stringify(registration));
-  infoLog(
-    `🔗 [UserManagement] Synced demo subdomain mapping ${subdomainHash} -> ${effectiveDevice.tunnelUrl} for ${user.email}`
+  await Promise.all(
+    enabledDevices.map(async device => {
+      const routingHash = device.deviceId.trim();
+      if (!routingHash || !device.tunnelUrl) {
+        return;
+      }
+      const timestamp = device.lastUpdated || device.registeredAt || new Date().toISOString();
+      const registration = buildDemoSubdomainRegistration(routingHash, device.tunnelUrl, timestamp);
+      await env.SUBDOMAIN_REGISTRY.put(routingHash, JSON.stringify(registration));
+      infoLog(
+        `🔗 [UserManagement] Synced demo subdomain mapping ${routingHash} -> ${device.tunnelUrl} for ${user.email}`
+      );
+    })
   );
 };
 
@@ -393,6 +388,67 @@ const getStoredDevices = (record: UserTunnelRecord): DeviceRegistration[] => {
 
 const getEnabledDevices = (record: UserTunnelRecord): DeviceRegistration[] =>
   getStoredDevices(record).filter(d => d.enabled);
+
+const getPrimaryEnabledDevice = (
+  record: UserTunnelRecord | null | undefined
+): DeviceRegistration | null => {
+  if (!record) {
+    return null;
+  }
+  return getEnabledDevices(record)[0] ?? null;
+};
+
+const getDemoRoutingDeviceIdFromPersonalRecord = (
+  record: UserTunnelRecord | null | undefined
+): string => getPrimaryEnabledDevice(record)?.deviceId?.trim() || '';
+
+const resolveDemoRoutingDeviceId = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser | undefined,
+  scope?: {
+    companyId?: string;
+    organizationId?: string;
+    teamId?: string;
+  }
+): Promise<string> => {
+  const normalizedTeamId = scope?.teamId?.trim() || '';
+  const normalizedOrganizationId = scope?.organizationId?.trim() || '';
+  const normalizedCompanyId = scope?.companyId?.trim() || '';
+  const scopedCandidate = normalizedTeamId
+    ? { scopeType: 'team' as const, scopeId: normalizedTeamId }
+    : normalizedOrganizationId
+      ? { scopeType: 'organization' as const, scopeId: normalizedOrganizationId }
+      : normalizedCompanyId
+        ? { scopeType: 'company' as const, scopeId: normalizedCompanyId }
+        : null;
+
+  if (scopedCandidate) {
+    const scopedDevices = await listScopedRemoteDevicesForScope(env, scopedCandidate);
+    const scopedDeviceId =
+      scopedDevices.find(device => device.enabled !== false)?.deviceId?.trim() || '';
+    if (scopedDeviceId) {
+      return scopedDeviceId;
+    }
+  }
+
+  if (!authenticatedUser?.id) {
+    return '';
+  }
+
+  const tunnelDataStr = await env.USER_TUNNELS.get(authenticatedUser.id, {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+  if (!tunnelDataStr) {
+    return '';
+  }
+
+  try {
+    return getDemoRoutingDeviceIdFromPersonalRecord(JSON.parse(tunnelDataStr) as UserTunnelRecord);
+  } catch {
+    return '';
+  }
+};
 
 const parseScopedRemoteDeviceKey = (
   key: string
@@ -762,15 +818,22 @@ function serializeTunnelRequestBody(body: unknown): string {
   if (body == null) {
     return '';
   }
+  const canonicalizeJsonText = (value: string): string => {
+    try {
+      return JSON.stringify(JSON.parse(value));
+    } catch {
+      return value;
+    }
+  };
   if (typeof body === 'string') {
-    return body;
+    return canonicalizeJsonText(body);
   }
   if (body instanceof Uint8Array) {
     let text = '';
     for (let index = 0; index < body.length; index += 1) {
       text += String.fromCharCode(body[index]);
     }
-    return text;
+    return canonicalizeJsonText(text);
   }
   return JSON.stringify(body);
 }
@@ -859,15 +922,28 @@ async function createSignedTunnelAuthHeaders(
   }
 ): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
-    Authorization: c.req.header('Authorization') || '',
-    'Content-Type': 'application/json',
-    Accept: 'application/json, text/plain, */*',
+    'content-type': 'application/json',
+    accept: 'application/json, text/plain, */*',
     'cf-access-authenticated-user-email': input.oauthEmail,
     'x-cloudflare-oauth-email': input.oauthEmail,
     'x-aglit-user-email': input.oauthEmail,
     'x-aglit-user-id': input.userId,
     'x-aglit-auth-mode': 'oauth',
   };
+  const originalAuthorization = c.req.header('Authorization');
+  if (originalAuthorization?.trim()) {
+    headers.Authorization = originalAuthorization;
+    headers['x-aglit-user-token'] = originalAuthorization.replace(/^Bearer\s+/i, '').trim();
+    headers['X-Aglit-Authorization'] = originalAuthorization;
+  }
+  const originalCookie = c.req.header('Cookie') ?? c.req.header('cookie');
+  if (originalCookie?.trim()) {
+    headers.Cookie = originalCookie;
+  }
+  const originalUrl = new URL(c.req.url);
+  headers['x-forwarded-host'] = originalUrl.host;
+  headers['x-forwarded-proto'] = originalUrl.protocol.replace(':', '');
+  headers['x-aglit-original-host'] = originalUrl.host;
   forwardRemoteUserToken(c, headers);
   await attachRemoteWorkerIdentityHeaders(c.env, headers, {
     method: input.method,
@@ -877,6 +953,9 @@ async function createSignedTunnelAuthHeaders(
     userId: input.userId,
     authMode: 'oauth',
   });
+  console.log(
+    `🔏 [Proxy] Signed worker identity: method=${input.method.toUpperCase()} path=${input.path} email=${input.oauthEmail.trim().toLowerCase()} userId=${input.userId.trim()} bodyHash=${await sha256Base64url(serializeTunnelRequestBody(input.body))}`
+  );
   return headers;
 }
 
@@ -1504,16 +1583,6 @@ const loadUserTunnelRecord = async (
   }
 };
 
-type ProxyRequestFactory = (tunnelUrl: string) => { url: string; init: RequestInit };
-
-type ProxyAttemptResult =
-  | { ok: true; status: number; data: unknown }
-  | { ok: false; reason: 'missing' | 'disabled' | 'invalid' | 'network'; details: string };
-
-type ProxyAttemptRawResult =
-  | { ok: true; response: Response }
-  | { ok: false; reason: 'missing' | 'disabled' | 'invalid' | 'network'; details: string };
-
 const forwardRemoteSessionHeaders = async (
   c: WorkerContext,
   headers: Record<string, string>,
@@ -2081,10 +2150,7 @@ const parseCompanyMembershipScopeRecordFromUserEntry = (
     const inferredUserId =
       key.startsWith(COMPANY_MEMBERSHIP_USER_PREFIX) &&
       key.length > COMPANY_MEMBERSHIP_USER_PREFIX.length
-        ? key
-            .slice(COMPANY_MEMBERSHIP_USER_PREFIX.length)
-            .split(':')[0]
-            ?.trim() || undefined
+        ? key.slice(COMPANY_MEMBERSHIP_USER_PREFIX.length).split(':')[0]?.trim() || undefined
         : undefined;
     const scopeType = parsed.scopeType ?? inferred.scopeType;
     const scopeId =
@@ -2291,10 +2357,15 @@ const resolveCurrentDeviceActingContext = async (
   const authContext = c.get('authContext') as AuthContext | undefined;
   const actor = authContext?.actor ?? authenticatedUser;
   const subject = authContext?.subject ?? authenticatedUser;
+  const memberships = await withImplicitCompanyMembership(
+    c.env,
+    subject,
+    await listCompanyMembershipsForUser(c.env, subject.id)
+  );
   return {
     actor,
     subject,
-    memberships: await listCompanyMembershipsForUser(c.env, subject.id),
+    memberships,
   };
 };
 
@@ -2410,6 +2481,243 @@ const listScopedRemoteDevicesForUser = async (
   );
 };
 
+const loadScopedSharedDeviceForUser = async (
+  env: Env,
+  userId: string,
+  deviceId: string
+): Promise<ScopedRemoteDeviceListRow | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+
+  const memberships = await listCompanyMembershipsForUser(env, userId);
+  const scopePrefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
+  for (const prefix of scopePrefixes) {
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`);
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed = normalizeScopedRemoteDeviceListRow(
+        JSON.parse(raw),
+        `${prefix}device:${normalizedDeviceId}`
+      );
+      if (parsed && parsed.enabled !== false) {
+        return parsed;
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
+};
+
+const loadCompanyScopedSharedDeviceForEmailDomain = async (
+  env: Env,
+  email: string | null | undefined,
+  deviceId: string
+): Promise<ScopedRemoteDeviceListRow | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+
+  const normalizedDeviceId = deviceId.trim();
+  const companyId = normalizeCompanyDomain(getEmailDomain(email));
+  if (!normalizedDeviceId || !companyId) {
+    return null;
+  }
+
+  const registeredCompany = await resolveRegisteredCompany(env, companyId);
+  const scopeId = normalizeCompanyDomain(registeredCompany?.companyId) || companyId;
+  if (!scopeId) {
+    return null;
+  }
+
+  const key = `${scopedRemoteDeviceScopePrefix('company', scopeId)}device:${normalizedDeviceId}`;
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(key);
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = normalizeScopedRemoteDeviceListRow(JSON.parse(raw), key);
+    return parsed && parsed.enabled !== false ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const loadScopedSharedDeviceByDeviceId = async (
+  env: Env,
+  deviceId: string
+): Promise<ScopedRemoteDeviceListRow | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+
+  const listed = await env.SCOPED_REMOTE_DEVICES.list({
+    prefix: 'workspace-device:scope:',
+    limit: 500,
+  });
+
+  for (const entry of listed.keys) {
+    if (!entry.name.endsWith(`device:${normalizedDeviceId}`)) {
+      continue;
+    }
+
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name);
+    if (!raw) {
+      continue;
+    }
+
+    try {
+      const parsed = normalizeScopedRemoteDeviceListRow(JSON.parse(raw), entry.name);
+      if (parsed && parsed.enabled !== false) {
+        return parsed;
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
+};
+
+const resolveRemoteComputerContext = async (
+  c: WorkerContext,
+  options: {
+    viewer: AuthenticatedContextUser;
+    requestedDeviceId?: string | null;
+    endpoint: string;
+  }
+): Promise<RemoteComputerContext | null> => {
+  const requestedDeviceId = options.requestedDeviceId?.trim() || null;
+  const directTunnelRecord = await loadUserTunnelRecord(c, options.viewer.id);
+
+  if (!requestedDeviceId) {
+    if (!directTunnelRecord) {
+      return null;
+    }
+    const enabledDevices = getEnabledDevices(directTunnelRecord);
+    const deviceRecord = enabledDevices.length === 1 ? enabledDevices[0] : null;
+    return {
+      viewerUserId: options.viewer.id,
+      viewerEmail: options.viewer.email,
+      selectedDeviceId: null,
+      ownerUserId: options.viewer.id,
+      ownerEmail: options.viewer.email,
+      isSharedDevice: false,
+      tunnelRecord: directTunnelRecord,
+      deviceRecord,
+      sharedDeviceRecord: null,
+    };
+  }
+
+  const directDevice = directTunnelRecord
+    ? findDeviceById(directTunnelRecord, requestedDeviceId)
+    : null;
+  if (directTunnelRecord && directDevice) {
+    return {
+      viewerUserId: options.viewer.id,
+      viewerEmail: options.viewer.email,
+      selectedDeviceId: requestedDeviceId,
+      ownerUserId: options.viewer.id,
+      ownerEmail: options.viewer.email,
+      isSharedDevice: false,
+      tunnelRecord: directTunnelRecord,
+      deviceRecord: directDevice,
+      sharedDeviceRecord: null,
+    };
+  }
+
+  const sharedDeviceRecord =
+    (await loadScopedSharedDeviceForUser(c.env, options.viewer.id, requestedDeviceId)) ??
+    (await loadCompanyScopedSharedDeviceForEmailDomain(
+      c.env,
+      options.viewer.email,
+      requestedDeviceId
+    )) ??
+    (await loadScopedSharedDeviceByDeviceId(c.env, requestedDeviceId));
+  const sharedOwnerUserId = sharedDeviceRecord?.ownerUserId?.trim() || '';
+
+  if (!sharedDeviceRecord || !sharedOwnerUserId) {
+    return directTunnelRecord
+      ? {
+          viewerUserId: options.viewer.id,
+          viewerEmail: options.viewer.email,
+          selectedDeviceId: requestedDeviceId,
+          ownerUserId: options.viewer.id,
+          ownerEmail: options.viewer.email,
+          isSharedDevice: false,
+          tunnelRecord: directTunnelRecord,
+          deviceRecord: null,
+          sharedDeviceRecord: null,
+        }
+      : null;
+  }
+
+  if (sharedOwnerUserId === options.viewer.id && directTunnelRecord) {
+    return {
+      viewerUserId: options.viewer.id,
+      viewerEmail: options.viewer.email,
+      selectedDeviceId: requestedDeviceId,
+      ownerUserId: options.viewer.id,
+      ownerEmail: options.viewer.email,
+      isSharedDevice: false,
+      tunnelRecord: directTunnelRecord,
+      deviceRecord: findDeviceById(directTunnelRecord, requestedDeviceId) ?? null,
+      sharedDeviceRecord,
+    };
+  }
+
+  const ownerTunnelRecord = await loadUserTunnelRecord(c, sharedOwnerUserId);
+  const ownerDevice = ownerTunnelRecord
+    ? findDeviceById(ownerTunnelRecord, requestedDeviceId)
+    : null;
+  if (!ownerTunnelRecord || !ownerDevice) {
+    return directTunnelRecord
+      ? {
+          viewerUserId: options.viewer.id,
+          viewerEmail: options.viewer.email,
+          selectedDeviceId: requestedDeviceId,
+          ownerUserId: options.viewer.id,
+          ownerEmail: options.viewer.email,
+          isSharedDevice: false,
+          tunnelRecord: directTunnelRecord,
+          deviceRecord: null,
+          sharedDeviceRecord,
+        }
+      : null;
+  }
+
+  infoLog(
+    `🧭 [RemoteComputer] Resolved shared device owner for ${options.endpoint}: viewer=${options.viewer.id} owner=${sharedOwnerUserId} device=${requestedDeviceId}`
+  );
+
+  return {
+    viewerUserId: options.viewer.id,
+    viewerEmail: options.viewer.email,
+    selectedDeviceId: requestedDeviceId,
+    ownerUserId: sharedOwnerUserId,
+    ownerEmail: sharedDeviceRecord.ownerEmail?.trim() || null,
+    isSharedDevice: true,
+    tunnelRecord: ownerTunnelRecord,
+    deviceRecord: ownerDevice,
+    sharedDeviceRecord,
+  };
+};
+
 const listScopedRemoteDevicesForScope = async (
   env: Env,
   scope: {
@@ -2495,7 +2803,13 @@ const upsertScopedRemoteDevice = async (
     };
     device: Pick<
       DeviceRegistration,
-      'deviceId' | 'deviceName' | 'tunnelUrl' | 'enabled' | 'registeredAt' | 'lastSeen' | 'lastUpdated'
+      | 'deviceId'
+      | 'deviceName'
+      | 'tunnelUrl'
+      | 'enabled'
+      | 'registeredAt'
+      | 'lastSeen'
+      | 'lastUpdated'
     >;
     roleUsed?: MemberRole | 'aglit_employee';
   }
@@ -2510,7 +2824,11 @@ const upsertScopedRemoteDevice = async (
     return;
   }
 
-  const key = scopedRemoteDeviceKey(params.scope.scopeType, params.scope.scopeId, normalizedDeviceId);
+  const key = scopedRemoteDeviceKey(
+    params.scope.scopeType,
+    params.scope.scopeId,
+    normalizedDeviceId
+  );
   if (params.device.enabled === false) {
     await env.SCOPED_REMOTE_DEVICES.delete(key);
     infoLog(
@@ -2581,6 +2899,9 @@ const resolveScopedDeviceManagementContext = async (
     }
 > => {
   const acting = await resolveCurrentDeviceActingContext(c, authenticatedUser);
+  const isImpersonating =
+    acting.actor.id !== acting.subject.id ||
+    acting.actor.email.trim().toLowerCase() !== acting.subject.email.trim().toLowerCase();
   const scope = input.scopeType
     ? normalizeCompanyScopeDescriptor({
         scopeType: input.scopeType,
@@ -2600,13 +2921,14 @@ const resolveScopedDeviceManagementContext = async (
     };
   }
 
-  const roleUsed = isAglitEmail(acting.actor.email)
-    ? 'aglit_employee'
-    : resolveApprovalRoleForScope(
-        acting.memberships,
-        scope,
-        resolveRequiredApprovalRole(scope.scopeType)
-      );
+  const roleUsed =
+    !isImpersonating && isAglitEmail(acting.actor.email)
+      ? 'aglit_employee'
+      : resolveApprovalRoleForScope(
+          acting.memberships,
+          scope,
+          resolveRequiredApprovalRole(scope.scopeType)
+        );
   if (!roleUsed) {
     return {
       ok: false,
@@ -2643,7 +2965,9 @@ const deleteScopedRemoteDeviceForUser = async (
     return;
   }
 
-  await env.SCOPED_REMOTE_DEVICES.delete(scopedRemoteDeviceKey(scope.scopeType, scope.scopeId, normalizedDeviceId));
+  await env.SCOPED_REMOTE_DEVICES.delete(
+    scopedRemoteDeviceKey(scope.scopeType, scope.scopeId, normalizedDeviceId)
+  );
   infoLog(
     `🧹 [UserManagement] Removed scoped company device ${normalizedDeviceId} from ${scope.scopeId}`
   );
@@ -2818,7 +3142,7 @@ const buildAglitArtifactDownloadUrl = (
   scopeId: string
 ): string => {
   const url = new URL(requestUrl);
-  url.pathname = `/api/users/me/aglits/references/${encodeURIComponent(workspaceId)}/artifact`;
+  url.pathname = `/api/users/me/workspaces/${encodeURIComponent(workspaceId)}/artifact`;
   url.search = '';
   url.searchParams.set('scopeType', scopeType);
   url.searchParams.set('scopeId', scopeId);
@@ -6705,6 +7029,7 @@ app.get('/me', requireAuth, async c => {
 app.get('/me/session-transfer', requireAuth, async c => {
   const sessionId = c.get('sessionId');
   const csrfToken = c.get('sessionCsrfToken');
+  const authService = c.get('authService') as AuthorizationService;
 
   if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
     return c.json(
@@ -6716,10 +7041,26 @@ app.get('/me/session-transfer', requireAuth, async c => {
     );
   }
 
+  const normalizedSessionId = sessionId.trim();
+  const sessionTokens = await authService.getSessionTokens(normalizedSessionId);
+
   return c.json({
     success: true,
-    sessionId: sessionId.trim(),
+    sessionId: normalizedSessionId,
     csrfToken: typeof csrfToken === 'string' && csrfToken.trim().length > 0 ? csrfToken : null,
+    accessToken:
+      typeof sessionTokens?.accessToken === 'string' && sessionTokens.accessToken.trim().length > 0
+        ? sessionTokens.accessToken.trim()
+        : null,
+    refreshToken:
+      typeof sessionTokens?.refreshToken === 'string' &&
+      sessionTokens.refreshToken.trim().length > 0
+        ? sessionTokens.refreshToken.trim()
+        : null,
+    accessTokenExpiresAt:
+      typeof sessionTokens?.expiresAt === 'string' && sessionTokens.expiresAt.trim().length > 0
+        ? sessionTokens.expiresAt.trim()
+        : null,
   });
 });
 
@@ -7959,6 +8300,12 @@ const deregisterRemoteAccess = async (c: any) => {
   }
 
   await c.env.USER_TUNNELS.delete(authenticatedUser.id);
+  await Promise.all(
+    getStoredDevices(existingRecord ?? { userId: authenticatedUser.id })
+      .map(device => device.deviceId?.trim())
+      .filter((value): value is string => Boolean(value))
+      .map(deviceHash => deleteDemoSubdomainRegistrationByHash(c.env, deviceHash))
+  );
   await syncDemoSubdomainRegistration(c.env, authenticatedUser, null);
   await deleteScopedRemoteDevicesForUserRecord(c.env, authenticatedUser, existingRecord);
 
@@ -8342,9 +8689,7 @@ app.get('/me/devices/scoped/scope', requireAuth, async c => {
 
     const scopeTypeQuery = c.req.query('scopeType');
     const scopeType =
-      scopeTypeQuery === 'company' ||
-      scopeTypeQuery === 'organization' ||
-      scopeTypeQuery === 'team'
+      scopeTypeQuery === 'company' || scopeTypeQuery === 'organization' || scopeTypeQuery === 'team'
         ? scopeTypeQuery
         : undefined;
 
@@ -8425,9 +8770,7 @@ app.get('/me/devices/scoped/scope/registrations', requireAuth, async c => {
 
     const scopeTypeQuery = c.req.query('scopeType');
     const scopeType =
-      scopeTypeQuery === 'company' ||
-      scopeTypeQuery === 'organization' ||
-      scopeTypeQuery === 'team'
+      scopeTypeQuery === 'company' || scopeTypeQuery === 'organization' || scopeTypeQuery === 'team'
         ? scopeTypeQuery
         : undefined;
 
@@ -8714,6 +9057,7 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
     }
 
     const initialLength = record.devices.length;
+    const removedDevice = record.devices.find(d => d.deviceId === deviceId) ?? null;
     record.devices = record.devices.filter(d => d.deviceId !== deviceId);
 
     if (record.devices.length === initialLength) {
@@ -8727,6 +9071,7 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
     }
 
     await c.env.USER_TUNNELS.put(acting.subject.id, JSON.stringify(record));
+    await deleteDemoSubdomainRegistrationByHash(c.env, removedDevice?.deviceId);
     await syncDemoSubdomainRegistration(c.env, acting.subject, record);
     await deleteScopedRemoteDeviceForUser(c.env, acting.subject, deviceId);
 
@@ -8768,10 +9113,7 @@ app.get('/me/devices', requireAuth, async c => {
       );
     }
 
-    const acting = await resolveCurrentDeviceActingContext(
-      c,
-      authenticatedUser
-    );
+    const acting = await resolveCurrentDeviceActingContext(c, authenticatedUser);
 
     const existingStr = await c.env.USER_TUNNELS.get(acting.subject.id, {
       type: 'text',
@@ -8785,9 +9127,11 @@ app.get('/me/devices', requireAuth, async c => {
         )
       : [];
     const personalDevices = personalRecord ? getEnabledDevices(personalRecord) : [];
-    const scopedRegistrations = (await listScopedRemoteDeviceRegistrationsForUser(c.env, acting.subject.id, {
-      includeDisabled: true,
-    })).map(toScopedDeviceRegistrationRow);
+    const scopedRegistrations = (
+      await listScopedRemoteDeviceRegistrationsForUser(c.env, acting.subject.id, {
+        includeDisabled: true,
+      })
+    ).map(toScopedDeviceRegistrationRow);
     const sharedDevices = await listScopedRemoteDevicesForUser(c.env, acting.subject.id);
     const registrations = [...personalRegistrations, ...scopedRegistrations].sort(
       (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
@@ -8971,1361 +9315,52 @@ app.get('/me/default-workspace', requireAuth, async c => {
   }
 });
 
-// =============================================================================
-// AUTHENTICATED PROXY ENDPOINTS (for app.aglit.ai)
-// =============================================================================
-
-/**
- * GET /me/agents
- * Proxy request to user's desktop /agents endpoint.
- *
- * For multi-device setups: the client must provide `deviceId` to target a device.
- *
- * Validates OAuth email matches user, looks up tunnel URL, proxies request.
- */
-app.get('/me/agents', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-
-    infoLog(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}`);
-
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Missing authentication data',
-        },
-        403
-      );
-    }
-
-    // OAuth token already validated by requireAuth middleware
-    infoLog(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
-
-    // Look up user's tunnel record
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const requestedDeviceId = c.req.query('deviceId')?.trim();
-    const requestedDevice = requestedDeviceId
-      ? findDeviceById(tunnelRecord, requestedDeviceId)
-      : null;
-
-    if (requestedDeviceId && !requestedDevice) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
-        },
-        404
-      );
-    }
-
-    // Get enabled devices (or just the requested device)
-    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
-
-    if (enabledDevices.length === 0) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled or no devices are enabled',
-        },
-        403
-      );
-    }
-
-    if (!requestedDevice && enabledDevices.length > 1) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'Multiple devices are enabled. Provide a deviceId to target a device.',
-          availableDevices: enabledDevices.map(device => ({
-            deviceId: device.deviceId,
-            deviceName: device.deviceName,
-            enabled: device.enabled,
-            lastSeen: device.lastSeen,
-          })),
-        },
-        400
-      );
-    }
-
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
+export const createRemoteComputerWorkerDependencies = (): RemoteComputerWorkerDependencies => ({
+  requireAuth,
+  loadUserTunnelRecord,
+  findDeviceById,
+  getEnabledDevices,
+  createSignedTunnelAuthHeaders,
+  forwardRemoteSessionHeaders,
+  proxyDesktopWithRetriesRaw: (c, userId, tunnelRecord, requestFactory) =>
+    proxyDesktopWithRetriesRaw(
+      c as WorkerContext,
       userId,
-      path: '/remote-access/user/api/agents',
-      method: 'GET',
-    });
-    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
-      userId,
-      requestedDeviceId: requestedDeviceId ?? null,
-      endpoint: '/me/agents',
-    });
-
-    // Proxy to a single device (requested or the only enabled device).
-    const device = enabledDevices[0];
-    const proxyResult = await proxyDesktopWithRetriesRaw(
-      c,
-      userId,
-      {
-        userId: tunnelRecord.userId,
-        devices: [device],
-      },
-      tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents', c.env),
-        init: {
-          method: 'GET',
-          headers: baseHeaders,
-        },
-      })
-    );
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to retrieve agents from desktop tunnel after retries for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    const proxiedResponse = proxyResult.response;
-    if (proxiedResponse.status === 401) {
-      await logProxyAuthFailure('Agents', proxiedResponse, userId);
-    }
-    if (proxiedResponse.ok && device.deviceId && remoteSessionForward.remoteSession) {
-      await storeDeviceSessionTokenMapping(
-        c.env,
-        userId,
-        device.deviceId,
-        remoteSessionForward.remoteSession
-      );
-    }
-    const headers = new Headers(proxiedResponse.headers);
-    appendRemoteChatDeviceCookie(headers, c.req.url, device.deviceId);
-    if (remoteSessionForward.source === 'dropped-mismatch') {
-      clearRemoteSessionCookies(headers, c.req.url);
-    }
-    return new Response(proxiedResponse.body, {
-      status: proxiedResponse.status,
-      headers,
-    });
-  } catch (error) {
-    console.error('Agents proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      },
-      500
-    );
-  }
-});
-
-const handleTypedToolExecutionProxy = async (c: Context) => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-    const agentId = c.req.param('agentId')?.trim();
-
-    infoLog(
-      `🔍 [Proxy] Tool execute: userId=${userId}, email=${oauthEmail}, agentId=${agentId ?? 'missing'}`
-    );
-
-    if (!userId || !oauthEmail) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Missing authentication data',
-        },
-        403
-      );
-    }
-
-    if (!agentId) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'agentId is required',
-        },
-        400
-      );
-    }
-
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const requestedDeviceId = c.req.query('remoteDeviceId')?.trim() || c.req.query('deviceId')?.trim();
-    const requestedDevice = requestedDeviceId
-      ? findDeviceById(tunnelRecord, requestedDeviceId)
-      : null;
-
-    if (requestedDeviceId && !requestedDevice) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
-        },
-        404
-      );
-    }
-
-    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
-    if (enabledDevices.length === 0) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled or no devices are enabled',
-        },
-        403
-      );
-    }
-
-    if (!requestedDevice && enabledDevices.length > 1) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'Multiple devices are enabled. Provide a remoteDeviceId to target a device.',
-          availableDevices: enabledDevices.map(device => ({
-            deviceId: device.deviceId,
-            deviceName: device.deviceName,
-            enabled: device.enabled,
-            lastSeen: device.lastSeen,
-          })),
-        },
-        400
-      );
-    }
-
-    const requestBody = await c.req.text();
-    const queryEntries = Object.entries(c.req.query()).reduce<string[][]>((entries, [key, value]) => {
-      if (key === 'remoteDeviceId' || key === 'deviceId') {
-        return entries;
-      }
-      if (typeof value !== 'string') {
-        return entries;
-      }
-      entries.push([key, value]);
-      return entries;
-    }, []);
-    const queryString = new URLSearchParams(queryEntries).toString();
-    const relativePath = `/remote-access/user/api/agents/${encodeURIComponent(agentId)}/tools/execute${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
-      userId,
-      path: relativePath,
-      method: 'POST',
-      body: requestBody,
-    });
-    baseHeaders['content-type'] = 'application/json';
-    baseHeaders.accept = 'application/json';
-
-    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
-      userId,
-      requestedDeviceId: requestedDeviceId ?? null,
-      endpoint: '/me/agents/:agentId/tools/execute',
-    });
-
-    const device = enabledDevices[0];
-    const proxyResult = await proxyDesktopWithRetriesRaw(
-      c,
-      userId,
-      {
-        userId: tunnelRecord.userId,
-        devices: [device],
-      },
-      tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, relativePath, c.env),
-        init: {
-          method: 'POST',
-          headers: baseHeaders,
-          body: requestBody,
-        },
-      })
-    );
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to execute tool from desktop tunnel after retries for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    const proxiedResponse = proxyResult.response;
-    if (proxiedResponse.status === 401) {
-      await logProxyAuthFailure('Tool execute', proxiedResponse, userId);
-    }
-    if (proxiedResponse.ok && device.deviceId && remoteSessionForward.remoteSession) {
-      await storeDeviceSessionTokenMapping(
-        c.env,
-        userId,
-        device.deviceId,
-        remoteSessionForward.remoteSession
-      );
-    }
-    const headers = new Headers(proxiedResponse.headers);
-    appendRemoteChatDeviceCookie(headers, c.req.url, device.deviceId);
-    if (remoteSessionForward.source === 'dropped-mismatch') {
-      clearRemoteSessionCookies(headers, c.req.url);
-    }
-    return new Response(proxiedResponse.body, {
-      status: proxiedResponse.status,
-      headers,
-    });
-  } catch (error) {
-    console.error('Tool execute proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      },
-      500
-    );
-  }
-};
-
-/**
- * POST /me/agents/:agentId/tools/execute
- * Proxy typed tool execution request to the user's desktop tunnel.
- */
-app.post('/me/agents/:agentId/tools/execute', requireAuth, handleTypedToolExecutionProxy);
-
-/**
- * GET /me/chats
- * Proxy request to user's desktop /chats endpoint
- *
- * Validates OAuth email matches user, looks up tunnel URL, proxies request
- */
-app.get('/me/chats', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-
-    infoLog(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}`);
-
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Missing authentication data',
-        },
-        403
-      );
-    }
-
-    // OAuth token already validated by requireAuth middleware
-    // Email from Google is trusted - no need to look up user in KV
-    infoLog(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
-
-    // Look up user's tunnel URL
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const requestedDeviceId = c.req.query('deviceId')?.trim();
-    const requestedDevice = requestedDeviceId
-      ? findDeviceById(tunnelRecord, requestedDeviceId)
-      : null;
-
-    if (requestedDeviceId && !requestedDevice) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
-        },
-        404
-      );
-    }
-
-    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
-    if (enabledDevices.length === 0) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled or no devices are enabled',
-        },
-        403
-      );
-    }
-    if (!requestedDevice && enabledDevices.length > 1) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'Multiple devices are enabled. Provide a deviceId to target a device.',
-          availableDevices: enabledDevices.map(device => ({
-            deviceId: device.deviceId,
-            deviceName: device.deviceName,
-            enabled: device.enabled,
-            lastSeen: device.lastSeen,
-          })),
-        },
-        400
-      );
-    }
-
-    // Forward query parameters
-    const queryParams = c.req.query();
-    const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
-    const queryString = new URLSearchParams(queryEntries).toString();
-    const relativePath = `/remote-access/user/api/chats${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
-      userId,
-      path: relativePath,
-      method: 'GET',
-    });
-    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
-      userId,
-      requestedDeviceId: requestedDeviceId ?? null,
-      endpoint: '/me/chats',
-    });
-
-    const proxyResult = await proxyDesktopWithDeviceFallback(
-      c,
+      tunnelRecord,
+      tunnelUrl => requestFactory(tunnelUrl) as ReturnType<ProxyRequestFactory>
+    ),
+  proxyDesktopWithDeviceFallback: (
+    c,
+    userId,
+    tunnelRecord,
+    enabledDevices,
+    requestFactory,
+    debugLabel
+  ) =>
+    proxyDesktopWithDeviceFallback(
+      c as WorkerContext,
       userId,
       tunnelRecord,
       enabledDevices,
-      tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, relativePath, c.env),
-        init: {
-          method: 'GET',
-          headers: baseHeaders,
-        },
-      }),
-      'chats'
-    );
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to retrieve chats from desktop tunnel after retries for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    const proxiedResponse = proxyResult.response;
-    if (proxiedResponse.ok && enabledDevices[0]?.deviceId && remoteSessionForward.remoteSession) {
-      await storeDeviceSessionTokenMapping(
-        c.env,
-        userId,
-        enabledDevices[0].deviceId,
-        remoteSessionForward.remoteSession
-      );
-    }
-    const headers = new Headers(proxiedResponse.headers);
-    appendRemoteChatDeviceCookie(headers, c.req.url, enabledDevices[0]?.deviceId ?? null);
-    if (remoteSessionForward.source === 'dropped-mismatch') {
-      clearRemoteSessionCookies(headers, c.req.url);
-    }
-    return new Response(proxiedResponse.body, {
-      status: proxiedResponse.status,
-      headers,
-    });
-  } catch (error) {
-    console.error('Chats proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      },
-      500
-    );
-  }
-});
-
-/**
- * GET /me/chats/search
- * Proxy search request to user's desktop /sessions/search endpoint
- *
- * Validates OAuth email matches user, looks up tunnel URL, proxies search request
- */
-app.get('/me/chats/search', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-
-    infoLog(`🔍 [Proxy] Chat search: userId=${userId}, email=${oauthEmail}`);
-
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Security] Missing auth data`);
-      return c.json({ error: 'Forbidden', message: 'Missing authentication data' }, 403);
-    }
-
-    // Look up user's tunnel URL
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const requestedDeviceId = c.req.query('deviceId')?.trim();
-    const requestedDevice = requestedDeviceId
-      ? findDeviceById(tunnelRecord, requestedDeviceId)
-      : null;
-
-    if (requestedDeviceId && !requestedDevice) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
-        },
-        404
-      );
-    }
-
-    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
-    if (enabledDevices.length === 0) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled or no devices are enabled',
-        },
-        403
-      );
-    }
-    if (!requestedDevice && enabledDevices.length > 1) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'Multiple devices are enabled. Provide a deviceId to target a device.',
-          availableDevices: enabledDevices.map(device => ({
-            deviceId: device.deviceId,
-            deviceName: device.deviceName,
-            enabled: device.enabled,
-            lastSeen: device.lastSeen,
-          })),
-        },
-        400
-      );
-    }
-
-    // Forward query parameters (q, limit)
-    const queryParams = c.req.query();
-    const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
-    const queryString = new URLSearchParams(queryEntries).toString();
-    const relativePath = `/remote-access/user/api/chats/search${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
-      userId,
-      path: relativePath,
-      method: 'GET',
-    });
-    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
-      userId,
-      requestedDeviceId: requestedDeviceId ?? null,
-      endpoint: '/me/chats/search',
-    });
-
-    const proxyResult = await proxyDesktopWithDeviceFallback(
-      c,
+      tunnelUrl => requestFactory(tunnelUrl) as ReturnType<ProxyRequestFactory>,
+      debugLabel
+    ),
+  proxyDesktopWithRetries: (c, userId, tunnelRecord, requestFactory) =>
+    proxyDesktopWithRetries(
+      c as WorkerContext,
       userId,
       tunnelRecord,
-      enabledDevices,
-      tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, relativePath, c.env),
-        init: {
-          method: 'GET',
-          headers: baseHeaders,
-        },
-      }),
-      'chat-search'
-    );
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to search chats from desktop tunnel after retries for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    const proxiedResponse = proxyResult.response;
-    if (proxiedResponse.ok && enabledDevices[0]?.deviceId && remoteSessionForward.remoteSession) {
-      await storeDeviceSessionTokenMapping(
-        c.env,
-        userId,
-        enabledDevices[0].deviceId,
-        remoteSessionForward.remoteSession
-      );
-    }
-    const headers = new Headers(proxiedResponse.headers);
-    appendRemoteChatDeviceCookie(headers, c.req.url, enabledDevices[0]?.deviceId ?? null);
-    if (remoteSessionForward.source === 'dropped-mismatch') {
-      clearRemoteSessionCookies(headers, c.req.url);
-    }
-    return new Response(proxiedResponse.body, {
-      status: proxiedResponse.status,
-      headers,
-    });
-  } catch (error) {
-    console.error('Chat search proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy search request',
-      },
-      500
-    );
-  }
-});
-
-/**
- * GET /me/chats/:sessionId
- * Proxy request to user's desktop /chats/:sessionId endpoint
- *
- * Validates OAuth email matches user, looks up tunnel URL, proxies request
- */
-app.get('/me/chats/:sessionId', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-    const sessionId = c.req.param('sessionId');
-
-    infoLog(
-      `🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}, sessionId=${sessionId}`
-    );
-
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Security] Missing auth data`);
-      return c.json({ error: 'Forbidden', message: 'Missing authentication data' }, 403);
-    }
-
-    // OAuth token already validated by requireAuth middleware
-    // Email from Google is trusted - no need to look up user in KV
-    infoLog(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
-
-    // Look up user's tunnel URL
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const requestedDeviceId = c.req.query('deviceId')?.trim();
-    const requestedDevice = requestedDeviceId
-      ? findDeviceById(tunnelRecord, requestedDeviceId)
-      : null;
-
-    if (requestedDeviceId && !requestedDevice) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
-        },
-        404
-      );
-    }
-
-    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
-    if (enabledDevices.length === 0) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled or no devices are enabled',
-        },
-        403
-      );
-    }
-    if (!requestedDevice && enabledDevices.length > 1) {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'Multiple devices are enabled. Provide a deviceId to target a device.',
-          availableDevices: enabledDevices.map(device => ({
-            deviceId: device.deviceId,
-            deviceName: device.deviceName,
-            enabled: device.enabled,
-            lastSeen: device.lastSeen,
-          })),
-        },
-        400
-      );
-    }
-
-    // Forward query parameters
-    const queryParams = c.req.query();
-    const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
-    const queryString = new URLSearchParams(queryEntries).toString();
-    const relativePath = `/remote-access/user/api/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
-      userId,
-      path: relativePath,
-      method: 'GET',
-    });
-    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
-      userId,
-      requestedDeviceId: requestedDeviceId ?? null,
-      endpoint: '/me/chats/:sessionId',
-    });
-
-    const proxyResult = await proxyDesktopWithDeviceFallback(
-      c,
-      userId,
-      tunnelRecord,
-      enabledDevices,
-      tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, relativePath, c.env),
-        init: {
-          method: 'GET',
-          headers: baseHeaders,
-        },
-      }),
-      'chat-details'
-    );
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to retrieve chat ${sessionId} from desktop tunnel after retries for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    const proxiedResponse = proxyResult.response;
-    if (proxiedResponse.ok && enabledDevices[0]?.deviceId && remoteSessionForward.remoteSession) {
-      await storeDeviceSessionTokenMapping(
-        c.env,
-        userId,
-        enabledDevices[0].deviceId,
-        remoteSessionForward.remoteSession
-      );
-    }
-    const headers = new Headers(proxiedResponse.headers);
-    appendRemoteChatDeviceCookie(headers, c.req.url, enabledDevices[0]?.deviceId ?? null);
-    if (remoteSessionForward.source === 'dropped-mismatch') {
-      clearRemoteSessionCookies(headers, c.req.url);
-    }
-    return new Response(proxiedResponse.body, {
-      status: proxiedResponse.status,
-      headers,
-    });
-  } catch (error) {
-    console.error('Chat details proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      },
-      500
-    );
-  }
-});
-
-// =============================================================================
-// PROVIDER SETTINGS PROXY ENDPOINTS
-// =============================================================================
-
-/**
- * GET /me/provider-settings
- * Proxy request to user's desktop /api/users/me/provider-settings endpoint
- *
- * Retrieves the current provider and model settings from the desktop app
- */
-app.get('/me/provider-settings', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-
-    infoLog(`🔍 [Proxy] Provider settings GET: userId=${userId}, email=${oauthEmail}`);
-
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Missing authentication data',
-        },
-        403
-      );
-    }
-
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
-      userId,
-      path: '/api/users/me/provider-settings',
-      method: 'GET',
-    });
-
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings', c.env),
-      init: {
-        method: 'GET',
-        headers: baseHeaders,
-      },
-    }));
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to retrieve provider settings from desktop tunnel for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
-  } catch (error) {
-    console.error('Provider settings GET proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      },
-      500
-    );
-  }
-});
-
-/**
- * PUT /me/provider-settings
- * Proxy request to user's desktop /api/users/me/provider-settings endpoint
- *
- * Updates the provider and model settings on the desktop app
- */
-app.put('/me/provider-settings', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-
-    infoLog(`🔍 [Proxy] Provider settings PUT: userId=${userId}, email=${oauthEmail}`);
-
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Missing authentication data',
-        },
-        403
-      );
-    }
-
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const requestBody = await c.req.json();
-
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
-      userId,
-      path: '/api/users/me/provider-settings',
-      method: 'PUT',
-      body: requestBody,
-    });
-
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings', c.env),
-      init: {
-        method: 'PUT',
-        headers: baseHeaders,
-        body: JSON.stringify(requestBody),
-      },
-    }));
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to update provider settings on desktop tunnel for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
-  } catch (error) {
-    console.error('Provider settings PUT proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      },
-      500
-    );
-  }
-});
-
-/**
- * GET /me/provider-models
- * Proxy request to user's desktop /api/users/me/provider-models endpoint
- *
- * Retrieves the list of supported models for each provider
- */
-app.get('/me/provider-models', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-
-    infoLog(`🔍 [Proxy] Provider models GET: userId=${userId}, email=${oauthEmail}`);
-
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Missing authentication data',
-        },
-        403
-      );
-    }
-
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
-      userId,
-      path: '/api/users/me/provider-models',
-      method: 'GET',
-    });
-
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-models', c.env),
-      init: {
-        method: 'GET',
-        headers: baseHeaders,
-      },
-    }));
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to retrieve provider models from desktop tunnel for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
-  } catch (error) {
-    console.error('Provider models GET proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      },
-      500
-    );
-  }
-});
-
-/**
- * GET /me/computer-metrics
- * Proxy request to user's desktop /api/users/me/computer-metrics endpoint
- *
- * Retrieves system + app usage metrics from the connected desktop app.
- */
-app.get('/me/computer-metrics', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const oauthEmail = authenticatedUser?.email;
-
-    infoLog(`🔍 [Proxy] Computer metrics GET: userId=${userId}, email=${oauthEmail}`);
-
-    if (!userId || !oauthEmail) {
-      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Missing authentication data',
-        },
-        403
-      );
-    }
-
-    const tunnelRecord = await loadUserTunnelRecord(c, userId);
-
-    if (!tunnelRecord) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message:
-            'No remote access tunnel registered. Please enable remote access in desktop app.',
-        },
-        404
-      );
-    }
-
-    const baseHeaders = await createSignedTunnelAuthHeaders(c, {
-      oauthEmail,
-      userId,
-      path: '/api/users/me/computer-metrics',
-      method: 'GET',
-    });
-
-    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/api/users/me/computer-metrics', c.env),
-      init: {
-        method: 'GET',
-        headers: baseHeaders,
-      },
-    }));
-
-    if (!proxyResult.ok) {
-      if (proxyResult.reason === 'missing') {
-        return c.json(
-          {
-            error: 'Not Found',
-            message:
-              'No remote access tunnel registered. Please enable remote access in desktop app.',
-          },
-          404
-        );
-      }
-
-      if (proxyResult.reason === 'disabled') {
-        return c.json(
-          {
-            error: 'Forbidden',
-            message: 'Remote access is disabled',
-          },
-          403
-        );
-      }
-
-      console.error(
-        `❌ [Proxy] Failed to retrieve computer metrics from desktop tunnel for user ${userId}:`,
-        proxyResult.details
-      );
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
-        },
-        502
-      );
-    }
-
-    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
-  } catch (error) {
-    console.error('Computer metrics GET proxy error:', error);
-    return c.json(
-      {
-        error: 'Internal Server Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy request',
-      },
-      500
-    );
-  }
+      tunnelUrl => requestFactory(tunnelUrl) as ReturnType<ProxyRequestFactory>
+    ),
+  appendRemoteChatDeviceCookie,
+  clearRemoteSessionCookies,
+  storeDeviceSessionTokenMapping: (env, userId, deviceId, remoteSession) =>
+    storeDeviceSessionTokenMapping(env as Env, userId, deviceId, remoteSession),
+  buildTunnelPath: (tunnelUrl, path, env) => buildTunnelPath(tunnelUrl, path, env as Env),
+  logProxyAuthFailure,
+  resolveRemoteComputerContext: (c, input) =>
+    resolveRemoteComputerContext(c as WorkerContext, input),
+  toStatusCode,
 });
 
 // =============================================================================
@@ -10338,147 +9373,6 @@ app.get('/me/computer-metrics', requireAuth, async c => {
  * This helps debug why real devices aren't getting push tokens
  * NOTE: No auth required - this is purely for debugging and just logs to console
  */
-app.post('/me/push/diagnostic', async c => {
-  try {
-    const diagnostic = await c.req.json();
-    infoLog(`🔔 [Push Diagnostic]`, JSON.stringify(diagnostic));
-    return c.json({ success: true, received: true });
-  } catch (error) {
-    console.error('❌ [Push Diagnostic] Error:', error);
-    return c.json({ success: false, error: 'Failed to process diagnostic' }, 500);
-  }
-});
-
-/**
- * POST /me/push/devices
- * Register a mobile device for push notifications
- * Stores device token directly in Cloudflare KV
- */
-app.post('/me/push/devices', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const userEmail = authenticatedUser?.email;
-
-    infoLog(`🔔 [Push] Device registration for user: userId=${userId}, email=${userEmail}`);
-
-    if (!userId || !userEmail) {
-      console.error(`❌ [Push] Missing auth data: userId=${userId}, email=${userEmail}`);
-      return c.json({ success: false, error: 'Missing authentication data' }, 403);
-    }
-
-    const body = (await c.req.json()) as DeviceRegistrationRequest;
-
-    // Validate required fields
-    if (!body.pushToken) {
-      return c.json({ success: false, error: 'pushToken is required' }, 400);
-    }
-    if (!body.platform) {
-      return c.json({ success: false, error: 'platform is required' }, 400);
-    }
-    if (!body.deviceLabel) {
-      return c.json({ success: false, error: 'deviceLabel is required' }, 400);
-    }
-
-    // Note: We no longer validate token format - let APNs reject invalid tokens at send time.
-    // This allows devices to register and lets us debug issues more easily.
-
-    // Hash the token to check for existing registration
-    const tokenHash = await hashToken(body.pushToken);
-    const tokenKey = `${PUSH_TOKEN_TO_DEVICE_PREFIX}${tokenHash}`;
-
-    // Check if device with same push token already exists
-    const existingMapping = await c.env.PUSH_DEVICES.get(tokenKey);
-    let deviceId: string;
-    let isUpdate = false;
-    let existingDevice: RegisteredPushDevice | null = null;
-
-    if (existingMapping) {
-      // Token already registered - update existing device
-      const [existingUserId, existingDeviceId] = existingMapping.split(':');
-
-      // If token belongs to a different user, reject (token can only belong to one user)
-      if (existingUserId !== userId) {
-        console.warn(
-          `🔔 [Push] Token collision: token registered to ${existingUserId}, attempted by ${userId}`
-        );
-        // For security, don't reveal that token belongs to another user
-        // Just treat it as a new registration by generating new device ID
-        deviceId = generateDeviceId();
-      } else {
-        deviceId = existingDeviceId;
-        isUpdate = true;
-      }
-    } else {
-      deviceId = generateDeviceId();
-    }
-
-    const now = new Date().toISOString();
-    const service = body.service ?? (body.platform === 'ios' ? 'apns' : 'fcm');
-    if (isUpdate) {
-      const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
-      const deviceData = await c.env.PUSH_DEVICES.get(deviceKey);
-      if (deviceData) {
-        try {
-          existingDevice = JSON.parse(deviceData) as RegisteredPushDevice;
-        } catch (error) {
-          console.warn('⚠️ [Push] Failed to parse existing device record:', error);
-        }
-      }
-    }
-
-    const device: RegisteredPushDevice = {
-      deviceId,
-      userEmail,
-      pushToken: body.pushToken,
-      platform: body.platform,
-      service,
-      deviceLabel: body.deviceLabel,
-      deviceFingerprint: body.deviceFingerprint ?? null,
-      encryptionPublicKey:
-        typeof body.encryptionPublicKey === 'string'
-          ? body.encryptionPublicKey
-          : (existingDevice?.encryptionPublicKey ?? null),
-      appVersion: body.appVersion ?? null,
-      osVersion: body.osVersion ?? null,
-      createdAt: isUpdate ? ((await getExistingCreatedAt(c, userId, deviceId)) ?? now) : now,
-      updatedAt: now,
-      lastNotificationAt: null,
-      status: 'active',
-    };
-
-    // Store the device record
-    const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
-    await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
-
-    // Update token -> device mapping
-    await c.env.PUSH_DEVICES.put(tokenKey, `${userId}:${deviceId}`);
-
-    // Update user's device list
-    const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
-    const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
-    const deviceIds: string[] = existingDevices ? JSON.parse(existingDevices) : [];
-    if (!deviceIds.includes(deviceId)) {
-      deviceIds.push(deviceId);
-      await c.env.PUSH_DEVICES.put(userDevicesKey, JSON.stringify(deviceIds));
-    }
-
-    infoLog(
-      `✅ [Push] Device ${isUpdate ? 'updated' : 'registered'}: ${deviceId} for user ${userId}`
-    );
-    return c.json({ success: true, deviceId });
-  } catch (error) {
-    console.error('❌ [Push] Device registration error:', error);
-    return c.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to register device',
-      },
-      500
-    );
-  }
-});
-
 /**
  * Helper to get existing createdAt timestamp for updates
  */
@@ -10504,254 +9398,11 @@ async function getExistingCreatedAt(
  * DELETE /me/push/devices/:deviceId
  * Unregister a device from push notifications
  */
-app.delete('/me/push/devices/:deviceId', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-    const deviceId = c.req.param('deviceId');
-
-    if (!userId) {
-      return c.json({ success: false, error: 'Missing authentication data' }, 403);
-    }
-
-    const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
-    const existingDevice = await c.env.PUSH_DEVICES.get(deviceKey);
-
-    if (!existingDevice) {
-      return c.json({ success: false, error: 'Device not found' }, 404);
-    }
-
-    const device = JSON.parse(existingDevice) as RegisteredPushDevice;
-
-    // Delete device record
-    await c.env.PUSH_DEVICES.delete(deviceKey);
-
-    // Delete token mapping
-    const tokenHash = await hashToken(device.pushToken);
-    await c.env.PUSH_DEVICES.delete(`${PUSH_TOKEN_TO_DEVICE_PREFIX}${tokenHash}`);
-
-    // Update user's device list
-    const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
-    const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
-    if (existingDevices) {
-      const deviceIds: string[] = JSON.parse(existingDevices);
-      const updatedIds = deviceIds.filter(id => id !== deviceId);
-      await c.env.PUSH_DEVICES.put(userDevicesKey, JSON.stringify(updatedIds));
-    }
-
-    infoLog(`✅ [Push] Device unregistered: ${deviceId} for user ${userId}`);
-    return c.json({ success: true });
-  } catch (error) {
-    console.error('❌ [Push] Device unregistration error:', error);
-    return c.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to unregister device',
-      },
-      500
-    );
-  }
-});
-
 /**
- * GET /me/push/devices
- * List all registered devices for the authenticated user
+ * GET /me/workspaces/company-allowlist
+ * List registered company domains allowed for company-scoped workspaces.
  */
-app.get('/me/push/devices', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-
-    if (!userId) {
-      return c.json({ success: false, error: 'Missing authentication data' }, 403);
-    }
-
-    const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
-    const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
-
-    if (!existingDevices) {
-      return c.json({ success: true, devices: [] });
-    }
-
-    const deviceIds: string[] = JSON.parse(existingDevices);
-    const devices: RegisteredPushDevice[] = [];
-
-    for (const deviceId of deviceIds) {
-      const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
-      const deviceData = await c.env.PUSH_DEVICES.get(deviceKey);
-      if (deviceData) {
-        const device = JSON.parse(deviceData) as RegisteredPushDevice;
-        if (device.status === 'active') {
-          devices.push(device);
-        }
-      }
-    }
-
-    return c.json({ success: true, devices });
-  } catch (error) {
-    console.error('❌ [Push] List devices error:', error);
-    return c.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to list devices',
-      },
-      500
-    );
-  }
-});
-
-/**
- * POST /me/push/send
- * Send a push notification to all devices for the authenticated user
- * Called by desktop app when it needs to send notifications
- *
- * Requires authentication via Bearer token
- */
-app.post('/me/push/send', requireAuth, async c => {
-  try {
-    const authenticatedUser = c.get('authenticatedUser');
-    const userId = authenticatedUser?.id;
-
-    if (!userId) {
-      return c.json({ success: false, error: 'Missing authentication data' }, 403);
-    }
-
-    const hasApnsConfig = !!(c.env.APNS_KEY && c.env.APNS_KEY_ID && c.env.APNS_TEAM_ID);
-    const hasFcmConfig = resolveFcmServiceAccount(c.env) !== null;
-
-    const body = await c.req.json<{
-      payload?: PushNotificationPayload;
-      perDevicePayloads?: Array<{ deviceId: string; payload: PushNotificationPayload }>;
-    }>();
-
-    if (!body.payload && (!body.perDevicePayloads || body.perDevicePayloads.length === 0)) {
-      return c.json({ success: false, error: 'payload or perDevicePayloads is required' }, 400);
-    }
-
-    const { payload, perDevicePayloads } = body;
-
-    // Get user's devices
-    const userDevicesKey = `${PUSH_USER_DEVICES_PREFIX}${userId}`;
-    const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
-
-    if (!existingDevices) {
-      infoLog(`🔔 [Push] No devices registered for user ${userId}`);
-      return c.json({ success: true, sent: 0, results: [] });
-    }
-
-    const deviceIds: string[] = JSON.parse(existingDevices);
-    const results: Array<{ deviceId: string; success: boolean; error?: string }> = [];
-    let successCount = 0;
-
-    const perDevicePayloadMap = new Map<string, PushNotificationPayload>();
-    if (perDevicePayloads) {
-      for (const entry of perDevicePayloads) {
-        if (entry && typeof entry.deviceId === 'string' && entry.payload) {
-          perDevicePayloadMap.set(entry.deviceId, entry.payload);
-        }
-      }
-    }
-
-    for (const deviceId of deviceIds) {
-      const deviceKey = `${PUSH_DEVICE_PREFIX}${userId}:${deviceId}`;
-      const deviceData = await c.env.PUSH_DEVICES.get(deviceKey);
-
-      if (!deviceData) {
-        continue;
-      }
-
-      const device = JSON.parse(deviceData) as RegisteredPushDevice;
-
-      if (device.status !== 'active') {
-        continue;
-      }
-
-      const payloadForDevice = perDevicePayloadMap.get(deviceId) ?? payload;
-      if (!payloadForDevice) {
-        continue;
-      }
-
-      // Send to APNs for iOS devices
-      if (device.platform === 'ios' && device.service === 'apns') {
-        if (!hasApnsConfig) {
-          results.push({ deviceId, success: false, error: 'APNs not configured on server' });
-          continue;
-        }
-        // Clean device token
-        const cleanToken = device.pushToken.replace(/[<>\s]/g, '');
-
-        // Build APNs payload using strongly-typed helper
-        const apnsPayload = buildAPNsPayload(payloadForDevice);
-
-        infoLog(`🔔 [Push] Sending to device ${deviceId.substring(0, 20)}...`);
-        const result = await sendAPNsNotification(c.env, cleanToken, apnsPayload);
-
-        if (result.success) {
-          successCount++;
-          results.push({ deviceId, success: true });
-
-          // Update last notification time
-          device.lastNotificationAt = new Date().toISOString();
-          await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
-        } else {
-          results.push({ deviceId, success: false, error: result.error });
-
-          // If token is no longer valid (410 Gone), mark device as expired
-          if (result.statusCode === 410) {
-            infoLog(`🔔 [Push] Device token expired, marking as expired: ${deviceId}`);
-            device.status = 'expired';
-            await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
-          }
-        }
-        continue;
-      }
-
-      if (device.platform === 'android' && device.service === 'fcm') {
-        if (!hasFcmConfig) {
-          results.push({ deviceId, success: false, error: 'FCM not configured on server' });
-          continue;
-        }
-
-        infoLog(`🔔 [Push] Sending FCM to device ${deviceId.substring(0, 20)}...`);
-        const result = await sendFcmNotification(c.env, device.pushToken, payloadForDevice);
-
-        if (result.success) {
-          successCount++;
-          results.push({ deviceId, success: true });
-
-          device.lastNotificationAt = new Date().toISOString();
-          await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
-        } else {
-          results.push({ deviceId, success: false, error: result.error });
-
-          if (result.statusCode === 404) {
-            infoLog(`🔔 [Push] FCM token expired, marking as expired: ${deviceId}`);
-            device.status = 'expired';
-            await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
-          }
-        }
-      }
-    }
-
-    infoLog(`✅ [Push] Sent ${successCount}/${deviceIds.length} notifications for user ${userId}`);
-    return c.json({ success: true, sent: successCount, results });
-  } catch (error) {
-    console.error('❌ [Push] Send notification error:', error);
-    return c.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to send notification',
-      },
-      500
-    );
-  }
-});
-
-/**
- * GET /me/aglits/company-allowlist
- * List registered company domains allowed for company-scoped aglits.
- */
-app.get('/me/aglits/company-allowlist', requireAuth, async c => {
+workspaceManagementInternalApp.get('/me/workspaces/company-allowlist', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!isAglitEmail(authenticatedUser?.email)) {
@@ -10841,10 +9492,10 @@ app.get('/me/aglits/company-allowlist', requireAuth, async c => {
 });
 
 /**
- * POST /me/aglits/company-allowlist
+ * POST /me/workspaces/company-allowlist
  * Register an allow-listed company domain from a provided email.
  */
-app.post('/me/aglits/company-allowlist', requireAuth, async c => {
+workspaceManagementInternalApp.post('/me/workspaces/company-allowlist', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!isAglitEmail(authenticatedUser?.email)) {
@@ -10894,13 +9545,13 @@ app.post('/me/aglits/company-allowlist', requireAuth, async c => {
 });
 
 /**
- * GET /me/aglits/references
- * List scoped aglit pointer references.
+ * GET /me/workspaces
+ * List scoped workspace references.
  * Query either:
  *  - scopeType + scopeId
  *  - any of teamId, organizationId, companyId
  */
-app.get('/me/aglits/references', requireAuth, async c => {
+workspaceManagementInternalApp.get('/me/workspaces', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!authenticatedUser?.email) {
@@ -11019,10 +9670,10 @@ app.get('/me/aglits/references', requireAuth, async c => {
 });
 
 /**
- * POST /me/aglits/references
- * Create or update a scoped aglit pointer reference.
+ * POST /me/workspaces
+ * Create or update a scoped workspace reference.
  */
-app.post('/me/aglits/references', requireAuth, async c => {
+workspaceManagementInternalApp.post('/me/workspaces', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     const userId = authenticatedUser?.id;
@@ -11219,10 +9870,10 @@ app.post('/me/aglits/references', requireAuth, async c => {
 });
 
 /**
- * PUT /me/aglits/references/:workspaceId
- * Update metadata for a scoped aglit reference.
+ * PUT /me/workspaces/:workspaceId
+ * Update metadata for a scoped workspace reference.
  */
-app.put('/me/aglits/references/:workspaceId', requireAuth, async c => {
+workspaceManagementInternalApp.put('/me/workspaces/:workspaceId', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     const userId = authenticatedUser?.id;
@@ -11364,10 +10015,10 @@ app.put('/me/aglits/references/:workspaceId', requireAuth, async c => {
 });
 
 /**
- * POST /me/aglits/references/:workspaceId/refresh
+ * POST /me/workspaces/:workspaceId/refresh
  * Update latest version/checksum/index status for an existing scoped reference.
  */
-app.post('/me/aglits/references/:workspaceId/refresh', requireAuth, async c => {
+workspaceManagementInternalApp.post('/me/workspaces/:workspaceId/refresh', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     const userId = authenticatedUser?.id;
@@ -11513,10 +10164,10 @@ app.post('/me/aglits/references/:workspaceId/refresh', requireAuth, async c => {
 });
 
 /**
- * PUT /me/aglits/references/:workspaceId/artifact?scopeType=...&scopeId=...
- * Upload or replace the hosted ZIP artifact for a scoped aglit reference.
+ * PUT /me/workspaces/:workspaceId/artifact?scopeType=...&scopeId=...
+ * Upload or replace the hosted ZIP artifact for a scoped workspace reference.
  */
-app.put('/me/aglits/references/:workspaceId/artifact', requireAuth, async c => {
+workspaceManagementInternalApp.put('/me/workspaces/:workspaceId/artifact', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     const userService = c.get('userService') as UserInformationService;
@@ -11698,10 +10349,10 @@ app.put('/me/aglits/references/:workspaceId/artifact', requireAuth, async c => {
 });
 
 /**
- * GET /me/aglits/references/:workspaceId/artifact?scopeType=...&scopeId=...
- * Download the hosted ZIP artifact for a scoped aglit reference.
+ * GET /me/workspaces/:workspaceId/artifact?scopeType=...&scopeId=...
+ * Download the hosted ZIP artifact for a scoped workspace reference.
  */
-app.get('/me/aglits/references/:workspaceId/artifact', requireAuth, async c => {
+workspaceManagementInternalApp.get('/me/workspaces/:workspaceId/artifact', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!authenticatedUser?.email) {
@@ -11774,10 +10425,10 @@ app.get('/me/aglits/references/:workspaceId/artifact', requireAuth, async c => {
 });
 
 /**
- * GET /me/aglits/references/:workspaceId/history?scopeType=...&scopeId=...
- * Returns the audit history for a scoped aglit reference.
+ * GET /me/workspaces/:workspaceId/history?scopeType=...&scopeId=...
+ * Returns the audit history for a scoped workspace reference.
  */
-app.get('/me/aglits/references/:workspaceId/history', requireAuth, async c => {
+workspaceManagementInternalApp.get('/me/workspaces/:workspaceId/history', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!authenticatedUser?.email) {
@@ -11846,9 +10497,9 @@ app.get('/me/aglits/references/:workspaceId/history', requireAuth, async c => {
 });
 
 /**
- * DELETE /me/aglits/references/:workspaceId?scopeType=...&scopeId=...
+ * DELETE /me/workspaces/:workspaceId?scopeType=...&scopeId=...
  */
-app.delete('/me/aglits/references/:workspaceId', requireAuth, async c => {
+workspaceManagementInternalApp.delete('/me/workspaces/:workspaceId', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     if (!authenticatedUser?.email) {
@@ -11935,13 +10586,17 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
     const teamId = (c.req.query('teamId') || '').trim();
     const organizationId = (c.req.query('organizationId') || '').trim();
     const companyId = (c.req.query('companyId') || '').trim();
+    const demoDeviceId = await resolveDemoRoutingDeviceId(c.env, authenticatedUser, {
+      companyId,
+      organizationId,
+      teamId,
+    });
 
     if (!teamId && !organizationId && !companyId) {
-      const demoSubdomainHash = authenticatedUser ? resolveDemoAccountHash(authenticatedUser) : '';
       return c.json({
         success: true,
         effectiveReferences: [],
-        demoSubdomainHash,
+        deviceId: demoDeviceId,
         sourceReferences: {
           team: [],
           organization: [],
@@ -12020,12 +10675,10 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
       }
     }
 
-    const demoSubdomainHash = authenticatedUser ? resolveDemoAccountHash(authenticatedUser) : '';
-
     return c.json({
       success: true,
       effectiveReferences: Array.from(effectiveMap.values()),
-      demoSubdomainHash,
+      deviceId: demoDeviceId,
       sourceReferences: {
         team: filteredTeamReferences,
         organization: filteredOrganizationReferences,
@@ -12044,8 +10697,6 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
     );
   }
 };
-
-app.get('/me/workspaces', requireAuth, getEffectiveAglitsHandler);
 
 // 404 handler
 app.notFound(c => {
@@ -12067,3 +10718,37 @@ app.onError((err, c) => {
 });
 
 export default app;
+
+export const createPushNotificationManagementWorkerDependencies =
+  (): PushNotificationManagementWorkerDependencies => ({
+    requireAuth,
+    hashToken,
+    generateDeviceId,
+    getExistingCreatedAt: (c, userId, deviceId) =>
+      getExistingCreatedAt(c as WorkerContext, userId, deviceId),
+    resolveFcmServiceAccount: env => resolveFcmServiceAccount(env as Env),
+    buildAPNsPayload: payload => buildAPNsPayload(payload),
+    sendAPNsNotification: (env, deviceToken, apnsPayload) =>
+      sendAPNsNotification(env as Env, deviceToken, apnsPayload as APNsPayload),
+    sendFcmNotification: (env, deviceToken, payload) =>
+      sendFcmNotification(env as Env, deviceToken, payload),
+    pushDevicePrefix: PUSH_DEVICE_PREFIX,
+    pushUserDevicesPrefix: PUSH_USER_DEVICES_PREFIX,
+    pushTokenToDevicePrefix: PUSH_TOKEN_TO_DEVICE_PREFIX,
+  });
+
+export const createWorkspaceManagementWorkerDependencies =
+  (): WorkspaceManagementWorkerDependencies => ({
+    requireAuth,
+    getEffectiveAglitsHandler: c => getEffectiveAglitsHandler(c as WorkerContext),
+    forwardWorkspaceRequest: async (c, workspacePath) => {
+      const url = new URL(c.req.url);
+      url.pathname = workspacePath;
+      const forwardedRequest = new Request(url.toString(), c.req.raw);
+      return workspaceManagementInternalApp.fetch(
+        forwardedRequest,
+        (c as WorkerContext).env,
+        (c as WorkerContext).executionCtx
+      );
+    },
+  });

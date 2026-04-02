@@ -15,6 +15,8 @@
  */
 
 const { spawn, execSync } = require('child_process');
+const http = require('http');
+const net = require('net');
 const path = require('path');
 const fs = require('fs');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
@@ -46,11 +48,14 @@ const WORKERS = [
   {
     name: 'subdomain-proxy',
     config: 'wrangler-subdomain-proxy.toml',
-    port: 8788,
+    port: 8789,
     inspectorPort: 9230,
     color: '\x1b[35m', // magenta
   },
 ];
+
+const LOCAL_SUBDOMAIN_PROXY_PORT = 8788;
+const LOCAL_SUBDOMAIN_UPSTREAM_PORT = 8789;
 
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
 const SECRET_VARS = [
@@ -539,7 +544,7 @@ function killExistingProcesses() {
 
   try {
     if (process.platform === 'win32') {
-      const ports = [8787, 8788, 9229, 9230];
+      const ports = [8787, 8788, 8789, 9229, 9230];
       let killedAny = false;
 
       for (const port of ports) {
@@ -593,7 +598,7 @@ function killExistingProcesses() {
     }
 
     // Kill processes using our specific ports (more reliable than pkill)
-    const ports = [8787, 8788, 9229, 9230];
+    const ports = [8787, 8788, 8789, 9229, 9230];
     let killedAny = false;
 
     for (const port of ports) {
@@ -725,6 +730,85 @@ function startWorker(worker) {
   return child;
 }
 
+function startLocalSubdomainHostProxy() {
+  const server = http.createServer((req, res) => {
+    const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
+    const upstreamHeaders = { ...req.headers };
+    upstreamHeaders.host = `127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`;
+    upstreamHeaders['x-forwarded-host'] = originalHost;
+    upstreamHeaders['x-original-host'] = originalHost;
+
+    const upstreamRequest = http.request(
+      {
+        host: '127.0.0.1',
+        port: LOCAL_SUBDOMAIN_UPSTREAM_PORT,
+        method: req.method,
+        path: req.url,
+        headers: upstreamHeaders,
+      },
+      upstreamResponse => {
+        res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+        upstreamResponse.pipe(res);
+      }
+    );
+
+    upstreamRequest.on('error', error => {
+      res.writeHead(502, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          error: 'Local subdomain proxy upstream failed',
+          message: error.message,
+        })
+      );
+    });
+
+    req.pipe(upstreamRequest);
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
+    const upstreamSocket = net.connect(LOCAL_SUBDOMAIN_UPSTREAM_PORT, '127.0.0.1', () => {
+      const lines = [`GET ${req.url} HTTP/1.1`];
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (!value) {
+          continue;
+        }
+        if (key.toLowerCase() === 'host') {
+          lines.push(`host: 127.0.0.1:${LOCAL_SUBDOMAIN_UPSTREAM_PORT}`);
+          continue;
+        }
+        lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+      }
+      lines.push(`x-forwarded-host: ${originalHost}`);
+      lines.push(`x-original-host: ${originalHost}`);
+      lines.push('', '');
+      upstreamSocket.write(lines.join('\r\n'));
+      if (head && head.length > 0) {
+        upstreamSocket.write(head);
+      }
+      socket.pipe(upstreamSocket).pipe(socket);
+    });
+
+    upstreamSocket.on('error', () => {
+      socket.destroy();
+    });
+    socket.on('error', () => {
+      upstreamSocket.destroy();
+    });
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(LOCAL_SUBDOMAIN_PROXY_PORT, '0.0.0.0', () => {
+      server.off('error', reject);
+      console.log(
+        `${GREEN}✓ Local subdomain host proxy listening on http://localhost:${LOCAL_SUBDOMAIN_PROXY_PORT} -> ${LOCAL_SUBDOMAIN_UPSTREAM_PORT}${RESET}`
+      );
+      resolve(server);
+    });
+  });
+}
+
 function deployDefaultWorkspace() {
   if (isProdMode) {
     // Skip in production mode - don't overwrite production data
@@ -739,18 +823,30 @@ function deployDefaultWorkspace() {
 
   console.log(`${GREEN}Deploying default-workspace to local KV...${RESET}`);
   const defaultWorkspaceDir = path.resolve(__dirname, '..', '..', '..', 'default-workspace');
+  const child =
+    process.platform === 'win32'
+      ? spawn('cmd.exe', ['/c', 'pnpm run build && pnpm run deploy:dev'], {
+          cwd: defaultWorkspaceDir,
+          env: process.env,
+        })
+      : spawn('sh', ['-lc', 'pnpm run build && pnpm run deploy:dev'], {
+          cwd: defaultWorkspaceDir,
+          env: process.env,
+        });
 
-  try {
-    // Build and deploy default-workspace
-    execSync('pnpm run build && pnpm run deploy:dev', {
-      cwd: defaultWorkspaceDir,
-      stdio: 'pipe',
-    });
-    console.log(`${GREEN}✓ Default-workspace deployed to local KV${RESET}`);
-  } catch (error) {
-    console.log(`${YELLOW}Warning: Failed to deploy default-workspace: ${error.message}${RESET}`);
+  prefixOutput('default-workspace', CYAN, child.stdout);
+  prefixOutput('default-workspace', CYAN, child.stderr);
+
+  child.on('close', code => {
+    if (code === 0) {
+      console.log(`${GREEN}✓ Default-workspace deployed to local KV${RESET}`);
+      return;
+    }
+    console.log(
+      `${YELLOW}Warning: Failed to deploy default-workspace (exit ${code ?? 'unknown'})${RESET}`
+    );
     console.log(`${YELLOW}Run 'pnpm run deploy' in packages/default-workspace manually${RESET}`);
-  }
+  });
 }
 
 async function main() {
@@ -770,6 +866,11 @@ async function main() {
   WORKERS.forEach(worker => {
     console.log(`  ${worker.color}${worker.name}${RESET}: http://localhost:${worker.port}`);
   });
+  if (!isProdMode) {
+    console.log(
+      `  ${CYAN}subdomain-host-proxy${RESET}: http://localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`
+    );
+  }
   console.log('');
   if (isProdMode) {
     console.log(`${YELLOW}WARNING: Connected to PRODUCTION KV namespaces!${RESET}`);
@@ -787,6 +888,7 @@ async function main() {
   await killExistingProcesses();
 
   const children = WORKERS.map(startWorker);
+  const localSubdomainHostProxy = await startLocalSubdomainHostProxy();
   if (!isProdMode) {
     console.log('');
     deployDefaultWorkspace();
@@ -796,6 +898,7 @@ async function main() {
   // Handle graceful shutdown
   process.on('SIGINT', () => {
     console.log('\nShutting down workers...');
+    localSubdomainHostProxy.close();
     children.forEach(child => {
       child.kill('SIGINT');
     });
@@ -805,6 +908,7 @@ async function main() {
 
   process.on('SIGTERM', () => {
     console.log('\nShutting down workers...');
+    localSubdomainHostProxy.close();
     children.forEach(child => {
       child.kill('SIGTERM');
     });

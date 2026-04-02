@@ -1,12 +1,106 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { createHash, createPublicKey, verify } from 'crypto';
+import { Hono } from 'hono';
 import { zipSync } from 'fflate';
-import app from '../user-management-worker';
+import userManagementApp, {
+  createRemoteComputerWorkerDependencies,
+} from '../user-management-worker';
+import { createRemoteComputerWorker } from '../remote-computer-worker';
 import { createInMemoryKV, type InMemoryKV } from './helpers/in-memory-kv';
 
 type CryptoLike = { randomUUID: () => string };
+type RemoteWorkerIdentityClaims = {
+  email: string;
+  userId: string | null;
+  authMode: string;
+};
+
+function base64UrlEncode(buffer: Buffer): string {
+  return buffer.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function canonicalizeJsonText(value: string): string {
+  try {
+    return JSON.stringify(JSON.parse(value));
+  } catch {
+    return value;
+  }
+}
+
+function serializeRequestBody(body: unknown): string {
+  if (body == null) {
+    return '';
+  }
+  if (typeof body === 'string') {
+    return canonicalizeJsonText(body);
+  }
+  if (Buffer.isBuffer(body)) {
+    return canonicalizeJsonText(body.toString('utf8'));
+  }
+  if (body instanceof Uint8Array) {
+    return canonicalizeJsonText(Buffer.from(body).toString('utf8'));
+  }
+  return JSON.stringify(body);
+}
+
+function verifyRemoteWorkerIdentityForTest(
+  req: {
+    method: string;
+    originalUrl?: string;
+    url?: string;
+    path?: string;
+    body?: unknown;
+    headers: Record<string, string | undefined>;
+  },
+  claims: RemoteWorkerIdentityClaims
+): { ok: boolean; message?: string } {
+  const signature = req.headers['x-aglit-worker-identity-signature']?.trim();
+  const timestamp = req.headers['x-aglit-worker-identity-timestamp']?.trim();
+  const nonce = req.headers['x-aglit-worker-identity-nonce']?.trim();
+  const algorithm = req.headers['x-aglit-worker-identity-algorithm']?.trim();
+  const version = req.headers['x-aglit-worker-identity-version']?.trim();
+  const publicKeyMaterial = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?.trim();
+
+  if (!signature || !timestamp || !nonce || !algorithm || !version || !publicKeyMaterial) {
+    return { ok: false, message: 'missing worker identity metadata' };
+  }
+
+  const bodyHash = base64UrlEncode(
+    createHash('sha256').update(serializeRequestBody(req.body), 'utf8').digest()
+  );
+  const payload = [
+    'version=v1',
+    `method=${req.method.toUpperCase()}`,
+    `path=${req.originalUrl || req.url || req.path || '/'}`,
+    `email=${claims.email.trim().toLowerCase()}`,
+    `userId=${claims.userId ?? ''}`,
+    `authMode=${claims.authMode.trim().toLowerCase()}`,
+    `timestamp=${timestamp}`,
+    `nonce=${nonce}`,
+    `bodyHash=${bodyHash}`,
+  ].join('\n');
+
+  const publicKey = createPublicKey({
+    key: Buffer.from(publicKeyMaterial, 'base64'),
+    format: 'der',
+    type: 'spki',
+  });
+  const ok = verify(
+    'sha256',
+    Buffer.from(payload, 'utf8'),
+    publicKey,
+    Buffer.from(signature, 'base64')
+  );
+  return ok ? { ok: true } : { ok: false, message: 'signature verification failed' };
+}
 
 let currentUserId = 'user-123';
 let currentUserEmail = 'user@example.com';
+
+const app = new Hono();
+const remoteComputerApp = createRemoteComputerWorker(createRemoteComputerWorkerDependencies());
+app.route('/', userManagementApp);
+app.route('/', remoteComputerApp);
 
 jest.mock('../../services/authorization-service', () => {
   return {
@@ -419,7 +513,6 @@ describe('Multi-device remote access', () => {
     expect(response.status).toBe(403);
   });
 
-
   it('lists the devices shared into an exact scope for a scope admin', async () => {
     const env = createEnv();
 
@@ -519,7 +612,6 @@ describe('Multi-device remote access', () => {
 
     expect(response.status).toBe(403);
   });
-
 
   it('lists personal and scoped registrations for an exact company scope to aglit employees', async () => {
     currentUserId = 'employee-1';
@@ -680,7 +772,9 @@ describe('Multi-device remote access', () => {
 
     expect(response.status).toBe(200);
     await expect(
-      scopedRemoteDevicesRegistry.get('workspace-device:scope:company:meridian.ai:device:device-demo')
+      scopedRemoteDevicesRegistry.get(
+        'workspace-device:scope:company:meridian.ai:device:device-demo'
+      )
     ).resolves.toBeNull();
   });
 
@@ -1477,6 +1571,7 @@ describe('Agent archive publishing', () => {
 describe('Remote user proxy signing behavior', () => {
   let userRegistry: InMemoryKV;
   let tunnelRegistry: InMemoryKV;
+  let scopedRemoteDevicesRegistry: InMemoryKV;
   let subscriptionRegistry: InMemoryKV;
   let emailToUserIdRegistry: InMemoryKV;
   let agentStore: InMemoryKV;
@@ -1495,6 +1590,7 @@ describe('Remote user proxy signing behavior', () => {
     EMAIL_TO_USER_ID: emailToUserIdRegistry,
     ENTERPRISE_SEATS: createInMemoryKV(),
     AGENT_STORE: agentStore,
+    SCOPED_REMOTE_DEVICES: scopedRemoteDevicesRegistry,
     ENVIRONMENT: 'test',
     GOOGLE_CLIENT_ID: 'client',
     GOOGLE_CLIENT_SECRET: 'secret',
@@ -1512,6 +1608,7 @@ describe('Remote user proxy signing behavior', () => {
   beforeEach(() => {
     userRegistry = createInMemoryKV();
     tunnelRegistry = createInMemoryKV();
+    scopedRemoteDevicesRegistry = createInMemoryKV();
     subscriptionRegistry = createInMemoryKV();
     emailToUserIdRegistry = createInMemoryKV();
     agentStore = createInMemoryKV();
@@ -1667,7 +1764,9 @@ describe('Remote user proxy signing behavior', () => {
     let forwardedContentType: string | null = null;
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const request =
-        typeof input === 'string' ? new Request(input, init as RequestInit | undefined) : (input as Request);
+        typeof input === 'string'
+          ? new Request(input, init as RequestInit | undefined)
+          : (input as Request);
       const url = request.url;
 
       if (
@@ -1682,7 +1781,9 @@ describe('Remote user proxy signing behavior', () => {
           JSON.stringify({
             jsonrpc: '2.0',
             result: {
-              content: [{ type: 'text', text: '{"runId":"run-123","sessionId":"task-task-123-run-123"}' }],
+              content: [
+                { type: 'text', text: '{"runId":"run-123","sessionId":"task-task-123-run-123"}' },
+              ],
               isError: false,
               _meta: {
                 result: {
@@ -1706,19 +1807,22 @@ describe('Remote user proxy signing behavior', () => {
     });
 
     const response = await app.fetch(
-      new Request('https://app.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=device-win', {
-        method: 'POST',
-        headers: new Headers(baseHeaders),
-        body: JSON.stringify({
-          params: {
-            name: 'p1_task',
-            arguments: {
-              action: 'run',
-              taskId: 'task-123',
+      new Request(
+        'https://app.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=device-win',
+        {
+          method: 'POST',
+          headers: new Headers(baseHeaders),
+          body: JSON.stringify({
+            params: {
+              name: 'p1_task',
+              arguments: {
+                action: 'run',
+                taskId: 'task-123',
+              },
             },
-          },
-        }),
-      }),
+          }),
+        }
+      ),
       env
     );
 
@@ -1740,6 +1844,450 @@ describe('Remote user proxy signing behavior', () => {
     expect(payload.jsonrpc).toBe('2.0');
     expect(payload.result?._meta?.result?.runId).toBe('run-123');
     expect(payload.result?._meta?.result?.sessionId).toBe('task-task-123-run-123');
+    fetchSpy.mockRestore();
+  });
+
+  it('proxies typed tool execution through the shared device owner tunnel', async () => {
+    currentUserId = 'viewer-123';
+    currentUserEmail = 'developers@aglit.ai';
+
+    const keyPair = await crypto.subtle.generateKey(
+      {
+        name: 'RSASSA-PKCS1-v1_5',
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: 'SHA-256',
+      },
+      true,
+      ['sign', 'verify']
+    );
+    const pkcs8 = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+    const env = {
+      ...createEnv(),
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: Buffer.from(new Uint8Array(pkcs8)).toString(
+        'base64'
+      ),
+    };
+    const spki = await crypto.subtle.exportKey('spki', keyPair.publicKey);
+    process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY = Buffer.from(
+      new Uint8Array(spki)
+    ).toString('base64');
+
+    await env.USER_TUNNELS.put(
+      'owner-456',
+      JSON.stringify({
+        userId: 'owner-456',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-win',
+            deviceName: 'Windows',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-win',
+      JSON.stringify({
+        deviceId: 'device-win',
+        deviceName: 'Windows',
+        tunnelUrl: 'https://owner-tunnel.example.com',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        ownerUserId: 'owner-456',
+        ownerEmail: 'allen@aglit.ai',
+      })
+    );
+
+    let forwardedUrl: string | null = null;
+    let forwardedBody: any = null;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request =
+        typeof input === 'string'
+          ? new Request(input, init as RequestInit | undefined)
+          : (input as Request);
+      const url = request.url;
+
+      if (
+        url.includes('owner-tunnel.example.com') &&
+        url.includes('/remote-access/user/api/agents/root-agent/tools/execute')
+      ) {
+        forwardedUrl = url;
+        const bodyText = await request.clone().text();
+        forwardedBody = bodyText ? JSON.parse(bodyText) : null;
+        const parsedUrl = new URL(url);
+        const verification = verifyRemoteWorkerIdentityForTest(
+          {
+            method: request.method,
+            originalUrl: `${parsedUrl.pathname}${parsedUrl.search}`,
+            url: `${parsedUrl.pathname}${parsedUrl.search}`,
+            path: parsedUrl.pathname,
+            body: forwardedBody,
+            headers: {
+              'x-aglit-worker-identity-version':
+                request.headers.get('x-aglit-worker-identity-version') ?? undefined,
+              'x-aglit-worker-identity-algorithm':
+                request.headers.get('x-aglit-worker-identity-algorithm') ?? undefined,
+              'x-aglit-worker-identity-timestamp':
+                request.headers.get('x-aglit-worker-identity-timestamp') ?? undefined,
+              'x-aglit-worker-identity-nonce':
+                request.headers.get('x-aglit-worker-identity-nonce') ?? undefined,
+              'x-aglit-worker-identity-signature':
+                request.headers.get('x-aglit-worker-identity-signature') ?? undefined,
+            },
+          } as any,
+          {
+            email: request.headers.get('x-cloudflare-oauth-email') ?? '',
+            userId: request.headers.get('x-aglit-user-id') ?? null,
+            authMode: request.headers.get('x-aglit-auth-mode') ?? 'oauth',
+          }
+        );
+        expect(verification).toMatchObject({ ok: true });
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            result: {
+              content: [
+                { type: 'text', text: '{"runId":"run-456","sessionId":"task-task-456-run-456"}' },
+              ],
+              isError: false,
+              _meta: {
+                result: {
+                  runId: 'run-456',
+                  sessionId: 'task-task-456-run-456',
+                },
+              },
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const response = await app.fetch(
+      new Request(
+        'https://app.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=device-win',
+        {
+          method: 'POST',
+          headers: new Headers(baseHeaders),
+          body: JSON.stringify({
+            params: {
+              name: 'p1_task',
+              arguments: {
+                action: 'run',
+                taskId: 'task-456',
+              },
+            },
+          }),
+        }
+      ),
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(forwardedUrl).toContain('owner-tunnel.example.com');
+    expect(forwardedBody).toEqual({
+      params: {
+        name: 'p1_task',
+        arguments: {
+          action: 'run',
+          taskId: 'task-456',
+        },
+      },
+    });
+    fetchSpy.mockRestore();
+  });
+
+  it('proxies typed tool execution through the shared device owner tunnel when only the device-id fallback can resolve it', async () => {
+    currentUserId = 'email_bc296282-9a07-4019-bfcf-ab2a93829d93';
+    currentUserEmail = 'developers@aglit.ai';
+
+    const keyPair = await crypto.subtle.generateKey(
+      {
+        name: 'RSASSA-PKCS1-v1_5',
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: 'SHA-256',
+      },
+      true,
+      ['sign', 'verify']
+    );
+    const pkcs8 = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+    const env = {
+      ...createEnv(),
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: Buffer.from(new Uint8Array(pkcs8)).toString(
+        'base64'
+      ),
+    };
+    const spki = await crypto.subtle.exportKey('spki', keyPair.publicKey);
+    process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY = Buffer.from(
+      new Uint8Array(spki)
+    ).toString('base64');
+
+    await env.USER_TUNNELS.put(
+      'google_100000000000000000001',
+      JSON.stringify({
+        userId: 'google_100000000000000000001',
+        enabled: true,
+        devices: [
+          {
+            deviceId: '1941d46707f6af42',
+            deviceName: 'Allens-MacBook-Pro-2',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-04-01T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:anthropic.com:device:1941d46707f6af42',
+      JSON.stringify({
+        deviceId: '1941d46707f6af42',
+        deviceName: 'Allens-MacBook-Pro-2',
+        tunnelUrl: 'https://owner-tunnel.example.com',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'anthropic.com',
+        companyId: 'anthropic.com',
+        ownerUserId: 'google_100000000000000000001',
+        ownerEmail: 'allen@aglit.ai',
+      })
+    );
+
+    let forwardedUrl: string | null = null;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request =
+        typeof input === 'string'
+          ? new Request(input, init as RequestInit | undefined)
+          : (input as Request);
+      const url = request.url;
+
+      if (
+        url.includes('owner-tunnel.example.com') &&
+        url.includes('/remote-access/user/api/agents/root-agent/tools/execute')
+      ) {
+        forwardedUrl = url;
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: '{"runId":"run-1941","sessionId":"task-task-1941-run-1941"}',
+                },
+              ],
+              isError: false,
+              _meta: {
+                result: {
+                  runId: 'run-1941',
+                  sessionId: 'task-task-1941-run-1941',
+                },
+              },
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const response = await app.fetch(
+      new Request(
+        'https://app.aglit.ai/me/agents/root-agent/tools/execute?remoteDeviceId=1941d46707f6af42',
+        {
+          method: 'POST',
+          headers: new Headers(baseHeaders),
+          body: JSON.stringify({
+            params: {
+              name: 'p1_task',
+              arguments: {
+                action: 'run',
+                taskId: 'task-1941',
+              },
+            },
+          }),
+        }
+      ),
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(forwardedUrl).toContain('owner-tunnel.example.com');
+    fetchSpy.mockRestore();
+  });
+
+  it('verifies worker identity for typed tool execution even when the JSON body formatting changes', async () => {
+    currentUserId = 'email_shared_viewer';
+    currentUserEmail = 'developers@aglit.ai';
+
+    const keyPair = await crypto.subtle.generateKey(
+      {
+        name: 'RSASSA-PKCS1-v1_5',
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: 'SHA-256',
+      },
+      true,
+      ['sign', 'verify']
+    );
+    const pkcs8 = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+    const env = {
+      ...createEnv(),
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: Buffer.from(new Uint8Array(pkcs8)).toString(
+        'base64'
+      ),
+    };
+    const spki = await crypto.subtle.exportKey('spki', keyPair.publicKey);
+    process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY = Buffer.from(
+      new Uint8Array(spki)
+    ).toString('base64');
+
+    await env.USER_TUNNELS.put(
+      'owner-456',
+      JSON.stringify({
+        userId: 'owner-456',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-win',
+            deviceName: 'Windows',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-win',
+      JSON.stringify({
+        deviceId: 'device-win',
+        deviceName: 'Windows',
+        tunnelUrl: 'https://owner-tunnel.example.com',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        ownerUserId: 'owner-456',
+        ownerEmail: 'allen@aglit.ai',
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request =
+        typeof input === 'string'
+          ? new Request(input, init as RequestInit | undefined)
+          : (input as Request);
+      const url = request.url;
+
+      if (
+        url.includes('owner-tunnel.example.com') &&
+        url.includes('/remote-access/user/api/agents/root-agent/tools/execute')
+      ) {
+        const bodyText = await request.clone().text();
+        const parsedBody = bodyText ? JSON.parse(bodyText) : null;
+        const parsedUrl = new URL(url);
+        const verification = verifyRemoteWorkerIdentityForTest(
+          {
+            method: request.method,
+            originalUrl: `${parsedUrl.pathname}${parsedUrl.search}`,
+            url: `${parsedUrl.pathname}${parsedUrl.search}`,
+            path: parsedUrl.pathname,
+            body: parsedBody,
+            headers: {
+              'x-aglit-worker-identity-version':
+                request.headers.get('x-aglit-worker-identity-version') ?? undefined,
+              'x-aglit-worker-identity-algorithm':
+                request.headers.get('x-aglit-worker-identity-algorithm') ?? undefined,
+              'x-aglit-worker-identity-timestamp':
+                request.headers.get('x-aglit-worker-identity-timestamp') ?? undefined,
+              'x-aglit-worker-identity-nonce':
+                request.headers.get('x-aglit-worker-identity-nonce') ?? undefined,
+              'x-aglit-worker-identity-signature':
+                request.headers.get('x-aglit-worker-identity-signature') ?? undefined,
+            },
+          } as any,
+          {
+            email: request.headers.get('x-cloudflare-oauth-email') ?? '',
+            userId: request.headers.get('x-aglit-user-id') ?? null,
+            authMode: request.headers.get('x-aglit-auth-mode') ?? 'oauth',
+          }
+        );
+        expect(verification).toMatchObject({ ok: true });
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            result: {
+              content: [
+                { type: 'text', text: '{"runId":"run-456","sessionId":"task-task-456-run-456"}' },
+              ],
+              isError: false,
+              _meta: {
+                result: {
+                  runId: 'run-456',
+                  sessionId: 'task-task-456-run-456',
+                },
+              },
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              'content-type': 'application/json',
+            },
+          }
+        );
+      }
+
+      return new Response('not found', { status: 404 });
+    });
+
+    const response = await app.request(
+      '/me/agents/root-agent/tools/execute?remoteDeviceId=device-win',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify(
+          {
+            toolName: 'p1_task',
+            arguments: {
+              action: 'run',
+              taskId: 'task-123',
+            },
+          },
+          null,
+          2
+        ),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
     fetchSpy.mockRestore();
   });
 });

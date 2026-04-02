@@ -97,22 +97,20 @@ const authState: {
   facebookTokenResult: MockFacebookTokenResult | null;
   xTokenResult: MockXTokenResult | null;
   xRequestTokenResult: MockXRequestTokenResult | null;
-  spoofRecord:
-    | {
-        token: string;
-        record: {
-          actorUserId: string;
-          actorEmail: string;
-          actorSessionId?: string | null;
-          subjectUserId: string;
-          subjectEmail: string;
-          subjectFirstName?: string;
-          subjectLastName?: string;
-          subjectPicture?: string;
-          expiresAt: string;
-        };
-      }
-    | null;
+  spoofRecord: {
+    token: string;
+    record: {
+      actorUserId: string;
+      actorEmail: string;
+      actorSessionId?: string | null;
+      subjectUserId: string;
+      subjectEmail: string;
+      subjectFirstName?: string;
+      subjectLastName?: string;
+      subjectPicture?: string;
+      expiresAt: string;
+    };
+  } | null;
 } = {
   session: null,
   bearerUser: null,
@@ -220,22 +218,22 @@ const mockAuthService = {
       subjectLastName?: string;
       subjectPicture?: string;
     }) => {
-    const result = {
-      token: 'aglit_spoof_testtoken',
-      record: {
-        actorUserId: input.actorUserId,
-        actorEmail: input.actorEmail,
-        actorSessionId: input.actorSessionId ?? null,
-        subjectUserId: input.subjectUserId,
-        subjectEmail: input.subjectEmail,
-        subjectFirstName: input.subjectFirstName,
-        subjectLastName: input.subjectLastName,
-        subjectPicture: input.subjectPicture,
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      },
-    };
-    authState.spoofRecord = result;
-    return result;
+      const result = {
+        token: 'aglit_spoof_testtoken',
+        record: {
+          actorUserId: input.actorUserId,
+          actorEmail: input.actorEmail,
+          actorSessionId: input.actorSessionId ?? null,
+          subjectUserId: input.subjectUserId,
+          subjectEmail: input.subjectEmail,
+          subjectFirstName: input.subjectFirstName,
+          subjectLastName: input.subjectLastName,
+          subjectPicture: input.subjectPicture,
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      };
+      authState.spoofRecord = result;
+      return result;
     }
   ),
   validateSpoofToken: jest.fn(async (token: string) =>
@@ -505,7 +503,6 @@ describe('User management auth routes', () => {
     expect(payload.user?.email).toBe('bearer@example.com');
     expect(payload.user?.id).toBe('google_google-42');
   });
-
 
   it('adds allow-listed company association to /me using email domain and auto-default org', async () => {
     const env = createEnv();
@@ -824,7 +821,6 @@ describe('User management auth routes', () => {
     expect(payload.user?.company?.companyId).toBe('aglit.ai');
     expect(payload.user?.company?.organizationId).toBeUndefined();
   });
-
 
   it('rejects bearer tokens that fail validation', async () => {
     const response = await app.request(
@@ -2317,7 +2313,7 @@ describe('User management auth routes', () => {
     });
 
     const response = await app.request(
-      '/me/aglits/references',
+      '/me/workspaces',
       {
         method: 'POST',
         headers: {
@@ -2360,7 +2356,7 @@ describe('User management auth routes', () => {
       role: 'company_admin',
     });
     const createResponse = await app.request(
-      '/me/aglits/references',
+      '/me/workspaces',
       {
         method: 'POST',
         headers: {
@@ -2400,7 +2396,7 @@ describe('User management auth routes', () => {
     expect(createPayload.reference?.id).toBeTruthy();
 
     const listResponse = await app.request(
-      '/me/aglits/references?scopeType=company&scopeId=aglit.ai',
+      '/me/workspaces?scopeType=company&scopeId=aglit.ai',
       {
         method: 'GET',
         headers: {
@@ -2468,7 +2464,7 @@ describe('User management auth routes', () => {
     });
 
     const orgUpload = await app.request(
-      '/me/aglits/references/aglref_meridian_org/artifact?scopeType=organization&scopeId=org-meridian',
+      '/me/workspaces/aglref_meridian_org/artifact?scopeType=organization&scopeId=org-meridian',
       {
         method: 'PUT',
         headers: {
@@ -2515,7 +2511,7 @@ describe('User management auth routes', () => {
     });
 
     const forbiddenOrgUpload = await app.request(
-      '/me/aglits/references/aglref_meridian_org_denied/artifact?scopeType=organization&scopeId=org-meridian',
+      '/me/workspaces/aglref_meridian_org_denied/artifact?scopeType=organization&scopeId=org-meridian',
       {
         method: 'PUT',
         headers: {
@@ -2530,7 +2526,7 @@ describe('User management auth routes', () => {
     expect(forbiddenOrgUpload.status).toBe(403);
 
     const teamUpload = await app.request(
-      '/me/aglits/references/aglref_meridian_team/artifact?scopeType=team&scopeId=team-meridian',
+      '/me/workspaces/aglref_meridian_team/artifact?scopeType=team&scopeId=team-meridian',
       {
         method: 'PUT',
         headers: {
@@ -2589,7 +2585,7 @@ describe('User management auth routes', () => {
     });
 
     const freeUpload = await app.request(
-      '/me/aglits/references/aglref_meridian_free/artifact?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces/aglref_meridian_free/artifact?scopeType=company&scopeId=meridian.ai',
       {
         method: 'PUT',
         headers: {
@@ -2622,7 +2618,7 @@ describe('User management auth routes', () => {
     });
 
     const employeeUpload = await app.request(
-      '/me/aglits/references/aglref_meridian_employee/artifact?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces/aglref_meridian_employee/artifact?scopeType=company&scopeId=meridian.ai',
       {
         method: 'PUT',
         headers: {
@@ -2657,7 +2653,7 @@ describe('User management auth routes', () => {
         scopeId: 'meridian.ai',
         sourceType: 'zip_url',
         source:
-          'https://app.aglit.ai/api/users/me/aglits/references/aglref_company_meridian/artifact?scopeType=company&scopeId=meridian.ai',
+          'https://app.aglit.ai/api/users/me/workspaces/aglref_company_meridian/artifact?scopeType=company&scopeId=meridian.ai',
         slug: 'meridian-company',
         displayName: 'Meridian Company',
         enabled: true,
@@ -2690,7 +2686,7 @@ describe('User management auth routes', () => {
         scopeId: 'org-meridian',
         sourceType: 'zip_url',
         source:
-          'https://app.aglit.ai/api/users/me/aglits/references/aglref_org_meridian/artifact?scopeType=organization&scopeId=org-meridian',
+          'https://app.aglit.ai/api/users/me/workspaces/aglref_org_meridian/artifact?scopeType=organization&scopeId=org-meridian',
         slug: 'meridian-org',
         displayName: 'Meridian Org',
         enabled: true,
@@ -2724,7 +2720,7 @@ describe('User management auth routes', () => {
         scopeId: 'team-alpha',
         sourceType: 'zip_url',
         source:
-          'https://app.aglit.ai/api/users/me/aglits/references/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
+          'https://app.aglit.ai/api/users/me/workspaces/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
         slug: 'meridian-team-alpha',
         displayName: 'Meridian Team Alpha',
         enabled: true,
@@ -2759,7 +2755,7 @@ describe('User management auth routes', () => {
         scopeId: 'team-beta',
         sourceType: 'zip_url',
         source:
-          'https://app.aglit.ai/api/users/me/aglits/references/aglref_team_beta/artifact?scopeType=team&scopeId=team-beta',
+          'https://app.aglit.ai/api/users/me/workspaces/aglref_team_beta/artifact?scopeType=team&scopeId=team-beta',
         slug: 'meridian-team-beta',
         displayName: 'Meridian Team Beta',
         enabled: true,
@@ -2801,7 +2797,7 @@ describe('User management auth routes', () => {
       role: 'company_admin',
     });
     const companyRead = await app.request(
-      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces?scopeType=company&scopeId=meridian.ai',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2810,7 +2806,7 @@ describe('User management auth routes', () => {
     );
     expect(companyRead.status).toBe(200);
     const companyArtifactRead = await app.request(
-      '/me/aglits/references/aglref_company_meridian/artifact?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces/aglref_company_meridian/artifact?scopeType=company&scopeId=meridian.ai',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2819,7 +2815,7 @@ describe('User management auth routes', () => {
     );
     expect(companyArtifactRead.status).toBe(200);
     const companyOrgDenied = await app.request(
-      '/me/aglits/references?scopeType=organization&scopeId=org-meridian',
+      '/me/workspaces?scopeType=organization&scopeId=org-meridian',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2828,7 +2824,7 @@ describe('User management auth routes', () => {
     );
     expect(companyOrgDenied.status).toBe(403);
     const companyTeamDenied = await app.request(
-      '/me/aglits/references?scopeType=team&scopeId=team-alpha',
+      '/me/workspaces?scopeType=team&scopeId=team-alpha',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2853,7 +2849,7 @@ describe('User management auth routes', () => {
       role: 'member',
     });
     const orgRead = await app.request(
-      '/me/aglits/references?scopeType=organization&scopeId=org-meridian',
+      '/me/workspaces?scopeType=organization&scopeId=org-meridian',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2862,7 +2858,7 @@ describe('User management auth routes', () => {
     );
     expect(orgRead.status).toBe(200);
     const orgArtifactRead = await app.request(
-      '/me/aglits/references/aglref_org_meridian/artifact?scopeType=organization&scopeId=org-meridian',
+      '/me/workspaces/aglref_org_meridian/artifact?scopeType=organization&scopeId=org-meridian',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2871,7 +2867,7 @@ describe('User management auth routes', () => {
     );
     expect(orgArtifactRead.status).toBe(200);
     const orgCompanyDenied = await app.request(
-      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces?scopeType=company&scopeId=meridian.ai',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2880,7 +2876,7 @@ describe('User management auth routes', () => {
     );
     expect(orgCompanyDenied.status).toBe(403);
     const orgTeamDenied = await app.request(
-      '/me/aglits/references?scopeType=team&scopeId=team-alpha',
+      '/me/workspaces?scopeType=team&scopeId=team-alpha',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2889,7 +2885,7 @@ describe('User management auth routes', () => {
     );
     expect(orgTeamDenied.status).toBe(403);
     const siblingOrgDenied = await app.request(
-      '/me/aglits/references?scopeType=organization&scopeId=org-other',
+      '/me/workspaces?scopeType=organization&scopeId=org-other',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2915,7 +2911,7 @@ describe('User management auth routes', () => {
       role: 'member',
     });
     const teamRead = await app.request(
-      '/me/aglits/references?scopeType=team&scopeId=team-alpha',
+      '/me/workspaces?scopeType=team&scopeId=team-alpha',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2924,7 +2920,7 @@ describe('User management auth routes', () => {
     );
     expect(teamRead.status).toBe(200);
     const teamArtifactRead = await app.request(
-      '/me/aglits/references/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
+      '/me/workspaces/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2933,7 +2929,7 @@ describe('User management auth routes', () => {
     );
     expect(teamArtifactRead.status).toBe(200);
     const siblingTeamDenied = await app.request(
-      '/me/aglits/references?scopeType=team&scopeId=team-beta',
+      '/me/workspaces?scopeType=team&scopeId=team-beta',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2942,7 +2938,7 @@ describe('User management auth routes', () => {
     );
     expect(siblingTeamDenied.status).toBe(403);
     const teamOrgDenied = await app.request(
-      '/me/aglits/references?scopeType=organization&scopeId=org-meridian',
+      '/me/workspaces?scopeType=organization&scopeId=org-meridian',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2951,7 +2947,7 @@ describe('User management auth routes', () => {
     );
     expect(teamOrgDenied.status).toBe(403);
     const teamCompanyDenied = await app.request(
-      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces?scopeType=company&scopeId=meridian.ai',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2967,7 +2963,7 @@ describe('User management auth routes', () => {
       family_name: 'User',
     };
     const outsiderCompanyDenied = await app.request(
-      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces?scopeType=company&scopeId=meridian.ai',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -2976,7 +2972,7 @@ describe('User management auth routes', () => {
     );
     expect(outsiderCompanyDenied.status).toBe(403);
     const outsiderArtifactDenied = await app.request(
-      '/me/aglits/references/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
+      '/me/workspaces/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
       {
         method: 'GET',
         headers: { Authorization: 'Bearer bearer-token' },
@@ -3036,7 +3032,7 @@ describe('User management auth routes', () => {
     });
 
     const deniedUpdate = await app.request(
-      '/me/aglits/references/aglref_mutation_guard',
+      '/me/workspaces/aglref_mutation_guard',
       {
         method: 'PUT',
         headers: {
@@ -3058,7 +3054,7 @@ describe('User management auth routes', () => {
     expect(deniedUpdate.status).toBe(403);
 
     const deniedRefresh = await app.request(
-      '/me/aglits/references/aglref_mutation_guard/refresh',
+      '/me/workspaces/aglref_mutation_guard/refresh',
       {
         method: 'POST',
         headers: {
@@ -3079,7 +3075,7 @@ describe('User management auth routes', () => {
     expect(deniedRefresh.status).toBe(403);
 
     const deniedDelete = await app.request(
-      '/me/aglits/references/aglref_mutation_guard?scopeType=organization&scopeId=org-meridian',
+      '/me/workspaces/aglref_mutation_guard?scopeType=organization&scopeId=org-meridian',
       {
         method: 'DELETE',
         headers: {
@@ -3107,7 +3103,7 @@ describe('User management auth routes', () => {
     });
 
     const allowedUpdate = await app.request(
-      '/me/aglits/references/aglref_mutation_guard',
+      '/me/workspaces/aglref_mutation_guard',
       {
         method: 'PUT',
         headers: {
@@ -3129,7 +3125,7 @@ describe('User management auth routes', () => {
     expect(allowedUpdate.status).toBe(200);
 
     const allowedRefresh = await app.request(
-      '/me/aglits/references/aglref_mutation_guard/refresh',
+      '/me/workspaces/aglref_mutation_guard/refresh',
       {
         method: 'POST',
         headers: {
@@ -3150,7 +3146,7 @@ describe('User management auth routes', () => {
     expect(allowedRefresh.status).toBe(200);
 
     const allowedDelete = await app.request(
-      '/me/aglits/references/aglref_mutation_guard?scopeType=organization&scopeId=org-meridian',
+      '/me/workspaces/aglref_mutation_guard?scopeType=organization&scopeId=org-meridian',
       {
         method: 'DELETE',
         headers: {
@@ -3190,7 +3186,7 @@ describe('User management auth routes', () => {
     );
 
     const scopedListResponse = await app.request(
-      '/me/aglits/references?scopeType=company&scopeId=aglit.ai',
+      '/me/workspaces?scopeType=company&scopeId=aglit.ai',
       {
         method: 'GET',
         headers: {
@@ -3269,7 +3265,7 @@ describe('User management auth routes', () => {
     );
 
     const scopedListResponse = await app.request(
-      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces?scopeType=company&scopeId=meridian.ai',
       {
         method: 'GET',
         headers: {
@@ -3289,7 +3285,7 @@ describe('User management auth routes', () => {
     ).toBe(true);
 
     const artifactResponse = await app.request(
-      '/me/aglits/references/aglref_meridian_support/artifact?scopeType=company&scopeId=meridian.ai',
+      '/me/workspaces/aglref_meridian_support/artifact?scopeType=company&scopeId=meridian.ai',
       {
         method: 'GET',
         headers: {
@@ -3345,7 +3341,7 @@ describe('User management auth routes', () => {
     );
 
     const scopedListResponse = await app.request(
-      '/me/aglits/references?scopeType=company&scopeId=acme.com',
+      '/me/workspaces?scopeType=company&scopeId=acme.com',
       {
         method: 'GET',
         headers: {
@@ -3399,7 +3395,7 @@ describe('User management auth routes', () => {
 
     const env = createEnv();
     const createResponse = await app.request(
-      '/me/aglits/references',
+      '/me/workspaces',
       {
         method: 'POST',
         headers: {
@@ -3428,7 +3424,7 @@ describe('User management auth routes', () => {
     }
 
     const updateResponse = await app.request(
-      `/me/aglits/references/${encodeURIComponent(workspaceId)}`,
+      `/me/workspaces/${encodeURIComponent(workspaceId)}`,
       {
         method: 'PUT',
         headers: {
@@ -3446,7 +3442,7 @@ describe('User management auth routes', () => {
     expect(updateResponse.status).toBe(200);
 
     const historyResponse = await app.request(
-      `/me/aglits/references/${encodeURIComponent(workspaceId)}/history?scopeType=company&scopeId=aglit.ai`,
+      `/me/workspaces/${encodeURIComponent(workspaceId)}/history?scopeType=company&scopeId=aglit.ai`,
       {
         method: 'GET',
         headers: {
@@ -3488,7 +3484,7 @@ describe('User management auth routes', () => {
 
     const env = createEnv();
     const createResponse = await app.request(
-      '/me/aglits/references',
+      '/me/workspaces',
       {
         method: 'POST',
         headers: {
@@ -3557,7 +3553,7 @@ describe('User management auth routes', () => {
     );
 
     const historyResponse = await app.request(
-      '/me/aglits/references/aglref_history_guard/history?scopeType=company&scopeId=aglit.ai',
+      '/me/workspaces/aglref_history_guard/history?scopeType=company&scopeId=aglit.ai',
       {
         method: 'GET',
         headers: {

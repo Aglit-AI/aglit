@@ -402,10 +402,7 @@ const resolveActingContext = async (
   };
 };
 
-const resolveAuthContextActing = async (
-  c: Context<WorkerContext>,
-  authContext: AuthContext
-) => {
+const resolveAuthContextActing = async (c: Context<WorkerContext>, authContext: AuthContext) => {
   if (!authContext.isImpersonating) {
     return await resolveActingContext(c, authContext.actor);
   }
@@ -435,11 +432,29 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
   }
 
   const authHeader = c.req.header('Authorization') ?? c.req.header('authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return c.json({ success: false, error: 'Unauthorized' }, 401);
-  }
+  const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? '';
+  const parseCookieValue = (name: string): string | null => {
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${escapedName}=([^;]*)`));
+    if (!match) {
+      return null;
+    }
+    try {
+      const decoded = decodeURIComponent(match[1]).trim();
+      return decoded.length > 0 ? decoded : null;
+    } catch {
+      const trimmed = match[1].trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+  };
 
-  const accessToken = authHeader.slice('Bearer '.length).trim();
+  const bearerFromHeader =
+    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+  const accessToken =
+    bearerFromHeader ||
+    parseCookieValue('aglit_spoof_token') ||
+    parseCookieValue('aglit_access_token') ||
+    '';
   if (!accessToken) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
@@ -1181,9 +1196,7 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
 
 app.post('/join-requests/:requestId/reject', requireAuth, async c => {
   try {
-    const body = await c.req
-      .json<{ reason?: string }>()
-      .catch(() => ({}) as { reason?: string });
+    const body = await c.req.json<{ reason?: string }>().catch(() => ({}) as { reason?: string });
     const authContext = c.get('authContext') as AuthContext;
     const acting = await resolveAuthContextActing(c, authContext);
     if (!acting.ok) {

@@ -1,7 +1,10 @@
 export type AuthzMatrixWorker =
   | 'company-management-worker'
+  | 'push-notification-management-worker'
+  | 'remote-computer-worker'
   | 'spoof-management-worker'
-  | 'user-management-worker';
+  | 'user-management-worker'
+  | 'workspace-management-worker';
 
 export type AuthzMatrixMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -357,7 +360,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'remote-computer-worker',
     method: 'GET',
     path: '/me/agents',
     authn: 'Bearer token via requireAuth.',
@@ -366,7 +369,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'remote-computer-worker',
     method: 'GET',
     path: '/me/chats',
     authn: 'Bearer token via requireAuth.',
@@ -375,7 +378,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'remote-computer-worker',
     method: 'GET',
     path: '/me/chats/search',
     authn: 'Bearer token via requireAuth.',
@@ -384,7 +387,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'remote-computer-worker',
     method: 'GET',
     path: '/me/chats/:sessionId',
     authn: 'Bearer token via requireAuth.',
@@ -393,7 +396,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'remote-computer-worker',
     method: 'GET',
     path: '/me/provider-settings',
     authn: 'Bearer token via requireAuth.',
@@ -401,7 +404,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'remote-computer-worker',
     method: 'PUT',
     path: '/me/provider-settings',
     authn: 'Bearer token via requireAuth.',
@@ -409,7 +412,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'remote-computer-worker',
     method: 'GET',
     path: '/me/provider-models',
     authn: 'Bearer token via requireAuth.',
@@ -417,7 +420,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'remote-computer-worker',
     method: 'GET',
     path: '/me/computer-metrics',
     authn: 'Bearer token via requireAuth.',
@@ -425,7 +428,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'push-notification-management-worker',
     method: 'POST',
     path: '/me/push/devices',
     authn: 'Session cookie or bearer token via requireAuth.',
@@ -434,7 +437,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'push-notification-management-worker',
     method: 'DELETE',
     path: '/me/push/devices/:deviceId',
     authn: 'Session cookie or bearer token via requireAuth.',
@@ -442,7 +445,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'push-notification-management-worker',
     method: 'GET',
     path: '/me/push/devices',
     authn: 'Session cookie or bearer token via requireAuth.',
@@ -450,7 +453,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
-    worker: 'user-management-worker',
+    worker: 'push-notification-management-worker',
     method: 'POST',
     path: '/me/push/send',
     authn: 'Session cookie or bearer token via requireAuth.',
@@ -460,7 +463,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'GET',
-    path: '/me/aglits/company-allowlist',
+    path: '/me/workspaces/company-allowlist',
     authn: 'Bearer token via requireAuth.',
     authz: '`@aglit.ai` only.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
@@ -468,76 +471,9 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
   {
     worker: 'user-management-worker',
     method: 'POST',
-    path: '/me/aglits/company-allowlist',
+    path: '/me/workspaces/company-allowlist',
     authn: 'Bearer token via requireAuth.',
     authz: '`@aglit.ai` only.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'GET',
-    path: '/me/aglits/references',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Exact scoped read only. Company reads require exact company membership, organization reads exact organization membership, team reads exact team membership. `@aglit.ai` has read bypass.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'POST',
-    path: '/me/aglits/references',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Scoped write requires exact admin role for the target Aglit scope: `company_admin` for company, `organization_admin` for organization, `team_admin` for team.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'PUT',
-    path: '/me/aglits/references/:workspaceId',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped admin requirement as reference creation.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'POST',
-    path: '/me/aglits/references/:workspaceId/refresh',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped admin requirement as reference creation.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'PUT',
-    path: '/me/aglits/references/:workspaceId/artifact',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Same exact scoped admin requirement as reference creation. Upload also requires allow-listed company metadata where applicable.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'GET',
-    path: '/me/aglits/references/:workspaceId/artifact',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped read requirement as reference listing, with `@aglit.ai` read bypass.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'GET',
-    path: '/me/aglits/references/:workspaceId/history',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped read requirement as reference listing, with `@aglit.ai` read bypass.',
-    coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'user-management-worker',
-    method: 'DELETE',
-    path: '/me/aglits/references/:workspaceId',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped admin requirement as reference creation.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
@@ -546,7 +482,74 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/workspaces',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Effective reference resolution only for explicitly requested scopes the caller may read. Same exact scoped read rule as `/me/aglits/references`, with `@aglit.ai` read bypass.',
+      'Exact scoped read only. Company reads require exact company membership, organization reads exact organization membership, team reads exact team membership. `@aglit.ai` has read bypass.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'POST',
+    path: '/me/workspaces',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Scoped write requires exact admin role for the target Aglit scope: `company_admin` for company, `organization_admin` for organization, `team_admin` for team.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'PUT',
+    path: '/me/workspaces/:workspaceId',
+    authn: 'Bearer token via requireAuth.',
+    authz: 'Same exact scoped admin requirement as reference creation.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'POST',
+    path: '/me/workspaces/:workspaceId/refresh',
+    authn: 'Bearer token via requireAuth.',
+    authz: 'Same exact scoped admin requirement as reference creation.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'PUT',
+    path: '/me/workspaces/:workspaceId/artifact',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Same exact scoped admin requirement as reference creation. Upload also requires allow-listed company metadata where applicable.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'GET',
+    path: '/me/workspaces/:workspaceId/artifact',
+    authn: 'Bearer token via requireAuth.',
+    authz: 'Same exact scoped read requirement as reference listing, with `@aglit.ai` read bypass.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'GET',
+    path: '/me/workspaces/:workspaceId/history',
+    authn: 'Bearer token via requireAuth.',
+    authz: 'Same exact scoped read requirement as reference listing, with `@aglit.ai` read bypass.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'user-management-worker',
+    method: 'DELETE',
+    path: '/me/workspaces/:workspaceId',
+    authn: 'Bearer token via requireAuth.',
+    authz: 'Same exact scoped admin requirement as reference creation.',
+    coveredBy: ['user-management-auth.e2e.test.ts'],
+  },
+  {
+    worker: 'workspace-management-worker',
+    method: 'GET',
+    path: '/me/workspaces',
+    authn: 'Bearer token via requireAuth.',
+    authz:
+      'Effective reference resolution only for explicitly requested scopes the caller may read. Same exact scoped read rule as `/me/workspaces`, with `@aglit.ai` read bypass.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
 ];

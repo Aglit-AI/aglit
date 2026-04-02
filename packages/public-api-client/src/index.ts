@@ -339,6 +339,7 @@ export type PublicApiPushSendResponse = {
 export type PublicApiEffectiveReferencesResponse = {
   success: boolean;
   effectiveReferences?: PublicApiScopedReference[];
+  deviceId?: string;
   error?: string;
 };
 
@@ -542,15 +543,6 @@ export interface PublicApiRoutes {
     output: PublicApiPushSendResponse;
   };
   '/users/me/workspaces': {
-    input: {
-      companyId?: string;
-      organizationId?: string;
-      teamId?: string;
-      workspaceId?: string;
-    };
-    output: PublicApiEffectiveReferencesResponse;
-  };
-  '/users/me/aglits/references': {
     input:
       | {
           companyId?: string;
@@ -575,9 +567,35 @@ export interface PublicApiRoutes {
           companyLogoUrl?: string;
           remoteAccessAllowedEmailPatterns?: string[];
         };
-    output: PublicApiReferenceListResponse | PublicApiReferenceMutationResponse;
+    output: PublicApiEffectiveReferencesResponse | PublicApiReferenceMutationResponse;
   };
-  '/users/me/aglits/references/:workspaceId/artifact': {
+  '/users/me/workspaces/company-allowlist': {
+    input: {};
+    output: { success: boolean; companies?: Array<Record<string, unknown>> };
+  };
+  '/users/me/workspaces/:workspaceId': {
+    input:
+      | {
+          workspaceId: string;
+          scopeType?: 'company' | 'organization' | 'team';
+          scopeId?: string;
+          displayName?: string;
+          version?: string;
+          checksum?: string;
+          idPrefix?: string;
+          enabled?: boolean;
+          lastIndexedAt?: string;
+          lastError?: string;
+          metadata?: Record<string, unknown>;
+        }
+      | {
+          workspaceId: string;
+          scopeType?: 'company' | 'organization' | 'team';
+          scopeId?: string;
+        };
+    output: PublicApiReferenceMutationResponse;
+  };
+  '/users/me/workspaces/:workspaceId/artifact': {
     input:
       | {
           workspaceId: string;
@@ -593,9 +611,22 @@ export interface PublicApiRoutes {
         };
     output: ArrayBuffer | PublicApiReferenceMutationResponse;
   };
-  '/users/me/aglits/references/:workspaceId/history': {
+  '/users/me/workspaces/:workspaceId/history': {
     input: { workspaceId: string };
     output: PublicApiReferenceHistoryResponse;
+  };
+  '/users/me/workspaces/:workspaceId/refresh': {
+    input: {
+      workspaceId: string;
+      scopeType?: 'company' | 'organization' | 'team';
+      scopeId?: string;
+      version?: string;
+      checksum?: string;
+      lastIndexedAt?: string;
+      lastError?: string;
+      metadata?: Record<string, unknown>;
+    };
+    output: PublicApiReferenceMutationResponse;
   };
   '/users/oauth/x/client-config': {
     input: {};
@@ -954,7 +985,8 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/spoof/current',
-    buildJsonBody: input => ('targetEmail' in input ? { targetEmail: input.targetEmail } : undefined),
+    buildJsonBody: input =>
+      'targetEmail' in input ? { targetEmail: input.targetEmail } : undefined,
   },
   '/users/me/demo-eligibility': {
     method: 'GET',
@@ -1125,18 +1157,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/users/me/workspaces',
     buildQuery: input => ({
-      companyId: input.companyId,
-      organizationId: input.organizationId,
-      teamId: input.teamId,
-      workspaceId: input.workspaceId,
-    }),
-  },
-  '/users/me/aglits/references': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/aglits/references',
-    buildQuery: input => ({
       companyId: (input as Record<string, QueryValue>).companyId,
       organizationId: (input as Record<string, QueryValue>).organizationId,
       teamId: (input as Record<string, QueryValue>).teamId,
@@ -1144,12 +1164,42 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     }),
     buildJsonBody: input => ('scopeType' in input ? input : undefined),
   },
-  '/users/me/aglits/references/:workspaceId/artifact': {
+  '/users/me/workspaces/company-allowlist': {
+    method: 'GET',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: () => '/users/me/workspaces/company-allowlist',
+  },
+  '/users/me/workspaces/:workspaceId': {
+    method: 'PUT',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/users/me/workspaces/:workspaceId', {
+        workspaceId: input.workspaceId,
+      }),
+    buildQuery: input => ({
+      scopeType: (input as Record<string, QueryValue>).scopeType,
+      scopeId: (input as Record<string, QueryValue>).scopeId,
+    }),
+    buildJsonBody: input =>
+      'displayName' in input ||
+      'version' in input ||
+      'checksum' in input ||
+      'idPrefix' in input ||
+      'enabled' in input ||
+      'lastIndexedAt' in input ||
+      'lastError' in input ||
+      'metadata' in input
+        ? input
+        : undefined,
+  },
+  '/users/me/workspaces/:workspaceId/artifact': {
     method: 'GET',
     target: 'api',
     responseKind: 'arrayBuffer',
     buildPath: input =>
-      buildPathWithParams('/users/me/aglits/references/:workspaceId/artifact', {
+      buildPathWithParams('/users/me/workspaces/:workspaceId/artifact', {
         workspaceId: input.workspaceId,
       }),
     buildQuery: input => ({
@@ -1165,14 +1215,28 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
           }
         : undefined,
   },
-  '/users/me/aglits/references/:workspaceId/history': {
+  '/users/me/workspaces/:workspaceId/history': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: input =>
-      buildPathWithParams('/users/me/aglits/references/:workspaceId/history', {
+      buildPathWithParams('/users/me/workspaces/:workspaceId/history', {
         workspaceId: input.workspaceId,
       }),
+  },
+  '/users/me/workspaces/:workspaceId/refresh': {
+    method: 'POST',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/users/me/workspaces/:workspaceId/refresh', {
+        workspaceId: input.workspaceId,
+      }),
+    buildQuery: input => ({
+      scopeType: input.scopeType,
+      scopeId: input.scopeId,
+    }),
+    buildJsonBody: input => input,
   },
   '/users/oauth/x/client-config': {
     method: 'GET',
@@ -1365,7 +1429,10 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
 const getRouteSpec = <Path extends PublicApiRoutePath>(path: Path): RouteSpec<Path> =>
   routeSpecs[path] as RouteSpec<Path>;
 
-type PublicApiClientRoutesMissingFromSchema = Exclude<keyof PublicApiRoutes, SchemaPublicApiClientRoutePath>;
+type PublicApiClientRoutesMissingFromSchema = Exclude<
+  keyof PublicApiRoutes,
+  SchemaPublicApiClientRoutePath
+>;
 const PUBLIC_API_CLIENT_SCHEMA_CHECK: PublicApiClientRoutesMissingFromSchema extends never
   ? true
   : never = true;
@@ -1378,8 +1445,9 @@ const routeMethodVariants: Partial<Record<PublicApiRoutePath, HttpMethod[]>> = {
   '/users/me/provider-settings': ['PUT'],
   '/spoof/current': ['POST', 'DELETE'],
   '/users/me/push/devices': ['POST'],
-  '/users/me/aglits/references': ['POST'],
-  '/users/me/aglits/references/:workspaceId/artifact': ['PUT'],
+  '/users/me/workspaces': ['POST'],
+  '/users/me/workspaces/:workspaceId': ['DELETE'],
+  '/users/me/workspaces/:workspaceId/artifact': ['PUT'],
   '/companies/join-requests': ['POST'],
   '/users/:userId/agents/:agentId': ['PUT'],
 };
@@ -1432,10 +1500,23 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   if (path === '/users/me/push/devices' && 'pushToken' in input) {
     return 'POST';
   }
-  if (path === '/users/me/aglits/references' && 'scopeType' in input) {
+  if (path === '/users/me/workspaces' && 'scopeType' in input) {
     return 'POST';
   }
-  if (path === '/users/me/aglits/references/:workspaceId/artifact' && 'artifact' in input) {
+  if (
+    path === '/users/me/workspaces/:workspaceId' &&
+    !('displayName' in input) &&
+    !('metadata' in input) &&
+    !('enabled' in input) &&
+    !('version' in input) &&
+    !('checksum' in input) &&
+    !('idPrefix' in input) &&
+    !('lastIndexedAt' in input) &&
+    !('lastError' in input)
+  ) {
+    return 'DELETE';
+  }
+  if (path === '/users/me/workspaces/:workspaceId/artifact' && 'artifact' in input) {
     return 'PUT';
   }
   if (path === '/companies/join-requests' && 'scopeType' in input) {
@@ -1454,7 +1535,7 @@ const resolveResponseKind = <Path extends PublicApiRoutePath>(
   path: Path,
   input: NoInfer<PublicApiRouteInput<Path>>
 ): ResponseKind => {
-  if (path === '/users/me/aglits/references/:workspaceId/artifact' && 'artifact' in input) {
+  if (path === '/users/me/workspaces/:workspaceId/artifact' && 'artifact' in input) {
     return 'json';
   }
   if (path === '/users/:userId/agents/:agentId') {

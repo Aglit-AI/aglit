@@ -58,7 +58,9 @@ app.use('*', async (c, next) => {
     kv: c.env.SUBDOMAIN_REGISTRY,
   });
   const managementService = new SubdomainManagementService(storage);
-  const workspaceSubdomainService = new WorkspaceSubdomainService(c.env.WORKSPACE_SUBDOMAIN_REGISTRY);
+  const workspaceSubdomainService = new WorkspaceSubdomainService(
+    c.env.WORKSPACE_SUBDOMAIN_REGISTRY
+  );
   const authService = new AuthorizationService(c.env.USER_SESSIONS);
   const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
 
@@ -70,7 +72,8 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-const isAglitEmployeeEmail = (email: string): boolean => email.trim().toLowerCase().endsWith('@aglit.ai');
+const isAglitEmployeeEmail = (email: string): boolean =>
+  email.trim().toLowerCase().endsWith('@aglit.ai');
 
 const readAccessTokenFromCookie = (cookieHeader: string | null): string | null => {
   if (!cookieHeader) {
@@ -194,13 +197,13 @@ app.post('/register-workspace', requireAglitEmployee, async c => {
       | undefined;
     const requestData = (await c.req.json()) as {
       workspaceId?: string;
-      hash?: string;
+      deviceId?: string;
       subdomain?: string;
     };
 
     const record = await workspaceSubdomainService.register({
       workspaceId: typeof requestData.workspaceId === 'string' ? requestData.workspaceId : '',
-      hash: typeof requestData.hash === 'string' ? requestData.hash : '',
+      deviceId: typeof requestData.deviceId === 'string' ? requestData.deviceId : '',
       subdomain: typeof requestData.subdomain === 'string' ? requestData.subdomain : '',
       actorEmail: authenticatedUser?.email ?? '',
       actorUserId: authenticatedUser?.userId,
@@ -212,7 +215,8 @@ app.post('/register-workspace', requireAglitEmployee, async c => {
       url: `https://${record.subdomain}.aglit.ai`,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to register workspace subdomain';
+    const message =
+      error instanceof Error ? error.message : 'Failed to register workspace subdomain';
     const status = /already assigned|reserved|required|must use/i.test(message) ? 400 : 500;
     return c.json({ success: false, error: message }, status);
   }
