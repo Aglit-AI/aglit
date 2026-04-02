@@ -6,7 +6,8 @@ const WORKER_IDENTITY_VERSION = 'v1';
 const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const WORKER_IDENTITY_MAX_AGE_MS = 60 * 1000;
 const WORKER_IDENTITY_MAX_FUTURE_SKEW_MS = 15 * 1000;
-const WORKER_IDENTITY_NONCE_TTL_MS = WORKER_IDENTITY_MAX_AGE_MS + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS;
+const WORKER_IDENTITY_NONCE_TTL_MS =
+  WORKER_IDENTITY_MAX_AGE_MS + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS;
 
 const HEADER_WORKER_IDENTITY_SIGNATURE = 'x-aglit-worker-identity-signature';
 const HEADER_WORKER_IDENTITY_TIMESTAMP = 'x-aglit-worker-identity-timestamp';
@@ -16,6 +17,10 @@ const HEADER_WORKER_IDENTITY_VERSION = 'x-aglit-worker-identity-version';
 const VERIFIED_WORKER_IDENTITY_CACHE_KEY = Symbol.for('aglit.remoteWorkerIdentityVerification');
 
 const seenNonces = new Map<string, number>();
+
+type RequestWithRawBody = Request & {
+  rawBody?: string | Buffer | Uint8Array;
+};
 
 export interface RemoteWorkerIdentityClaims {
   email: string;
@@ -54,24 +59,34 @@ function serializeRequestBody(body: unknown): string {
   if (body == null) {
     return '';
   }
+  const canonicalizeJsonText = (value: string): string => {
+    try {
+      return JSON.stringify(JSON.parse(value));
+    } catch {
+      return value;
+    }
+  };
   if (typeof body === 'string') {
-    return body;
+    return canonicalizeJsonText(body);
   }
   if (Buffer.isBuffer(body)) {
-    return body.toString('utf8');
+    return canonicalizeJsonText(body.toString('utf8'));
   }
   if (body instanceof Uint8Array) {
-    return Buffer.from(body).toString('utf8');
+    return canonicalizeJsonText(Buffer.from(body).toString('utf8'));
   }
   return JSON.stringify(body);
 }
 
+function getRequestBodyForVerification(req: RequestWithRawBody): unknown {
+  if (req.rawBody != null) {
+    return req.rawBody;
+  }
+  return req.body;
+}
+
 function base64UrlEncode(buffer: Buffer): string {
-  return buffer
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
+  return buffer.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
 function sha256Base64Url(value: string): string {
@@ -128,11 +143,10 @@ type VerifiedWorkerIdentityCacheEntry = {
   claims: RemoteWorkerIdentityClaims;
 };
 
-function claimsEqual(
-  left: RemoteWorkerIdentityClaims,
-  right: RemoteWorkerIdentityClaims
-): boolean {
-  return left.email === right.email && left.userId === right.userId && left.authMode === right.authMode;
+function claimsEqual(left: RemoteWorkerIdentityClaims, right: RemoteWorkerIdentityClaims): boolean {
+  return (
+    left.email === right.email && left.userId === right.userId && left.authMode === right.authMode
+  );
 }
 
 export function verifyRemoteWorkerIdentity(
@@ -180,7 +194,10 @@ export function verifyRemoteWorkerIdentity(
   }
 
   const now = Date.now();
-  if (issuedAt < now - WORKER_IDENTITY_MAX_AGE_MS || issuedAt > now + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS) {
+  if (
+    issuedAt < now - WORKER_IDENTITY_MAX_AGE_MS ||
+    issuedAt > now + WORKER_IDENTITY_MAX_FUTURE_SKEW_MS
+  ) {
     return {
       ok: false,
       code: 'REMOTE_WORKER_IDENTITY_EXPIRED',
@@ -188,9 +205,11 @@ export function verifyRemoteWorkerIdentity(
     };
   }
 
-  const cachedVerification = (req as Request & {
-    [VERIFIED_WORKER_IDENTITY_CACHE_KEY]?: VerifiedWorkerIdentityCacheEntry;
-  })[VERIFIED_WORKER_IDENTITY_CACHE_KEY];
+  const cachedVerification = (
+    req as Request & {
+      [VERIFIED_WORKER_IDENTITY_CACHE_KEY]?: VerifiedWorkerIdentityCacheEntry;
+    }
+  )[VERIFIED_WORKER_IDENTITY_CACHE_KEY];
   if (
     cachedVerification &&
     cachedVerification.signature === signature &&
@@ -213,7 +232,8 @@ export function verifyRemoteWorkerIdentity(
     };
   }
 
-  const bodyHash = sha256Base64Url(serializeRequestBody(req.body));
+  const verificationBody = getRequestBodyForVerification(req as RequestWithRawBody);
+  const bodyHash = sha256Base64Url(serializeRequestBody(verificationBody));
   const path = req.originalUrl || req.url || req.path || '/';
   const payload = buildWorkerIdentityPayload({
     method: req.method,
@@ -240,6 +260,9 @@ export function verifyRemoteWorkerIdentity(
     );
 
     if (!isValid) {
+      console.warn(
+        `[RemoteWorkerIdentity] Verification failed: method=${req.method.toUpperCase()} path=${path} email=${claims.email} userId=${claims.userId ?? ''} authMode=${claims.authMode} bodyHash=${bodyHash} rawBody=${(req as RequestWithRawBody).rawBody != null} bodyType=${verificationBody == null ? 'null' : Buffer.isBuffer(verificationBody) ? 'buffer' : typeof verificationBody}`
+      );
       return {
         ok: false,
         code: 'REMOTE_WORKER_IDENTITY_INVALID',
@@ -247,6 +270,9 @@ export function verifyRemoteWorkerIdentity(
       };
     }
   } catch (error) {
+    console.warn(
+      `[RemoteWorkerIdentity] Verification threw: method=${req.method.toUpperCase()} path=${path} email=${claims.email} userId=${claims.userId ?? ''} authMode=${claims.authMode} bodyHash=${bodyHash}`
+    );
     return {
       ok: false,
       code: 'REMOTE_WORKER_IDENTITY_INVALID',
@@ -255,9 +281,11 @@ export function verifyRemoteWorkerIdentity(
   }
 
   seenNonces.set(nonce, now + WORKER_IDENTITY_NONCE_TTL_MS);
-  (req as Request & {
-    [VERIFIED_WORKER_IDENTITY_CACHE_KEY]?: VerifiedWorkerIdentityCacheEntry;
-  })[VERIFIED_WORKER_IDENTITY_CACHE_KEY] = {
+  (
+    req as Request & {
+      [VERIFIED_WORKER_IDENTITY_CACHE_KEY]?: VerifiedWorkerIdentityCacheEntry;
+    }
+  )[VERIFIED_WORKER_IDENTITY_CACHE_KEY] = {
     signature,
     timestamp,
     nonce,

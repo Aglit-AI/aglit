@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { RemoteAccessService } from './remote-access-service';
+import {
+  PUBLIC_CHAT_EMAIL_SESSION_TTL_MS,
+  PUBLIC_CHAT_SESSION_TTL_MS,
+  RemoteAccessService,
+} from './remote-access-service';
 
 // Simple mock for StorageManager
 const createMockStorageManager = (tempDir: string) => {
@@ -218,6 +222,67 @@ describe('checkTunnelReachability', () => {
     );
 
     expect(result).toBe(true);
+  });
+});
+
+describe('public chat session TTLs', () => {
+  let storageManager: any;
+  let remoteAccessService: RemoteAccessService;
+
+  beforeEach(() => {
+    storageManager = HeartbeatTestUtils.createTestStorageManager();
+    remoteAccessService = new RemoteAccessService(storageManager);
+  });
+
+  afterEach(async () => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    if (remoteAccessService) {
+      await remoteAccessService.shutdown();
+    }
+    storageManager.cleanup();
+  });
+
+  test('keeps email sessions fixed to one hour without sliding expiry', () => {
+    jest.useFakeTimers();
+    const createdAt = new Date('2026-04-01T12:00:00.000Z');
+    jest.setSystemTime(createdAt);
+
+    const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
+      'workspace-agent',
+      'user@example.com'
+    );
+
+    expect(expiresAt).toBe(createdAt.getTime() + PUBLIC_CHAT_EMAIL_SESSION_TTL_MS);
+
+    jest.setSystemTime(createdAt.getTime() + 30 * 60 * 1000);
+    const validated = remoteAccessService.validatePublicChatSession('workspace-agent', sessionId);
+
+    expect(validated).not.toBeNull();
+    expect(validated?.authMode).toBe('email');
+    expect(validated?.expiresAt).toBe(expiresAt);
+  });
+
+  test('keeps api key sessions on the existing sliding expiry', () => {
+    jest.useFakeTimers();
+    const createdAt = new Date('2026-04-01T12:00:00.000Z');
+    jest.setSystemTime(createdAt);
+
+    const { sessionId, expiresAt } = remoteAccessService.createPublicChatSession(
+      'workspace-agent',
+      'test-api-key'
+    );
+
+    expect(expiresAt).toBe(createdAt.getTime() + PUBLIC_CHAT_SESSION_TTL_MS);
+
+    jest.setSystemTime(createdAt.getTime() + 30 * 60 * 1000);
+    const validated = remoteAccessService.validatePublicChatSession('workspace-agent', sessionId);
+
+    expect(validated).not.toBeNull();
+    expect(validated?.authMode).toBe('api_key');
+    expect(validated?.expiresAt).toBe(
+      createdAt.getTime() + 30 * 60 * 1000 + PUBLIC_CHAT_SESSION_TTL_MS
+    );
   });
 });
 

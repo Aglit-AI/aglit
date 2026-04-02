@@ -1527,9 +1527,17 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       return;
     }
     const bridge = (window as any).ReactNativeWebView;
+    const navigateToNativeCloseTarget = () => {
+      try {
+        window.location.assign('aglit-mobile://close-chat');
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to navigate to native close target:', error);
+      }
+    };
     if (bridge && typeof bridge.postMessage === 'function') {
       trackRemoteEvent('remote_chat_back_navigate', { target: 'native_bridge' });
       bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
+      navigateToNativeCloseTarget();
       return;
     }
     // Check if we're in mobile via query param - if so, don't fall back to history.back()
@@ -1537,10 +1545,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('client') === 'mobile') {
-        trackRemoteEvent('remote_chat_back_navigate', { target: 'blocked_missing_bridge' });
-        console.warn(
-          '[RemoteChatPage] Mobile client detected but ReactNativeWebView bridge not found. Cannot navigate back.'
-        );
+        trackRemoteEvent('remote_chat_back_navigate', { target: 'native_close_url' });
+        navigateToNativeCloseTarget();
         return;
       }
     } catch {
@@ -2478,6 +2484,34 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
                   errorMessage.includes('complete 2FA setup')
                 ) {
                   clearRetryState();
+                  const isEmbeddedMobileRepair =
+                    isMobileEmbed ||
+                    detectMobileEmbed() ||
+                    Boolean((window as any).ReactNativeWebView);
+                  if (isEmbeddedMobileRepair) {
+                    console.log(
+                      '[RemoteChat] Encryption keys missing in mobile embed, requesting native repair'
+                    );
+                    setError(null);
+                    setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+                    setRequiresTwoFactor(false);
+                    setShowLoginDialog(false);
+                    try {
+                      window.dispatchEvent(
+                        new CustomEvent('remoteSessionAuthRequired', {
+                          detail: {
+                            reason: 'no_encryption_key',
+                          },
+                        })
+                      );
+                    } catch (dispatchError) {
+                      console.warn(
+                        '[RemoteChat] Failed to dispatch mobile encryption repair event:',
+                        dispatchError
+                      );
+                    }
+                    return;
+                  }
                   console.log('[RemoteChat] Encryption keys missing, redirecting to 2FA');
                   clearRemoteSessionToken();
                   setRemoteSessionId(null);
@@ -2501,6 +2535,32 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             }
             if (!hasKeys) {
               clearRetryState();
+              const isEmbeddedMobileRepair =
+                isMobileEmbed || detectMobileEmbed() || Boolean((window as any).ReactNativeWebView);
+              if (isEmbeddedMobileRepair) {
+                console.log(
+                  '[RemoteChat] Server authenticated but no encryption keys in mobile embed, requesting native repair'
+                );
+                setError(null);
+                setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+                setRequiresTwoFactor(false);
+                setShowLoginDialog(false);
+                try {
+                  window.dispatchEvent(
+                    new CustomEvent('remoteSessionAuthRequired', {
+                      detail: {
+                        reason: 'no_encryption_key',
+                      },
+                    })
+                  );
+                } catch (dispatchError) {
+                  console.warn(
+                    '[RemoteChat] Failed to dispatch mobile encryption repair event:',
+                    dispatchError
+                  );
+                }
+                return;
+              }
               console.log('[RemoteChat] Server authenticated but no encryption keys, need 2FA');
               clearRemoteSessionToken();
               setRemoteSessionId(null);
@@ -4441,6 +4501,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             layout="public"
             allowAgentNavigation={false}
             headerVariant="publicChat"
+            suppressHeaderBorder={isMobileEmbed}
             onBack={isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}

@@ -509,8 +509,15 @@ export class ChatHistoryService {
   // Session metadata cache with TTL to avoid repeated filesystem scans
   private sessionMetadataCache: {
     allAgents: { data: SessionMetadata[]; timestamp: number } | null;
+    allAgentsLightweight: { data: SessionMetadata[]; timestamp: number } | null;
     byAgent: Map<string, { data: SessionMetadata[]; timestamp: number }>;
-  } = { allAgents: null, byAgent: new Map() };
+    byAgentLightweight: Map<string, { data: SessionMetadata[]; timestamp: number }>;
+  } = {
+    allAgents: null,
+    allAgentsLightweight: null,
+    byAgent: new Map(),
+    byAgentLightweight: new Map(),
+  };
   private static readonly SESSION_CACHE_TTL_MS = 15000; // 15 second cache
 
   // Conversation summary cache - stores lightweight summaries keyed by sessionId
@@ -780,7 +787,9 @@ export class ChatHistoryService {
     requestedAgentId?: string,
     includeHidden: boolean = false
   ): Promise<SessionMetadata[][]> {
-    const baseMetadata = await this.scanAllSessions(requestedAgentId, includeHidden);
+    const baseMetadata = await this.scanAllSessions(requestedAgentId, includeHidden, {
+      lightweight: true,
+    });
     const metadataGroups = new Map<string, SessionMetadata[]>();
 
     const addMetadata = (metadata: SessionMetadata) => {
@@ -844,7 +853,8 @@ export class ChatHistoryService {
             const candidateMetadata = await this.parseSessionMetadataAsync(
               candidateSessionPath,
               candidateAgentId,
-              metadata.sessionId
+              metadata.sessionId,
+              { lightweight: true }
             );
             addMetadata(candidateMetadata);
           } catch (error) {
@@ -879,6 +889,40 @@ export class ChatHistoryService {
         ? sessionContext.firstUserMessage.trim()
         : '';
     if (firstUserMessage.length > 0) {
+      return true;
+    }
+
+    const recentPreviewFirstMessage =
+      typeof sessionContext?.recentPreviewFirstMessage === 'string'
+        ? sessionContext.recentPreviewFirstMessage.trim()
+        : '';
+    if (recentPreviewFirstMessage.length > 0) {
+      return true;
+    }
+
+    const recentPreviewLatestMessage =
+      typeof sessionContext?.recentPreviewLatestMessage === 'string'
+        ? sessionContext.recentPreviewLatestMessage.trim()
+        : '';
+    if (recentPreviewLatestMessage.length > 0) {
+      return true;
+    }
+
+    const hasRecordedMessageCount =
+      typeof sessionContext?.totalMessages === 'number' &&
+      Number.isFinite(sessionContext.totalMessages) &&
+      sessionContext.totalMessages > 0;
+    if (hasRecordedMessageCount) {
+      return true;
+    }
+
+    const hasLastMessageActivity =
+      typeof sessionContext?.lastMessageActivity === 'number'
+        ? Number.isFinite(sessionContext.lastMessageActivity)
+        : typeof sessionContext?.lastMessageActivity === 'string'
+          ? Number.isFinite(Date.parse(sessionContext.lastMessageActivity))
+          : false;
+    if (hasLastMessageActivity) {
       return true;
     }
 
@@ -1602,23 +1646,34 @@ export class ChatHistoryService {
    */
   private async scanAllSessions(
     agentId?: string,
-    includeHidden: boolean = false
+    includeHidden: boolean = false,
+    options?: { lightweight?: boolean }
   ): Promise<SessionMetadata[]> {
     const now = Date.now();
+    const lightweight = options?.lightweight === true;
 
     // Check cache first
     if (agentId) {
-      const cached = this.sessionMetadataCache.byAgent.get(agentId);
+      const cached = lightweight
+        ? this.sessionMetadataCache.byAgentLightweight.get(agentId)
+        : this.sessionMetadataCache.byAgent.get(agentId);
       if (cached && now - cached.timestamp < ChatHistoryService.SESSION_CACHE_TTL_MS) {
         return cached.data;
       }
     } else {
       if (
-        this.sessionMetadataCache.allAgents &&
-        now - this.sessionMetadataCache.allAgents.timestamp <
+        (lightweight
+          ? this.sessionMetadataCache.allAgentsLightweight
+          : this.sessionMetadataCache.allAgents) &&
+        now -
+          (lightweight
+            ? this.sessionMetadataCache.allAgentsLightweight!.timestamp
+            : this.sessionMetadataCache.allAgents!.timestamp) <
           ChatHistoryService.SESSION_CACHE_TTL_MS
       ) {
-        return this.sessionMetadataCache.allAgents.data;
+        return lightweight
+          ? this.sessionMetadataCache.allAgentsLightweight!.data
+          : this.sessionMetadataCache.allAgents!.data;
       }
     }
 
@@ -1688,7 +1743,13 @@ export class ChatHistoryService {
 
     // Update cache
     if (agentId) {
-      this.sessionMetadataCache.byAgent.set(agentId, { data: result, timestamp: now });
+      if (lightweight) {
+        this.sessionMetadataCache.byAgentLightweight.set(agentId, { data: result, timestamp: now });
+      } else {
+        this.sessionMetadataCache.byAgent.set(agentId, { data: result, timestamp: now });
+      }
+    } else if (lightweight) {
+      this.sessionMetadataCache.allAgentsLightweight = { data: result, timestamp: now };
     } else {
       this.sessionMetadataCache.allAgents = { data: result, timestamp: now };
     }
@@ -1702,8 +1763,31 @@ export class ChatHistoryService {
   private async parseSessionMetadataAsync(
     sessionPath: string,
     agentId: string,
-    sessionId: string
+    sessionId: string,
+    options?: { lightweight?: boolean }
   ): Promise<SessionMetadata> {
+    const lightweight = options?.lightweight === true;
+    if (lightweight) {
+      const sessionStat = await fsPromises.stat(sessionPath);
+      const lastModifiedMs = await Promise.resolve(this.getSessionLastModified(sessionPath));
+      const inferredLastActivity =
+        lastModifiedMs > 0
+          ? new Date(lastModifiedMs)
+          : new Date(sessionStat.mtimeMs || sessionStat.mtime);
+
+      return {
+        sessionId,
+        agentId,
+        sessionPath,
+        createdAt: sessionStat.birthtime,
+        lastActivity: inferredLastActivity,
+        hasBrowserData: false,
+        hasTerminalData: false,
+        hasToolUseData: false,
+        hasConversationLog: hasSessionTimelineEntries(sessionPath),
+      };
+    }
+
     const toolUsePath = path.join(sessionPath, 'tool-use');
 
     // Run all stat operations in parallel
@@ -4083,7 +4167,9 @@ ${toolsList}
     this.agentNameCache.clear();
     this.userAgentCacheLoaded = false;
     this.sessionMetadataCache.allAgents = null;
+    this.sessionMetadataCache.allAgentsLightweight = null;
     this.sessionMetadataCache.byAgent.clear();
+    this.sessionMetadataCache.byAgentLightweight.clear();
     this.conversationSummaryCache.clear();
     this.conversationCache.clear();
     verboseLog('🧹 [SessionHistoryService] Cache cleared');

@@ -122,6 +122,19 @@ interface ChallengeVerificationContext {
   encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
 }
 
+interface SilentSessionCreationContext {
+  userEmail: string;
+  deviceFingerprint: string;
+  deviceLabel?: string | null;
+  userAgent?: string | null;
+  userAgentSummary?: string | null;
+  ipAddress?: string | null;
+  signingPublicKey?: string | null;
+  signingKeyAlgorithm?: SigningKeyAlgorithm | null;
+  encryptionPublicKey: string;
+  encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
+}
+
 export interface EncryptedPayloadEnvelope {
   _aglitEncrypted: true;
   algorithm: typeof ENCRYPTED_PAYLOAD_ALGORITHM;
@@ -164,6 +177,102 @@ export class RemoteSessionService {
     this.nonceCleanupTimer = setInterval(() => {
       this.cleanupExpiredNonces();
     }, NONCE_CLEANUP_INTERVAL_MS);
+  }
+
+  private async mintSession(
+    context: SilentSessionCreationContext
+  ): Promise<RemoteChallengeVerificationResult> {
+    const normalizedEmail = this.normalizeEmail(context.userEmail);
+    const encryptionKeyAlgorithm: EncryptionKeyAlgorithm =
+      context.encryptionKeyAlgorithm ?? 'ECDH-P256';
+
+    if (!context.encryptionPublicKey || context.encryptionPublicKey.trim().length === 0) {
+      return {
+        success: false,
+        reason: 'encryption_key_missing',
+        message: 'Encryption public key is required.',
+      };
+    }
+
+    if (!this.isValidEncryptionPublicKey(context.encryptionPublicKey, encryptionKeyAlgorithm)) {
+      return {
+        success: false,
+        reason: 'encryption_key_invalid',
+        message: 'Invalid encryption public key provided.',
+      };
+    }
+
+    const nowIso = this.now();
+    const serverEncryptionKeys = this.generateServerEncryptionKeyPair(encryptionKeyAlgorithm);
+
+    for (const session of this.sessions.values()) {
+      if (
+        session.userEmail === normalizedEmail &&
+        session.deviceFingerprint === context.deviceFingerprint &&
+        session.status === 'active'
+      ) {
+        session.status = 'revoked';
+        session.revokedAt = nowIso;
+      }
+    }
+
+    const token = this.generateSessionToken();
+    const sessionId = randomUUID();
+    const summary =
+      this.inferUserAgentSummary(context.userAgent) ?? context.userAgentSummary ?? null;
+    const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? null;
+    const normalizedIp = this.normalizeIpAddress(context.ipAddress ?? null);
+    const location = this.lookupLocationForIp(normalizedIp);
+
+    let validatedSigningKey: string | null = null;
+    let validatedKeyAlgorithm: SigningKeyAlgorithm | null = null;
+    if (context.signingPublicKey) {
+      const algorithm = context.signingKeyAlgorithm ?? 'Ed25519';
+      if (this.isValidSigningPublicKey(context.signingPublicKey, algorithm)) {
+        validatedSigningKey = context.signingPublicKey;
+        validatedKeyAlgorithm = algorithm;
+      } else {
+        console.warn('⚠️ [RemoteSessionService] Invalid signing public key provided, ignoring');
+      }
+    }
+
+    const session: StoredSession = {
+      sessionId,
+      userEmail: normalizedEmail,
+      deviceFingerprint: context.deviceFingerprint,
+      deviceLabel: this.buildDeviceLabel(context.deviceLabel ?? summary),
+      userAgent: sanitizedUA,
+      userAgentSummary: summary,
+      ipAddress: normalizedIp ?? null,
+      location,
+      createdAt: nowIso,
+      lastAccessedAt: nowIso,
+      expiresAt: this.calculateSessionExpiry(),
+      revokedAt: null,
+      status: 'active',
+      tokenHash: this.hash(token),
+      signingPublicKey: validatedSigningKey,
+      signingKeyAlgorithm: validatedKeyAlgorithm,
+      encryptionPublicKey: context.encryptionPublicKey,
+      encryptionServerPublicKey: serverEncryptionKeys.publicKey,
+      encryptionServerPrivateKey: serverEncryptionKeys.privateKey,
+      encryptionKeyAlgorithm,
+    };
+
+    this.applyIpMetadata(session, normalizedIp);
+    this.sessions.set(session.sessionId, session);
+    this.markDirty();
+    await this.persistState();
+    this.emitSummaryUpdate();
+
+    return {
+      success: true,
+      sessionToken: token,
+      session: this.toClientSession(session),
+      signingKeyRegistered: Boolean(validatedSigningKey),
+      encryptionKeyRegistered: true,
+      serverEncryptionPublicKey: serverEncryptionKeys.publicKey,
+    };
   }
 
   /**
@@ -740,105 +849,30 @@ export class RemoteSessionService {
       };
     }
 
-    if (!context.encryptionPublicKey || context.encryptionPublicKey.trim().length === 0) {
-      return {
-        success: false,
-        reason: 'encryption_key_missing',
-        message: 'Encryption public key is required.',
-      };
-    }
-
-    const encryptionKeyAlgorithm: EncryptionKeyAlgorithm =
-      context.encryptionKeyAlgorithm ?? 'ECDH-P256';
-
-    if (!this.isValidEncryptionPublicKey(context.encryptionPublicKey, encryptionKeyAlgorithm)) {
-      return {
-        success: false,
-        reason: 'encryption_key_invalid',
-        message: 'Invalid encryption public key provided.',
-      };
-    }
-
     // Successful verification
     challenge.status = 'verified';
     challenge.verifiedAt = this.now();
     challenge.code = null;
-    const serverEncryptionKeys = this.generateServerEncryptionKeyPair(encryptionKeyAlgorithm);
-
-    // Revoke any existing active sessions for the same device fingerprint
-    for (const session of this.sessions.values()) {
-      if (
-        session.userEmail === normalizedEmail &&
-        session.deviceFingerprint === challenge.deviceFingerprint &&
-        session.status === 'active'
-      ) {
-        session.status = 'revoked';
-        session.revokedAt = challenge.verifiedAt;
-      }
-    }
-
-    const token = this.generateSessionToken();
-    const sessionId = randomUUID();
-    const nowIso = this.now();
-    const summary = this.inferUserAgentSummary(context.userAgent) ?? challenge.userAgentSummary;
-    const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? challenge.userAgent ?? null;
-    const normalizedIp = this.normalizeIpAddress(context.ipAddress ?? challenge.ipAddress ?? null);
-    const location = this.lookupLocationForIp(normalizedIp);
-
-    // Validate signing public key if provided
-    let validatedSigningKey: string | null = null;
-    let validatedKeyAlgorithm: SigningKeyAlgorithm | null = null;
-    if (context.signingPublicKey) {
-      const algorithm = context.signingKeyAlgorithm ?? 'Ed25519';
-      if (this.isValidSigningPublicKey(context.signingPublicKey, algorithm)) {
-        validatedSigningKey = context.signingPublicKey;
-        validatedKeyAlgorithm = algorithm;
-        console.log(
-          `🔐 [RemoteSessionService] Registered ${algorithm} signing key for session ${sessionId}`
-        );
-      } else {
-        console.warn(`⚠️ [RemoteSessionService] Invalid signing public key provided, ignoring`);
-      }
-    }
-
-    const session: StoredSession = {
-      sessionId,
+    return this.mintSession({
       userEmail: normalizedEmail,
       deviceFingerprint: challenge.deviceFingerprint,
-      deviceLabel: this.buildDeviceLabel(challenge.deviceLabel ?? summary),
-      userAgent: sanitizedUA,
-      userAgentSummary: summary ?? challenge.userAgentSummary ?? null,
-      ipAddress: normalizedIp ?? null,
-      location,
-      createdAt: nowIso,
-      lastAccessedAt: nowIso,
-      expiresAt: this.calculateSessionExpiry(),
-      revokedAt: null,
-      status: 'active',
-      tokenHash: this.hash(token),
-      signingPublicKey: validatedSigningKey,
-      signingKeyAlgorithm: validatedKeyAlgorithm,
+      deviceLabel: challenge.deviceLabel ?? challenge.userAgentSummary,
+      userAgent: context.userAgent ?? challenge.userAgent,
+      userAgentSummary: challenge.userAgentSummary,
+      ipAddress: context.ipAddress ?? challenge.ipAddress,
+      signingPublicKey: context.signingPublicKey,
+      signingKeyAlgorithm: context.signingKeyAlgorithm,
       encryptionPublicKey: context.encryptionPublicKey,
-      encryptionServerPublicKey: serverEncryptionKeys.publicKey,
-      encryptionServerPrivateKey: serverEncryptionKeys.privateKey,
-      encryptionKeyAlgorithm,
-    };
+      encryptionKeyAlgorithm: context.encryptionKeyAlgorithm,
+    });
+  }
 
-    this.applyIpMetadata(session, normalizedIp);
-
-    this.sessions.set(session.sessionId, session);
-    this.markDirty();
-    await this.persistState();
-    this.emitSummaryUpdate();
-
-    return {
-      success: true,
-      sessionToken: token,
-      session: this.toClientSession(session),
-      signingKeyRegistered: Boolean(validatedSigningKey),
-      encryptionKeyRegistered: true,
-      serverEncryptionPublicKey: serverEncryptionKeys.publicKey,
-    };
+  async createSessionForAuthenticatedDevice(
+    context: SilentSessionCreationContext
+  ): Promise<RemoteChallengeVerificationResult> {
+    await this.ensureInitialized();
+    await this.cleanupExpiredEntries();
+    return this.mintSession(context);
   }
 
   /**

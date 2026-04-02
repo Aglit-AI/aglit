@@ -1701,17 +1701,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           });
         }
 
-        const twoFactorRequired = await resolveTwoFactorRequirement();
-        if (!twoFactorRequired) {
-          return response.json({
-            authenticated: true,
-            requiresTwoFactor: false,
-            sessionId: null,
-            sessionToken: null,
-            challenge: null,
-          });
-        }
-
         const body = (req.body ?? {}) as {
           challengeId?: string;
           code?: string;
@@ -1725,26 +1714,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           encryptionPublicKey?: string;
         };
 
+        const twoFactorRequired = await resolveTwoFactorRequirement();
         const rawChallengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : '';
         const rawCode = typeof body.code === 'string' ? body.code.trim() : '';
-        if (!rawChallengeId) {
-          return response.status(400).json({
-            authenticated: false,
-            requiresTwoFactor: true,
-            reason: 'challenge_not_found',
-            message: 'challengeId is required',
-          });
-        }
-
-        if (!rawCode) {
-          return response.status(400).json({
-            authenticated: false,
-            requiresTwoFactor: true,
-            reason: 'invalid_code',
-            message: 'A 6-digit two-factor code is required.',
-          });
-        }
-
         const rawEncryptionPublicKey =
           typeof body.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
         if (!rawEncryptionPublicKey) {
@@ -1778,6 +1750,90 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           } else {
             signingKeyAlgorithm = 'Ed25519';
           }
+        }
+
+        if (!rawChallengeId && !rawCode) {
+          if (twoFactorRequired) {
+            return response.status(401).json({
+              authenticated: false,
+              requiresTwoFactor: true,
+              reason: 'challenge_required',
+              message: 'Verification code required for this computer.',
+            });
+          }
+
+          const clientInstanceId =
+            typeof body.clientInstanceId === 'string' && body.clientInstanceId.trim().length > 0
+              ? body.clientInstanceId.trim()
+              : getClientInstanceId(remoteReq);
+          const fingerprint = remoteSessionService.computeDeviceFingerprint(
+            remoteReq.remoteUser.email,
+            req.get('user-agent') ?? undefined,
+            clientInstanceId
+          );
+          const verification = await remoteSessionService.createSessionForAuthenticatedDevice({
+            userEmail: remoteReq.remoteUser.email,
+            deviceFingerprint: fingerprint,
+            deviceLabel: body.deviceLabel ?? getDeviceLabel(remoteReq),
+            userAgent: req.get('user-agent') ?? undefined,
+            ipAddress: clientIp,
+            signingPublicKey: rawSigningPublicKey,
+            signingKeyAlgorithm: rawSigningPublicKey ? signingKeyAlgorithm : undefined,
+            encryptionPublicKey: rawEncryptionPublicKey,
+            encryptionKeyAlgorithm: 'ECDH-P256',
+          });
+
+          if (verification.success && verification.sessionToken && verification.session) {
+            const host = req.get('Host') ?? undefined;
+            RemoteAccessChatPageService.setRemoteSessionCookie(
+              response,
+              verification.sessionToken,
+              host
+            );
+            if (verification.session.encryptionServerPublicKey) {
+              response.setHeader(
+                HEADER_SERVER_ENCRYPTION_KEY,
+                verification.session.encryptionServerPublicKey
+              );
+              ensureExposedHeaders(response, [HEADER_SERVER_ENCRYPTION_KEY, 'X-Aglit-Encrypted']);
+            }
+
+            return response.json({
+              authenticated: true,
+              requiresTwoFactor: false,
+              sessionId: verification.session.sessionId,
+              sessionToken: verification.sessionToken,
+              challenge: null,
+              signingKeyRegistered: Boolean(verification.session.signingPublicKey),
+              encryptionKeyRegistered: Boolean(verification.session.encryptionPublicKey),
+              serverEncryptionPublicKey: verification.session.encryptionServerPublicKey,
+            });
+          }
+
+          return response.status(400).json({
+            authenticated: false,
+            requiresTwoFactor: false,
+            reason: verification.reason ?? 'session_bootstrap_failed',
+            message: verification.message ?? 'Unable to bootstrap encryption keys.',
+          });
+        }
+
+        if (!rawChallengeId) {
+          return response.status(400).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'challenge_not_found',
+            message: 'challengeId is required',
+          });
+        }
+
+        if (!rawCode) {
+          return response.status(400).json({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'invalid_code',
+            message: 'A 6-digit two-factor code is required.',
+          });
         }
 
         const verification = await remoteSessionService.verifyChallenge({
@@ -2060,17 +2116,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     console.log(`💬 [UserChat] Chat page request from: ${host}`);
 
     try {
-      const rawWorkspaceId =
-        typeof req.query?.workspaceId === 'string' ? req.query.workspaceId : '';
-      const requestedWorkspaceId = rawWorkspaceId.trim();
-      const rawAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : '';
-      const explicitAgentId = rawAgentId.trim();
-      if (requestedWorkspaceId && !explicitAgentId) {
-        const originalUrl = req.originalUrl || req.url || '';
-        const workspaceUrl = originalUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/workspaces');
-        return res.redirect(307, workspaceUrl);
-      }
-
       const agentId = req.agentId!;
       const agent = req.agent!;
       const { chatConfig, fullAgentConfig } =
@@ -2363,8 +2408,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         console.error('❌ [UserChat] Failed to proxy home personalization:', error);
         res.status(500).json({
           success: false,
-          error:
-            error instanceof Error ? error.message : 'Failed to fetch home personalization',
+          error: error instanceof Error ? error.message : 'Failed to fetch home personalization',
         });
       }
     })

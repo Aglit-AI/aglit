@@ -243,12 +243,17 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       return null;
     }
     const trimmedRaw = raw.trim();
+    if (trimmedRaw.startsWith('assets/') && normalizedWorkspaceId) {
+      return getScopedPackageResourceUrl(
+        buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
+        normalizedWorkspaceId
+      );
+    }
     if (
       /^https?:\/\//i.test(trimmedRaw) ||
       trimmedRaw.startsWith('/') ||
       trimmedRaw.startsWith('./') ||
-      trimmedRaw.startsWith('../') ||
-      trimmedRaw.startsWith('assets/')
+      trimmedRaw.startsWith('../')
     ) {
       return trimmedRaw;
     }
@@ -384,7 +389,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               : isApiKeyRemoteMode
                 ? {}
                 : { ...getRemoteUserAuthHeaders() },
-          body: { apiKey: trimmedKey, cryptoEnabled: routeScope !== 'workspace' },
+          body: { apiKey: trimmedKey, cryptoEnabled: true },
           credentials: 'include',
         });
         setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));
@@ -399,7 +404,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         if (response.ok) {
           if (responseBody?.sessionId && typeof responseBody.sessionId === 'string') {
             setPublicChatAuthSessionId(responseBody.sessionId);
-            if (routeScope !== 'workspace' && responseBody.cryptoEnabled) {
+            if (responseBody.cryptoEnabled) {
               await storeApiKey(responseBody.sessionId, trimmedKey);
             }
           }

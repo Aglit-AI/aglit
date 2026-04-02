@@ -430,7 +430,12 @@ const getRequestedSessionId = (req: RemoteAccessRequest): string | null => {
 const isWorkspaceScopedRequest = (req: RemoteAccessRequest): boolean => {
   const baseUrl = typeof req.baseUrl === 'string' ? req.baseUrl : '';
   const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : '';
-  return baseUrl.startsWith('/workspaces') || originalUrl.startsWith('/workspaces');
+  return (
+    baseUrl.startsWith('/workspaces') ||
+    originalUrl.startsWith('/workspaces') ||
+    baseUrl.startsWith('/remote-access/workspaces') ||
+    originalUrl.startsWith('/remote-access/workspaces')
+  );
 };
 
 const normalizeComparable = (value: unknown): string | null => {
@@ -903,6 +908,7 @@ const getSingleAllowedEmailDomain = (patterns: string[]): string | null => {
 
 const getTrustedOAuthEmail = (req: RemoteAccessRequest): string | null => {
   const candidates = [
+    req.remoteUser?.email,
     req.headers['x-aglit-user-email'],
     req.headers['x-cloudflare-oauth-email'],
     req.headers['cf-access-authenticated-user-email'],
@@ -939,10 +945,6 @@ const ensurePublicRouteAuth = async (
   res: Response,
   chatConfig: RemoteAccessChatConfig | null | undefined
 ): Promise<PublicRouteAuthResult | null> => {
-  const workspaceAuthenticatedEmail =
-    isWorkspaceScopedRequest(req) && typeof req.remoteUser?.email === 'string'
-      ? req.remoteUser.email.trim().toLowerCase()
-      : null;
   const agentId = req.agentId!;
   const host = req.get('Host') ?? undefined;
   const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
@@ -957,17 +959,6 @@ const ensurePublicRouteAuth = async (
     keyHint,
     aglitAccess: sessionAglitAccess,
   } = await resolveSessionApiKey(req, res);
-
-  if (workspaceAuthenticatedEmail) {
-    req.headers['x-aglit-user-email'] = workspaceAuthenticatedEmail;
-    return {
-      authMode: 'email',
-      apiKey: null,
-      authenticatedEmail: workspaceAuthenticatedEmail,
-      sessionId: null,
-      aglitAccess: sessionAglitAccess ?? referenceAccess ?? null,
-    };
-  }
 
   if (apiKey) {
     const validation = await validatePublicRuntimeApiKey(
@@ -1176,9 +1167,8 @@ export function createRemoteAccessScopedChatRouters(
   const pageScope = options.scope ?? 'public';
   const isWorkspaceScope = pageScope === 'workspace';
   const shouldEnforceSessionOwner = pageScope !== 'workspace';
-  const scopedPublicChatCryptoMiddleware: NextFunction | RequestHandler = isWorkspaceScope
-    ? (_req: Request, _res: Response, next: NextFunction) => next()
-    : publicChatCryptoMiddleware;
+  const scopedPublicChatCryptoMiddleware: NextFunction | RequestHandler =
+    publicChatCryptoMiddleware;
   const staticRouter = Router();
   const apiRouter = Router();
 
@@ -1321,29 +1311,13 @@ export function createRemoteAccessScopedChatRouters(
           | undefined;
         const rawApiKey = body?.apiKey;
         const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
-        const cryptoEnabled = !isWorkspaceScope && body?.cryptoEnabled === true;
+        const cryptoEnabled = body?.cryptoEnabled === true;
         const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
         const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
           req,
           chatConfig,
           body ?? null
         );
-        const workspaceAuthenticatedEmail =
-          isWorkspaceScope && typeof req.remoteUser?.email === 'string'
-            ? req.remoteUser.email.trim().toLowerCase()
-            : null;
-
-        if (workspaceAuthenticatedEmail && !apiKey) {
-          return res.status(201).json({
-            authenticated: true,
-            authMode: 'email',
-            requiresApiKey: false,
-            requiresEmail: false,
-            authenticatedEmail: workspaceAuthenticatedEmail,
-            aglitAccess: referenceAccess,
-          });
-        }
-
         if (authMode === 'email' && !apiKey) {
           const trustedOAuthEmail = getTrustedOAuthEmail(req);
           if (
@@ -1362,7 +1336,7 @@ export function createRemoteAccessScopedChatRouters(
               authenticated: true,
               authMode,
               requiresApiKey: false,
-              requiresEmail: true,
+              requiresEmail: false,
               sessionId,
               expiresAt,
               authenticatedEmail: trustedOAuthEmail,
@@ -1441,7 +1415,7 @@ export function createRemoteAccessScopedChatRouters(
             authenticated: true,
             authMode,
             requiresApiKey: false,
-            requiresEmail: true,
+            requiresEmail: false,
             sessionId,
             expiresAt,
             authenticatedEmail: normalizedEmail,
@@ -1512,10 +1486,6 @@ export function createRemoteAccessScopedChatRouters(
           req,
           chatConfig
         );
-        const workspaceAuthenticatedEmail =
-          isWorkspaceScope && typeof req.remoteUser?.email === 'string'
-            ? req.remoteUser.email.trim().toLowerCase()
-            : null;
         const maybeAttachRequestedSessionOwnerToken = async (
           payload: Record<string, unknown>,
           auth: PublicRouteAuthResult
@@ -1538,32 +1508,7 @@ export function createRemoteAccessScopedChatRouters(
           };
         };
 
-        if (workspaceAuthenticatedEmail) {
-          const payload = await maybeAttachRequestedSessionOwnerToken(
-            {
-              authenticated: true,
-              authMode: 'email',
-              requiresApiKey: false,
-              requiresEmail: false,
-              authenticatedEmail: workspaceAuthenticatedEmail,
-              aglitAccess: referenceAccess,
-            },
-            {
-              authMode: 'email',
-              apiKey: null,
-              authenticatedEmail: workspaceAuthenticatedEmail,
-              sessionId: null,
-              aglitAccess: referenceAccess,
-            }
-          );
-          return res.json(payload);
-        }
-
-        const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
-        const cookieSessionId =
-          typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
-            ? cookieSessionIdRaw.trim()
-            : null;
+        const cookieSessionId = getPublicChatSessionIdFromRequest(req);
 
         if (!cookieSessionId) {
           const headerApiKey =
@@ -1579,7 +1524,7 @@ export function createRemoteAccessScopedChatRouters(
             );
             if (validation.isValid) {
               const created = remoteAccessService.createPublicChatSession(agentId, headerApiKey, {
-                cryptoEnabled: !isWorkspaceScope,
+                cryptoEnabled: true,
                 aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
               });
               RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
@@ -1626,7 +1571,7 @@ export function createRemoteAccessScopedChatRouters(
                   authenticated: true,
                   authMode,
                   requiresApiKey: false,
-                  requiresEmail: true,
+                  requiresEmail: false,
                   expiresAt,
                   sessionId,
                   authenticatedEmail: trustedOAuthEmail,
@@ -1713,6 +1658,14 @@ export function createRemoteAccessScopedChatRouters(
             session.authMode !== 'email' ||
             !isAllowedEmailForPatterns(sessionEmail, allowedEmailPatterns)
           ) {
+            console.warn('[PublicChat] Email session invalid during auth validation', {
+              agentId,
+              sessionIdPreview: cookieSessionId.slice(0, 12),
+              sessionAuthMode: session.authMode,
+              sessionEmail,
+              allowedEmailPatterns,
+              workspaceId: session.aglitAccess?.workspaceId ?? referenceAccess?.workspaceId ?? null,
+            });
             remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
             RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
             return res.status(401).json({
@@ -1728,7 +1681,7 @@ export function createRemoteAccessScopedChatRouters(
               authenticated: true,
               authMode,
               requiresApiKey: false,
-              requiresEmail: true,
+              requiresEmail: false,
               expiresAt: session.expiresAt,
               sessionId: cookieSessionId,
               authenticatedEmail: sessionEmail,
@@ -1777,20 +1730,13 @@ export function createRemoteAccessScopedChatRouters(
           req,
           chatConfig
         );
-        const workspaceAuthenticatedEmail =
-          isWorkspaceScope && typeof req.remoteUser?.email === 'string'
-            ? req.remoteUser.email.trim().toLowerCase()
-            : null;
-
         const { apiKey, sessionId } = await resolveSessionApiKey(req, res);
         const session = sessionId
           ? getRemoteAccessService().validatePublicChatSession(agentId, sessionId)
           : null;
         let aglitAccess: AglitReferenceAccess | null = referenceAccess;
 
-        if (workspaceAuthenticatedEmail) {
-          aglitAccess = referenceAccess;
-        } else if (authMode === 'api_key' && apiKey) {
+        if (authMode === 'api_key' && apiKey) {
           const validation = await validatePublicRuntimeApiKey(
             agentId,
             apiKey,
@@ -3488,7 +3434,7 @@ export function createRemoteAccessScopedChatRouters(
   // ============================================================================
   addRemoteCameraRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
-    cryptoMiddleware: isWorkspaceScope ? undefined : publicChatCryptoMiddleware,
+    cryptoMiddleware: publicChatCryptoMiddleware,
     validateSessionOwner: requireSessionOwnerForScope,
     logPrefix: 'PublicChat',
     getAgentId: req => req.agentId,
@@ -3575,7 +3521,7 @@ export function createRemoteAccessScopedChatRouters(
 
   addRemoteDesktopWebRtcRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
-    cryptoMiddleware: isWorkspaceScope ? undefined : publicChatCryptoMiddleware,
+    cryptoMiddleware: publicChatCryptoMiddleware,
     validateSessionOwner: requireSessionOwnerForScope,
     logPrefix: 'PublicChat',
   });
@@ -3585,7 +3531,7 @@ export function createRemoteAccessScopedChatRouters(
   // ============================================================================
   addVoiceRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
-    cryptoMiddleware: isWorkspaceScope ? undefined : publicChatCryptoMiddleware,
+    cryptoMiddleware: publicChatCryptoMiddleware,
     logPrefix: 'PublicChat',
     getAgentId: req => req.agentId,
   });
@@ -3595,7 +3541,7 @@ export function createRemoteAccessScopedChatRouters(
   // ============================================================================
   addMimicRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
-    cryptoMiddleware: isWorkspaceScope ? undefined : publicChatCryptoMiddleware,
+    cryptoMiddleware: publicChatCryptoMiddleware,
     logPrefix: 'PublicChat',
     getAgentId: req => req.agentId,
   });

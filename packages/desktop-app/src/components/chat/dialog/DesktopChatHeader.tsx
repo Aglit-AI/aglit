@@ -63,6 +63,7 @@ type DesktopChatHeaderBarProps = {
   onOpenIntelligenceDialog?: () => void;
   onReportIssue?: () => void;
   onCloseWindow?: () => void;
+  suppressBorder?: boolean;
 };
 
 const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
@@ -97,6 +98,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onOpenIntelligenceDialog,
   onReportIssue,
   onCloseWindow,
+  suppressBorder = false,
 }: DesktopChatHeaderBarProps) {
   const { t } = useTypedTranslation();
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -281,7 +283,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 
   return (
     <header
-      className={`relative flex-none border-b ${headerBackgroundClass} transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
+      className={`relative flex-none ${suppressBorder ? 'border-b-0' : 'border-b'} ${headerBackgroundClass} transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
       data-chat-dialog-header="true"
       style={dragStyle}
     >
@@ -618,6 +620,7 @@ export function DesktopChatHeader({
   onOpenSettings: externalOpenSettings,
   onReportIssue,
   onCloseWindow,
+  suppressBorder = false,
   onOpenComputer,
   computerDisabled,
   computerActive,
@@ -837,6 +840,7 @@ export function DesktopChatHeader({
         onOpenIntelligenceDialog={() => setActiveAgentDialog('intelligence')}
         onReportIssue={onReportIssue}
         onCloseWindow={handleCloseWindow}
+        suppressBorder={suppressBorder}
       />
 
       <AgentMemoryDialog

@@ -7,8 +7,24 @@ jest.mock('tsyringe', () => ({
       if (token?.name === 'DesktopAppProfileService' || token === 'DesktopAppProfileService') {
         return { listProfiles: jest.fn() };
       }
+      if (token?.name === 'SystemSettingsService' || token === 'SystemSettingsService') {
+        return { isAnywhereAccessTwoFactorRequired: jest.fn(async () => false) };
+      }
       if (token?.name === 'RemoteSessionService' || token === 'RemoteSessionService') {
-        return { encryptPayloadWithKey: jest.fn((_key: string, payload: any) => payload) };
+        return {
+          encryptPayloadWithKey: jest.fn((_key: string, payload: any) => payload),
+          computeDeviceFingerprint: jest.fn(() => 'fingerprint-1'),
+          createSessionForAuthenticatedDevice: jest.fn(async () => ({
+            success: true,
+            sessionToken: 'token-1',
+            session: {
+              sessionId: 'session-1',
+              signingPublicKey: 'signing-key',
+              encryptionPublicKey: 'enc-key',
+              encryptionServerPublicKey: 'server-key',
+            },
+          })),
+        };
       }
       if (token?.name === 'ChatHistoryService' || token === 'ChatHistoryService') {
         return { getConversationById: jest.fn(async () => null) };
@@ -83,5 +99,61 @@ describe('remote-access-user-chat-router', () => {
     expect(activeIndex).toBeGreaterThan(-1);
     expect(sessionIndex).toBeGreaterThan(-1);
     expect(activeIndex).toBeLessThan(sessionIndex);
+  });
+
+  it('supports silent session bootstrap on POST /chats/auth when 2FA is disabled', async () => {
+    const { apiRouter } = createRemoteAccessUserChatRouters();
+    const routeLayer = apiRouter.stack.find(
+      (layer: any) => layer?.route?.path === '/chats/auth' && layer?.route?.methods?.post
+    );
+    expect(routeLayer).toBeTruthy();
+
+    const handler = routeLayer.route.stack[1].handle;
+    const req: any = {
+      body: {
+        deviceLabel: 'My iPhone',
+        clientInstanceId: 'client-1',
+        signingPublicKey: 'public-signing-key',
+        signingKeyAlgorithm: 'Ed25519',
+        encryptionPublicKey: 'public-encryption-key',
+      },
+      get: (name: string) => {
+        if (name === 'Host') return 'localhost:49218';
+        if (name === 'user-agent') return 'jest';
+        return undefined;
+      },
+      remoteUser: { email: 'user@example.com' },
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+    };
+    const res: any = {
+      statusCode: 200,
+      headers: new Map<string, string>(),
+      setHeader(name: string, value: string) {
+        this.headers.set(name, value);
+      },
+      getHeader(name: string) {
+        return this.headers.get(name);
+      },
+      status(code: number) {
+        this.statusCode = code;
+        return this;
+      },
+      json(payload: any) {
+        this.body = payload;
+        return this;
+      },
+    };
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({
+      authenticated: true,
+      requiresTwoFactor: false,
+      sessionId: 'session-1',
+      sessionToken: 'token-1',
+      serverEncryptionPublicKey: 'server-key',
+    });
   });
 });

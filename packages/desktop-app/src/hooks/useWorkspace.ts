@@ -11,6 +11,7 @@ import {
 import {
   getApiUrl,
   getDesktopDirectUrl,
+  getPublicChatAuthSessionId,
   getPublicRuntimeApiKey,
   getRemoteUserAuthHeaders,
 } from '@/config/api';
@@ -592,7 +593,12 @@ const buildRemotePublicApiCandidateUrls = (path: string): string[] => {
 const getDirectRemoteFetchHeaders = (): Record<string, string> => {
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...getRemoteUserAuthHeaders(),
   };
+  const publicChatSessionId = getPublicChatAuthSessionId();
+  if (publicChatSessionId) {
+    headers['x-aglit-public-chat-session'] = publicChatSessionId;
+  }
   if (typeof window === 'undefined') {
     return headers;
   }
@@ -604,10 +610,7 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
     }
     return headers;
   }
-  return {
-    ...headers,
-    ...getRemoteUserAuthHeaders(),
-  };
+  return headers;
 };
 
 type ReferenceScopeFilterPayload = {
@@ -753,9 +756,10 @@ const loadDirectRemoteCompanyRoles = async (): Promise<CompanyRoleRecord[] | nul
           continue;
         }
         sawSuccessfulResponse = true;
-        const payload = (await response.json().catch(() => null)) as
-          | { success?: boolean; roles?: unknown }
-          | null;
+        const payload = (await response.json().catch(() => null)) as {
+          success?: boolean;
+          roles?: unknown;
+        } | null;
         return normalizeCompanyRoles(payload?.roles);
       } catch {
         continue;
@@ -793,10 +797,9 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       const accessibleCompanyRoles = applyAccessibleRoleFiltering
         ? await loadDirectRemoteCompanyRoles()
         : null;
-      const filteredReferences =
-        accessibleCompanyRoles
-          ? filterReferencesForAccessibleCompanyRoles(remoteReferences ?? [], accessibleCompanyRoles)
-          : remoteReferences ?? [];
+      const filteredReferences = accessibleCompanyRoles
+        ? filterReferencesForAccessibleCompanyRoles(remoteReferences ?? [], accessibleCompanyRoles)
+        : (remoteReferences ?? []);
       return dedupeReferencesByIdForSourceMode(filteredReferences, sourceMode);
     }
     const searchParams = new URLSearchParams();

@@ -456,7 +456,13 @@ export async function createApp(
     })
   );
 
-  app.use(express.json({ limit: '50mb' }));
+  const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
+    if (buf.length > 0) {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    }
+  };
+
+  app.use(express.json({ limit: '50mb', verify: captureRawBody }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
   // CSRF middleware

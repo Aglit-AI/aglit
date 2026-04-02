@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { BriefcaseBusiness, Laptop, Lock, Plus, RefreshCw, ShieldX } from 'lucide-react';
 
@@ -220,10 +220,7 @@ const buildScopeKey = (scope: AvailableScopeDescriptor): string =>
     scope.teamId ?? '',
   ].join('::');
 
-const buildScopeLabel = (
-  scope: AvailableScopeDescriptor,
-  t: TypedTFunction
-): string => {
+const buildScopeLabel = (scope: AvailableScopeDescriptor, t: TypedTFunction): string => {
   if (scope.scopeType === 'company') {
     return t('security.companyDevices.scopeLabelCompany', { companyId: scope.companyId });
   }
@@ -240,10 +237,7 @@ const buildScopeLabel = (
   });
 };
 
-const buildScopeSummary = (
-  scope: AvailableScopeDescriptor,
-  t: TypedTFunction
-): string => {
+const buildScopeSummary = (scope: AvailableScopeDescriptor, t: TypedTFunction): string => {
   if (scope.scopeType === 'company') {
     return t('security.companyDevices.scopeSummaryCompany', { companyId: scope.companyId });
   }
@@ -253,7 +247,9 @@ const buildScopeSummary = (
   return t('security.companyDevices.scopeSummaryTeam', { scopeId: scope.scopeId });
 };
 
-const buildScopeTag = (scope: AvailableScopeDescriptor): NonNullable<BaseListItem['tags']>[number] => {
+const buildScopeTag = (
+  scope: AvailableScopeDescriptor
+): NonNullable<BaseListItem['tags']>[number] => {
   if (scope.scopeType === 'company') {
     return {
       id: `scope-company:${scope.companyId}`,
@@ -281,7 +277,9 @@ const buildDeviceDescription = (
   const parts = [device.ownerEmail, device.registeredByEmail].filter(
     (value, index, array): value is string => Boolean(value) && array.indexOf(value) === index
   );
-  return parts.length > 0 ? [registrationLabel, ...parts].join(' · ') : registrationLabel || fallbackText;
+  return parts.length > 0
+    ? [registrationLabel, ...parts].join(' · ')
+    : registrationLabel || fallbackText;
 };
 
 const deriveVisibleCompanyIds = (input: {
@@ -495,7 +493,10 @@ function CompanyDeviceOverviewTab({ item }: { item: CompanyDeviceListItem }) {
                     : t('security.companyDevices.enabled')
                 }
               />
-              <InfoRow label={t('security.companyDevices.owner')} value={device.ownerEmail || '—'} />
+              <InfoRow
+                label={t('security.companyDevices.owner')}
+                value={device.ownerEmail || '—'}
+              />
               <InfoRow
                 label={t('security.companyDevices.registeredBy')}
                 value={device.registeredByEmail || '—'}
@@ -510,7 +511,10 @@ function CompanyDeviceOverviewTab({ item }: { item: CompanyDeviceListItem }) {
               />
               <InfoRow label={t('security.companyDevices.company')} value={scope.companyId} />
               {scope.organizationId ? (
-                <InfoRow label={t('security.companyDevices.organization')} value={scope.organizationId} />
+                <InfoRow
+                  label={t('security.companyDevices.organization')}
+                  value={scope.organizationId}
+                />
               ) : null}
               {scope.teamId ? (
                 <InfoRow label={t('security.companyDevices.team')} value={scope.teamId} />
@@ -525,9 +529,18 @@ function CompanyDeviceOverviewTab({ item }: { item: CompanyDeviceListItem }) {
         description={t('security.companyDevices.timelineDescription')}
       >
         <div className="grid gap-4 sm:grid-cols-3">
-          <InfoRow label={t('security.companyDevices.registered')} value={formatDateTime(device.registeredAt)} />
-          <InfoRow label={t('security.companyDevices.updated')} value={formatDateTime(device.lastUpdated)} />
-          <InfoRow label={t('security.companyDevices.lastSeen')} value={formatDateTime(device.lastSeen)} />
+          <InfoRow
+            label={t('security.companyDevices.registered')}
+            value={formatDateTime(device.registeredAt)}
+          />
+          <InfoRow
+            label={t('security.companyDevices.updated')}
+            value={formatDateTime(device.lastUpdated)}
+          />
+          <InfoRow
+            label={t('security.companyDevices.lastSeen')}
+            value={formatDateTime(device.lastSeen)}
+          />
         </div>
       </DetailSectionCard>
     </div>
@@ -573,7 +586,7 @@ function CompanyDevicesPageContent({
   const [registerScopeKey, setRegisterScopeKey] = useState('');
   const [workspaceUrlDialogOpen, setWorkspaceUrlDialogOpen] = useState(false);
   const [workspaceIdDraft, setWorkspaceIdDraft] = useState('');
-  const [workspaceHashDraft, setWorkspaceHashDraft] = useState('');
+  const [workspaceDeviceIdDraft, setWorkspaceDeviceIdDraft] = useState('');
   const [workspaceSubdomainDraft, setWorkspaceSubdomainDraft] = useState('');
   const [workspaceUrlResult, setWorkspaceUrlResult] = useState<string | null>(null);
   const [workspaceUrlError, setWorkspaceUrlError] = useState<string | null>(null);
@@ -758,7 +771,9 @@ function CompanyDevicesPageContent({
               path: `/oauth/company/overview?companyId=${encodeURIComponent(companyId)}&limit=50`,
             });
             if (!response?.success) {
-              throw new Error(response?.error || t('security.companyDevices.failedCompanyOverview'));
+              throw new Error(
+                response?.error || t('security.companyDevices.failedCompanyOverview')
+              );
             }
             return {
               companyId,
@@ -920,7 +935,9 @@ function CompanyDevicesPageContent({
       await refreshAllData();
     } catch (err) {
       console.error('Failed to register device override:', err);
-      setRegisterError(err instanceof Error ? err.message : t('security.companyDevices.failedRegister'));
+      setRegisterError(
+        err instanceof Error ? err.message : t('security.companyDevices.failedRegister')
+      );
     } finally {
       setRegisterBusy(false);
     }
@@ -989,10 +1006,10 @@ function CompanyDevicesPageContent({
 
   const handleRegisterWorkspaceUrl = useCallback(async () => {
     const trimmedWorkspaceId = workspaceIdDraft.trim();
-    const trimmedHash = workspaceHashDraft.trim();
+    const trimmedDeviceId = workspaceDeviceIdDraft.trim();
     const trimmedSubdomain = workspaceSubdomainDraft.trim().toLowerCase();
 
-    if (!trimmedWorkspaceId || !trimmedHash || !trimmedSubdomain) {
+    if (!trimmedWorkspaceId || !trimmedDeviceId || !trimmedSubdomain) {
       setWorkspaceUrlError(t('security.companyDevices.workspaceUrlRequiredFields'));
       return;
     }
@@ -1008,16 +1025,19 @@ function CompanyDevicesPageContent({
     setWorkspaceUrlRegisterBusy(true);
     setWorkspaceUrlError(null);
     try {
-      const response = await fetch(`${getWorkspaceSubdomainApiBase()}/subdomains/register-workspace`, {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify({
-          workspaceId: trimmedWorkspaceId,
-          hash: trimmedHash,
-          subdomain: trimmedSubdomain,
-        }),
-      });
+      const response = await fetch(
+        `${getWorkspaceSubdomainApiBase()}/subdomains/register-workspace`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({
+            workspaceId: trimmedWorkspaceId,
+            deviceId: trimmedDeviceId,
+            subdomain: trimmedSubdomain,
+          }),
+        }
+      );
       const payload =
         ((await response.json().catch(() => ({}))) as WorkspaceSubdomainRegistrationResponse) ?? {};
       if (!response.ok || !payload.success || !payload.url) {
@@ -1031,7 +1051,7 @@ function CompanyDevicesPageContent({
     } finally {
       setWorkspaceUrlRegisterBusy(false);
     }
-  }, [t, workspaceHashDraft, workspaceIdDraft, workspaceSubdomainDraft]);
+  }, [t, workspaceDeviceIdDraft, workspaceIdDraft, workspaceSubdomainDraft]);
 
   const handleDeleteWorkspaceUrl = useCallback(async () => {
     const trimmedWorkspaceId = workspaceIdDraft.trim();
@@ -1099,7 +1119,9 @@ function CompanyDevicesPageContent({
       setAvailableWorkspaceReferences(references);
       const meridianReference =
         references.find(reference => reference.companyId?.trim().toLowerCase() === 'meridian.ai') ??
-        references.find(reference => reference.slug?.trim().toLowerCase() === 'meridian-ai-aglit') ??
+        references.find(
+          reference => reference.slug?.trim().toLowerCase() === 'meridian-ai-aglit'
+        ) ??
         references[0] ??
         null;
       setPublishWorkspaceId(meridianReference?.id ?? '');
@@ -1206,7 +1228,14 @@ function CompanyDevicesPageContent({
         onClick: () => void handleRevokeDevice(selectedItem),
       },
     ];
-  }, [canManageAnyScope, handleRevokeDevice, manageableScopeKeys, revokingScopeKey, selectedItem, t]);
+  }, [
+    canManageAnyScope,
+    handleRevokeDevice,
+    manageableScopeKeys,
+    revokingScopeKey,
+    selectedItem,
+    t,
+  ]);
 
   const detailTabs = useMemo(() => {
     if (!selectedItem) {
@@ -1253,9 +1282,7 @@ function CompanyDevicesPageContent({
           description={t('security.companyDevices.restrictedDescription')}
           className="max-w-xl"
         >
-          <p className="text-sm text-slate-300">
-            {t('security.companyDevices.restrictedBody')}
-          </p>
+          <p className="text-sm text-slate-300">{t('security.companyDevices.restrictedBody')}</p>
         </DetailSectionCard>
       </div>
     );
@@ -1358,7 +1385,10 @@ function CompanyDevicesPageContent({
           titleIcon={<Laptop className="h-5 w-5 text-slate-300" />}
           subtitle={
             selectedItem
-              ? buildDeviceDescription(selectedItem.device, t('security.companyDevices.sharedDeviceDescription'))
+              ? buildDeviceDescription(
+                  selectedItem.device,
+                  t('security.companyDevices.sharedDeviceDescription')
+                )
               : undefined
           }
           emptyStateTitle={t('security.companyDevices.selectDeviceTitle')}
@@ -1368,13 +1398,19 @@ function CompanyDevicesPageContent({
       </SearchListLayout>
 
       {registerDialogOpen && canManageAnyScope && (
-        <Dialog isOpen={registerDialogOpen} onClose={() => setRegisterDialogOpen(false)} maxWidth="2xl">
+        <Dialog
+          isOpen={registerDialogOpen}
+          onClose={() => setRegisterDialogOpen(false)}
+          maxWidth="2xl"
+        >
           <div className="space-y-6 p-6 text-sm text-slate-200">
             <div>
               <h2 className="text-xl font-semibold text-white">
                 {t('security.companyDevices.registerDialogTitle')}
               </h2>
-              <p className="mt-1 text-slate-400">{t('security.companyDevices.registerDialogDescription')}</p>
+              <p className="mt-1 text-slate-400">
+                {t('security.companyDevices.registerDialogDescription')}
+              </p>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -1533,13 +1569,13 @@ function CompanyDevicesPageContent({
 
               <label className="space-y-2">
                 <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
-                  {t('security.companyDevices.workspaceUrlHash')}
+                  Device ID
                 </span>
                 <input
                   type="text"
-                  value={workspaceHashDraft}
-                  onChange={event => setWorkspaceHashDraft(event.target.value)}
-                  placeholder={t('security.companyDevices.workspaceUrlHashPlaceholder')}
+                  value={workspaceDeviceIdDraft}
+                  onChange={event => setWorkspaceDeviceIdDraft(event.target.value)}
+                  placeholder="Enter the registered device ID"
                   className={inputClassName}
                 />
               </label>

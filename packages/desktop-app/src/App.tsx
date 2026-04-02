@@ -306,17 +306,23 @@ export default function App({
     if (typeof window === 'undefined') {
       return;
     }
+    const pathname = window.location?.pathname || '';
+    const isRemoteRuntimeSurface =
+      isRemotePublicChatPagePath(pathname) ||
+      isRemoteWorkspacePagePath(pathname) ||
+      pathname.startsWith('/remote-access/');
+    if (isRemoteRuntimeSurface) {
+      return;
+    }
     delete (window as any).__CHAT_MODE__;
     delete (window as any).__REMOTE_CHAT_SCOPE__;
     delete (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
     delete (window as any).__REMOTE_CHAT_BASE_PATH__;
-    const injectedBaseUrl = typeof (window as any).__API_BASE_URL__ === 'string'
-      ? (window as any).__API_BASE_URL__.trim()
-      : '';
-    if (
-      injectedBaseUrl.startsWith('http://') &&
-      injectedBaseUrl.includes('/remote-access/')
-    ) {
+    const injectedBaseUrl =
+      typeof (window as any).__API_BASE_URL__ === 'string'
+        ? (window as any).__API_BASE_URL__.trim()
+        : '';
+    if (injectedBaseUrl.startsWith('http://') && injectedBaseUrl.includes('/remote-access/')) {
       try {
         (window as any).__API_BASE_URL__ = new URL(injectedBaseUrl).origin;
       } catch {
@@ -1940,19 +1946,25 @@ export default function App({
       if (workspaceAccess.status === 'rejected') {
         console.warn(
           '⚠️ [App] Failed to resolve workspace access:',
-          workspaceAccess.reason instanceof Error ? workspaceAccess.reason.message : workspaceAccess.reason
+          workspaceAccess.reason instanceof Error
+            ? workspaceAccess.reason.message
+            : workspaceAccess.reason
         );
       }
       if (remoteDevices.status === 'rejected') {
         console.warn(
           '⚠️ [App] Failed to resolve company devices visibility:',
-          remoteDevices.reason instanceof Error ? remoteDevices.reason.message : remoteDevices.reason
+          remoteDevices.reason instanceof Error
+            ? remoteDevices.reason.message
+            : remoteDevices.reason
         );
       }
       if (remoteSessions.status === 'rejected') {
         console.warn(
           '⚠️ [App] Failed to resolve remote sessions visibility:',
-          remoteSessions.reason instanceof Error ? remoteSessions.reason.message : remoteSessions.reason
+          remoteSessions.reason instanceof Error
+            ? remoteSessions.reason.message
+            : remoteSessions.reason
         );
       }
     })();
@@ -2685,8 +2697,9 @@ export default function App({
                               <div className="max-w-[42rem] text-right text-[11px] font-medium leading-relaxed text-amber-50/95">
                                 You are on a shared demo computer. Do not enter sensitive info on
                                 the demo computer. Other companies may be able to see your actions.
-                                Upgrade your plan and download the app locally for isolation,
-                                security, and custom workspaces.
+                                If you want this agent to process docs, share them with{' '}
+                                allen@aglit.ai. Upgrade your plan and download the app locally
+                                for isolation, security, and custom workspaces.
                               </div>
                             ) : null}
                             {showWorkspacePlanUpgradeHint ? (

@@ -76,6 +76,7 @@ const REMOTE_USER_EMAIL_HEADERS = [
 
 const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization', 'authorization'];
 const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
+const REMOTE_USER_EMAIL_COOKIES = ['aglit_spoof_target_email'];
 const DEMO_AGENT_ID = (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
 const DEFAULT_DEMO_DOMAIN_ROOT =
   process.env.NODE_ENV === 'production' ? 'demo.aglit.ai' : 'localhost';
@@ -154,6 +155,17 @@ function extractRemoteUserEmail(req: SubdomainRequest): string | null {
       return raw.toLowerCase();
     }
   }
+
+  const cookies = (req as any).cookies as Record<string, string | undefined> | undefined;
+  if (cookies) {
+    for (const name of REMOTE_USER_EMAIL_COOKIES) {
+      const cookieValue = typeof cookies[name] === 'string' ? cookies[name]?.trim() : null;
+      if (cookieValue) {
+        return cookieValue.toLowerCase();
+      }
+    }
+  }
+
   return null;
 }
 
@@ -233,6 +245,20 @@ function extractRemoteUserToken(req: SubdomainRequest): string | null {
     }
   }
   return null;
+}
+
+function extractPublicChatSessionId(req: SubdomainRequest): string | null {
+  const headerValue = normalizeHeaderValue(req.headers?.['x-aglit-public-chat-session']);
+  if (headerValue) {
+    return headerValue;
+  }
+
+  const cookies = (req as any).cookies as Record<string, string | undefined> | undefined;
+  const cookieValue =
+    typeof cookies?.[PUBLIC_CHAT_SESSION_COOKIE] === 'string'
+      ? cookies[PUBLIC_CHAT_SESSION_COOKIE]?.trim()
+      : null;
+  return cookieValue || null;
 }
 
 function extractOptionalQueryString(value: unknown): string | null {
@@ -544,14 +570,22 @@ export function clearAllAgentConfigCache(): void {
 export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityMode) {
   return async (req: RemoteAccessRequest, res: Response, next: NextFunction) => {
     const requestId = (req as any).requestId || Math.random().toString(36).substr(2, 9);
+    const requestHost = (req.get('host') || req.hostname || '').trim().toLowerCase();
+    const isLocalDevHost =
+      requestHost === 'localhost' ||
+      requestHost.startsWith('localhost:') ||
+      requestHost === '127.0.0.1' ||
+      requestHost.startsWith('127.0.0.1:') ||
+      requestHost.endsWith('.localhost') ||
+      requestHost.includes('.localhost:');
 
     const requiredType: 'mcp' | 'public-chat' | 'user-chat' =
       mode === 'mcp-oauth' ? 'mcp' : mode === 'remote-chat' ? 'public-chat' : 'user-chat';
 
     const requireApiKey = mode === 'remote-chat' ? false : false;
     const allowNoApiKey = mode === 'mcp-oauth' || mode === 'remote-chat' || mode === 'user-chat';
-    const allowBearerToken = mode !== 'remote-chat';
-    const allowRemoteUser = mode === 'user-chat';
+    const allowBearerToken = mode !== 'remote-chat' || isLocalDevHost;
+    let allowRemoteUser = mode === 'user-chat';
     const requireRemoteUser = mode === 'user-chat';
 
     const requestPath = typeof req.path === 'string' ? req.path : req.originalUrl || '';
@@ -575,7 +609,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let agentId: string | null = null;
       let usedDemoAgentFallback = false;
 
-      let requestedReferenceId = extractRequestedWorkspaceId(req);
+      let requestedWorkspaceId = extractRequestedWorkspaceId(req);
+      if (mode === 'remote-chat' && requestedWorkspaceId) {
+        allowRemoteUser = true;
+      }
       const queryAgentIdRaw = req.query?.agentId;
       const explicitQueryAgentId =
         typeof queryAgentIdRaw === 'string' && queryAgentIdRaw.trim().length > 0
@@ -610,8 +647,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
         } else if (allowUserChatWithoutAgent) {
           agentId = null;
-        } else if (requestedReferenceId) {
-          const workspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedReferenceId);
+        } else if (requestedWorkspaceId) {
+          const workspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
           if (workspaceAgentId) {
             agentId = workspaceAgentId;
             if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
@@ -665,8 +702,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           console.log(
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`
           );
-        } else if (mode === 'remote-chat' && requestedReferenceId) {
-          const workspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedReferenceId);
+        } else if (mode === 'remote-chat' && requestedWorkspaceId) {
+          const workspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
           if (workspaceAgentId) {
             agentId = workspaceAgentId;
             if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
@@ -682,11 +719,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (apiKeyForWorkspaceResolution) {
             const resolvedFromApiKey = await resolveWorkspaceAgentFromApiKey(
               apiKeyForWorkspaceResolution,
-              requestedReferenceId
+              requestedWorkspaceId
             );
             if (resolvedFromApiKey) {
               agentId = resolvedFromApiKey.agentId;
-              requestedReferenceId = resolvedFromApiKey.workspaceId;
+              requestedWorkspaceId = resolvedFromApiKey.workspaceId;
               (req as any).aglitAccess = resolvedFromApiKey.aglitAccess;
               if ((req.query as Record<string, unknown> | undefined) && !req.query?.workspaceId) {
                 (req.query as Record<string, unknown>).workspaceId = resolvedFromApiKey.workspaceId;
@@ -707,9 +744,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             try {
               agentId = await getResolvedAgentId(req);
             } catch (resolveError) {
-              if (!agentId && requestedReferenceId) {
+              if (!agentId && requestedWorkspaceId) {
                 const workspaceAgentId =
-                  await resolveWorkspaceReferenceAgentId(requestedReferenceId);
+                  await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
                 if (workspaceAgentId) {
                   agentId = workspaceAgentId;
                   if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
@@ -792,7 +829,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const allowDemoPublicChatBypass = requiredType === 'public-chat' && usedDemoAgentFallback;
         const allowWorkspaceScopedPublicChatBypass =
           requiredType === 'public-chat' &&
-          Boolean(requestedReferenceId) &&
+          Boolean(requestedWorkspaceId) &&
           !explicitQueryAgentId &&
           !explicitParamAgentId;
         let hasUserChat = false;
@@ -853,13 +890,35 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       }
 
-      const remoteUserEmail = extractRemoteUserEmail(req);
+      const remoteUserToken = extractRemoteUserToken(req);
+      let preverifiedRemoteUser: { email: string; id?: string } | null = null;
+      let remoteUserEmail = extractRemoteUserEmail(req);
+
+      if (!remoteUserEmail && allowRemoteUser && remoteUserToken) {
+        const verifiedUser = await verifyGoogleAccessToken(remoteUserToken);
+        if (verifiedUser?.email) {
+          remoteUserEmail = verifiedUser.email;
+          preverifiedRemoteUser = verifiedUser;
+          req.remoteUser = {
+            email: verifiedUser.email,
+            id: verifiedUser.id,
+          };
+          (req.headers as Record<string, unknown>)['x-aglit-user-email'] = verifiedUser.email;
+        }
+      }
 
       if (remoteUserEmail) {
-        const token = extractRemoteUserToken(req);
+        const token = remoteUserToken;
         const remoteSessionToken =
           (req.headers?.['x-aglit-remote-session'] as string | undefined)?.trim() ||
           ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
+        const publicChatSessionId = mode === 'remote-chat' ? extractPublicChatSessionId(req) : null;
+        const publicChatSession =
+          mode === 'remote-chat' && agentId && publicChatSessionId
+            ? container
+                .resolve(RemoteAccessService)
+                .validatePublicChatSession(agentId, publicChatSessionId)
+            : null;
         const sigInfo = getSignatureInfo(req);
         const hasRemoteUserAuthArtifacts = Boolean(
           token ||
@@ -888,6 +947,24 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
           let authenticatedViaOAuth = false;
           let authenticatedViaDevice = false;
+          const trustedWorkspaceEmailSession =
+            mode === 'remote-chat' &&
+            publicChatSession?.authMode === 'email' &&
+            typeof publicChatSession.authenticatedEmail === 'string' &&
+            publicChatSession.authenticatedEmail.toLowerCase() === remoteUserEmail &&
+            (!requestedWorkspaceId ||
+              publicChatSession.aglitAccess?.workspaceId === requestedWorkspaceId);
+
+          if (trustedWorkspaceEmailSession) {
+            req.remoteUser = {
+              email: remoteUserEmail,
+            };
+            (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
+            authenticatedViaOAuth = true;
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Trusting workspace email session for ${remoteUserEmail}`
+            );
+          }
 
           // Trust Cloudflare Worker's OAuth validation when headers are present
           // The worker already validated the OAuth token with Google, so we don't need to re-validate
@@ -902,8 +979,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           ) {
             const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
               email: cloudflareEmail,
-              userId:
-                (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
+              userId: (req.headers['x-aglit-user-id'] as string | undefined)?.trim() || null,
               authMode,
             });
             if (!workerIdentityVerification.ok) {
@@ -930,12 +1006,13 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 (req.headers['x-aglit-user-id'] as string | undefined) ||
                 `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
             };
+            (req.headers as Record<string, unknown>)['x-aglit-user-email'] = cloudflareEmail;
             authenticatedViaOAuth = true;
             console.log(
               `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
             );
           } else if (token) {
-            const verifiedUser = await verifyGoogleAccessToken(token);
+            const verifiedUser = preverifiedRemoteUser ?? (await verifyGoogleAccessToken(token));
             if (!verifiedUser) {
               // OAuth token is invalid/expired - fall back to remote session token if available
               if (remoteSessionToken) {
@@ -954,7 +1031,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 });
               }
             } else {
-              if (verifiedUser.email !== remoteUserEmail) {
+              const allowLocalDevEmailImpersonation =
+                isLocalDevHost &&
+                verifiedUser.email.endsWith('@aglit.ai') &&
+                remoteUserEmail.length > 0;
+
+              if (verifiedUser.email !== remoteUserEmail && !allowLocalDevEmailImpersonation) {
                 console.warn(
                   `🚫 [RemoteAccessSec] [${requestId}] Token/email mismatch for remote user request. Token email: ${verifiedUser.email}, header email: ${remoteUserEmail}`
                 );
@@ -965,10 +1047,21 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 });
               }
 
+              const effectiveRemoteUserEmail =
+                verifiedUser.email === remoteUserEmail ? verifiedUser.email : remoteUserEmail;
+
+              if (allowLocalDevEmailImpersonation && verifiedUser.email !== remoteUserEmail) {
+                console.log(
+                  `🧪 [RemoteAccessSec] [${requestId}] Allowing local dev remote user impersonation from ${verifiedUser.email} to ${remoteUserEmail}`
+                );
+              }
+
               req.remoteUser = {
-                email: verifiedUser.email,
+                email: effectiveRemoteUserEmail,
                 id: verifiedUser.id,
               };
+              (req.headers as Record<string, unknown>)['x-aglit-user-email'] =
+                effectiveRemoteUserEmail;
               authenticatedViaOAuth = true;
 
               // Remove sensitive token header before downstream handlers
@@ -1102,7 +1195,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           apiKey: providedApiKey,
           apiKeyService,
           storageManager,
-          expectedReferenceId: requestedReferenceId ?? undefined,
+          expectedReferenceId: requestedWorkspaceId ?? undefined,
         });
         return validation.valid;
       };

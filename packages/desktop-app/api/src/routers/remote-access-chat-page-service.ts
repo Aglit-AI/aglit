@@ -540,6 +540,14 @@ export async function renderChatPage({
             return null;
           }
         })();
+        const allowRemoteUserTokenForwarding = (function() {
+          try {
+            const params = new URLSearchParams(window.location.search);
+            return (params.get('tokenType') || '').trim().toLowerCase() === 'oauth';
+          } catch {
+            return false;
+          }
+        })();
         const blockedHeaderNames = new Set([
           'authorization',
           'x-aglit-authorization',
@@ -614,6 +622,15 @@ export async function renderChatPage({
         const sanitizeHeaders = function(rawHeaders) {
           const headers = new Headers(rawHeaders || {});
           for (const name of blockedHeaderNames) {
+            if (
+              allowRemoteUserTokenForwarding &&
+              (name === 'authorization' ||
+                name === 'x-aglit-authorization' ||
+                name === 'x-aglit-user-token' ||
+                name === 'x-aglit-user-email')
+            ) {
+              continue;
+            }
             headers.delete(name);
           }
           return headers;
@@ -671,7 +688,14 @@ export async function renderChatPage({
             if (
               this.__aglitPublicApiTarget__ === true &&
               typeof header === 'string' &&
-              blockedHeaderNames.has(header.toLowerCase())
+              blockedHeaderNames.has(header.toLowerCase()) &&
+              !(
+                allowRemoteUserTokenForwarding &&
+                (header.toLowerCase() === 'authorization' ||
+                  header.toLowerCase() === 'x-aglit-authorization' ||
+                  header.toLowerCase() === 'x-aglit-user-token' ||
+                  header.toLowerCase() === 'x-aglit-user-email')
+              )
             ) {
               return;
             }
@@ -791,6 +815,9 @@ const normalizeHost = (host?: string): string | null => {
   return withoutPort && withoutPort.length > 0 ? withoutPort : null;
 };
 
+const isLocalDevHostname = (hostname: string | null): boolean =>
+  !!hostname && (LOCAL_HOSTNAMES.has(hostname) || hostname.endsWith('.localhost'));
+
 export const buildPublicChatCookieOptions = (host?: string): CookieOptions => {
   const hostname = normalizeHost(host);
 
@@ -800,11 +827,12 @@ export const buildPublicChatCookieOptions = (host?: string): CookieOptions => {
     path: '/',
   };
 
-  if (!hostname || LOCAL_HOSTNAMES.has(hostname)) {
-    // Local development (http://localhost / 127.0.0.1) cannot store secure cookies.
+  if (!hostname || isLocalDevHostname(hostname)) {
+    // Local development hosts use plain http in dev, including vanity *.localhost domains.
     return {
       ...base,
       secure: false,
+      ...(hostname && !LOCAL_HOSTNAMES.has(hostname) ? { domain: hostname } : {}),
     };
   }
 

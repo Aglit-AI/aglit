@@ -118,9 +118,6 @@ import type {
   ChatDialogWorkspaceBrandingScope,
   StreamPreferences,
 } from './types';
-
-const isElectronDesktopShell = (): boolean =>
-  typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 import { useAutoApproveHandler, useAutoApproveSync } from './useAutoApproveHandler';
 import { useAvatarOverlay } from './useAvatarOverlay';
 import { useChatDialogLiveStreamsView } from './useChatDialogLiveStreamsView';
@@ -169,6 +166,9 @@ import { useToolApprovals } from './useToolApprovals';
 import { useToolStateEvents } from './useToolStateEvents';
 import { useToolSummary } from './useToolSummary';
 import { useToolTimelineEvents } from './useToolTimelineEvents';
+
+const isElectronDesktopShell = (): boolean =>
+  typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
 
 type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 
@@ -491,6 +491,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     layout = 'desktop',
     allowAgentNavigation = true,
     headerVariant = 'default',
+    suppressHeaderBorder = false,
     onBack,
     containerClassName = '',
     onSessionIdChange,
@@ -5254,6 +5255,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       currentSession={currentSession}
       initialSession={initialSession ?? null}
       variant={windowed ? 'windowed' : headerVariant}
+      suppressBorder={suppressHeaderBorder}
       onBack={!windowed && isPublicLayout ? (onBack ?? undefined) : undefined}
       chatTitle={sessionTitle}
       onExpand={!windowed && hasElectronOverlay ? openOverlay : undefined}

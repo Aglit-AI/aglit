@@ -2544,7 +2544,7 @@ function buildEffectiveReferencesEndpointCandidates(baseUrl: string): string[] {
 }
 
 function buildScopedReferencesEndpointCandidates(baseUrl: string): string[] {
-  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/aglits/references', {})];
+  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/workspaces', {})];
 }
 
 function buildCompanyRolesEndpointCandidates(baseUrl: string): string[] {
@@ -2562,14 +2562,11 @@ function buildScopedReferenceArtifactEndpointCandidates(
   scopeId: string
 ): string[] {
   return [
-    createDesktopPublicApiClient(baseUrl).resolveUrl(
-      '/users/me/aglits/references/:workspaceId/artifact',
-      {
-        workspaceId,
-        scopeType,
-        scopeId,
-      }
-    ),
+    createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/workspaces/:workspaceId/artifact', {
+      workspaceId,
+      scopeType,
+      scopeId,
+    }),
   ];
 }
 
@@ -3088,7 +3085,7 @@ function normalizeLocalHistoryEntry(entry: ReferenceChangeEntry): UnifiedReferen
 function buildReferenceHistoryEndpointCandidates(workspaceId: string): string[] {
   return [
     createDesktopPublicApiClient(resolvePublicApiBaseUrl()).resolveUrl(
-      '/users/me/aglits/references/:workspaceId/history',
+      '/users/me/workspaces/:workspaceId/history',
       { workspaceId }
     ),
   ];

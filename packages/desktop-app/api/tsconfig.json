@@ -27,6 +27,8 @@
       "@aglit-ai/crypto/*": ["../../../packages/crypto/dist/*"],
       "@aglit-ai/sdk": ["../../../packages/sdk/dist/index"],
       "@aglit-ai/sdk/*": ["../../../packages/sdk/dist/*"],
+      "@aglit-ai/public-api-client": ["../../../packages/public-api-client/dist/index"],
+      "@aglit-ai/public-api-client/*": ["../../../packages/public-api-client/dist/*"],
       "@aglit-ai/default-workspace": [
         "../../../packages/default-workspace/dist/src/index",
         "../../../packages/default-workspace/src/index"

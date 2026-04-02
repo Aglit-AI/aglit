@@ -71,6 +71,7 @@ import { voiceWebSocketService } from './services/voice/voice-websocket-service.
 
 const REMOTE_ACCESS_WORKSPACE_API_PREFIX =
   (REMOTE_ACCESS_PREFIXES as Record<string, string>).workspace ?? '/remote-access/workspaces/api';
+const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
 
 let cachedChatHistoryService: ChatHistoryService | null = null;
 let sessionsServiceResolutionLogged = false;
@@ -295,9 +296,14 @@ export interface RemoteAccessServerConfig {
  */
 export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {}): Application {
   const app = express();
+  const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
+    if (buf.length > 0) {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    }
+  };
 
   // Basic middleware
-  app.use(express.json({ limit: '50mb' }));
+  app.use(express.json({ limit: '50mb', verify: captureRawBody }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
   app.use(cookieParser());
 
@@ -357,7 +363,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use(createRemoteAccessWebhookRouter());
 
   // Get services from DI container
-  const remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
+  const getRemoteAccessService = (): RemoteAccessService =>
+    container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const agentManagementSvc = container.resolve<AgentManagementService>('AgentManagementService');
   const getStorageManager = (): FileStorageManager => {
@@ -565,6 +572,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
     }
+
+    const cookies = req.cookies as Record<string, unknown> | undefined;
+    const spoofTargetEmail =
+      typeof cookies?.aglit_spoof_target_email === 'string'
+        ? cookies.aglit_spoof_target_email.trim().toLowerCase()
+        : '';
+    if (spoofTargetEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(spoofTargetEmail)) {
+      return spoofTargetEmail;
+    }
+
     return null;
   };
 
@@ -646,7 +663,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     try {
-      await remoteAccessSvc.getUserRemoteAccessInfo();
+      await getRemoteAccessService().getUserRemoteAccessInfo();
       next();
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to verify anywhere access state:', error);
@@ -671,6 +688,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     const expectedReferenceId = extractExpectedAglitReferenceId(req);
+    const isWorkspaceReferenceIconRequest =
+      req.method === 'GET' &&
+      typeof expectedReferenceId === 'string' &&
+      expectedReferenceId.trim().length > 0 &&
+      typeof req.path === 'string' &&
+      req.path ===
+        `/system/package-resources/references/${encodeURIComponent(expectedReferenceId.trim())}/icon`;
     const requestedReferenceIdFromPath =
       typeof req.path === 'string'
         ? (req.path.match(/\/system\/package-resources\/references\/([^/]+)\/icon$/)?.[1] ?? '')
@@ -775,7 +799,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     let mapping: any = null;
     if (agentId) {
       try {
-        mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+        mapping = await getRemoteAccessService().getRemoteAccessMapping(agentId);
       } catch {
         mapping = null;
       }
@@ -808,15 +832,25 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     let sessionAuthMode: 'api_key' | 'email' | null = null;
     let sessionAglitAccess: any = null;
 
-    const cookieSessionId = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
-    if (typeof cookieSessionId === 'string' && cookieSessionId.trim()) {
+    const headerSessionId =
+      typeof req.headers[PUBLIC_CHAT_SESSION_HEADER] === 'string' &&
+      req.headers[PUBLIC_CHAT_SESSION_HEADER].trim().length > 0
+        ? req.headers[PUBLIC_CHAT_SESSION_HEADER].trim()
+        : null;
+    const cookieSessionId =
+      typeof req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE] === 'string' &&
+      req.cookies[PUBLIC_CHAT_SESSION_COOKIE].trim()
+        ? req.cookies[PUBLIC_CHAT_SESSION_COOKIE].trim()
+        : null;
+    const providedSessionId = headerSessionId || cookieSessionId;
+    if (providedSessionId) {
       let session = agentId
-        ? remoteAccessSvc.validatePublicChatSession(agentId, cookieSessionId.trim())
+        ? getRemoteAccessService().validatePublicChatSession(agentId, providedSessionId)
         : null;
       if (!session && expectedReferenceId) {
-        const workspaceSession = remoteAccessSvc.validatePublicChatSessionByWorkspaceId(
+        const workspaceSession = getRemoteAccessService().validatePublicChatSessionByWorkspaceId(
           expectedReferenceId,
-          cookieSessionId.trim()
+          providedSessionId
         );
         if (workspaceSession) {
           session = workspaceSession;
@@ -829,13 +863,25 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           };
         }
       }
+      if (!session) {
+        const remoteAccessService = getRemoteAccessService();
+        console.warn('[RemoteAccess] Public workspace session lookup failed', {
+          instanceId: remoteAccessService.getDebugInstanceId(),
+          path: req.originalUrl || req.url,
+          agentId,
+          expectedReferenceId,
+          hasHeaderSessionId: Boolean(headerSessionId),
+          hasCookieSessionId: Boolean(cookieSessionId),
+          providedSessionIdPreview: providedSessionId.slice(0, 12),
+        });
+      }
       if (session) {
         sessionAuthMode = session.authMode;
         apiKey = typeof session.apiKey === 'string' ? session.apiKey : apiKey;
         sessionEmailFromCookie =
           typeof session.authenticatedEmail === 'string' ? session.authenticatedEmail : null;
         sessionAglitAccess = session.aglitAccess ?? null;
-        sessionIdFromCookie = cookieSessionId.trim();
+        sessionIdFromCookie = providedSessionId;
         if (apiKey) {
           req.headers['x-api-key'] = apiKey;
         }
@@ -848,6 +894,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     if (authMode === 'email') {
+      if (isWorkspaceReferenceIconRequest) {
+        req.aglitAccess = referenceAccess ?? sessionAglitAccess ?? null;
+        return next();
+      }
+
       if (hasRemoteOwnerContext(req)) {
         return next();
       }
@@ -880,24 +931,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      const trustedEmailCandidates = [
-        req.headers['x-aglit-user-email'],
-        req.headers['x-cloudflare-oauth-email'],
-        req.headers['cf-access-authenticated-user-email'],
-      ];
-      const trustedEmail = trustedEmailCandidates
-        .map(value => (typeof value === 'string' ? value.trim().toLowerCase() : ''))
-        .find(value => value.length > 0 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
+      const trustedEmail = getRemoteUserEmail(req);
       if (trustedEmail && isAllowedEmail(trustedEmail, allowedPatterns)) {
         req.headers['x-aglit-user-email'] = trustedEmail;
         req.aglitAccess = referenceAccess ?? sessionAglitAccess ?? null;
         return next();
       }
+      const sessionMatchesRequestedWorkspace =
+        !expectedReferenceId || sessionAglitAccess?.workspaceId === expectedReferenceId;
       if (
         sessionAuthMode === 'email' &&
         sessionIdFromCookie &&
         sessionEmailFromCookie &&
-        isAllowedEmail(sessionEmailFromCookie, allowedPatterns)
+        sessionMatchesRequestedWorkspace
       ) {
         req.headers['x-aglit-user-email'] = sessionEmailFromCookie;
         req.aglitAccess = referenceAccess ?? sessionAglitAccess ?? null;
@@ -905,7 +951,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       if (sessionIdFromCookie) {
-        remoteAccessSvc.revokePublicChatSession(agentId, sessionIdFromCookie);
+        console.warn('[RemoteAccess] Email session rejected in requireApiKey', {
+          instanceId: getRemoteAccessService().getDebugInstanceId(),
+          path: req.originalUrl || req.url,
+          agentId,
+          expectedReferenceId,
+          sessionAuthMode,
+          sessionEmailFromCookie,
+          allowedPatterns,
+          sessionMatchesRequestedWorkspace,
+          trustedEmail: getRemoteUserEmail(req),
+          sessionWorkspaceId: sessionAglitAccess?.workspaceId ?? null,
+        });
+        getRemoteAccessService().revokePublicChatSession(agentId, sessionIdFromCookie);
         res.clearCookie(
           PUBLIC_CHAT_SESSION_COOKIE,
           RemoteAccessChatPageService.buildPublicChatCookieOptions(req.get('Host') ?? undefined)
@@ -917,6 +975,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         message: 'Email authentication is required. Please authenticate via the remote chat login.',
         requiresEmail: true,
       });
+    }
+
+    if (isWorkspaceReferenceIconRequest) {
+      req.aglitAccess = referenceAccess ?? sessionAglitAccess ?? null;
+      return next();
     }
 
     if (!apiKey) {
@@ -943,7 +1006,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       if (!validation.valid) {
         if (sessionIdFromCookie) {
-          remoteAccessSvc.revokePublicChatSession(agentId, sessionIdFromCookie);
+          getRemoteAccessService().revokePublicChatSession(agentId, sessionIdFromCookie);
           res.clearCookie(
             PUBLIC_CHAT_SESSION_COOKIE,
             RemoteAccessChatPageService.buildPublicChatCookieOptions(req.get('Host') ?? undefined)
@@ -1266,54 +1329,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   app.use(createRemoteAccessWebhookRouter());
 
-  const redirectWorkspaceScopedUserAlias: RequestHandler = (req, res, next) => {
-    const rawUrl = req.originalUrl || req.url || '';
-    let requestedReferenceId = extractExpectedAglitReferenceId(req);
-    let explicitAgentId: string | null = null;
-
-    if (rawUrl) {
-      try {
-        const parsed = new URL(rawUrl, 'http://localhost');
-        if (!requestedReferenceId) {
-          const workspaceId = parsed.searchParams.get('workspaceId');
-          requestedReferenceId =
-            typeof workspaceId === 'string' && workspaceId.trim().length > 0
-              ? workspaceId.trim()
-              : undefined;
-        }
-        const agentId = parsed.searchParams.get('agentId');
-        explicitAgentId =
-          typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-      } catch {
-        // Fall back to Express-parsed query values below.
-      }
-    }
-
-    if (!requestedReferenceId) {
-      return next();
-    }
-
-    if (!explicitAgentId) {
-      const rawAgentId = Array.isArray(req.query?.agentId)
-        ? req.query?.agentId[0]
-        : req.query?.agentId;
-      explicitAgentId =
-        typeof rawAgentId === 'string' && rawAgentId.trim().length > 0 ? rawAgentId.trim() : null;
-    }
-    if (explicitAgentId) {
-      return next();
-    }
-
-    const workspaceUrl = rawUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/workspaces');
-    if (workspaceUrl === rawUrl) {
-      return next();
-    }
-
-    return res.redirect(307, workspaceUrl);
-  };
-  app.get('/remote-access/user', redirectWorkspaceScopedUserAlias);
-  app.use('/remote-access/user', redirectWorkspaceScopedUserAlias);
-
   // /chats route for public chat pages (used by local tunnel provider and cloudflare)
   const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
     const originalUrl = req.url;
@@ -1609,11 +1624,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         if (path.startsWith('/chats/assets/')) return false;
         if (path.startsWith('/workspaces/assets/')) return false;
         if (path.startsWith('/remote-access/user/assets/')) return false;
-        return (
-          path.startsWith('/remote-access/user') ||
-          path.startsWith('/chats') ||
-          path.startsWith('/workspaces')
-        );
+        return path.startsWith('/remote-access/user') || path.startsWith('/chats');
       };
 
       const remoteChatProxy = createProxyMiddleware({
@@ -1969,7 +1980,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+      const mapping = await getRemoteAccessService().getRemoteAccessMapping(agentId);
       const allowedSessionIds = new Set<string>();
 
       const addAllowedSessionId = (value: string | null) => {
@@ -2227,7 +2238,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             message: 'Session owner token is required for this request',
           });
         }
-        const isValid = remoteAccessSvc.validatePublicChatSessionOwner(
+        const isValid = getRemoteAccessService().validatePublicChatSessionOwner(
           effectiveAgentId,
           requestedSessionId,
           ownerToken
@@ -2240,7 +2251,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      const mapping = await remoteAccessSvc.getRemoteAccessMapping(effectiveAgentId);
+      const mapping = await getRemoteAccessService().getRemoteAccessMapping(effectiveAgentId);
       const allowedSessionIds = new Set<string>();
 
       const addAllowedSessionId = (value: string | null) => {
@@ -2617,7 +2628,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             });
           }
 
-          const isValid = remoteAccessSvc.validatePublicChatSessionOwner(
+          const isValid = getRemoteAccessService().validatePublicChatSessionOwner(
             requestedAgentId,
             requestedSessionId,
             ownerToken

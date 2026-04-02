@@ -96,6 +96,7 @@ export type ChatDialogProps = {
   layout?: 'desktop' | 'workspace' | 'public';
   allowAgentNavigation?: boolean;
   headerVariant?: 'default' | 'publicChat';
+  suppressHeaderBorder?: boolean;
   onBack?: (() => void) | null;
   sessionApiConfig?: ChatDialogApiConfig;
   forkSessionId?: string | null;

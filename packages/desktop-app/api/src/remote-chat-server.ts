@@ -166,8 +166,13 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   ensureCoreDependencies();
 
   const app = express();
+  const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
+    if (buf.length > 0) {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    }
+  };
 
-  app.use(express.json({ limit: '50mb' }));
+  app.use(express.json({ limit: '50mb', verify: captureRawBody }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
   app.use(cookieParser());
 
@@ -326,26 +331,8 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.get('/chats', remoteChatSecurity, servePublicChatPage);
   app.get('/chats/:sessionId', remoteChatSecurity, servePublicChatPage);
 
-  const redirectWorkspaceScopedUserAlias = (req: any, res: any, next: NextFunction) => {
-    const rawUrl = req.originalUrl || req.url || '';
-    try {
-      const parsed = new URL(rawUrl, 'http://localhost');
-      const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || '';
-      const explicitAgentId = parsed.searchParams.get('agentId')?.trim() || '';
-      if (!workspaceId || explicitAgentId) {
-        return next();
-      }
-      return res.redirect(307, rawUrl.replace(/^\/remote-access\/user(?=\/|$)/, '/workspaces'));
-    } catch {
-      return next();
-    }
-  };
-
   app.use('/remote-access/workspaces/api', workspaceRuntimeApiRouter);
   app.use('/workspaces', workspaceChatStaticRouter);
-
-  app.get('/remote-access/user', redirectWorkspaceScopedUserAlias);
-  app.use('/remote-access/user', redirectWorkspaceScopedUserAlias);
   app.use('/remote-access/user/api', userRuntimeApiRouter);
   app.use('/remote-access/user', userChatStaticRouter);
 

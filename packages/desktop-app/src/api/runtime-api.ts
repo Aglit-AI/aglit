@@ -648,7 +648,7 @@ const refreshPublicAuthSession = async (
     response = await fetch(authUrl, {
       method: 'POST',
       headers: authHeaders,
-      body: JSON.stringify({ apiKey, cryptoEnabled: !isWorkspaceScopedPublicRemote() }),
+      body: JSON.stringify({ apiKey, cryptoEnabled: true }),
       credentials: 'include',
     });
   } catch (error) {
@@ -676,7 +676,7 @@ const refreshPublicAuthSession = async (
   }
 
   setPublicChatAuthSessionId(sessionId);
-  if (!isWorkspaceScopedPublicRemote()) {
+  if (payload?.cryptoEnabled === true) {
     try {
       await storeApiKey(sessionId, apiKey);
     } catch (error) {
@@ -842,8 +842,7 @@ const buildHeaders = async (
     const sessionId = options?.sessionId?.trim() || sessionIdFromPath || null;
     const ownerToken = sessionId ? getPublicChatSessionOwnerToken(sessionId) : null;
     const authSessionId = getPublicChatAuthSessionId();
-    const hasSymmetricKey =
-      !isWorkspaceScopedPublicRemote() && authSessionId ? await hasCryptoKey(authSessionId) : false;
+    const hasSymmetricKey = authSessionId ? await hasCryptoKey(authSessionId) : false;
     const shouldAttachApiKey = !hasSymmetricKey || isAuthPath || !ownerToken;
     if (shouldAttachApiKey) {
       const apiKey = getPublicRuntimeApiKey();
@@ -853,6 +852,9 @@ const buildHeaders = async (
     }
     if (ownerToken) {
       headers['x-aglit-session-owner'] = ownerToken;
+    }
+    if (authSessionId) {
+      headers['x-aglit-public-chat-session'] = authSessionId;
     }
 
     if (authSessionId && hasSymmetricKey) {
@@ -1704,7 +1706,7 @@ export class RuntimeAPI {
       const response = await makeRequest<AuthCheckResponse>(this.context, 'GET', pathWithSession);
       if (this.context === 'public-remote' && response.sessionId) {
         setPublicChatAuthSessionId(response.sessionId);
-        if (!isWorkspaceScopedPublicRemote() && response.cryptoEnabled) {
+        if (response.cryptoEnabled) {
           const apiKey = getPublicRuntimeApiKey();
           if (apiKey) {
             try {
@@ -1745,11 +1747,11 @@ export class RuntimeAPI {
     const path = this.appendAgentIdParam(basePath);
     const response = await makeRequest<AuthCheckResponse>(this.context, 'POST', path, {
       apiKey,
-      cryptoEnabled: !isWorkspaceScopedPublicRemote(),
+      cryptoEnabled: true,
     });
     if (response.sessionId) {
       setPublicChatAuthSessionId(response.sessionId);
-      if (!isWorkspaceScopedPublicRemote() && response.cryptoEnabled) {
+      if (response.cryptoEnabled) {
         try {
           await storeApiKey(response.sessionId, apiKey);
         } catch (error) {

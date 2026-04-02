@@ -7,6 +7,10 @@ const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
 const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
+const SPOOF_TARGET_EMAIL_COOKIE = 'aglit_spoof_target_email';
+const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
+const REMOTE_WORKSPACES_PATH_PREFIX = '/workspaces';
+const REMOTE_PUBLIC_CHATS_PATH_PREFIX = '/chats';
 
 const sanitizeToken = (token: unknown): string | null => {
   if (typeof token !== 'string') {
@@ -15,6 +19,36 @@ const sanitizeToken = (token: unknown): string | null => {
   const trimmed = token.trim();
   return trimmed.length > 0 ? trimmed : null;
 };
+
+const readCookieValue = (name: string): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  try {
+    const cookies = document.cookie.split(';');
+    for (const cookie of cookies) {
+      const [cookieName, ...valueParts] = cookie.trim().split('=');
+      if (cookieName !== name) {
+        continue;
+      }
+      const value = decodeURIComponent(valueParts.join('='));
+      return sanitizeToken(value);
+    }
+  } catch (error) {
+    console.warn(`⚠️ Failed to read cookie ${name}:`, error);
+  }
+
+  return null;
+};
+
+const isRemoteWorkspacePagePath = (pathname: string): boolean =>
+  pathname === REMOTE_WORKSPACES_PATH_PREFIX ||
+  pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`);
+
+const isRemotePublicChatPagePath = (pathname: string): boolean =>
+  pathname === REMOTE_PUBLIC_CHATS_PATH_PREFIX ||
+  pathname.startsWith(`${REMOTE_PUBLIC_CHATS_PATH_PREFIX}/`);
 
 export const readMetaContent = (name: string): string | null => {
   if (typeof document === 'undefined') {
@@ -349,7 +383,9 @@ export const getRemoteUserToken = (): string | null => {
   }
 
   const token = sanitizeToken(
-    (window as any).__AGLIT_REMOTE_USER_TOKEN__ ?? readMetaContent('aglit-remote-user-token')
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ ??
+      readMetaContent('aglit-remote-user-token') ??
+      readCookieValue(ACCESS_TOKEN_COOKIE)
   );
 
   return token || null;
@@ -367,9 +403,16 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
     mode === 'two-factor' ||
     pathname === '/remote-access/user' ||
     pathname.startsWith('/remote-access/user/');
+  const isWorkspaceOrPublicRemoteSurface =
+    mode === 'public' ||
+    mode === 'workspace' ||
+    isRemotePublicChatPagePath(pathname) ||
+    isRemoteWorkspacePagePath(pathname);
 
   const token = sanitizeToken(
-    (window as any).__AGLIT_REMOTE_USER_TOKEN__ ?? readMetaContent('aglit-remote-user-token')
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ ??
+      readMetaContent('aglit-remote-user-token') ??
+      readCookieValue(ACCESS_TOKEN_COOKIE)
   );
 
   const headers: Record<string, string> = {};
@@ -397,6 +440,11 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
       return explicit.toLowerCase();
     }
 
+    const spoofTargetEmail = readCookieValue(SPOOF_TARGET_EMAIL_COOKIE);
+    if (spoofTargetEmail) {
+      return spoofTargetEmail.toLowerCase();
+    }
+
     try {
       const params = new URLSearchParams(window.location.search);
       const paramEmail =
@@ -414,7 +462,7 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   };
 
   const email = resolveRemoteUserEmail();
-  if (email && (isUserRemoteSurface || Boolean(token))) {
+  if (email && (isUserRemoteSurface || isWorkspaceOrPublicRemoteSurface || Boolean(token))) {
     headers['X-Aglit-User-Email'] = email;
   }
 

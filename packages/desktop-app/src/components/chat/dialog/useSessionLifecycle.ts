@@ -419,7 +419,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
   const hydrateSession = useCallback(
     async (targetSessionId: string, { force }: { force?: boolean } = {}) => {
-      if (!targetSessionId || !agentId) {
+      if (!targetSessionId) {
         return;
       }
       const shouldHydrateToolsInBackground = Boolean(sessionApiConfig);
@@ -427,6 +427,15 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const existingConversation = useSessionConversationStore
         .getState()
         .getConversation(targetSessionId);
+      const targetAgentId =
+        existingConversation?.agentId ||
+        currentSession?.agentId ||
+        initialSession?.agentId ||
+        resolvedAgent?.id ||
+        agentId;
+      if (!targetAgentId) {
+        return;
+      }
       if (
         force &&
         existingConversation &&
@@ -456,7 +465,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // Calling activateStopLatch() here caused a momentary flash of the stop button when
       logRecentChatDebug('hydrating session history', {
         sessionId: targetSessionId,
-        targetAgentId: agentId,
+        targetAgentId,
         includeMessages: true,
         includeToolExecutions: !shouldHydrateToolsInBackground,
         force: force === true,
@@ -470,7 +479,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           {
             action: 'get',
             sessionId: targetSessionId,
-            agentId,
+            agentId: targetAgentId,
             includeMessages: true,
             includeToolExecutions: !shouldHydrateToolsInBackground,
             includeFullToolData: true,
@@ -514,7 +523,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 prev[targetSessionId] ?? defaultHistoryPaginationState()
               ),
             }));
-            const streamsAgentId = conversation.agentId ?? agentId;
+            const streamsAgentId = conversation.agentId ?? targetAgentId;
             if (streamsAgentId) {
               void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
               if (shouldHydrateToolsInBackground) {
@@ -572,10 +581,13 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     },
     [
       agentId,
+      currentSession?.agentId,
       deriveHistoryPaginationState,
       hydrateRecentToolWindow,
       hydrateSessionLiveStreams,
+      initialSession?.agentId,
       initializeSessionFromConversation,
+      resolvedAgent?.id,
       sessionApiConfig,
     ]
   );

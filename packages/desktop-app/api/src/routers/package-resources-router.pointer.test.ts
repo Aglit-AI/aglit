@@ -1769,7 +1769,7 @@ describe('package-resources router pointer mode', () => {
               scopeId: 'meridian.ai',
               sourceType: 'zip_url',
               source:
-                'https://app.aglit.ai/api/users/me/aglits/references/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/workspaces/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
               slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
@@ -1813,7 +1813,7 @@ describe('package-resources router pointer mode', () => {
               id: 'ws_server_pkg',
               sourceType: 'zip_url',
               sourceReference:
-                'https://app.aglit.ai/api/users/me/aglits/references/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/workspaces/ws_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
               scopeType: 'company',
               scopeId: 'meridian.ai',
             }),
@@ -1876,7 +1876,7 @@ describe('package-resources router pointer mode', () => {
                 scopeId: 'meridian.ai',
                 sourceType: 'zip_url',
                 source:
-                  'https://app.aglit.ai/api/users/me/aglits/references/ws_server_pkg_fallback/artifact?scopeType=company&scopeId=meridian.ai',
+                  'https://app.aglit.ai/api/users/me/workspaces/ws_server_pkg_fallback/artifact?scopeType=company&scopeId=meridian.ai',
                 slug: 'meridian-ai-workspace',
                 displayName: 'Meridian Package',
                 version: '1.0.0',
@@ -1964,7 +1964,7 @@ describe('package-resources router pointer mode', () => {
               scopeId: 'meridian.ai',
               sourceType: 'zip_url',
               source:
-                'https://app.aglit.ai/api/users/me/aglits/references/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
               slug: 'meridian-ai-workspace',
               displayName: 'Meridian Package',
               version: '1.0.0',
@@ -2019,7 +2019,7 @@ describe('package-resources router pointer mode', () => {
               id: firstReference.id,
               sourceType: 'zip_url',
               sourceReference:
-                'https://app.aglit.ai/api/users/me/aglits/references/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
             }),
           ])
         );
@@ -2032,7 +2032,7 @@ describe('package-resources router pointer mode', () => {
             ? listResponse.body.references.filter(
                 (entry: any) =>
                   entry.sourceReference ===
-                  'https://app.aglit.ai/api/users/me/aglits/references/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai'
+                  'https://app.aglit.ai/api/users/me/workspaces/ws_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai'
               )
             : []
         ).toHaveLength(1);
@@ -2278,7 +2278,7 @@ describe('package-resources router pointer mode', () => {
           scopeType: 'company',
           scopeId: 'aglit.ai',
           sourceType: 'zip_url',
-          source: `https://app.aglit.ai/api/users/me/aglits/references/${workspaceId}/artifact?scopeType=company&scopeId=aglit.ai`,
+          source: `https://app.aglit.ai/api/users/me/workspaces/${workspaceId}/artifact?scopeType=company&scopeId=aglit.ai`,
           slug: 'fixture-workspace',
           displayName: 'Fixture Aglit',
         },
@@ -2307,7 +2307,7 @@ describe('package-resources router pointer mode', () => {
 
       const [endpoint, options] = fetchMock.mock.calls[0];
       expect(String(endpoint)).toContain(
-        `/users/me/aglits/references/${encodeURIComponent(workspaceId)}/artifact`
+        `/users/me/workspaces/${encodeURIComponent(workspaceId)}/artifact`
       );
       expect((options as RequestInit).method).toBe('PUT');
       const headers = (options as RequestInit).headers as Record<string, string>;

@@ -12,6 +12,9 @@ const mockValidateAgentOrAglitApiKey = jest.fn() as jest.Mock;
 const mockStorageManager = {
   get: jest.fn() as jest.Mock,
 };
+const mockRemoteAccessService = {
+  validatePublicChatSession: jest.fn() as jest.Mock,
+};
 
 jest.mock('./subdomain-resolver-middleware.js', () => ({
   getResolvedAgentId: mockGetResolvedAgentId,
@@ -38,6 +41,17 @@ jest.mock('../services/remote/remote-session-service.js', () => ({
   RemoteSessionService: class RemoteSessionService {},
 }));
 
+jest.mock('../utils/remote-worker-identity.js', () => ({
+  verifyRemoteWorkerIdentity: jest.fn(() => ({
+    ok: true,
+    claims: {
+      email: 'allen@aglit.ai',
+      userId: 'oauth_allen_aglit_ai',
+      authMode: 'oauth',
+    },
+  })),
+}));
+
 jest.mock('../services/remote/remote-access-service.js', () => ({
   RemoteAccessService: class RemoteAccessService {},
   PUBLIC_CHAT_SESSION_COOKIE: 'aglit_public_chat_session',
@@ -54,6 +68,9 @@ jest.mock('tsyringe', () => ({
       }
       if (token?.name === 'StorageManager' || token === 'StorageManager') {
         return mockStorageManager;
+      }
+      if (token?.name === 'RemoteAccessService' || token === 'RemoteAccessService') {
+        return mockRemoteAccessService;
       }
       return {};
     }),
@@ -80,6 +97,7 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
       id: 'importanthropic-agent',
       remotePublicChatEnabled: true,
     });
+    (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue(null);
   });
 
   it('ignores passive oauth email headers for remote-chat workspace requests', async () => {
@@ -100,6 +118,7 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
       cookies: {},
       body: {},
       ip: '127.0.0.1',
+      get: (name: string) => req.headers?.[name.toLowerCase()],
     };
 
     const res: any = {
@@ -139,6 +158,7 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
       cookies: {},
       body: {},
       ip: '127.0.0.1',
+      get: (name: string) => req.headers?.[name.toLowerCase()],
     };
 
     const res: any = {
@@ -159,5 +179,54 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
     expect(next).toHaveBeenCalledTimes(1);
     expect(req.agentId).toBe('importanthropic-agent');
     expect(req.query.agentId).toBe('importanthropic-agent');
+  });
+
+  it('trusts a validated workspace email session without requiring a device signature', async () => {
+    (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue({
+      authMode: 'email',
+      authenticatedEmail: 'test@anthropic.com',
+      aglitAccess: {
+        workspaceId: 'ws_workspace_1',
+      },
+    });
+
+    const middleware = createRemoteAccessSecurityMiddleware('remote-chat');
+    const req: any = {
+      method: 'GET',
+      path: '/chats',
+      originalUrl: '/chats?workspaceId=ws_workspace_1',
+      headers: {
+        host: 'anthropic.localhost:8788',
+        'x-aglit-user-email': 'test@anthropic.com',
+        'x-aglit-public-chat-session': 'public-email-session-1',
+      },
+      query: {
+        workspaceId: 'ws_workspace_1',
+      },
+      params: {},
+      cookies: {},
+      body: {},
+      ip: '127.0.0.1',
+      get: (name: string) => req.headers?.[name.toLowerCase()],
+    };
+
+    const res: any = {
+      statusCode: 200,
+      status: jest.fn((code: number) => {
+        res.statusCode = code;
+        return res;
+      }),
+      json: jest.fn((payload: any) => {
+        res.body = payload;
+        return res;
+      }),
+    };
+    const next = jest.fn();
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.body?.code).not.toBe('REMOTE_USER_SIGNATURE_REQUIRED');
+    expect(req.remoteUser).toEqual({ email: 'test@anthropic.com' });
   });
 });

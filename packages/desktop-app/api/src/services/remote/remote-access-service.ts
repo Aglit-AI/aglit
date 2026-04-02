@@ -94,8 +94,7 @@ export function getDeviceName(): string {
 }
 
 export function resolveDeviceName(deviceNameOverride?: string | null): string {
-  const trimmedOverride =
-    typeof deviceNameOverride === 'string' ? deviceNameOverride.trim() : '';
+  const trimmedOverride = typeof deviceNameOverride === 'string' ? deviceNameOverride.trim() : '';
   return trimmedOverride || getDeviceName();
 }
 
@@ -220,6 +219,7 @@ export interface TunnelStatusEvent {
 
 export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const PUBLIC_CHAT_EMAIL_SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour
 const PUBLIC_CHAT_SESSION_OWNER_TTL_MS = PUBLIC_CHAT_SESSION_TTL_MS;
 const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
 const PUBLIC_CHAT_EMAIL_CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -367,6 +367,30 @@ function isChildProcess(process: ManagedTunnelProcess | null): process is ChildP
   );
 }
 
+interface SharedRemoteAccessRuntimeState {
+  publicChatSessions: Map<string, Map<string, PublicChatSession>>;
+  publicChatSessionOwners: Map<string, Map<string, PublicChatSessionOwner>>;
+  publicChatEmailChallenges: Map<string, Map<string, PublicChatEmailChallenge>>;
+}
+
+const SHARED_REMOTE_ACCESS_RUNTIME_STATE_KEY = '__aglitRemoteAccessRuntimeState';
+
+const getSharedRemoteAccessRuntimeState = (): SharedRemoteAccessRuntimeState => {
+  const globalRecord = globalThis as typeof globalThis & {
+    [SHARED_REMOTE_ACCESS_RUNTIME_STATE_KEY]?: SharedRemoteAccessRuntimeState;
+  };
+
+  if (!globalRecord[SHARED_REMOTE_ACCESS_RUNTIME_STATE_KEY]) {
+    globalRecord[SHARED_REMOTE_ACCESS_RUNTIME_STATE_KEY] = {
+      publicChatSessions: new Map<string, Map<string, PublicChatSession>>(),
+      publicChatSessionOwners: new Map<string, Map<string, PublicChatSessionOwner>>(),
+      publicChatEmailChallenges: new Map<string, Map<string, PublicChatEmailChallenge>>(),
+    };
+  }
+
+  return globalRecord[SHARED_REMOTE_ACCESS_RUNTIME_STATE_KEY]!;
+};
+
 /**
  * RemoteAccessService
  *
@@ -376,6 +400,8 @@ function isChildProcess(process: ManagedTunnelProcess | null): process is ChildP
  */
 @singleton()
 export class RemoteAccessService extends EventEmitter {
+  private readonly debugInstanceId = crypto.randomBytes(6).toString('hex');
+  private readonly sharedRuntimeState = getSharedRemoteAccessRuntimeState();
   // Per-agent tunnel management properties
   private agentTunnels: Map<
     string,
@@ -524,7 +550,9 @@ export class RemoteAccessService extends EventEmitter {
   private async getRegisteredDeviceInfo(): Promise<{ deviceId: string; deviceName: string }> {
     const systemSettingsService = await this.resolveSystemSettingsService();
     const remoteAccessDeviceName = systemSettingsService
-      ? await systemSettingsService.getSetting<string>('remoteAccessDeviceName').catch(() => undefined)
+      ? await systemSettingsService
+          .getSetting<string>('remoteAccessDeviceName')
+          .catch(() => undefined)
       : undefined;
     return getDeviceInfo(remoteAccessDeviceName);
   }
@@ -995,9 +1023,9 @@ export class RemoteAccessService extends EventEmitter {
   // OAuth access token for authentication
   private accessToken?: string;
 
-  private publicChatSessions = new Map<string, Map<string, PublicChatSession>>();
-  private publicChatSessionOwners = new Map<string, Map<string, PublicChatSessionOwner>>();
-  private publicChatEmailChallenges = new Map<string, Map<string, PublicChatEmailChallenge>>();
+  private publicChatSessions = this.sharedRuntimeState.publicChatSessions;
+  private publicChatSessionOwners = this.sharedRuntimeState.publicChatSessionOwners;
+  private publicChatEmailChallenges = this.sharedRuntimeState.publicChatEmailChallenges;
   private publicChatEmailCodeSecret = crypto.randomBytes(32).toString('hex');
   private ensuringUserRemoteAccess: Promise<void> | null = null;
 
@@ -1266,6 +1294,10 @@ export class RemoteAccessService extends EventEmitter {
     return Array.from(unique);
   }
 
+  private getPublicChatSessionTtlMs(authMode: PublicChatAuthMode): number {
+    return authMode === 'email' ? PUBLIC_CHAT_EMAIL_SESSION_TTL_MS : PUBLIC_CHAT_SESSION_TTL_MS;
+  }
+
   createPublicChatSession(
     agentId: string,
     apiKey: string,
@@ -1291,7 +1323,7 @@ export class RemoteAccessService extends EventEmitter {
 
     const sessionId = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
-    const expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+    const expiresAt = now + this.getPublicChatSessionTtlMs('api_key');
     const keyHint = cryptoEnabled ? computeApiKeyHint(trimmedApiKey) : undefined;
 
     sessionMap.set(sessionId, {
@@ -1334,7 +1366,7 @@ export class RemoteAccessService extends EventEmitter {
 
     const sessionId = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
-    const expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+    const expiresAt = now + this.getPublicChatSessionTtlMs('email');
 
     sessionMap.set(sessionId, {
       sessionId,
@@ -1346,6 +1378,14 @@ export class RemoteAccessService extends EventEmitter {
       expiresAt,
       cryptoEnabled: false,
       aglitAccess: options?.aglitAccess ?? null,
+    });
+
+    console.log('[RemoteAccessService] Created public chat email session', {
+      instanceId: this.debugInstanceId,
+      agentId: trimmedAgentId,
+      sessionIdPreview: sessionId.slice(0, 12),
+      workspaceId: options?.aglitAccess?.workspaceId ?? null,
+      authenticatedEmail: normalizedEmail,
     });
 
     return { sessionId, expiresAt };
@@ -1466,7 +1506,9 @@ export class RemoteAccessService extends EventEmitter {
 
     const now = Date.now();
     session.lastUsedAt = now;
-    session.expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+    if (session.authMode !== 'email') {
+      session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
+    }
     return {
       authMode: session.authMode,
       apiKey: session.apiKey ?? null,
@@ -1513,7 +1555,9 @@ export class RemoteAccessService extends EventEmitter {
 
       const now = Date.now();
       session.lastUsedAt = now;
-      session.expiresAt = now + PUBLIC_CHAT_SESSION_TTL_MS;
+      if (session.authMode !== 'email') {
+        session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
+      }
       return {
         agentId,
         authMode: session.authMode,
@@ -1525,6 +1569,24 @@ export class RemoteAccessService extends EventEmitter {
         aglitAccess: session.aglitAccess ?? null,
       };
     }
+
+    console.warn('[RemoteAccessService] Workspace session lookup missed', {
+      instanceId: this.debugInstanceId,
+      workspaceId: trimmedWorkspaceId,
+      sessionIdPreview: trimmedSessionId.slice(0, 12),
+      agentIds: Array.from(this.publicChatSessions.keys()),
+      matchingWorkspaceSessions: Array.from(this.publicChatSessions.entries())
+        .flatMap(([agentId, sessionMap]) =>
+          Array.from(sessionMap.values())
+            .filter(session => session.aglitAccess?.workspaceId === trimmedWorkspaceId)
+            .map(session => ({
+              agentId,
+              sessionIdPreview: session.sessionId.slice(0, 12),
+              authenticatedEmail: session.authenticatedEmail ?? null,
+            }))
+        )
+        .slice(0, 10),
+    });
 
     return null;
   }
@@ -1706,10 +1768,22 @@ export class RemoteAccessService extends EventEmitter {
 
     const sessionMap = this.publicChatSessions.get(trimmedAgentId);
     if (!sessionMap) {
+      console.warn('[RemoteAccessService] revokePublicChatSession: no session map', {
+        instanceId: this.debugInstanceId,
+        agentId: trimmedAgentId,
+        sessionIdPreview: trimmedSessionId.slice(0, 12),
+      });
       return false;
     }
 
     const removed = sessionMap.delete(trimmedSessionId);
+    console.warn('[RemoteAccessService] revokePublicChatSession', {
+      instanceId: this.debugInstanceId,
+      agentId: trimmedAgentId,
+      sessionIdPreview: trimmedSessionId.slice(0, 12),
+      removed,
+      remainingSessionCount: sessionMap.size,
+    });
     this.revokePublicChatSessionOwner(trimmedAgentId, trimmedSessionId);
     return removed;
   }
@@ -1732,6 +1806,10 @@ export class RemoteAccessService extends EventEmitter {
       this.publicChatSessions.set(agentId, sessionMap);
     }
     return sessionMap;
+  }
+
+  getDebugInstanceId(): string {
+    return this.debugInstanceId;
   }
 
   private getOrCreatePublicChatSessionOwnerMap(
