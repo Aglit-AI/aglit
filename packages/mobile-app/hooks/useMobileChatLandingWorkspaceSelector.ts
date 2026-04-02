@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type {
   AgentSummary,
   CompanyRoleRecord,
@@ -373,6 +373,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     defaultChatLandingAglitId,
     selectedChatLandingAglitId,
   } = props;
+  const lastValidVisibleHomeReferencesRef = useRef<HomeTrackedReference[]>([]);
   const visibleHomeReferences = useMemo(() => {
     const shouldApplyManagedWorkspaceFiltering =
       activeRemoteDeviceShared || accessibleCompanyRoles.length > 0;
@@ -431,7 +432,23 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
 
     return matchingReferences;
   }, [accessibleCompanyRoles, activeRemoteDeviceShared, availableHomeReferences]);
-  const hasManagedWorkspaceOptions = visibleHomeReferences.length > 0;
+  const stableVisibleHomeReferences = useMemo(() => {
+    const shouldApplyManagedWorkspaceFiltering =
+      activeRemoteDeviceShared || accessibleCompanyRoles.length > 0;
+    if (!shouldApplyManagedWorkspaceFiltering) {
+      return visibleHomeReferences;
+    }
+    if (visibleHomeReferences.length > 0) {
+      return visibleHomeReferences;
+    }
+    return lastValidVisibleHomeReferencesRef.current;
+  }, [accessibleCompanyRoles.length, activeRemoteDeviceShared, visibleHomeReferences]);
+  useEffect(() => {
+    if (visibleHomeReferences.length > 0) {
+      lastValidVisibleHomeReferencesRef.current = visibleHomeReferences;
+    }
+  }, [visibleHomeReferences]);
+  const hasManagedWorkspaceOptions = stableVisibleHomeReferences.length > 0;
 
   const chatLandingAglitOptions = useMemo(() => {
     const byId = new Map<string, any>();
@@ -452,7 +469,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
       });
     }
 
-    for (const reference of visibleHomeReferences) {
+    for (const reference of stableVisibleHomeReferences) {
       if (!reference.id || byId.has(reference.id)) {
         continue;
       }
@@ -575,7 +592,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     rootAgentName,
     rootAgentTagline,
     rootChatLandingAssistant,
-    visibleHomeReferences,
+    stableVisibleHomeReferences,
   ]);
 
   const chatLandingAglitSections = useMemo(() => {

@@ -221,6 +221,10 @@ export function useAnywhereAccessDialogEntry(props: any) {
     Boolean(signingKeysRef.current) ||
     Boolean(encryptionKeysRef.current) ||
     Boolean(derivedAesKeyRef.current);
+  const hasKnownRemoteDeviceContext =
+    Boolean(activeRemoteDeviceIdRef.current) ||
+    Boolean(pinnedRemoteDeviceIdRef.current) ||
+    Object.keys(remoteSessionByDeviceRef.current ?? {}).length > 0;
   const hasCompleteRemoteAuthState =
     Boolean(remoteSessionTokenRef.current) &&
     Boolean(remoteSessionIdRef.current) &&
@@ -234,6 +238,7 @@ export function useAnywhereAccessDialogEntry(props: any) {
     !isRestoringSession &&
     !remoteDevicesLoading &&
     remoteDevicesCount === 0 &&
+    !hasKnownRemoteDeviceContext &&
     selectedMainSection === 'chat';
 
   useEffect(() => {

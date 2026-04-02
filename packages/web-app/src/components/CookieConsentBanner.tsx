@@ -35,13 +35,13 @@ export function CookieConsentBanner() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-      <div className="mx-4 w-full max-w-lg rounded-2xl border border-blue-400/20 bg-slate-900 p-6 shadow-2xl sm:mx-0 sm:p-8">
-        <div className="text-center">
-          <h3 className="text-xl font-semibold text-white sm:text-2xl">
+    <div className="fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-3 pt-6 sm:px-4 sm:pb-4">
+      <div className="w-full max-w-3xl rounded-2xl border border-blue-400/20 bg-slate-900/95 p-5 shadow-2xl backdrop-blur sm:p-6">
+        <div className="text-left">
+          <h3 className="text-lg font-semibold text-white sm:text-xl">
             {t('webApp.cookieConsent.title')}
           </h3>
-          <p className="mt-4 text-sm text-blue-200/80 sm:text-base">
+          <p className="mt-3 text-sm text-blue-200/80 sm:text-base">
             {t('webApp.cookieConsent.description')}
           </p>
           <Link
@@ -51,7 +51,7 @@ export function CookieConsentBanner() {
             {t('webApp.cookieConsent.learnMore')}
           </Link>
         </div>
-        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:justify-end">
           <button
             onClick={handleDecline}
             className="rounded-lg border border-blue-400/30 bg-transparent px-6 py-2.5 text-sm font-medium text-blue-200 transition-colors hover:border-blue-400/50 hover:bg-blue-900/30 sm:px-8"

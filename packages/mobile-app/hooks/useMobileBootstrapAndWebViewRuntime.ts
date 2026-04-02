@@ -382,6 +382,9 @@ true;
                 algorithm,
               };
               console.log('[auth] Restored device signing keys from storage');
+              if (!syncMountedWebViewBridgeStateRef.current('bootstrap-restore-signing-keys')) {
+                setWebViewReloadKey((prev: number) => prev + 1);
+              }
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored signing keys:', parseError);
@@ -445,9 +448,7 @@ true;
           console.log('[auth] Restored remote session ID from legacy storage');
         }
         const canRestoreCookieBackedSession =
-          Boolean(storedEmail) &&
-          Boolean(publicSessionIdRef.current) &&
-          Boolean(storedCsrfToken);
+          Boolean(publicSessionIdRef.current) && Boolean(storedCsrfToken);
 
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
@@ -469,31 +470,63 @@ true;
           }
 
           try {
-            const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
-            const response = await publicApiClient.request('/users/me', {}, { headers: cookieHeaders });
+            const response = await fetch(`${apiBaseUrl}/users/me/session-transfer`, {
+              method: 'GET',
+              headers: cookieHeaders,
+              credentials: 'omit',
+            });
             if (!response.ok) {
-              throw new Error(`cookie-backed session probe failed (${response.status})`);
+              const isExplicitlyInvalidSession = response.status === 401 || response.status === 403;
+              if (isExplicitlyInvalidSession) {
+                console.warn(
+                  `[auth] Stored cookie-backed session was rejected by /users/me/session-transfer (${response.status}), clearing it`
+                );
+                publicSessionIdRef.current = null;
+                csrfTokenRef.current = null;
+                await SecureStore.deleteItemAsync('aglit_public_session_id');
+                await SecureStore.deleteItemAsync(csrfTokenStorageKey);
+                setHasSession(false);
+                setIsRestoringSession(false);
+                return;
+              }
+              console.warn(
+                `[auth] Cookie-backed session probe returned ${response.status}; preserving existing session state`
+              );
+              setHasSession(true);
+              setAuthError(null);
+              setIsRestoringSession(false);
+              return;
             }
             const payload = await response.json().catch(() => null);
-            const recoveredEmail =
-              typeof payload?.user?.email === 'string' && payload.user.email.trim().length > 0
-                ? payload.user.email.trim().toLowerCase()
+            const recoveredSessionId =
+              typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
+                ? payload.sessionId.trim()
                 : null;
-            if (recoveredEmail) {
-              setUserEmail(recoveredEmail);
-              await SecureStore.setItemAsync(userEmailStorageKey, recoveredEmail);
+            const recoveredCsrfToken =
+              typeof payload?.csrfToken === 'string' && payload.csrfToken.trim().length > 0
+                ? payload.csrfToken.trim()
+                : null;
+            if (recoveredSessionId) {
+              publicSessionIdRef.current = recoveredSessionId;
+              await SecureStore.setItemAsync('aglit_public_session_id', recoveredSessionId);
+            }
+            if (recoveredCsrfToken) {
+              csrfTokenRef.current = recoveredCsrfToken;
+              await SecureStore.setItemAsync(csrfTokenStorageKey, recoveredCsrfToken);
             }
             setHasSession(true);
             setAuthError(null);
             setIsRestoringSession(false);
-            console.log('[auth] Restored validated cookie-backed session via /users/me probe');
+            console.log(
+              '[auth] Restored validated cookie-backed session via /users/me/session-transfer'
+            );
           } catch (error) {
-            console.warn('[auth] Stored cookie-backed session is invalid, clearing it:', error);
-            publicSessionIdRef.current = null;
-            csrfTokenRef.current = null;
-            await SecureStore.deleteItemAsync('aglit_public_session_id');
-            await SecureStore.deleteItemAsync(csrfTokenStorageKey);
-            setHasSession(false);
+            console.warn(
+              '[auth] Cookie-backed session probe failed locally; preserving existing session state:',
+              error
+            );
+            setHasSession(true);
+            setAuthError(null);
             setIsRestoringSession(false);
           }
         } else {

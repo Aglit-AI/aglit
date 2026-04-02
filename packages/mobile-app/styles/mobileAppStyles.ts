@@ -2863,35 +2863,6 @@ export const mobileAppStyles = StyleSheet.create({
     backgroundColor: '#0b1224',
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
   },
-  chatHeader: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(56,189,248,0.15)',
-  },
-  chatBackButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  chatBackLabel: {
-    color: '#e2e8f0',
-    fontSize: 14,
-  },
-  chatTitle: {
-    flex: 1,
-    textAlign: 'center',
-    color: '#f8fafc',
-    fontWeight: '600',
-    fontSize: 15,
-    paddingHorizontal: 16,
-  },
-  chatHeaderSpacer: {
-    width: 60,
-  },
   chatContent: {
     flex: 1,
   },
@@ -2917,7 +2888,7 @@ export const mobileAppStyles = StyleSheet.create({
   },
   loaderContent: {
     alignItems: 'center',
-    gap: 20,
+    gap: 16,
     zIndex: 1,
   },
   loaderLogoBox: {
@@ -2933,9 +2904,8 @@ export const mobileAppStyles = StyleSheet.create({
     elevation: 10,
   },
   loaderLogo: {
-    width: 36,
-    height: 36,
-    tintColor: '#ffffff',
+    width: 64,
+    height: 64,
   },
   loaderProgressTrack: {
     width: 192,

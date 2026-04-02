@@ -5,6 +5,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const {
     currentAccessToken,
     userEmail,
+    publicSessionIdToRestore,
+    csrfTokenToRestore,
     renderedChatTarget,
     parseCompositeAgentId,
     remoteSessionIdToRestore,
@@ -46,6 +48,78 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   return `
 (function () {
   const apply = () => {
+    try {
+      if (!window.__AGLIT_NATIVE_WEBVIEW_LOG_BRIDGE_INSTALLED__) {
+        const postWebViewLog = function (level, payload) {
+          try {
+            if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
+              return;
+            }
+            window.ReactNativeWebView.postMessage(
+              JSON.stringify({
+                type: 'webviewLog',
+                level: level,
+                payload: payload,
+              })
+            );
+          } catch (_) {
+            // ignore
+          }
+        };
+        const stringifyArgs = function (args) {
+          return Array.prototype.map.call(args || [], function (value) {
+            if (typeof value === 'string') {
+              return value;
+            }
+            try {
+              return JSON.stringify(value);
+            } catch (_) {
+              return String(value);
+            }
+          });
+        };
+        ['log', 'warn', 'error'].forEach(function (level) {
+          const original = console[level];
+          console[level] = function () {
+            postWebViewLog(level, {
+              args: stringifyArgs(arguments),
+            });
+            if (typeof original === 'function') {
+              return original.apply(console, arguments);
+            }
+            return undefined;
+          };
+        });
+        window.addEventListener('error', function (event) {
+          postWebViewLog('error', {
+            kind: 'window.onerror',
+            message: event && event.message ? String(event.message) : 'Unknown error',
+            source: event && event.filename ? String(event.filename) : null,
+            line: event && typeof event.lineno === 'number' ? event.lineno : null,
+            column: event && typeof event.colno === 'number' ? event.colno : null,
+          });
+        });
+        window.addEventListener('unhandledrejection', function (event) {
+          let reason = null;
+          try {
+            reason =
+              typeof event.reason === 'string'
+                ? event.reason
+                : JSON.stringify(event.reason);
+          } catch (_) {
+            reason = String(event.reason);
+          }
+          postWebViewLog('error', {
+            kind: 'unhandledrejection',
+            reason: reason,
+          });
+        });
+        window.__AGLIT_NATIVE_WEBVIEW_LOG_BRIDGE_INSTALLED__ = true;
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-webview-log-bridge-error', error);
+    }
+
     // Seed the embedded remote chat with the first known session state so the
     // page can render immediately instead of waiting on its initial getChat call.
     try {
@@ -156,6 +230,19 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
 
     // Inject OAuth access token + email for remote user auth headers
+    try {
+      var publicSessionId = ${JSON.stringify(publicSessionIdToRestore)};
+      var csrfToken = ${JSON.stringify(csrfTokenToRestore)};
+      if (publicSessionId && publicSessionId.length > 0) {
+        document.cookie = 'aglit_session_id=' + encodeURIComponent(publicSessionId) + '; path=/; SameSite=Lax';
+      }
+      if (csrfToken && csrfToken.length > 0) {
+        document.cookie = 'aglit_csrf_token=' + encodeURIComponent(csrfToken) + '; path=/; SameSite=Lax';
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-public-session-cookie-error', error);
+    }
+
     try {
       var accessToken = ${JSON.stringify(tokenToInject)};
       if (accessToken && accessToken.length > 0) {

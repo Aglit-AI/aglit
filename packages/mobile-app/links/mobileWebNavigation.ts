@@ -12,6 +12,9 @@ export function shouldInterceptWebBackNavigation(url: string): boolean {
   if (!url) {
     return false;
   }
+  if (url === 'aglit-mobile://close-chat' || url.startsWith('aglit-mobile://close-chat?')) {
+    return true;
+  }
   try {
     const parsed = new URL(url);
     const hostname = parsed.hostname?.toLowerCase();

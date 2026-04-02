@@ -44,22 +44,12 @@ export function MobileAccountDrawer(props: any) {
     showProviderDropdown,
     setShowProviderDropdown,
     onProviderSelect,
-    modelName,
-    chatModels,
-    showModelDropdown,
-    setShowModelDropdown,
-    onModelSelect,
     showVisionProviderSettings,
     visionProvider,
     aglitRouteTargets,
     showVisionProviderDropdown,
     setShowVisionProviderDropdown,
     onVisionProviderSelect,
-    visionModelName,
-    visionModels,
-    showVisionModelDropdown,
-    setShowVisionModelDropdown,
-    onVisionModelSelect,
     onAglitRouteTargetToggle,
     computerMetricsLoading,
     hasComputerMetrics,
@@ -164,10 +154,7 @@ export function MobileAccountDrawer(props: any) {
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={[
-                      styles.spoofStopButton,
-                      !spoofEmail && styles.spoofStopButtonDisabled,
-                    ]}
+                    style={[styles.spoofStopButton, !spoofEmail && styles.spoofStopButtonDisabled]}
                     onPress={onStopSpoofing}
                     disabled={!spoofEmail}
                   >
@@ -241,49 +228,6 @@ export function MobileAccountDrawer(props: any) {
                           </Text>
                         </View>
                         {selectedProvider === provider ? (
-                          <Check size={16} color="#38bdf8" strokeWidth={2.2} />
-                        ) : null}
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                ) : null}
-              </View>
-
-              <View style={styles.providerFieldContainer}>
-                <Text style={styles.providerFieldLabel}>{t('webApp.model')}</Text>
-                <TouchableOpacity
-                  style={[
-                    styles.providerDropdownButton,
-                    (providerSettingsLoading || !selectedProvider) && styles.providerDisabled,
-                  ]}
-                  onPress={() =>
-                    !providerSettingsLoading &&
-                    selectedProvider &&
-                    setShowModelDropdown(!showModelDropdown)
-                  }
-                  disabled={providerSettingsLoading || !selectedProvider}
-                >
-                  <Text style={styles.providerDropdownText}>
-                    {modelName
-                      ? chatModels.find((model: any) => model.id === modelName)?.name || modelName
-                      : t('webApp.appPortal.selectModel')}
-                  </Text>
-                  <ChevronDown
-                    size={16}
-                    color="#94a3b8"
-                    style={{ transform: [{ rotate: showModelDropdown ? '180deg' : '0deg' }] }}
-                  />
-                </TouchableOpacity>
-                {showModelDropdown && chatModels.length > 0 ? (
-                  <View style={styles.providerDropdownMenu}>
-                    {chatModels.map((model: any) => (
-                      <TouchableOpacity
-                        key={model.id}
-                        style={styles.providerDropdownItem}
-                        onPress={() => onModelSelect(model.id)}
-                      >
-                        <Text style={styles.providerDropdownItemText}>{model.name}</Text>
-                        {modelName === model.id ? (
                           <Check size={16} color="#38bdf8" strokeWidth={2.2} />
                         ) : null}
                       </TouchableOpacity>
@@ -377,52 +321,6 @@ export function MobileAccountDrawer(props: any) {
                               </Text>
                             </View>
                             {visionProvider === provider ? (
-                              <Check size={16} color="#38bdf8" strokeWidth={2.2} />
-                            ) : null}
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-
-                  <View style={styles.providerFieldContainer}>
-                    <Text style={styles.providerFieldLabel}>{t('webApp.model')}</Text>
-                    <TouchableOpacity
-                      style={[
-                        styles.providerDropdownButton,
-                        (providerSettingsLoading || !visionProvider) && styles.providerDisabled,
-                      ]}
-                      onPress={() =>
-                        !providerSettingsLoading &&
-                        visionProvider &&
-                        setShowVisionModelDropdown(!showVisionModelDropdown)
-                      }
-                      disabled={providerSettingsLoading || !visionProvider}
-                    >
-                      <Text style={styles.providerDropdownText}>
-                        {visionModelName
-                          ? visionModels.find((model: any) => model.id === visionModelName)?.name ||
-                            visionModelName
-                          : t('webApp.appPortal.selectModel')}
-                      </Text>
-                      <ChevronDown
-                        size={16}
-                        color="#94a3b8"
-                        style={{
-                          transform: [{ rotate: showVisionModelDropdown ? '180deg' : '0deg' }],
-                        }}
-                      />
-                    </TouchableOpacity>
-                    {showVisionModelDropdown && visionModels.length > 0 ? (
-                      <View style={styles.providerDropdownMenu}>
-                        {visionModels.map((model: any) => (
-                          <TouchableOpacity
-                            key={model.id}
-                            style={styles.providerDropdownItem}
-                            onPress={() => onVisionModelSelect(model.id)}
-                          >
-                            <Text style={styles.providerDropdownItemText}>{model.name}</Text>
-                            {visionModelName === model.id ? (
                               <Check size={16} color="#38bdf8" strokeWidth={2.2} />
                             ) : null}
                           </TouchableOpacity>

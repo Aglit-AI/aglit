@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 export type FetchRetryOptions = {
   attempts?: number;
   retryDelayMs?: number;
@@ -46,6 +48,23 @@ export async function fetchWithRetry(
           ? { ...(rawHeaders as Record<string, string>) }
           : rawHeaders;
       const requestInit = rawInit ? { ...rawInit, headers: normalizedHeaders } : undefined;
+      const headerRecord =
+        normalizedHeaders &&
+        !(normalizedHeaders instanceof Headers) &&
+        !Array.isArray(normalizedHeaders)
+          ? (normalizedHeaders as Record<string, string>)
+          : null;
+      const hasExplicitAuthHeaders = Boolean(
+        headerRecord?.Cookie ||
+        headerRecord?.cookie ||
+        headerRecord?.Authorization ||
+        headerRecord?.authorization ||
+        headerRecord?.['X-AGLIT-CSRF'] ||
+        headerRecord?.['x-aglit-csrf']
+      );
+      if (requestInit && Platform.OS !== 'web' && hasExplicitAuthHeaders) {
+        requestInit.credentials = 'omit';
+      }
 
       response = await fetch(input, requestInit);
 

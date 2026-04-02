@@ -60,6 +60,7 @@ export function useAnywhereAccessBridge(props: any) {
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
     suppressAutoTwoFactorDialogRef,
+    hasOpenChatTarget,
   } = props;
 
   const runtime = {
@@ -108,6 +109,7 @@ export function useAnywhereAccessBridge(props: any) {
     pickPreferredRemoteDeviceId,
     runtime,
     suppressAutoTwoFactorDialogRef,
+    hasOpenChatTarget,
   });
 
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
@@ -130,6 +132,8 @@ export function useAnywhereAccessBridge(props: any) {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
+    activeRemoteDeviceIdRef,
+    remoteSessionByDeviceRef,
     runtime,
   });
 

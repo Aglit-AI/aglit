@@ -195,6 +195,7 @@ export function useMobileAuthSignIn(props: any) {
     csrfTokenStorageKey,
     oauthProviderStorageKey,
     refreshTokenStorageKey,
+    userEmailStorageKey,
     xOauthRequestStorageKey,
     googleOauthRedirectUri,
     facebookOauthRedirectUri,
@@ -260,20 +261,26 @@ export function useMobileAuthSignIn(props: any) {
     setAuthError(null);
   }, [setAuthError]);
 
-  const handleEmailAddressChange = useCallback((value: string) => {
-    setEmailAddress(value);
-    setIsEmailCodeSent(false);
-    setIsEmailIneligible(false);
-    setHasRequestedDemoAccess(false);
-    setVerificationCode('');
-    setAuthError(null);
-  }, [setAuthError]);
+  const handleEmailAddressChange = useCallback(
+    (value: string) => {
+      setEmailAddress(value);
+      setIsEmailCodeSent(false);
+      setIsEmailIneligible(false);
+      setHasRequestedDemoAccess(false);
+      setVerificationCode('');
+      setAuthError(null);
+    },
+    [setAuthError]
+  );
 
-  const handleEmailVerificationCodeChange = useCallback((value: string) => {
-    const normalized = value.replace(/\D+/g, '').slice(0, 6);
-    setVerificationCode(normalized);
-    setAuthError(null);
-  }, [setAuthError]);
+  const handleEmailVerificationCodeChange = useCallback(
+    (value: string) => {
+      const normalized = value.replace(/\D+/g, '').slice(0, 6);
+      setVerificationCode(normalized);
+      setAuthError(null);
+    },
+    [setAuthError]
+  );
 
   const fetchEmailAuth = useCallback(
     async <Path extends EmailAuthPath>(path: Path, payload: PublicApiRouteInput<Path>) => {
@@ -344,8 +351,7 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(displayError);
       logAppEvent('signin_failed', {
         provider: 'email',
-        reason:
-          error instanceof Error && error.name.trim().length > 0 ? error.name : 'unknown',
+        reason: error instanceof Error && error.name.trim().length > 0 ? error.name : 'unknown',
       });
     } finally {
       setIsSigningIn(false);
@@ -416,6 +422,7 @@ export function useMobileAuthSignIn(props: any) {
       setHasSession(true);
       setIsRestoringSession(false);
       setUserEmail(normalizedEmail);
+      await SecureStore.setItemAsync(userEmailStorageKey, normalizedEmail);
       setEmailAddress(normalizedEmail);
       setVerificationCode('');
       setIsEmailCodeSent(false);
@@ -429,8 +436,7 @@ export function useMobileAuthSignIn(props: any) {
       setAuthError(displayError);
       logAppEvent('signin_failed', {
         provider: 'email',
-        reason:
-          error instanceof Error && error.name.trim().length > 0 ? error.name : 'unknown',
+        reason: error instanceof Error && error.name.trim().length > 0 ? error.name : 'unknown',
       });
     } finally {
       emailVerifyInFlight.current = false;
@@ -454,6 +460,7 @@ export function useMobileAuthSignIn(props: any) {
     setIsRestoringSession,
     setIsSigningIn,
     setUserEmail,
+    userEmailStorageKey,
     verificationCode,
   ]);
 

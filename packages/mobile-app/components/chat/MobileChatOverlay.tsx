@@ -26,7 +26,7 @@ export function MobileChatOverlay(props: any) {
     renderChatLoadingScreen,
   } = props;
 
-  if (!renderedChatTarget || !chatSource) {
+  if (!renderedChatTarget) {
     return null;
   }
 
@@ -35,7 +35,7 @@ export function MobileChatOverlay(props: any) {
   const hasInitialSessionSnapshot =
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
-  const shouldShowNativeChatLoading = isVisible && !chatReady;
+  const shouldShowNativeChatLoading = isVisible && !chatReady && !chatSource?.html;
 
   return (
     <View
@@ -66,7 +66,7 @@ export function MobileChatOverlay(props: any) {
         {chatSource && shouldMountChatWebView ? (
           <>
             <WebView
-              key={`chat-webview-${webViewReloadKey}`}
+              key={`chat-webview-${webViewReloadKey}-${renderedChatTargetKey ?? 'none'}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
               source={chatSource}
               startInLoadingState={false}
@@ -127,6 +127,14 @@ export function MobileChatOverlay(props: any) {
                 return true;
               }}
               onMessage={onHandleWebViewMessage}
+              onLoadStart={syntheticEvent => {
+                const { nativeEvent } = syntheticEvent;
+                console.log('[chat] WebView load start', {
+                  url: nativeEvent.url,
+                  renderedChatTargetKey,
+                  hasHtmlSource: Boolean(chatSource?.html),
+                });
+              }}
               onError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
                 console.error('WebView error:', nativeEvent);
@@ -149,6 +157,12 @@ export function MobileChatOverlay(props: any) {
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
+                console.log('[chat] WebView load end', {
+                  url: nativeEvent.url,
+                  loading: nativeEvent.loading,
+                  renderedChatTargetKey,
+                  hasHtmlSource: Boolean(chatSource?.html),
+                });
                 if (webViewRetryTimeoutRef.current) {
                   clearTimeout(webViewRetryTimeoutRef.current);
                   webViewRetryTimeoutRef.current = null;

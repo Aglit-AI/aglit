@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
+import { decideConnectFlowWithoutSessionPayload } from './anywhereAccessDecision';
 import {
   CONNECTION_LOST,
   DESKTOP_UNREACHABLE,
@@ -51,6 +52,7 @@ export function useAnywhereAccessVerification(props: any) {
     pickPreferredRemoteDeviceId,
     runtime,
     suppressAutoTwoFactorDialogRef,
+    hasOpenChatTarget,
   } = props;
   const setDialogBindings = useAnywhereAccessStore(state => state.setDialogBindings);
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
@@ -107,75 +109,89 @@ export function useAnywhereAccessVerification(props: any) {
     return newId;
   }, [clientInstanceIdRef, CLIENT_INSTANCE_STORAGE_KEY, generateNonce]);
 
-  const handleAnywhereAccessComplete = useCallback((source: string) => {
-    console.log('[2FA] Completing Anywhere Access flow', {
-      source,
+  const handleAnywhereAccessComplete = useCallback(
+    (source: string) => {
+      console.log('[2FA] Completing Anywhere Access flow', {
+        source,
+        showAnywhereAccessDialog,
+        activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
+        targetDeviceId: twoFactorTargetDeviceIdRef.current,
+        hasChallenge: Boolean(twoFactorChallenge),
+        flow: twoFactorFlowRef.current,
+      });
+      suppressAutoTwoFactorDialogRef.current = true;
+      setShowAnywhereAccessDialog(false);
+      setAgentsError(null);
+      setChatsError(null);
+      openedAnywhereAccessDialogRef.current = false;
+      allowAnyDeviceForTwoFactorRef.current = false;
+      twoFactorFlowRef.current = 'connect';
+      forceNewChallengeRef.current = false;
+      autoTwoFactorRequestedRef.current = false;
+      hadValidSessionRef.current = true;
+      reconnectAttemptRef.current = 0;
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+        reconnectTimeoutRef.current = null;
+      }
+      setTwoFactorChallenge(null);
+      setTwoFactorCode('');
+      setTwoFactorError(null);
+      twoFactorTargetDeviceIdRef.current = null;
+      if (!hasOpenChatTarget) {
+        setWebViewReloadKey((prev: number) => prev + 1);
+      }
+      logAppEvent('two_factor_completed', {
+        flow: twoFactorFlowRef.current,
+        had_challenge: Boolean(twoFactorChallenge),
+        had_open_chat_target: hasOpenChatTarget,
+      });
+      if (hasOpenChatTarget) {
+        console.log('[2FA] Skipping home reload after completion because chat is already opening', {
+          source,
+          activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        });
+        return;
+      }
+      void loadAgents();
+      void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+      void loadTasks();
+      void loadHomeReferences();
+      void loadHomeWidgets();
+    },
+    [
+      activeRemoteDeviceIdRef,
+      allowAnyDeviceForTwoFactorRef,
+      autoTwoFactorRequestedRef,
+      CHAT_FETCH_LIMIT,
+      forceNewChallengeRef,
+      hadValidSessionRef,
+      loadAgents,
+      loadChats,
+      loadHomeReferences,
+      loadHomeWidgets,
+      loadTasks,
+      logAppEvent,
+      openedAnywhereAccessDialogRef,
+      reconnectAttemptRef,
+      reconnectTimeoutRef,
+      setAgentsError,
+      setChatsError,
+      setShowAnywhereAccessDialog,
+      setTwoFactorChallenge,
+      setTwoFactorCode,
+      setTwoFactorError,
+      setWebViewReloadKey,
       showAnywhereAccessDialog,
-      activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
-      pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
-      targetDeviceId: twoFactorTargetDeviceIdRef.current,
-      hasChallenge: Boolean(twoFactorChallenge),
-      flow: twoFactorFlowRef.current,
-    });
-    suppressAutoTwoFactorDialogRef.current = true;
-    setShowAnywhereAccessDialog(false);
-    setAgentsError(null);
-    setChatsError(null);
-    openedAnywhereAccessDialogRef.current = false;
-    allowAnyDeviceForTwoFactorRef.current = false;
-    twoFactorFlowRef.current = 'connect';
-    forceNewChallengeRef.current = false;
-    autoTwoFactorRequestedRef.current = false;
-    hadValidSessionRef.current = true;
-    reconnectAttemptRef.current = 0;
-    if (reconnectTimeoutRef.current) {
-      clearTimeout(reconnectTimeoutRef.current);
-      reconnectTimeoutRef.current = null;
-    }
-    setTwoFactorChallenge(null);
-    setTwoFactorCode('');
-    setTwoFactorError(null);
-    twoFactorTargetDeviceIdRef.current = null;
-    setWebViewReloadKey((prev: number) => prev + 1);
-    logAppEvent('two_factor_completed', {
-      flow: twoFactorFlowRef.current,
-      had_challenge: Boolean(twoFactorChallenge),
-    });
-    void loadAgents();
-    void loadChats(CHAT_FETCH_LIMIT, { reset: true });
-    void loadTasks();
-    void loadHomeReferences();
-    void loadHomeWidgets();
-  }, [
-    activeRemoteDeviceIdRef,
-    allowAnyDeviceForTwoFactorRef,
-    autoTwoFactorRequestedRef,
-    CHAT_FETCH_LIMIT,
-    forceNewChallengeRef,
-    hadValidSessionRef,
-    loadAgents,
-    loadChats,
-    loadHomeReferences,
-    loadHomeWidgets,
-    loadTasks,
-    logAppEvent,
-    openedAnywhereAccessDialogRef,
-    reconnectAttemptRef,
-    reconnectTimeoutRef,
-    setAgentsError,
-    setChatsError,
-    setShowAnywhereAccessDialog,
-    setTwoFactorChallenge,
-    setTwoFactorCode,
-    setTwoFactorError,
-    setWebViewReloadKey,
-    showAnywhereAccessDialog,
-    twoFactorChallenge,
-    twoFactorFlowRef,
-    twoFactorTargetDeviceIdRef,
-    pinnedRemoteDeviceIdRef,
-    suppressAutoTwoFactorDialogRef,
-  ]);
+      twoFactorChallenge,
+      twoFactorFlowRef,
+      twoFactorTargetDeviceIdRef,
+      pinnedRemoteDeviceIdRef,
+      suppressAutoTwoFactorDialogRef,
+      hasOpenChatTarget,
+    ]
+  );
 
   const handleExpiredSession = useCallback(async () => {
     setShowAnywhereAccessDialog(false);
@@ -203,6 +219,176 @@ export function useAnywhereAccessVerification(props: any) {
     setTwoFactorError,
     twoFactorTargetDeviceIdRef,
   ]);
+
+  const bootstrapRemoteSessionKeys = useCallback(
+    async (targetDeviceId: string | null, source: string): Promise<boolean> => {
+      const clientInstanceId = await getClientInstanceId();
+      const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
+      const existingSigningKeys = signingKeysRef.current;
+      const existingEncryptionKeys = encryptionKeysRef.current;
+      const inferredAlgorithm = existingSigningKeys?.publicKeyBase64
+        ? inferSigningAlgorithm(existingSigningKeys.publicKeyBase64)
+        : undefined;
+      const shouldReuseKeys =
+        !!existingSigningKeys?.privateKeyBase64 &&
+        !!existingEncryptionKeys?.privateKeyBase64 &&
+        !!existingEncryptionKeys?.publicKeyBase64 &&
+        !forceNewChallengeRef.current;
+      const signingKeys = shouldReuseKeys ? existingSigningKeys : generateEd25519KeyPair();
+      const signingKeyAlgorithm = shouldReuseKeys
+        ? (existingSigningKeys?.algorithm ?? inferredAlgorithm ?? 'Ed25519')
+        : 'Ed25519';
+      const encryptionKeys = shouldReuseKeys ? existingEncryptionKeys : generateECDHKeyPair();
+      const authUrl = targetDeviceId
+        ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
+        : `${REMOTE_ACCESS_API_URL}/chats/auth`;
+      const body = {
+        deviceLabel,
+        clientInstanceId,
+        signingPublicKey: signingKeys.publicKeyBase64,
+        signingKeyAlgorithm,
+        encryptionPublicKey: encryptionKeys.publicKeyBase64,
+      };
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Cache-Control': 'no-cache',
+        'X-Aglit-Client-Instance': clientInstanceId,
+        'X-Aglit-Device-Label': deviceLabel,
+        ...buildAuthHeaders(body),
+      };
+      const activeDeviceId = activeRemoteDeviceIdRef.current;
+      const targetDeviceToken = targetDeviceId
+        ? (remoteSessionByDeviceRef.current[targetDeviceId]?.sessionToken ?? null)
+        : null;
+      const allowActiveDeviceTokenFallback =
+        !targetDeviceId || (activeDeviceId && targetDeviceId === activeDeviceId);
+      const existingToken =
+        targetDeviceToken ??
+        (allowActiveDeviceTokenFallback ? remoteSessionTokenRef.current : null);
+      if (existingToken) {
+        headers['X-Aglit-Remote-Session'] = existingToken;
+      }
+
+      const response = await fetch(authUrl, {
+        method: 'POST',
+        headers,
+        credentials: 'omit',
+        body: JSON.stringify(body),
+      });
+      const payload = await response.json().catch(() => null);
+
+      if (
+        !response.ok ||
+        !payload?.authenticated ||
+        !payload?.sessionId ||
+        !payload?.sessionToken
+      ) {
+        console.warn('[2FA] Silent key bootstrap failed', {
+          source,
+          status: response.status,
+          payloadReason: payload?.reason,
+          payloadMessage: payload?.message,
+          targetDeviceId,
+        });
+        return false;
+      }
+
+      if (!payload.serverEncryptionPublicKey) {
+        console.warn('[2FA] Silent key bootstrap missing server encryption key', {
+          source,
+          targetDeviceId,
+        });
+        return false;
+      }
+
+      const sessionId = String(payload.sessionId);
+      const sessionToken = String(payload.sessionToken);
+      const serverPublicKey = String(payload.serverEncryptionPublicKey);
+
+      remoteSessionIdRef.current = sessionId;
+      remoteSessionTokenRef.current = sessionToken;
+      signingKeysRef.current = {
+        privateKeyBase64: signingKeys.privateKeyBase64,
+        publicKeyBase64: signingKeys.publicKeyBase64,
+        algorithm: signingKeyAlgorithm,
+      };
+      encryptionKeysRef.current = {
+        privateKeyBase64: encryptionKeys.privateKeyBase64,
+        publicKeyBase64: encryptionKeys.publicKeyBase64,
+        serverPublicKeyBase64: serverPublicKey,
+      };
+      derivedAesKeyRef.current = deriveAESKey(encryptionKeys.privateKeyBase64, serverPublicKey);
+
+      const persistTasks: Array<Promise<void>> = [
+        SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId),
+        SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, sessionToken),
+        SecureStore.setItemAsync(SIGNING_KEYS_STORAGE_KEY, JSON.stringify(signingKeysRef.current)),
+        SecureStore.setItemAsync(
+          ENCRYPTION_KEYS_STORAGE_KEY,
+          JSON.stringify(encryptionKeysRef.current)
+        ),
+      ];
+      await Promise.all(persistTasks).catch(err =>
+        console.warn('[2FA] Failed to persist silent bootstrap keys:', err)
+      );
+
+      if (sharedKeychainModule) {
+        try {
+          await sharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);
+        } catch (err) {
+          console.warn('[2FA] Failed to store silent bootstrap encryption key:', err);
+        }
+      }
+
+      if (targetDeviceId) {
+        persistRemoteSessionMap({
+          ...remoteSessionByDeviceRef.current,
+          [targetDeviceId]: {
+            sessionId,
+            sessionToken,
+            serverPublicKey,
+          },
+        });
+        pinnedRemoteDeviceIdRef.current = targetDeviceId;
+        applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+      }
+
+      forceNewChallengeRef.current = false;
+      console.log('[2FA] Silent key bootstrap succeeded', {
+        source,
+        targetDeviceId,
+        sessionId,
+      });
+      return true;
+    },
+    [
+      applyRemoteSessionForDevice,
+      buildAuthHeaders,
+      buildDefaultDeviceLabel,
+      deriveAESKey,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      forceNewChallengeRef,
+      generateECDHKeyPair,
+      generateEd25519KeyPair,
+      getClientInstanceId,
+      inferSigningAlgorithm,
+      persistRemoteSessionMap,
+      pinnedRemoteDeviceIdRef,
+      REMOTE_ACCESS_API_URL,
+      remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      REMOTE_SESSION_ID_STORAGE_KEY,
+      remoteSessionTokenRef,
+      REMOTE_SESSION_TOKEN_STORAGE_KEY,
+      sharedKeychainModule,
+      signingKeysRef,
+      SIGNING_KEYS_STORAGE_KEY,
+      twoFactorDeviceLabel,
+      ENCRYPTION_KEYS_STORAGE_KEY,
+    ]
+  );
 
   useEffect(() => {
     if (!hasSession) {
@@ -383,6 +569,7 @@ export function useAnywhereAccessVerification(props: any) {
           flow: twoFactorFlowRef.current,
           has_target_device: Boolean(targetDeviceId),
         });
+        const hasLocalKeys = Boolean(signingKeysRef.current && encryptionKeysRef.current);
         if (isAddFlow) {
           const hasReusableDeviceKeys =
             !!signingKeysRef.current?.privateKeyBase64 &&
@@ -484,6 +671,19 @@ export function useAnywhereAccessVerification(props: any) {
             return;
           }
 
+          if (
+            payload?.requiresTwoFactor === false &&
+            !payload?.challenge &&
+            (!hasLocalKeys || !hasReusableDeviceKeys)
+          ) {
+            if (
+              await bootstrapRemoteSessionKeys(targetDeviceId ?? null, 'request-challenge:add-flow')
+            ) {
+              handleAnywhereAccessComplete('request-challenge:add-flow silent bootstrap');
+              return;
+            }
+          }
+
           const forcedChallengeCreated = await requestResetChallenge();
           if (forcedChallengeCreated) {
             return;
@@ -538,27 +738,62 @@ export function useAnywhereAccessVerification(props: any) {
             forceNewChallenge: forceNewChallengeRef.current,
           });
 
-          if (forceNewChallengeRef.current) {
+          const decision = decideConnectFlowWithoutSessionPayload({
+            payload,
+            hasLinkedTargetSession: Boolean(targetDeviceId && hasLinkedTargetSession),
+            hasReusableActiveSession,
+            hasLocalKeys: Boolean(signingKeysRef.current && encryptionKeysRef.current),
+            forceNewChallenge: forceNewChallengeRef.current,
+          });
+
+          if (decision === 'request-reset-challenge') {
+            if (
+              payload?.requiresTwoFactor === false &&
+              !payload?.challenge &&
+              !hasLocalKeys &&
+              (await bootstrapRemoteSessionKeys(
+                targetDeviceId ?? null,
+                'request-challenge:connect-flow'
+              ))
+            ) {
+              handleAnywhereAccessComplete('request-challenge:connect-flow silent bootstrap');
+              return;
+            }
             forceNewChallengeRef.current = false;
-          } else if (targetDeviceId && hasLinkedTargetSession) {
+            if (await requestResetChallenge()) {
+              return;
+            }
+            setTwoFactorError(
+              'Verification code required for this computer. Please send a new code.'
+            );
+            return;
+          }
+
+          if (decision === 'reuse-linked-session' && targetDeviceId) {
             pinnedRemoteDeviceIdRef.current = targetDeviceId;
             applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
             handleAnywhereAccessComplete('request-challenge:connect-flow existing linked session');
             return;
-          } else if (
-            hasReusableActiveSession &&
-            signingKeysRef.current &&
-            encryptionKeysRef.current
-          ) {
+          }
+
+          if (decision === 'reuse-active-session') {
             handleAnywhereAccessComplete('request-challenge:connect-flow reused active session');
             return;
           }
 
-          if (await requestResetChallenge()) {
+          if (decision === 'keep-dialog-closed') {
+            console.log(
+              '[2FA] Authenticated response had no challenge and no session payload; keeping dialog closed for connect flow',
+              {
+                targetDeviceId,
+              }
+            );
             return;
           }
 
-          setTwoFactorError('Verification code required for this computer. Please send a new code.');
+          setTwoFactorError(
+            'Verification code required for this computer. Please send a new code.'
+          );
           return;
         }
 
@@ -571,6 +806,17 @@ export function useAnywhereAccessVerification(props: any) {
           encryptionKeysRef.current
         ) {
           handleAnywhereAccessComplete('request-challenge:connect-flow reused local keys');
+          return;
+        } else if (
+          payload?.requiresTwoFactor === false &&
+          !payload?.challenge &&
+          !hasLocalKeys &&
+          (await bootstrapRemoteSessionKeys(
+            targetDeviceId ?? null,
+            'request-challenge:connect-flow-no-keys'
+          ))
+        ) {
+          handleAnywhereAccessComplete('request-challenge:connect-flow silent bootstrap');
           return;
         }
 
@@ -621,6 +867,7 @@ export function useAnywhereAccessVerification(props: any) {
     allowAnyDeviceForTwoFactorRef,
     applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
+    bootstrapRemoteSessionKeys,
     buildDefaultDeviceLabel,
     buildAuthHeaders,
     deriveAESKey,
@@ -1020,6 +1267,21 @@ export function useAnywhereAccessVerification(props: any) {
     await requestTwoFactorChallengeRef.current();
   }, []);
 
+  const handleDialogBootstrapKeys = useCallback(async () => {
+    const targetDeviceId =
+      twoFactorTargetDeviceIdRef.current ??
+      pinnedRemoteDeviceIdRef.current ??
+      activeRemoteDeviceIdRef.current ??
+      pickPreferredRemoteDeviceId(null);
+    return bootstrapRemoteSessionKeys(targetDeviceId ?? null, 'dialog-bootstrap');
+  }, [
+    activeRemoteDeviceIdRef,
+    bootstrapRemoteSessionKeys,
+    pickPreferredRemoteDeviceId,
+    pinnedRemoteDeviceIdRef,
+    twoFactorTargetDeviceIdRef,
+  ]);
+
   const handleDialogVerifyCode = useCallback(async () => {
     await verifyTwoFactorCodeRef.current();
   }, []);
@@ -1029,10 +1291,12 @@ export function useAnywhereAccessVerification(props: any) {
       agentsError,
       chatsError,
       requestChallenge: handleDialogRequestChallenge,
+      bootstrapKeys: handleDialogBootstrapKeys,
       verifyCode: handleDialogVerifyCode,
     });
   }, [
     agentsError,
+    handleDialogBootstrapKeys,
     chatsError,
     handleDialogRequestChallenge,
     handleDialogVerifyCode,

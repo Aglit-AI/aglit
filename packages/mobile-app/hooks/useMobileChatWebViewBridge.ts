@@ -38,9 +38,12 @@ export function useMobileChatWebViewBridge(props: any) {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
+    activeRemoteDeviceIdRef,
+    remoteSessionByDeviceRef,
     runtime,
   } = props;
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
+  const dialogBindings = useAnywhereAccessStore(state => state.dialogBindings);
   const setShowAnywhereAccessDialog = useAnywhereAccessStore(
     state => state.setShowAnywhereAccessDialog
   );
@@ -52,6 +55,7 @@ export function useMobileChatWebViewBridge(props: any) {
     twoFactorFlowRef,
     autoTwoFactorRequestedRef,
     openedAnywhereAccessDialogRef,
+    suppressAutoTwoFactorDialogRef,
     remoteSessionTokenRef,
     remoteSessionIdRef,
     signingKeysRef,
@@ -109,6 +113,18 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'webviewLog') {
+        const level = parsed.level === 'warn' || parsed.level === 'error' ? parsed.level : 'log';
+        const payload =
+          parsed.payload && typeof parsed.payload === 'object'
+            ? parsed.payload
+            : { value: parsed.payload };
+        const printer =
+          level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
+        printer('[chat webview]', payload);
+        return;
+      }
+
       if (parsed.type === 'requestCameraPermission') {
         const granted = await requestCameraPermission();
         logAppEvent('camera_permission_requested', { granted });
@@ -156,6 +172,39 @@ export function useMobileChatWebViewBridge(props: any) {
           renderedChatTargetKey,
         });
         if (!showAnywhereAccessDialog) {
+          const canAttemptSilentReconnect =
+            typeof dialogBindings.requestChallenge === 'function' &&
+            (Boolean(remoteSessionTokenRef.current) || Boolean(remoteSessionIdRef.current));
+
+          if (canAttemptSilentReconnect) {
+            console.log('[2FA] Attempting silent Anywhere Access reconnect before showing dialog', {
+              renderedChatTargetKey,
+              hasRemoteSessionToken: Boolean(remoteSessionTokenRef.current),
+              hasRemoteSessionId: Boolean(remoteSessionIdRef.current),
+            });
+            allowAnyDeviceForTwoFactorRef.current = true;
+            twoFactorFlowRef.current = 'connect';
+            setTwoFactorChallenge(null);
+            setTwoFactorCode('');
+            setTwoFactorError(null);
+            autoTwoFactorRequestedRef.current = false;
+            await dialogBindings.requestChallenge();
+
+            const nextState = useAnywhereAccessStore.getState();
+            if (!nextState.twoFactorChallenge && !nextState.twoFactorError) {
+              suppressAutoTwoFactorDialogRef.current = true;
+              openedAnywhereAccessDialogRef.current = false;
+              setShowAnywhereAccessDialog(false);
+              console.log(
+                '[2FA] Silent Anywhere Access reconnect completed without challenge; keeping dialog closed',
+                {
+                  renderedChatTargetKey,
+                }
+              );
+              return;
+            }
+          }
+
           allowAnyDeviceForTwoFactorRef.current = true;
           twoFactorFlowRef.current = 'connect';
           setTwoFactorChallenge(null);
@@ -223,9 +272,39 @@ export function useMobileChatWebViewBridge(props: any) {
           typeof parsed.dataToSign === 'string' && parsed.dataToSign.length > 0
             ? parsed.dataToSign
             : null;
-        const signingKeys = signingKeysRef.current;
+        let signingKeys = signingKeysRef.current;
         let signature: string | null = null;
         let errorMessage: string | null = null;
+
+        if (!signingKeys?.privateKeyBase64) {
+          try {
+            const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
+            if (storedSigningKeys) {
+              const parsedSigningKeys = JSON.parse(storedSigningKeys);
+              if (
+                parsedSigningKeys &&
+                typeof parsedSigningKeys.privateKeyBase64 === 'string' &&
+                typeof parsedSigningKeys.publicKeyBase64 === 'string'
+              ) {
+                const algorithm =
+                  parsedSigningKeys.algorithm === 'RSA-SHA256'
+                    ? 'RSA-SHA256'
+                    : parsedSigningKeys.algorithm === 'Ed25519'
+                      ? 'Ed25519'
+                      : inferSigningAlgorithm(parsedSigningKeys.publicKeyBase64);
+                signingKeys = {
+                  privateKeyBase64: parsedSigningKeys.privateKeyBase64,
+                  publicKeyBase64: parsedSigningKeys.publicKeyBase64,
+                  algorithm,
+                };
+                signingKeysRef.current = signingKeys;
+                console.log('[2FA] Restored signing keys from SecureStore for mobile signer');
+              }
+            }
+          } catch (error) {
+            console.warn('[2FA] Failed to restore signing keys for mobile signer:', error);
+          }
+        }
 
         if (!id || !signingKeys?.privateKeyBase64) {
           errorMessage = 'missing_signing_keys';
@@ -421,7 +500,67 @@ export function useMobileChatWebViewBridge(props: any) {
                 return;
               }
             }
+            const activeDeviceId =
+              typeof activeRemoteDeviceIdRef?.current === 'string'
+                ? activeRemoteDeviceIdRef.current.trim()
+                : '';
+            const activeDeviceSession =
+              activeDeviceId && remoteSessionByDeviceRef?.current
+                ? remoteSessionByDeviceRef.current[activeDeviceId]
+                : null;
+            const activeServerPublicKey =
+              activeDeviceSession && typeof activeDeviceSession.serverPublicKey === 'string'
+                ? activeDeviceSession.serverPublicKey.trim()
+                : '';
+            if (sharedKeychainModule && activeServerPublicKey) {
+              try {
+                const sharedPrivateKeyBase64 = await sharedKeychainModule.getEncryptionKey();
+                if (sharedPrivateKeyBase64 && sharedPrivateKeyBase64.trim().length > 0) {
+                  console.log('[2FA] Restored encryption key from shared keychain');
+                  encryptionKeysRef.current = {
+                    privateKeyBase64: sharedPrivateKeyBase64.trim(),
+                    publicKeyBase64: encryptionKeysRef.current?.publicKeyBase64 ?? '',
+                    serverPublicKeyBase64: activeServerPublicKey,
+                  };
+                  derivedAesKeyRef.current = deriveAESKey(
+                    sharedPrivateKeyBase64.trim(),
+                    activeServerPublicKey
+                  );
+                  authRepairInProgressRef.current = false;
+                  reconnectAttemptRef.current = 1;
+                  setWebViewReloadKey((prev: number) => prev + 1);
+                  return;
+                }
+              } catch (sharedKeyError) {
+                console.warn(
+                  '[2FA] Failed to restore encryption key from shared keychain:',
+                  sharedKeyError
+                );
+              }
+            }
             authRepairInProgressRef.current = false;
+            if (typeof dialogBindings.bootstrapKeys === 'function') {
+              try {
+                console.log('[2FA] Attempting silent key bootstrap before forcing re-auth');
+                const bootstrapped = await dialogBindings.bootstrapKeys();
+                if (
+                  bootstrapped &&
+                  signingKeysRef.current?.privateKeyBase64 &&
+                  encryptionKeysRef.current?.privateKeyBase64 &&
+                  derivedAesKeyRef.current
+                ) {
+                  console.log('[2FA] Silent key bootstrap succeeded after missing local keys');
+                  reconnectAttemptRef.current = 1;
+                  setWebViewReloadKey((prev: number) => prev + 1);
+                  return;
+                }
+              } catch (silentBootstrapError) {
+                console.warn(
+                  '[2FA] Silent key bootstrap failed after missing local keys:',
+                  silentBootstrapError
+                );
+              }
+            }
             if (isConnectionLost) {
               console.warn('[2FA] Keys not in SecureStore but had valid session - connection lost');
               setAgentsError(CONNECTION_LOST);
@@ -534,6 +673,7 @@ export function useMobileChatWebViewBridge(props: any) {
       closeChatModal,
       CONNECTION_LOST,
       deriveAESKey,
+      dialogBindings,
       derivedAesKeyRef,
       encryptionKeysRef,
       ENCRYPTION_KEYS_STORAGE_KEY,
@@ -556,6 +696,8 @@ export function useMobileChatWebViewBridge(props: any) {
       renderedChatTargetKey,
       requestCameraPermission,
       requestMicrophonePermission,
+      activeRemoteDeviceIdRef,
+      remoteSessionByDeviceRef,
       setActiveChat,
       setAgentsError,
       setChatReady,
@@ -574,6 +716,7 @@ export function useMobileChatWebViewBridge(props: any) {
       signRequestWithKey,
       signingKeysRef,
       SIGNING_KEYS_STORAGE_KEY,
+      suppressAutoTwoFactorDialogRef,
       syncRemoteSessionMapForActiveDevice,
       toAbsoluteUrl,
       twoFactorFlowRef,

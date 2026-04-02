@@ -331,10 +331,28 @@ export function useAuthSession(props: any) {
 
       if (payload.sessionId === null) {
         publicSessionIdRef.current = null;
+        csrfTokenRef.current = null;
         await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
+        await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
       } else if (typeof payload.sessionId === 'string' && payload.sessionId.length > 0) {
-        publicSessionIdRef.current = payload.sessionId;
-        await SecureStore.setItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY, payload.sessionId);
+        const nextSessionId = payload.sessionId;
+        const previousSessionId = publicSessionIdRef.current;
+        publicSessionIdRef.current = nextSessionId;
+        await SecureStore.setItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY, nextSessionId);
+
+        if (typeof payload.csrfToken === 'string' && payload.csrfToken.length > 0) {
+          csrfTokenRef.current = payload.csrfToken;
+          await SecureStore.setItemAsync(CSRF_TOKEN_STORAGE_KEY, payload.csrfToken);
+        } else if (previousSessionId && previousSessionId !== nextSessionId) {
+          csrfTokenRef.current = null;
+          await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
+        }
+      } else if (payload.csrfToken === null) {
+        csrfTokenRef.current = null;
+        await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
+      } else if (typeof payload.csrfToken === 'string' && payload.csrfToken.length > 0) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(CSRF_TOKEN_STORAGE_KEY, payload.csrfToken);
       }
 
       if (payload.accessToken !== undefined) {
@@ -639,6 +657,7 @@ export function useAuthSession(props: any) {
     csrfTokenStorageKey: CSRF_TOKEN_STORAGE_KEY,
     oauthProviderStorageKey: OAUTH_PROVIDER_STORAGE_KEY,
     refreshTokenStorageKey: REFRESH_TOKEN_STORAGE_KEY,
+    userEmailStorageKey: USER_EMAIL_STORAGE_KEY,
     xOauthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
     googleOauthRedirectUri: GOOGLE_OAUTH_REDIRECT_URI,
     facebookOauthRedirectUri: FACEBOOK_OAUTH_REDIRECT_URI,

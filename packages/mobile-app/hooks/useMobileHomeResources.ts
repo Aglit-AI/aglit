@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
+import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 
 const LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY = 'aglit_last_known_home_references';
 
@@ -58,25 +59,33 @@ const shouldPreferHomeReference = (
   candidate: Record<string, unknown>,
   current: Record<string, unknown>
 ): boolean => {
-  const candidateHasPrimaryAssistant = readReferenceString(candidate, 'primaryAssistantAgentId').length > 0;
-  const currentHasPrimaryAssistant = readReferenceString(current, 'primaryAssistantAgentId').length > 0;
+  const candidateHasPrimaryAssistant =
+    readReferenceString(candidate, 'primaryAssistantAgentId').length > 0;
+  const currentHasPrimaryAssistant =
+    readReferenceString(current, 'primaryAssistantAgentId').length > 0;
   if (candidateHasPrimaryAssistant !== currentHasPrimaryAssistant) {
     return candidateHasPrimaryAssistant;
   }
 
   const candidateSpecificity =
     Number(
-      Boolean(readReferenceString(candidate, 'teamId') || readReferenceString(candidate, 'teamName'))
+      Boolean(
+        readReferenceString(candidate, 'teamId') || readReferenceString(candidate, 'teamName')
+      )
     ) *
       4 +
     Number(
       Boolean(
         readReferenceString(candidate, 'organizationId') ||
-          readReferenceString(candidate, 'organizationName')
+        readReferenceString(candidate, 'organizationName')
       )
     ) *
       2 +
-    Number(Boolean(readReferenceString(candidate, 'companyId') || readReferenceString(candidate, 'companyName')));
+    Number(
+      Boolean(
+        readReferenceString(candidate, 'companyId') || readReferenceString(candidate, 'companyName')
+      )
+    );
   const currentSpecificity =
     Number(
       Boolean(readReferenceString(current, 'teamId') || readReferenceString(current, 'teamName'))
@@ -85,11 +94,15 @@ const shouldPreferHomeReference = (
     Number(
       Boolean(
         readReferenceString(current, 'organizationId') ||
-          readReferenceString(current, 'organizationName')
+        readReferenceString(current, 'organizationName')
       )
     ) *
       2 +
-    Number(Boolean(readReferenceString(current, 'companyId') || readReferenceString(current, 'companyName')));
+    Number(
+      Boolean(
+        readReferenceString(current, 'companyId') || readReferenceString(current, 'companyName')
+      )
+    );
 
   if (candidateSpecificity !== currentSpecificity) {
     return candidateSpecificity > currentSpecificity;
@@ -121,6 +134,9 @@ export function useMobileHomeResources(props: any) {
   const {
     hasSession,
     executeTaskTool,
+    selectedChatLandingAglitIdRef,
+    selectedChatLandingAglitId,
+    preferredChatLandingAglitId,
     fetchWithRetry,
     appendRemoteAccessDeviceId,
     buildAuthHeaders,
@@ -155,9 +171,7 @@ export function useMobileHomeResources(props: any) {
 
   const clearDesktopUnreachableIfHealthy = useCallback(() => {
     if (typeof setAgentsError === 'function') {
-      setAgentsError((current: string | null) =>
-        current === desktopUnreachable ? null : current
-      );
+      setAgentsError((current: string | null) => (current === desktopUnreachable ? null : current));
     }
     if (typeof setChatsError === 'function') {
       setChatsError((current: string | null) => (current === desktopUnreachable ? null : current));
@@ -166,8 +180,7 @@ export function useMobileHomeResources(props: any) {
 
   const appendRootAgentId = useCallback(
     (url: string): string => {
-      const trimmedRootAgentId =
-        typeof rootAgentId === 'string' ? rootAgentId.trim() : '';
+      const trimmedRootAgentId = typeof rootAgentId === 'string' ? rootAgentId.trim() : '';
       if (!trimmedRootAgentId) {
         return url;
       }
@@ -193,7 +206,24 @@ export function useMobileHomeResources(props: any) {
 
     setTasksLoading(true);
     try {
-      const result = await executeTaskTool({ action: 'list' }, 'UI: List mobile home tasks');
+      const workspaceCandidates = [
+        typeof selectedChatLandingAglitIdRef?.current === 'string'
+          ? selectedChatLandingAglitIdRef.current
+          : null,
+        typeof selectedChatLandingAglitId === 'string' ? selectedChatLandingAglitId : null,
+        typeof preferredChatLandingAglitId === 'string' ? preferredChatLandingAglitId : null,
+      ];
+      const selectedWorkspaceId =
+        workspaceCandidates
+          .map(value => (typeof value === 'string' ? value.trim() : ''))
+          .find(value => value.length > 0 && value !== DEFAULT_CHAT_LANDING_AGLIT_ID) ?? null;
+      const result = await executeTaskTool(
+        {
+          action: 'list',
+          ...(selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : {}),
+        },
+        'UI: List mobile home tasks'
+      );
       const nextTasks = Array.isArray(result.tasks) ? result.tasks : [];
       setTasks(nextTasks);
     } catch (error) {
@@ -216,6 +246,9 @@ export function useMobileHomeResources(props: any) {
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
+    preferredChatLandingAglitId,
+    selectedChatLandingAglitId,
+    selectedChatLandingAglitIdRef,
     setTasks,
     setTasksLoading,
   ]);
@@ -313,8 +346,7 @@ export function useMobileHomeResources(props: any) {
           const teamName =
             toTrimmedString(reference?.teamName) || toTrimmedString(metadata.teamName);
           const companyLogoUrl =
-            toTrimmedString(reference?.companyLogoUrl) ||
-            toTrimmedString(metadata.companyLogoUrl);
+            toTrimmedString(reference?.companyLogoUrl) || toTrimmedString(metadata.companyLogoUrl);
           const primaryAssistantAgentId = toTrimmedString(reference?.primaryAssistantAgentId);
           const primaryAssistantName = toTrimmedString(reference?.primaryAssistantName);
           const primaryAssistantShortDescription = toTrimmedString(

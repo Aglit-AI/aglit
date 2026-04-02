@@ -14,9 +14,7 @@ export function MobileInfoWebDialog() {
     <View style={styles.chatLoader} pointerEvents="none">
       <View style={styles.loaderBackground} />
       <View style={styles.loaderContent}>
-        <View style={styles.loaderLogoBox}>
-          <Image source={require('../../assets/icon.png')} style={styles.loaderLogo} />
-        </View>
+        <Image source={require('../../assets/icon-trimmed.png')} style={styles.loaderLogo} />
         <ActivityIndicator size="small" color="#38bdf8" />
       </View>
     </View>

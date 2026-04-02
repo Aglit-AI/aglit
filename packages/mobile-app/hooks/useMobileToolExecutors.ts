@@ -17,12 +17,15 @@ export function useMobileToolExecutors(props: any) {
   } = props;
   const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
-  const parseToolExecutionResult = useCallback((payload: unknown): Record<string, unknown> | null => {
-    if (!payload || typeof payload !== 'object') {
-      return null;
-    }
-    return payload as Record<string, unknown>;
-  }, []);
+  const parseToolExecutionResult = useCallback(
+    (payload: unknown): Record<string, unknown> | null => {
+      if (!payload || typeof payload !== 'object') {
+        return null;
+      }
+      return payload as Record<string, unknown>;
+    },
+    []
+  );
 
   const normalizeStructuredToolResult = useCallback(
     (payload: Record<string, unknown>): Record<string, unknown> => {
@@ -114,6 +117,13 @@ export function useMobileToolExecutors(props: any) {
             },
           },
         };
+        console.log('[mobile tool execute] request', {
+          route: toolExecuteRoute,
+          resolvedAgentId: resolvedAgent.baseAgentId,
+          remoteDeviceId: resolvedAgent.deviceId ?? null,
+          toolName,
+          reason,
+        });
         return await publicApiClient.request(
           toolExecuteRoute,
           {
@@ -138,9 +148,12 @@ export function useMobileToolExecutors(props: any) {
 
       if (!response.ok) {
         const errorPayload = await response.json().catch(() => null);
-        if (response.status === 403) {
-          await handleAccountDeleted();
-        }
+        console.warn('[mobile tool execute] non-ok response', {
+          route: toolExecuteRoute,
+          toolName,
+          status: response.status,
+          errorPayload,
+        });
         const error = new Error(
           errorPayload?.message || errorPayload?.error || `${requestLabel} (${response.status})`
         ) as Error & { status?: number; body?: unknown };
@@ -150,6 +163,12 @@ export function useMobileToolExecutors(props: any) {
       }
 
       const rawData = (await response.json()) as ToolExecutionResponse;
+      console.log('[mobile tool execute] ok response', {
+        route: toolExecuteRoute,
+        toolName,
+        hasError: Boolean(rawData.error),
+        hasResult: Boolean(rawData.result),
+      });
       if (rawData.error) {
         throw new Error(rawData.error.message || requestLabel);
       }

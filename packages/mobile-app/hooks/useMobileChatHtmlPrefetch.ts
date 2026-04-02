@@ -1,8 +1,25 @@
-import { Platform } from 'react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ChatModeParam, isValidChatModeParam } from '@aglit-ai/types';
 import { CHAT_HOST_URL } from '../config/mobileRuntimeConfig';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
+
+type CachedChatHtmlEntry = {
+  html: string;
+  targetKey: string;
+  sessionId: string | null;
+  deviceId: string | null;
+};
+
+const latestChatHtmlBySession = new Map<string, CachedChatHtmlEntry>();
+
+export const getCachedChatHtmlBySession = (
+  sessionId: string | null | undefined
+): CachedChatHtmlEntry | null => {
+  if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+    return null;
+  }
+  return latestChatHtmlBySession.get(sessionId.trim()) ?? null;
+};
 
 type ChatPathOptions = {
   sessionId?: string | null;
@@ -61,22 +78,21 @@ const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
 };
 
 const buildChatTargetCacheKey = (
-  target:
-    | {
-        agentId: string;
-        sessionId?: string;
-        context?: string | null;
-        examplePhraseFilter?: string | string[] | null;
-        mode?: string | null;
-      }
-    | null,
+  target: {
+    agentId: string;
+    sessionId?: string;
+    context?: string | null;
+    examplePhraseFilter?: string | string[] | null;
+    mode?: string | null;
+  } | null,
   deviceId: string | null
 ): string | null => {
   if (!target) {
     return null;
   }
+  const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
   return JSON.stringify({
-    agentId: target.agentId,
+    agentId: baseAgentId,
     sessionId: target.sessionId ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
@@ -123,6 +139,9 @@ export function useMobileChatHtmlPrefetch(props: any) {
 
   const [chatHtmlContent, setChatHtmlContent] = useState<string | null>(null);
   const [chatHtmlTargetKey, setChatHtmlTargetKey] = useState<string | null>(null);
+  const [chatHtmlFailedTargetKey, setChatHtmlFailedTargetKey] = useState<string | null>(null);
+  const [chatHtmlSessionId, setChatHtmlSessionId] = useState<string | null>(null);
+  const [chatHtmlDeviceId, setChatHtmlDeviceId] = useState<string | null>(null);
   const chatHtmlInFlightKeyRef = useRef<string | null>(null);
 
   const prefetchChatHtml = useCallback(
@@ -145,6 +164,12 @@ export function useMobileChatHtmlPrefetch(props: any) {
       }
 
       chatHtmlInFlightKeyRef.current = targetKey;
+      if (chatHtmlTargetKey !== targetKey) {
+        setChatHtmlContent(null);
+        setChatHtmlSessionId(null);
+        setChatHtmlDeviceId(null);
+      }
+      setChatHtmlFailedTargetKey(current => (current === targetKey ? null : current));
       try {
         const chatUrl = buildChatUrl(target.agentId, {
           sessionId: target.sessionId,
@@ -184,17 +209,13 @@ export function useMobileChatHtmlPrefetch(props: any) {
         }
 
         const html = await response.text();
-        const sanitized = sanitizeRemoteChatHtml(
-          html,
-          target.agentId,
-          {
-            sessionId: target.sessionId,
-            context: target.context,
-            examplePhraseFilter: target.examplePhraseFilter,
-            mode: target.mode ?? undefined,
-            deviceId: activeRemoteDeviceId,
-          }
-        );
+        const sanitized = sanitizeRemoteChatHtml(html, target.agentId, {
+          sessionId: target.sessionId,
+          context: target.context,
+          examplePhraseFilter: target.examplePhraseFilter,
+          mode: target.mode ?? undefined,
+          deviceId: activeRemoteDeviceId,
+        });
 
         if (chatHtmlInFlightKeyRef.current !== targetKey) {
           return;
@@ -205,13 +226,33 @@ export function useMobileChatHtmlPrefetch(props: any) {
           sessionId: target.sessionId,
           length: html.length,
         });
+        const normalizedSessionId =
+          typeof target.sessionId === 'string' && target.sessionId.trim().length > 0
+            ? target.sessionId.trim()
+            : null;
+        const normalizedDeviceId =
+          typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
+            ? activeRemoteDeviceId.trim()
+            : null;
+        if (normalizedSessionId) {
+          latestChatHtmlBySession.set(normalizedSessionId, {
+            html: sanitized,
+            targetKey,
+            sessionId: normalizedSessionId,
+            deviceId: normalizedDeviceId,
+          });
+        }
         setChatHtmlTargetKey(targetKey);
         setChatHtmlContent(sanitized);
+        setChatHtmlSessionId(normalizedSessionId);
+        setChatHtmlDeviceId(normalizedDeviceId);
+        setChatHtmlFailedTargetKey(current => (current === targetKey ? null : current));
       } catch (error) {
         if (chatHtmlInFlightKeyRef.current !== targetKey) {
           return;
         }
         console.error('[chatHtml] Failed to prefetch HTML:', error);
+        setChatHtmlFailedTargetKey(targetKey);
       } finally {
         if (chatHtmlInFlightKeyRef.current === targetKey) {
           chatHtmlInFlightKeyRef.current = null;
@@ -239,23 +280,49 @@ export function useMobileChatHtmlPrefetch(props: any) {
     chatHtmlInFlightKeyRef.current = null;
     setChatHtmlTargetKey(null);
     setChatHtmlContent(null);
+    setChatHtmlFailedTargetKey(null);
+    setChatHtmlSessionId(null);
+    setChatHtmlDeviceId(null);
     setMountedChatTarget(null);
     setLoadedChatTargetKey(null);
   }, [hasSession, setLoadedChatTargetKey, setMountedChatTarget]);
 
   useEffect(() => {
-    if (Platform.OS !== 'web') {
-      return;
-    }
     if (!activeChat) {
       return;
     }
     void prefetchChatHtml(activeChat);
   }, [activeChat, accessTokenVersion, prefetchChatHtml]);
 
+  useEffect(() => {
+    const activeSessionId =
+      typeof activeChat?.sessionId === 'string' && activeChat.sessionId.trim().length > 0
+        ? activeChat.sessionId.trim()
+        : null;
+    if (!activeSessionId || chatHtmlContent) {
+      return;
+    }
+    const cached = latestChatHtmlBySession.get(activeSessionId);
+    if (!cached) {
+      return;
+    }
+    setChatHtmlTargetKey(cached.targetKey);
+    setChatHtmlContent(cached.html);
+    setChatHtmlSessionId(cached.sessionId);
+    setChatHtmlDeviceId(cached.deviceId);
+    setChatHtmlFailedTargetKey(current => (current === cached.targetKey ? null : current));
+    console.log('[chatHtml] Restored cached prefetched HTML for active session', {
+      sessionId: cached.sessionId,
+      deviceId: cached.deviceId,
+    });
+  }, [activeChat, chatHtmlContent]);
+
   return {
     chatHtmlContent,
     chatHtmlTargetKey,
+    chatHtmlFailedTargetKey,
+    chatHtmlSessionId,
+    chatHtmlDeviceId,
     prefetchChatHtml,
   };
 }

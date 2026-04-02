@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
 import aglitSplashScreenVideo from '../assets/aglit-splash-screen.mp4';
@@ -28,8 +29,8 @@ import { useStartupSplash } from '../hooks/useStartupSplash';
 import { type TranslationKey, useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
 import {
-  getStoredWebSpoofState,
   type WebSpoofState,
+  getStoredWebSpoofState,
   getWebSpoofToken,
   isAglitEmployeeEmail,
   normalizeSpoofEmail,
@@ -65,6 +66,11 @@ const HERO_PROOF_POINT_KEYS = [
   'webApp.marketing.heroProofPoints.localFirstControl',
 ] as const;
 const HERO_DESKTOP_PLATFORMS = ['mac', 'win'] as const;
+const LOCAL_SPOOF_VANITY_LABELS: Record<string, string> = {
+  'anthropic.ai': 'anthropic',
+  'anthropic.com': 'anthropic',
+  'meridian.ai': 'meridianai',
+};
 type HeroDesktopPlatform = (typeof HERO_DESKTOP_PLATFORMS)[number];
 type DemoModalMode = 'login' | 'ineligible' | 'request';
 type TryDemoEligibilityState = 'idle' | 'checking' | 'eligible' | 'ineligible';
@@ -75,6 +81,10 @@ type CompanyMembershipRow = {
   organizationId?: string;
   teamId?: string;
 };
+type ScopedDeviceRecord = {
+  deviceId?: string;
+  enabled?: boolean;
+};
 type EffectiveAglitsPayload = {
   effectiveReferences?: Array<{
     id?: string;
@@ -83,13 +93,7 @@ type EffectiveAglitsPayload = {
     displayName?: string;
     metadata?: Record<string, unknown>;
   }>;
-  demoSubdomainHash?: string;
-};
-type ScopedDeviceRegistrationsPayload = {
-  registrations?: Array<{
-    deviceId?: string;
-    enabled?: boolean;
-  }>;
+  deviceId?: string;
 };
 
 type RemoteWorkspaceReferencesPayload = {
@@ -118,6 +122,59 @@ type SessionTransferPayload = {
   spoofToken?: string | null;
   spoofTargetEmail?: string | null;
   spoofActorEmail?: string | null;
+};
+
+const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
+  const normalized = normalizeSpoofEmail(value);
+  if (!normalized) {
+    return '';
+  }
+  const atIndex = normalized.lastIndexOf('@');
+  if (atIndex === -1) {
+    return '';
+  }
+  return normalized
+    .slice(atIndex + 1)
+    .trim()
+    .toLowerCase();
+};
+
+const buildLocalVanityOriginForSpoofState = (
+  spoofState: WebSpoofState | null | undefined
+): string | null => {
+  const companyId = inferCompanyIdFromEmail(spoofState?.targetEmail);
+  if (!companyId) {
+    return null;
+  }
+  const mappedVanityLabel = LOCAL_SPOOF_VANITY_LABELS[companyId];
+  if (mappedVanityLabel) {
+    return `http://${mappedVanityLabel}.localhost:${LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
+  }
+  const companyParts = companyId
+    .split('.')
+    .map(part => part.trim().toLowerCase())
+    .filter(Boolean);
+  const vanityLabel = (companyParts.at(-1) === 'com' ? companyParts.slice(0, -1) : companyParts)
+    .join('')
+    .replace(/[^a-z0-9]/gi, '')
+    .toLowerCase();
+  if (!vanityLabel) {
+    return null;
+  }
+  return `http://${vanityLabel}.localhost:${LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
+};
+
+const getPreferredDemoOrigin = (
+  demoDeviceId: string,
+  spoofState: WebSpoofState | null | undefined
+): string => {
+  if (typeof window !== 'undefined' && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+    const vanityOrigin = buildLocalVanityOriginForSpoofState(spoofState);
+    if (vanityOrigin) {
+      return vanityOrigin;
+    }
+  }
+  return getDemoOrigin(demoDeviceId);
 };
 
 const BACKGROUND_SPARKLES = [
@@ -197,7 +254,8 @@ const selectPreferredWorkspaceReference = (
   }
 
   const preferredNonDefaultWorkspace = normalized.find(reference => {
-    const source = typeof reference.source === 'string' ? reference.source.trim().toLowerCase() : '';
+    const source =
+      typeof reference.source === 'string' ? reference.source.trim().toLowerCase() : '';
     return source !== 'package:@aglit-ai/aglit-workspace';
   });
 
@@ -206,7 +264,8 @@ const selectPreferredWorkspaceReference = (
 
 const loadRemoteWorkspaceReferences = async (
   deviceId: string,
-  options?: { demoSubdomainHash?: string | null }
+  companyId?: string | null,
+  spoofState?: WebSpoofState | null
 ): Promise<EffectiveAglitsPayload['effectiveReferences']> => {
   if (typeof window === 'undefined') {
     return [];
@@ -217,14 +276,17 @@ const loadRemoteWorkspaceReferences = async (
     return [];
   }
 
-  const demoSubdomainHash = options?.demoSubdomainHash?.trim() ?? '';
   const url = new URL(
     '/remote-access/workspaces/api/system/package-resources/references',
-    getDemoOrigin(demoSubdomainHash)
+    getPreferredDemoOrigin(normalizedDeviceId, spoofState)
   );
-  url.searchParams.set('deviceId', normalizedDeviceId);
-  if (demoSubdomainHash && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-    url.searchParams.set('hash', demoSubdomainHash);
+  if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+    url.searchParams.set('deviceId', normalizedDeviceId);
+  }
+  url.searchParams.set('includeInternal', '1');
+  const normalizedCompanyId = companyId?.trim().toLowerCase() || '';
+  if (normalizedCompanyId) {
+    url.searchParams.set('companyId', normalizedCompanyId);
   }
 
   const spoofToken = getWebSpoofToken();
@@ -247,6 +309,46 @@ const loadRemoteWorkspaceReferences = async (
 
   const payload = (await response.json()) as RemoteWorkspaceReferencesPayload;
   return Array.isArray(payload.references) ? payload.references : [];
+};
+
+const resolvePreferredScopedDeviceId = async (
+  preferredRole: CompanyMembershipRow | null
+): Promise<string> => {
+  if (!preferredRole) {
+    return '';
+  }
+
+  const scopeId =
+    preferredRole.teamId?.trim() ||
+    preferredRole.organizationId?.trim() ||
+    preferredRole.companyId?.trim() ||
+    '';
+  if (!scopeId) {
+    return '';
+  }
+
+  const payload = (await webPublicApiClient.invoke('/users/me/devices/scoped/scope', {
+    scopeType:
+      preferredRole.scopeType === 'company' ||
+      preferredRole.scopeType === 'organization' ||
+      preferredRole.scopeType === 'team'
+        ? preferredRole.scopeType
+        : preferredRole.teamId?.trim()
+          ? 'team'
+          : preferredRole.organizationId?.trim()
+            ? 'organization'
+            : 'company',
+    ...(preferredRole.companyId?.trim() ? { companyId: preferredRole.companyId.trim() } : {}),
+    ...(preferredRole.organizationId?.trim()
+      ? { organizationId: preferredRole.organizationId.trim() }
+      : {}),
+    ...(preferredRole.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
+    scopeId,
+  })) as { devices?: ScopedDeviceRecord[] };
+
+  const devices = Array.isArray(payload.devices) ? payload.devices : [];
+  const preferredDevice = devices.find(device => device.enabled !== false);
+  return typeof preferredDevice?.deviceId === 'string' ? preferredDevice.deviceId.trim() : '';
 };
 
 const writeCurrentOriginSessionCookies = (payload: {
@@ -272,16 +374,22 @@ const writeCurrentOriginSessionCookies = (payload: {
 const syncSessionToRemoteOrigin = async (
   targetOrigin: string,
   payload: SessionTransferPayload,
-  options?: { demoSubdomainHash?: string | null; spoofState?: WebSpoofState | null }
+  options?: { deviceId?: string | null; spoofState?: WebSpoofState | null }
 ): Promise<void> => {
-  const syncUrl = new URL(USER_SESSION_SYNC_PATH, targetOrigin);
-  const demoSubdomainHash = options?.demoSubdomainHash?.trim();
+  const effectiveOrigin =
+    options?.spoofState &&
+    LOCAL_DEV_HOSTNAMES.has(new URL(targetOrigin).hostname) &&
+    !options?.deviceId?.trim()
+      ? (buildLocalVanityOriginForSpoofState(options.spoofState) ?? targetOrigin)
+      : targetOrigin;
+  const syncUrl = new URL(USER_SESSION_SYNC_PATH, effectiveOrigin);
+  const deviceId = options?.deviceId?.trim();
   if (
-    demoSubdomainHash &&
+    deviceId &&
     LOCAL_DEV_HOSTNAMES.has(syncUrl.hostname.replace(/^[^.]+\./, '')) &&
-    !syncUrl.searchParams.has('hash')
+    !syncUrl.searchParams.has('deviceId')
   ) {
-    syncUrl.searchParams.set('hash', demoSubdomainHash);
+    syncUrl.searchParams.set('deviceId', deviceId);
   }
 
   await fetch(syncUrl.toString(), {
@@ -301,20 +409,35 @@ const submitSessionSyncRedirectForm = (
   targetOrigin: string,
   payload: SessionTransferPayload,
   redirectTo: string,
-  options?: { demoSubdomainHash?: string | null; spoofState?: WebSpoofState | null }
+  options?: { deviceId?: string | null; spoofState?: WebSpoofState | null }
 ): void => {
   if (typeof document === 'undefined') {
     return;
   }
 
-  const syncUrl = new URL(USER_SESSION_SYNC_PATH, targetOrigin);
-  const demoSubdomainHash = options?.demoSubdomainHash?.trim();
+  const effectiveOrigin =
+    options?.spoofState &&
+    LOCAL_DEV_HOSTNAMES.has(new URL(targetOrigin).hostname) &&
+    !options?.deviceId?.trim()
+      ? (buildLocalVanityOriginForSpoofState(options.spoofState) ?? targetOrigin)
+      : targetOrigin;
+  const syncUrl = new URL(USER_SESSION_SYNC_PATH, effectiveOrigin);
+  const parsedRedirectTo = new URL(redirectTo);
+  const effectiveRedirectTo =
+    effectiveOrigin !== targetOrigin &&
+    LOCAL_DEV_HOSTNAMES.has(parsedRedirectTo.hostname) &&
+    !options?.deviceId?.trim()
+      ? parsedRedirectTo.pathname === '/workspaces'
+        ? new URL('/', effectiveOrigin).toString()
+        : new URL(parsedRedirectTo.pathname + parsedRedirectTo.search, effectiveOrigin).toString()
+      : redirectTo;
+  const deviceId = options?.deviceId?.trim();
   if (
-    demoSubdomainHash &&
+    deviceId &&
     LOCAL_DEV_HOSTNAMES.has(syncUrl.hostname.replace(/^[^.]+\./, '')) &&
-    !syncUrl.searchParams.has('hash')
+    !syncUrl.searchParams.has('deviceId')
   ) {
-    syncUrl.searchParams.set('hash', demoSubdomainHash);
+    syncUrl.searchParams.set('deviceId', deviceId);
   }
 
   const form = document.createElement('form');
@@ -341,7 +464,7 @@ const submitSessionSyncRedirectForm = (
   appendField('spoofToken', options?.spoofState?.spoofToken ?? null);
   appendField('spoofTargetEmail', options?.spoofState?.targetEmail ?? null);
   appendField('spoofActorEmail', options?.spoofState?.actorEmail ?? null);
-  appendField('redirectTo', redirectTo);
+  appendField('redirectTo', effectiveRedirectTo);
 
   document.body.appendChild(form);
   form.submit();
@@ -399,11 +522,14 @@ async function invokeLocalRootJson<TOutput>(
         body: JSON.stringify(body),
       });
 
-      const payload = (await response.json().catch(() => null)) as
-        | { message?: string; error?: string }
-        | null;
+      const payload = (await response.json().catch(() => null)) as {
+        message?: string;
+        error?: string;
+      } | null;
       if (!response.ok) {
-        throw new Error(payload?.message || payload?.error || `Request failed (${response.status})`);
+        throw new Error(
+          payload?.message || payload?.error || `Request failed (${response.status})`
+        );
       }
       return payload as TOutput;
     } catch (error) {
@@ -443,60 +569,6 @@ type ShowcaseTextSlide = {
 };
 
 type ShowcaseSlide = ShowcaseImageSlide | ShowcaseVideoSlide | ShowcaseTextSlide;
-
-const buildScopedDeviceRegistrationQuery = (
-  role: CompanyMembershipRow | null
-):
-  | {
-      scopeType: 'company' | 'organization' | 'team';
-      scopeId: string;
-      companyId?: string;
-      organizationId?: string;
-      teamId?: string;
-    }
-  | null => {
-  if (typeof role?.teamId === 'string' && role.teamId.trim().length > 0) {
-    const teamId = role.teamId.trim();
-    const companyId = typeof role.companyId === 'string' ? role.companyId.trim() : '';
-    const organizationId =
-      typeof role.organizationId === 'string' ? role.organizationId.trim() : '';
-    if (!companyId || !organizationId) {
-      return null;
-    }
-    return {
-      scopeType: 'team',
-      scopeId: teamId,
-      companyId,
-      organizationId,
-      teamId,
-    };
-  }
-
-  if (typeof role?.organizationId === 'string' && role.organizationId.trim().length > 0) {
-    const organizationId = role.organizationId.trim();
-    const companyId = typeof role.companyId === 'string' ? role.companyId.trim() : '';
-    if (!companyId) {
-      return null;
-    }
-    return {
-      scopeType: 'organization',
-      scopeId: organizationId,
-      companyId,
-      organizationId,
-    };
-  }
-
-  if (typeof role?.companyId === 'string' && role.companyId.trim().length > 0) {
-    const companyId = role.companyId.trim();
-    return {
-      scopeType: 'company',
-      scopeId: companyId,
-      companyId,
-    };
-  }
-
-  return null;
-};
 
 const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
   return 'image' in slide;
@@ -647,7 +719,8 @@ function MarketingHomePage() {
       }),
     []
   );
-  const isAglitEmployee = isAglitEmployeeEmail(user?.email) || isAglitEmployeeEmail(spoofActorEmail);
+  const isAglitEmployee =
+    isAglitEmployeeEmail(user?.email) || isAglitEmployeeEmail(spoofActorEmail);
 
   useEffect(() => {
     const stored = getStoredWebSpoofState();
@@ -1081,6 +1154,9 @@ function MarketingHomePage() {
       const payload = (await response.json()) as {
         sessionId?: string;
         csrfToken?: string | null;
+        accessToken?: string | null;
+        refreshToken?: string | null;
+        accessTokenExpiresAt?: string | null;
       };
       if (typeof payload.sessionId !== 'string' || payload.sessionId.trim().length === 0) {
         return null;
@@ -1089,6 +1165,10 @@ function MarketingHomePage() {
       return {
         sessionId: payload.sessionId.trim(),
         csrfToken: typeof payload.csrfToken === 'string' ? payload.csrfToken : null,
+        accessToken: typeof payload.accessToken === 'string' ? payload.accessToken : null,
+        refreshToken: typeof payload.refreshToken === 'string' ? payload.refreshToken : null,
+        accessTokenExpiresAt:
+          typeof payload.accessTokenExpiresAt === 'string' ? payload.accessTokenExpiresAt : null,
       };
     } catch (error) {
       console.warn('Failed to load current session transfer payload:', error);
@@ -1102,11 +1182,12 @@ function MarketingHomePage() {
         return;
       }
 
+      const activeSpoofState = getStoredWebSpoofState();
       const rolesPayload = await webPublicApiClient.invoke('/companies/me/roles', {});
       const roles = Array.isArray(rolesPayload.roles)
         ? (rolesPayload.roles as CompanyMembershipRow[])
         : [];
-      const preferredRole =
+      const roleFromMemberships =
         roles.find(role => typeof role.teamId === 'string' && role.teamId.trim().length > 0) ??
         roles.find(
           role => typeof role.organizationId === 'string' && role.organizationId.trim().length > 0
@@ -1115,70 +1196,45 @@ function MarketingHomePage() {
           role => typeof role.companyId === 'string' && role.companyId.trim().length > 0
         ) ??
         null;
-      const scopedDeviceQuery = buildScopedDeviceRegistrationQuery(preferredRole);
-
-      const [payload, scopedDevicesPayload] = await Promise.all([
-        webPublicApiClient.invoke('/users/me/workspaces', {
-          ...(preferredRole?.companyId?.trim() ? { companyId: preferredRole.companyId.trim() } : {}),
+      const inferredCompanyId =
+        inferCompanyIdFromEmail(activeSpoofState?.targetEmail) ||
+        inferCompanyIdFromEmail(user?.email);
+      const preferredRole =
+        roleFromMemberships ??
+        (inferredCompanyId
+          ? ({
+              scopeType: 'company',
+              companyId: inferredCompanyId,
+            } satisfies CompanyMembershipRow)
+          : null);
+      let effectivePayload: EffectiveAglitsPayload = {};
+      try {
+        const payload = await webPublicApiClient.invoke('/users/me/workspaces', {
+          ...(preferredRole?.companyId?.trim()
+            ? { companyId: preferredRole.companyId.trim() }
+            : {}),
           ...(preferredRole?.organizationId?.trim()
             ? { organizationId: preferredRole.organizationId.trim() }
             : {}),
           ...(preferredRole?.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
-        }),
-        scopedDeviceQuery
-          ? webPublicApiClient.invoke('/users/me/devices/scoped/scope/registrations', {
-              scopeType: scopedDeviceQuery.scopeType,
-              scopeId: scopedDeviceQuery.scopeId,
-              ...(scopedDeviceQuery.companyId ? { companyId: scopedDeviceQuery.companyId } : {}),
-              ...(scopedDeviceQuery.organizationId
-                ? { organizationId: scopedDeviceQuery.organizationId }
-                : {}),
-              ...(scopedDeviceQuery.teamId ? { teamId: scopedDeviceQuery.teamId } : {}),
-            })
-          : Promise.resolve({ registrations: [] }),
-      ]);
-      const effectivePayload = payload as EffectiveAglitsPayload;
-      const effectiveScopedDevicesPayload = scopedDevicesPayload as ScopedDeviceRegistrationsPayload;
-      const directScopedDevicesPayload = scopedDeviceQuery
-        ? ((await webPublicApiClient.invoke('/users/me/devices/scoped/scope', {
-            scopeType: scopedDeviceQuery.scopeType,
-            scopeId: scopedDeviceQuery.scopeId,
-            ...(scopedDeviceQuery.companyId ? { companyId: scopedDeviceQuery.companyId } : {}),
-            ...(scopedDeviceQuery.organizationId
-              ? { organizationId: scopedDeviceQuery.organizationId }
-              : {}),
-            ...(scopedDeviceQuery.teamId ? { teamId: scopedDeviceQuery.teamId } : {}),
-          })) as {
-            devices?: Array<{
-              deviceId?: string;
-              enabled?: boolean;
-            }>;
-          })
-        : null;
-      const activeSpoofState = getStoredWebSpoofState();
-      const demoSubdomainHash =
-        typeof effectivePayload.demoSubdomainHash === 'string'
-          ? effectivePayload.demoSubdomainHash.trim()
-          : '';
-      const preferredDeviceId =
-        effectiveScopedDevicesPayload.registrations?.find(
-          registration =>
-            registration?.enabled !== false &&
-            typeof registration?.deviceId === 'string' &&
-            registration.deviceId.trim().length > 0
-        )?.deviceId?.trim() ??
-        directScopedDevicesPayload?.devices?.find(
-          device =>
-            device?.enabled !== false &&
-            typeof device?.deviceId === 'string' &&
-            device.deviceId.trim().length > 0
-        )?.deviceId?.trim() ??
-        '';
+        });
+        effectivePayload = payload as EffectiveAglitsPayload;
+      } catch (error) {
+        if (!isPublicApiClientError(error) || error.status !== 403) {
+          throw error;
+        }
+      }
+      const workspaceDeviceId =
+        typeof effectivePayload.deviceId === 'string' ? effectivePayload.deviceId.trim() : '';
+      const demoDeviceId =
+        workspaceDeviceId || (await resolvePreferredScopedDeviceId(preferredRole));
       const fallbackRemoteReferences =
-        !effectivePayload.effectiveReferences?.length && preferredDeviceId
-          ? await loadRemoteWorkspaceReferences(preferredDeviceId, {
-              demoSubdomainHash,
-            })
+        !effectivePayload.effectiveReferences?.length && demoDeviceId
+          ? await loadRemoteWorkspaceReferences(
+              demoDeviceId,
+              preferredRole?.companyId?.trim() || inferredCompanyId || null,
+              activeSpoofState
+            )
           : [];
       const preferredWorkspace = selectPreferredWorkspaceReference(
         effectivePayload.effectiveReferences?.length
@@ -1191,27 +1247,30 @@ function MarketingHomePage() {
         workspaceId.trim().length > 0
           ? `/workspaces/${encodeURIComponent(workspaceId.trim())}`
           : REMOTE_DESKTOP_HOME_PATH,
-        getDemoOrigin(demoSubdomainHash)
+        getPreferredDemoOrigin(demoDeviceId, activeSpoofState)
       );
-      if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname) && demoSubdomainHash) {
-        targetUrl.searchParams.set('hash', demoSubdomainHash);
-      }
-      if (preferredDeviceId) {
-        targetUrl.searchParams.set('deviceId', preferredDeviceId);
+      if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname) && demoDeviceId) {
+        targetUrl.searchParams.set('deviceId', demoDeviceId);
       }
 
-      const effectiveSessionTransfer = sessionTransfer ?? (await getCurrentSessionTransferPayload());
+      const effectiveSessionTransfer =
+        sessionTransfer ?? (await getCurrentSessionTransferPayload());
       if (effectiveSessionTransfer?.sessionId) {
         if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-          submitSessionSyncRedirectForm(targetUrl.origin, effectiveSessionTransfer, targetUrl.toString(), {
-            demoSubdomainHash,
-            spoofState: activeSpoofState,
-          });
+          submitSessionSyncRedirectForm(
+            targetUrl.origin,
+            effectiveSessionTransfer,
+            targetUrl.toString(),
+            {
+              deviceId: demoDeviceId,
+              spoofState: activeSpoofState,
+            }
+          );
           return;
         }
         try {
           await syncSessionToRemoteOrigin(targetUrl.origin, effectiveSessionTransfer, {
-            demoSubdomainHash,
+            deviceId: demoDeviceId,
             spoofState: activeSpoofState,
           });
         } catch (syncError) {
@@ -1220,6 +1279,79 @@ function MarketingHomePage() {
       }
 
       window.location.assign(targetUrl.toString());
+    },
+    [user?.email]
+  );
+
+  const navigateToSpoofWorkspace = useCallback(
+    async (spoofState: WebSpoofState): Promise<boolean> => {
+      const companyId = inferCompanyIdFromEmail(spoofState.targetEmail);
+      if (!companyId) {
+        return false;
+      }
+
+      let effectivePayload: EffectiveAglitsPayload = {};
+      try {
+        effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
+          companyId,
+        })) as EffectiveAglitsPayload;
+      } catch (error) {
+        if (!isPublicApiClientError(error) || error.status !== 403) {
+          throw error;
+        }
+        return false;
+      }
+
+      const demoDeviceId =
+        typeof effectivePayload.deviceId === 'string' ? effectivePayload.deviceId.trim() : '';
+      if (!demoDeviceId) {
+        return false;
+      }
+
+      const remoteReferences = await loadRemoteWorkspaceReferences(
+        demoDeviceId,
+        companyId,
+        spoofState
+      );
+      const preferredWorkspace = selectPreferredWorkspaceReference(
+        effectivePayload.effectiveReferences?.length
+          ? effectivePayload.effectiveReferences
+          : remoteReferences
+      );
+      const workspaceId = typeof preferredWorkspace?.id === 'string' ? preferredWorkspace.id : '';
+
+      const targetUrl = new URL(
+        workspaceId.trim().length > 0
+          ? `/workspaces/${encodeURIComponent(workspaceId.trim())}`
+          : REMOTE_DESKTOP_HOME_PATH,
+        getPreferredDemoOrigin(demoDeviceId, spoofState)
+      );
+      if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+        targetUrl.searchParams.set('deviceId', demoDeviceId);
+      }
+
+      const sessionTransfer = await getCurrentSessionTransferPayload();
+      if (sessionTransfer?.sessionId && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+        submitSessionSyncRedirectForm(targetUrl.origin, sessionTransfer, targetUrl.toString(), {
+          deviceId: demoDeviceId,
+          spoofState,
+        });
+        return true;
+      }
+
+      if (sessionTransfer?.sessionId) {
+        try {
+          await syncSessionToRemoteOrigin(targetUrl.origin, sessionTransfer, {
+            deviceId: demoDeviceId,
+            spoofState,
+          });
+        } catch (syncError) {
+          console.warn('Failed to sync spoof session to remote workspace origin:', syncError);
+        }
+      }
+
+      window.location.assign(targetUrl.toString());
+      return true;
     },
     []
   );
@@ -1424,6 +1556,13 @@ function MarketingHomePage() {
         }
 
         const activeSpoofState = getStoredWebSpoofState();
+        if (activeSpoofState?.spoofToken) {
+          const handledSpoofNavigation = await navigateToSpoofWorkspace(activeSpoofState);
+          if (handledSpoofNavigation) {
+            return;
+          }
+        }
+
         if (isAuthenticated || user || activeSpoofState?.spoofToken) {
           await navigateToWorkspace();
           return;
@@ -1442,7 +1581,14 @@ function MarketingHomePage() {
       setTryDemoEmailError(null);
       setTryDemoEmailSuccess(null);
     })();
-  }, [authLoading, checkAuth, isAuthenticated, navigateToWorkspace, user]);
+  }, [
+    authLoading,
+    checkAuth,
+    isAuthenticated,
+    navigateToSpoofWorkspace,
+    navigateToWorkspace,
+    user,
+  ]);
 
   const openRequestDemoFlow = useCallback(() => {
     trackEvent('request_demo_click', {
@@ -1495,33 +1641,30 @@ function MarketingHomePage() {
     [demoEmail]
   );
 
-  const syncPublicApiSession = useCallback(
-    async (payload: SessionTransferPayload) => {
-      if (typeof window === 'undefined') {
-        return;
+  const syncPublicApiSession = useCallback(async (payload: SessionTransferPayload) => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const isAppHost = window.location.hostname === 'app.aglit.ai';
+    try {
+      if (isAppHost) {
+        ensureHostSessionCookies(payload);
       }
 
-      const isAppHost = window.location.hostname === 'app.aglit.ai';
-      try {
-        if (isAppHost) {
-          ensureHostSessionCookies(payload);
+      await fetch(
+        isAppHost ? USER_SESSION_SYNC_PATH : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(payload),
         }
-
-        await fetch(
-          isAppHost ? USER_SESSION_SYNC_PATH : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify(payload),
-          }
-        );
-      } catch (syncError) {
-        console.warn('Failed to sync session cookie:', syncError);
-      }
-    },
-    []
-  );
+      );
+    } catch (syncError) {
+      console.warn('Failed to sync session cookie:', syncError);
+    }
+  }, []);
 
   const handleTryDemoEmailRequest = useCallback(async () => {
     const normalizedEmail = demoEmail.trim().toLowerCase();
@@ -1545,12 +1688,9 @@ function MarketingHomePage() {
           if (!LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
             throw error;
           }
-          return await invokeLocalRootJson<{ eligible?: boolean }>(
-            '/auth/email/demo-eligibility',
-            {
-              email: normalizedEmail,
-            }
-          );
+          return await invokeLocalRootJson<{ eligible?: boolean }>('/auth/email/demo-eligibility', {
+            email: normalizedEmail,
+          });
         });
 
       if (eligibility.eligible !== true) {
@@ -1561,16 +1701,16 @@ function MarketingHomePage() {
         return;
       }
 
-      await webPublicApiClient.invoke('/auth/email/request-code', { email: normalizedEmail }).catch(
-        async error => {
+      await webPublicApiClient
+        .invoke('/auth/email/request-code', { email: normalizedEmail })
+        .catch(async error => {
           if (!LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
             throw error;
           }
           return await invokeLocalRootJson('/auth/email/request-code', {
             email: normalizedEmail,
           });
-        }
-      );
+        });
 
       setTryDemoEligibilityState('eligible');
       setTryDemoEmailStep('code-sent');
@@ -1775,7 +1915,11 @@ function MarketingHomePage() {
                   disabled={spoofBusy}
                   className="rounded-xl border border-amber-200/45 bg-amber-300/15 px-4 py-2 text-sm font-semibold text-amber-50 transition-colors hover:bg-amber-300/25 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {spoofBusy ? 'Working...' : spoofTargetEmail ? 'Update spoofing' : 'Start spoofing'}
+                  {spoofBusy
+                    ? 'Working...'
+                    : spoofTargetEmail
+                      ? 'Update spoofing'
+                      : 'Start spoofing'}
                 </button>
                 <button
                   type="button"
@@ -2121,9 +2265,7 @@ function MarketingHomePage() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-semibold text-white">Sign in or sign up</h2>
-                  <p className="mt-1 text-sm text-slate-300">
-                    Continue with one of your accounts.
-                  </p>
+                  <p className="mt-1 text-sm text-slate-300">Continue with one of your accounts.</p>
                 </div>
                 <button
                   type="button"
@@ -2324,7 +2466,9 @@ function MarketingHomePage() {
                   {tryDemoEligibilityState === 'checking' && (
                     <p className="text-sm text-cyan-200">Checking company eligibility...</p>
                   )}
-                  {tryDemoEmailError && <p className="text-sm text-rose-300">{tryDemoEmailError}</p>}
+                  {tryDemoEmailError && (
+                    <p className="text-sm text-rose-300">{tryDemoEmailError}</p>
+                  )}
                   {tryDemoEmailSuccess && (
                     <p className="text-sm text-emerald-300">{tryDemoEmailSuccess}</p>
                   )}

@@ -13,6 +13,7 @@ import {
   WEB_GA_MEASUREMENT_ID,
 } from '../config/mobileRuntimeConfig';
 import { buildMobileWebViewBridgeScript } from './useMobileWebViewBridgeScript';
+import { getCachedChatHtmlBySession } from './useMobileChatHtmlPrefetch';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 import type { ActiveChatTarget } from '../types/mobileApp';
 
@@ -25,8 +26,10 @@ type ChatPathOptions = {
 };
 
 type ChatSource = {
-  uri: string;
+  uri?: string;
   headers?: Record<string, string>;
+  html?: string;
+  baseUrl?: string;
 };
 
 type SigningKeysRecord = {
@@ -49,6 +52,8 @@ type UseChatOverlayStateProps = {
   activeRemoteDeviceId: string | null;
   accessTokenVersion: number;
   accessTokenRef: MutableRefObject<string | null>;
+  publicSessionIdRef: MutableRefObject<string | null>;
+  csrfTokenRef: MutableRefObject<string | null>;
   spoofTokenRef: MutableRefObject<string | null>;
   remoteSessionTokenRef: MutableRefObject<string | null>;
   remoteSessionIdRef: MutableRefObject<string | null>;
@@ -60,9 +65,14 @@ type UseChatOverlayStateProps = {
   spoofEmail?: string | null;
   loadedChatTargetKey: string | null;
   remoteSessionCookieResetKey: number;
+  chatHtmlContent: string | null;
+  chatHtmlFailedTargetKey: string | null;
+  chatHtmlSessionId: string | null;
+  chatHtmlDeviceId: string | null;
   openBuilderChat: (target: ActiveChatTarget) => void;
   setChatReady: (ready: boolean) => void;
   setActiveChat: (target: ActiveChatTarget | null) => void;
+  setMountedChatTarget: (target: ActiveChatTarget | null) => void;
   setWarmingChatTarget: (target: ActiveChatTarget | null) => void;
   warmChatOpenTimeoutRef: MutableRefObject<ReturnType<typeof setTimeout> | null>;
   mainScrollViewRef: MutableRefObject<ScrollViewType | null>;
@@ -130,8 +140,9 @@ const buildChatTargetCacheKey = (
   if (!target) {
     return null;
   }
+  const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
   return JSON.stringify({
-    agentId: target.agentId,
+    agentId: baseAgentId,
     sessionId: target.sessionId ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
@@ -149,6 +160,8 @@ export function useChatOverlayState({
   activeRemoteDeviceId,
   accessTokenVersion,
   accessTokenRef,
+  publicSessionIdRef,
+  csrfTokenRef,
   spoofTokenRef,
   remoteSessionTokenRef,
   remoteSessionIdRef,
@@ -160,9 +173,14 @@ export function useChatOverlayState({
   spoofEmail,
   loadedChatTargetKey,
   remoteSessionCookieResetKey,
+  chatHtmlContent,
+  chatHtmlFailedTargetKey,
+  chatHtmlSessionId,
+  chatHtmlDeviceId,
   openBuilderChat,
   setChatReady,
   setActiveChat,
+  setMountedChatTarget,
   setWarmingChatTarget,
   warmChatOpenTimeoutRef,
   mainScrollViewRef,
@@ -181,7 +199,7 @@ export function useChatOverlayState({
   closeChatModal: () => void;
 } {
   const [didRequestChatPermissions, setDidRequestChatPermissions] = useState(false);
-  const renderedChatTarget = activeChat ?? warmingChatTarget ?? mountedChatTarget;
+  const renderedChatTarget = mountedChatTarget ?? activeChat ?? warmingChatTarget;
 
   const activeChatTargetKey = useMemo(
     () => buildChatTargetCacheKey(activeChat, activeRemoteDeviceId),
@@ -191,10 +209,54 @@ export function useChatOverlayState({
     () => buildChatTargetCacheKey(renderedChatTarget, activeRemoteDeviceId),
     [renderedChatTarget, activeRemoteDeviceId]
   );
+  const renderedChatSessionId =
+    typeof renderedChatTarget?.sessionId === 'string' &&
+    renderedChatTarget.sessionId.trim().length > 0
+      ? renderedChatTarget.sessionId.trim()
+      : null;
+  const normalizedActiveRemoteDeviceId =
+    typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
+      ? activeRemoteDeviceId.trim()
+      : null;
+  const cachedPrefetchedHtmlEntry = useMemo(
+    () => getCachedChatHtmlBySession(renderedChatSessionId),
+    [renderedChatSessionId]
+  );
+  const effectiveChatHtmlContent = chatHtmlContent ?? cachedPrefetchedHtmlEntry?.html ?? null;
+  const effectiveChatHtmlSessionId =
+    chatHtmlSessionId ?? cachedPrefetchedHtmlEntry?.sessionId ?? null;
+  const effectiveChatHtmlDeviceId = chatHtmlDeviceId ?? cachedPrefetchedHtmlEntry?.deviceId ?? null;
+  const hasPrefetchedHtml = Boolean(effectiveChatHtmlContent);
+  const shouldPreferPrefetchedHtml =
+    Platform.OS !== 'web' && Boolean(activeChat) && Boolean(renderedChatTarget?.sessionId);
 
   const chatSource = useMemo(() => {
     if (!renderedChatTarget || !hasSession) {
       return null;
+    }
+
+    if (
+      shouldPreferPrefetchedHtml &&
+      renderedChatSessionId &&
+      chatHtmlFailedTargetKey !== renderedChatTargetKey &&
+      !hasPrefetchedHtml
+    ) {
+      console.log('[chat] Waiting for prefetched HTML before mounting WebView', {
+        renderedChatTargetKey,
+        renderedChatSessionId,
+        chatHtmlSessionId: effectiveChatHtmlSessionId,
+        deviceId: normalizedActiveRemoteDeviceId,
+        chatHtmlDeviceId: effectiveChatHtmlDeviceId,
+        hasCachedEntry: Boolean(cachedPrefetchedHtmlEntry),
+      });
+      return null;
+    }
+
+    if (Platform.OS !== 'web' && hasPrefetchedHtml) {
+      return {
+        html: effectiveChatHtmlContent as string,
+        baseUrl: CHAT_HOST_URL,
+      };
     }
 
     const token = spoofTokenRef.current || accessTokenRef.current;
@@ -228,9 +290,23 @@ export function useChatOverlayState({
     hasSession,
     accessTokenVersion,
     activeRemoteDeviceId,
+    cachedPrefetchedHtmlEntry,
+    chatHtmlContent,
+    chatHtmlDeviceId,
+    chatHtmlFailedTargetKey,
+    chatHtmlSessionId,
+    effectiveChatHtmlContent,
+    effectiveChatHtmlDeviceId,
+    effectiveChatHtmlSessionId,
     accessTokenRef,
     remoteSessionTokenRef,
     spoofTokenRef,
+    hasPrefetchedHtml,
+    normalizedActiveRemoteDeviceId,
+    renderedChatTargetKey,
+    renderedChatSessionId,
+    activeChat,
+    shouldPreferPrefetchedHtml,
   ]);
 
   const closeChatModal = useCallback(() => {
@@ -242,6 +318,7 @@ export function useChatOverlayState({
       warmChatOpenTimeoutRef.current = null;
     }
     setActiveChat(null);
+    setMountedChatTarget(null);
     setWarmingChatTarget(null);
     setChatReady(false);
     clearRefreshState();
@@ -261,25 +338,37 @@ export function useChatOverlayState({
     setChatReady,
     setChatsLoading,
     setIsRestoringSession,
+    setMountedChatTarget,
     setWarmingChatTarget,
     warmChatOpenTimeoutRef,
   ]);
+
+  const remoteSessionIdToRestore = remoteSessionIdRef.current;
+  const remoteSessionTokenToRestore = remoteSessionTokenRef.current;
+  const publicSessionIdToRestore = publicSessionIdRef.current;
+  const csrfTokenToRestore = csrfTokenRef.current;
+  const signingKeysToRestore = signingKeysRef.current;
+  const encryptionKeysToRestore = encryptionKeysRef.current;
+  const clientInstanceIdToRestore = clientInstanceIdRef.current;
+  const derivedAesKeyBase64ToRestore = derivedAesKeyRef.current
+    ? arrayBufferToBase64(derivedAesKeyRef.current)
+    : null;
 
   const webViewBridgeScript = useMemo(() => {
     return buildMobileWebViewBridgeScript({
       currentAccessToken: spoofTokenRef.current || accessTokenRef.current,
       userEmail: spoofEmail ?? userEmail,
+      publicSessionIdToRestore,
+      csrfTokenToRestore,
       renderedChatTarget,
       parseCompositeAgentId,
-      remoteSessionIdToRestore: remoteSessionIdRef.current,
-      remoteSessionTokenToRestore: remoteSessionTokenRef.current,
+      remoteSessionIdToRestore,
+      remoteSessionTokenToRestore,
       remoteSessionCookieResetKey,
-      clientInstanceIdToRestore: clientInstanceIdRef.current,
-      signingKeysToRestore: signingKeysRef.current,
-      encryptionKeysToRestore: encryptionKeysRef.current,
-      derivedAesKeyBase64: derivedAesKeyRef.current
-        ? arrayBufferToBase64(derivedAesKeyRef.current)
-        : null,
+      clientInstanceIdToRestore,
+      signingKeysToRestore,
+      encryptionKeysToRestore,
+      derivedAesKeyBase64: derivedAesKeyBase64ToRestore,
       webGaMeasurementId: WEB_GA_MEASUREMENT_ID,
       iosGaMeasurementId: IOS_GA_MEASUREMENT_ID,
       androidGaMeasurementId: ANDROID_GA_MEASUREMENT_ID,
@@ -287,17 +376,19 @@ export function useChatOverlayState({
   }, [
     accessTokenRef,
     accessTokenVersion,
-    clientInstanceIdRef,
-    derivedAesKeyRef,
-    encryptionKeysRef,
+    clientInstanceIdToRestore,
+    csrfTokenToRestore,
+    derivedAesKeyBase64ToRestore,
+    encryptionKeysToRestore,
+    publicSessionIdToRestore,
     remoteSessionCookieResetKey,
-    remoteSessionIdRef,
-    remoteSessionTokenRef,
+    remoteSessionIdToRestore,
+    remoteSessionTokenToRestore,
     renderedChatTarget?.agentId,
     renderedChatTarget?.initialSessionSnapshot,
     renderedChatTarget?.mode,
     renderedChatTarget?.sessionId,
-    signingKeysRef,
+    signingKeysToRestore,
     spoofEmail,
     spoofTokenRef,
     userEmail,
@@ -320,6 +411,18 @@ export function useChatOverlayState({
     }
     setChatReady(loadedChatTargetKey === activeChatTargetKey);
   }, [activeChat, activeChatTargetKey, loadedChatTargetKey, setChatReady]);
+
+  useEffect(() => {
+    if (!activeChatTargetKey) {
+      return;
+    }
+    if (!chatSource?.html) {
+      return;
+    }
+    if (loadedChatTargetKey !== activeChatTargetKey) {
+      setChatReady(true);
+    }
+  }, [activeChatTargetKey, chatSource?.html, loadedChatTargetKey, setChatReady]);
 
   useEffect(() => {
     if (activeChat || !warmingChatTarget) {

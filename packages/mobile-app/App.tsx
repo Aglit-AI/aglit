@@ -71,8 +71,8 @@ import {
   MAX_RAIL_EXAMPLE_PHRASE_CHARS,
   MOBILE_HOME_BACKGROUND_ROTATE_INTERVAL_MS,
   OAUTH_PROVIDER_STORAGE_KEY,
-  PUBLIC_SESSION_ID_STORAGE_KEY,
   PRIMARY_BUILD_SHORTCUT_KEYS,
+  PUBLIC_SESSION_ID_STORAGE_KEY,
   PUSH_TOKEN_STORAGE_KEY,
   REFRESH_TOKEN_STORAGE_KEY,
   REMOTE_SESSION_ID_STORAGE_KEY,
@@ -166,7 +166,6 @@ import { usePreviewAssets } from './hooks/usePreviewAssets';
 import { usePushNotifications } from './hooks/usePushNotifications';
 import { useRemoteSessionState } from './hooks/useRemoteSessionState';
 import { useTypedTranslation } from './i18n';
-import { createMobilePublicApiClient } from './lib/publicApiClient';
 import {
   buildHomeScopeValueForChatLandingAglit,
   firstNonEmptyString,
@@ -175,18 +174,19 @@ import {
   toTrimmedString,
 } from './lib/mobileAppHelpers';
 import {
-  MOBILE_SPOOF_STATE_STORAGE_KEY,
-  normalizeMobileSpoofState,
-  isAglitEmployeeEmail,
-  normalizeSpoofEmail,
-} from './lib/mobileSpoofing';
-import {
   isProtectedSessionAssetUrl,
   resolveConversationPreviewFramePath,
   resolveConversationPreviewParts,
   toAbsoluteUrl,
   truncatePreviewDebugText,
 } from './lib/mobilePreviewHelpers';
+import {
+  MOBILE_SPOOF_STATE_STORAGE_KEY,
+  isAglitEmployeeEmail,
+  normalizeMobileSpoofState,
+  normalizeSpoofEmail,
+} from './lib/mobileSpoofing';
+import { createMobilePublicApiClient } from './lib/publicApiClient';
 import { DEFAULT_TEXT_CHAT_MODE, type DeepLinkTarget } from './links/mobileDeepLinks';
 import {
   normalizeAgentIdForMatch,
@@ -266,6 +266,7 @@ function AppContent(): React.JSX.Element {
   const pendingGoogleBrowserOAuthStateRef = useRef<PendingGoogleBrowserOAuthState | null>(null);
   const pendingFacebookBrowserOAuthStateRef = useRef<PendingFacebookBrowserOAuthState | null>(null);
   const pendingXOAuthRequestRef = useRef<PendingXOAuthRequest | null>(null);
+  const closeChatModalRef = useRef<(() => void) | null>(null);
 
   const [hasSession, setHasSession] = useState(false);
   const [isRestoringSession, setIsRestoringSession] = useState(false);
@@ -454,14 +455,12 @@ function AppContent(): React.JSX.Element {
 
   const persistSpoofState = useCallback(
     async (
-      nextState:
-        | {
-            spoofToken: string;
-            targetEmail: string;
-            actorEmail?: string | null;
-            expiresAt?: string | null;
-          }
-        | null
+      nextState: {
+        spoofToken: string;
+        targetEmail: string;
+        actorEmail?: string | null;
+        expiresAt?: string | null;
+      } | null
     ) => {
       if (nextState) {
         const normalizedTargetEmail = normalizeSpoofEmail(nextState.targetEmail);
@@ -476,10 +475,7 @@ function AppContent(): React.JSX.Element {
           expiresAt: nextState.expiresAt ?? null,
           activatedAt: new Date().toISOString(),
         };
-        await SecureStore.setItemAsync(
-          MOBILE_SPOOF_STATE_STORAGE_KEY,
-          JSON.stringify(storedState)
-        );
+        await SecureStore.setItemAsync(MOBILE_SPOOF_STATE_STORAGE_KEY, JSON.stringify(storedState));
         spoofTokenRef.current = storedState.spoofToken;
         setSpoofEmail(storedState.targetEmail);
         setSpoofEmailInput(storedState.targetEmail);
@@ -519,44 +515,37 @@ function AppContent(): React.JSX.Element {
       ) {
         throw new Error('Actor authentication expired. Sign in again and retry spoofing.');
       }
-      const response = (await fetch(
-        `${API_BASE_URL.replace(/\/$/, '')}/spoof/current`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...actorHeaders,
-          },
-          body: JSON.stringify({ targetEmail: normalized }),
-        }
-      ).then(async res => ({
+      const response = (await fetch(`${API_BASE_URL.replace(/\/$/, '')}/spoof/current`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...actorHeaders,
+        },
+        body: JSON.stringify({ targetEmail: normalized }),
+      }).then(async res => ({
         ok: res.ok,
         status: res.status,
-        body: (await res.json().catch(() => null)) as
-          | {
-              success?: boolean;
-              spoofToken?: string;
-              expiresAt?: string | null;
-              actor?: { email?: string };
-              subject?: { email?: string };
-              error?: string;
-              message?: string;
-            }
-          | null,
+        body: (await res.json().catch(() => null)) as {
+          success?: boolean;
+          spoofToken?: string;
+          expiresAt?: string | null;
+          actor?: { email?: string };
+          subject?: { email?: string };
+          error?: string;
+          message?: string;
+        } | null,
       }))) as {
         ok: boolean;
         status: number;
-        body:
-          | {
-              success?: boolean;
-              spoofToken?: string;
-              expiresAt?: string | null;
-              actor?: { email?: string };
-              subject?: { email?: string };
-              error?: string;
-              message?: string;
-            }
-          | null;
+        body: {
+          success?: boolean;
+          spoofToken?: string;
+          expiresAt?: string | null;
+          actor?: { email?: string };
+          subject?: { email?: string };
+          error?: string;
+          message?: string;
+        } | null;
       };
       const payload = response.body;
       if (!response.ok || !payload?.success || !payload.spoofToken || !payload.subject?.email) {
@@ -609,7 +598,9 @@ function AppContent(): React.JSX.Element {
   useEffect(() => {
     let cancelled = false;
     const restoreSpoofing = async () => {
-      const stored = await SecureStore.getItemAsync(MOBILE_SPOOF_STATE_STORAGE_KEY).catch(() => null);
+      const stored = await SecureStore.getItemAsync(MOBILE_SPOOF_STATE_STORAGE_KEY).catch(
+        () => null
+      );
       let parsedStored: unknown = null;
       if (stored) {
         try {
@@ -669,9 +660,7 @@ function AppContent(): React.JSX.Element {
       <View style={styles.chatLoader} pointerEvents="none">
         <View style={styles.loaderBackground} />
         <View style={styles.loaderContent}>
-          <View style={styles.loaderLogoBox}>
-            <Image source={require('./assets/icon.png')} style={styles.loaderLogo} />
-          </View>
+          <Image source={require('./assets/icon-trimmed.png')} style={styles.loaderLogo} />
           <ActivityIndicator size="small" color="#38bdf8" />
         </View>
       </View>
@@ -813,12 +802,16 @@ function AppContent(): React.JSX.Element {
     let cancelled = false;
     const loadAccessibleCompanyRoles = async () => {
       try {
-        const response = await mobilePublicApiClient.request('/companies/me/roles', {}, {
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders(),
-          },
-        });
+        const response = await mobilePublicApiClient.request(
+          '/companies/me/roles',
+          {},
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders(),
+            },
+          }
+        );
         if (!response.ok) {
           if (!cancelled) {
             setAccessibleCompanyRoles([]);
@@ -827,9 +820,7 @@ function AppContent(): React.JSX.Element {
         }
 
         const payload = await response.json().catch(() => null);
-        const roles = Array.isArray(payload?.roles)
-          ? (payload.roles as CompanyRoleRecord[])
-          : [];
+        const roles = Array.isArray(payload?.roles) ? (payload.roles as CompanyRoleRecord[]) : [];
         if (!cancelled) {
           console.log('[company-roles] Loaded accessible roles', {
             count: roles.length,
@@ -891,6 +882,10 @@ function AppContent(): React.JSX.Element {
       });
     }
     await refreshInFlightRef.current;
+  }, []);
+
+  const closeChatModalFromRef = useCallback(() => {
+    closeChatModalRef.current?.();
   }, []);
 
   useMobileDeepLinkNotifications({
@@ -967,47 +962,6 @@ function AppContent(): React.JSX.Element {
   });
 
   const {
-    renderedChatTarget,
-    renderedChatTargetKey,
-    chatSource,
-    webViewBridgeScript,
-    closeChatModal,
-  } = useChatOverlayState({
-    activeChat,
-    warmingChatTarget,
-    mountedChatTarget,
-    hasSession,
-    chatReady,
-    activeRemoteDeviceId,
-    accessTokenVersion,
-    accessTokenRef,
-    spoofTokenRef,
-    remoteSessionTokenRef,
-    remoteSessionIdRef,
-    clientInstanceIdRef,
-    signingKeysRef,
-    encryptionKeysRef,
-    derivedAesKeyRef,
-    userEmail,
-    spoofEmail,
-    loadedChatTargetKey,
-    remoteSessionCookieResetKey,
-    openBuilderChat,
-    setChatReady,
-    setActiveChat,
-    setWarmingChatTarget,
-    warmChatOpenTimeoutRef,
-    mainScrollViewRef,
-    clearRefreshState: clearHomeRefreshState,
-    setIsRestoringSession,
-    setAgentsLoading,
-    setChatsLoading,
-    requestMicrophonePermission,
-    requestCameraPermission,
-    logAppEvent,
-  });
-
-  const {
     clearAuthState,
     handleAccountDeleted,
     handleSignIn,
@@ -1044,7 +998,7 @@ function AppContent(): React.JSX.Element {
     setAgents,
     setChats,
     setTasks,
-    closeChatModal,
+    closeChatModal: closeChatModalFromRef,
     setInfoModal,
     setChatLandingDraft,
     hasUserSelectedChatLandingAglitRef,
@@ -1090,7 +1044,13 @@ function AppContent(): React.JSX.Element {
     logAppEvent,
   });
   clearAuthStateRef.current = clearAuthState;
-  const { chatHtmlContent, chatHtmlTargetKey, prefetchChatHtml } = useMobileChatHtmlPrefetch({
+  const {
+    chatHtmlContent,
+    chatHtmlFailedTargetKey,
+    chatHtmlSessionId,
+    chatHtmlDeviceId,
+    prefetchChatHtml,
+  } = useMobileChatHtmlPrefetch({
     hasSession,
     activeChat,
     accessTokenVersion,
@@ -1104,6 +1064,55 @@ function AppContent(): React.JSX.Element {
     setMountedChatTarget,
     setLoadedChatTargetKey,
   });
+
+  const {
+    renderedChatTarget,
+    renderedChatTargetKey,
+    chatSource,
+    webViewBridgeScript,
+    closeChatModal,
+  } = useChatOverlayState({
+    activeChat,
+    warmingChatTarget,
+    mountedChatTarget,
+    hasSession,
+    chatReady,
+    activeRemoteDeviceId,
+    accessTokenVersion,
+    accessTokenRef,
+    publicSessionIdRef,
+    csrfTokenRef,
+    spoofTokenRef,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    clientInstanceIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    userEmail,
+    spoofEmail,
+    loadedChatTargetKey,
+    remoteSessionCookieResetKey,
+    chatHtmlContent,
+    chatHtmlFailedTargetKey,
+    chatHtmlSessionId,
+    chatHtmlDeviceId,
+    openBuilderChat,
+    setChatReady,
+    setActiveChat,
+    setMountedChatTarget,
+    setWarmingChatTarget,
+    warmChatOpenTimeoutRef,
+    mainScrollViewRef,
+    clearRefreshState: clearHomeRefreshState,
+    setIsRestoringSession,
+    setAgentsLoading,
+    setChatsLoading,
+    requestMicrophonePermission,
+    requestCameraPermission,
+    logAppEvent,
+  });
+  closeChatModalRef.current = closeChatModal;
 
   const { openAccountDrawer, deleteAccount } = useMobileAccountActions({
     clearAuthState,
@@ -1219,12 +1228,16 @@ function AppContent(): React.JSX.Element {
     apiBaseUrl: API_BASE_URL,
     desktopUnreachable: DESKTOP_UNREACHABLE,
     deviceSetupRequired: DEVICE_SETUP_REQUIRED,
+    hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
   });
 
   const { loadTasks, loadHomeReferences, refreshChatLandingAglits, loadHomeWidgets } =
     useMobileHomeResources({
       hasSession,
       executeTaskTool,
+      selectedChatLandingAglitIdRef,
+      selectedChatLandingAglitId,
+      preferredChatLandingAglitId: selectedChatLandingAglitIdRef.current,
       fetchWithRetry,
       appendRemoteAccessDeviceId,
       buildAuthHeaders,
@@ -1506,6 +1519,7 @@ function AppContent(): React.JSX.Element {
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
     suppressAutoTwoFactorDialogRef,
+    hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
   });
 
   const { homeBuildShortcuts } = useMobileBuildShortcuts({

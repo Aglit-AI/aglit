@@ -76,6 +76,7 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
   const setIsStoppingAll = useStopAllDialogStateStore(state => state.setIsStoppingAll);
   const setConfirmStopAll = useStopAllDialogStateStore(state => state.setConfirmStopAll);
   const setPendingApprovals = useApprovalsDialogStateStore(state => state.setPendingApprovals);
+  const setShowApprovalDialog = useApprovalsDialogStateStore(state => state.setShowApprovalDialog);
   const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
     state => state.setDrawerState
   );
@@ -265,6 +266,10 @@ export function useMobileActiveSessionControls(props: UseMobileActiveSessionCont
   useEffect(() => {
     setPendingApprovals(pendingApprovals);
   }, [pendingApprovals, setPendingApprovals]);
+
+  useEffect(() => {
+    setShowApprovalDialog(pendingApprovals.length > 0);
+  }, [pendingApprovals.length, setShowApprovalDialog]);
 
   useEffect(() => {
     setAccountSettingsDrawerState({

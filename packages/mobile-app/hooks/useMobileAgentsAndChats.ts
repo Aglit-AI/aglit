@@ -52,6 +52,7 @@ export function useMobileAgentsAndChats(props: any) {
     apiBaseUrl,
     desktopUnreachable,
     deviceSetupRequired,
+    hasOpenChatTarget,
   } = props;
   const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
@@ -124,8 +125,11 @@ export function useMobileAgentsAndChats(props: any) {
             activeDeviceId: activeRemoteDeviceIdRef.current,
             reason: errorBody?.reason ?? null,
             message: errorBody?.message ?? null,
+            hasOpenChatTarget,
           });
-          setAgents([]);
+          if (!hasOpenChatTarget) {
+            setAgents([]);
+          }
           setAgentsError(null);
           return;
         }
@@ -395,8 +399,9 @@ export function useMobileAgentsAndChats(props: any) {
               reason: errorBody?.reason ?? null,
               message: errorBody?.message ?? null,
               incremental,
+              hasOpenChatTarget,
             });
-            if (!incremental) {
+            if (!incremental && !hasOpenChatTarget) {
               setChats([]);
               setTotalChatCount(0);
               setChatsError(null);
@@ -654,6 +659,7 @@ export function useMobileAgentsAndChats(props: any) {
       getRemoteSessionErrorReason,
       handleAccountDeleted,
       hasSession,
+      hasOpenChatTarget,
       hasStoredRemoteSessionForDevice,
       publicApiClient,
       isEncryptionKeyMismatchError,

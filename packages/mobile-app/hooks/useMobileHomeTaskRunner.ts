@@ -249,17 +249,23 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
 
   const runTaskFromHome = useCallback(
     async (task: TaskRecord) => {
+      const selectedWorkspaceId = toTrimmedString(selectedChatLandingAglitIdRef.current);
+      const taskToolWorkspaceArgs = selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : {};
       console.log('[mobile task launch] enter runTaskFromHome', {
         tappedTaskId: task.id,
+        workspaceId: selectedWorkspaceId,
         isRestoringSession,
         runningTaskId,
       });
       if (runningTaskId) {
-        console.log('[mobile task launch] skipping launch because another task is already running', {
-          tappedTaskId: task.id,
-          runningTaskId,
-          isRestoringSession,
-        });
+        console.log(
+          '[mobile task launch] skipping launch because another task is already running',
+          {
+            tappedTaskId: task.id,
+            runningTaskId,
+            isRestoringSession,
+          }
+        );
         return;
       }
       if (isRestoringSession) {
@@ -281,6 +287,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             action: 'run',
             taskId: task.id,
             triggerSource: 'manual',
+            ...taskToolWorkspaceArgs,
             executionContext: {
               suppressDesktopFocus: true,
             },
@@ -312,6 +319,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
               action: 'get_run',
               taskId: task.id,
               runId,
+              ...taskToolWorkspaceArgs,
             },
             `UI: Resolve session for task run ${task.id}/${runId}`
           );
@@ -323,6 +331,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             {
               action: 'list_runs',
               taskId: task.id,
+              ...taskToolWorkspaceArgs,
             },
             `UI: Resolve latest run session for task ${task.id}`
           );

@@ -139,6 +139,11 @@ export function useNewChatPage(props: Record<string, unknown>) {
     string,
     unknown
   >;
+  const selectedWorkspaceLogoUrl =
+    typeof selectedChatLandingAglit.companyLogoUrl === 'string' &&
+    selectedChatLandingAglit.companyLogoUrl.trim().length > 0
+      ? selectedChatLandingAglit.companyLogoUrl.trim()
+      : null;
   const handleSubmitChatLanding = props.handleSubmitChatLanding as (
     message?: string,
     options?: { provider?: unknown }
@@ -214,8 +219,9 @@ export function useNewChatPage(props: Record<string, unknown>) {
       let launchResult: Promise<void> | void;
       try {
         const latestRunTask =
-          (useMobileTaskRunnerStore.getState().runTask as ((task: TaskRecord) => Promise<void>) | null) ??
-          null;
+          (useMobileTaskRunnerStore.getState().runTask as
+            | ((task: TaskRecord) => Promise<void>)
+            | null) ?? null;
         const taskRunner = latestRunTask ?? runTaskFromHome;
         if (typeof taskRunner !== 'function') {
           throw new Error('Task runner unavailable');
@@ -255,7 +261,10 @@ export function useNewChatPage(props: Record<string, unknown>) {
       const previewImageUrl = firstNonEmptyString(
         typeof task.imageUrl === 'string' ? task.imageUrl : null,
         matchedPreview.imageUrl,
-        typeof matchedTaskRecord?.imageUrl === 'string' ? (matchedTaskRecord.imageUrl as string) : null
+        typeof matchedTaskRecord?.imageUrl === 'string'
+          ? (matchedTaskRecord.imageUrl as string)
+          : null,
+        selectedWorkspaceLogoUrl
       );
       itemsById.set(`task-${task.id}`, {
         id: `task-${task.id}`,
@@ -286,7 +295,8 @@ export function useNewChatPage(props: Record<string, unknown>) {
           : preview.title || t('mobileApp.tasks.untitledTask');
       const previewImageUrl = firstNonEmptyString(
         preview.imageUrl,
-        typeof taskRecord.imageUrl === 'string' ? taskRecord.imageUrl : null
+        typeof taskRecord.imageUrl === 'string' ? taskRecord.imageUrl : null,
+        selectedWorkspaceLogoUrl
       );
       itemsById.set(`task-${task.id}`, {
         id: `task-${task.id}`,
@@ -308,6 +318,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
     chatLandingSortedTasks,
     launchTaskFromSuggestion,
     resolveChatLandingRenderableAssetUrl,
+    selectedWorkspaceLogoUrl,
     t,
   ]);
 
@@ -464,10 +475,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
     if (chatLandingExamplePhraseSuggestionItems.length === 0) {
       return renderableChatLandingSuggestionItems;
     }
-    return [
-      ...renderableChatLandingSuggestionItems,
-      ...chatLandingExamplePhraseSuggestionItems,
-    ];
+    return [...renderableChatLandingSuggestionItems, ...chatLandingExamplePhraseSuggestionItems];
   }, [chatLandingExamplePhraseSuggestionItems, renderableChatLandingSuggestionItems]);
 
   const hasActiveChatLandingPersonalizationRun = useMemo(
