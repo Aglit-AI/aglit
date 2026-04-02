@@ -147,11 +147,11 @@ export class ApprovalsTool extends BaseTool {
 
     return Boolean(
       executionAgentId &&
-        executionSessionId &&
-        targetAgentId &&
-        targetSessionId &&
-        executionAgentId === targetAgentId &&
-        executionSessionId === targetSessionId
+      executionSessionId &&
+      targetAgentId &&
+      targetSessionId &&
+      executionAgentId === targetAgentId &&
+      executionSessionId === targetSessionId
     );
   }
 
@@ -195,9 +195,8 @@ export class ApprovalsTool extends BaseTool {
       return inMemorySessionId;
     }
 
-    const recovered = await this.toolApprovalService.rehydratePendingApproval(
-      normalizedToolExecutionId
-    );
+    const recovered =
+      await this.toolApprovalService.rehydratePendingApproval(normalizedToolExecutionId);
     return this.normalizeTargetSessionId(recovered?.sessionId);
   }
 
@@ -217,7 +216,10 @@ export class ApprovalsTool extends BaseTool {
       : [];
 
     const normalizedToolExecutionId = this.normalizeNonEmptyString(options.toolExecutionId);
-    if (normalizedToolExecutionId && pendingApprovals.every(entry => entry.id !== normalizedToolExecutionId)) {
+    if (
+      normalizedToolExecutionId &&
+      pendingApprovals.every(entry => entry.id !== normalizedToolExecutionId)
+    ) {
       const derivedSessionId = await this.deriveSessionIdForApproval(normalizedToolExecutionId);
       if (derivedSessionId && derivedSessionId !== effectiveSessionId) {
         effectiveSessionId = derivedSessionId;
@@ -306,11 +308,12 @@ export class ApprovalsTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      let { sessionId: effectiveSessionId, pendingApprovals } =
+      const { sessionId: effectiveSessionId, pendingApprovals: initialPendingApprovals } =
         await this.resolveSessionScopedPendingApprovals({
           sessionId,
           toolExecutionId,
         });
+      let pendingApprovals = initialPendingApprovals;
 
       if (
         toolExecutionId &&
@@ -437,11 +440,12 @@ export class ApprovalsTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      let { sessionId: effectiveSessionId, pendingApprovals } =
+      const { sessionId: effectiveSessionId, pendingApprovals: initialPendingApprovals } =
         await this.resolveSessionScopedPendingApprovals({
           sessionId,
           toolExecutionId,
         });
+      let pendingApprovals = initialPendingApprovals;
 
       if (
         toolExecutionId &&
@@ -564,7 +568,7 @@ export class ApprovalsTool extends BaseTool {
       await this.toolApprovalService.ensureStorageLoaded();
       const resolvedScope = await this.resolveSessionScopedPendingApprovals({ sessionId });
       const effectiveSessionId = resolvedScope.sessionId;
-      let pendingApprovals = resolvedScope.pendingApprovals;
+      const pendingApprovals = resolvedScope.pendingApprovals;
 
       if (pendingApprovals.length === 0 && !effectiveSessionId) {
         const globalPending = this.getGlobalPendingApprovals();
@@ -620,7 +624,7 @@ export class ApprovalsTool extends BaseTool {
       const attemptedApprovalIds = new Set<string>();
 
       const resolvePendingBatch = () => {
-        let batch = effectiveSessionId
+        const batch = effectiveSessionId
           ? this.toolApprovalService.listPendingApprovalsForSession(effectiveSessionId)
           : this.getGlobalPendingApprovals();
         return batch.filter(entry => entry.status === 'pending');

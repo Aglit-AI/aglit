@@ -657,7 +657,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             const element = document.querySelector(selector);
             const raw = element?.getAttribute?.('href') ?? '';
             const value = typeof raw === 'string' ? raw.trim() : '';
-            if (value) return new URL(value, location.href).toString();
+            if (value) return new URL(value, window.location.href).toString();
           }
           return '';
         };
