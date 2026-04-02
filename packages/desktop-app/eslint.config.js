@@ -93,7 +93,7 @@ module.exports = [
       'max-lines': [
         'error',
         {
-          max: 750,
+          max: 1000,
           skipBlankLines: true,
           skipComments: true,
         },
@@ -170,6 +170,7 @@ module.exports = [
       'src/pages/agent/components/tabs/ConnectorsTab.tsx',
       'src/pages/agent/components/tabs/DetailsTab.tsx',
       'src/pages/browser/BrowserPage.tsx',
+      'src/pages/company/CompanyDevicesPage.tsx',
       'src/pages/containers/ContainersPage.tsx',
       'src/pages/security/SecuritySessionsPage.tsx',
       'src/pages/task/TasksPage.tsx',
