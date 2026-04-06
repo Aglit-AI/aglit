@@ -22,6 +22,7 @@ const EXPECTED_TOOL_IDS = [
   // File tools (1)
   'p1_file', // consolidated file operations
   'p1_image', // local FLUX2 image generation/edit/upscale (FLUX-only)
+  'p1_pdf', // inspect, coordinate-match, and fill local PDF forms
 
   // Model management (1)
   'p1_model', // consolidated model + provider management

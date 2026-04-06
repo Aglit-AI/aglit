@@ -1,0 +1,118 @@
+$defs:
+  P1PdfFieldFillOperation:
+    type: object
+    properties:
+      fieldName:
+        type: string
+      value:
+        description: Text, selected option, or boolean-like checkbox value.
+      mode:
+        type: string
+        enum:
+          - auto
+          - text
+          - check
+          - uncheck
+          - select
+        description: Defaults to auto and infers the write mode from the field type.
+    required:
+      - fieldName
+    additionalProperties: false
+  P1PdfOverlayFillOperation:
+    type: object
+    properties:
+      mode:
+        type: string
+        enum:
+          - overlay_text
+        description: Draw fallback text directly on the PDF page when no writable field exists.
+      page:
+        type: integer
+        minimum: 1
+      x:
+        type: number
+      y:
+        type: number
+      width:
+        type: number
+        minimum: 0
+      height:
+        type: number
+        minimum: 0
+      value:
+        type: string
+      fontSize:
+        type: number
+        minimum: 1
+      lineHeight:
+        type: number
+        minimum: 1
+    required:
+      - mode
+      - page
+      - x
+      - y
+      - value
+    additionalProperties: false
+  P1PdfFillOperation:
+    oneOf:
+      - $ref: '#/$defs/P1PdfFieldFillOperation'
+      - $ref: '#/$defs/P1PdfOverlayFillOperation'
+  P1PdfFillInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: fill
+      pdfPath:
+        type: string
+      outputPath:
+        type: string
+      flatten:
+        type: boolean
+      updates:
+        type: array
+        items:
+          $ref: '#/$defs/P1PdfFillOperation'
+        minItems: 1
+    required:
+      - action
+      - pdfPath
+      - updates
+    additionalProperties: false
+  P1PdfFillOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: fill
+      success:
+        type: boolean
+        const: true
+      pdfPath:
+        type: string
+      outputPath:
+        type: string
+      flatten:
+        type: boolean
+      xfaDetected:
+        type: boolean
+      warnings:
+        type: array
+        items:
+          type: string
+      applied:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+    required:
+      - action
+      - success
+      - pdfPath
+      - outputPath
+      - flatten
+      - xfaDetected
+      - warnings
+      - applied
+    additionalProperties: true

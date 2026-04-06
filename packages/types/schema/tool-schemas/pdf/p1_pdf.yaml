@@ -1,0 +1,51 @@
+p1_pdf:
+  displayName: PDF
+  description: |
+    Inspect and fill local PDF forms using real PDF widget geometry instead of desktop click/type automation.
+
+    Recommended lifecycle:
+    1. Use action="render_page" to rasterize the target PDF page into an image.
+    2. Read that image with a vision-capable model and identify the x,y point or bounding box for the field the user wants to fill.
+    3. Use action="match_coordinates" to convert those image coordinates into the actual PDF field/widget name.
+    4. Use action="fill" to write values into the resolved PDF fields.
+    5. Use action="render_page" again on the output PDF to verify the result.
+
+    Overlay fallback:
+    - When a needed region is XFA-only or otherwise not exposed as a writable field, action="fill" also accepts overlay_text operations with page/x/y/(optional width,height) coordinates.
+    - Use those overlay operations only for the regions that cannot be filled as native fields.
+
+    Use action="inspect" first when you need the raw field inventory, widget rectangles, page sizes, XFA warning state, or field constraints such as maxLength. This tool is best for AcroForm PDFs. Some XFA-heavy PDFs can still expose usable AcroForm widgets, but behavior may be limited.
+  categories:
+    - System
+  x_aglit_ai_autoexecute:
+    - inspect
+    - render_page
+    - match_coordinates
+  inputSchema:
+    oneOf:
+      - $ref: ./inspect.yaml#/$defs/P1PdfInspectInput
+      - $ref: ./render_page.yaml#/$defs/P1PdfRenderPageInput
+      - $ref: ./match_coordinates.yaml#/$defs/P1PdfMatchCoordinatesInput
+      - $ref: ./fill.yaml#/$defs/P1PdfFillInput
+    discriminator:
+      propertyName: action
+      mapping:
+        inspect: ./inspect.yaml#/$defs/P1PdfInspectInput
+        render_page: ./render_page.yaml#/$defs/P1PdfRenderPageInput
+        match_coordinates: ./match_coordinates.yaml#/$defs/P1PdfMatchCoordinatesInput
+        fill: ./fill.yaml#/$defs/P1PdfFillInput
+  outputSchema:
+    oneOf:
+      - $ref: ./inspect.yaml#/$defs/P1PdfInspectOutput
+      - $ref: ./render_page.yaml#/$defs/P1PdfRenderPageOutput
+      - $ref: ./match_coordinates.yaml#/$defs/P1PdfMatchCoordinatesOutput
+      - $ref: ./fill.yaml#/$defs/P1PdfFillOutput
+      - $ref: ./error.yaml#/$defs/P1PdfErrorOutput
+    discriminator:
+      propertyName: action
+      mapping:
+        inspect: ./inspect.yaml#/$defs/P1PdfInspectOutput
+        render_page: ./render_page.yaml#/$defs/P1PdfRenderPageOutput
+        match_coordinates: ./match_coordinates.yaml#/$defs/P1PdfMatchCoordinatesOutput
+        fill: ./fill.yaml#/$defs/P1PdfFillOutput
+        error: ./error.yaml#/$defs/P1PdfErrorOutput

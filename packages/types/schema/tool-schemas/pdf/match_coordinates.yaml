@@ -1,0 +1,84 @@
+$defs:
+  P1PdfMatchCoordinatesInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: match_coordinates
+      pdfPath:
+        type: string
+      page:
+        type: integer
+        minimum: 1
+      imageWidth:
+        type: integer
+        minimum: 1
+      imageHeight:
+        type: integer
+        minimum: 1
+      x:
+        type: number
+      y:
+        type: number
+      width:
+        type: number
+        minimum: 0
+      height:
+        type: number
+        minimum: 0
+      fieldType:
+        type: string
+        description: Optional filter like text, checkbox, radio, dropdown, option_list, button, or signature.
+      maxMatches:
+        type: integer
+        minimum: 1
+        maximum: 20
+        description: Max ranked matches to return. Defaults to 5.
+    required:
+      - action
+      - pdfPath
+      - page
+      - imageWidth
+      - imageHeight
+      - x
+      - y
+    additionalProperties: false
+  P1PdfMatchCoordinatesOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: match_coordinates
+      success:
+        type: boolean
+        const: true
+      pdfPath:
+        type: string
+      page:
+        type: integer
+      imagePoint:
+        type: object
+        additionalProperties: true
+      imageBox:
+        type: object
+        additionalProperties: true
+      pdfPoint:
+        type: object
+        additionalProperties: true
+      pdfBox:
+        type: object
+        additionalProperties: true
+      matches:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+    required:
+      - action
+      - success
+      - pdfPath
+      - page
+      - imagePoint
+      - pdfPoint
+      - matches
+    additionalProperties: true

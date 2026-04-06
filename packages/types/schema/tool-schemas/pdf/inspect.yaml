@@ -1,0 +1,59 @@
+$defs:
+  P1PdfInspectInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: inspect
+      pdfPath:
+        type: string
+        description: Absolute or relative path to the source PDF.
+      includeFields:
+        type: boolean
+        description: Include per-field geometry and metadata. Defaults to true.
+      fieldLimit:
+        type: integer
+        minimum: 1
+        description: Optional max number of fields to return.
+    required:
+      - action
+      - pdfPath
+    additionalProperties: false
+  P1PdfInspectOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: inspect
+      success:
+        type: boolean
+        const: true
+      pdfPath:
+        type: string
+      pageCount:
+        type: integer
+      xfaDetected:
+        type: boolean
+      warnings:
+        type: array
+        items:
+          type: string
+      pages:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      fields:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+    required:
+      - action
+      - success
+      - pdfPath
+      - pageCount
+      - xfaDetected
+      - warnings
+      - pages
+    additionalProperties: true

@@ -1,0 +1,62 @@
+$defs:
+  P1PdfRenderPageInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: render_page
+      pdfPath:
+        type: string
+      page:
+        type: integer
+        minimum: 1
+      dpi:
+        type: integer
+        minimum: 36
+        maximum: 600
+        description: Rasterization DPI. Defaults to 144.
+      outputPath:
+        type: string
+        description: Optional PNG output path. Defaults to a temp file.
+    required:
+      - action
+      - pdfPath
+      - page
+    additionalProperties: false
+  P1PdfRenderPageOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: render_page
+      success:
+        type: boolean
+        const: true
+      pdfPath:
+        type: string
+      page:
+        type: integer
+      dpi:
+        type: integer
+      imagePath:
+        type: string
+      imageWidth:
+        type: integer
+      imageHeight:
+        type: integer
+      pdfWidth:
+        type: number
+      pdfHeight:
+        type: number
+    required:
+      - action
+      - success
+      - pdfPath
+      - page
+      - dpi
+      - imagePath
+      - imageWidth
+      - imageHeight
+      - pdfWidth
+      - pdfHeight
+    additionalProperties: true

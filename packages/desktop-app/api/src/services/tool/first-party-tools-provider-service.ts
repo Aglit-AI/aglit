@@ -101,6 +101,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         (await import('./first-party-providers/image/image-provider')).ImageProvider,
     },
     {
+      key: 'pdf',
+      matchPaths: ['pdf'],
+      loader: async () => (await import('./first-party-providers/pdf/pdf-provider')).PdfProvider,
+    },
+    {
       key: 'terminal',
       matchPaths: ['terminal'],
       loader: async () =>
@@ -175,6 +180,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     file: 'System',
     draw: 'App',
     image: 'App',
+    pdf: 'System',
     modelmanagement: 'System',
     terminal: 'Shell',
     mobile: 'App',
@@ -262,7 +268,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       const missingMessage = `Missing tool implementations: ${missingTools.join(', ')}`;
       const shouldFailFast = process.env.AGLIT_STRICT_TOOL_REGISTRATION === '1';
       if (shouldFailFast) {
-        console.error(`❌ [FirstPartyTools] Schema-defined tools NOT registered:\n  ${missingTools.join('\n  ')}`);
+        console.error(
+          `❌ [FirstPartyTools] Schema-defined tools NOT registered:\n  ${missingTools.join('\n  ')}`
+        );
         throw new Error(missingMessage);
       }
 
