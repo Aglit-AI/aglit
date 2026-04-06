@@ -320,7 +320,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             agentId: targetAgentId,
             includeMessages: false,
             includeToolExecutions: true,
-            includeFullToolData: true,
+            includeFullToolData: false,
             toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             toolExecutionOffset: 0,
           },
@@ -482,7 +482,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             agentId: targetAgentId,
             includeMessages: true,
             includeToolExecutions: !shouldHydrateToolsInBackground,
-            includeFullToolData: true,
+            includeFullToolData: false,
             messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             messageOffset: 0,
             ...(!shouldHydrateToolsInBackground

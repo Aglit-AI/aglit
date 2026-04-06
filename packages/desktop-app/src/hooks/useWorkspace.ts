@@ -433,6 +433,10 @@ const buildReferenceFromActiveAccess = (
       access.remoteAccessAllowedEmailPatterns
     ),
     websiteBranding: access.websiteBranding,
+    primaryAssistantAgentId: toTrimmedString(access.primaryAssistantAgentId),
+    primaryAssistantName: toTrimmedString(access.primaryAssistantName),
+    primaryAssistantShortDescription: toTrimmedString(access.primaryAssistantShortDescription),
+    primaryAssistantExamplePhrases: normalizePhraseList(access.primaryAssistantExamplePhrases),
   };
 };
 
@@ -460,6 +464,16 @@ const mergeReferenceWithActiveAccess = (
       ? reference.remoteAccessAllowedEmailPatterns
       : normalizeRemoteAccessAllowedEmailPatterns(access.remoteAccessAllowedEmailPatterns),
     websiteBranding: reference.websiteBranding ?? access.websiteBranding,
+    primaryAssistantAgentId:
+      reference.primaryAssistantAgentId || toTrimmedString(access.primaryAssistantAgentId),
+    primaryAssistantName:
+      reference.primaryAssistantName || toTrimmedString(access.primaryAssistantName),
+    primaryAssistantShortDescription:
+      reference.primaryAssistantShortDescription ||
+      toTrimmedString(access.primaryAssistantShortDescription),
+    primaryAssistantExamplePhrases: reference.primaryAssistantExamplePhrases?.length
+      ? reference.primaryAssistantExamplePhrases
+      : normalizePhraseList(access.primaryAssistantExamplePhrases),
   };
 };
 
@@ -549,6 +563,14 @@ const buildRemoteApiCandidateUrls = (path: string): string[] => {
 
   const primaryUrl = getApiUrl(path);
   const urls = new Set<string>([primaryUrl]);
+  const isBrowserHostedSurface =
+    typeof window.location?.origin === 'string' &&
+    /^https?:\/\//i.test(window.location.origin.trim());
+
+  if (isBrowserHostedSurface) {
+    return Array.from(urls);
+  }
+
   const desktopDirectUrl = getDesktopDirectUrl();
 
   if (desktopDirectUrl) {
@@ -575,6 +597,14 @@ const buildRemotePublicApiCandidateUrls = (path: string): string[] => {
 
   if (window.location.origin && !window.location.origin.startsWith('file://')) {
     urls.add(`${window.location.origin}${normalizedPath}`);
+  }
+
+  const isBrowserHostedSurface =
+    typeof window.location?.origin === 'string' &&
+    /^https?:\/\//i.test(window.location.origin.trim());
+
+  if (isBrowserHostedSurface) {
+    return Array.from(urls);
   }
 
   const desktopDirectUrl = getDesktopDirectUrl();

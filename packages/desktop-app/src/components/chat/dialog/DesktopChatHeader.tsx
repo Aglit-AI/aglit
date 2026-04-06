@@ -1,5 +1,13 @@
 /* eslint-disable max-lines */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type MouseEvent as ReactMouseEvent,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
@@ -102,6 +110,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 }: DesktopChatHeaderBarProps) {
   const { t } = useTypedTranslation();
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = resolvedAgentName?.trim() || 'Assistant';
@@ -281,15 +290,79 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     metadataTooltip,
   ]);
 
+  const beginManualWindowDrag = useCallback(
+    (event: ReactMouseEvent<HTMLElement>) => {
+      if (!isWindowed || event.button !== 0) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'button, a, input, textarea, select, [role="button"], [data-no-window-drag="true"], .no-drag'
+        )
+      ) {
+        return;
+      }
+      const overlayApi = (
+        window as Window & {
+          avatarOverlayAPI?: {
+            beginWindowDrag?: (screenX: number, screenY: number) => Promise<{ success?: boolean }>;
+            updateWindowDrag?: (screenX: number, screenY: number) => Promise<{ success?: boolean }>;
+            endWindowDrag?: () => Promise<{ success?: boolean }>;
+          };
+        }
+      ).avatarOverlayAPI;
+      if (
+        !overlayApi?.beginWindowDrag ||
+        !overlayApi.updateWindowDrag ||
+        !overlayApi.endWindowDrag
+      ) {
+        return;
+      }
+
+      dragCleanupRef.current?.();
+      event.preventDefault();
+
+      void overlayApi.beginWindowDrag(event.screenX, event.screenY);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        void overlayApi.updateWindowDrag?.(moveEvent.screenX, moveEvent.screenY);
+      };
+      const handleMouseUp = () => {
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = null;
+        void overlayApi.endWindowDrag?.();
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('mousemove', handleMouseMove);
+        window.removeEventListener('mouseup', handleMouseUp);
+      };
+
+      dragCleanupRef.current = cleanup;
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp, { once: true });
+    },
+    [isWindowed]
+  );
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
   return (
     <header
       className={`relative flex-none ${suppressBorder ? 'border-b-0' : 'border-b'} ${headerBackgroundClass} transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
       data-chat-dialog-header="true"
       style={dragStyle}
+      onMouseDown={beginManualWindowDrag}
     >
       {isWindowed ? (
         <div
-          className="absolute inset-x-0 top-0 h-2 cursor-grab active:cursor-grabbing"
+          className="absolute inset-x-0 top-0 h-6 cursor-grab active:cursor-grabbing"
           style={dragStyle}
           aria-hidden="true"
         />
@@ -315,7 +388,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               style={{ borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.26)' }}
             />
           ) : null}
-          <div className={`min-w-0 flex-1 ${stackSpacing}`}>
+          <div className={`min-w-0 flex-1 ${stackSpacing}`} style={dragStyle}>
             <>
               <div className="flex items-center gap-2 min-w-0">
                 {onAgentClick ? (

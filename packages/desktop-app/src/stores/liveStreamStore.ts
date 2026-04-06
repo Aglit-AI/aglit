@@ -12,8 +12,6 @@
 
 import { create } from 'zustand';
 
-import { crossWindowSync } from './crossWindowSync';
-
 import type {
   FileFrame,
   LiveStream,
@@ -630,210 +628,204 @@ export function findBestMatchingLiveStreamAcrossSessions(
 // Store
 // ============================================================================
 
-export const useLiveStreamStore = create<LiveStreamState>()(
-  crossWindowSync<LiveStreamState>('live-stream-store', {
-    // Only sync streams state, exclude heavy terminal chunks
-    include: ['streams', 'endedSessions'],
-    debounceMs: 100, // Slightly higher debounce for larger payloads
-  })((set, get) => ({
-    // ---- Initial state ----
-    streams: {},
-    endedSessions: {},
-    terminalChunks: {},
+export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
+  // ---- Initial state ----
+  streams: {},
+  endedSessions: {},
+  terminalChunks: {},
 
-    // ---- Actions ----
+  // ---- Actions ----
 
-    ingestEvent: (sessionId, event, agentId) => {
-      // Skip session_stop pseudo-events - they shouldn't appear as streams
-      if (event.appId === 'session' || (event as any).type === 'session_stop') {
-        return;
+  ingestEvent: (sessionId, event, agentId) => {
+    // Skip session_stop pseudo-events - they shouldn't appear as streams
+    if (event.appId === 'session' || (event as any).type === 'session_stop') {
+      return;
+    }
+    if (shouldIgnoreLiveStreamEvent(event)) {
+      return;
+    }
+
+    set(state => {
+      const sessionStreams = state.streams[sessionId] || {};
+      const existing = sessionStreams[event.streamId];
+      const merged = mergeEvents(existing, event);
+
+      // Add context fields for interaction support
+      merged.sessionId = sessionId;
+      if (agentId) {
+        merged.agentId = agentId;
       }
-      if (shouldIgnoreLiveStreamEvent(event)) {
-        return;
+
+      if (!hasStreamChanged(existing, merged, true)) {
+        return state;
       }
 
-      set(state => {
-        const sessionStreams = state.streams[sessionId] || {};
-        const existing = sessionStreams[event.streamId];
-        const merged = mergeEvents(existing, event);
-
-        // Add context fields for interaction support
-        merged.sessionId = sessionId;
-        if (agentId) {
-          merged.agentId = agentId;
-        }
-
-        if (!hasStreamChanged(existing, merged, true)) {
-          return state;
-        }
-
-        return {
-          streams: {
-            ...state.streams,
-            [sessionId]: {
-              ...sessionStreams,
-              [event.streamId]: merged,
-            },
+      return {
+        streams: {
+          ...state.streams,
+          [sessionId]: {
+            ...sessionStreams,
+            [event.streamId]: merged,
           },
-        };
-      });
-    },
+        },
+      };
+    });
+  },
 
-    updateStream: (sessionId, event, agentId) => {
-      if (shouldIgnoreLiveStreamEvent(event)) {
-        return;
+  updateStream: (sessionId, event, agentId) => {
+    if (shouldIgnoreLiveStreamEvent(event)) {
+      return;
+    }
+    set(state => {
+      const sessionStreams = state.streams[sessionId] || {};
+      const existing = sessionStreams[event.streamId];
+      const normalizedEvent: LiveStream = {
+        ...event,
+        sessionId,
+        agentId: agentId ?? event.agentId,
+      };
+      const merged = mergeEvents(existing, normalizedEvent);
+
+      if (!hasStreamChanged(existing, merged, true)) {
+        return state;
       }
-      set(state => {
-        const sessionStreams = state.streams[sessionId] || {};
-        const existing = sessionStreams[event.streamId];
-        const normalizedEvent: LiveStream = {
+
+      return {
+        streams: {
+          ...state.streams,
+          [sessionId]: {
+            ...sessionStreams,
+            [event.streamId]: merged,
+          },
+        },
+      };
+    });
+  },
+
+  clearStream: (sessionId, streamId) => {
+    set(state => {
+      if (!streamId) {
+        // Clear all streams for session
+        const { [sessionId]: _, ...rest } = state.streams;
+        return { streams: rest };
+      }
+      // Clear specific stream
+      const sessionStreams = state.streams[sessionId];
+      if (!sessionStreams) return state;
+      const { [streamId]: _, ...restStreams } = sessionStreams;
+      return {
+        streams: {
+          ...state.streams,
+          [sessionId]: restStreams,
+        },
+      };
+    });
+  },
+
+  hydrateStreams: (sessionId, events, agentId) => {
+    set(state => {
+      const currentSessionStreams = state.streams[sessionId] || {};
+      let changed = false;
+      const nextSessionStreams: SessionStreamMap = { ...currentSessionStreams };
+
+      for (const event of events) {
+        if (shouldIgnoreLiveStreamEvent(event)) {
+          continue;
+        }
+        const normalized: LiveStream = {
           ...event,
           sessionId,
           agentId: agentId ?? event.agentId,
         };
-        const merged = mergeEvents(existing, normalizedEvent);
-
+        const existing = nextSessionStreams[event.streamId];
+        const merged = mergeEvents(existing, normalized);
         if (!hasStreamChanged(existing, merged, true)) {
-          return state;
+          continue;
         }
+        changed = true;
+        nextSessionStreams[event.streamId] = merged;
+      }
 
-        return {
-          streams: {
-            ...state.streams,
-            [sessionId]: {
-              ...sessionStreams,
-              [event.streamId]: merged,
-            },
-          },
-        };
-      });
-    },
+      if (!changed) {
+        return state;
+      }
 
-    clearStream: (sessionId, streamId) => {
-      set(state => {
-        if (!streamId) {
-          // Clear all streams for session
-          const { [sessionId]: _, ...rest } = state.streams;
-          return { streams: rest };
-        }
-        // Clear specific stream
-        const sessionStreams = state.streams[sessionId];
-        if (!sessionStreams) return state;
-        const { [streamId]: _, ...restStreams } = sessionStreams;
-        return {
-          streams: {
-            ...state.streams,
-            [sessionId]: restStreams,
-          },
-        };
-      });
-    },
-
-    hydrateStreams: (sessionId, events, agentId) => {
-      set(state => {
-        const currentSessionStreams = state.streams[sessionId] || {};
-        let changed = false;
-        const nextSessionStreams: SessionStreamMap = { ...currentSessionStreams };
-
-        for (const event of events) {
-          if (shouldIgnoreLiveStreamEvent(event)) {
-            continue;
-          }
-          const normalized: LiveStream = {
-            ...event,
-            sessionId,
-            agentId: agentId ?? event.agentId,
-          };
-          const existing = nextSessionStreams[event.streamId];
-          const merged = mergeEvents(existing, normalized);
-          if (!hasStreamChanged(existing, merged, true)) {
-            continue;
-          }
-          changed = true;
-          nextSessionStreams[event.streamId] = merged;
-        }
-
-        if (!changed) {
-          return state;
-        }
-
-        return {
-          streams: {
-            ...state.streams,
-            [sessionId]: nextSessionStreams,
-          },
-        };
-      });
-    },
-
-    markSessionEnded: sessionId => {
-      set(state => ({
-        endedSessions: {
-          ...state.endedSessions,
-          [sessionId]: true,
+      return {
+        streams: {
+          ...state.streams,
+          [sessionId]: nextSessionStreams,
         },
-      }));
-    },
+      };
+    });
+  },
 
-    recordTerminalChunk: (sessionId, streamId, chunk, sequence) => {
-      set(state => {
-        const sessionChunks = state.terminalChunks[sessionId] || {};
-        const existing = sessionChunks[streamId];
-        const revision = (existing?.revision || 0) + 1;
+  markSessionEnded: sessionId => {
+    set(state => ({
+      endedSessions: {
+        ...state.endedSessions,
+        [sessionId]: true,
+      },
+    }));
+  },
 
-        return {
-          terminalChunks: {
-            ...state.terminalChunks,
-            [sessionId]: {
-              ...sessionChunks,
-              [streamId]: {
-                chunk,
-                revision,
-                timestamp: Date.now(),
-                sequence: sequence ?? undefined,
-              },
+  recordTerminalChunk: (sessionId, streamId, chunk, sequence) => {
+    set(state => {
+      const sessionChunks = state.terminalChunks[sessionId] || {};
+      const existing = sessionChunks[streamId];
+      const revision = (existing?.revision || 0) + 1;
+
+      return {
+        terminalChunks: {
+          ...state.terminalChunks,
+          [sessionId]: {
+            ...sessionChunks,
+            [streamId]: {
+              chunk,
+              revision,
+              timestamp: Date.now(),
+              sequence: sequence ?? undefined,
             },
           },
-        };
-      });
-    },
+        },
+      };
+    });
+  },
 
-    clearTerminalChunks: (sessionId, streamId) => {
-      set(state => {
-        if (!streamId) {
-          const { [sessionId]: _, ...rest } = state.terminalChunks;
-          return { terminalChunks: rest };
-        }
-        const sessionChunks = state.terminalChunks[sessionId];
-        if (!sessionChunks) return state;
-        const { [streamId]: _, ...restChunks } = sessionChunks;
-        return {
-          terminalChunks: {
-            ...state.terminalChunks,
-            [sessionId]: restChunks,
-          },
-        };
-      });
-    },
+  clearTerminalChunks: (sessionId, streamId) => {
+    set(state => {
+      if (!streamId) {
+        const { [sessionId]: _, ...rest } = state.terminalChunks;
+        return { terminalChunks: rest };
+      }
+      const sessionChunks = state.terminalChunks[sessionId];
+      if (!sessionChunks) return state;
+      const { [streamId]: _, ...restChunks } = sessionChunks;
+      return {
+        terminalChunks: {
+          ...state.terminalChunks,
+          [sessionId]: restChunks,
+        },
+      };
+    });
+  },
 
-    getSessionStreams: sessionId => {
-      const sessionStreams = get().streams[sessionId];
-      if (!sessionStreams) return [];
-      // Sort by quality score: running streams first, then by title quality, then by recency
-      return Object.values(sessionStreams)
-        .filter(event => !shouldIgnoreLiveStreamEvent(event))
-        .sort((a, b) => getStreamSortScore(b) - getStreamSortScore(a));
-    },
+  getSessionStreams: sessionId => {
+    const sessionStreams = get().streams[sessionId];
+    if (!sessionStreams) return [];
+    // Sort by quality score: running streams first, then by title quality, then by recency
+    return Object.values(sessionStreams)
+      .filter(event => !shouldIgnoreLiveStreamEvent(event))
+      .sort((a, b) => getStreamSortScore(b) - getStreamSortScore(a));
+  },
 
-    getStream: (sessionId, streamId) => {
-      return get().streams[sessionId]?.[streamId] || null;
-    },
+  getStream: (sessionId, streamId) => {
+    return get().streams[sessionId]?.[streamId] || null;
+  },
 
-    clearAll: () => {
-      set({ streams: {}, endedSessions: {}, terminalChunks: {} });
-    },
-  }))
-);
+  clearAll: () => {
+    set({ streams: {}, endedSessions: {}, terminalChunks: {} });
+  },
+}));
 
 // ============================================================================
 // Utility Functions (for components)

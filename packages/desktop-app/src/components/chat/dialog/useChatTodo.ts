@@ -15,7 +15,7 @@ type QueuedTodoSnapshot = {
 };
 
 type UseChatTodoParams = {
-  agentId: string | null | undefined;
+  agentId?: string | null | undefined;
   sessionId: string | null;
   sessionIdRef: MutableRefObject<string | null>;
   currentSession: SessionConversation | null;
@@ -64,7 +64,7 @@ const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
 };
 
 export const useChatTodo = ({
-  agentId,
+  agentId: _agentId,
   sessionId,
   sessionIdRef,
   currentSession,
@@ -77,9 +77,13 @@ export const useChatTodo = ({
     async (targetSessionId?: string, options?: { force?: boolean }) => {
       const activeSessionId =
         targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+      const effectiveAgentId = currentSession?.agentId ?? null;
       if (!activeSessionId) {
         setQueuedMessages([]);
         setQueuedPendingCount(0);
+        return;
+      }
+      if (!effectiveAgentId) {
         return;
       }
 
@@ -95,7 +99,7 @@ export const useChatTodo = ({
         setQueuedPendingCount(pendingCount);
       };
 
-      const refreshKey = `${agentId ?? 'unknown'}:${activeSessionId}`;
+      const refreshKey = `${effectiveAgentId}:${activeSessionId}`;
       const forceRefresh = options?.force === true;
       for (const [key, snapshot] of queuedTodoRefreshCache.entries()) {
         if (Date.now() - snapshot.fetchedAt > QUEUED_TODO_CACHE_MAX_AGE_MS) {
@@ -121,7 +125,7 @@ export const useChatTodo = ({
         if (!inflight) {
           inflight = (async (): Promise<QueuedTodoSnapshot | null> => {
             const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
-              agentId: agentId ?? undefined,
+              agentId: effectiveAgentId,
               sessionId: activeSessionId,
               source: 'user',
               userInitiated: true,
@@ -165,8 +169,8 @@ export const useChatTodo = ({
       }
     },
     [
-      agentId,
       currentSession?.id,
+      currentSession?.agentId,
       queuedTodoRefreshCache,
       queuedTodoRefreshInflight,
       sessionId,

@@ -15,9 +15,6 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { P1ChatConversation } from '@aglit-ai/types';
-
-import { executeTool } from '../../hooks/useToolsAPI';
 import type { Agent } from '../../stores/agentStore';
 import type { ApiAgent } from '../../types/api';
 import { ChatDialog } from '../chat/dialog/ChatDialog';
@@ -66,19 +63,6 @@ function getWindowedChatAPI(): WindowedChatAPI | null {
   return api ?? null;
 }
 
-const logWindowedChatDebug = (message: string, payload?: Record<string, unknown>): void => {
-  if (!payload) {
-    console.log(`[RecentChatDebug][WindowedChat] ${message}`);
-    return;
-  }
-
-  try {
-    console.log(`[RecentChatDebug][WindowedChat] ${message} ${JSON.stringify(payload)}`);
-  } catch (error) {
-    console.log(`[RecentChatDebug][WindowedChat] ${message}`, payload, error);
-  }
-};
-
 export function WindowedChatApp() {
   const { t } = useTypedTranslation();
   // Session state
@@ -98,18 +82,17 @@ export function WindowedChatApp() {
   const [summonedViaWakeWord, setSummonedViaWakeWord] = useState(false);
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
-  const [preloadedSession, setPreloadedSession] = useState<P1ChatConversation | null>(null);
-  const [sessionPreloadReady, setSessionPreloadReady] = useState(true);
   const sessionIdRef = useRef<string | null>(null);
   const initialSessionRef = useMemo(
-    () =>
-      preloadedSession && preloadedSession.id === sessionId
-        ? preloadedSession
-        : sessionId
-          ? ({ id: sessionId } as any)
-          : null,
-    [preloadedSession, sessionId]
+    () => (sessionId ? ({ id: sessionId } as any) : null),
+    [sessionId]
   );
+  const effectiveAgentConfig = useMemo(() => {
+    if (sessionId && !summonMessage && !summonedViaWakeWord) {
+      return null;
+    }
+    return agentConfig;
+  }, [agentConfig, sessionId, summonMessage, summonedViaWakeWord]);
   const chatDialogKey = useMemo(
     () => `${agentId ?? 'no-agent'}:${sessionId ?? 'no-session'}:${mode}`,
     [agentId, mode, sessionId]
@@ -118,78 +101,6 @@ export function WindowedChatApp() {
   useEffect(() => {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    if (!agentId || !sessionId) {
-      setPreloadedSession(null);
-      setSessionPreloadReady(true);
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    setSessionPreloadReady(false);
-    setPreloadedSession(prev => (prev?.id === sessionId ? prev : null));
-
-    logWindowedChatDebug('preloading conversation', {
-      sessionId,
-      targetAgentId: agentId,
-      executionAgentId: 'root-agent',
-    });
-    void executeTool({
-      toolName: 'p1_chat',
-      agentId: 'root-agent',
-      args: { action: 'get', sessionId, agentId },
-      x_aglit_ai_tool_reason: 'UI: Preload windowed chat conversation',
-    })
-      .then(result => {
-        if (cancelled) {
-          return;
-        }
-        const conversation = (result.data as { conversation?: P1ChatConversation } | undefined)
-          ?.conversation;
-        const sessionContext = conversation?.sessionContext as
-          | {
-              loadedMessageCount?: number;
-              totalMessages?: number;
-              hasOlderMessages?: boolean;
-            }
-          | undefined;
-        logWindowedChatDebug('preload result', {
-          sessionId,
-          targetAgentId: agentId,
-          success: result.success,
-          hasConversation: Boolean(conversation),
-          conversationId: conversation?.id ?? null,
-          messageCount: conversation?.messages?.length ?? 0,
-          toolExecutionCount: conversation?.toolExecutions?.length ?? 0,
-          loadedMessages: sessionContext?.loadedMessageCount ?? null,
-          totalMessages: sessionContext?.totalMessages ?? null,
-          hasOlderMessages: sessionContext?.hasOlderMessages ?? null,
-          dataKeys:
-            result.data && typeof result.data === 'object'
-              ? Object.keys(result.data as unknown as Record<string, unknown>)
-              : [],
-          error: result.error,
-        });
-        if (result.success && conversation?.id === sessionId) {
-          setPreloadedSession(conversation);
-        }
-        setSessionPreloadReady(true);
-      })
-      .catch(error => {
-        if (!cancelled) {
-          console.warn('[WindowedChat] Failed to preload conversation:', error);
-          setSessionPreloadReady(true);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [agentId, sessionId]);
 
   // Handle minimize (X button minimizes to dock instead of closing)
   const handleMinimize = useCallback(() => {
@@ -263,6 +174,14 @@ export function WindowedChatApp() {
       if (newSessionId === sessionIdRef.current) {
         return;
       }
+      // Clear stale overlay state before the new session hydrates.
+      setExamplePhraseTagFilter(undefined);
+      setSessionContext(null);
+      setSkipIntroPhrase(false);
+      setSummonMessage(undefined);
+      setSummonedViaWakeWord(false);
+      setAgentConfig(null);
+      setWakeWords(undefined);
       // Update session ID - ChatDialog will load the existing session without a remount
       sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
@@ -430,10 +349,9 @@ export function WindowedChatApp() {
   }, [agentId, modeInitialized, sessionId]);
 
   // Loading state - wait only for identity/mode initialization from onInit.
-  // Existing sessions should not mount ChatDialog until the first preload resolves,
-  // otherwise the timeline can boot against an empty placeholder and appear blank.
+  // Conversation preload now runs in the background so the overlay can render immediately.
   // Uses inline styles to ensure visibility even if Tailwind CSS hasn't loaded.
-  if (!agentId || !modeInitialized || (Boolean(sessionId) && !sessionPreloadReady)) {
+  if (!agentId || !modeInitialized) {
     return (
       <div
         style={{
@@ -475,7 +393,7 @@ export function WindowedChatApp() {
         summonMessage={summonMessage}
         summonedViaWakeWord={summonedViaWakeWord}
         wakeWords={wakeWords}
-        agentConfigOverride={agentConfig}
+        agentConfigOverride={effectiveAgentConfig}
         onSessionIdChange={handleSessionIdChange}
       />
     </div>

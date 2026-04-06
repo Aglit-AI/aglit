@@ -49,6 +49,8 @@ const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoningEffor
   return 'medium';
 };
 
+const stripNullBytes = (value: string): string => value.replace(/\u0000/g, '');
+
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
@@ -129,6 +131,8 @@ export class CodexAdapter implements ProviderAdapter {
     options?: SanitizeArgsOptions
   ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
+    const normalizedPrompt =
+      typeof prompt === 'string' && prompt.includes('\u0000') ? stripNullBytes(prompt) : prompt;
     let disableAllTools = false;
     let enableNativeEditTools = false;
     const sessionArgumentPrefixes = ['--session', '--session-id'];
@@ -150,7 +154,11 @@ export class CodexAdapter implements ProviderAdapter {
     const approvalLongFlag = '--ask-for-approval';
 
     for (let i = 0; i < providerArgs.length; i++) {
-      const current = providerArgs[i];
+      const rawCurrent = providerArgs[i];
+      const current =
+        typeof rawCurrent === 'string' && rawCurrent.includes('\u0000')
+          ? stripNullBytes(rawCurrent)
+          : rawCurrent;
       if (current === '--aglit-disable-tools') {
         disableAllTools = true;
         continue;
@@ -248,13 +256,13 @@ export class CodexAdapter implements ProviderAdapter {
     }
 
     const sandboxBehavior: 'bypass' | 'sandbox' = 'bypass';
-    const isInteractive = typeof prompt === 'undefined';
+    const isInteractive = typeof normalizedPrompt === 'undefined';
     const cliArgs = isInteractive
       ? [...sanitizedProviderArgs]
       : ['exec', '--skip-git-repo-check', '--experimental-json', ...sanitizedProviderArgs];
 
-    if (!isInteractive && prompt !== undefined) {
-      const promptArg = options?.useStdinForPrompt ? '-' : prompt;
+    if (!isInteractive && normalizedPrompt !== undefined) {
+      const promptArg = options?.useStdinForPrompt ? '-' : normalizedPrompt;
       cliArgs.push(promptArg);
     }
 
@@ -263,7 +271,7 @@ export class CodexAdapter implements ProviderAdapter {
       isInteractive,
       interactivePreferred: true,
       sandboxBehavior,
-      promptText: prompt,
+      promptText: normalizedPrompt,
     };
   }
 

@@ -80,6 +80,16 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).not.toContain('--aglit-enable-native-edit-tools');
   });
 
+  it('strips null bytes from prompt and provider args before spawn', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.4'], 'hello\u0000world');
+
+    expect(sanitized.cliArgs).toContain('gpt-5.4');
+    expect(sanitized.cliArgs).toContain('helloworld');
+    expect(sanitized.promptText).toBe('helloworld');
+    expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);
+  });
+
   it('includes p1_file guardrails only when p1_file is available', () => {
     const adapter = new CodexAdapter();
 

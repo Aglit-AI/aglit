@@ -3,6 +3,9 @@ import * as os from 'os';
 import * as path from 'path';
 
 jest.mock('@aglit-ai/types', () => ({
+  WELL_KNOWN_APP_IDS: {
+    TERMINAL: 'terminal',
+  },
   deriveToolIcon: (name: string) => `icon:${name}`,
   getToolSchema: (name: string) =>
     name === 'custom_web_suno' ? { appIcon: 'schema-suno-icon' } : undefined,
@@ -264,5 +267,46 @@ describe('resolveToolPreviewFrame', () => {
 
     expect(result.stream?.streamId).toBe('browser-stream-icon');
     expect(result.streamIcon).toBe('website-favicon');
+  });
+
+  it('keeps terminal tools pinned to terminal streams instead of alias visual streams', () => {
+    const terminalStream = {
+      streamId: 'terminal-session-1',
+      appId: 'terminal',
+      appName: 'Terminal',
+      windowId: 'terminal-session-1',
+      updatedAt: 100,
+      timestamp: 100,
+      status: 'running',
+      frames: [{ type: 'terminal', path: path.join(os.tmpdir(), 'terminal.ansi'), timestamp: 100 }],
+    } as any;
+    const itermVisualStream = {
+      streamId: '131',
+      appId: 'com.googlecode.iterm2',
+      appName: 'iTerm',
+      windowId: '131',
+      updatedAt: 200,
+      timestamp: 200,
+      status: 'running',
+      frames: [{ type: 'visual', path: path.join(os.tmpdir(), 'iterm.png'), timestamp: 200 }],
+    } as any;
+
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_terminal',
+      args: {
+        streamId: 'terminal-session-1',
+        windowId: 'terminal-session-1',
+      },
+      metadata: {
+        streamId: 'terminal-session-1',
+        windowId: 'terminal-session-1',
+        appId: 'terminal',
+      },
+      streams: [terminalStream, itermVisualStream],
+    });
+
+    expect(result.stream?.streamId).toBe('terminal-session-1');
+    expect(result.stream?.appId).toBe('terminal');
+    expect(result.frame).toBeNull();
   });
 });

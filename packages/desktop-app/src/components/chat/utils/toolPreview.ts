@@ -4,6 +4,7 @@ import {
   type LiveStream,
   type ToolAnnotation,
   type VisualFrame,
+  WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
 import {
@@ -632,6 +633,8 @@ export const resolveToolPreviewFrame = ({
     }
   }
 
+  const isTerminalTool =
+    normalizedToolId === 'p1_terminal' || normalizedToolId.startsWith('p1_terminal_');
   const resolvedAliasIdentity =
     parseTabIdentity(hints.tabId) ??
     parseTabIdentity((metadata as Record<string, unknown> | undefined)?.tabId) ??
@@ -643,7 +646,10 @@ export const resolveToolPreviewFrame = ({
     parseWindowIdentityFromStreamId(metadataStreamId) ??
     parseWindowIdentityFromStreamId(args.windowId) ??
     parseWindowIdentityFromStreamId(args.streamId);
-  if (resolvedAliasIdentity) {
+  if (
+    resolvedAliasIdentity &&
+    !(isTerminalTool && resolvedStream?.appId === WELL_KNOWN_APP_IDS.TERMINAL)
+  ) {
     const bestAliasStream = pickBestAliasStream(streams, resolvedAliasIdentity);
     if (bestAliasStream) {
       resolvedStream = bestAliasStream;

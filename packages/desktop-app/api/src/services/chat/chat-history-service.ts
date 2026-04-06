@@ -1071,16 +1071,29 @@ export class ChatHistoryService {
       return conversations[0] ?? null;
     }
 
+    const hasVisibleUserMessage = (conversation: SessionConversation): boolean =>
+      (conversation.messages ?? []).some(
+        message => message.role === 'user' && message.hidden !== true
+      );
+
+    const contentfulConversations = conversations.filter(hasVisibleUserMessage);
+    const sortedContentfulNonRootConversations = contentfulConversations
+      .filter(conversation => conversation.agentId && conversation.agentId !== ROOT_AGENT_ID)
+      .sort((left, right) => right.lastActivity.getTime() - left.lastActivity.getTime());
     const sortedNonRootConversations = conversations
       .filter(conversation => conversation.agentId && conversation.agentId !== ROOT_AGENT_ID)
       .sort((left, right) => right.lastActivity.getTime() - left.lastActivity.getTime());
     const primaryConversation =
       (requestedAgentId !== ROOT_AGENT_ID
+        ? contentfulConversations.find(conversation => conversation.agentId === requestedAgentId)
+        : null) ??
+      contentfulConversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
+      sortedContentfulNonRootConversations[0] ??
+      (requestedAgentId !== ROOT_AGENT_ID
         ? conversations.find(conversation => conversation.agentId === requestedAgentId)
         : null) ??
-      sortedNonRootConversations[0] ??
-      conversations.find(conversation => conversation.agentId === requestedAgentId) ??
       conversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
+      sortedNonRootConversations[0] ??
       conversations[0];
     if (!primaryConversation) {
       return null;

@@ -59,6 +59,31 @@ export class WorkspaceSubdomainService {
     }
     const subdomain = await this.kv.get(`${REVERSE_KEY_PREFIX}${normalizedWorkspaceId}`);
     if (!subdomain) {
+      let cursor: string | undefined;
+      do {
+        const listed = await this.kv.list({
+          prefix: FORWARD_KEY_PREFIX,
+          limit: 1000,
+          cursor,
+        });
+        for (const entry of listed.keys) {
+          const raw = await this.kv.get(entry.name);
+          if (!raw) {
+            continue;
+          }
+          try {
+            const record = JSON.parse(raw) as WorkspaceSubdomainRecord;
+            if (record?.workspaceId?.trim() !== normalizedWorkspaceId) {
+              continue;
+            }
+            await this.kv.put(`${REVERSE_KEY_PREFIX}${normalizedWorkspaceId}`, record.subdomain);
+            return record;
+          } catch {
+            // Ignore malformed records and keep scanning.
+          }
+        }
+        cursor = listed.list_complete ? undefined : listed.cursor;
+      } while (cursor);
       return null;
     }
     return this.getBySubdomain(subdomain);

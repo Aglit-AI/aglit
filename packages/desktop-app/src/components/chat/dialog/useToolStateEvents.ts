@@ -200,6 +200,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             markSessionActive(trackedSessionId, {
               lastActivity: Date.now(),
               hasPendingApproval: true,
+              pausedAction: pendingApproval,
             });
             showToolApprovalNotification(pendingApproval.id, trackedSessionId);
           }

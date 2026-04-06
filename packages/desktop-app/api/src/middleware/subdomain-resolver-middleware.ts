@@ -348,8 +348,10 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
   // SECURITY: No query param fallback - only subdomain resolution is allowed
   // User chat routes handle query params explicitly in their own handlers
 
-  // If not resolved, try to resolve it now by looking up the domain/subdomain
-  const host = req.get('Host');
+  // If not resolved, try to resolve it now by looking up the effective external host first.
+  // The public proxy preserves the workspace/company vanity hostname in X-Forwarded-Host even
+  // when the actual transport Host is a tunnel URL.
+  const host = req.get('X-Forwarded-Host') || req.get('Host');
 
   if (!host) {
     throw new Error('No Host header found in request');

@@ -723,7 +723,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         ? req.resolvedAgent.agentId.trim()
         : null;
 
-    if (expectedReferenceId && isDemoFallbackHost(req)) {
+    if (expectedReferenceId) {
       const workspaceAgentId = await resolveWorkspaceReferenceAgentId(expectedReferenceId);
       if (workspaceAgentId) {
         agentId = workspaceAgentId;
@@ -736,7 +736,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
     }
 
-    if (!agentId && !(expectedReferenceId && isDemoFallbackHost(req))) {
+    if (!agentId) {
       return res.status(400).json({
         error: 'Bad Request',
         message: 'Agent ID could not be determined from subdomain',
@@ -2427,11 +2427,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Handler for proxying session-live-streams
   const sessionLiveStreamsHandler = async (req: any, res: any) => {
     try {
-      if (isReferenceScopedRemoteAccess(req)) {
-        return rejectReferenceScopedAccess(res, 'session live streams');
-      }
-      const agentId = req.resolvedAgent?.agentId;
-      if (!agentId) {
+      const resolvedAgentId =
+        typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '';
+      if (!resolvedAgentId) {
         return res.status(400).json({
           error: 'Bad Request',
           message: 'Agent ID could not be determined from subdomain',
@@ -2441,12 +2439,85 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const rawPath = req.path || '';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
       const segments = normalizedPath.split('/').filter(Boolean);
-      if (segments.length === 0 || segments[0] !== agentId) {
+      if (segments.length < 2) {
         return res.status(403).json({
           error: 'Forbidden',
           message: 'Agent ID mismatch for session live stream request',
         });
       }
+
+      let requestedAgentId = '';
+      try {
+        requestedAgentId = decodeURIComponent(segments[0] ?? '').trim();
+      } catch {
+        requestedAgentId = (segments[0] ?? '').trim();
+      }
+      let requestedSessionId = '';
+      try {
+        requestedSessionId = decodeURIComponent(segments[1] ?? '').trim();
+      } catch {
+        requestedSessionId = (segments[1] ?? '').trim();
+      }
+      if (!requestedAgentId || !requestedSessionId) {
+        return res.status(400).json({
+          error: 'Bad Request',
+          message: 'Agent ID and session ID are required for session live stream requests',
+        });
+      }
+
+      const isPublicScope =
+        typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
+      const isWorkspaceScope =
+        typeof req.baseUrl === 'string' &&
+        req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
+      const requestedAgentSessionExists = doesSessionExistForAgent(
+        requestedAgentId,
+        requestedSessionId
+      );
+      // Published workspace sessions can store live-stream state under the concrete workspace
+      // agent even when auth resolved through a reference-scoped package key.
+      const effectiveAgentId =
+        resolvedAgentId && requestedAgentId === resolvedAgentId
+          ? resolvedAgentId
+          : isPublicScope
+            ? requestedAgentId
+            : isWorkspaceScope
+              ? requestedAgentSessionExists
+                ? requestedAgentId
+                : (resolvedAgentId ?? requestedAgentId)
+              : '';
+      if (!effectiveAgentId) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Agent ID mismatch for session live stream request',
+        });
+      }
+
+      if (isPublicScope || isWorkspaceScope) {
+        const ownerToken = getSessionOwnerTokenFromRequest(req);
+        if (!ownerToken) {
+          return res.status(403).json({
+            error: 'session_owner_required',
+            message: 'Session owner token is required for this request',
+          });
+        }
+        const isValid = getRemoteAccessService().validatePublicChatSessionOwner(
+          effectiveAgentId,
+          requestedSessionId,
+          ownerToken
+        );
+        if (!isValid) {
+          return res.status(403).json({
+            error: 'session_owner_invalid',
+            message: 'Session owner token is invalid or expired',
+          });
+        }
+      }
+
+      const proxyPath =
+        effectiveAgentId && requestedAgentId !== effectiveAgentId
+          ? normalizedPath.replace(/^\/[^/]+/, `/${encodeURIComponent(effectiveAgentId)}`)
+          : normalizedPath;
 
       const queryParams = new URLSearchParams();
       Object.entries(req.query || {}).forEach(([key, value]) => {
@@ -2457,7 +2528,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       });
 
-      const targetPath = `/session-live-streams${normalizedPath}`;
+      const targetPath = `/session-live-streams${proxyPath}`;
       const targetUrl = `${getMainServerUrl()}${targetPath}${
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;

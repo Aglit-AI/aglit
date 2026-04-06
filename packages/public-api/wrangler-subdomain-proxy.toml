@@ -26,6 +26,10 @@ id = "4124fec10b344c7faf0a7c7236bd7d17"
 binding = "WORKSPACE_SUBDOMAIN_REGISTRY"
 id = "1b732267702044bb87d7e2a08d08f93d"
 
+[[services]]
+binding = "PUBLIC_API"
+service = "aglit-public-api"
+
 # Enable observability logs
 [observability]
 enabled = true

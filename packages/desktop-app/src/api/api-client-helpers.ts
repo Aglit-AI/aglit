@@ -1,6 +1,8 @@
 import {
   getApiUrl,
+  getRemoteDeviceId,
   getPublicRuntimeApiKey,
+  getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
@@ -189,6 +191,38 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
     }
   };
 
+  const extractWorkspaceContextFromPath = (
+    candidatePath?: string
+  ): { workspaceId: string | null; deviceId: string | null; isWorkspaceScoped: boolean } => {
+    const fallbackWorkspaceId = getRemoteWorkspaceIdFromLocation();
+    const fallbackDeviceId = getRemoteDeviceId();
+    if (!candidatePath || typeof candidatePath !== 'string') {
+      return {
+        workspaceId: fallbackWorkspaceId,
+        deviceId: fallbackDeviceId,
+        isWorkspaceScoped: Boolean(fallbackWorkspaceId),
+      };
+    }
+    try {
+      const parsed = new URL(candidatePath, 'http://localhost');
+      const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || fallbackWorkspaceId;
+      const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
+      const isWorkspaceScoped =
+        parsed.pathname.startsWith('/remote-access/workspaces') || Boolean(workspaceId);
+      return {
+        workspaceId: workspaceId || null,
+        deviceId: deviceId || null,
+        isWorkspaceScoped,
+      };
+    } catch {
+      return {
+        workspaceId: fallbackWorkspaceId,
+        deviceId: fallbackDeviceId,
+        isWorkspaceScoped: Boolean(fallbackWorkspaceId),
+      };
+    }
+  };
+
   const scopedAgentId =
     extractAgentIdFromPath(requestPath) ||
     (typeof (window as any).__AGENT_ID__ === 'string' &&
@@ -196,7 +230,24 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
       ? (window as any).__AGENT_ID__.trim()
       : null);
 
-  const authPath = `/chats/auth${scopedAgentId ? `?agentId=${encodeURIComponent(scopedAgentId)}` : ''}`;
+  const workspaceContext = extractWorkspaceContextFromPath(requestPath);
+  const authPath = (() => {
+    const searchParams = new URLSearchParams();
+    if (workspaceContext.workspaceId) {
+      searchParams.set('workspaceId', workspaceContext.workspaceId);
+    }
+    if (workspaceContext.deviceId) {
+      searchParams.set('deviceId', workspaceContext.deviceId);
+    }
+    if (scopedAgentId && !workspaceContext.isWorkspaceScoped) {
+      searchParams.set('agentId', scopedAgentId);
+    }
+    const search = searchParams.toString();
+    if (workspaceContext.isWorkspaceScoped) {
+      return `/remote-access/workspaces/api/chats/auth${search ? `?${search}` : ''}`;
+    }
+    return `/chats/auth${search ? `?${search}` : ''}`;
+  })();
   try {
     const response = await fetch(getApiUrl(authPath), {
       method: 'POST',

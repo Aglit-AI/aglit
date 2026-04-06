@@ -43,12 +43,18 @@ import {
   getDesktopReleaseTarget,
   getDesktopReleaseTargetFor,
 } from '../utils/desktopRelease';
+import {
+  extractPostLoginRedirectFromSearch,
+  hasOAuthCallbackParams,
+  normalizePostLoginRedirect,
+} from '../utils/postLoginRedirect';
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const REMOTE_DESKTOP_HOME_PATH = '/workspaces';
+const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
 const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 const LOCAL_PUBLIC_API_ORIGINS = ['http://127.0.0.1:8787', 'http://localhost:8787'] as const;
 const LOCAL_SUBDOMAIN_PROXY_PORT = `${
@@ -122,6 +128,36 @@ type SessionTransferPayload = {
   spoofToken?: string | null;
   spoofTargetEmail?: string | null;
   spoofActorEmail?: string | null;
+};
+
+const readStoredPostLoginRedirect = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    return normalizePostLoginRedirect(
+      window.sessionStorage.getItem(POST_LOGIN_REDIRECT_STORAGE_KEY)
+    );
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredPostLoginRedirect = (value: string | null): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  try {
+    if (value) {
+      window.sessionStorage.setItem(POST_LOGIN_REDIRECT_STORAGE_KEY, value);
+      return;
+    }
+    window.sessionStorage.removeItem(POST_LOGIN_REDIRECT_STORAGE_KEY);
+  } catch {
+    // Best effort only.
+  }
 };
 
 const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
@@ -688,6 +724,14 @@ function MarketingHomePage() {
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [isShowcasePaused, setIsShowcasePaused] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
+  const [pendingPostLoginRedirect, setPendingPostLoginRedirect] = useState<string | null>(() =>
+    typeof window === 'undefined'
+      ? null
+      : (normalizePostLoginRedirect(
+          new URLSearchParams(window.location.search).get('redirectTo')
+        ) ?? readStoredPostLoginRedirect())
+  );
+  const [isCompletingPostLoginRedirect, setIsCompletingPostLoginRedirect] = useState(false);
   const [loginAuthError, setLoginAuthError] = useState<string | null>(null);
   const [loginAuthProvider, setLoginAuthProvider] = useState<
     'google' | 'apple' | 'facebook' | 'x' | null
@@ -787,6 +831,28 @@ function MarketingHomePage() {
   }, [isDemoModalOpen]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const { redirectTo, nextSearch } = extractPostLoginRedirectFromSearch(window.location.search);
+    if (redirectTo) {
+      writeStoredPostLoginRedirect(redirectTo);
+      setPendingPostLoginRedirect(redirectTo);
+    } else {
+      setPendingPostLoginRedirect(readStoredPostLoginRedirect());
+    }
+
+    if (window.location.search !== nextSearch) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${nextSearch}${window.location.hash || ''}`
+      );
+    }
+  }, []);
+
+  useEffect(() => {
     if (authLoading || !user) {
       return;
     }
@@ -794,6 +860,126 @@ function MarketingHomePage() {
     setLoginAuthError(null);
     setLoginAuthProvider(null);
   }, [authLoading, user]);
+
+  const getCurrentSessionTransferPayload = async (): Promise<SessionTransferPayload | null> => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+
+    try {
+      const response = await fetch('/api/users/me/session-transfer', {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        return null;
+      }
+
+      const payload = (await response.json()) as {
+        sessionId?: string;
+        csrfToken?: string | null;
+        accessToken?: string | null;
+        refreshToken?: string | null;
+        accessTokenExpiresAt?: string | null;
+      };
+      if (typeof payload.sessionId !== 'string' || payload.sessionId.trim().length === 0) {
+        return null;
+      }
+
+      return {
+        sessionId: payload.sessionId.trim(),
+        csrfToken: typeof payload.csrfToken === 'string' ? payload.csrfToken : null,
+        accessToken: typeof payload.accessToken === 'string' ? payload.accessToken : null,
+        refreshToken: typeof payload.refreshToken === 'string' ? payload.refreshToken : null,
+        accessTokenExpiresAt:
+          typeof payload.accessTokenExpiresAt === 'string' ? payload.accessTokenExpiresAt : null,
+      };
+    } catch (error) {
+      console.warn('Failed to load current session transfer payload:', error);
+      return null;
+    }
+  };
+
+  const completePendingPostLoginRedirect = useCallback(
+    async (sessionTransfer?: SessionTransferPayload | null): Promise<boolean> => {
+      if (typeof window === 'undefined' || isCompletingPostLoginRedirect) {
+        return false;
+      }
+
+      const redirectTo =
+        normalizePostLoginRedirect(pendingPostLoginRedirect) ?? readStoredPostLoginRedirect();
+      if (!redirectTo) {
+        writeStoredPostLoginRedirect(null);
+        setPendingPostLoginRedirect(null);
+        return false;
+      }
+
+      setIsCompletingPostLoginRedirect(true);
+      try {
+        const targetUrl = new URL(redirectTo);
+        const effectiveSessionTransfer =
+          sessionTransfer ?? (await getCurrentSessionTransferPayload());
+
+        writeStoredPostLoginRedirect(null);
+        setPendingPostLoginRedirect(null);
+
+        if (effectiveSessionTransfer?.sessionId) {
+          submitSessionSyncRedirectForm(
+            targetUrl.origin,
+            effectiveSessionTransfer,
+            targetUrl.toString(),
+            {
+              deviceId: targetUrl.searchParams.get('deviceId')?.trim() || null,
+            }
+          );
+          return true;
+        }
+
+        window.location.assign(targetUrl.toString());
+        return true;
+      } finally {
+        setIsCompletingPostLoginRedirect(false);
+      }
+    },
+    [isCompletingPostLoginRedirect, pendingPostLoginRedirect]
+  );
+
+  useEffect(() => {
+    if (authLoading || !user || isCompletingPostLoginRedirect) {
+      return;
+    }
+
+    const redirectTo =
+      normalizePostLoginRedirect(pendingPostLoginRedirect) ?? readStoredPostLoginRedirect();
+    if (!redirectTo) {
+      return;
+    }
+
+    void completePendingPostLoginRedirect();
+  }, [
+    authLoading,
+    completePendingPostLoginRedirect,
+    isCompletingPostLoginRedirect,
+    pendingPostLoginRedirect,
+    user,
+  ]);
+
+  useEffect(() => {
+    if (
+      authLoading ||
+      user ||
+      isCompletingPostLoginRedirect ||
+      !pendingPostLoginRedirect ||
+      typeof window === 'undefined' ||
+      hasOAuthCallbackParams(window.location.search)
+    ) {
+      return;
+    }
+
+    setIsLoginDialogOpen(true);
+    setLoginAuthError(null);
+    setLoginAuthProvider(null);
+  }, [authLoading, isCompletingPostLoginRedirect, pendingPostLoginRedirect, user]);
 
   // Handle OAuth callback (Google and Apple)
   useEffect(() => {
@@ -897,16 +1083,15 @@ function MarketingHomePage() {
 
           if (data.sessionId && typeof window !== 'undefined') {
             const isAppHost = window.location.hostname === 'app.aglit.ai';
+            const syncPayload = {
+              sessionId: data.sessionId,
+              csrfToken: data.csrfToken,
+              accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+              refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+              accessTokenExpiresAt:
+                typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
+            };
             try {
-              const syncPayload = {
-                sessionId: data.sessionId,
-                csrfToken: data.csrfToken,
-                accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
-                refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
-                accessTokenExpiresAt:
-                  typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
-              };
-
               if (isAppHost) {
                 ensureHostSessionCookies(syncPayload);
               }
@@ -924,6 +1109,10 @@ function MarketingHomePage() {
               );
             } catch (syncError) {
               console.warn('Failed to sync session cookie:', syncError);
+            }
+
+            if (await completePendingPostLoginRedirect(syncPayload)) {
+              return;
             }
           }
           navigate('/', { replace: true });
@@ -999,16 +1188,15 @@ function MarketingHomePage() {
 
           if (data.sessionId && typeof window !== 'undefined') {
             const isAppHost = window.location.hostname === 'app.aglit.ai';
+            const syncPayload = {
+              sessionId: data.sessionId,
+              csrfToken: data.csrfToken,
+              accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+              refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+              accessTokenExpiresAt:
+                typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
+            };
             try {
-              const syncPayload = {
-                sessionId: data.sessionId,
-                csrfToken: data.csrfToken,
-                accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
-                refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
-                accessTokenExpiresAt:
-                  typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
-              };
-
               if (isAppHost) {
                 ensureHostSessionCookies(syncPayload);
               }
@@ -1026,6 +1214,10 @@ function MarketingHomePage() {
               );
             } catch (syncError) {
               console.warn('Failed to sync session cookie:', syncError);
+            }
+
+            if (await completePendingPostLoginRedirect(syncPayload)) {
+              return;
             }
           }
           navigate('/', { replace: true });
@@ -1089,16 +1281,15 @@ function MarketingHomePage() {
 
           if (data.sessionId && typeof window !== 'undefined') {
             const isAppHost = window.location.hostname === 'app.aglit.ai';
+            const syncPayload = {
+              sessionId: data.sessionId,
+              csrfToken: data.csrfToken,
+              accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
+              refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
+              accessTokenExpiresAt:
+                typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
+            };
             try {
-              const syncPayload = {
-                sessionId: data.sessionId,
-                csrfToken: data.csrfToken,
-                accessToken: typeof data.accessToken === 'string' ? data.accessToken : null,
-                refreshToken: typeof data.refreshToken === 'string' ? data.refreshToken : null,
-                accessTokenExpiresAt:
-                  typeof data.accessTokenExpiresAt === 'string' ? data.accessTokenExpiresAt : null,
-              };
-
               if (isAppHost) {
                 ensureHostSessionCookies(syncPayload);
               }
@@ -1117,6 +1308,10 @@ function MarketingHomePage() {
             } catch (syncError) {
               console.warn('Failed to sync session cookie:', syncError);
             }
+
+            if (await completePendingPostLoginRedirect(syncPayload)) {
+              return;
+            }
           }
           navigate('/', { replace: true });
 
@@ -1129,52 +1324,13 @@ function MarketingHomePage() {
     };
 
     handleOAuthCallback();
-  }, [checkAuth, navigate]);
+  }, [checkAuth, completePendingPostLoginRedirect, navigate]);
 
   const closeLoginDialog = useCallback(() => {
     setIsLoginDialogOpen(false);
     setLoginAuthError(null);
     setLoginAuthProvider(null);
   }, []);
-
-  const getCurrentSessionTransferPayload = async (): Promise<SessionTransferPayload | null> => {
-    if (typeof window === 'undefined') {
-      return null;
-    }
-
-    try {
-      const response = await fetch('/api/users/me/session-transfer', {
-        method: 'GET',
-        credentials: 'include',
-      });
-      if (!response.ok) {
-        return null;
-      }
-
-      const payload = (await response.json()) as {
-        sessionId?: string;
-        csrfToken?: string | null;
-        accessToken?: string | null;
-        refreshToken?: string | null;
-        accessTokenExpiresAt?: string | null;
-      };
-      if (typeof payload.sessionId !== 'string' || payload.sessionId.trim().length === 0) {
-        return null;
-      }
-
-      return {
-        sessionId: payload.sessionId.trim(),
-        csrfToken: typeof payload.csrfToken === 'string' ? payload.csrfToken : null,
-        accessToken: typeof payload.accessToken === 'string' ? payload.accessToken : null,
-        refreshToken: typeof payload.refreshToken === 'string' ? payload.refreshToken : null,
-        accessTokenExpiresAt:
-          typeof payload.accessTokenExpiresAt === 'string' ? payload.accessTokenExpiresAt : null,
-      };
-    } catch (error) {
-      console.warn('Failed to load current session transfer payload:', error);
-      return null;
-    }
-  };
 
   const navigateToWorkspace = useCallback(
     async (sessionTransfer?: SessionTransferPayload | null): Promise<void> => {
@@ -1367,6 +1523,9 @@ function MarketingHomePage() {
       });
 
       try {
+        if (pendingPostLoginRedirect) {
+          writeStoredPostLoginRedirect(pendingPostLoginRedirect);
+        }
         if (provider === 'google') {
           signIn();
           return;
@@ -1386,7 +1545,14 @@ function MarketingHomePage() {
         setLoginAuthProvider(null);
       }
     },
-    [isMobileApp, signIn, signInWithApple, signInWithFacebook, signInWithX]
+    [
+      isMobileApp,
+      pendingPostLoginRedirect,
+      signIn,
+      signInWithApple,
+      signInWithFacebook,
+      signInWithX,
+    ]
   );
 
   const openLoginDialog = useCallback(

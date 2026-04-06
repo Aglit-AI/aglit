@@ -210,12 +210,13 @@ export const useChatInputActions = ({
 
     if (!isSessionActive) {
       console.log(
-        '📤 [ChatDialog] Session inactive, sending queued message as follow-up:',
+        '📤 [ChatDialog] Session inactive, queueing message as follow-up:',
         activeSessionId
       );
-      setMessage('');
-      await handleStream({
-        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+      await queueMessageToSession(trimmed, {
+        sessionId: activeSessionId,
+        clearInput: true,
+        toolReason: 'UI: Resume inactive session with follow-up message',
       });
       return;
     }
@@ -255,12 +256,13 @@ export const useChatInputActions = ({
 
     if (!isSessionActive) {
       console.log(
-        '📤 [ChatDialog] Session inactive, sending pending message as follow-up:',
+        '📤 [ChatDialog] Session inactive, queueing pending message as follow-up:',
         activeSessionId
       );
-      setMessage('');
-      await handleStream({
-        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
+      await queueMessageToSession(trimmed, {
+        sessionId: activeSessionId,
+        clearInput: true,
+        toolReason: 'UI: Resume inactive session with pending follow-up message',
       });
       return;
     }

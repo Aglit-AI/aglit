@@ -247,11 +247,18 @@ const buildAppSelectorCandidates = (value: string | undefined | null): string[] 
     basenameCompact,
   ]);
 
+  for (const part of parts) {
+    candidates.add(part);
+    candidates.add(normalizeAppSelectorToken(part));
+  }
+
   if (parts.length > 1) {
-    candidates.add(parts[parts.length - 1]);
-    candidates.add(normalizeAppSelectorToken(parts[parts.length - 1]));
-    candidates.add(parts.slice(1).join(' '));
-    candidates.add(normalizeAppSelectorToken(parts.slice(1).join('')));
+    const head = parts.slice(0, -1).join(' ');
+    const tail = parts.slice(1).join(' ');
+    candidates.add(head);
+    candidates.add(normalizeAppSelectorToken(head));
+    candidates.add(tail);
+    candidates.add(normalizeAppSelectorToken(tail));
   }
 
   return Array.from(candidates).filter(Boolean);

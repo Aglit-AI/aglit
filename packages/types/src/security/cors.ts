@@ -9,6 +9,8 @@ export const REMOTE_ACCESS_CORS_ALLOWED_HEADERS = [
   'Content-Type',
   'Authorization',
   'X-Aglit-Authorization',
+  'X-Aglit-Public-Chat-Session',
+  'x-aglit-public-chat-session',
   'X-Aglit-Remote-Session',
   'X-Aglit-Encrypted',
   'x-aglit-encrypted',

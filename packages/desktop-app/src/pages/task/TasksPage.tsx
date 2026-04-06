@@ -52,6 +52,7 @@ import {
 import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { useWorkspaceReferenceResources } from '../../hooks/useWorkspaceReferenceResources';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useWorkspaceAccessStore } from '../../stores/workspaceAccessStore';
@@ -927,9 +928,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                       </label>
                       <input
                         value={trigger.eventType}
-                        onChange={e =>
-                          onUpdateWebhookTrigger(index, { eventType: e.target.value })
-                        }
+                        onChange={e => onUpdateWebhookTrigger(index, { eventType: e.target.value })}
                         placeholder={t('taskManagement.eventTypePlaceholder')}
                         className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
                       />
@@ -2254,6 +2253,9 @@ export function TasksPage() {
   const deleteTaskMutation = useDeleteTask();
   const toast = useToast();
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const workspaceReferenceResources = useWorkspaceReferenceResources(
+    activeWorkspaceAccess?.workspaceId
+  );
   const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
   const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
 
@@ -2261,11 +2263,59 @@ export function TasksPage() {
     if (!activeWorkspaceAccess?.workspaceId) {
       return visibleTasks;
     }
-    return visibleTasks.filter(task => {
+    const scopedTasks = visibleTasks.filter(task => {
       const source = getManagedTaskSource(task);
       return source?.workspaceId === activeWorkspaceAccess.workspaceId;
     });
-  }, [activeWorkspaceAccess?.workspaceId, visibleTasks]);
+
+    const existingIds = new Set(scopedTasks.map(task => task.id));
+    const shadowTasks = workspaceReferenceResources.tasks
+      .filter(resource => !existingIds.has(resource.id))
+      .map(resource => {
+        const nowIso = new Date(0).toISOString();
+        const managedSource: ManagedTaskSource & {
+          originalId?: string;
+          slug?: string;
+        } = {
+          workspaceId: activeWorkspaceAccess.workspaceId,
+          ...(activeWorkspaceAccess.companyId
+            ? { companyId: activeWorkspaceAccess.companyId }
+            : {}),
+          ...(activeWorkspaceAccess.organizationId
+            ? { organizationId: activeWorkspaceAccess.organizationId }
+            : {}),
+          ...(activeWorkspaceAccess.teamId ? { teamId: activeWorkspaceAccess.teamId } : {}),
+          ...(activeWorkspaceAccess.companyName
+            ? { companyName: activeWorkspaceAccess.companyName }
+            : {}),
+          ...(activeWorkspaceAccess.organizationName
+            ? { organizationName: activeWorkspaceAccess.organizationName }
+            : {}),
+          ...(activeWorkspaceAccess.teamName ? { teamName: activeWorkspaceAccess.teamName } : {}),
+          ...(activeWorkspaceAccess.companyLogoUrl
+            ? { companyLogoUrl: activeWorkspaceAccess.companyLogoUrl }
+            : {}),
+          ...(resource.originalId ? { originalId: resource.originalId } : {}),
+          slug: activeWorkspaceAccess.slug,
+        };
+
+        return {
+          id: resource.id,
+          name: resource.name?.trim() || t('taskManagement.untitledTask'),
+          description: resource.description?.trim() || '',
+          categories: ['Managed'],
+          status: 'draft',
+          trigger: [getDefaultTrigger()],
+          sequence: createDefaultWorkflowForm(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          managedSource,
+          isSystemTask: false,
+        } as Task;
+      });
+
+    return [...scopedTasks, ...shadowTasks];
+  }, [activeWorkspaceAccess, t, visibleTasks, workspaceReferenceResources.tasks]);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -2602,18 +2652,21 @@ export function TasksPage() {
     [isManagedTaskSelected]
   );
 
-  const handleAddWebhookTrigger = useCallback((eventType?: string) => {
-    if (isManagedTaskSelected) {
-      return;
-    }
-    setWebhookTriggers(prev => [
-      ...prev,
-      {
-        type: 'webhook',
-        eventType: eventType?.trim() ?? '',
-      },
-    ]);
-  }, [isManagedTaskSelected]);
+  const handleAddWebhookTrigger = useCallback(
+    (eventType?: string) => {
+      if (isManagedTaskSelected) {
+        return;
+      }
+      setWebhookTriggers(prev => [
+        ...prev,
+        {
+          type: 'webhook',
+          eventType: eventType?.trim() ?? '',
+        },
+      ]);
+    },
+    [isManagedTaskSelected]
+  );
 
   const handleUpdateWebhookTrigger = useCallback(
     (index: number, updates: Partial<WebhookTrigger>) => {

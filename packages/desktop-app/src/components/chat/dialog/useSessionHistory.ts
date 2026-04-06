@@ -1,15 +1,6 @@
-import {
-  useCallback,
-  type Dispatch,
-  type MutableRefObject,
-  type SetStateAction,
-} from 'react';
+import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
-import type {
-  SessionConversation,
-  SessionMessage,
-  ToolExecutionRecord,
-} from '@aglit-ai/types';
+import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { p1_chatTools } from '../../../generated/tool-client';
 import {
   mergeSessionContext,
@@ -166,7 +157,7 @@ export const useSessionHistory = ({
           agentId: targetAgentId,
           includeMessages: shouldLoadMessages,
           includeToolExecutions: shouldLoadTools,
-          includeFullToolData: true,
+          includeFullToolData: false,
           ...(shouldLoadMessages
             ? {
                 messageLimit: olderSessionHistoryPageSize,
@@ -275,7 +266,8 @@ export const useSessionHistory = ({
           bugs: baseConversation.bugs ?? olderChunk.bugs,
         })
       );
-      const mergedSnapshots = olderChunk.liveStreamSnapshots ?? baseConversation.liveStreamSnapshots;
+      const mergedSnapshots =
+        olderChunk.liveStreamSnapshots ?? baseConversation.liveStreamSnapshots;
 
       const existingEvents = sessionEventsRef.current[targetSessionId] ?? [];
       const olderEvents = conversationToEvents(olderChunk);

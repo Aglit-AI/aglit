@@ -118,6 +118,42 @@ describe('DesktopWindowTool app selection', () => {
     expect(forwardedArgs.windowId).toBe('20');
   });
 
+  it('matches generic product names to versioned app names like TurboTax 2025', async () => {
+    const desktopService = {
+      getWindows: jest.fn().mockResolvedValue([
+        makeWindow({
+          id: 11187,
+          appId: 'com.intuit.turbotax.2025',
+          ownerName: 'TurboTax 2025',
+          title: 'Allen Wang 25',
+          isFrontmost: false,
+          zOrderIndex: 2,
+        }),
+      ]),
+      listRunningApplications: jest.fn().mockResolvedValue([
+        {
+          name: 'TurboTax 2025',
+          appId: 'com.intuit.turbotax.2025',
+          frontmost: false,
+          hidden: false,
+        },
+      ]),
+    } as any;
+
+    const tool = new DesktopWindowTool(desktopService);
+    const result = await tool.execute({ action: 'resolve_app', appName: 'TurboTax' });
+
+    expect(result.isError).toBe(false);
+    expect(result._meta?.appId).toBe('com.intuit.turbotax.2025');
+    expect(result._meta?.appName).toBe('TurboTax 2025');
+    expect(result._meta?.windows).toEqual([
+      expect.objectContaining({
+        windowId: '11187',
+        title: 'Allen Wang 25',
+      }),
+    ]);
+  });
+
   it('uses frontmost fallback only when no app selector is provided', async () => {
     const desktopService = {
       getWindows: jest.fn().mockResolvedValue([

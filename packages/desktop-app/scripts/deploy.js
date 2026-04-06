@@ -1895,7 +1895,7 @@ function ensureStagedCloudflaredBinary({ stagingNodeModulesRoot }) {
     throw new Error(`cloudflared installer missing at ${installerCliPath}`);
   }
 
-  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || 'latest';
+  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2025.8.1';
   const installResult = spawnSync('node', [installerCliPath, 'bin', 'install', requestedVersion], {
     cwd: cloudflaredRoot,
     env: {

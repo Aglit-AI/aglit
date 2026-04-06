@@ -397,7 +397,7 @@ class ApiClient {
       const publicRuntimeApiKey = getPublicRuntimeApiKey();
       const publicChatSessionId = getPublicChatAuthSessionId();
       const hasPublicSymmetricKey =
-        isPublicChatMode && publicChatSessionId ? await hasCryptoKey(publicChatSessionId) : false;
+        isApiKeyRemoteMode && publicChatSessionId ? await hasCryptoKey(publicChatSessionId) : false;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
         normalizedResolvedPath === '/remote-access/public/api/chats/auth' ||
@@ -445,14 +445,14 @@ class ApiClient {
       const shouldSignRemoteRequests =
         !request.isFormData &&
         (isUserRemoteChat ||
-          (isPublicChatMode &&
+          (isApiKeyRemoteMode &&
             Boolean(publicChatSessionId) &&
             hasPublicSymmetricKey &&
             isMutatingRequest));
       const shouldEncryptRemoteRequests =
         !request.isFormData &&
         (isUserRemoteChat ||
-          (isPublicChatMode && Boolean(publicChatSessionId) && hasPublicSymmetricKey));
+          (isApiKeyRemoteMode && Boolean(publicChatSessionId) && hasPublicSymmetricKey));
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
         shouldSignRemoteRequests &&
@@ -506,7 +506,7 @@ class ApiClient {
                 ? canonicalBody
                 : {};
           const signingHeaders =
-            isPublicChatMode && publicChatSessionId && hasPublicSymmetricKey
+            isApiKeyRemoteMode && publicChatSessionId && hasPublicSymmetricKey
               ? await getSymmetricSigningHeaders(publicChatSessionId, signingTarget ?? {})
               : await getSigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
@@ -573,7 +573,7 @@ class ApiClient {
           }
 
           if (isEncryptedResponse) {
-            if (isPublicChatMode) {
+            if (isApiKeyRemoteMode) {
               const publicSessionId = getPublicChatAuthSessionId();
               if (!publicSessionId) {
                 throw new Error('Public chat session is missing for encrypted response');

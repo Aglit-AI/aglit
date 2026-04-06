@@ -1118,7 +1118,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           ? {
               ...existing.summary,
               title: sanitizeTitle(activeEntry.title, existing.summary.title),
-              agentName: activeEntry.agentName || existing.summary.agentName,
+              agentName:
+                existing.summary.agentName || activeEntry.agentName || existing.summary.agentId,
               lastActivity: activeEntry.lastActivity
                 ? coerceToISOString(activeEntry.lastActivity)
                 : existing.summary.lastActivity,

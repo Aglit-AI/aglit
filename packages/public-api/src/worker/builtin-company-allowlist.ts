@@ -1,16 +1,31 @@
 export type BuiltinCompanyAllowlistEntry = {
   companyId: string;
   companyName: string;
+  companyLogoUrl?: string;
 };
 
 // Keep this in sync with packages/enterprise-workspace/src/workspaces/*/manifest.ts.
 export const BUILTIN_COMPANY_ALLOWLIST = new Map<string, BuiltinCompanyAllowlistEntry>([
   ['a16z.com', { companyId: 'a16z.com', companyName: 'a16z' }],
   ['adobe.com', { companyId: 'adobe.com', companyName: 'Adobe' }],
-  ['aglit.ai', { companyId: 'aglit.ai', companyName: 'Aglit AI, Inc.' }],
+  [
+    'aglit.ai',
+    {
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI, Inc.',
+      companyLogoUrl: 'https://app.aglit.ai/logo.png',
+    },
+  ],
   ['airbnb.com', { companyId: 'airbnb.com', companyName: 'Airbnb' }],
   ['amazon.com', { companyId: 'amazon.com', companyName: 'Amazon' }],
-  ['anthropic.com', { companyId: 'anthropic.com', companyName: 'Anthropic' }],
+  [
+    'anthropic.com',
+    {
+      companyId: 'anthropic.com',
+      companyName: 'Anthropic',
+      companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
+    },
+  ],
   ['apple.com', { companyId: 'apple.com', companyName: 'Apple' }],
   ['capitalone.com', { companyId: 'capitalone.com', companyName: 'Capital One' }],
   ['coinbase.com', { companyId: 'coinbase.com', companyName: 'Coinbase' }],
@@ -25,7 +40,14 @@ export const BUILTIN_COMPANY_ALLOWLIST = new Map<string, BuiltinCompanyAllowlist
   ['joinhandshake.com', { companyId: 'joinhandshake.com', companyName: 'Handshake' }],
   ['linear.app', { companyId: 'linear.app', companyName: 'Linear' }],
   ['linkedin.com', { companyId: 'linkedin.com', companyName: 'LinkedIn' }],
-  ['meridian.ai', { companyId: 'meridian.ai', companyName: 'Meridian AI' }],
+  [
+    'meridian.ai',
+    {
+      companyId: 'meridian.ai',
+      companyName: 'Meridian AI',
+      companyLogoUrl: 'https://www.meridian.ai/favicons/fav-256.png',
+    },
+  ],
   ['meshy.ai', { companyId: 'meshy.ai', companyName: 'Meshy AI' }],
   ['meta.com', { companyId: 'meta.com', companyName: 'Meta' }],
   ['microsoft.com', { companyId: 'microsoft.com', companyName: 'Microsoft' }],

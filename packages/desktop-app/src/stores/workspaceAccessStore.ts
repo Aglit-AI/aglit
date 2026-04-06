@@ -16,6 +16,10 @@ export interface ActiveWorkspaceAccess {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   apiKeyId?: string;
   apiKeyName?: string;
   activatedAt: number;

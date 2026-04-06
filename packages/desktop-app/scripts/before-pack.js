@@ -516,7 +516,7 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget }) {
     );
   }
 
-  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || 'latest';
+  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2025.8.1';
   log(`  📥 Installing cloudflared binary (${requestedVersion})...`);
   const result = spawnSync('node', [installerCliPath, 'bin', 'install', requestedVersion], {
     cwd: cloudflaredTarget,

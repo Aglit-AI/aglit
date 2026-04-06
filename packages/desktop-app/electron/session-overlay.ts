@@ -207,8 +207,8 @@ const installOverlayNavigationGuard = (
 };
 
 // Window dimensions
-const AVATAR_WINDOW_WIDTH = 320;
-const AVATAR_WINDOW_HEIGHT = 480;
+const AVATAR_WINDOW_WIDTH = 480;
+const AVATAR_WINDOW_HEIGHT = 540;
 const CHAT_WINDOW_HEIGHT = 600; // Taller for chat mode
 const AVATAR_WINDOW_MARGIN = 80; // Large margin to avoid taskbar/dock and ensure visibility
 const WINDOW_CASCADE_OFFSET = 30; // Offset each new window by this amount

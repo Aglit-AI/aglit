@@ -93,7 +93,25 @@ export class AutoUpdaterService extends EventEmitter {
     this.mainWindow = window;
   }
 
+  private shouldDisableAutoUpdaterForCurrentBuild(): boolean {
+    const version = app.getVersion();
+    if (version.includes('-local.')) {
+      console.log(`🔧 Auto-updater disabled for local build ${version}`);
+      return true;
+    }
+    if (process.env.AGLIT_DISABLE_AUTO_UPDATER === '1') {
+      console.log('🔧 Auto-updater disabled via AGLIT_DISABLE_AUTO_UPDATER=1');
+      return true;
+    }
+    return false;
+  }
+
   private setupAutoUpdater(): void {
+    if (this.shouldDisableAutoUpdaterForCurrentBuild()) {
+      autoUpdater.updateConfigPath = null;
+      return;
+    }
+
     // Configure auto-updater
     autoUpdater.autoDownload = false; // Don't auto-download by default, let user control via settings
     autoUpdater.autoInstallOnAppQuit = true;

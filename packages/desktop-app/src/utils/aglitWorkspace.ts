@@ -428,26 +428,6 @@ const buildAgentIdentityCandidates = (value: string | undefined): string[] => {
   return Array.from(candidates);
 };
 
-const matchesIdentityCandidates = (candidateValues: string[], targetValues: string[]): boolean => {
-  if (candidateValues.length === 0 || targetValues.length === 0) {
-    return false;
-  }
-
-  for (const candidate of candidateValues) {
-    if (!candidate) {
-      continue;
-    }
-    if (targetValues.includes(candidate)) {
-      return true;
-    }
-    if (targetValues.some(target => candidate.endsWith(`_${target}`))) {
-      return true;
-    }
-  }
-
-  return false;
-};
-
 export const findManagedAgentByIdentity = (
   agents: readonly Agent[],
   identifier: string | null | undefined,
@@ -461,7 +441,6 @@ export const findManagedAgentByIdentity = (
     return null;
   }
 
-  let fallbackMatch: Agent | null = null;
   for (const agent of agents) {
     const managedSource = resolveManagedAgentSource(agent, options);
     const agentIdCandidates = buildAgentIdentityCandidates(agent.id);
@@ -478,18 +457,9 @@ export const findManagedAgentByIdentity = (
     if (targetValues.some(target => resourceIdCandidates.includes(target))) {
       return agent;
     }
-
-    if (
-      !fallbackMatch &&
-      (matchesIdentityCandidates(agentIdCandidates, targetValues) ||
-        matchesIdentityCandidates(originalIdCandidates, targetValues) ||
-        matchesIdentityCandidates(resourceIdCandidates, targetValues))
-    ) {
-      fallbackMatch = agent;
-    }
   }
 
-  return fallbackMatch;
+  return null;
 };
 
 const buildExpectedWorkspaceAgentOriginalIds = (

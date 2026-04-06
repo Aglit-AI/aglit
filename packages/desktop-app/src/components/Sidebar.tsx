@@ -19,9 +19,9 @@ import {
   Accessibility,
   BookOpen,
   Bot,
-  BriefcaseBusiness,
   Boxes,
   BrainCircuit,
+  BriefcaseBusiness,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -51,6 +51,7 @@ import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { findManagedAgentByIdentity } from '../utils/aglitWorkspace';
 import { openExternalUrl } from '../utils/externalLinks';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
@@ -226,15 +227,22 @@ export const Sidebar = memo(function Sidebar({
       conversation: SessionConversation | null,
       _provider: Provider,
       _model: string | null,
-      overrideAgentId?: string | null
+      overrideAgentId?: string | null,
+      options?: {
+        agentName?: string | null;
+        agentConfig?: (typeof agents)[number] | null;
+      }
     ) => {
       const resolvedAgentId = overrideAgentId || conversation?.agentId || null;
+      const resolvedAgentName =
+        options?.agentName?.trim() || conversation?.agentName?.trim() || undefined;
       console.log('[Sidebar] openChatDialog called:', {
         conversationId: conversation?.id,
         conversationTitle: conversation?.title,
         messageCount: conversation?.messages?.length,
         overrideAgentId,
         resolvedAgentId,
+        resolvedAgentName,
       });
       if (!resolvedAgentId) {
         console.error('[Sidebar] openChatDialog: No resolved agent ID, cannot open dialog');
@@ -269,7 +277,11 @@ export const Sidebar = memo(function Sidebar({
                 agentId: string,
                 sessionId: string | null,
                 mode: 'text' | 'voice',
-                options?: { skipMinimize?: boolean }
+                options?: {
+                  skipMinimize?: boolean;
+                  agentName?: string;
+                  agentConfig?: (typeof agents)[number];
+                }
               ) => Promise<{ success: boolean; error?: string }>;
             };
           };
@@ -287,6 +299,8 @@ export const Sidebar = memo(function Sidebar({
           const result = await electronAPI.avatarMode.enable(resolvedAgentId, sessionId, mode, {
             // Don't minimize when opening existing sessions
             skipMinimize: isExistingSession,
+            agentName: resolvedAgentName,
+            agentConfig: options?.agentConfig ?? undefined,
           });
           console.log('[Sidebar] avatarMode.enable result:', result);
 
@@ -308,7 +322,7 @@ export const Sidebar = memo(function Sidebar({
 
       console.warn('[Sidebar] Avatar overlay API unavailable; session was not opened.');
     },
-    [onNavigate, remoteScoped]
+    [agents, onNavigate, remoteScoped]
   );
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
   const handleOpenWorkspacePage = React.useCallback(() => {
@@ -317,9 +331,12 @@ export const Sidebar = memo(function Sidebar({
   const handleRecentConversationClick = React.useCallback(
     async (summary: P1ChatConversationSummary, context: RecentConversationContext) => {
       console.log('[Sidebar] onConversationClick:', summary.id, summary.title);
-      const { isActive, isSynthetic, activeEntry } = context;
+      const { activeEntry } = context;
       const agentId = summary.agentId || 'root-agent';
       const sessionId = summary.id;
+      const resolvedAgent =
+        agents.find(entry => entry.id === agentId) ?? findManagedAgentByIdentity(agents, agentId);
+      const resolvedAgentName = resolvedAgent?.name?.trim() || summary.agentName?.trim() || agentId;
 
       if (remoteScoped) {
         navigateToRemoteScopedChatSession(sessionId, { mode: 'text' });
@@ -328,34 +345,6 @@ export const Sidebar = memo(function Sidebar({
       }
 
       const fallbackProvider = normalizeSessionProvider(activeEntry?.provider);
-      const sanitizedTitle =
-        stripPastedTags(summary.title || t('common.sidebar.activeSession')).trim() ||
-        t('common.sidebar.activeSession');
-
-      const buildSyntheticConversation = (): SessionConversation => ({
-        id: sessionId,
-        agentId,
-        agentName: summary.agentName,
-        sessionPath: '',
-        startTime: new Date(summary.lastActivity),
-        lastActivity: new Date(summary.lastActivity),
-        title: sanitizedTitle,
-        messages: [],
-        toolExecutions: [],
-        sessionContext: {
-          providerSettings: {
-            chatProvider: fallbackProvider,
-            chatModel: null,
-            visionProvider: fallbackProvider,
-            visionModel: null,
-          },
-        } as any,
-      });
-
-      if (isActive && isSynthetic) {
-        await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
-        return;
-      }
 
       try {
         console.log('[RecentChatDebug][Sidebar] Loading conversation', {
@@ -389,16 +378,26 @@ export const Sidebar = memo(function Sidebar({
             toolExecutionCount: conversation.toolExecutions?.length,
             agentId: conversation.agentId,
           });
+          const canonicalAgentId = conversation.agentId || agentId;
+          const canonicalAgent =
+            agents.find(entry => entry.id === canonicalAgentId) ??
+            findManagedAgentByIdentity(agents, canonicalAgentId);
           const normalizedProvider = normalizeSessionProvider(
             conversation.sessionContext?.providerSettings?.chatProvider
           );
           useSessionConversationStore.getState().updateConversation(sessionId, conversation);
-          await openChatDialog(
-            conversation,
-            normalizedProvider,
-            savedModel,
-            conversation.agentId || agentId
-          );
+          await openChatDialog(conversation, fallbackProvider, savedModel, canonicalAgentId, {
+            agentName:
+              canonicalAgent?.name?.trim() || conversation.agentName?.trim() || canonicalAgentId,
+            agentConfig: canonicalAgent ?? undefined,
+          });
+          if (normalizedProvider !== fallbackProvider) {
+            console.log('[RecentChatDebug][Sidebar] Conversation hydrated with provider override', {
+              sessionId,
+              previousProvider: fallbackProvider,
+              normalizedProvider,
+            });
+          }
           return;
         }
 
@@ -407,17 +406,46 @@ export const Sidebar = memo(function Sidebar({
           targetAgentId: agentId,
           result,
         });
-        await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
       } catch (error) {
         console.error('[RecentChatDebug][Sidebar] Failed to load conversation', {
           sessionId,
           targetAgentId: agentId,
           error,
         });
-        await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
+        const sanitizedTitle =
+          stripPastedTags(summary.title || t('common.sidebar.activeSession')).trim() ||
+          t('common.sidebar.activeSession');
+        await openChatDialog(
+          {
+            id: sessionId,
+            agentId,
+            agentName: resolvedAgentName,
+            sessionPath: '',
+            startTime: new Date(summary.lastActivity),
+            lastActivity: new Date(summary.lastActivity),
+            title: sanitizedTitle,
+            messages: [],
+            toolExecutions: [],
+            sessionContext: {
+              providerSettings: {
+                chatProvider: fallbackProvider,
+                chatModel: null,
+                visionProvider: fallbackProvider,
+                visionModel: null,
+              },
+            } as any,
+          },
+          fallbackProvider,
+          savedModel,
+          agentId,
+          {
+            agentName: resolvedAgentName,
+            agentConfig: resolvedAgent,
+          }
+        );
       }
     },
-    [onNavigate, openChatDialog, remoteScoped, savedModel, t]
+    [agents, onNavigate, openChatDialog, remoteScoped, savedModel, t]
   );
 
   React.useEffect(() => {

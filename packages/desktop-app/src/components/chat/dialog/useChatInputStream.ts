@@ -8,7 +8,6 @@ import analyticsService from '../../../analytics';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 
 export const useChatInputStream = (
@@ -660,6 +659,7 @@ export const useChatInputStream = (
           onEvent: event => {
             if (!firstEventReceived) {
               firstEventReceived = true;
+              setLoading(false);
               if (firstEventTimeoutId !== null) {
                 clearTimeout(firstEventTimeoutId);
                 firstEventTimeoutId = null;
@@ -748,14 +748,7 @@ export const useChatInputStream = (
         const didReceiveEvents = receivedStreamEvent;
         const capturedSessionId = resolvedSessionId;
         setTimeout(() => {
-          const currentStoreState = useSessionStreamingStore.getState();
-          const activeEntry = capturedSessionId
-            ? currentStoreState.activeSessions[capturedSessionId]
-            : undefined;
-          const isStillActive = Boolean(activeEntry && activeEntry.isStreaming && didReceiveEvents);
-          if (sessionEndedRef.current || !isStillActive) {
-            setLoading(false);
-          }
+          setLoading(false);
           if (!didReceiveEvents && capturedSessionId) {
             markSessionActive(capturedSessionId, {
               isStreaming: false,

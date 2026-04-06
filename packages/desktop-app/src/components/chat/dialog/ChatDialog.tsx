@@ -3593,6 +3593,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
   const shouldSyncTTSState = windowed || !avatarOverlayActive;
+  const shouldShowTransientVoiceUserMessage = isVoiceMode && !windowed;
   const isApprovalListening = effectivePendingApproval?.status === 'pending';
   const {
     setRecordingState: setVoiceRecordingState,
@@ -3692,20 +3693,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!approvalSessionId) return;
     const storeApproval =
       useVoiceSessionStore.getState().sessions[approvalSessionId]?.pendingApproval ?? null;
-    if (!effectivePendingApproval && !storeApproval) {
+    if (!visiblePendingApproval && !storeApproval) {
       return;
     }
     if (
-      effectivePendingApproval &&
+      visiblePendingApproval &&
       storeApproval &&
-      effectivePendingApproval.id === storeApproval.id &&
-      effectivePendingApproval.status === storeApproval.status &&
-      effectivePendingApproval.type === storeApproval.type
+      visiblePendingApproval.id === storeApproval.id &&
+      visiblePendingApproval.status === storeApproval.status &&
+      visiblePendingApproval.type === storeApproval.type
     ) {
       return;
     }
-    setPendingApproval(approvalSessionId, effectivePendingApproval ?? null);
-  }, [effectivePendingApproval, sessionIdForStreams, setPendingApproval, voiceStoreSessionId]);
+    setPendingApproval(approvalSessionId, visiblePendingApproval ?? null);
+  }, [
+    effectivePendingApproval?.sessionId,
+    sessionIdForStreams,
+    setPendingApproval,
+    visiblePendingApproval,
+    voiceStoreSessionId,
+  ]);
 
   const cleanupSessionIdRef = useRef(sessionIdForStreams);
   const stopTTSPlaybackRef = useRef(stopTTSPlayback);
@@ -4408,6 +4415,31 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const trimmed = summonMessage.trim();
     if (!trimmed) return;
 
+    const hasRecentMatchingUserMessage = (targetSessionId: string): boolean => {
+      const candidates = [currentSession, conversationFromStore, initialSession];
+      for (const candidate of candidates) {
+        if (!candidate || candidate.id !== targetSessionId) {
+          continue;
+        }
+        const messages = candidate.messages ?? [];
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+          const message = messages[index];
+          if (!message || message.hidden === true) {
+            continue;
+          }
+          if (message.role !== 'user') {
+            break;
+          }
+          if (typeof message.content !== 'string' || message.content.trim() !== trimmed) {
+            continue;
+          }
+          const timestampMs = new Date(message.timestamp).getTime();
+          return !Number.isFinite(timestampMs) || Date.now() - timestampMs < 5000;
+        }
+      }
+      return false;
+    };
+
     const dispatchSummon = async () => {
       const ensuredSessionId = sessionIdForStreams ?? (await ensureSessionForVoice());
       if (!ensuredSessionId) {
@@ -4427,11 +4459,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ) {
         return;
       }
+      if (hasRecentMatchingUserMessage(ensuredSessionId)) {
+        consumedSummonKeysRef.current.add(summonKey);
+        return;
+      }
 
       setLastSummonKey(ensuredSessionId, summonKey, Date.now());
       consumedSummonKeysRef.current.add(summonKey);
 
-      if (isVoiceMode) {
+      if (shouldShowTransientVoiceUserMessage) {
         const speakingDuration = lastSpeakingDurationMsRef.current;
         const displayTimeMs = Math.min(10000, Math.max(3000, speakingDuration + 1000));
         showTransientLastUserMessage(trimmed, { durationMs: displayTimeMs });
@@ -4462,7 +4498,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sendVoiceMessage,
     sendTextMessage,
     setLastSummonKey,
-    agentId,
+    currentSession,
+    conversationFromStore,
+    initialSession,
+    shouldShowTransientVoiceUserMessage,
     showTransientLastUserMessage,
   ]);
 
@@ -4614,7 +4653,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         showError('Attachments are not supported while a tool approval is pending.');
         return;
       }
-      if (isVoiceMode) {
+      if (shouldShowTransientVoiceUserMessage) {
         stopTTSPlayback();
         showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
       }
@@ -4664,7 +4703,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       !pendingAttachment &&
       !isPublicLayout
     ) {
-      if (isVoiceMode) {
+      if (shouldShowTransientVoiceUserMessage) {
         stopTTSPlayback();
         showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
       }
@@ -4777,7 +4816,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
     }
 
-    if (isVoiceMode && trimmedMessage) {
+    if (shouldShowTransientVoiceUserMessage && trimmedMessage) {
       stopTTSPlayback();
       showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
       const queuedSessionId = sessionIdForStreams ?? null;
@@ -4841,6 +4880,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     readAttachmentAsBase64,
     showError,
     isVoiceMode,
+    shouldShowTransientVoiceUserMessage,
     stopTTSPlayback,
     appendQueuedMessageLocally,
     effectivePendingApproval,
@@ -5520,7 +5560,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           sessionId={sessionIdForStreams}
           compact={useUniversalWindowedSizing}
           scrollRef={assistantReasoningScrollRef}
-          pendingToolApproval={effectivePendingApproval}
+          pendingToolApproval={visiblePendingApproval}
           approvingToolId={approvingToolId}
           quotaNotice={providerQuotaNotice ?? undefined}
           reasoningSelectedTool={reasoningSelectedTool}

@@ -94,6 +94,7 @@ export function syncRemoteScopedUrlForView(view: View): void {
     }
     if (view !== 'chat') {
       url.searchParams.delete('sessionId');
+      url.searchParams.delete('agentId');
     }
   });
 }
@@ -102,6 +103,7 @@ export function navigateToRemoteScopedChatSession(
   sessionId: string,
   options?: {
     mode?: ChatUIMode;
+    agentId?: string;
   }
 ): void {
   if (!isRemoteScopedLocation()) {
@@ -118,6 +120,11 @@ export function navigateToRemoteScopedChatSession(
       url.searchParams.set('surface', 'chat');
       url.searchParams.set('sessionId', trimmedSessionId);
       url.searchParams.set('mode', options?.mode === 'voice' ? 'voice' : 'chat');
+      if (typeof options?.agentId === 'string' && options.agentId.trim().length > 0) {
+        url.searchParams.set('agentId', options.agentId.trim());
+      } else {
+        url.searchParams.delete('agentId');
+      }
     },
     { replace: false }
   );

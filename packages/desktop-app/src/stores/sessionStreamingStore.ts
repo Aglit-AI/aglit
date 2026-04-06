@@ -244,7 +244,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
       set(state => {
         const existing = state.activeSessions[sessionId];
-        if (!existing || !existing.pausedAction) {
+        if (!existing || (!existing.pausedAction && !existing.hasPendingApproval)) {
           return state;
         }
         return {

@@ -154,6 +154,16 @@ function resolveCollapsedPreviewEntry(
     return null;
   }
 
+  // Terminal/file streams render their own content. Do not substitute an unrelated
+  // visual stream just to get an image preview, or the UI can show iTerm/app captures
+  // instead of the actual PTY/file stream.
+  if (
+    exactEntry.appId === WELL_KNOWN_APP_IDS.TERMINAL ||
+    exactEntry.appId === WELL_KNOWN_APP_IDS.FILE
+  ) {
+    return exactEntry;
+  }
+
   if (getRenderableVisualFrames(exactEntry).length > 0) {
     return exactEntry;
   }
