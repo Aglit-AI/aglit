@@ -3,12 +3,19 @@ import { jest } from '@jest/globals';
 jest.mock('../config/api', () => ({
   getApiBaseUrl: () => 'https://example.com',
   getPublicRuntimeApiKey: () => null,
-  getPublicChatAuthSessionId: () => null,
+  getPublicChatAuthSessionId: jest.fn(() => null),
   getPublicChatSessionOwnerToken: () => null,
+  getRemoteDeviceId: () => new URLSearchParams(window.location.search).get('deviceId'),
   getRemoteSessionClientId: () => 'test-client-id',
   getRemoteSessionId: () => null,
   getRemoteSessionToken: () => null,
   getRemoteUserAuthHeaders: () => ({}),
+  getRemoteWorkspaceIdFromLocation: () =>
+    new URLSearchParams(window.location.search).get('workspaceId'),
+  isRemotePublicChatPagePath: (pathname: string) =>
+    pathname === '/remote-access/public' || pathname.startsWith('/remote-access/public/'),
+  isRemoteWorkspacePagePath: (pathname: string) =>
+    pathname === '/remote-access/workspaces' || pathname.startsWith('/remote-access/workspaces/'),
   isRemoteUserChat: () => false,
   setPublicChatAuthSessionId: jest.fn(),
   setPublicChatSessionOwnerToken: jest.fn(),
@@ -24,8 +31,13 @@ jest.mock('../utils/symmetricCrypto', () => ({
 }));
 
 import { RuntimeAPI } from './runtime-api';
-import { setPublicChatAuthSessionId } from '../config/api';
-import { storeApiKey } from '../utils/symmetricCrypto';
+import { getPublicChatAuthSessionId, setPublicChatAuthSessionId } from '../config/api';
+import {
+  decryptBody,
+  hasCryptoKey,
+  isEncryptedPayload,
+  storeApiKey,
+} from '../utils/symmetricCrypto';
 
 type MockResponseOptions = {
   status: number;
@@ -142,7 +154,7 @@ describe('RuntimeAPI.initSession', () => {
       })
     );
 
-    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'workspace-agent-1' });
     await api.initSession({ agentId: 'root-agent' });
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
@@ -151,7 +163,11 @@ describe('RuntimeAPI.initSession', () => {
   });
 
   test('public-remote: appends workspaceId query param from URL context', async () => {
-    window.history.replaceState({}, '', '/remote-access/public?workspaceId=ws_demo_123');
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/public?workspaceId=ws_demo_123&deviceId=device_demo_123'
+    );
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse({
         status: 200,
@@ -163,9 +179,75 @@ describe('RuntimeAPI.initSession', () => {
     await api.initSession({ agentId: 'root-agent' });
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect(String(url)).toContain('/remote-access/public/api/chats/init');
+    expect(String(url)).toContain('/remote-access/workspaces/api/chats/init');
     expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).toContain('deviceId=device_demo_123');
     expect(String(url)).not.toContain('agentId=');
+  });
+
+  test('public-remote: appends root-agent query param for workspace-scoped overrides', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123&agentId=root-agent'
+    );
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { success: true, sessionId: 'public-init-root-1' },
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
+    await api.initSession({
+      agentId: 'root-agent',
+      workspaceId: 'ws_demo_123',
+      allowPublicAgentOverride: true,
+    });
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/remote-access/workspaces/api/chats/init');
+    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).toContain('agentId=root-agent');
+  });
+
+  test('public-remote: decrypts workspace-scoped init responses with the public auth session key', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123'
+    );
+    (setPublicChatAuthSessionId as jest.Mock).mockClear();
+    (getPublicChatAuthSessionId as jest.Mock).mockReturnValue('public-session-1');
+    (hasCryptoKey as jest.Mock).mockResolvedValue(true);
+    (isEncryptedPayload as jest.Mock).mockReturnValue(true);
+    (decryptBody as jest.Mock).mockResolvedValue({
+      success: true,
+      sessionId: 'workspace-init-decrypted-1',
+    });
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: {
+          _aglitEncrypted: true,
+          algorithm: 'AES-256-GCM',
+          nonce: 'abc',
+          ciphertext: 'def',
+          tag: 'ghi',
+        },
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
+
+    await expect(api.initSession({ agentId: 'root-agent' })).resolves.toEqual({
+      success: true,
+      sessionId: 'workspace-init-decrypted-1',
+    });
+    expect(decryptBody).toHaveBeenCalledWith(
+      'public-session-1',
+      expect.objectContaining({ _aglitEncrypted: true })
+    );
   });
 
   test('desktop: keeps agentId query param', async () => {
@@ -184,6 +266,57 @@ describe('RuntimeAPI.initSession', () => {
   });
 });
 
+describe('RuntimeAPI.getChat', () => {
+  beforeEach(() => {
+    (window as any).__API_BASE_URL__ = 'https://example.com';
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123'
+    );
+    jest.clearAllMocks();
+    (global.fetch as jest.Mock).mockReset();
+    (hasCryptoKey as jest.Mock).mockResolvedValue(false);
+    (isEncryptedPayload as jest.Mock).mockReturnValue(false);
+    (decryptBody as jest.Mock).mockReset();
+  });
+
+  test('public-remote: decrypts workspace chat payloads with the request auth session id', async () => {
+    (getPublicChatAuthSessionId as jest.Mock).mockReturnValue('public-session-old');
+    (hasCryptoKey as jest.Mock).mockResolvedValue(true);
+    (isEncryptedPayload as jest.Mock).mockReturnValue(true);
+    (decryptBody as jest.Mock).mockResolvedValue({
+      success: true,
+      chat: { id: 'session-123', messages: [] },
+    });
+    (global.fetch as jest.Mock).mockImplementation(async () => {
+      (getPublicChatAuthSessionId as jest.Mock).mockReturnValue('public-session-new');
+      return createMockResponse({
+        status: 200,
+        body: {
+          _aglitEncrypted: true,
+          algorithm: 'AES-256-GCM',
+          nonce: 'abc',
+          ciphertext: 'def',
+          tag: 'ghi',
+        },
+      });
+    });
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
+
+    await expect(api.getChat('session-123')).resolves.toEqual({
+      success: true,
+      chat: { id: 'session-123', messages: [] },
+    });
+    expect(decryptBody).toHaveBeenCalledWith(
+      'public-session-new',
+      expect.objectContaining({ _aglitEncrypted: true })
+    );
+  });
+});
+
 describe('RuntimeAPI stream URL routing', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
@@ -194,12 +327,33 @@ describe('RuntimeAPI stream URL routing', () => {
 
   test('workspace-scoped public links can resolve active sessions stream', () => {
     (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
-    window.history.replaceState({}, '', '/remote-access/public?workspaceId=ws_demo_123');
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/public?workspaceId=ws_demo_123&deviceId=device_demo_123'
+    );
 
     const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
     const url = api.getActiveSessionsStreamUrl();
-    expect(url).toContain('https://example.com/remote-access/workspaces/api/chats/active');
+    expect(url).toContain('https://example.com/remote-access/user/api/chats/active');
     expect(url).toContain('workspaceId=ws_demo_123');
+    expect(url).toContain('deviceId=device_demo_123');
     expect(url).not.toContain('/remote-access/public/api/');
+  });
+
+  test('workspace-scoped public links carry explicit root-agent overrides on stream URLs', () => {
+    (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123&agentId=root-agent'
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
+    const url = api.getProviderStreamUrl('root-agent');
+    expect(url).toContain('/remote-access/workspaces/api/chats/stream');
+    expect(url).toContain('workspaceId=ws_demo_123');
+    expect(url).toContain('deviceId=device_demo_123');
+    expect(url).toContain('agentId=root-agent');
   });
 });

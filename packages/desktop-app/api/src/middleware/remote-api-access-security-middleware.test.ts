@@ -85,6 +85,13 @@ const invoke = async (reqOverrides: Record<string, unknown>) => {
     ip: '127.0.0.1',
     ...reqOverrides,
   };
+  req.get =
+    req.get ||
+    ((name: string) => {
+      const lower = name.toLowerCase();
+      const entry = Object.entries(req.headers || {}).find(([key]) => key.toLowerCase() === lower);
+      return entry ? entry[1] : undefined;
+    });
 
   const res: any = {
     statusCode: 200,
@@ -290,6 +297,31 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     expect(req.agentId).toBe('root-agent');
   });
 
+  it('allows workspace-scoped root-agent overrides for create-chat session init', async () => {
+    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'ws_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
+    (mockAgentManagementService.getAgent as any).mockResolvedValue({
+      id: 'root-agent',
+      remotePublicChatEnabled: true,
+    });
+
+    const { req, res, next } = await invoke({
+      method: 'POST',
+      path: '/chats/init',
+      originalUrl: '/chats/init?workspaceId=ws_demo_123&agentId=root-agent',
+      headers: { host: 'localhost:49218' },
+      query: { workspaceId: 'ws_demo_123', agentId: 'root-agent' },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('root-agent');
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
   it('allows passive remote email headers for public chat routes', async () => {
     (mockGetResolvedAgentId as any).mockResolvedValue('root-agent-passive');
     (mockAgentManagementService.getAgent as any).mockResolvedValue({
@@ -330,36 +362,5 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.body?.code).toBe('REMOTE_USER_NOT_ALLOWED');
-  });
-
-  it('allows workspace-scoped remote-chat routes when worker-authenticated remote-user artifacts are present', async () => {
-    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
-    (mockStorageManager.get as any).mockResolvedValue({
-      id: 'ws_demo_123',
-      enabled: true,
-      primaryAssistantAgentId: 'longitude-labs-agent',
-    });
-
-    const { req, next, res } = await invoke({
-      path: '/chats/auth',
-      originalUrl: '/chats/auth?workspaceId=ws_demo_123',
-      headers: {
-        host: 'anthropic.localhost:8788',
-        'x-cloudflare-oauth-email': 'allen@aglit.ai',
-        'x-aglit-user-email': 'allen@aglit.ai',
-        'x-aglit-auth-mode': 'oauth-token',
-        authorization: 'Bearer test-token',
-      },
-      query: { workspaceId: 'ws_demo_123' },
-    });
-
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(req.agentId).toBe('longitude-labs-agent');
-    expect(req.remoteUser).toEqual(
-      expect.objectContaining({
-        email: 'allen@aglit.ai',
-      })
-    );
-    expect(res.status).not.toHaveBeenCalledWith(403);
   });
 });

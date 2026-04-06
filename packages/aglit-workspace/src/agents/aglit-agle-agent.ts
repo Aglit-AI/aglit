@@ -5,12 +5,12 @@ import {
   DEFAULT_TERMINAL_PROFILE_IDS,
 } from '@aglit-ai/types';
 
-const AGLE_TOOL_IDS: ToolId[] = ['p1_custom', 'p1_terminal', 'p1_file', 'p1_browser'];
+const AGLE_TOOL_IDS: ToolId[] = ['p1_custom', 'p1_terminal', 'p1_file', 'p1_browser', 'p1_task'];
 
 export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
   name: 'Agle',
-  version: 3, // Bump to trigger packaged agent resync
+  version: 4, // Bump to trigger packaged agent resync
   shortDescription:
     'Aglit principal software engineering agent focused on production-grade implementation and rigorous validation.',
   description:

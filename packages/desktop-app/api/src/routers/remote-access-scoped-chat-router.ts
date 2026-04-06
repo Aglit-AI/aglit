@@ -29,12 +29,14 @@ import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
 import { BaseRouter } from '../utils/base-router.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
+import { ROOT_AGENT_ID } from '../services/agent/system/root-agent.js';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme.js';
 import {
   AglitReferenceAccess,
   resolveAglitReferenceAccessByReferenceId,
   validateAgentOrAglitApiKey,
 } from '../services/package/aglit-reference-api-key-service.js';
+import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service.js';
 import { createDesktopPublicApiClient } from '../utils/public-api-client.js';
 import {
   buildActiveSessionStateMap,
@@ -368,6 +370,20 @@ const withRemoteTaskRunFocusSuppressed = (body: unknown): Record<string, unknown
       },
     },
   };
+};
+
+const isTaskToolExecutionRequest = (body: unknown): boolean => {
+  const payload = asRecord(body);
+  if (!payload) {
+    return false;
+  }
+
+  const params = asRecord(payload.params);
+  if (typeof params?.name === 'string' && params.name.trim() === 'p1_task') {
+    return true;
+  }
+
+  return typeof payload.toolName === 'string' && payload.toolName.trim() === 'p1_task';
 };
 
 const getSessionOwnerToken = (req: RemoteAccessRequest): string | null => {
@@ -1171,6 +1187,49 @@ export function createRemoteAccessScopedChatRouters(
     publicChatCryptoMiddleware;
   const staticRouter = Router();
   const apiRouter = Router();
+
+  const ensureWorkspaceAgentId: RequestHandler = async (req, _res, next) => {
+    if (!isWorkspaceScope) {
+      return next();
+    }
+
+    const remoteReq = req as RemoteAccessRequest;
+    if (typeof remoteReq.agentId === 'string' && remoteReq.agentId.trim().length > 0) {
+      return next();
+    }
+
+    const expectedReferenceId = extractExpectedAglitReferenceId(remoteReq, req.body);
+    if (!expectedReferenceId) {
+      return next();
+    }
+
+    const workspaceAgentId = await resolveManagedWorkspacePrimaryAgentId(
+      getStorageManager(),
+      expectedReferenceId
+    );
+    if (!workspaceAgentId) {
+      return next();
+    }
+
+    remoteReq.agentId = workspaceAgentId;
+    if (
+      (remoteReq.query as Record<string, unknown> | undefined) &&
+      !getTrimmedQueryParam(remoteReq, 'agentId')
+    ) {
+      (remoteReq.query as Record<string, unknown>).agentId = workspaceAgentId;
+    }
+    if (
+      (remoteReq.params as Record<string, unknown> | undefined) &&
+      typeof remoteReq.params.agentId !== 'string'
+    ) {
+      (remoteReq.params as Record<string, unknown>).agentId = workspaceAgentId;
+    }
+
+    return next();
+  };
+
+  staticRouter.use(ensureWorkspaceAgentId);
+  apiRouter.use(ensureWorkspaceAgentId);
 
   if (!PUBLIC_CHAT_ENABLED) {
     const unavailable = (_req: Request, res: Response) =>
@@ -3000,6 +3059,7 @@ export function createRemoteAccessScopedChatRouters(
         }
 
         const requestBody = withRemoteTaskRunFocusSuppressed(req.body);
+        const executionAgentId = isTaskToolExecutionRequest(requestBody) ? ROOT_AGENT_ID : agentId;
         const paramsRecord =
           requestBody && typeof requestBody === 'object'
             ? asRecord((requestBody as Record<string, unknown>).params)
@@ -3069,7 +3129,7 @@ export function createRemoteAccessScopedChatRouters(
 
         req.params = {
           ...(req.params ?? {}),
-          agentId,
+          agentId: executionAgentId,
         };
         req.body = requestBody;
 
@@ -3104,7 +3164,7 @@ export function createRemoteAccessScopedChatRouters(
           ) {
             try {
               const ownerToken = getRemoteAccessService().createPublicChatSessionOwner(
-                agentId,
+                executionAgentId,
                 responseSessionId
               );
               responseBody.sessionOwnerSessionId = responseSessionId;
@@ -3120,8 +3180,9 @@ export function createRemoteAccessScopedChatRouters(
           return originalJson(responseBody);
         }) as typeof res.json;
 
-        console.log(`🔧 [PublicChat] Direct tool execution for agent: ${agentId}`, {
+        console.log(`🔧 [PublicChat] Direct tool execution for agent: ${executionAgentId}`, {
           routePath: req.path,
+          workspaceAgentId: agentId,
         });
 
         const agentManagementSvc =

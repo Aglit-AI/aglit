@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'child_process';
 import { execSync, spawn } from 'child_process';
 import fs from 'fs';
+import path from 'path';
 import type { TunnelProviderId } from '../../../config/remote-config';
 import { PathManager } from '../../../utils/path-manager';
 import { withWindowsHideSpawn } from '../../../utils/subprocess';
@@ -202,12 +203,12 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   }
 
   private resolveBinaryPath(options: { suppressErrors: boolean }): string {
-    if (this.resolvedBinaryPath && fs.existsSync(this.resolvedBinaryPath)) {
+    if (this.resolvedBinaryPath && this.isUsableBinaryCandidate(this.resolvedBinaryPath)) {
       return this.resolvedBinaryPath;
     }
 
     for (const candidate of this.binaryPathCandidates) {
-      if (fs.existsSync(candidate)) {
+      if (this.isUsableBinaryCandidate(candidate)) {
         this.resolvedBinaryPath = candidate;
         return candidate;
       }
@@ -220,6 +221,27 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     }
 
     throw new Error('cloudflared binary not found');
+  }
+
+  private isUsableBinaryCandidate(candidate: string): boolean {
+    if (
+      candidate.includes(`${path.sep}app.asar${path.sep}`) &&
+      !candidate.includes(`${path.sep}app.asar.unpacked${path.sep}`)
+    ) {
+      return false;
+    }
+
+    try {
+      const stats = fs.statSync(candidate);
+      if (!stats.isFile()) {
+        return false;
+      }
+
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private execVersion(binaryPath: string): void {

@@ -655,6 +655,7 @@ const REMOTE_CHAT_DEVICE_COOKIE = 'aglit_chat_device_id';
 const REMOTE_CHAT_DEVICE_COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
 const REMOTE_SESSION_COOKIE_NAMES = ['aglit_remote_session', 'aglit_remote_session_token'] as const;
 const AGLIT_REFERENCE_PREFIX = 'aglit-reference:';
+const AGLIT_REFERENCE_BY_ID_PREFIX = 'aglit-reference-by-id:';
 const AGLIT_ARTIFACT_PREFIX = 'aglit-artifact/';
 const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
 const COMPANY_MEMBERSHIP_USER_PREFIX = 'company-membership-user:';
@@ -3122,10 +3123,33 @@ const buildAglitReferenceKey = (
   workspaceId: string
 ): string => `${AGLIT_REFERENCE_PREFIX}${scopeType}:${scopeId}:${workspaceId}`;
 
+const buildAglitReferenceByIdKey = (workspaceId: string): string =>
+  `${AGLIT_REFERENCE_BY_ID_PREFIX}${workspaceId}`;
+
 const buildAglitReferenceScopePrefix = (
   scopeType: AglitReferenceScopeType,
   scopeId: string
 ): string => `${AGLIT_REFERENCE_PREFIX}${scopeType}:${scopeId}:`;
+
+const syncAglitReferenceByIdIndex = async (
+  env: Env,
+  referenceKey: string,
+  workspaceId: string
+): Promise<void> => {
+  const normalizedWorkspaceId = workspaceId.trim();
+  if (!normalizedWorkspaceId) {
+    return;
+  }
+  await env.USER_REGISTRY.put(buildAglitReferenceByIdKey(normalizedWorkspaceId), referenceKey);
+};
+
+const removeAglitReferenceByIdIndex = async (env: Env, workspaceId: string): Promise<void> => {
+  const normalizedWorkspaceId = workspaceId.trim();
+  if (!normalizedWorkspaceId) {
+    return;
+  }
+  await env.USER_REGISTRY.delete(buildAglitReferenceByIdKey(normalizedWorkspaceId));
+};
 
 const buildAglitArtifactKey = (
   scopeType: AglitReferenceScopeType,
@@ -3838,7 +3862,11 @@ app.use('*', async (c, next) => {
 app.use('*', async (c, next) => {
   await next();
   ensureMutableResponse(c);
+  const preserveExistingSecurityHeaders = c.req.path.startsWith('/remote-access/');
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
+    if (preserveExistingSecurityHeaders && c.res.headers.has(key)) {
+      return;
+    }
     c.res.headers.set(key, value);
   });
 });
@@ -4305,6 +4333,13 @@ const USER_WORKER_PUBLIC_ROUTES = [
   buildRouteMatcher('GET', /^\/oauth\/x\/request-token$/),
   buildRouteMatcher('OPTIONS', /^\/remote-access\/(?:public|user)\/api\/session\/sync$/),
   buildRouteMatcher('POST', /^\/remote-access\/(?:public|user)\/api\/session\/sync$/),
+  buildRouteMatcher('GET', /^\/remote-access\/workspaces(?:\/.*)?$/),
+  buildRouteMatcher('HEAD', /^\/remote-access\/workspaces(?:\/.*)?$/),
+  buildRouteMatcher('POST', /^\/remote-access\/workspaces(?:\/.*)?$/),
+  buildRouteMatcher('PUT', /^\/remote-access\/workspaces(?:\/.*)?$/),
+  buildRouteMatcher('PATCH', /^\/remote-access\/workspaces(?:\/.*)?$/),
+  buildRouteMatcher('DELETE', /^\/remote-access\/workspaces(?:\/.*)?$/),
+  buildRouteMatcher('OPTIONS', /^\/remote-access\/workspaces(?:\/.*)?$/),
   buildRouteMatcher('OPTIONS', /^\/session\/sync$/),
   buildRouteMatcher('POST', /^\/session\/sync$/),
   buildRouteMatcher('POST', /^\/create-with-oauth$/),
@@ -4468,7 +4503,7 @@ const buildSyntheticXEmail = (xId: string): string => `x_${xId}@users.x.aglit.lo
 const EMAIL_LOGIN_SIGNING_SECRET_ENV = 'AGLIT_EMAIL_LOGIN_SIGNING_KEY';
 const EMAIL_LOGIN_FROM = 'no-reply@aglit.ai';
 const EMAIL_LOGIN_SUBJECT = 'Your Aglit AI sign in code';
-const EMAIL_LOGIN_CODE_TTL_SECONDS = 5 * 60;
+const EMAIL_LOGIN_CODE_TTL_SECONDS = 24 * 60 * 60;
 const EMAIL_LOGIN_CHALLENGE_MAX_ATTEMPTS = 3;
 const EMAIL_LOGIN_REQUEST_WINDOW_SECONDS = 5 * 60;
 const EMAIL_LOGIN_MAX_REQUESTS_PER_EMAIL_WINDOW = 5;
@@ -9848,6 +9883,7 @@ workspaceManagementInternalApp.post('/me/workspaces', requireAuth, async c => {
     };
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(record));
+    await syncAglitReferenceByIdIndex(c.env, key, workspaceId);
 
     return c.json(
       {
@@ -10002,6 +10038,7 @@ workspaceManagementInternalApp.put('/me/workspaces/:workspaceId', requireAuth, a
     };
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(updated));
+    await syncAglitReferenceByIdIndex(c.env, key, workspaceId);
     return c.json({ success: true, reference: updated });
   } catch (error) {
     return c.json(
@@ -10151,6 +10188,7 @@ workspaceManagementInternalApp.post('/me/workspaces/:workspaceId/refresh', requi
     };
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(updated));
+    await syncAglitReferenceByIdIndex(c.env, key, workspaceId);
     return c.json({ success: true, reference: updated });
   } catch (error) {
     return c.json(
@@ -10328,6 +10366,7 @@ workspaceManagementInternalApp.put('/me/workspaces/:workspaceId/artifact', requi
     };
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(record));
+    await syncAglitReferenceByIdIndex(c.env, key, workspaceId);
     return c.json(
       {
         success: true,
@@ -10560,6 +10599,7 @@ workspaceManagementInternalApp.delete('/me/workspaces/:workspaceId', requireAuth
     }
 
     await c.env.USER_REGISTRY.delete(key);
+    await removeAglitReferenceByIdIndex(c.env, workspaceId);
     return c.json({ success: true, removed: true, workspaceId });
   } catch (error) {
     return c.json(

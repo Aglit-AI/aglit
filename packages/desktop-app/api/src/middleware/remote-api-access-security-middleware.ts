@@ -827,11 +827,16 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       } else if (requiredType === 'public-chat' || requiredType === 'user-chat') {
         const hasPublicChat = agent?.remotePublicChatEnabled === true;
         const allowDemoPublicChatBypass = requiredType === 'public-chat' && usedDemoAgentFallback;
+        const isWorkspaceCreateChatInitRequest = req.path === '/chats/init' || req.path === '/init';
+        const isWorkspaceScopedRootAgentOverride =
+          Boolean(requestedWorkspaceId) &&
+          isWorkspaceCreateChatInitRequest &&
+          agentId === DEMO_AGENT_ID &&
+          (explicitQueryAgentId === DEMO_AGENT_ID || explicitParamAgentId === DEMO_AGENT_ID);
         const allowWorkspaceScopedPublicChatBypass =
           requiredType === 'public-chat' &&
           Boolean(requestedWorkspaceId) &&
-          !explicitQueryAgentId &&
-          !explicitParamAgentId;
+          ((!explicitQueryAgentId && !explicitParamAgentId) || isWorkspaceScopedRootAgentOverride);
         let hasUserChat = false;
 
         // For user-chat, check the system-level enableAnywhereAccess setting

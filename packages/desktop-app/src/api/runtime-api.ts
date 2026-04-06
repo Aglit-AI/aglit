@@ -96,15 +96,23 @@ function getScopedAglitReferenceId(): string | null {
   return getRemoteWorkspaceIdFromLocation();
 }
 
-function withScopedAglitReferenceId(path: string): string {
+function withScopedRemoteWorkspaceContext(path: string): string {
   const workspaceId = getScopedAglitReferenceId();
-  if (!workspaceId || typeof window === 'undefined') {
+  const deviceId = getRemoteDeviceId();
+  if ((!workspaceId && !deviceId) || typeof window === 'undefined') {
     return path;
   }
   try {
     const target = new URL(path, window.location.origin);
     if (!target.searchParams.has('workspaceId')) {
-      target.searchParams.set('workspaceId', workspaceId);
+      if (workspaceId) {
+        target.searchParams.set('workspaceId', workspaceId);
+      }
+    }
+    if (!target.searchParams.has('deviceId')) {
+      if (deviceId) {
+        target.searchParams.set('deviceId', deviceId);
+      }
     }
     return `${target.pathname}${target.search}${target.hash}`;
   } catch {
@@ -134,6 +142,7 @@ import {
   getPublicRuntimeApiKey,
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
+  getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteWorkspaceIdFromLocation,
@@ -186,7 +195,10 @@ export interface InitSessionParams {
   userInitiated?: boolean;
   focus?: boolean;
   autoApproveTools?: boolean;
+  allowPublicAgentOverride?: boolean;
 }
+
+const PUBLIC_REMOTE_AGENT_OVERRIDE_ID = 'root-agent';
 
 export interface InitSessionResponse {
   success: boolean;
@@ -380,16 +392,42 @@ const getAgentIdFromWindow = (): string | null => {
     return null;
   }
 
-  // Check injected agent ID
   const injected = (window as any).__AGENT_ID__;
-  if (typeof injected === 'string' && injected.trim()) {
-    return injected.trim();
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]');
+  const injectedAgentId =
+    typeof injected === 'string' && injected.trim().length > 0 ? injected.trim() : null;
+  const metaAgentId =
+    typeof meta?.content === 'string' && meta.content.trim().length > 0
+      ? meta.content.trim()
+      : null;
+
+  // Workspace/public routes can transition from an injected root-agent shell into a
+  // concrete workspace agent after session launch. In that case prefer the explicit
+  // URL agentId so follow-up runtime calls (desktop stream start, stream state, etc.)
+  // stay scoped to the real chat agent.
+  if (isWorkspaceScopedPublicRemote()) {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const queryAgentId = params.get('agentId')?.trim() || params.get('agent')?.trim() || null;
+      if (
+        queryAgentId &&
+        queryAgentId !== PUBLIC_REMOTE_AGENT_OVERRIDE_ID &&
+        (injectedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID ||
+          metaAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID)
+      ) {
+        return queryAgentId;
+      }
+    } catch {
+      // Fall back to injected or meta agent identifiers below.
+    }
   }
 
-  // Check meta tag
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]');
-  if (meta?.content?.trim()) {
-    return meta.content.trim();
+  if (injectedAgentId) {
+    return injectedAgentId;
+  }
+
+  if (metaAgentId) {
+    return metaAgentId;
   }
 
   return null;
@@ -433,7 +471,7 @@ const prefixPathForContext = (context: ChatContext, path: string): string => {
  * Uses the context to determine the correct prefix instead of relying on window globals.
  */
 const buildUrlForContext = (context: ChatContext, path: string): string => {
-  const scopedPath = context === 'public-remote' ? withScopedAglitReferenceId(path) : path;
+  const scopedPath = context === 'public-remote' ? withScopedRemoteWorkspaceContext(path) : path;
 
   // Get base URL
   const baseUrl = getApiBaseUrl().replace(/\/$/, '');
@@ -502,25 +540,7 @@ const parseResponsePayload = async (
     }
   }
 
-  const isWorkspaceScopedResponse = (() => {
-    try {
-      const responseUrl = new URL(
-        response.url,
-        typeof window !== 'undefined' ? window.location.origin : undefined
-      );
-      if (responseUrl.searchParams.has('workspaceId')) {
-        return true;
-      }
-      return (
-        isRemoteWorkspacePagePath(responseUrl.pathname) ||
-        responseUrl.pathname.startsWith('/remote-access/workspaces/api/')
-      );
-    } catch {
-      return isWorkspaceScopedPublicRemote();
-    }
-  })();
-
-  if (publicAuthSessionId && !isWorkspaceScopedResponse && isSymmetricEncryptedPayload(parsed)) {
+  if (publicAuthSessionId && isSymmetricEncryptedPayload(parsed)) {
     try {
       return await decryptSymmetricBody(publicAuthSessionId, parsed);
     } catch (decryptError) {
@@ -605,6 +625,117 @@ const clearPublicAuthStateForRecovery = async (
   }
 };
 
+const buildScopedPublicAuthUrl = (requestPath?: string, sessionId?: string | null): string => {
+  const requestedSessionId =
+    typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId.trim() : null;
+  const workspaceId = getRemoteWorkspaceIdFromLocation();
+  const agentId =
+    typeof window !== 'undefined'
+      ? (() => {
+          try {
+            const params = new URLSearchParams(window.location.search);
+            const value = params.get('agentId');
+            return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+          } catch {
+            return null;
+          }
+        })()
+      : null;
+  const deviceId =
+    typeof window !== 'undefined'
+      ? (() => {
+          try {
+            const params = new URLSearchParams(window.location.search);
+            const value = params.get('deviceId');
+            return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+          } catch {
+            return null;
+          }
+        })()
+      : null;
+
+  let isWorkspaceScoped = isWorkspaceScopedPublicRemote();
+  let scopedWorkspaceId = workspaceId;
+  let scopedDeviceId = deviceId;
+  try {
+    if (requestPath && typeof window !== 'undefined') {
+      const parsed = new URL(requestPath, window.location.origin);
+      if (
+        parsed.pathname.startsWith('/remote-access/workspaces') ||
+        parsed.searchParams.has('workspaceId')
+      ) {
+        isWorkspaceScoped = true;
+      }
+      scopedWorkspaceId = parsed.searchParams.get('workspaceId')?.trim() || scopedWorkspaceId;
+      scopedDeviceId = parsed.searchParams.get('deviceId')?.trim() || scopedDeviceId;
+    }
+  } catch {
+    // Use current page scope when the request path is not URL-like.
+  }
+
+  const authUrlBase = isWorkspaceScoped
+    ? buildUrlForContext('public-remote', '/remote-access/workspaces/api/chats/auth')
+    : buildUrlForContext('public-remote', '/chats/auth');
+  try {
+    const parsed = new URL(
+      authUrlBase,
+      typeof window !== 'undefined' ? window.location.origin : undefined
+    );
+    if (scopedWorkspaceId && !parsed.searchParams.has('workspaceId')) {
+      parsed.searchParams.set('workspaceId', scopedWorkspaceId);
+    }
+    if (scopedDeviceId && !parsed.searchParams.has('deviceId')) {
+      parsed.searchParams.set('deviceId', scopedDeviceId);
+    }
+    if (requestedSessionId && !parsed.searchParams.has('sessionId')) {
+      parsed.searchParams.set('sessionId', requestedSessionId);
+    }
+    if (
+      isWorkspaceScoped &&
+      agentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID &&
+      !parsed.searchParams.has('agentId')
+    ) {
+      parsed.searchParams.set('agentId', agentId);
+    }
+    return parsed.toString();
+  } catch {
+    const searchParams = new URLSearchParams();
+    if (scopedWorkspaceId) {
+      searchParams.set('workspaceId', scopedWorkspaceId);
+    }
+    if (scopedDeviceId) {
+      searchParams.set('deviceId', scopedDeviceId);
+    }
+    if (requestedSessionId) {
+      searchParams.set('sessionId', requestedSessionId);
+    }
+    if (isWorkspaceScoped && agentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID) {
+      searchParams.set('agentId', agentId);
+    }
+    const separator = authUrlBase.includes('?') ? '&' : '?';
+    const search = searchParams.toString();
+    return search ? `${authUrlBase}${separator}${search}` : authUrlBase;
+  }
+};
+
+const isWorkspaceScopedAgentOverrideTarget = (path?: string | null): boolean => {
+  const currentWorkspaceScoped = isWorkspaceScopedPublicRemote();
+  if (!path || typeof window === 'undefined') {
+    return currentWorkspaceScoped;
+  }
+
+  try {
+    const parsed = new URL(path, window.location.origin);
+    return (
+      parsed.pathname.startsWith('/remote-access/workspaces') ||
+      parsed.searchParams.has('workspaceId') ||
+      currentWorkspaceScoped
+    );
+  } catch {
+    return currentWorkspaceScoped;
+  }
+};
+
 const refreshPublicAuthSession = async (
   requestedOwnerSessionId?: string | null
 ): Promise<boolean> => {
@@ -617,26 +748,11 @@ const refreshPublicAuthSession = async (
     return false;
   }
 
-  const authUrlBase = buildUrlForContext('public-remote', '/chats/auth');
   const requestedSessionId =
     typeof requestedOwnerSessionId === 'string' && requestedOwnerSessionId.trim().length > 0
       ? requestedOwnerSessionId.trim()
       : null;
-  const authUrl = (() => {
-    if (!requestedSessionId) {
-      return authUrlBase;
-    }
-    try {
-      const parsed = new URL(authUrlBase, window.location.origin);
-      if (!parsed.searchParams.has('sessionId')) {
-        parsed.searchParams.set('sessionId', requestedSessionId);
-      }
-      return parsed.toString();
-    } catch {
-      const separator = authUrlBase.includes('?') ? '&' : '?';
-      return `${authUrlBase}${separator}sessionId=${encodeURIComponent(requestedSessionId)}`;
-    }
-  })();
+  const authUrl = buildScopedPublicAuthUrl(undefined, requestedSessionId);
   const authHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-api-key': apiKey,
@@ -727,19 +843,7 @@ const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<
       headers['x-api-key'] = apiKey;
     }
 
-    const authUrlBase = buildUrlForContext('public-remote', '/chats/auth');
-    const authUrl = (() => {
-      try {
-        const parsed = new URL(authUrlBase, window.location.origin);
-        if (!parsed.searchParams.has('sessionId')) {
-          parsed.searchParams.set('sessionId', normalizedSessionId);
-        }
-        return parsed.toString();
-      } catch {
-        const separator = authUrlBase.includes('?') ? '&' : '?';
-        return `${authUrlBase}${separator}sessionId=${encodeURIComponent(normalizedSessionId)}`;
-      }
-    })();
+    const authUrl = buildScopedPublicAuthUrl(undefined, normalizedSessionId);
 
     let response: Response;
     try {
@@ -925,7 +1029,7 @@ const makeRequest = async <T>(
     }
   }
 
-  const publicAuthSessionId = context === 'public-remote' ? getPublicChatAuthSessionId() : null;
+  let publicAuthSessionId = context === 'public-remote' ? getPublicChatAuthSessionId() : null;
   const publicAuthRecoveryAttempted = retryState?.publicAuthRecoveryAttempted === true;
   const publicOwnerRecoveryAttempted = retryState?.publicOwnerRecoveryAttempted === true;
   const requestSessionId = options?.sessionId?.trim() || extractSessionIdFromPath(path);
@@ -938,6 +1042,7 @@ const makeRequest = async <T>(
     !getPublicChatSessionOwnerToken(requestSessionId)
   ) {
     await ensurePublicSessionOwnerToken(requestSessionId);
+    publicAuthSessionId = getPublicChatAuthSessionId();
   }
 
   let payload: any = body;
@@ -945,12 +1050,7 @@ const makeRequest = async <T>(
     payload = undefined;
   }
 
-  if (
-    context === 'public-remote' &&
-    !isWorkspaceScopedPublicRemote() &&
-    publicAuthSessionId &&
-    payload !== undefined
-  ) {
+  if (context === 'public-remote' && publicAuthSessionId && payload !== undefined) {
     try {
       if (await hasCryptoKey(publicAuthSessionId)) {
         payload = await encryptSymmetricBody(publicAuthSessionId, payload);
@@ -980,6 +1080,13 @@ const makeRequest = async <T>(
   }
 
   const headers = await buildHeaders(context, path, method, payload, options);
+  const requestPublicAuthSessionId =
+    context === 'public-remote'
+      ? (() => {
+          const value = headers['x-aglit-public-chat-session'];
+          return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+        })()
+      : null;
   const url = buildUrlForContext(context, path);
 
   const response = await fetch(url, {
@@ -1000,7 +1107,7 @@ const makeRequest = async <T>(
     parsedBody = await parseResponsePayload(
       response,
       context === 'user-remote',
-      context === 'public-remote' && !isWorkspaceScopedPublicRemote() ? publicAuthSessionId : null
+      requestPublicAuthSessionId
     );
   } catch (parseError) {
     const parseErrorCode =
@@ -1257,6 +1364,7 @@ export class RuntimeAPI {
       userInitiated,
       focus,
       autoApproveTools,
+      allowPublicAgentOverride,
     } = params;
 
     // Validate agent ID
@@ -1302,7 +1410,10 @@ export class RuntimeAPI {
       if (this.context !== 'public-remote') {
         return `${basePath}?agentId=${encodeURIComponent(normalizedAgentId)}`;
       }
-      const scopedBasePath = this.appendAgentIdParam(basePath, normalizedAgentId);
+      const scopedBasePath =
+        allowPublicAgentOverride && normalizedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+          ? this.appendAgentIdParam(basePath, normalizedAgentId)
+          : this.appendAgentIdParam(basePath, null);
       if (!normalizedAglitReferenceId) {
         return scopedBasePath;
       }
@@ -1780,7 +1891,35 @@ export class RuntimeAPI {
     }
 
     if (this.context === 'public-remote') {
-      return path;
+      const currentUrlAgentId =
+        typeof window !== 'undefined'
+          ? (() => {
+              try {
+                const params = new URLSearchParams(window.location.search);
+                const value = params.get('agentId');
+                return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+              } catch {
+                return null;
+              }
+            })()
+          : null;
+      const overrideAgentId =
+        currentUrlAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID ? currentUrlAgentId : null;
+      if (!overrideAgentId || !isWorkspaceScopedAgentOverrideTarget(path)) {
+        return path;
+      }
+
+      try {
+        const parsed = new URL(path, 'http://localhost');
+        if (parsed.searchParams.has('agentId')) {
+          return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+        }
+        parsed.searchParams.set('agentId', overrideAgentId);
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      } catch {
+        const separator = path.includes('?') ? '&' : '?';
+        return `${path}${separator}agentId=${encodeURIComponent(overrideAgentId)}`;
+      }
     }
 
     try {
@@ -2039,7 +2178,7 @@ export class RuntimeAPI {
 
     // In public-remote context, use /tools/execute (agent determined by API key)
     // In other contexts, use /agents/{agentId}/tools/execute
-    const path = withScopedAglitReferenceId(
+    const path = withScopedRemoteWorkspaceContext(
       this.context === 'public-remote'
         ? '/tools/execute'
         : `/agents/${encodeURIComponent(resolvedAgentId)}/tools/execute`
@@ -2057,7 +2196,7 @@ export class RuntimeAPI {
       throw new Error('Tool execution ID is required');
     }
 
-    const path = withScopedAglitReferenceId(
+    const path = withScopedRemoteWorkspaceContext(
       `/tools/approval/${encodeURIComponent(normalizedToolExecutionId)}/approve`
     );
     return makeRequest<{ success: boolean }>(
@@ -2084,7 +2223,7 @@ export class RuntimeAPI {
       throw new Error('Tool execution ID is required');
     }
 
-    const path = withScopedAglitReferenceId(
+    const path = withScopedRemoteWorkspaceContext(
       `/tools/approval/${encodeURIComponent(normalizedToolExecutionId)}/reject`
     );
     return makeRequest<{ success: boolean }>(
@@ -2110,7 +2249,7 @@ export class RuntimeAPI {
       throw new Error('Session ID is required');
     }
 
-    const path = withScopedAglitReferenceId('/tools/approval/approve-all');
+    const path = withScopedRemoteWorkspaceContext('/tools/approval/approve-all');
     return makeRequest<{ success: boolean }>(
       this.context,
       'POST',

@@ -6,7 +6,7 @@ import { createInMemoryKV } from './helpers/in-memory-kv';
 const createEnv = () => ({
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
   WORKSPACE_SUBDOMAIN_REGISTRY: createInMemoryKV(),
-  ENVIRONMENT: 'test',
+  ENVIRONMENT: 'production',
   CLOUDFLARE_ACCOUNT_ID: 'account',
   SUBDOMAIN_ANALYTICS: { writeDataPoint: jest.fn() },
 });
@@ -47,7 +47,11 @@ describe('Subdomain proxy worker', () => {
   });
 
   it('returns 404 when subdomain registration is missing', async () => {
-    const response = await app.request('https://missing.aglit.ai/', { method: 'GET' }, createEnv());
+    const response = await app.request(
+      'https://missing.aglit.ai/demo.txt',
+      { method: 'GET' },
+      createEnv()
+    );
 
     expect(response.status).toBe(404);
     const payload = (await response.json()) as { error?: string };
@@ -69,7 +73,11 @@ describe('Subdomain proxy worker', () => {
       JSON.stringify(createRegistration({ status: 'pending' }))
     );
 
-    const response = await app.request('https://agent123.aglit.ai/', { method: 'GET' }, env);
+    const response = await app.request(
+      'https://agent123.aglit.ai/demo.txt',
+      { method: 'GET' },
+      env
+    );
 
     expect(response.status).toBe(404);
     const payload = (await response.json()) as { error?: string };
@@ -83,7 +91,11 @@ describe('Subdomain proxy worker', () => {
       JSON.stringify(createRegistration({ mcpServerInfo: undefined }))
     );
 
-    const response = await app.request('https://agent123.aglit.ai/', { method: 'GET' }, env);
+    const response = await app.request(
+      'https://agent123.aglit.ai/demo.txt',
+      { method: 'GET' },
+      env
+    );
 
     expect(response.status).toBe(503);
     const payload = (await response.json()) as { error?: string };
@@ -102,7 +114,7 @@ describe('Subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://agent123.aglit.ai/api/ping?foo=1',
+      'https://agent123.aglit.ai/demo.txt?foo=1',
       {
         method: 'GET',
         headers: {
@@ -116,9 +128,13 @@ describe('Subdomain proxy worker', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
-    expect(request).toBeInstanceOf(Request);
-    expect((request as Request).url).toBe('https://tunnel.example/api/ping?foo=1');
-    const headers = (request as Request).headers;
+    expect(typeof request === 'string' || request instanceof Request).toBe(true);
+    const requestUrl = typeof request === 'string' ? request : (request as Request).url;
+    expect(requestUrl).toBe('https://tunnel.example/demo.txt?foo=1');
+    const headers =
+      typeof request === 'string'
+        ? (fetchSpy.mock.calls[0]?.[1]?.headers as Headers)
+        : (request as Request).headers;
     expect(headers.get('x-custom')).toBe('value');
     expect(headers.get('cf-ray')).toBeNull();
     expect(headers.get('host')).toBe('tunnel.example');
@@ -152,7 +168,7 @@ describe('Subdomain proxy worker', () => {
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect(request).toBeInstanceOf(Request);
     expect((request as Request).url).toBe(
-      'http://localhost:6173/remote-access/public?deviceId=agent123&workspaceId=aglref_123'
+      'https://app.aglit.ai/remote-access/public?deviceId=agent123&workspaceId=aglref_123'
     );
     const headers = (request as Request).headers;
     expect(headers.get('x-forwarded-host')).toBe('aglit.ai');
@@ -184,8 +200,9 @@ describe('Subdomain proxy worker', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
-    expect(request).toBeInstanceOf(Request);
-    expect((request as Request).url).toBe('https://tunnel.example/assets/index.js');
+    expect(typeof request === 'string' || request instanceof Request).toBe(true);
+    const requestUrl = typeof request === 'string' ? request : (request as Request).url;
+    expect(requestUrl).toBe('https://tunnel.example/assets/index.js');
     expect(response.status).toBe(200);
   });
 
@@ -218,7 +235,7 @@ describe('Subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://aglit.ai/remote-access/public?deviceId=agent123',
+      'https://aglit.ai/settings?deviceId=agent123',
       { method: 'GET' },
       env
     );
@@ -242,6 +259,28 @@ describe('Subdomain proxy worker', () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe('https://accounts.example.com/continue');
+  });
+
+  it('keeps vanity workspace root redirects on the vanity host', async () => {
+    const env = createEnv();
+    await env.WORKSPACE_SUBDOMAIN_REGISTRY.put(
+      'workspace-subdomain:anthropic',
+      JSON.stringify({
+        subdomain: 'anthropic',
+        workspaceId: 'aglref_workspace123',
+        deviceId: 'device123',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        actorEmail: 'developers@aglit.ai',
+      })
+    );
+
+    const response = await app.request('https://anthropic.aglit.ai/', { method: 'GET' }, env);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(
+      'https://anthropic.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace123&deviceId=device123'
+    );
   });
 
   it('routes workspace subdomain remote user auth through the local workspace runtime in dev', async () => {
@@ -280,6 +319,49 @@ describe('Subdomain proxy worker', () => {
     expect(request).toBeInstanceOf(Request);
     expect((request as Request).url).toBe(
       'http://localhost:49218/remote-access/user/api/chats/auth?workspaceId=aglref_workspace123'
+    );
+  });
+
+  it('prefers the internal proxy target host over a polluted x-forwarded-host header', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+    await env.WORKSPACE_SUBDOMAIN_REGISTRY.put(
+      'workspace-subdomain:anthropic',
+      JSON.stringify({
+        subdomain: 'anthropic',
+        workspaceId: 'aglref_workspace123',
+        deviceId: 'device123',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        actorEmail: 'developers@aglit.ai',
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    const response = await app.request(
+      'https://discussed-mixer-nascar-sort.trycloudflare.com/remote-access/workspaces/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      {
+        method: 'GET',
+        headers: {
+          'x-forwarded-host': 'aglit.ai',
+          'x-aglit-proxy-target-host': 'anthropic.localhost:8788',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect(request).toBeInstanceOf(Request);
+    expect((request as Request).url).toBe(
+      'http://localhost:8787/remote-access/workspaces/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123'
     );
   });
 

@@ -160,6 +160,13 @@ const isAppHost = (): boolean => {
   return (hostname === 'localhost' || hostname === '127.0.0.1') && port === '6173';
 };
 
+const resolveWorkspaceRuntimeBridgeOrigin = (): string => {
+  if (typeof window === 'undefined') {
+    return APP_CANONICAL_BASE_URL;
+  }
+  return window.location.origin;
+};
+
 function AnalyticsListener() {
   const location = useLocation();
 
@@ -171,6 +178,46 @@ function AnalyticsListener() {
   }, [location]);
 
   return null;
+}
+
+function WorkspaceRuntimeBridge() {
+  const location = useLocation();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const match = location.pathname.match(/^\/workspaces\/([^/?#]+)/);
+    const params = new URLSearchParams(location.search);
+    let workspaceIdFromPath: string | null = null;
+    if (match?.[1]) {
+      try {
+        workspaceIdFromPath = decodeURIComponent(match[1]);
+      } catch {
+        workspaceIdFromPath = match[1];
+      }
+    }
+    const workspaceId =
+      params.get('workspaceId')?.trim() || workspaceIdFromPath?.trim() || undefined;
+
+    if (workspaceId) {
+      params.set('workspaceId', workspaceId);
+    }
+
+    const targetPath = location.pathname.startsWith('/remote-access/workspaces')
+      ? location.pathname
+      : '/remote-access/workspaces';
+    const query = params.toString();
+    const targetOrigin = resolveWorkspaceRuntimeBridgeOrigin();
+    const targetUrl = `${targetOrigin}${targetPath}${query ? `?${query}` : ''}`;
+    const currentUrl = `${window.location.origin}${location.pathname}${location.search}`;
+    if (currentUrl !== targetUrl) {
+      window.location.replace(targetUrl);
+    }
+  }, [location.pathname, location.search]);
+
+  return <div className="min-h-screen app-background" aria-hidden="true" />;
 }
 
 function SeoListener() {
@@ -430,6 +477,10 @@ function App() {
           <Routes>
             {/* Landing page routes (aglit.ai) */}
             <Route path="/" element={<HomePage />} />
+            <Route path="/workspaces" element={<WorkspaceRuntimeBridge />} />
+            <Route path="/workspaces/*" element={<WorkspaceRuntimeBridge />} />
+            <Route path="/remote-access/workspaces" element={<WorkspaceRuntimeBridge />} />
+            <Route path="/remote-access/workspaces/*" element={<WorkspaceRuntimeBridge />} />
             <Route path="/security" element={<SecurityOverviewPage />} />
             <Route path="/blog" element={<BlogIndexPage />} />
             <Route path="/blog/topic/:topicSlug" element={<BlogTopicPage />} />

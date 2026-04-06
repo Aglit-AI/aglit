@@ -1810,7 +1810,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
     const params = new URLSearchParams(window.location.search);
     const pathParams = extractChatRouteParams(window.location.pathname);
-    const queryAgentId = params.get('agent')?.trim() || null;
+    const queryAgentId = params.get('agent')?.trim() || params.get('agentId')?.trim() || null;
     const querySessionId = params.get('sessionId')?.trim() || null;
     const requestedAgentId = queryAgentId || pathParams.agentId;
     const requestedSessionId = querySessionId || pathParams.sessionId;
@@ -4014,7 +4014,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
             ? ((window as any).__AGENT_ID__ as string).trim()
             : null;
-        const queryId = new URLSearchParams(window.location.search).get('agent');
+        const searchParams = new URLSearchParams(window.location.search);
+        const queryId = searchParams.get('agent') || searchParams.get('agentId');
         const pathParams = extractChatRouteParams(window.location.pathname);
         const derivedPathId = pathParams.agentId;
         const fallbackId =

@@ -229,6 +229,10 @@ const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
 const RESERVED_TRYCLOUDFLARE_HOSTS = new Set(['api.trycloudflare.com']);
+const BENIGN_TUNNEL_STARTUP_ERROR_SNIPPETS = [
+  'Cannot determine default origin certificate path',
+  'No file cert.pem',
+];
 
 const shallowObjectEqual = (
   a: Record<string, unknown> | null | undefined,
@@ -254,6 +258,14 @@ const shallowObjectEqual = (
     }
   }
   return true;
+};
+
+const isFatalTunnelStartupOutput = (output: string): boolean => {
+  if (!output.includes('ERR') && !output.toLowerCase().includes('error')) {
+    return false;
+  }
+
+  return !BENIGN_TUNNEL_STARTUP_ERROR_SNIPPETS.some(snippet => output.includes(snippet));
 };
 
 interface PublicChatSession {
@@ -5105,7 +5117,7 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       // Check for actual errors
-      if (!urlFound && (output.includes('ERR') || output.includes('error'))) {
+      if (!urlFound && isFatalTunnelStartupOutput(output)) {
         clearTimeout(timeoutId);
         void this.cleanupAgentTunnel(agentId);
         reject(new Error(`Tunnel startup failed for agent ${agentId}: ${output}`));
@@ -5900,7 +5912,7 @@ export class RemoteAccessService extends EventEmitter {
           handleUrlFound(tunnelUrl);
         }
 
-        if (!urlFound && (output.includes('ERR') || output.includes('error'))) {
+        if (!urlFound && isFatalTunnelStartupOutput(output)) {
           clearTimeout(timeoutId);
           void this.cleanupUserRemoteAccessTunnel();
           reject(new Error(`User remote access tunnel startup failed: ${output}`));

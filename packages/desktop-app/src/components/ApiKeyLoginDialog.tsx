@@ -12,14 +12,18 @@ import { AlertTriangle, Key, Loader2 } from 'lucide-react';
 import analyticsService from '../analytics';
 import {
   clearPublicRuntimeApiKey,
+  clearRemoteUserEmail,
   getPublicRuntimeApiKey,
+  getRemoteDeviceId,
   getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
+  getResolvedRemoteAccessScope,
   getScopedPackageResourceUrl,
   isRemoteWorkspacePagePath,
   setDesktopDirectUrl,
   setPublicChatAuthSessionId,
   setPublicRuntimeApiKey,
+  setRemoteUserEmail,
 } from '../config/api';
 import { ApiKeyGenerator } from '../pages/agent/components/shared/ApiKeyGenerator';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
@@ -35,6 +39,16 @@ interface ApiKeyLoginDialogProps {
   authMode?: 'api_key' | 'email';
 }
 
+const resolveRemoteRuntimeBaseUrl = (remoteRuntimeApiBasePath: string): string => {
+  if (typeof window === 'undefined') {
+    return remoteRuntimeApiBasePath;
+  }
+  if (/^https?:\/\//i.test(remoteRuntimeApiBasePath)) {
+    return remoteRuntimeApiBasePath;
+  }
+  return `${window.location.origin}${remoteRuntimeApiBasePath}`;
+};
+
 interface WorkspaceAccessPayload {
   workspaceId: string;
   slug: string;
@@ -48,6 +62,10 @@ interface WorkspaceAccessPayload {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   apiKeyId?: string;
   apiKeyName?: string;
 }
@@ -104,7 +122,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     if (typeof window === 'undefined') {
       return false;
     }
-    return isRemoteWorkspacePagePath(window.location.pathname || '');
+    const pathname = window.location.pathname || '';
+    return (
+      getResolvedRemoteAccessScope() === 'workspace' ||
+      pathname.startsWith('/remote-access/workspaces') ||
+      isRemoteWorkspacePagePath(pathname)
+    );
   }, []);
 
   const remoteRuntimeApiBasePath = useMemo(() => {
@@ -133,7 +156,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     if (typeof window === 'undefined') {
       return 'public';
     }
-    if (isRemoteWorkspacePagePath(window.location.pathname || '')) {
+    const pathname = window.location.pathname || '';
+    if (
+      getResolvedRemoteAccessScope() === 'workspace' ||
+      pathname.startsWith('/remote-access/workspaces') ||
+      isRemoteWorkspacePagePath(pathname)
+    ) {
       return 'workspace';
     }
     return 'public';
@@ -151,6 +179,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       return null;
     }
     return getRemoteWorkspaceIdFromLocation();
+  }, []);
+  const deviceId = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    return getRemoteDeviceId();
   }, []);
   const bootstrappedWorkspaceAccess = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -369,9 +403,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setValidating(true);
         setError(null);
 
-        const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
-          ? remoteRuntimeApiBasePath
-          : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+        const resolvedBaseUrl = resolveRemoteRuntimeBaseUrl(remoteRuntimeApiBasePath);
         const response = await requestRuntimeApi({
           baseUrl: resolvedBaseUrl,
           endpoint: RuntimeApiEndpoint.AUTHENTICATE,
@@ -381,6 +413,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
             typeof window !== 'undefined'
               ? {
                   workspaceId: getRemoteWorkspaceIdFromLocation() || undefined,
+                  deviceId: getRemoteDeviceId() || undefined,
                 }
               : undefined,
           headers:
@@ -426,6 +459,10 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               companyLogoUrl: aglitAccess.companyLogoUrl,
               remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
               websiteBranding: aglitAccess.websiteBranding,
+              primaryAssistantAgentId: aglitAccess.primaryAssistantAgentId,
+              primaryAssistantName: aglitAccess.primaryAssistantName,
+              primaryAssistantShortDescription: aglitAccess.primaryAssistantShortDescription,
+              primaryAssistantExamplePhrases: aglitAccess.primaryAssistantExamplePhrases,
               apiKeyId: aglitAccess.apiKeyId,
               apiKeyName: aglitAccess.apiKeyName,
             });
@@ -446,11 +483,13 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_key' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidKey'));
           clearPublicRuntimeApiKey();
+          clearRemoteUserEmail();
           clearActiveWorkspaceAccess();
         } else if (response.status === 400) {
           trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_format' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidFormat'));
           clearPublicRuntimeApiKey();
+          clearRemoteUserEmail();
           clearActiveWorkspaceAccess();
         } else {
           trackEvent('remote_chat_api_key_login_failed', {
@@ -495,19 +534,21 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       setRequestingCode(true);
       setError(null);
       try {
-        const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
-          ? remoteRuntimeApiBasePath
-          : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+        const resolvedBaseUrl = resolveRemoteRuntimeBaseUrl(remoteRuntimeApiBasePath);
         const response = await requestRuntimeApi({
           baseUrl: resolvedBaseUrl,
           endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
-          query: workspaceId ? { workspaceId } : undefined,
+          query:
+            workspaceId || deviceId
+              ? { workspaceId: workspaceId || undefined, deviceId: deviceId || undefined }
+              : undefined,
           context: remoteContext,
           body: {
             email: normalizedEmail,
             requestCode: true,
             ...(workspaceId ? { workspaceId } : {}),
+            ...(deviceId ? { deviceId } : {}),
           },
           credentials: 'include',
         });
@@ -532,7 +573,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setRequestingCode(false);
       }
     },
-    [remoteContext, remoteRuntimeApiBasePath, validateCompanyScopedEmail, workspaceId]
+    [deviceId, remoteContext, remoteRuntimeApiBasePath, validateCompanyScopedEmail, workspaceId]
   );
 
   const verifyEmailCode = useCallback(async () => {
@@ -551,16 +592,22 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     setValidating(true);
     setError(null);
     try {
-      const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
-        ? remoteRuntimeApiBasePath
-        : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+      const resolvedBaseUrl = resolveRemoteRuntimeBaseUrl(remoteRuntimeApiBasePath);
       const response = await requestRuntimeApi({
         baseUrl: resolvedBaseUrl,
         endpoint: RuntimeApiEndpoint.AUTHENTICATE,
         params: {},
-        query: workspaceId ? { workspaceId } : undefined,
+        query:
+          workspaceId || deviceId
+            ? { workspaceId: workspaceId || undefined, deviceId: deviceId || undefined }
+            : undefined,
         context: remoteContext,
-        body: { email: normalizedEmail, code, ...(workspaceId ? { workspaceId } : {}) },
+        body: {
+          email: normalizedEmail,
+          code,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(deviceId ? { deviceId } : {}),
+        },
         credentials: 'include',
       });
       let payload: any = null;
@@ -583,6 +630,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setPublicChatAuthSessionId(payload.sessionId);
       }
       clearPublicRuntimeApiKey();
+      setRemoteUserEmail(normalizedEmail);
       const aglitAccess = payload?.aglitAccess as WorkspaceAccessPayload | null | undefined;
       if (aglitAccess?.workspaceId && aglitAccess?.slug) {
         setActiveWorkspaceAccess({
@@ -598,6 +646,10 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           companyLogoUrl: aglitAccess.companyLogoUrl,
           remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
           websiteBranding: aglitAccess.websiteBranding,
+          primaryAssistantAgentId: aglitAccess.primaryAssistantAgentId,
+          primaryAssistantName: aglitAccess.primaryAssistantName,
+          primaryAssistantShortDescription: aglitAccess.primaryAssistantShortDescription,
+          primaryAssistantExamplePhrases: aglitAccess.primaryAssistantExamplePhrases,
           apiKeyId: aglitAccess.apiKeyId,
           apiKeyName: aglitAccess.apiKeyName,
         });
@@ -619,6 +671,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     remoteRuntimeApiBasePath,
     validateCompanyScopedEmail,
     verificationCode,
+    deviceId,
     workspaceId,
   ]);
 

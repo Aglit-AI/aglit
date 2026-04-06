@@ -44,7 +44,27 @@ const readCookieValue = (name: string): string | null => {
 
 const isRemoteWorkspacePagePath = (pathname: string): boolean =>
   pathname === REMOTE_WORKSPACES_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`);
+  pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`) ||
+  (() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    const normalizedPath =
+      typeof pathname === 'string' ? pathname : window.location?.pathname || '';
+    if (normalizedPath !== '/' && normalizedPath !== '') {
+      return false;
+    }
+    const scope = (window as any).__REMOTE_CHAT_SCOPE__;
+    const mode = (window as any).__CHAT_MODE__;
+    if (scope !== 'workspace' && mode !== 'workspace') {
+      return false;
+    }
+    const injectedBase =
+      (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ ||
+      (window as any).__REMOTE_CHAT_API_BASE_PATH__ ||
+      (window as any).__API_BASE_URL__;
+    return typeof injectedBase === 'string' && injectedBase.includes('/remote-access/workspaces');
+  })();
 
 const isRemotePublicChatPagePath = (pathname: string): boolean =>
   pathname === REMOTE_PUBLIC_CHATS_PATH_PREFIX ||
@@ -467,6 +487,29 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   }
 
   return headers;
+};
+
+export const setRemoteUserEmail = (email: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const normalized = sanitizeToken(email)?.toLowerCase() ?? null;
+  try {
+    if (normalized) {
+      window.localStorage.setItem(REMOTE_USER_EMAIL_STORAGE_KEY, normalized);
+      (window as any).__AGLIT_REMOTE_USER_EMAIL__ = normalized;
+      return;
+    }
+    window.localStorage.removeItem(REMOTE_USER_EMAIL_STORAGE_KEY);
+    delete (window as any).__AGLIT_REMOTE_USER_EMAIL__;
+  } catch {
+    // Ignore storage failures.
+  }
+};
+
+export const clearRemoteUserEmail = (): void => {
+  setRemoteUserEmail(null);
 };
 
 export const isRemoteUserChat = (): boolean => {

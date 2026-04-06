@@ -13,6 +13,7 @@ import {
   clearPublicRuntimeApiKey,
   getPublicChatAuthSessionId,
   getPublicRuntimeApiKey,
+  getRemoteDeviceId,
   getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
   isRemoteWorkspacePagePath,
@@ -25,6 +26,11 @@ import {
 import type { View } from '../stores/pageStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
+import {
+  buildRemoteWorkspaceLoginUrl,
+  shouldRedirectRemoteWorkspaceAuthToApp,
+} from '../utils/remoteWorkspaceAuthRedirect';
 import { storeApiKey } from '../utils/symmetricCrypto';
 
 interface WorkspaceAccessPayload {
@@ -38,7 +44,12 @@ interface WorkspaceAccessPayload {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   apiKeyId?: string;
   apiKeyName?: string;
 }
@@ -59,6 +70,16 @@ const isLocalDevRemoteAuthHost = (): boolean => {
 
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
+
+const resolveWorkspaceRuntimeBaseUrl = (remoteRuntimeApiBasePath: string): string => {
+  if (typeof window === 'undefined') {
+    return remoteRuntimeApiBasePath;
+  }
+  if (/^https?:\/\//i.test(remoteRuntimeApiBasePath)) {
+    return remoteRuntimeApiBasePath;
+  }
+  return `${window.location.origin}${remoteRuntimeApiBasePath}`;
+};
 
 const detectMobileEmbed = (): boolean => {
   if (typeof window === 'undefined') {
@@ -259,6 +280,7 @@ export function RemoteWorkspacePage() {
   const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
   const [error, setError] = useState<string | null>(null);
   const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
+  const deviceId = useMemo(() => getRemoteDeviceId(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
   const routeScope = useMemo<'public' | 'workspace'>(() => {
@@ -396,9 +418,7 @@ export function RemoteWorkspacePage() {
       : 'user';
     (window as any).__REMOTE_CHAT_SCOPE__ = isPublicChatMode ? routeScope : 'user';
     (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ = remoteRuntimeApiBasePath;
-    if (window.location?.origin) {
-      (window as any).__API_BASE_URL__ = `${window.location.origin}${remoteRuntimeApiBasePath}`;
-    }
+    (window as any).__API_BASE_URL__ = resolveWorkspaceRuntimeBaseUrl(remoteRuntimeApiBasePath);
   }, [isPublicChatMode, remoteRuntimeApiBasePath, routeScope]);
 
   const applyWorkspaceAccess = useCallback(
@@ -425,7 +445,12 @@ export function RemoteWorkspacePage() {
         organizationName: payload.organizationName,
         teamName: payload.teamName,
         companyLogoUrl: payload.companyLogoUrl,
+        remoteAccessAllowedEmailPatterns: payload.remoteAccessAllowedEmailPatterns,
         websiteBranding: payload.websiteBranding,
+        primaryAssistantAgentId: payload.primaryAssistantAgentId,
+        primaryAssistantName: payload.primaryAssistantName,
+        primaryAssistantShortDescription: payload.primaryAssistantShortDescription,
+        primaryAssistantExamplePhrases: payload.primaryAssistantExamplePhrases,
         apiKeyId: payload.apiKeyId,
         apiKeyName: payload.apiKeyName,
       });
@@ -446,9 +471,7 @@ export function RemoteWorkspacePage() {
 
     try {
       setIsInitializing(true);
-      const resolvedBaseUrl = /^https?:\/\//i.test(remoteRuntimeApiBasePath)
-        ? remoteRuntimeApiBasePath
-        : `${window.location.origin}${remoteRuntimeApiBasePath}`;
+      const resolvedBaseUrl = resolveWorkspaceRuntimeBaseUrl(remoteRuntimeApiBasePath);
       const publicApiKey = isPublicChatMode ? getPublicRuntimeApiKey() : null;
       const apiHeaders: Record<string, string> | undefined = isPublicChatMode
         ? (() => {
@@ -483,13 +506,19 @@ export function RemoteWorkspacePage() {
           baseUrl: resolvedBaseUrl,
           endpoint: RuntimeApiEndpoint.AUTHENTICATE,
           params: {},
-          query: {
+          query: buildRemoteWorkspaceAuthQuery({
             workspaceId: workspaceReferenceId,
-            ...(requestedSessionId ? { sessionId: requestedSessionId } : {}),
-          },
+            deviceId,
+            sessionId: requestedSessionId,
+          }),
           context: routeScope,
           headers: { 'x-api-key': publicApiKey },
-          body: { apiKey: publicApiKey, cryptoEnabled: true },
+          body: {
+            apiKey: publicApiKey,
+            cryptoEnabled: true,
+            ...(workspaceReferenceId ? { workspaceId: workspaceReferenceId } : {}),
+            ...(deviceId ? { deviceId } : {}),
+          },
           credentials: 'include',
         });
 
@@ -584,10 +613,11 @@ export function RemoteWorkspacePage() {
         baseUrl: resolvedBaseUrl,
         endpoint: RuntimeApiEndpoint.CHECK_AUTH,
         params: {},
-        query: {
+        query: buildRemoteWorkspaceAuthQuery({
           workspaceId: workspaceReferenceId,
-          ...(requestedSessionId ? { sessionId: requestedSessionId } : {}),
-        },
+          deviceId,
+          sessionId: requestedSessionId,
+        }),
         context: isPublicChatMode ? routeScope : 'user',
         headers: apiHeaders,
         credentials: 'include',
@@ -605,6 +635,18 @@ export function RemoteWorkspacePage() {
         applyWorkspaceAccess((payload as { aglitAccess?: unknown }).aglitAccess);
       }
       await hydratePublicAuthPayload(payload);
+
+      if (
+        shouldRedirectRemoteWorkspaceAuthToApp({
+          status: response.status,
+          payload,
+          isPublicChatMode,
+          routeScope,
+        })
+      ) {
+        window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
+        return;
+      }
 
       if (response.ok && payload?.authenticated === true) {
         setError(null);
@@ -659,6 +701,7 @@ export function RemoteWorkspacePage() {
     applyWorkspaceAccess,
     clearActiveWorkspaceAccess,
     isPublicChatMode,
+    deviceId,
     requestedSessionId,
     remoteRuntimeApiBasePath,
     routeScope,
