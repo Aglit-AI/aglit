@@ -1399,8 +1399,8 @@ export async function runTool(request) {
     toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.AGLIT_TOOL_ID);
-  // Child-tool calls should stay in the current agent/session context so app/web tools do not
-  // accidentally reuse another agent's browser/debugger sessions.
+  // Execute child-tool calls in the caller's agent/session when available.
+  // Backend authorization still flows through internalCustomToolId for approved custom tools.
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const assetAgentId = request.agentId || resolveAssetAgentId();

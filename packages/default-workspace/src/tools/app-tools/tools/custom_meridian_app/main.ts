@@ -757,11 +757,9 @@ const openNewWindow = async (
         appId,
         menuPath,
         ...(previousWindowId ? { windowId: previousWindowId } : {}),
+        __userInitiated: true,
       },
       reason,
-      // Meridian exposes a stable File > New Window app-menu action. Treat window creation as
-      // an explicitly approved mutating action so the desktop layer preserves the user gesture.
-      userInitiated: true,
     });
 
     return waitForDistinctWindow(
@@ -801,11 +799,9 @@ const openNewWindow = async (
         },
         appId,
         ...(previousWindowId ? { windowId: previousWindowId } : {}),
+        __userInitiated: true,
       },
       reason: 'Open a new Meridian window via the app shortcut',
-      // New-window creation is an explicitly approved mutating action. Preserve user-gesture
-      // semantics for the keyed shortcut so Meridian receives the Cmd+N event reliably.
-      userInitiated: true,
     });
 
     const shortcutWindowResult = await waitForDistinctWindow(shortcutWindowDeadline);
@@ -981,9 +977,8 @@ const runBrowserTool = async (
   }
   const response = await runTool({
     toolName: 'p1_browser',
-    args: browserArgs,
+    args: userInitiated ? { ...browserArgs, __userInitiated: true } : browserArgs,
     reason,
-    userInitiated,
   });
   return (unwrapToolResult(response) || {}) as Record<string, unknown>;
 };

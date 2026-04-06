@@ -14,7 +14,9 @@ const os = require('os');
 const http = require('http');
 const https = require('https');
 
-const CLOUDFLARED_VERSION = 'latest';
+// 2025.11.1 regressed quick-tunnel creation for our Anywhere Access flow.
+// Keep a known-good default until upstream stabilizes again.
+const CLOUDFLARED_VERSION = '2025.8.1';
 
 function expandHome(inputPath) {
   if (!inputPath) return inputPath;

@@ -1500,7 +1500,11 @@ export const finalizeWebToolOutput = <T extends object>(
 };
 
 export const resolveAgentId = (): string => {
-  return 'root-agent';
+  return (
+    toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
+    toNonEmptyString(process.env.AGENT_ID) ||
+    'root-agent'
+  );
 };
 
 const resolveAssetAgentId = (): string =>
@@ -1751,9 +1755,9 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.AGLIT_TOOL_ID);
-  // Web SDK child-tool calls are always executed under root-agent.
-  // This intentionally bypasses delegated agent restrictions for shared web flows.
-  const agentId = 'root-agent';
+  // Execute child-tool calls in the caller's agent/session when available.
+  // Backend authorization still flows through internalCustomToolId for approved custom tools.
+  const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const assetAgentId = request.agentId || resolveAssetAgentId();
   const parentReason = resolveParentToolReason();

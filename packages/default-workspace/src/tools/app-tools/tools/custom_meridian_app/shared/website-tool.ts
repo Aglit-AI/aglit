@@ -1,5 +1,5 @@
-import { resolveToolInput } from './args.js';
-import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './runtime.js';
+import { resolveToolInput } from './args';
+import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './runtime';
 
 export type WebsiteToolConfig = {
   toolId: string;
