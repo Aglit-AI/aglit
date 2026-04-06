@@ -180,7 +180,12 @@ type CompanyMembershipScopeRecord = {
 
 type ScopedRemoteDeviceRecord = {
   deviceId: string;
+  deviceName?: string;
+  tunnelUrl?: string;
   enabled?: boolean;
+  registeredAt?: string;
+  lastUpdated?: string;
+  lastSeen?: string;
   ownerUserId?: string;
   ownerEmail?: string;
   scopeType?: 'company' | 'organization' | 'team';
@@ -2919,6 +2924,50 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
   );
   const ownerUserId =
     typeof sharedDevice?.ownerUserId === 'string' ? sharedDevice.ownerUserId.trim() : '';
+  const sharedDeviceTunnelUrl =
+    sharedDevice && typeof sharedDevice.tunnelUrl === 'string' ? sharedDevice.tunnelUrl.trim() : '';
+
+  if (sharedDevice && sharedDeviceTunnelUrl) {
+    infoLog('[RemoteChatProxy] Resolved shared workspace device via scoped tunnel URL', {
+      workspaceId,
+      requestedDeviceId: effectiveRequestedDeviceId,
+      ownerUserId: ownerUserId || null,
+      scopeType: sharedDevice.scopeType ?? null,
+      scopeId: sharedDevice.scopeId ?? null,
+    });
+
+    return {
+      tunnelInfo: {
+        userId: ownerUserId || 'scoped-shared-device',
+        enabled: true,
+        devices: [
+          {
+            deviceId: effectiveRequestedDeviceId,
+            deviceName:
+              typeof sharedDevice.deviceName === 'string' && sharedDevice.deviceName.trim()
+                ? sharedDevice.deviceName.trim()
+                : 'Shared Desktop',
+            tunnelUrl: sharedDeviceTunnelUrl,
+            enabled: sharedDevice.enabled !== false,
+            registeredAt:
+              typeof sharedDevice.registeredAt === 'string' && sharedDevice.registeredAt.trim()
+                ? sharedDevice.registeredAt.trim()
+                : new Date().toISOString(),
+            lastUpdated:
+              typeof sharedDevice.lastUpdated === 'string' && sharedDevice.lastUpdated.trim()
+                ? sharedDevice.lastUpdated.trim()
+                : new Date().toISOString(),
+            ...(typeof sharedDevice.lastSeen === 'string' && sharedDevice.lastSeen.trim()
+              ? { lastSeen: sharedDevice.lastSeen.trim() }
+              : {}),
+          },
+        ],
+      },
+      ownerUserId: ownerUserId || null,
+      sharedDevice,
+    };
+  }
+
   if (!sharedDevice || !ownerUserId) {
     const publishedWorkspace = workspaceId
       ? await loadPublishedWorkspaceReferenceById(getRemoteEnv(c), workspaceId)
