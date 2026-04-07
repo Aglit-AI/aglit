@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import { Request, Response, Router, NextFunction, type RequestHandler } from 'express';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -109,6 +110,103 @@ const buildMainServerProxyHeaders = (
     }
   }
   return headers;
+};
+
+const hasLiveStreamDataForSession = (sessionDir: string): boolean => {
+  const candidatePaths = [
+    path.join(sessionDir, 'stream-state.json'),
+    path.join(sessionDir, 'desktop-stream-state.json'),
+    path.join(sessionDir, 'desktop-stream', 'state.json'),
+    path.join(sessionDir, 'live-streams', 'state.json'),
+    path.join(sessionDir, 'live-streams', 'events.jsonl'),
+    path.join(sessionDir, 'preview-frame.jpg'),
+    path.join(sessionDir, 'preview-frame.png'),
+  ];
+
+  for (const candidatePath of candidatePaths) {
+    try {
+      const stats = fs.statSync(candidatePath);
+      if (stats.isFile() && stats.size > 0) {
+        return true;
+      }
+    } catch {
+      // Ignore missing candidate files and continue.
+    }
+  }
+
+  const candidateDirectories = [
+    path.join(sessionDir, 'desktop'),
+    path.join(sessionDir, 'desktop-stream'),
+    path.join(sessionDir, 'live-streams'),
+  ];
+
+  for (const candidateDirectory of candidateDirectories) {
+    try {
+      const entries = fs.readdirSync(candidateDirectory, { withFileTypes: true });
+      if (entries.length > 0) {
+        return true;
+      }
+    } catch {
+      // Ignore missing candidate directories and continue.
+    }
+  }
+
+  return false;
+};
+
+const resolveAgentIdForPersistedSession = (
+  sessionId: string,
+  explicitAgentId: string | undefined,
+  storageManager: FileStorageManager | undefined
+): string | null => {
+  const trimmedExplicitAgentId = explicitAgentId?.trim();
+  if (trimmedExplicitAgentId) {
+    return trimmedExplicitAgentId;
+  }
+
+  const activeInvocation = getActiveProviderInvocations().find(
+    snapshot => snapshot.sessionId === sessionId && typeof snapshot.agentId === 'string'
+  );
+  if (activeInvocation?.agentId) {
+    return activeInvocation.agentId;
+  }
+
+  if (!storageManager) {
+    return null;
+  }
+
+  try {
+    const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+    if (!fs.existsSync(agentsRoot)) {
+      return null;
+    }
+
+    const candidateAgents = fs
+      .readdirSync(agentsRoot)
+      .filter(entry => entry && !entry.startsWith('.'));
+    let fallbackAgentId: string | null = null;
+
+    for (const candidateAgentId of candidateAgents) {
+      const sessionDir = path.join(agentsRoot, candidateAgentId, 'sessions', sessionId);
+      if (!fs.existsSync(sessionDir)) {
+        continue;
+      }
+      if (hasLiveStreamDataForSession(sessionDir)) {
+        return candidateAgentId;
+      }
+      if (!fallbackAgentId) {
+        fallbackAgentId = candidateAgentId;
+      }
+    }
+
+    return fallbackAgentId;
+  } catch (error) {
+    console.warn(
+      `⚠️ [PublicChat] Failed to infer persisted agent for scoped session ${sessionId}:`,
+      error
+    );
+    return null;
+  }
 };
 
 const proxyDesktopSessionRequest = async (
@@ -520,8 +618,8 @@ const issueSessionOwnerTokenForAuth = async (
   sessionId: string,
   auth: PublicRouteAuthResult
 ): Promise<string | null> => {
-  const agentId = req.agentId;
-  if (!agentId) {
+  const requestedAgentId = req.agentId;
+  if (!requestedAgentId) {
     return null;
   }
 
@@ -530,9 +628,24 @@ const issueSessionOwnerTokenForAuth = async (
     return null;
   }
 
+  const remoteAccessResolvedAgentId = getRemoteAccessService().resolvePublicChatSessionAgentId(
+    requestedAgentId,
+    trimmedSessionId
+  );
+  const persistedResolvedAgentId = resolveAgentIdForPersistedSession(
+    trimmedSessionId,
+    undefined,
+    getStorageManager()
+  );
+  const resolvedAgentId =
+    persistedResolvedAgentId ?? remoteAccessResolvedAgentId ?? requestedAgentId;
+  if (!resolvedAgentId) {
+    return null;
+  }
+
   const conversation = await getChatHistoryService().getConversationById(
     trimmedSessionId,
-    agentId,
+    resolvedAgentId,
     {
       includeMessages: false,
       includeToolExecutions: false,
@@ -544,7 +657,7 @@ const issueSessionOwnerTokenForAuth = async (
   }
 
   try {
-    return getRemoteAccessService().createPublicChatSessionOwner(agentId, trimmedSessionId);
+    return getRemoteAccessService().createPublicChatSessionOwner(resolvedAgentId, trimmedSessionId);
   } catch (error) {
     console.error('❌ [PublicChat] Failed to issue session owner token:', error);
     return null;
@@ -1349,6 +1462,41 @@ export function createRemoteAccessScopedChatRouters(
     return requirePublicSessionOwner(req, res, sessionId);
   };
 
+  const resolveScopedPublicSessionAgentId = (
+    requestedAgentId: string | null | undefined,
+    sessionId: string | null | undefined
+  ): string | null => {
+    const trimmedRequestedAgentId = requestedAgentId?.trim() || null;
+    const trimmedSessionId = sessionId?.trim() || null;
+    if (!trimmedSessionId) {
+      return trimmedRequestedAgentId;
+    }
+    const remoteAccessResolvedAgentId = getRemoteAccessService().resolvePublicChatSessionAgentId(
+      trimmedRequestedAgentId,
+      trimmedSessionId
+    );
+    const persistedResolvedAgentId = resolveAgentIdForPersistedSession(
+      trimmedSessionId,
+      undefined,
+      getStorageManager()
+    );
+
+    if (
+      remoteAccessResolvedAgentId &&
+      persistedResolvedAgentId &&
+      remoteAccessResolvedAgentId !== persistedResolvedAgentId
+    ) {
+      console.warn('[PublicChat] Scoped session agent mismatch; using persisted session owner', {
+        sessionIdPreview: trimmedSessionId.slice(0, 12),
+        requestedAgentId: trimmedRequestedAgentId,
+        remoteAccessResolvedAgentId,
+        persistedResolvedAgentId,
+      });
+    }
+
+    return persistedResolvedAgentId ?? remoteAccessResolvedAgentId ?? trimmedRequestedAgentId;
+  };
+
   apiRouter.post(
     AUTH_ROUTE,
     remoteChatSecurity,
@@ -1583,7 +1731,7 @@ export function createRemoteAccessScopedChatRouters(
             );
             if (validation.isValid) {
               const created = remoteAccessService.createPublicChatSession(agentId, headerApiKey, {
-                cryptoEnabled: true,
+                cryptoEnabled: false,
                 aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
               });
               RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
@@ -1873,12 +2021,13 @@ export function createRemoteAccessScopedChatRouters(
       }
 
       console.log(`🛑 [PublicChat] Stopping chat session: ${sessionId}`);
-      const agentId =
+      const requestedAgentId =
         typeof req.agentId === 'string' && req.agentId.trim().length > 0
           ? req.agentId.trim()
           : null;
-      const stopPath = agentId
-        ? `/chats/${encodeURIComponent(sessionId)}/stop?agentId=${encodeURIComponent(agentId)}`
+      const resolvedAgentId = resolveScopedPublicSessionAgentId(requestedAgentId, sessionId);
+      const stopPath = resolvedAgentId
+        ? `/chats/${encodeURIComponent(sessionId)}/stop?agentId=${encodeURIComponent(resolvedAgentId)}`
         : `/chats/${encodeURIComponent(sessionId)}/stop`;
       await proxyDesktopSessionRequest(req, res, stopPath);
     }
@@ -2242,8 +2391,11 @@ export function createRemoteAccessScopedChatRouters(
           return;
         }
 
+        const resolvedAgentId = resolveScopedPublicSessionAgentId(agentId, trimmedSessionId);
         const sessionsService = getChatHistoryService();
-        const conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
+        const conversation = resolvedAgentId
+          ? await sessionsService.getConversationById(trimmedSessionId, resolvedAgentId)
+          : null;
 
         if (!conversation) {
           return res.status(404).json({
@@ -2256,7 +2408,7 @@ export function createRemoteAccessScopedChatRouters(
         if (shouldEnforceSessionOwner) {
           try {
             ownerToken = getRemoteAccessService().createPublicChatSessionOwner(
-              agentId,
+              resolvedAgentId ?? agentId,
               trimmedSessionId
             );
           } catch (error) {
@@ -2314,7 +2466,8 @@ export function createRemoteAccessScopedChatRouters(
           return;
         }
 
-        const targetUrl = `${getMainServerUrl()}/chats/${encodeURIComponent(trimmedSessionId)}/queue?agentId=${encodeURIComponent(agentId)}`;
+        const resolvedAgentId = resolveScopedPublicSessionAgentId(agentId, trimmedSessionId);
+        const targetUrl = `${getMainServerUrl()}/chats/${encodeURIComponent(trimmedSessionId)}/queue${resolvedAgentId ? `?agentId=${encodeURIComponent(resolvedAgentId)}` : ''}`;
 
         const response = await fetch(targetUrl, {
           method: 'GET',
@@ -3234,12 +3387,13 @@ export function createRemoteAccessScopedChatRouters(
         typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
           ? cookieSessionIdRaw.trim()
           : null;
+      const resolvedSessionAgentId = resolveScopedPublicSessionAgentId(agentId, sessionIdFromBody);
       const sessionCrypto =
         cookieSessionId && agentId
           ? getRemoteAccessService().getPublicChatSessionCrypto(agentId, cookieSessionId)
           : null;
 
-      const targetUrl = `${getMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(agentId)}`;
+      const targetUrl = `${getMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(resolvedSessionAgentId ?? agentId)}`;
 
       console.log(`🔄 [PublicChat] Proxying provider stream to: ${targetUrl}`);
       const acceptHeaderRaw = req.headers.accept;
@@ -3426,7 +3580,8 @@ export function createRemoteAccessScopedChatRouters(
             return;
           }
 
-          const targetPath = `/session-live-streams/${encodeURIComponent(agentId)}/${encodeURIComponent(trimmedSessionId)}`;
+          const resolvedAgentId = resolveScopedPublicSessionAgentId(agentId, trimmedSessionId);
+          const targetPath = `/session-live-streams/${encodeURIComponent(resolvedAgentId ?? agentId)}/${encodeURIComponent(trimmedSessionId)}`;
           const targetUrl = `${getMainServerUrl()}${targetPath}`;
 
           console.log(`🔄 [PublicChat] Proxying live stream state to: ${targetUrl}`);
@@ -3512,6 +3667,7 @@ export function createRemoteAccessScopedChatRouters(
         typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
           ? req.body.agentId.trim()
           : req.agentId;
+      const resolvedAgentId = resolveScopedPublicSessionAgentId(requestedAgentId, sessionId);
 
       if (!sessionId) {
         return res.status(400).json({
@@ -3519,7 +3675,7 @@ export function createRemoteAccessScopedChatRouters(
           error: 'sessionId is required',
         });
       }
-      if (!requestedAgentId) {
+      if (!resolvedAgentId) {
         return res.status(400).json({
           success: false,
           error: 'agentId is required',
@@ -3531,7 +3687,7 @@ export function createRemoteAccessScopedChatRouters(
 
       req.body = {
         ...(req.body && typeof req.body === 'object' ? req.body : {}),
-        agentId: requestedAgentId,
+        agentId: resolvedAgentId,
       };
       await proxyDesktopSessionRequest(
         req,
@@ -3557,6 +3713,7 @@ export function createRemoteAccessScopedChatRouters(
         typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
           ? req.body.agentId.trim()
           : req.agentId;
+      const resolvedAgentId = resolveScopedPublicSessionAgentId(requestedAgentId, sessionId);
 
       if (!sessionId || !streamId) {
         return res.status(400).json({
@@ -3564,7 +3721,7 @@ export function createRemoteAccessScopedChatRouters(
           error: 'sessionId and streamId are required',
         });
       }
-      if (!requestedAgentId) {
+      if (!resolvedAgentId) {
         return res.status(400).json({
           success: false,
           error: 'agentId is required',
@@ -3575,7 +3732,7 @@ export function createRemoteAccessScopedChatRouters(
       }
 
       const desktopService = container.resolve(DesktopService);
-      await desktopService.stopDesktopStream(requestedAgentId, sessionId, streamId, reason);
+      await desktopService.stopDesktopStream(resolvedAgentId, sessionId, streamId, reason);
       return res.json({ success: true });
     })
   );

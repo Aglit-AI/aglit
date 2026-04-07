@@ -47,8 +47,8 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
     id: 'aglit-designer-on-demand',
     name: 'Aglit Designer Task',
     description:
-      'Run a low-risk product design task in root agent context and return concrete design output.',
-    agentId: 'root-agent',
+      'Run a low-risk product design task in the Aglit workspace assistant context and return concrete design output.',
+    agentId: 'aglit-agle-agent',
     categories: ['aglit', 'design', 'on-demand'],
     message: `Run this product design task:
 1. Produce a concrete design direction for the requested feature or flow.
