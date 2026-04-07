@@ -5620,6 +5620,35 @@ async function publishReferenceToServer(
             ),
           }
         : {}),
+    ...(firstNonEmptyString(toOptionalTrimmedString(reference.primaryAssistantAgentId))
+      ? {
+          primaryAssistantAgentId: firstNonEmptyString(
+            toOptionalTrimmedString(reference.primaryAssistantAgentId)
+          ),
+        }
+      : {}),
+    ...(firstNonEmptyString(toOptionalTrimmedString(reference.primaryAssistantName))
+      ? {
+          primaryAssistantName: firstNonEmptyString(
+            toOptionalTrimmedString(reference.primaryAssistantName)
+          ),
+        }
+      : {}),
+    ...(firstNonEmptyString(toOptionalTrimmedString(reference.primaryAssistantShortDescription))
+      ? {
+          primaryAssistantShortDescription: firstNonEmptyString(
+            toOptionalTrimmedString(reference.primaryAssistantShortDescription)
+          ),
+        }
+      : {}),
+    ...(Array.isArray(reference.primaryAssistantExamplePhrases) &&
+    reference.primaryAssistantExamplePhrases.length > 0
+      ? {
+          primaryAssistantExamplePhrases: reference.primaryAssistantExamplePhrases
+            .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
+            .filter((entry): entry is string => entry.length > 0),
+        }
+      : {}),
   };
 
   const baseUrl = resolvePublicApiBaseUrl();

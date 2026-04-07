@@ -16,6 +16,13 @@ const createStorageManager = (root: string) => ({
   },
 });
 
+const stopRepositoryFlushTimer = (repository: StreamStateRepository): void => {
+  const flushTimer = (repository as any).flushTimer as NodeJS.Timeout | null;
+  if (flushTimer) {
+    clearInterval(flushTimer);
+  }
+};
+
 describe('StreamStateRepository browser frame hydration', () => {
   it('hydrates frames for extension streams keyed by tab id', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
@@ -71,10 +78,7 @@ describe('StreamStateRepository browser frame hydration', () => {
 
     expect(entry.frames?.[0]?.path).toBe(expectedPath);
 
-    const flushTimer = (repository as any).flushTimer as NodeJS.Timeout | null;
-    if (flushTimer) {
-      clearInterval(flushTimer);
-    }
+    stopRepositoryFlushTimer(repository);
   });
 
   it('hydrates frames for native app streams with bundle IDs', () => {
@@ -131,9 +135,28 @@ describe('StreamStateRepository browser frame hydration', () => {
 
     expect(entry.frames?.[0]?.path).toBe(expectedPath);
 
-    const flushTimer = (repository as any).flushTimer as NodeJS.Timeout | null;
-    if (flushTimer) {
-      clearInterval(flushTimer);
+    stopRepositoryFlushTimer(repository);
+  });
+
+  it('prunes persisted frame files to a bounded rolling window', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
+    const storageManager = createStorageManager(tempRoot);
+    const repository = new StreamStateRepository(storageManager as any);
+
+    const framesDir = path.join(tempRoot, 'live-streams', 'display-1', 'frames');
+    fs.mkdirSync(framesDir, { recursive: true });
+    for (let index = 0; index < 125; index += 1) {
+      const fileName = `frame-${String(index).padStart(6, '0')}.png`;
+      fs.writeFileSync(path.join(framesDir, fileName), '');
     }
+    await (repository as any).pruneFrameDirectory(framesDir, 'png', 120);
+    const files = fs
+      .readdirSync(framesDir)
+      .filter(name => name.startsWith('frame-') && name.endsWith('.png'))
+      .sort();
+    expect(files).toHaveLength(120);
+    expect(files[0]).toBe('frame-000005.png');
+    expect(files.at(-1)).toBe('frame-000124.png');
+    stopRepositoryFlushTimer(repository);
   });
 });

@@ -243,7 +243,7 @@ describe('public chat session TTLs', () => {
     storageManager.cleanup();
   });
 
-  test('keeps email sessions fixed to one hour without sliding expiry', () => {
+  test('keeps email sessions fixed to 24 hours without sliding expiry', () => {
     jest.useFakeTimers();
     const createdAt = new Date('2026-04-01T12:00:00.000Z');
     jest.setSystemTime(createdAt);
@@ -282,6 +282,23 @@ describe('public chat session TTLs', () => {
     expect(validated?.authMode).toBe('api_key');
     expect(validated?.expiresAt).toBe(
       createdAt.getTime() + 30 * 60 * 1000 + PUBLIC_CHAT_SESSION_TTL_MS
+    );
+  });
+
+  test('resolves a public chat session across agent maps when task sessions move to root-agent', () => {
+    const { sessionId } = remoteAccessService.createPublicChatSession(
+      'root-agent',
+      'test-api-key',
+      {
+        workspaceId: 'ws_demo_workspace',
+      } as any
+    );
+
+    expect(remoteAccessService.resolvePublicChatSessionAgentId('workspace-agent', sessionId)).toBe(
+      'root-agent'
+    );
+    expect(remoteAccessService.resolvePublicChatSessionAgentId('root-agent', sessionId)).toBe(
+      'root-agent'
     );
   });
 });

@@ -1441,12 +1441,55 @@ export class StreamStateRepository {
   }
 
   private async pruneFrameDirectory(
-    _framesDir: string,
-    _extension: string,
-    _maxFrames = 600
+    framesDir: string,
+    extension: string,
+    maxFrames = StreamStateRepository.MAX_FRAMES_PER_STREAM
   ): Promise<void> {
-    // Frame retention: keep all captured frames for downstream video generation and auditing.
-    return;
+    if (!framesDir || maxFrames <= 0) {
+      return;
+    }
+
+    try {
+      const entries = await fs.promises.readdir(framesDir, { withFileTypes: true });
+      const frameNames = entries
+        .filter(
+          entry =>
+            entry.isFile() &&
+            entry.name.startsWith('frame-') &&
+            entry.name.endsWith(`.${extension}`)
+        )
+        .map(entry => entry.name)
+        .sort();
+
+      if (frameNames.length <= maxFrames) {
+        return;
+      }
+
+      const toDelete = frameNames.slice(0, frameNames.length - maxFrames);
+      await Promise.all(
+        toDelete.map(name => fs.promises.rm(path.join(framesDir, name), { force: true }))
+      );
+
+      const metadataPath = path.join(framesDir, 'metadata.json');
+      if (fs.existsSync(metadataPath)) {
+        try {
+          const content = await fs.promises.readFile(metadataPath, 'utf-8');
+          const metadata = JSON.parse(content) as Record<string, number>;
+          for (const name of toDelete) {
+            const match = name.match(/frame-(\d+)\.[^.]+$/);
+            if (match?.[1]) {
+              delete metadata[match[1].replace(/^0+/, '') || '0'];
+              delete metadata[match[1]];
+            }
+          }
+          await fs.promises.writeFile(metadataPath, JSON.stringify(metadata, null, 2));
+        } catch {
+          // Best-effort metadata cleanup only.
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️ [StreamStateRepository] Failed to prune frame directory:', error);
+    }
   }
 
   /**

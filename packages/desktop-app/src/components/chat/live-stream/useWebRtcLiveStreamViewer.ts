@@ -30,6 +30,8 @@ import {
   isUsablePeerConnection,
   isWorkspaceRemoteChat,
   waitForIceGatheringComplete,
+  WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
+  WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   WEBRTC_SOFT_RETRY_DELAY_MS,
   WEBRTC_SOFT_RETRY_LIMIT,
 } from './webRtcLiveStreamShared';
@@ -65,6 +67,8 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcClientActive,
   webRtcConnectTimeoutRef,
   webRtcConnectedRef,
+  webRtcInputReliableChannelRef,
+  webRtcInputVolatileChannelRef,
   webRtcInstanceTokenRef,
   webRtcPeerRef,
   webRtcPollTimerRef,
@@ -113,6 +117,18 @@ export const useWebRtcLiveStreamViewer = ({
         window.clearTimeout(webRtcRestartTimerRef.current);
         webRtcRestartTimerRef.current = null;
       }
+      try {
+        webRtcInputReliableChannelRef.current?.close();
+      } catch {
+        // ignore
+      }
+      try {
+        webRtcInputVolatileChannelRef.current?.close();
+      } catch {
+        // ignore
+      }
+      webRtcInputReliableChannelRef.current = null;
+      webRtcInputVolatileChannelRef.current = null;
       webRtcSessionIdRef.current = null;
       webRtcSinceRef.current = 0;
       // The browser/web path can rerender or reconnect without the underlying host
@@ -358,6 +374,65 @@ export const useWebRtcLiveStreamViewer = ({
         iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
       });
       webRtcPeerRef.current = peer;
+      const reliableInputChannel = peer.createDataChannel(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, {
+        ordered: true,
+      });
+      const volatileInputChannel = peer.createDataChannel(WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL, {
+        ordered: false,
+        maxRetransmits: 0,
+      });
+      webRtcInputReliableChannelRef.current = reliableInputChannel;
+      webRtcInputVolatileChannelRef.current = volatileInputChannel;
+
+      const installInputChannelDiagnostics = (
+        label: string,
+        channel: RTCDataChannel,
+        kind: 'reliable' | 'volatile'
+      ) => {
+        channel.onopen = () => {
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            return;
+          }
+          console.log('[WebRTCLiveStreamWindow] Input data channel opened', {
+            label,
+            kind,
+            sessionId,
+            streamId,
+            webrtcSessionId,
+          });
+        };
+        channel.onclose = () => {
+          if (
+            (kind === 'reliable' ? webRtcInputReliableChannelRef : webRtcInputVolatileChannelRef)
+              .current === channel
+          ) {
+            (kind === 'reliable'
+              ? webRtcInputReliableChannelRef
+              : webRtcInputVolatileChannelRef
+            ).current = null;
+          }
+        };
+        channel.onerror = error => {
+          console.warn('[WebRTCLiveStreamWindow] Input data channel error', {
+            label,
+            kind,
+            sessionId,
+            streamId,
+            webrtcSessionId,
+            error,
+          });
+        };
+      };
+      installInputChannelDiagnostics(
+        WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
+        reliableInputChannel,
+        'reliable'
+      );
+      installInputChannelDiagnostics(
+        WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
+        volatileInputChannel,
+        'volatile'
+      );
       let viewerCandidateCount = 0;
       const pendingRemoteIceCandidates: RTCIceCandidateInit[] = [];
 
@@ -735,6 +810,8 @@ export const useWebRtcLiveStreamViewer = ({
     appendScopedAgentId,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
+    webRtcInputReliableChannelRef,
+    webRtcInputVolatileChannelRef,
     webRtcInstanceTokenRef,
     webRtcPeerRef,
     webRtcPollTimerRef,

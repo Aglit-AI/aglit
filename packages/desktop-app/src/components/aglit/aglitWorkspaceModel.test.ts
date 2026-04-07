@@ -48,6 +48,29 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
     expect(workspace.label).toBe('Aglit AI');
   });
 
+  it('preserves the explicit primary assistant id when imported agents are not hydrated yet', () => {
+    const reference = {
+      id: 'ws_cf676e1914e9',
+      slug: 'aglit-workspace',
+      displayName: 'Aglit',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantAgentId: 'ws_cf676e1914e9-aglit-lucas-agent',
+      primaryAssistantName: 'Lucas (Aglit)',
+    };
+
+    const rootAgent = {
+      id: 'root-agent',
+      name: 'Lucas',
+      shortDescription: 'Root assistant.',
+    } as any;
+
+    const [workspace] = createReferenceWorkspaces([reference], [], rootAgent);
+
+    expect(workspace.primaryAssistantAgentId).toBe('ws_cf676e1914e9-aglit-lucas-agent');
+    expect(workspace.primaryAssistantName).toBe('Lucas (Aglit)');
+  });
+
   it('prefers an exact matching reference workspace when one is provided', () => {
     const workspaces = createReferenceWorkspaces(
       [

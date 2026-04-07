@@ -515,7 +515,7 @@ export function RemoteWorkspacePage() {
           headers: { 'x-api-key': publicApiKey },
           body: {
             apiKey: publicApiKey,
-            cryptoEnabled: true,
+            cryptoEnabled: false,
             ...(workspaceReferenceId ? { workspaceId: workspaceReferenceId } : {}),
             ...(deviceId ? { deviceId } : {}),
           },

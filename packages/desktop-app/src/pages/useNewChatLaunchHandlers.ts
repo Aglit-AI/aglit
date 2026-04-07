@@ -175,7 +175,10 @@ export const useNewChatLaunchHandlers = ({
           }
           resetDraftState();
           setCurrentView('chat');
-          navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
+          navigateToRemoteScopedChatSession(resolvedSessionId, {
+            mode: 'text',
+            agentId,
+          });
           refreshRecentConversations();
           void ensureDraftSession();
         } catch (error) {
@@ -253,7 +256,10 @@ export const useNewChatLaunchHandlers = ({
         }
         resetDraftState();
         setCurrentView('chat');
-        navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
+        navigateToRemoteScopedChatSession(resolvedSessionId, {
+          mode: 'text',
+          agentId,
+        });
         refreshRecentConversations();
         void ensureDraftSession();
       } catch (error) {
@@ -308,7 +314,10 @@ export const useNewChatLaunchHandlers = ({
       try {
         const voiceSessionId = await createSession();
         setCurrentView('chat');
-        navigateToRemoteScopedChatSession(voiceSessionId, { mode: 'voice' });
+        navigateToRemoteScopedChatSession(voiceSessionId, {
+          mode: 'voice',
+          agentId,
+        });
         void loadRecentConversations();
       } catch (error) {
         console.error('[NewChatPage] Failed to launch scoped remote voice session:', error);

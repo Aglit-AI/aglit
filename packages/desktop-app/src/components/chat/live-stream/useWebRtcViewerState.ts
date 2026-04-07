@@ -52,6 +52,8 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   const [restartNonce, setRestartNonce] = useState(0);
 
   const webRtcPeerRef = useRef<RTCPeerConnection | null>(null);
+  const webRtcInputReliableChannelRef = useRef<RTCDataChannel | null>(null);
+  const webRtcInputVolatileChannelRef = useRef<RTCDataChannel | null>(null);
   const webRtcPollTimerRef = useRef<number | null>(null);
   const webRtcSessionIdRef = useRef<string | null>(null);
   const webRtcSinceRef = useRef(0);
@@ -221,6 +223,8 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     webRtcConnectTimeoutRef,
     webRtcConnected,
     webRtcConnectedRef,
+    webRtcInputReliableChannelRef,
+    webRtcInputVolatileChannelRef,
     webRtcInstanceTokenRef,
     webRtcPeerRef,
     webRtcPollTimerRef,

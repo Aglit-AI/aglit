@@ -6,6 +6,7 @@ import {
   isRemotePublicChatPagePath,
   isRemoteWorkspacePagePath,
 } from '../config/api';
+import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 
 const REMOTE_SCOPED_VIEWS = new Set<View>(['new-chat', 'home', 'chat']);
 
@@ -120,11 +121,18 @@ export function navigateToRemoteScopedChatSession(
       url.searchParams.set('surface', 'chat');
       url.searchParams.set('sessionId', trimmedSessionId);
       url.searchParams.set('mode', options?.mode === 'voice' ? 'voice' : 'chat');
-      if (typeof options?.agentId === 'string' && options.agentId.trim().length > 0) {
-        url.searchParams.set('agentId', options.agentId.trim());
-      } else {
+      const isWorkspaceScoped =
+        isRemoteWorkspacePagePath(url.pathname) || url.searchParams.has('workspaceId');
+      const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
+      if (!trimmedAgentId) {
         url.searchParams.delete('agentId');
+        return;
       }
+      if (isWorkspaceScoped && trimmedAgentId === ROOT_AGENT_ID) {
+        url.searchParams.delete('agentId');
+        return;
+      }
+      url.searchParams.set('agentId', trimmedAgentId);
     },
     { replace: false }
   );

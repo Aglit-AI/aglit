@@ -35,13 +35,14 @@ function getRemoteScopePrefix(): string | null {
 export function getAssetPath(fileName: string): string {
   const remotePrefix = getRemoteScopePrefix();
 
-  // In remote mode, assets are served under the scope prefix (e.g., /remote-access/user/)
+  // Bundled frontend assets should stay root-relative on remote surfaces so they can be served
+  // directly from the public app origin/CDN instead of flowing through scoped API routes.
   if (remotePrefix) {
     if (!fileName) {
-      return `${remotePrefix}/`;
+      return '/';
     }
     const cleanFileName = fileName.startsWith('/') ? fileName.slice(1) : fileName;
-    return `${remotePrefix}/${cleanFileName}`;
+    return `/${cleanFileName}`;
   }
 
   // In local/desktop mode, resolve against the current location so it works for

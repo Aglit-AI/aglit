@@ -117,7 +117,7 @@ describe('RuntimeAPI.authenticateWithApiKey', () => {
     jest.clearAllMocks();
   });
 
-  test('stores API key when crypto is enabled', async () => {
+  test('does not store API key when crypto is disabled', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse({
         status: 201,
@@ -125,7 +125,7 @@ describe('RuntimeAPI.authenticateWithApiKey', () => {
           authenticated: true,
           requiresApiKey: true,
           sessionId: 'public-session-2',
-          cryptoEnabled: true,
+          cryptoEnabled: false,
         },
       })
     );
@@ -134,7 +134,7 @@ describe('RuntimeAPI.authenticateWithApiKey', () => {
     await api.authenticateWithApiKey('sk_test_123');
 
     expect(setPublicChatAuthSessionId).toHaveBeenCalledWith('public-session-2');
-    expect(storeApiKey).toHaveBeenCalledWith('public-session-2', 'sk_test_123');
+    expect(storeApiKey).not.toHaveBeenCalled();
   });
 });
 
@@ -182,7 +182,7 @@ describe('RuntimeAPI.initSession', () => {
     expect(String(url)).toContain('/remote-access/workspaces/api/chats/init');
     expect(String(url)).toContain('workspaceId=ws_demo_123');
     expect(String(url)).toContain('deviceId=device_demo_123');
-    expect(String(url)).not.toContain('agentId=');
+    expect(String(url)).toContain('agentId=root-agent');
   });
 
   test('public-remote: appends root-agent query param for workspace-scoped overrides', async () => {
@@ -209,6 +209,86 @@ describe('RuntimeAPI.initSession', () => {
     expect(String(url)).toContain('/remote-access/workspaces/api/chats/init');
     expect(String(url)).toContain('workspaceId=ws_demo_123');
     expect(String(url)).toContain('agentId=root-agent');
+  });
+
+  test('public-remote: does not append root-agent query param to workspace provider stream bootstrap', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123&agentId=workspace-agent-1'
+    );
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { success: true, sessionId: 'public-stream-1' },
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'workspace-agent-1' });
+    await api.sendMessage('hello', 'workspace-agent-1', 'session_demo_123');
+
+    const [url] = (global.fetch as jest.Mock).mock.calls.at(-1) ?? [];
+    expect(String(url)).toContain('/remote-access/workspaces/api/chats/stream');
+    expect(String(url)).not.toContain('agentId=root-agent');
+  });
+
+  test('public-remote: does not append root-agent query param to workspace tool execution bootstrap', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123&agentId=workspace-agent-1'
+    );
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { jsonrpc: '2.0', id: '1', result: { _meta: { result: { success: true } } } },
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'workspace-agent-1' });
+    await api.executeTool({ jsonrpc: '2.0', id: '1', params: { name: 'p1_task', arguments: {} } });
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/remote-access/workspaces/api/tools/execute');
+    expect(String(url)).not.toContain('agentId=root-agent');
+  });
+
+  test('public-remote: does not append root-agent query param to workspace auth checks', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123&agentId=root-agent&sessionId=session_demo_123'
+    );
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { authenticated: true, sessionId: 'public-auth-1' },
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
+    await api.checkAuth('session_demo_123');
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/remote-access/workspaces/api/chats/auth');
+    expect(String(url)).toContain('sessionId=session_demo_123');
+    expect(String(url)).not.toContain('agentId=root-agent');
+  });
+
+  test('public-remote: does not append root-agent query param to workspace session event streams', () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123&agentId=root-agent&sessionId=session_demo_123'
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'root-agent' });
+    const url = api.getSessionEventsStreamUrl('session_demo_123', 'root-agent');
+
+    expect(String(url)).toContain(
+      '/remote-access/workspaces/api/chats/session_demo_123/events/stream'
+    );
+    expect(String(url)).not.toContain('agentId=root-agent');
   });
 
   test('public-remote: decrypts workspace-scoped init responses with the public auth session key', async () => {
@@ -341,7 +421,7 @@ describe('RuntimeAPI stream URL routing', () => {
     expect(url).not.toContain('/remote-access/public/api/');
   });
 
-  test('workspace-scoped public links carry explicit root-agent overrides on stream URLs', () => {
+  test('workspace-scoped public links do not carry root-agent overrides on provider stream URLs', () => {
     (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
     window.history.replaceState(
       {},
@@ -354,6 +434,6 @@ describe('RuntimeAPI stream URL routing', () => {
     expect(url).toContain('/remote-access/workspaces/api/chats/stream');
     expect(url).toContain('workspaceId=ws_demo_123');
     expect(url).toContain('deviceId=device_demo_123');
-    expect(url).toContain('agentId=root-agent');
+    expect(url).not.toContain('agentId=root-agent');
   });
 });

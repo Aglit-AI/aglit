@@ -219,7 +219,7 @@ export interface TunnelStatusEvent {
 
 export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
 export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-export const PUBLIC_CHAT_EMAIL_SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour
+export const PUBLIC_CHAT_EMAIL_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const PUBLIC_CHAT_SESSION_OWNER_TTL_MS = PUBLIC_CHAT_SESSION_TTL_MS;
 const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
 const PUBLIC_CHAT_EMAIL_CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -1601,6 +1601,49 @@ export class RemoteAccessService extends EventEmitter {
     });
 
     return null;
+  }
+
+  resolvePublicChatSessionAgentId(
+    preferredAgentId: string | null | undefined,
+    sessionId: string | null | undefined
+  ): string | null {
+    const trimmedSessionId = sessionId?.trim();
+    if (!trimmedSessionId) {
+      return null;
+    }
+
+    const trimmedPreferredAgentId = preferredAgentId?.trim() || null;
+    if (trimmedPreferredAgentId) {
+      const preferredSession = this.validatePublicChatSession(
+        trimmedPreferredAgentId,
+        trimmedSessionId
+      );
+      if (preferredSession) {
+        return trimmedPreferredAgentId;
+      }
+    }
+
+    for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+      if (trimmedPreferredAgentId && agentId === trimmedPreferredAgentId) {
+        continue;
+      }
+      const session = sessionMap.get(trimmedSessionId);
+      if (!session) {
+        continue;
+      }
+      if (session.expiresAt <= Date.now()) {
+        sessionMap.delete(trimmedSessionId);
+        continue;
+      }
+      const now = Date.now();
+      session.lastUsedAt = now;
+      if (session.authMode !== 'email') {
+        session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
+      }
+      return agentId;
+    }
+
+    return trimmedPreferredAgentId;
   }
 
   createPublicChatSessionOwner(agentId: string, sessionId: string): string {

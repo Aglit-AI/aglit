@@ -299,7 +299,11 @@ const resolvePrimaryAssistant = (
 
   return {
     primaryAssistantAgentId:
-      assistantAgent?.id || explicitAgentId || rootAgent?.id || ROOT_AGENT_ID,
+      (matchedExplicitAssistant ? assistantAgent?.id : undefined) ||
+      explicitAgentId ||
+      assistantAgent?.id ||
+      rootAgent?.id ||
+      ROOT_AGENT_ID,
     primaryAssistantName: resolvedAssistantName,
     primaryAssistantShortDescription:
       firstNonEmptyString(

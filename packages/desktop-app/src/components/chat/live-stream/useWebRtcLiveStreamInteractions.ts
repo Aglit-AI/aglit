@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, TouchEvent, WheelEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, PointerEvent, TouchEvent, WheelEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { VisualFrame } from '@aglit-ai/types';
@@ -30,6 +30,8 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   onScrollEvent?: VisualStreamWindowProps['onScrollEvent'];
   sessionId?: string | null;
   streamType: ReturnType<typeof getVisualStreamType>;
+  webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
+  webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
 };
 
@@ -48,6 +50,8 @@ export const useWebRtcLiveStreamInteractions = ({
   onScrollEvent,
   sessionId,
   streamType,
+  webRtcInputReliableChannelRef,
+  webRtcInputVolatileChannelRef,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
   const defaultMode: LiveStreamInteractionMode =
@@ -64,6 +68,16 @@ export const useWebRtcLiveStreamInteractions = ({
   const typeInputRef = useRef<HTMLInputElement | null>(null);
   const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
   const suppressNextClickRef = useRef(false);
+  const hoverFocusedRef = useRef(false);
+  const pointerCaptureRef = useRef<number | null>(null);
+  const pendingMoveFrameRef = useRef<number | null>(null);
+  const pendingMoveEventRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    screenX: number;
+    screenY: number;
+  } | null>(null);
 
   const platformModifierKeys = useMemo(() => {
     const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
@@ -83,7 +97,7 @@ export const useWebRtcLiveStreamInteractions = ({
     agentId: agentId ?? '',
     streamType,
     windowId: browserInteractionWindowId ?? undefined,
-    appId: streamType === 'app' ? (appId ?? undefined) : undefined,
+    appId: appId ?? undefined,
     displayId: desktopDisplayId ?? undefined,
     tabId: typeof browserTabId === 'number' ? browserTabId : undefined,
     screenshotWidth:
@@ -93,6 +107,42 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
+    directInputTransport: {
+      isReady: () =>
+        (webRtcInputReliableChannelRef.current?.readyState === 'open' &&
+          webRtcInputVolatileChannelRef.current?.readyState === 'open') ||
+        webRtcInputReliableChannelRef.current?.readyState === 'open',
+      sendReliable: payload => {
+        const channel = webRtcInputReliableChannelRef.current;
+        if (!channel || channel.readyState !== 'open') {
+          return false;
+        }
+        try {
+          channel.send(JSON.stringify(payload));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      sendVolatile: payload => {
+        const channel =
+          webRtcInputVolatileChannelRef.current?.readyState === 'open'
+            ? webRtcInputVolatileChannelRef.current
+            : webRtcInputReliableChannelRef.current;
+        if (!channel || channel.readyState !== 'open') {
+          return false;
+        }
+        if (channel.bufferedAmount > 64 * 1024) {
+          return false;
+        }
+        try {
+          channel.send(JSON.stringify(payload));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    },
   });
 
   useEffect(() => {
@@ -133,6 +183,45 @@ export const useWebRtcLiveStreamInteractions = ({
         : { width: nextWidth, height: nextHeight }
     );
   }, [webRtcVideoRef]);
+
+  const updateHoverFocus = useCallback(
+    (focused: boolean) => {
+      if (hoverFocusedRef.current === focused) {
+        return;
+      }
+      hoverFocusedRef.current = focused;
+      const channel = webRtcInputReliableChannelRef.current;
+      if (channel && channel.readyState === 'open') {
+        try {
+          channel.send(
+            JSON.stringify({
+              type: 'focus',
+              focused,
+              seq: Date.now(),
+              sentAt: Date.now(),
+              target: {
+                streamType,
+                ...(appId ? { appId } : {}),
+                ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
+                ...(typeof browserTabId === 'number' ? { tabId: browserTabId } : {}),
+                ...(typeof desktopDisplayId === 'number' ? { displayId: desktopDisplayId } : {}),
+              },
+            })
+          );
+        } catch {
+          // ignore transient data channel races
+        }
+      }
+    },
+    [
+      appId,
+      browserInteractionWindowId,
+      browserTabId,
+      desktopDisplayId,
+      streamType,
+      webRtcInputReliableChannelRef,
+    ]
+  );
 
   const convertToVideoCoordinates = useCallback(
     (clientX: number, clientY: number): InteractionCoordinateSet | null => {
@@ -375,6 +464,110 @@ export const useWebRtcLiveStreamInteractions = ({
     [interaction.isReady, isInteractive, triggerInteractionClick]
   );
 
+  const handlePointerEnter = useCallback(() => {
+    if (!isInteractive || !interaction.isReady) {
+      return;
+    }
+    interactiveContainerRef.current?.focus();
+    updateHoverFocus(true);
+  }, [interaction.isReady, isInteractive, updateHoverFocus]);
+
+  const handlePointerLeave = useCallback(() => {
+    if (pointerCaptureRef.current != null) {
+      return;
+    }
+    updateHoverFocus(false);
+  }, [updateHoverFocus]);
+
+  const handlePointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      interactiveContainerRef.current?.focus();
+      updateHoverFocus(true);
+      pointerCaptureRef.current = event.pointerId;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    },
+    [interaction.isReady, isInteractive, updateHoverFocus]
+  );
+
+  const handlePointerUp = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (pointerCaptureRef.current === event.pointerId) {
+        pointerCaptureRef.current = null;
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+      const video = webRtcVideoRef.current;
+      const stillInside = video
+        ? (() => {
+            const rect = video.getBoundingClientRect();
+            return (
+              event.clientX >= rect.left &&
+              event.clientX <= rect.right &&
+              event.clientY >= rect.top &&
+              event.clientY <= rect.bottom
+            );
+          })()
+        : false;
+      updateHoverFocus(stillInside);
+    },
+    [updateHoverFocus, webRtcVideoRef]
+  );
+
+  const flushPendingPointerMove = useCallback(() => {
+    pendingMoveFrameRef.current = null;
+    const pending = pendingMoveEventRef.current;
+    pendingMoveEventRef.current = null;
+    if (!pending || !isInteractive || !interaction.isReady) {
+      return;
+    }
+    void interaction.move({
+      x: pending.x,
+      y: pending.y,
+      coordinateSystem: pending.coordinateSystem,
+    });
+    onMouseEvent?.({
+      x: pending.screenX,
+      y: pending.screenY,
+      button: 0,
+      type: 'mouse_move',
+    });
+  }, [interaction, isInteractive, onMouseEvent]);
+
+  const handlePointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      updateHoverFocus(true);
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        return;
+      }
+      pendingMoveEventRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+        screenX: screen?.x ?? target.x,
+        screenY: screen?.y ?? target.y,
+      };
+      if (pendingMoveFrameRef.current != null) {
+        return;
+      }
+      pendingMoveFrameRef.current = window.requestAnimationFrame(flushPendingPointerMove);
+    },
+    [
+      convertToVideoCoordinates,
+      flushPendingPointerMove,
+      interaction,
+      isInteractive,
+      resolveInteractionPoints,
+      updateHoverFocus,
+    ]
+  );
+
   const handleDoubleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) {
@@ -585,9 +778,21 @@ export const useWebRtcLiveStreamInteractions = ({
     activeTouchGestureRef.current = null;
   }, []);
 
+  useEffect(() => {
+    return () => {
+      updateHoverFocus(false);
+      if (pendingMoveFrameRef.current != null) {
+        window.cancelAnimationFrame(pendingMoveFrameRef.current);
+      }
+    };
+  }, [updateHoverFocus]);
+
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      if (!hoverFocusedRef.current && pointerCaptureRef.current == null) {
         return;
       }
 
@@ -725,6 +930,11 @@ export const useWebRtcLiveStreamInteractions = ({
     handleDoubleClick,
     handleFixedKey,
     handleKeyDown,
+    handlePointerDown,
+    handlePointerEnter,
+    handlePointerLeave,
+    handlePointerMove,
+    handlePointerUp,
     handleReturnKeySubmit,
     handleTouchCancel,
     handleTouchEnd,

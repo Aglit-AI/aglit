@@ -135,7 +135,17 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
   if (!rawLogo || !workspaceId) {
     return null;
   }
-  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId, { logo: rawLogo }));
+  if (
+    /^https?:\/\//i.test(rawLogo) ||
+    rawLogo.startsWith('/') ||
+    rawLogo.startsWith('./') ||
+    rawLogo.startsWith('../')
+  ) {
+    return rawLogo;
+  }
+  return getDesktopLocalPackageResourceUrl(
+    buildWorkspaceReferenceIconPath(workspaceId, { logo: rawLogo })
+  );
 };
 
 const DefaultWorkspaceIcon = ({ className }: { className: string }) => (

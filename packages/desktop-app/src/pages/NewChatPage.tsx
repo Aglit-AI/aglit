@@ -725,6 +725,14 @@ const resolveWorkspaceTaskIconUrl = (
   if (!rawLogo || !workspaceId) {
     return undefined;
   }
+  if (
+    /^https?:\/\//i.test(rawLogo) ||
+    rawLogo.startsWith('/') ||
+    rawLogo.startsWith('./') ||
+    rawLogo.startsWith('../')
+  ) {
+    return rawLogo;
+  }
   return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
 };
 
@@ -1353,13 +1361,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [homeTasks, selectedWorkspace, tasks, workspaceReferenceResources.tasks]
   );
   const openChatViewForSession = React.useCallback(
-    (sessionId?: string, options?: { mode?: 'text' | 'voice'; forceInApp?: boolean }) => {
+    (
+      sessionId?: string,
+      options?: { mode?: 'text' | 'voice'; forceInApp?: boolean; agentId?: string }
+    ) => {
       const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
       const mode = options?.mode === 'voice' ? 'voice' : 'text';
       const forceInApp = options?.forceInApp === true;
+      const targetAgentId =
+        typeof options?.agentId === 'string' && options.agentId.trim().length > 0
+          ? options.agentId.trim()
+          : agentId;
       if (trimmedSessionId) {
         if (isRemoteScopedLocation()) {
-          navigateToRemoteScopedChatSession(trimmedSessionId, { mode });
+          navigateToRemoteScopedChatSession(trimmedSessionId, { mode, agentId: targetAgentId });
           setCurrentView('chat');
           return;
         }
@@ -1371,7 +1386,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           try {
             const currentUrl = new URL(window.location.href);
             currentUrl.searchParams.set('sessionId', trimmedSessionId);
-            currentUrl.searchParams.set('agent', agentId);
+            currentUrl.searchParams.set('agent', targetAgentId);
             currentUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
             const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
             window.history.replaceState({}, '', nextUrl);
@@ -1449,19 +1464,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 });
                 if (taskSessionId) {
                   if (isRemoteWorkspace) {
+                    const taskChatAgentId = primaryAssistantId || agentId;
                     markOptimisticRemoteSessionActive(
                       taskSessionId,
-                      agentId,
+                      taskChatAgentId,
                       taskName || agentDisplayName
                     );
                     console.log('[NewChatPage] Task rail opening chat view', {
                       taskId: resolvedTaskId,
                       taskSessionId,
+                      primaryAssistantId,
+                      fallbackAgentId: agentId,
+                      taskChatAgentId,
                       path: 'remote-scoped-chat',
                     });
                     openChatViewForSession(taskSessionId, {
                       mode: 'text',
                       forceInApp: false,
+                      agentId: taskChatAgentId,
                     });
                   }
                   if (!isRemoteWorkspace) {

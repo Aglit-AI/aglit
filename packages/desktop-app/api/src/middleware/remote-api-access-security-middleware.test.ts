@@ -186,7 +186,30 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
-  it('still blocks unpublished agent when agentId is explicitly provided', async () => {
+  it('allows workspace-scoped root-agent overrides for bootstrap routes', async () => {
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'ws_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
+
+    const { req, res, next } = await invoke({
+      method: 'POST',
+      path: '/tools/execute',
+      originalUrl: '/tools/execute?agentId=root-agent&workspaceId=ws_demo_123',
+      headers: { host: 'demo.aglit.ai' },
+      query: {
+        agentId: 'root-agent',
+        workspaceId: 'ws_demo_123',
+      },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('root-agent');
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
+  it('still blocks unpublished agent when non-workspace agentId is explicitly provided', async () => {
     const { res, next } = await invoke({
       originalUrl: '/?agentId=root-agent&workspaceId=ws_demo_123',
       headers: { host: 'demo.aglit.ai' },
@@ -199,6 +222,27 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.body?.code).toBe('REMOTE_PUBLIC_CHAT_DISABLED');
+  });
+
+  it('allows workspace-scoped primary assistant agentId when explicitly provided', async () => {
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'ws_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
+
+    const { req, res, next } = await invoke({
+      originalUrl: '/?agentId=longitude-labs-agent&workspaceId=ws_demo_123',
+      headers: { host: 'demo.aglit.ai' },
+      query: {
+        agentId: 'longitude-labs-agent',
+        workspaceId: 'ws_demo_123',
+      },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('longitude-labs-agent');
+    expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
   it('does not allow demo fallback on non-demo hosts', async () => {

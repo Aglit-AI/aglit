@@ -18,7 +18,6 @@ import {
 import type { LiveStream } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { apiClient } from '../../../api/api-client';
-import { isRemoteWorkspacePagePath } from '../../../config/api';
 import { useTypedTranslation } from '../../../i18n';
 import {
   deriveStreamTargetHints,
@@ -53,6 +52,8 @@ export {
   resolveOpenStreamState,
   resolvePendingStreamActivation,
 } from './useLiveStreamUIHelpers';
+
+const PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS = 15_000;
 
 interface UseLiveStreamUIOptions {
   initialActiveStreamId?: string | null;
@@ -669,15 +670,10 @@ export function useLiveStreamUI({
       if (isPublicLayout) {
         setStartingPublicDesktopStream(true);
         setPublicDesktopStreamError(null);
-        const isWorkspaceScoped =
-          typeof window !== 'undefined' &&
-          isRemoteWorkspacePagePath(window.location.pathname || '');
-        if (!isWorkspaceScoped) {
-          try {
-            await getRuntimeAPI().checkAuth(targetSessionId);
-          } catch (error) {
-            console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
-          }
+        try {
+          await getRuntimeAPI().checkAuth(targetSessionId);
+        } catch (error) {
+          console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
         }
         requestWebRtcRetryForStream(
           getWebRtcLiveStreamKey(targetSessionId, desktopStream?.streamId ?? 'display-1')
@@ -896,7 +892,7 @@ export function useLiveStreamUI({
         pendingDesktopOpenRef.current = false;
         setDesktopStreamPinned(false);
         showInfo(streamMessages.desktopStreamDidNotStart);
-      }, 7000);
+      }, PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS);
       publicDesktopAutostartSessionRef.current = targetSessionId;
       const started = await startDesktopStream({
         targetSessionId,
@@ -932,7 +928,7 @@ export function useLiveStreamUI({
       if (!pendingDesktopOpenRef.current) return;
       pendingDesktopOpenRef.current = false;
       showInfo(streamMessages.desktopStreamDidNotStart);
-    }, 7000);
+    }, PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS);
     const started = await startDesktopStream({
       targetSessionId,
       reason: 'UI: Open computer stream',

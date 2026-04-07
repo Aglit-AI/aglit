@@ -46,6 +46,9 @@ const isRecoverableUiTaskCollision = (
   reason === 'UI: Run task now' &&
   RECOVERABLE_TASK_ALREADY_RUNNING_PATTERN.test(errorText);
 
+const shouldUseRootAgentForRemoteUiBootstrap = (toolName: TypedToolId): boolean =>
+  toolName === 'p1_task' || toolName === 'p1_chat';
+
 export const isDeferredToolExecutionResult = (result: {
   error?: string;
   raw?: unknown;
@@ -236,9 +239,11 @@ export async function executeTool<
   // For desktop: default to root-agent (custom agents don't have system tools)
   // Note: providedAgentId is intentionally ignored in remote mode for security
   const agentId =
-    isRemoteChatMode && resolvedAgentId
-      ? resolvedAgentId
-      : _providedAgentId?.trim() || 'root-agent';
+    isRemoteChatMode && shouldUseRootAgentForRemoteUiBootstrap(toolName)
+      ? 'root-agent'
+      : isRemoteChatMode && resolvedAgentId
+        ? resolvedAgentId
+        : _providedAgentId?.trim() || 'root-agent';
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 

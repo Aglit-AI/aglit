@@ -30,7 +30,6 @@ import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
 import { BaseRouter } from '../utils/base-router.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { ROOT_AGENT_ID } from '../services/agent/system/root-agent.js';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme.js';
 import {
   AglitReferenceAccess,
@@ -1495,6 +1494,17 @@ export function createRemoteAccessScopedChatRouters(
     }
 
     return persistedResolvedAgentId ?? remoteAccessResolvedAgentId ?? trimmedRequestedAgentId;
+  };
+
+  const resolveScopedPublicDesktopAgentId = (
+    requestedAgentId: string | null | undefined,
+    sessionId: string | null | undefined
+  ): string | null => {
+    const trimmedRequestedAgentId = requestedAgentId?.trim() || null;
+    if (trimmedRequestedAgentId === 'root-agent') {
+      return trimmedRequestedAgentId;
+    }
+    return resolveScopedPublicSessionAgentId(trimmedRequestedAgentId, sessionId);
   };
 
   apiRouter.post(
@@ -3212,7 +3222,7 @@ export function createRemoteAccessScopedChatRouters(
         }
 
         const requestBody = withRemoteTaskRunFocusSuppressed(req.body);
-        const executionAgentId = isTaskToolExecutionRequest(requestBody) ? ROOT_AGENT_ID : agentId;
+        const executionAgentId = agentId;
         const paramsRecord =
           requestBody && typeof requestBody === 'object'
             ? asRecord((requestBody as Record<string, unknown>).params)
@@ -3316,8 +3326,11 @@ export function createRemoteAccessScopedChatRouters(
             typeof responseBody.sessionOwnerToken !== 'string'
           ) {
             try {
+              const ownerAgentId =
+                resolveScopedPublicSessionAgentId(executionAgentId, responseSessionId) ??
+                executionAgentId;
               const ownerToken = getRemoteAccessService().createPublicChatSessionOwner(
-                executionAgentId,
+                ownerAgentId,
                 responseSessionId
               );
               responseBody.sessionOwnerSessionId = responseSessionId;
@@ -3580,7 +3593,7 @@ export function createRemoteAccessScopedChatRouters(
             return;
           }
 
-          const resolvedAgentId = resolveScopedPublicSessionAgentId(agentId, trimmedSessionId);
+          const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
           const targetPath = `/session-live-streams/${encodeURIComponent(resolvedAgentId ?? agentId)}/${encodeURIComponent(trimmedSessionId)}`;
           const targetUrl = `${getMainServerUrl()}${targetPath}`;
 
@@ -3667,7 +3680,7 @@ export function createRemoteAccessScopedChatRouters(
         typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
           ? req.body.agentId.trim()
           : req.agentId;
-      const resolvedAgentId = resolveScopedPublicSessionAgentId(requestedAgentId, sessionId);
+      const resolvedAgentId = resolveScopedPublicDesktopAgentId(requestedAgentId, sessionId);
 
       if (!sessionId) {
         return res.status(400).json({
@@ -3713,7 +3726,7 @@ export function createRemoteAccessScopedChatRouters(
         typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
           ? req.body.agentId.trim()
           : req.agentId;
-      const resolvedAgentId = resolveScopedPublicSessionAgentId(requestedAgentId, sessionId);
+      const resolvedAgentId = resolveScopedPublicDesktopAgentId(requestedAgentId, sessionId);
 
       if (!sessionId || !streamId) {
         return res.status(400).json({

@@ -13,6 +13,9 @@ const { TaskSchedulerService } =
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatOrchestratorModule =
   require('../chat/chat-orchestrator-service') as typeof import('../chat/chat-orchestrator-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const chatHistoryModule =
+  require('../chat/chat-history-service') as typeof import('../chat/chat-history-service');
 
 type PrivateTaskSchedulerService = TaskSchedulerService & {
   toolsProviderService: {
@@ -149,6 +152,90 @@ describe('TaskSchedulerService chat task session routing', () => {
       }),
       expect.objectContaining({
         sessionId: 'created-chat-session',
+      })
+    );
+  });
+
+  it('pre-enables auto-approve before the first implicit task chat send', async () => {
+    const service = createService();
+    const setAutoApproveSpy = jest.spyOn(chatOrchestratorModule, 'setSessionAutoApproveTools');
+    const updateSessionAgentModeSpy = jest
+      .spyOn(chatHistoryModule, 'updateSessionAgentMode')
+      .mockResolvedValue();
+
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'task-chat-session',
+          agentId: 'aglit-agle-agent',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'aglit-designer-on-demand',
+      name: 'Aglit Designer Task',
+      trigger: [],
+    } as any;
+
+    const node = {
+      id: 'node-chat-1',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          agent_id: 'aglit-agle-agent',
+          message: 'Run the design task',
+        },
+        metadata: {
+          taskExecution: {
+            autoApproveTools: true,
+          },
+        },
+      },
+    } as any;
+
+    const context = {
+      taskId: 'aglit-designer-on-demand',
+      taskName: 'Aglit Designer Task',
+      runId: 'run-chat-1',
+      sessionId: 'task-aglit-designer-on-demand-run-chat-1',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(setAutoApproveSpy).toHaveBeenCalledWith(
+      'task-aglit-designer-on-demand-run-chat-1',
+      true
+    );
+    expect(updateSessionAgentModeSpy).toHaveBeenCalledWith(
+      expect.stringContaining(
+        '/agents/aglit-agle-agent/sessions/task-aglit-designer-on-demand-run-chat-1'
+      ),
+      { autoApproveTools: true }
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      1,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agent_id: 'aglit-agle-agent',
+        create_session_id: 'task-aglit-designer-on-demand-run-chat-1',
+      }),
+      expect.objectContaining({
+        agentId: 'aglit-agle-agent',
+        sessionId: 'hidden',
       })
     );
   });

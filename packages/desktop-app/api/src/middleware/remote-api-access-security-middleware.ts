@@ -610,6 +610,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let usedDemoAgentFallback = false;
 
       let requestedWorkspaceId = extractRequestedWorkspaceId(req);
+      let resolvedWorkspaceAgentId: string | null = null;
+
       if (mode === 'remote-chat' && requestedWorkspaceId) {
         allowRemoteUser = true;
       }
@@ -622,6 +624,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         typeof req.params?.agentId === 'string' && req.params.agentId.trim().length > 0
           ? req.params.agentId.trim()
           : null;
+      if (mode === 'remote-chat' && requestedWorkspaceId) {
+        resolvedWorkspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
+      }
 
       if (mode === 'user-chat') {
         // User chat: First try query param or route param (for Anywhere Access via Cloudflare worker)
@@ -648,7 +653,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         } else if (allowUserChatWithoutAgent) {
           agentId = null;
         } else if (requestedWorkspaceId) {
-          const workspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
+          const workspaceAgentId =
+            resolvedWorkspaceAgentId ??
+            (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
+          resolvedWorkspaceAgentId = workspaceAgentId;
           if (workspaceAgentId) {
             agentId = workspaceAgentId;
             if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
@@ -703,7 +711,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`
           );
         } else if (mode === 'remote-chat' && requestedWorkspaceId) {
-          const workspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
+          const workspaceAgentId =
+            resolvedWorkspaceAgentId ??
+            (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
+          resolvedWorkspaceAgentId = workspaceAgentId;
           if (workspaceAgentId) {
             agentId = workspaceAgentId;
             if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
@@ -746,7 +757,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             } catch (resolveError) {
               if (!agentId && requestedWorkspaceId) {
                 const workspaceAgentId =
-                  await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
+                  resolvedWorkspaceAgentId ??
+                  (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
+                resolvedWorkspaceAgentId = workspaceAgentId;
                 if (workspaceAgentId) {
                   agentId = workspaceAgentId;
                   if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
@@ -827,16 +840,28 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       } else if (requiredType === 'public-chat' || requiredType === 'user-chat') {
         const hasPublicChat = agent?.remotePublicChatEnabled === true;
         const allowDemoPublicChatBypass = requiredType === 'public-chat' && usedDemoAgentFallback;
-        const isWorkspaceCreateChatInitRequest = req.path === '/chats/init' || req.path === '/init';
+        const normalizedRequestPath = typeof req.path === 'string' ? req.path.trim() : '';
+        const isWorkspaceBootstrapRoute =
+          normalizedRequestPath === '/chats/init' ||
+          normalizedRequestPath === '/init' ||
+          normalizedRequestPath === '/chats/stream' ||
+          normalizedRequestPath === '/tools/execute';
+        const explicitWorkspaceAgentOverride =
+          Boolean(requestedWorkspaceId) &&
+          Boolean(resolvedWorkspaceAgentId) &&
+          (explicitQueryAgentId === resolvedWorkspaceAgentId ||
+            explicitParamAgentId === resolvedWorkspaceAgentId);
         const isWorkspaceScopedRootAgentOverride =
           Boolean(requestedWorkspaceId) &&
-          isWorkspaceCreateChatInitRequest &&
+          isWorkspaceBootstrapRoute &&
           agentId === DEMO_AGENT_ID &&
           (explicitQueryAgentId === DEMO_AGENT_ID || explicitParamAgentId === DEMO_AGENT_ID);
         const allowWorkspaceScopedPublicChatBypass =
           requiredType === 'public-chat' &&
           Boolean(requestedWorkspaceId) &&
-          ((!explicitQueryAgentId && !explicitParamAgentId) || isWorkspaceScopedRootAgentOverride);
+          ((!explicitQueryAgentId && !explicitParamAgentId) ||
+            explicitWorkspaceAgentOverride ||
+            isWorkspaceScopedRootAgentOverride);
         let hasUserChat = false;
 
         // For user-chat, check the system-level enableAnywhereAccess setting

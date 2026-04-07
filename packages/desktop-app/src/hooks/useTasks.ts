@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
+import { runtimeAPI } from '../api/runtime-api';
 import { executeTool } from './useToolsAPI';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
@@ -114,6 +115,18 @@ const mergeTaskIntoTaskList = (tasks: readonly Task[] | undefined, nextTask: Tas
 };
 
 const normalizeTask = (task: ApiTask): Task => task;
+
+const isPublicWorkspaceLaunchContext = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
+  if (remoteScope === 'workspace') {
+    return true;
+  }
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  return pathname.startsWith('/remote-access/workspaces');
+};
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const normalizeTaskRun = (run: any): TaskRun => ({
@@ -425,6 +438,10 @@ export function useRunTask() {
         data: result.data,
         raw: result.raw,
       });
+
+      if (launchContext.sessionId && isPublicWorkspaceLaunchContext()) {
+        await runtimeAPI.checkAuth(launchContext.sessionId);
+      }
 
       return {
         success: true,

@@ -199,6 +199,7 @@ export interface InitSessionParams {
 }
 
 const PUBLIC_REMOTE_AGENT_OVERRIDE_ID = 'root-agent';
+const PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS = new Set(['/chats/init']);
 
 export interface InitSessionResponse {
   success: boolean;
@@ -629,18 +630,6 @@ const buildScopedPublicAuthUrl = (requestPath?: string, sessionId?: string | nul
   const requestedSessionId =
     typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId.trim() : null;
   const workspaceId = getRemoteWorkspaceIdFromLocation();
-  const agentId =
-    typeof window !== 'undefined'
-      ? (() => {
-          try {
-            const params = new URLSearchParams(window.location.search);
-            const value = params.get('agentId');
-            return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-          } catch {
-            return null;
-          }
-        })()
-      : null;
   const deviceId =
     typeof window !== 'undefined'
       ? (() => {
@@ -690,13 +679,6 @@ const buildScopedPublicAuthUrl = (requestPath?: string, sessionId?: string | nul
     if (requestedSessionId && !parsed.searchParams.has('sessionId')) {
       parsed.searchParams.set('sessionId', requestedSessionId);
     }
-    if (
-      isWorkspaceScoped &&
-      agentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID &&
-      !parsed.searchParams.has('agentId')
-    ) {
-      parsed.searchParams.set('agentId', agentId);
-    }
     return parsed.toString();
   } catch {
     const searchParams = new URLSearchParams();
@@ -708,9 +690,6 @@ const buildScopedPublicAuthUrl = (requestPath?: string, sessionId?: string | nul
     }
     if (requestedSessionId) {
       searchParams.set('sessionId', requestedSessionId);
-    }
-    if (isWorkspaceScoped && agentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID) {
-      searchParams.set('agentId', agentId);
     }
     const separator = authUrlBase.includes('?') ? '&' : '?';
     const search = searchParams.toString();
@@ -733,6 +712,26 @@ const isWorkspaceScopedAgentOverrideTarget = (path?: string | null): boolean => 
     );
   } catch {
     return currentWorkspaceScoped;
+  }
+};
+
+const isPublicAgentOverrideAllowedPath = (path?: string | null): boolean => {
+  if (!path) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(path, 'http://localhost');
+    return (
+      PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS.has(parsed.pathname) ||
+      Array.from(PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS).some(suffix =>
+        parsed.pathname.endsWith(suffix)
+      )
+    );
+  } catch {
+    return Array.from(PUBLIC_REMOTE_ROOT_AGENT_BOOTSTRAP_PATHS).some(
+      candidate => path === candidate || path.endsWith(candidate)
+    );
   }
 };
 
@@ -764,7 +763,7 @@ const refreshPublicAuthSession = async (
     response = await fetch(authUrl, {
       method: 'POST',
       headers: authHeaders,
-      body: JSON.stringify({ apiKey, cryptoEnabled: true }),
+      body: JSON.stringify({ apiKey, cryptoEnabled: false }),
       credentials: 'include',
     });
   } catch (error) {
@@ -1411,7 +1410,10 @@ export class RuntimeAPI {
         return `${basePath}?agentId=${encodeURIComponent(normalizedAgentId)}`;
       }
       const scopedBasePath =
-        allowPublicAgentOverride && normalizedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+        (allowPublicAgentOverride ||
+          (isWorkspaceScopedPublicRemote() &&
+            normalizedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID)) &&
+        normalizedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID
           ? this.appendAgentIdParam(basePath, normalizedAgentId)
           : this.appendAgentIdParam(basePath, null);
       if (!normalizedAglitReferenceId) {
@@ -1858,7 +1860,7 @@ export class RuntimeAPI {
     const path = this.appendAgentIdParam(basePath);
     const response = await makeRequest<AuthCheckResponse>(this.context, 'POST', path, {
       apiKey,
-      cryptoEnabled: true,
+      cryptoEnabled: false,
     });
     if (response.sessionId) {
       setPublicChatAuthSessionId(response.sessionId);
@@ -1891,21 +1893,15 @@ export class RuntimeAPI {
     }
 
     if (this.context === 'public-remote') {
-      const currentUrlAgentId =
-        typeof window !== 'undefined'
-          ? (() => {
-              try {
-                const params = new URLSearchParams(window.location.search);
-                const value = params.get('agentId');
-                return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-              } catch {
-                return null;
-              }
-            })()
-          : null;
       const overrideAgentId =
-        currentUrlAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID ? currentUrlAgentId : null;
-      if (!overrideAgentId || !isWorkspaceScopedAgentOverrideTarget(path)) {
+        explicitAgentId?.trim() === PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+          ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+          : null;
+      if (
+        !overrideAgentId ||
+        !isWorkspaceScopedAgentOverrideTarget(path) ||
+        !isPublicAgentOverrideAllowedPath(path)
+      ) {
         return path;
       }
 
@@ -2084,7 +2080,10 @@ export class RuntimeAPI {
       // - SSE stream mode when Accept: text/event-stream
       // - JSON ack mode for non-SSE callers (e.g. New Chat composer)
       const basePath = this.getRoutePath(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC);
-      const path = this.appendAgentIdParam(basePath, targetAgentId ?? null);
+      const bootstrapAgentId = isWorkspaceScopedPublicRemote()
+        ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+        : (targetAgentId ?? null);
+      const path = this.appendAgentIdParam(basePath, bootstrapAgentId);
       const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
         this.context,
         'POST',
@@ -2180,7 +2179,10 @@ export class RuntimeAPI {
     // In other contexts, use /agents/{agentId}/tools/execute
     const path = withScopedRemoteWorkspaceContext(
       this.context === 'public-remote'
-        ? '/tools/execute'
+        ? this.appendAgentIdParam(
+            '/tools/execute',
+            isWorkspaceScopedPublicRemote() ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID : resolvedAgentId
+          )
         : `/agents/${encodeURIComponent(resolvedAgentId)}/tools/execute`
     );
 

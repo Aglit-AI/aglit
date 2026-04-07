@@ -22,6 +22,8 @@ export type UseWebRtcLiveStreamViewerOptions = {
   webRtcClientActive: boolean;
   webRtcConnectTimeoutRef: React.MutableRefObject<number | null>;
   webRtcConnectedRef: React.MutableRefObject<boolean>;
+  webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
+  webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcInstanceTokenRef: React.MutableRefObject<number>;
   webRtcPeerRef: React.MutableRefObject<RTCPeerConnection | null>;
   webRtcPollTimerRef: React.MutableRefObject<number | null>;

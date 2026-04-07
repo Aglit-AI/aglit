@@ -253,7 +253,8 @@ export function resolveScopedSecureMediaUrl(url: string | undefined): string | u
 }
 
 const appendSessionOwnerTokenIfNeeded = (path: string): string => {
-  if (getRemoteMediaScope() !== 'public') {
+  const scope = getRemoteMediaScope();
+  if (scope !== 'public' && scope !== 'workspace') {
     return path;
   }
 
@@ -305,9 +306,7 @@ const parseSessionAssetUri = (uri: string): string | undefined => {
 
 async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promise<string | null> {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-  const isWorkspaceScoped =
-    typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname || '');
-  if (!normalizedSessionId || !isRemotePublicChat() || isWorkspaceScoped) {
+  if (!normalizedSessionId || !isRemotePublicChat()) {
     return null;
   }
   const existingToken = getPublicChatSessionOwnerToken(normalizedSessionId);

@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
 import { ListChecks, Loader2, Plus, Send } from 'lucide-react';
@@ -382,16 +383,20 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
         if (!followUpDisabled) {
+          const latestMessage = event.currentTarget.textContent ?? followUpMessage;
+          flushSync(() => {
+            onMessageChange(latestMessage);
+          });
           analyticsService.trackEvent('chat_send_key_submit', {
             session_id: sessionId,
             key: 'enter',
-            message_length: followUpMessage.trim().length,
+            message_length: latestMessage.trim().length,
           });
           onSendClick();
         }
       }
     },
-    [followUpDisabled, followUpMessage, onSendClick, sessionId]
+    [followUpDisabled, followUpMessage, onMessageChange, onSendClick, sessionId]
   );
   const handleCloseQueueDialog = useCallback(() => {
     analyticsService.trackEvent('chat_queue_dialog_closed', {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
@@ -39,6 +39,12 @@ export interface UseVisualStreamInteractionParams {
   screenshotHeight?: number;
   /** Whether interactions are enabled */
   enabled?: boolean;
+  /** Optional direct transport for low-latency WebRTC input */
+  directInputTransport?: {
+    isReady: () => boolean;
+    sendReliable: (payload: Record<string, unknown>) => boolean;
+    sendVolatile: (payload: Record<string, unknown>) => boolean;
+  };
 }
 
 /** Click event parameters */
@@ -96,6 +102,8 @@ export interface KeyParams {
 
 /** Result from the hook */
 export interface UseVisualStreamInteractionResult {
+  /** Send a mouse move event */
+  move: (params: Omit<ClickParams, 'clickType' | 'reason'>) => Promise<void>;
   /** Send a click event */
   click: (params: ClickParams) => Promise<void>;
   /** Send a scroll event */
@@ -170,7 +178,9 @@ export function useVisualStreamInteraction({
   screenshotWidth,
   screenshotHeight,
   enabled = true,
+  directInputTransport,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
+  const directInputSequenceRef = useRef(0);
   const normalizedDisplayId = useMemo(
     () =>
       typeof displayId === 'number' && Number.isFinite(displayId) && displayId > 0
@@ -200,6 +210,104 @@ export function useVisualStreamInteraction({
     }
   }, [enabled, sessionId, agentId, streamType, appId, windowId, tabId]);
 
+  const buildDirectInputTarget = useCallback(
+    () => ({
+      streamType,
+      ...(appId ? { appId } : {}),
+      ...(typeof windowId === 'string' && windowId.trim().length > 0
+        ? { windowId: windowId.trim() }
+        : {}),
+      ...(typeof tabId === 'number' && Number.isFinite(tabId) ? { tabId } : {}),
+      ...(normalizedDisplayId !== undefined ? { displayId: normalizedDisplayId } : {}),
+    }),
+    [appId, normalizedDisplayId, streamType, tabId, windowId]
+  );
+
+  const sendDirectInput = useCallback(
+    (transport: 'reliable' | 'volatile', payload: Record<string, unknown>): boolean => {
+      if (!directInputTransport?.isReady()) {
+        return false;
+      }
+      const enrichedPayload = {
+        seq: ++directInputSequenceRef.current,
+        sentAt: Date.now(),
+        target: buildDirectInputTarget(),
+        ...payload,
+      };
+      return transport === 'reliable'
+        ? directInputTransport.sendReliable(enrichedPayload)
+        : directInputTransport.sendVolatile(enrichedPayload);
+    },
+    [buildDirectInputTarget, directInputTransport]
+  );
+
+  const move = useCallback(
+    async ({
+      x,
+      y,
+      coordinateSystem = streamType === 'browser' ? 'viewport' : 'window',
+    }: Omit<ClickParams, 'clickType' | 'reason'>) => {
+      if (!isReady) {
+        return;
+      }
+
+      const normalizedX = Math.round(x);
+      const normalizedY = Math.round(y);
+
+      if (
+        sendDirectInput('volatile', {
+          type: 'move',
+          x: normalizedX,
+          y: normalizedY,
+          coordinateSystem,
+        })
+      ) {
+        return;
+      }
+      if (directInputTransport) {
+        return;
+      }
+
+      if (streamType === 'browser') {
+        return;
+      }
+
+      const startedAt = performance.now();
+      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
+      try {
+        const result = await executeTool({
+          toolName: 'p1_desktop',
+          args: {
+            action: 'move_cursor',
+            appId: resolvedAppId,
+            x: normalizedX,
+            y: normalizedY,
+            initiatedBy: 'user',
+            source: 'user',
+            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
+          },
+          agentId,
+          sessionId,
+          x_aglit_ai_tool_reason: 'UI: User moving cursor on live stream',
+          userInitiated: true,
+        });
+        assertToolExecutionSucceeded(result, 'Desktop move cursor');
+      } finally {
+        logInteractionTiming('desktop move', startedAt, { streamType });
+      }
+    },
+    [
+      agentId,
+      appId,
+      directInputTransport,
+      isReady,
+      normalizedDisplayId,
+      sendDirectInput,
+      sessionId,
+      streamType,
+    ]
+  );
+
   // Click handler using p1_desktop tool
   const click = useCallback(
     async ({ x, y, clickType = 'left', coordinateSystem }: ClickParams) => {
@@ -210,6 +318,18 @@ export function useVisualStreamInteraction({
 
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
+
+      if (
+        sendDirectInput('reliable', {
+          type: 'click',
+          x: normalizedX,
+          y: normalizedY,
+          clickType,
+          coordinateSystem: coordinateSystem ?? (streamType === 'browser' ? 'viewport' : 'window'),
+        })
+      ) {
+        return;
+      }
 
       if (streamType === 'browser') {
         const resolvedWindowId =
@@ -304,6 +424,7 @@ export function useVisualStreamInteraction({
       streamType,
       tabId,
       windowId,
+      sendDirectInput,
     ]
   );
 
@@ -329,6 +450,18 @@ export function useVisualStreamInteraction({
       }
 
       const scrollAmount = Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000);
+
+      if (
+        sendDirectInput('volatile', {
+          type: 'scroll',
+          deltaX,
+          deltaY,
+          ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
+          ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
+        })
+      ) {
+        return;
+      }
 
       if (streamType === 'browser') {
         const resolvedWindowId =
@@ -406,7 +539,7 @@ export function useVisualStreamInteraction({
         });
       }
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
+    [isReady, streamType, appId, windowId, agentId, sessionId, tabId, sendDirectInput]
   );
 
   // Type handler using p1_desktop tool
@@ -414,6 +547,15 @@ export function useVisualStreamInteraction({
     async ({ text, reason }: TypeParams) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
+      if (
+        sendDirectInput('reliable', {
+          type: 'type',
+          text,
+        })
+      ) {
         return;
       }
 
@@ -491,7 +633,7 @@ export function useVisualStreamInteraction({
         });
       }
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
+    [isReady, streamType, appId, windowId, agentId, sessionId, tabId, sendDirectInput]
   );
 
   // Key handler using p1_desktop tool action
@@ -499,6 +641,16 @@ export function useVisualStreamInteraction({
     async ({ key, reason, modifiers }: KeyParams) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
+      if (
+        sendDirectInput('reliable', {
+          type: 'key',
+          key: key.trim(),
+          ...(modifiers ? { modifiers } : {}),
+        })
+      ) {
         return;
       }
 
@@ -541,10 +693,11 @@ export function useVisualStreamInteraction({
         });
       }
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId, normalizedDisplayId]
+    [isReady, streamType, appId, windowId, agentId, sessionId, normalizedDisplayId, sendDirectInput]
   );
 
   return {
+    move,
     click,
     scroll,
     type,

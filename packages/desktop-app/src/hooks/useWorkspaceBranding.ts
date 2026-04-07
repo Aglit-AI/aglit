@@ -68,6 +68,15 @@ const resolveWorkspaceCompanyLogoUrl = (
     return undefined;
   }
 
+  if (
+    /^https?:\/\//i.test(logoValue) ||
+    logoValue.startsWith('/') ||
+    logoValue.startsWith('./') ||
+    logoValue.startsWith('../')
+  ) {
+    return logoValue;
+  }
+
   // Always derive from the same-origin icon proxy endpoint to avoid CORS-tainted canvases.
   const path = buildWorkspaceReferenceIconPath(workspaceId);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';

@@ -3,6 +3,8 @@ import {
   getPublicRuntimeApiKey,
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
+  getRemoteDeviceId,
+  getRemoteWorkspaceIdFromLocation,
   setPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
@@ -77,9 +79,56 @@ class ApiClient {
       (window as any).__AGENT_ID__.trim().length > 0
         ? (window as any).__AGENT_ID__.trim()
         : null);
-    const authPath = `/chats/auth?sessionId=${encodeURIComponent(trimmedSessionId)}${
-      scopedAgentId ? `&agentId=${encodeURIComponent(scopedAgentId)}` : ''
-    }`;
+    const extractWorkspaceContextFromPath = (
+      candidatePath?: string
+    ): { workspaceId: string | null; deviceId: string | null; isWorkspaceScoped: boolean } => {
+      const fallbackWorkspaceId = getRemoteWorkspaceIdFromLocation();
+      const fallbackDeviceId = getRemoteDeviceId();
+      if (!candidatePath || typeof candidatePath !== 'string') {
+        return {
+          workspaceId: fallbackWorkspaceId,
+          deviceId: fallbackDeviceId,
+          isWorkspaceScoped: Boolean(fallbackWorkspaceId),
+        };
+      }
+      try {
+        const parsed = new URL(candidatePath, 'http://localhost');
+        const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || fallbackWorkspaceId;
+        const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
+        const isWorkspaceScoped =
+          parsed.pathname.startsWith('/remote-access/workspaces') || Boolean(workspaceId);
+        return {
+          workspaceId: workspaceId || null,
+          deviceId: deviceId || null,
+          isWorkspaceScoped,
+        };
+      } catch {
+        return {
+          workspaceId: fallbackWorkspaceId,
+          deviceId: fallbackDeviceId,
+          isWorkspaceScoped: Boolean(fallbackWorkspaceId),
+        };
+      }
+    };
+    const workspaceContext = extractWorkspaceContextFromPath(requestPath);
+    const authPath = (() => {
+      const searchParams = new URLSearchParams();
+      searchParams.set('sessionId', trimmedSessionId);
+      if (workspaceContext.workspaceId) {
+        searchParams.set('workspaceId', workspaceContext.workspaceId);
+      }
+      if (workspaceContext.deviceId) {
+        searchParams.set('deviceId', workspaceContext.deviceId);
+      }
+      if (scopedAgentId && !workspaceContext.isWorkspaceScoped) {
+        searchParams.set('agentId', scopedAgentId);
+      }
+      const search = searchParams.toString();
+      if (workspaceContext.isWorkspaceScoped) {
+        return `/remote-access/workspaces/api/chats/auth?${search}`;
+      }
+      return `/chats/auth?${search}`;
+    })();
     const apiKey = getPublicRuntimeApiKey();
     const headers: Record<string, string> = {
       Accept: 'application/json',

@@ -256,7 +256,7 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
         'x-api-key': apiKey,
         ...getRemoteUserAuthHeaders(),
       },
-      body: JSON.stringify({ apiKey, cryptoEnabled: true }),
+      body: JSON.stringify({ apiKey, cryptoEnabled: false }),
       credentials: 'include',
     });
     if (!response.ok) {

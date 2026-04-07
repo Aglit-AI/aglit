@@ -1396,6 +1396,36 @@ export class TaskSchedulerService {
       toolArgs.sessionId = ensuredTaskSessionId;
     }
 
+    if (isChatSendMessage && taskExecution.autoApproveTools && ensuredTaskSessionId) {
+      const preflightChatAgentId =
+        coerceOptionalString(toolArgs.agentId) ??
+        coerceOptionalString(toolArgs.agent_id) ??
+        executionContext.agentId ??
+        'root-agent';
+      const preflightSessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        preflightChatAgentId,
+        'sessions',
+        ensuredTaskSessionId
+      );
+      try {
+        setSessionAutoApproveTools(ensuredTaskSessionId, true);
+        await updateSessionAgentMode(preflightSessionPath, { autoApproveTools: true });
+        this.ensureTaskSessionRegistered(task, context, {
+          agentId: preflightChatAgentId,
+          sessionId: ensuredTaskSessionId,
+          autoApproveTools: true,
+        });
+      } catch (error) {
+        this.appendLog(
+          context,
+          'warn',
+          `Failed to pre-enable chat autopilot for session ${ensuredTaskSessionId}: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+
     if (isNativeOpenUrl) {
       const urlRaw = coerceOptionalString(toolArgs.url);
       if (!urlRaw) {

@@ -21,6 +21,10 @@ interface PackageReferenceRecord {
   teamName?: string;
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   websiteBranding?: unknown;
 }
 
@@ -56,6 +60,10 @@ export interface AglitReferenceAccess {
   teamName?: string;
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   websiteBranding?: AglitWebsiteBranding;
   apiKeyId?: string;
   apiKeyName?: string;
@@ -213,6 +221,14 @@ const toAglitReferenceAccess = (
     record.remoteAccessAllowedEmailPatterns,
     trimOptionalString(record.companyId)
   ),
+  primaryAssistantAgentId: trimOptionalString(record.primaryAssistantAgentId),
+  primaryAssistantName: trimOptionalString(record.primaryAssistantName),
+  primaryAssistantShortDescription: trimOptionalString(record.primaryAssistantShortDescription),
+  primaryAssistantExamplePhrases: Array.isArray(record.primaryAssistantExamplePhrases)
+    ? record.primaryAssistantExamplePhrases
+        .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
+        .filter((entry): entry is string => entry.length > 0)
+    : undefined,
   websiteBranding: normalizeWebsiteBranding(record.websiteBranding),
   apiKeyId: trimOptionalString(apiKeyId),
   apiKeyName: trimOptionalString(apiKeyName),

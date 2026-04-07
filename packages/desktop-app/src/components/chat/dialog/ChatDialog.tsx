@@ -5031,6 +5031,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       <TextChatTimeline
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         agentId={agentId}
+        agentOverride={agent ?? undefined}
         isRequestInFlight={loading}
         userMessageSentCounter={userMessageSentCounter}
         isDialogOpen={isOpen}

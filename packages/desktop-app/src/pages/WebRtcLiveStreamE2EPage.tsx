@@ -1,0 +1,384 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import type { LiveStream } from '@aglit-ai/types';
+
+import { apiClient } from '../api/api-client';
+import { RemoteDesktopWebRtcHostProvider } from '../components/chat/RemoteDesktopWebRtcHost';
+import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
+import { p1_browserTools, p1_desktopTools } from '../generated/tool-client';
+
+type RecordedCall = {
+  tool: 'browser' | 'desktop';
+  reason?: string;
+  args: Record<string, unknown>;
+};
+
+type RecordedMessage = Record<string, unknown>;
+
+type HarnessState = {
+  ready: boolean;
+  reliableMessages: RecordedMessage[];
+  volatileMessages: RecordedMessage[];
+  fallbackCalls: RecordedCall[];
+  signalingLog: Array<{ method: string; path: string }>;
+  reset: () => void;
+  getSnapshot: () => {
+    ready: boolean;
+    reliableMessages: RecordedMessage[];
+    volatileMessages: RecordedMessage[];
+    fallbackCalls: RecordedCall[];
+    signalingLog: Array<{ method: string; path: string }>;
+  };
+};
+
+declare global {
+  interface Window {
+    __AGLIT_WEBRTC_E2E__?: HarnessState;
+  }
+}
+
+const STREAM_SESSION_ID = 'webrtc-e2e-session';
+const STREAM_ID = 'webrtc-e2e-stream';
+const STREAM_WINDOW_ID = '644956165';
+const STREAM_TAB_ID = '644956165';
+
+const TEST_STREAM: LiveStream = {
+  streamId: STREAM_ID,
+  appId: 'com.google.Chrome',
+  appName: 'Google Chrome',
+  windowId: STREAM_WINDOW_ID,
+  tabId: STREAM_TAB_ID,
+  tabName: 'WebRTC E2E Harness',
+  windowName: 'WebRTC E2E Harness',
+  timestamp: Date.now(),
+  createdAt: Date.now(),
+  updatedAt: Date.now(),
+  status: 'running',
+  sessionId: STREAM_SESSION_ID,
+  agentId: 'root-agent',
+  frames: [
+    {
+      type: 'visual',
+      path: 'aglit-ai://session/webrtc-e2e/frame.png',
+      timestamp: Date.now(),
+      captureWidth: 320,
+      captureHeight: 180,
+      viewportWidth: 320,
+      viewportHeight: 180,
+    },
+  ],
+  annotations: [],
+};
+
+class FakeDataChannel {
+  binaryType: BinaryType = 'blob';
+  bufferedAmount = 0;
+  bufferedAmountLowThreshold = 0;
+  id = 1;
+  label: string;
+  maxPacketLifeTime: number | null = null;
+  maxRetransmits: number | null = null;
+  negotiated = false;
+  ordered = true;
+  protocol = '';
+  readyState: RTCDataChannelState = 'connecting';
+  onbufferedamountlow: ((this: RTCDataChannel, ev: Event) => any) | null = null;
+  onclose: ((this: RTCDataChannel, ev: Event) => any) | null = null;
+  onclosing: ((this: RTCDataChannel, ev: Event) => any) | null = null;
+  onerror: ((this: RTCDataChannel, ev: Event) => any) | null = null;
+  onmessage: ((this: RTCDataChannel, ev: MessageEvent) => any) | null = null;
+  onopen: ((this: RTCDataChannel, ev: Event) => any) | null = null;
+  private readonly bucket: RecordedMessage[];
+
+  constructor(label: string, bucket: RecordedMessage[]) {
+    this.label = label;
+    this.bucket = bucket;
+  }
+
+  close(): void {
+    this.readyState = 'closed';
+    this.onclose?.call(this as unknown as RTCDataChannel, new Event('close'));
+  }
+
+  send(data: string | Blob | ArrayBuffer | ArrayBufferView): void {
+    if (typeof data === 'string') {
+      try {
+        this.bucket.push(JSON.parse(data) as RecordedMessage);
+      } catch {
+        this.bucket.push({ raw: data });
+      }
+      return;
+    }
+    this.bucket.push({ raw: String(data) });
+  }
+
+  open(): void {
+    this.readyState = 'open';
+    this.onopen?.call(this as unknown as RTCDataChannel, new Event('open'));
+  }
+
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  dispatchEvent(): boolean {
+    return true;
+  }
+}
+
+class FakeRTCPeerConnection {
+  canTrickleIceCandidates: boolean | null = true;
+  connectionState: RTCPeerConnectionState = 'new';
+  currentLocalDescription: RTCSessionDescription | null = null;
+  currentRemoteDescription: RTCSessionDescription | null = null;
+  iceConnectionState: RTCIceConnectionState = 'new';
+  iceGatheringState: RTCIceGatheringState = 'new';
+  localDescription: RTCSessionDescription | null = null;
+  onconnectionstatechange: ((ev: Event) => any) | null = null;
+  ondatachannel: ((ev: RTCDataChannelEvent) => any) | null = null;
+  onicecandidate: ((ev: RTCPeerConnectionIceEvent) => any) | null = null;
+  onicecandidateerror: ((ev: RTCPeerConnectionIceErrorEvent) => any) | null = null;
+  oniceconnectionstatechange: ((ev: Event) => any) | null = null;
+  onicegatheringstatechange: ((ev: Event) => any) | null = null;
+  onnegotiationneeded: ((ev: Event) => any) | null = null;
+  onsignalingstatechange: ((ev: Event) => any) | null = null;
+  ontrack: ((ev: RTCTrackEvent) => any) | null = null;
+  pendingLocalDescription: RTCSessionDescription | null = null;
+  pendingRemoteDescription: RTCSessionDescription | null = null;
+  remoteDescription: RTCSessionDescription | null = null;
+  sctp: RTCSctpTransport | null = null;
+  signalingState: RTCSignalingState = 'stable';
+  private readonly reliableMessages: RecordedMessage[];
+  private readonly volatileMessages: RecordedMessage[];
+  private readonly channels: FakeDataChannel[] = [];
+
+  constructor(reliableMessages: RecordedMessage[], volatileMessages: RecordedMessage[]) {
+    this.reliableMessages = reliableMessages;
+    this.volatileMessages = volatileMessages;
+  }
+
+  createDataChannel(label: string) {
+    const bucket = label.includes('volatile') ? this.volatileMessages : this.reliableMessages;
+    const channel = new FakeDataChannel(label, bucket);
+    this.channels.push(channel);
+    return channel;
+  }
+
+  async createOffer() {
+    return { type: 'offer', sdp: 'fake-viewer-offer' };
+  }
+
+  async setLocalDescription(description: RTCLocalSessionDescriptionInit | undefined) {
+    this.localDescription = {
+      type: description?.type ?? 'offer',
+      sdp: description?.sdp ?? 'fake-viewer-offer',
+      toJSON: () => ({
+        type: description?.type ?? 'offer',
+        sdp: description?.sdp ?? 'fake-viewer-offer',
+      }),
+    } as RTCSessionDescription;
+    this.iceGatheringState = 'complete';
+    this.onicegatheringstatechange?.(new Event('icegatheringstatechange'));
+    queueMicrotask(() => {
+      this.onicecandidate?.({ candidate: null } as RTCPeerConnectionIceEvent);
+    });
+  }
+
+  async setRemoteDescription(description: RTCSessionDescriptionInit) {
+    this.remoteDescription = {
+      type: description.type,
+      sdp: description.sdp ?? 'fake-answer',
+      toJSON: () => ({ type: description.type, sdp: description.sdp ?? 'fake-answer' }),
+    } as RTCSessionDescription;
+    this.connectionState = 'connected';
+    this.iceConnectionState = 'connected';
+    this.onconnectionstatechange?.(new Event('connectionstatechange'));
+    this.oniceconnectionstatechange?.(new Event('iceconnectionstatechange'));
+    queueMicrotask(() => {
+      for (const channel of this.channels) {
+        channel.open();
+      }
+      const stream =
+        typeof MediaStream !== 'undefined'
+          ? new MediaStream()
+          : ({ id: 'fake-stream' } as MediaStream);
+      this.ontrack?.({ streams: [stream] } as unknown as RTCTrackEvent);
+    });
+  }
+
+  async addIceCandidate(): Promise<void> {}
+  addTrack() {
+    throw new Error('Method not implemented.');
+  }
+  addTransceiver() {
+    return {};
+  }
+  close(): void {
+    this.connectionState = 'closed';
+    this.iceConnectionState = 'closed';
+  }
+  getConfiguration() {
+    return {};
+  }
+  getIdentityAssertion() {
+    return Promise.resolve('');
+  }
+  getLocalStreams() {
+    return [];
+  }
+  getReceivers() {
+    return [];
+  }
+  getRemoteStreams() {
+    return [];
+  }
+  getSenders() {
+    return [];
+  }
+  getStats() {
+    return Promise.resolve(new Map() as RTCStatsReport);
+  }
+  getTransceivers() {
+    return [];
+  }
+  removeTrack(): void {}
+  restartIce(): void {}
+  setConfiguration(): void {}
+  createAnswer() {
+    return Promise.resolve({ type: 'answer', sdp: 'fake-answer' });
+  }
+  setIdentityProvider(): void {}
+}
+
+export function WebRtcLiveStreamE2EPage() {
+  const [ready, setReady] = useState(false);
+  const reliableMessagesRef = useRef<RecordedMessage[]>([]);
+  const volatileMessagesRef = useRef<RecordedMessage[]>([]);
+  const fallbackCallsRef = useRef<RecordedCall[]>([]);
+  const signalingLogRef = useRef<Array<{ method: string; path: string }>>([]);
+
+  const stream = useMemo(() => TEST_STREAM, []);
+
+  useEffect(() => {
+    if (window.__AGLIT_WEBRTC_E2E__) {
+      window.__AGLIT_WEBRTC_E2E__.ready = ready;
+    }
+  }, [ready]);
+
+  useEffect(() => {
+    const originalApiCall = apiClient.call.bind(apiClient);
+    const originalPeer = window.RTCPeerConnection;
+    const originalBrowser = p1_browserTools.browser;
+    const originalDesktop = p1_desktopTools.desktop;
+    let eventPollCount = 0;
+
+    const reset = () => {
+      reliableMessagesRef.current.length = 0;
+      volatileMessagesRef.current.length = 0;
+      fallbackCallsRef.current.length = 0;
+      signalingLogRef.current.length = 0;
+      eventPollCount = 0;
+    };
+
+    (window as any).RTCPeerConnection = class extends FakeRTCPeerConnection {
+      constructor() {
+        super(reliableMessagesRef.current, volatileMessagesRef.current);
+      }
+    };
+
+    (apiClient as any).call = async ({ method, path }: { method: string; path: string }) => {
+      signalingLogRef.current.push({ method, path });
+      if (method === 'POST' && path.endsWith('/remote-desktop/webrtc/sessions')) {
+        return { sessionId: 'fake-webrtc-session' };
+      }
+      if (method === 'POST' && path.includes('/offer')) {
+        return { ok: true };
+      }
+      if (method === 'POST' && path.includes('/ice')) {
+        return { ok: true };
+      }
+      if (method === 'GET' && path.includes('/events?role=viewer')) {
+        if (eventPollCount === 0) {
+          eventPollCount += 1;
+          return {
+            events: [
+              {
+                type: 'answer',
+                timestamp: Date.now(),
+                payload: { sdp: 'fake-answer-sdp' },
+              },
+            ],
+          };
+        }
+        return { events: [] };
+      }
+      if (method === 'DELETE' && path.includes('/remote-desktop/webrtc/sessions/')) {
+        return { ok: true };
+      }
+      return originalApiCall({ method, path } as any);
+    };
+
+    (p1_browserTools as any).browser = async (args: Record<string, unknown>, reason?: string) => {
+      fallbackCallsRef.current.push({ tool: 'browser', args, reason });
+      return { success: true, isError: false };
+    };
+
+    (p1_desktopTools as any).desktop = async (args: Record<string, unknown>, reason?: string) => {
+      fallbackCallsRef.current.push({ tool: 'desktop', args, reason });
+      return { success: true, isError: false };
+    };
+
+    window.__AGLIT_WEBRTC_E2E__ = {
+      ready: false,
+      reliableMessages: reliableMessagesRef.current,
+      volatileMessages: volatileMessagesRef.current,
+      fallbackCalls: fallbackCallsRef.current,
+      signalingLog: signalingLogRef.current,
+      reset,
+      getSnapshot: () => ({
+        ready: window.__AGLIT_WEBRTC_E2E__?.ready ?? false,
+        reliableMessages: [...reliableMessagesRef.current],
+        volatileMessages: [...volatileMessagesRef.current],
+        fallbackCalls: [...fallbackCallsRef.current],
+        signalingLog: [...signalingLogRef.current],
+      }),
+    };
+
+    const timer = window.setTimeout(() => {
+      setReady(true);
+      if (window.__AGLIT_WEBRTC_E2E__) {
+        window.__AGLIT_WEBRTC_E2E__.ready = true;
+      }
+    }, 50);
+
+    return () => {
+      window.clearTimeout(timer);
+      (apiClient as any).call = originalApiCall;
+      (window as any).RTCPeerConnection = originalPeer;
+      (p1_browserTools as any).browser = originalBrowser;
+      (p1_desktopTools as any).desktop = originalDesktop;
+      delete window.__AGLIT_WEBRTC_E2E__;
+    };
+  }, []);
+
+  return (
+    <RemoteDesktopWebRtcHostProvider sessionId={STREAM_SESSION_ID}>
+      <div className="min-h-screen bg-slate-950 p-6 text-slate-100">
+        <div className="mx-auto flex max-w-4xl flex-col gap-4">
+          <header className="space-y-1">
+            <h1 className="text-xl font-semibold">WebRTC Live Stream E2E Harness</h1>
+            <p className="text-sm text-slate-400">
+              Drives the real WebRTC live-stream window with mocked signaling and input channels.
+            </p>
+          </header>
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3">
+            <div className="aspect-video min-h-[360px]">
+              <WebRTCLiveStreamWindow event={stream} variant="full" />
+            </div>
+          </div>
+          <div data-testid="webrtc-e2e-ready" className="text-xs text-slate-400">
+            {ready ? 'ready' : 'booting'}
+          </div>
+        </div>
+      </div>
+    </RemoteDesktopWebRtcHostProvider>
+  );
+}

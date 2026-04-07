@@ -30,6 +30,7 @@ import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteDesktopPage } from './pages/RemoteDesktopPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { RemoteWorkspacePage } from './pages/RemoteWorkspacePage';
+import { WebRtcLiveStreamE2EPage } from './pages/WebRtcLiveStreamE2EPage';
 import { useThemeStore } from './stores/themeStore';
 
 if (typeof window !== 'undefined') {
@@ -51,7 +52,8 @@ const isRemoteWorkspaceMode =
     isWorkspaceScopedPath ||
     ((startupSearchParams.get('surface')?.trim().toLowerCase() === 'home' ||
       hasWorkspaceReferenceId) &&
-      (isRemotePublicChatPagePath(startupPathname) || startupPathname.includes('/remote-access/'))));
+      (isRemotePublicChatPagePath(startupPathname) ||
+        startupPathname.includes('/remote-access/'))));
 if (isRemoteDesktopMode && !chatMode) {
   (window as any).__CHAT_MODE__ = 'user';
   (window as any).__REMOTE_CHAT_SCOPE__ = 'user';
@@ -71,7 +73,12 @@ const shouldTreatAsRemoteChat =
   window.location.pathname.startsWith('/public-') ||
   window.location.pathname.includes('/remote-access') ||
   /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
-if (!isRemoteDesktopMode && !isRemoteWorkspaceMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
+if (
+  !isRemoteDesktopMode &&
+  !isRemoteWorkspaceMode &&
+  !shouldTreatAsRemoteChat &&
+  !isTwoFactorMode
+) {
   delete (window as any).__CHAT_MODE__;
   delete (window as any).__REMOTE_CHAT_SCOPE__;
   delete (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
@@ -99,10 +106,17 @@ const isRemoteChatMode =
   window.location.pathname.includes('/remote-access') ||
   /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
 const isAvatarTestMode = window.location.pathname === '/avatar-test';
+const isWebRtcLiveStreamE2EMode = window.location.pathname === '/e2e/webrtc-live-stream';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
 const MIN_STARTUP_SCREEN_MS =
-  isRemoteDesktopMode || isRemoteWorkspaceMode || isRemoteChatMode || isAvatarTestMode ? 0 : 5000;
+  isRemoteDesktopMode ||
+  isRemoteWorkspaceMode ||
+  isRemoteChatMode ||
+  isAvatarTestMode ||
+  isWebRtcLiveStreamE2EMode
+    ? 0
+    : 5000;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 
@@ -215,6 +229,8 @@ root.render(
       </BrowserRouter>
     ) : isAvatarTestMode ? (
       <AvatarTestPage />
+    ) : isWebRtcLiveStreamE2EMode ? (
+      <WebRtcLiveStreamE2EPage />
     ) : (
       <>
         <WakeWordSummonListener />

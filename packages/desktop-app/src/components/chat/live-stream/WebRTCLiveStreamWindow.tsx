@@ -174,6 +174,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcConnectTimeoutRef,
     webRtcConnected,
     webRtcConnectedRef,
+    webRtcInputReliableChannelRef,
+    webRtcInputVolatileChannelRef,
     webRtcInstanceTokenRef,
     webRtcPeerRef,
     webRtcPollTimerRef,
@@ -197,6 +199,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleDoubleClick,
     handleFixedKey,
     handleKeyDown,
+    handlePointerDown,
+    handlePointerEnter,
+    handlePointerLeave,
+    handlePointerMove,
+    handlePointerUp,
     handleReturnKeySubmit,
     handleTouchCancel,
     handleTouchEnd,
@@ -231,6 +238,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onScrollEvent,
     sessionId,
     streamType,
+    webRtcInputReliableChannelRef,
+    webRtcInputVolatileChannelRef,
     webRtcVideoRef,
   });
 
@@ -267,6 +276,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcClientActive,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
+    webRtcInputReliableChannelRef,
+    webRtcInputVolatileChannelRef,
     webRtcInstanceTokenRef,
     webRtcPeerRef,
     webRtcPollTimerRef,
@@ -511,7 +522,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       streamType={streamType}
       interactiveContainerRef={interactiveContainerRef}
       onClick={isInteractive ? handleClick : undefined}
-      onPointerDown={isInteractive ? () => interactiveContainerRef.current?.focus() : undefined}
+      onPointerDown={isInteractive ? handlePointerDown : undefined}
+      onPointerEnter={isInteractive ? handlePointerEnter : undefined}
+      onPointerLeave={isInteractive ? handlePointerLeave : undefined}
+      onPointerMove={isInteractive ? handlePointerMove : undefined}
+      onPointerUp={isInteractive ? handlePointerUp : undefined}
       onDoubleClick={isInteractive ? handleDoubleClick : undefined}
       onContextMenu={isInteractive ? handleContextMenu : undefined}
       onWheel={isInteractive ? handleWheel : undefined}

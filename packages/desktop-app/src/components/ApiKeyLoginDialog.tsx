@@ -422,7 +422,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               : isApiKeyRemoteMode
                 ? {}
                 : { ...getRemoteUserAuthHeaders() },
-          body: { apiKey: trimmedKey, cryptoEnabled: true },
+          body: { apiKey: trimmedKey, cryptoEnabled: false },
           credentials: 'include',
         });
         setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));

@@ -7,6 +7,8 @@ const ICE_GATHERING_TIMEOUT_MS = 4000;
 export const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
 export const WEBRTC_SOFT_RETRY_DELAY_MS = 900;
 export const WEBRTC_SOFT_RETRY_LIMIT = 3;
+export const WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL = 'aglit-input-reliable';
+export const WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL = 'aglit-input-volatile';
 
 export const isChromeAppId = (value: string): boolean =>
   value.trim().toLowerCase() === CHROME_APP_ID.toLowerCase();
@@ -287,3 +289,90 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
 export const isUsablePeerConnection = (
   peer: RTCPeerConnection | null | undefined
 ): peer is RTCPeerConnection => peer != null && peer.signalingState !== 'closed';
+
+export type WebRtcInputTarget = {
+  streamType: 'desktop' | 'app' | 'browser';
+  appId?: string;
+  windowId?: string;
+  tabId?: number;
+  displayId?: number;
+};
+
+export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'display' | 'screen';
+
+export type WebRtcInputModifiers = {
+  shift?: boolean;
+  control?: boolean;
+  option?: boolean;
+  command?: boolean;
+};
+
+type WebRtcInputMessageBase = {
+  seq: number;
+  sentAt: number;
+  target: WebRtcInputTarget;
+};
+
+export type WebRtcInputFocusMessage = WebRtcInputMessageBase & {
+  type: 'focus';
+  focused: boolean;
+};
+
+export type WebRtcInputMoveMessage = WebRtcInputMessageBase & {
+  type: 'move';
+  x: number;
+  y: number;
+  coordinateSystem: WebRtcInputCoordinateSystem;
+};
+
+export type WebRtcInputClickMessage = WebRtcInputMessageBase & {
+  type: 'click';
+  x: number;
+  y: number;
+  coordinateSystem: WebRtcInputCoordinateSystem;
+  clickType: 'left' | 'right' | 'double';
+};
+
+export type WebRtcInputScrollMessage = WebRtcInputMessageBase & {
+  type: 'scroll';
+  deltaX?: number;
+  deltaY?: number;
+  x?: number;
+  y?: number;
+};
+
+export type WebRtcInputTypeMessage = WebRtcInputMessageBase & {
+  type: 'type';
+  text: string;
+};
+
+export type WebRtcInputKeyMessage = WebRtcInputMessageBase & {
+  type: 'key';
+  key: string;
+  modifiers?: WebRtcInputModifiers;
+};
+
+export type WebRtcInputMessage =
+  | WebRtcInputFocusMessage
+  | WebRtcInputMoveMessage
+  | WebRtcInputClickMessage
+  | WebRtcInputScrollMessage
+  | WebRtcInputTypeMessage
+  | WebRtcInputKeyMessage;
+
+export const isWebRtcInputMessage = (value: unknown): value is WebRtcInputMessage => {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.type !== 'string' ||
+    typeof record.seq !== 'number' ||
+    typeof record.sentAt !== 'number' ||
+    !record.target ||
+    typeof record.target !== 'object'
+  ) {
+    return false;
+  }
+  return true;
+};

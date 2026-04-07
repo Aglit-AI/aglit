@@ -2,6 +2,13 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import apiClient from '../../api/api-client';
 import { getRemoteUserAuthHeaders } from '../../config/api';
+import { p1_browserTools, p1_desktopTools } from '../../generated/tool-client';
+import {
+  WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
+  WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
+  type WebRtcInputMessage,
+  isWebRtcInputMessage,
+} from './live-stream/webRtcLiveStreamShared';
 
 type RemoteDesktopWebRtcRequest = {
   streamId: string;
@@ -53,6 +60,230 @@ const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraint
       },
     },
   }) as MediaStreamConstraints;
+
+const toNumericWindowId = (value: string | undefined): number | undefined => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return undefined;
+  }
+  const normalized = value.trim().replace(/^window:/, '');
+  const parsed = Number.parseInt(normalized, 10);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+const resolveDesktopBrowserTarget = (target: WebRtcInputMessage['target']) => {
+  const normalizedAppId =
+    typeof target.appId === 'string' && target.appId.trim().length > 0 ? target.appId.trim() : '';
+  const numericWindowId = toNumericWindowId(target.windowId);
+
+  if (!normalizedAppId && numericWindowId === undefined) {
+    return null;
+  }
+
+  return {
+    appId: normalizedAppId || 'desktop',
+    ...(numericWindowId !== undefined ? { windowId: numericWindowId } : {}),
+    initiatedBy: 'user',
+    source: 'user',
+  };
+};
+
+const dispatchWebRtcInputMessage = async (
+  message: WebRtcInputMessage,
+  sessionId: string
+): Promise<void> => {
+  const target = message.target;
+  const options = {
+    sessionId,
+    source: 'user' as const,
+    userInitiated: true,
+    userHidden: true,
+    hiddenFromConversation: true,
+  };
+
+  if (message.type === 'focus') {
+    return;
+  }
+
+  if (target.streamType === 'browser') {
+    const resolvedWindowId =
+      typeof target.windowId === 'string' && target.windowId.trim().length > 0
+        ? target.windowId.trim()
+        : typeof target.tabId === 'number'
+          ? String(target.tabId)
+          : undefined;
+    const desktopBrowserTarget = resolveDesktopBrowserTarget(target);
+    if (message.type === 'move' && desktopBrowserTarget) {
+      await p1_desktopTools.desktop(
+        {
+          action: 'move_cursor',
+          ...desktopBrowserTarget,
+          x: message.x,
+          y: message.y,
+        } as any,
+        'UI: WebRTC live-stream browser move cursor',
+        options
+      );
+      return;
+    }
+    if (message.type === 'click') {
+      await p1_browserTools.browser(
+        {
+          action: 'click',
+          x: message.x,
+          y: message.y,
+          clickType: message.clickType,
+          ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
+          ...(typeof target.tabId === 'number' ? { tabId: target.tabId } : {}),
+        } as any,
+        'UI: WebRTC live-stream click',
+        options
+      );
+      return;
+    }
+    if (message.type === 'key' && desktopBrowserTarget) {
+      await p1_desktopTools.desktop(
+        {
+          action: 'key',
+          ...desktopBrowserTarget,
+          key: message.key,
+          ...(message.modifiers ? { modifiers: message.modifiers } : {}),
+        } as any,
+        'UI: WebRTC live-stream browser key press',
+        options
+      );
+      return;
+    }
+    if (message.type === 'scroll') {
+      await p1_browserTools.browser(
+        {
+          action: 'scroll',
+          deltaX: message.deltaX,
+          deltaY: message.deltaY,
+          x: message.x,
+          y: message.y,
+          ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
+          ...(typeof target.tabId === 'number' ? { tabId: target.tabId } : {}),
+        } as any,
+        'UI: WebRTC live-stream scroll',
+        options
+      );
+      return;
+    }
+    if (message.type === 'type') {
+      await p1_browserTools.browser(
+        {
+          action: 'type_text',
+          text: message.text,
+          ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
+          ...(typeof target.tabId === 'number' ? { tabId: target.tabId } : {}),
+        } as any,
+        'UI: WebRTC live-stream type',
+        options
+      );
+      return;
+    }
+    return;
+  }
+
+  const resolvedAppId = target.streamType === 'app' ? (target.appId ?? '') : 'desktop';
+  const numericWindowId = toNumericWindowId(target.windowId);
+  const desktopBaseArgs = {
+    appId: resolvedAppId,
+    ...(typeof target.displayId === 'number' ? { display: target.displayId } : {}),
+    ...(target.streamType === 'app' && numericWindowId !== undefined
+      ? { windowId: numericWindowId }
+      : {}),
+    initiatedBy: 'user',
+    source: 'user',
+  };
+
+  if (message.type === 'move') {
+    await p1_desktopTools.desktop(
+      {
+        action: 'move_cursor',
+        ...desktopBaseArgs,
+        x: message.x,
+        y: message.y,
+      } as any,
+      'UI: WebRTC live-stream move cursor',
+      options
+    );
+    return;
+  }
+  if (message.type === 'click') {
+    await p1_desktopTools.desktop(
+      {
+        action: 'click',
+        ...desktopBaseArgs,
+        x: message.x,
+        y: message.y,
+        clickType: message.clickType,
+        coordinateSystem: message.coordinateSystem,
+      } as any,
+      'UI: WebRTC live-stream click',
+      options
+    );
+    return;
+  }
+  if (message.type === 'scroll') {
+    const primaryDelta =
+      typeof message.deltaY === 'number' && message.deltaY !== 0
+        ? message.deltaY
+        : typeof message.deltaX === 'number'
+          ? message.deltaX
+          : 0;
+    const direction =
+      typeof message.deltaY === 'number' && message.deltaY !== 0
+        ? message.deltaY >= 0
+          ? 'down'
+          : 'up'
+        : typeof message.deltaX === 'number' && message.deltaX !== 0
+          ? message.deltaX >= 0
+            ? 'right'
+            : 'left'
+          : undefined;
+    if (!direction) {
+      return;
+    }
+    await p1_desktopTools.desktop(
+      {
+        action: 'scroll',
+        ...desktopBaseArgs,
+        ...(typeof message.x === 'number' ? { x: message.x } : {}),
+        ...(typeof message.y === 'number' ? { y: message.y } : {}),
+        direction,
+        amount: Math.min(Math.abs(primaryDelta), 1000),
+      } as any,
+      'UI: WebRTC live-stream scroll',
+      options
+    );
+    return;
+  }
+  if (message.type === 'type') {
+    await p1_desktopTools.desktop(
+      {
+        action: 'type',
+        ...desktopBaseArgs,
+        text: message.text,
+      } as any,
+      'UI: WebRTC live-stream type',
+      options
+    );
+    return;
+  }
+  if (message.type === 'key') {
+    await p1_desktopTools.desktop(
+      {
+        action: 'key',
+        ...desktopBaseArgs,
+        key: message.key,
+        ...(message.modifiers ? { modifiers: message.modifiers } : {}),
+      } as any,
+      'UI: WebRTC live-stream key press',
+      options
+    );
+  }
+};
 
 const getErrorSummary = (error: unknown): Record<string, unknown> => {
   if (error instanceof Error) {
@@ -371,6 +602,41 @@ export function RemoteDesktopWebRtcHostProvider({
           if (peer.connectionState === 'closed' || peer.connectionState === 'failed') {
             stopHostForCurrentRequest();
           }
+        };
+
+        peer.ondatachannel = event => {
+          const channel = event.channel;
+          if (
+            channel.label !== WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL &&
+            channel.label !== WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL
+          ) {
+            return;
+          }
+          channel.onmessage = nextEvent => {
+            if (!isCurrentHost()) {
+              return;
+            }
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(String(nextEvent.data ?? 'null'));
+            } catch (error) {
+              console.warn('[RemoteDesktopWebRtcHost] Failed to parse input data channel message', {
+                error,
+                label: channel.label,
+              });
+              return;
+            }
+            if (!isWebRtcInputMessage(parsed)) {
+              return;
+            }
+            void dispatchWebRtcInputMessage(parsed, currentSessionId).catch(error => {
+              console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch input message', {
+                label: channel.label,
+                type: parsed.type,
+                error,
+              });
+            });
+          };
         };
 
         for (const track of displayStream.getTracks()) {

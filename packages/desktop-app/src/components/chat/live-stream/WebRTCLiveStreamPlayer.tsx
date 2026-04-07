@@ -4,11 +4,13 @@ import { useTypedTranslation } from '@/i18n';
 import {
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
   type TouchEvent,
   type WheelEvent,
   memo,
+  useCallback,
   useEffect,
   useState,
 } from 'react';
@@ -44,7 +46,11 @@ type WebRTCLiveStreamPlayerProps = {
   streamType: VisualStreamType;
   interactiveContainerRef: RefObject<HTMLDivElement | null>;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
-  onPointerDown?: () => void;
+  onPointerDown?: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerEnter?: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerLeave?: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerMove?: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerUp?: (event: PointerEvent<HTMLDivElement>) => void;
   onDoubleClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
   onWheel?: (event: WheelEvent<HTMLDivElement>) => void;
@@ -95,6 +101,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   interactiveContainerRef,
   onClick,
   onPointerDown,
+  onPointerEnter,
+  onPointerLeave,
+  onPointerMove,
+  onPointerUp,
   onDoubleClick,
   onContextMenu,
   onWheel,
@@ -135,6 +145,67 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
   }, [lastVisibleFramePath]);
 
+  const handleVideoMeasurement = useCallback(() => {
+    onLoadedMetadata();
+    const video = webRtcVideoRef.current;
+    if (!video) {
+      return;
+    }
+    if (typeof video.play === 'function' && video.paused) {
+      void video.play().catch(() => {
+        // Ignore autoplay races; the next user gesture will recover.
+      });
+    }
+  }, [onLoadedMetadata, webRtcVideoRef]);
+
+  useEffect(() => {
+    if (!webRtcConnected || !webRtcRemoteStream) {
+      return;
+    }
+    const video = webRtcVideoRef.current;
+    if (!video) {
+      return;
+    }
+
+    handleVideoMeasurement();
+    const rafId = window.requestAnimationFrame(() => {
+      handleVideoMeasurement();
+    });
+    const delayedTimer = window.setTimeout(() => {
+      handleVideoMeasurement();
+    }, 120);
+
+    const handleResize = () => {
+      handleVideoMeasurement();
+    };
+
+    video.addEventListener('resize', handleResize);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        handleVideoMeasurement();
+      });
+      observer.observe(video);
+      if (interactiveContainerRef.current) {
+        observer.observe(interactiveContainerRef.current);
+      }
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(delayedTimer);
+      video.removeEventListener('resize', handleResize);
+      observer?.disconnect();
+    };
+  }, [
+    handleVideoMeasurement,
+    interactiveContainerRef,
+    webRtcConnected,
+    webRtcRemoteStream,
+    webRtcVideoRef,
+  ]);
+
   const hostFileContext = {
     agentId: stream.agentId,
     sessionId: stream.sessionId,
@@ -148,6 +219,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   return (
     <div
+      data-testid="webrtc-live-stream-player"
       className={`${containerClasses} ${className ?? ''}`}
       style={{
         ...(isPreview && !borderless
@@ -177,6 +249,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
       <div
         ref={interactiveContainerRef}
+        data-testid="webrtc-live-stream-interactive-container"
         className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={{
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
@@ -194,12 +267,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         {webRtcConnected && webRtcRemoteStream ? (
           <div className="relative flex h-full w-full items-center justify-center p-2">
             <div
+              data-testid="webrtc-live-stream-surface"
               className={`relative inline-flex max-h-full max-w-full items-center justify-center ${
                 isInteractive ? 'cursor-crosshair' : ''
               }`}
               style={isInteractive ? { touchAction: 'none' as const } : undefined}
               onClick={onClick}
               onPointerDown={onPointerDown}
+              onPointerEnter={onPointerEnter}
+              onPointerLeave={onPointerLeave}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
               onDoubleClick={onDoubleClick}
               onContextMenu={onContextMenu}
               onWheel={onWheel}
@@ -210,12 +288,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             >
               <video
                 ref={webRtcVideoRef}
+                data-testid="webrtc-live-stream-video"
                 className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
                 style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
                 muted
                 playsInline
                 autoPlay
-                onLoadedMetadata={onLoadedMetadata}
+                onLoadedMetadata={handleVideoMeasurement}
+                onLoadedData={handleVideoMeasurement}
+                onCanPlay={handleVideoMeasurement}
+                onPlaying={handleVideoMeasurement}
               />
             </div>
           </div>

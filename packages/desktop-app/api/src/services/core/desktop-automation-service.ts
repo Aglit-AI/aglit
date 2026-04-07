@@ -311,6 +311,7 @@ export class DesktopService {
   private readonly activeDesktopStreams = new Set<string>();
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
   private static readonly MIN_FRAME_CAPTURE_INTERVAL_MS = 2000;
+  private static readonly MAX_PERSISTED_LIVE_STREAM_FRAMES = 180;
   private static readonly RECORDING_CAPTURE_INTERVAL_MS = (() => {
     const parsed = Number(process.env.AGLIT_RECORDING_CAPTURE_INTERVAL_MS);
     if (!Number.isNaN(parsed) && Number.isFinite(parsed) && parsed >= 100) {
@@ -1035,6 +1036,8 @@ export class DesktopService {
         // No media - frames were accumulated during the stream
       },
     });
+
+    await this.clearPersistedLiveStreamFrames(agentId, sessionId, streamId, streamType);
   }
 
   /**
@@ -2403,7 +2406,83 @@ export class DesktopService {
       forceFrameBroadcast: metadataForPublish.source === 'user',
     });
 
+    void this.prunePersistedLiveStreamFrames(framesDir);
+
     return { hostPath, timestamp };
+  }
+
+  private async prunePersistedLiveStreamFrames(
+    framesDir: string,
+    maxFrames = DesktopService.MAX_PERSISTED_LIVE_STREAM_FRAMES
+  ): Promise<void> {
+    if (!framesDir || maxFrames <= 0) {
+      return;
+    }
+
+    try {
+      const entries = await fs.promises.readdir(framesDir, { withFileTypes: true });
+      const frameNames = entries
+        .filter(entry => entry.isFile() && entry.name.startsWith('frame-'))
+        .map(entry => entry.name)
+        .sort();
+      if (frameNames.length <= maxFrames) {
+        return;
+      }
+
+      const staleNames = frameNames.slice(0, frameNames.length - maxFrames);
+      await Promise.all(
+        staleNames.map(name => fs.promises.rm(path.join(framesDir, name), { force: true }))
+      );
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to prune persisted live-stream frames:', error);
+    }
+  }
+
+  private getPersistedLiveStreamFramesDir(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    streamType: 'desktop' | 'app'
+  ): string | null {
+    const streamIdStr = String(streamId ?? '');
+    const sanitizedStreamId = this.sanitizeFilenameSegment(streamIdStr, 'stream');
+    const resourceId = streamIdStr.split(':').pop();
+    if (!resourceId) {
+      return null;
+    }
+
+    const baseSegments =
+      streamType === 'desktop'
+        ? ['agents', agentId, 'sessions', sessionId, 'desktop', resourceId]
+        : ['agents', agentId, 'sessions', sessionId, 'app', resourceId];
+
+    return this.storageManager.getFullFilePath(
+      [...baseSegments, 'live-stream', streamType, sanitizedStreamId],
+      { ensureParent: false }
+    );
+  }
+
+  private async clearPersistedLiveStreamFrames(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    streamType: 'desktop' | 'app'
+  ): Promise<void> {
+    const framesDir = this.getPersistedLiveStreamFramesDir(
+      agentId,
+      sessionId,
+      streamId,
+      streamType
+    );
+    if (!framesDir) {
+      return;
+    }
+
+    try {
+      await fs.promises.rm(framesDir, { recursive: true, force: true });
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to clear persisted live-stream frames:', error);
+    }
   }
 
   private buildImageDataUri(format: 'webp' | 'jpeg' | 'png', buffer: Buffer): string {
@@ -4027,9 +4106,14 @@ export class DesktopService {
     }
   }
 
-  private async cleanupFrameDirectory(_framesDir: string, _frameFiles: string[]): Promise<void> {
-    // Preserve frame files so we can re-synthesize longer recordings or debug frame deltas later.
-    return;
+  private async cleanupFrameDirectory(framesDir: string, frameFiles: string[]): Promise<void> {
+    if (!framesDir || frameFiles.length === 0) {
+      return;
+    }
+    await Promise.all(
+      frameFiles.map(fileName => fs.promises.rm(path.join(framesDir, fileName), { force: true }))
+    );
+    await fs.promises.rm(path.join(framesDir, 'metadata.json'), { force: true }).catch(() => {});
   }
 
   /**

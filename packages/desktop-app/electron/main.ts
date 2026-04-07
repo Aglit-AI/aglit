@@ -1312,6 +1312,42 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     return null;
   }
 
+  const getSourcesWithTimeout = async (
+    options: Electron.SourcesOptions,
+    timeoutMs = 4000
+  ): Promise<Electron.DesktopCapturerSource[]> => {
+    const fallbackGetSources = async (): Promise<Electron.DesktopCapturerSource[]> =>
+      await Promise.race([
+        electronDesktopCapturer.getSources(options),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => {
+            reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+        }),
+      ]);
+
+    try {
+      const windowRecordingService =
+        container.resolve<WindowRecordingService>(WindowRecordingService);
+      const queueGetSources = (windowRecordingService as any)?.queueGetSources;
+      if (typeof queueGetSources === 'function') {
+        return await Promise.race([
+          queueGetSources.call(windowRecordingService, options, { disableCache: true }),
+          new Promise<never>((_, reject) => {
+            setTimeout(() => {
+              reject(new Error(`queueGetSources timed out after ${timeoutMs}ms`));
+            }, timeoutMs);
+          }),
+        ]);
+      }
+    } catch {
+      // Fall back to the raw desktopCapturer path below when the shared service
+      // is unavailable during early startup or in reduced Electron contexts.
+    }
+
+    return await fallbackGetSources();
+  };
+
   const streamId = params.streamId.trim();
   if (!streamId) {
     return null;
@@ -1345,7 +1381,7 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     if (!displayId) {
       return null;
     }
-    const sources = await electronDesktopCapturer.getSources({
+    const sources = await getSourcesWithTimeout({
       types: ['screen'],
       thumbnailSize: { width: 0, height: 0 },
       fetchWindowIcons: false,
@@ -1438,7 +1474,7 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       // Best-effort lookup; fall through to desktop capturer matching below.
     }
   }
-  const sources = await electronDesktopCapturer.getSources({
+  const sources = await getSourcesWithTimeout({
     types: ['window'],
     thumbnailSize: { width: 0, height: 0 },
     fetchWindowIcons: false,
@@ -2171,10 +2207,7 @@ if (envPreset === 'development' && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
 
-if (
-  app?.commandLine &&
-  parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false)
-) {
+if (app?.commandLine && parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false)) {
   // Keep Chromium from backgrounding/occluding the renderer when the explicit
   // "disable background throttling" escape hatch is enabled.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -8292,9 +8325,7 @@ if (shouldStartElectronApp) {
           delete responseHeaders['Access-Control-Allow-Headers'];
           delete responseHeaders['Access-Control-Allow-Credentials'];
           const requestOrigin =
-            details.requestHeaders?.Origin ||
-            details.requestHeaders?.origin ||
-            null;
+            details.requestHeaders?.Origin || details.requestHeaders?.origin || null;
           responseHeaders['Access-Control-Allow-Origin'] = [
             requestOrigin || `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
           ];

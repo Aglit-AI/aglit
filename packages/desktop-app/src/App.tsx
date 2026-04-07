@@ -194,6 +194,14 @@ const resolveWorkspaceLogoSrc = (workspaceId?: string, companyLogoUrl?: string):
   if (!rawLogo) {
     return null;
   }
+  if (
+    /^https?:\/\//i.test(rawLogo) ||
+    rawLogo.startsWith('/') ||
+    rawLogo.startsWith('./') ||
+    rawLogo.startsWith('../')
+  ) {
+    return rawLogo;
+  }
   const normalizedReferenceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
   if (!normalizedReferenceId) {
     return null;

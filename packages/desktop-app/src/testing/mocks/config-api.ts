@@ -130,6 +130,19 @@ export const getRemoteSessionClientId = (): string => {
   return stored.remoteSessionClientId;
 };
 
+export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
+  pathname.includes('/remote-access/workspaces');
+
+export const isRemotePublicChatPagePath = (pathname: string): boolean =>
+  pathname.includes('/remote-access/chats');
+
+export const getRemoteWorkspaceIdFromLocation = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return new URLSearchParams(window.location.search).get('workspaceId');
+};
+
 export const isRemoteUserChat = (): boolean => false;
 
 export const setDesktopDirectUrl = (url: string | null | undefined): void => {
