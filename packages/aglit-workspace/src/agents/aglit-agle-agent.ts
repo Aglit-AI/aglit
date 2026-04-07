@@ -5,12 +5,20 @@ import {
   DEFAULT_TERMINAL_PROFILE_IDS,
 } from '@aglit-ai/types';
 
-const AGLE_TOOL_IDS: ToolId[] = ['p1_custom', 'p1_terminal', 'p1_file', 'p1_browser', 'p1_task'];
+const AGLE_TOOL_IDS: ToolId[] = [
+  'p1_chat',
+  'p1_custom',
+  'p1_terminal',
+  'p1_file',
+  'p1_browser',
+  'p1_task',
+];
 
 export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
+  baseAgentId: 'root-agent',
   name: 'Agle',
-  version: 4, // Bump to trigger packaged agent resync
+  version: 5, // Bump to trigger packaged agent resync
   shortDescription:
     'Aglit principal software engineering agent focused on production-grade implementation and rigorous validation.',
   description:
@@ -30,7 +38,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   providerSettings: {
     avatarModel: 'avatar-sample-c',
   },
-  systemPrompt: `You are Agle, Aglit AI's principal software engineer.
+  extendedSystemPrompt: `You are Agle, Aglit AI's principal software engineer.
 
 Primary workspace:
 - ~/Projects/aglit-ai

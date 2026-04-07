@@ -50,6 +50,11 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
       'Run a low-risk product design task in the Aglit workspace assistant context and return concrete design output.',
     agentId: 'aglit-agle-agent',
     categories: ['aglit', 'design', 'on-demand'],
+    autoApproveTools: true,
+    chatArguments: {
+      await_final_message: true,
+      focus: true,
+    },
     message: `Run this product design task:
 1. Produce a concrete design direction for the requested feature or flow.
 2. Return a concise spec including layout notes, copy direction, and acceptance criteria.

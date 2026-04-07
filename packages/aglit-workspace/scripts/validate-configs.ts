@@ -57,6 +57,10 @@ function run(): void {
   assert(gizmoAgent.hidden === false, 'Gizmo engineering agent should be visible (hidden=false).');
   assert(agleAgent.name === 'Agle', 'Agle principal engineering agent should use the name Agle.');
   assert(
+    agleAgent.baseAgentId === 'root-agent',
+    'Agle principal engineering agent should inherit from root-agent.'
+  );
+  assert(
     manifest.primaryAssistantAgentId === 'aglit-agle-agent',
     'Manifest should define aglit-agle-agent as the primary assistant.'
   );
@@ -305,7 +309,7 @@ function run(): void {
     'aglit-session-workflow-mining-on-demand',
   ]);
   const expectedTaskAgentById: Record<string, string> = {
-    'aglit-designer-on-demand': 'root-agent',
+    'aglit-designer-on-demand': 'aglit-agle-agent',
     'aglit-desktop-app-release-on-demand': 'root-agent',
     'aglit-implement-feature-x-on-demand': 'aglit-agle-agent',
     'aglit-cloudflare-past-hour-fix-pr-on-demand': 'aglit-agle-agent',

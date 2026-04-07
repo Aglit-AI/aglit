@@ -18,6 +18,15 @@ export function createOnDemandCreateChatTask(
   input: CreateOnDemandCreateChatTaskInput
 ): AglitTaskTemplate {
   const categories = Array.from(new Set([...(input.categories ?? []), 'on-demand']));
+  const chatArguments = { ...(input.chatArguments ?? {}) };
+
+  if (
+    input.autoApproveTools === true &&
+    chatArguments.enable_autopilot !== true &&
+    chatArguments.enable_agent_mode !== true
+  ) {
+    chatArguments.enable_autopilot = true;
+  }
 
   return {
     id: input.id,
@@ -40,7 +49,7 @@ export function createOnDemandCreateChatTask(
               action: 'send_message',
               agent_id: input.agentId,
               message: input.message,
-              ...(input.chatArguments ?? {}),
+              ...chatArguments,
             },
             metadata: {
               [TASK_EXECUTION_METADATA_KEY]: {
