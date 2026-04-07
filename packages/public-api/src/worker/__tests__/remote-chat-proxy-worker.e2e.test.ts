@@ -176,6 +176,10 @@ const seedPublishedWorkspaceReference = async (
           ? { companyLogoUrl: 'https://www.anthropic.com/favicon.ico' }
           : {}),
         remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+        primaryAssistantAgentId: `${workspaceId}-anthropic-lucas-agent`,
+        primaryAssistantName: 'Claude Workspace Assistant',
+        primaryAssistantShortDescription: 'Use Anthropic workspace tools and tasks.',
+        primaryAssistantExamplePhrases: ['Review this policy', 'Draft a safer prompt'],
       },
     })
   );
@@ -1464,10 +1468,15 @@ describe('Remote chat proxy session sync security', () => {
         expect(url).toContain('workspaceId=aglref_workspace123');
         expect(url).not.toContain('agentId=');
         expect(await request.json()).toEqual({
-          toolName: 'p1_task',
-          args: {
-            action: 'run',
-            taskId: 'ws_aglref_workspace123-demo-task',
+          jsonrpc: '2.0',
+          id: expect.any(String),
+          params: {
+            name: 'p1_task',
+            arguments: {
+              action: 'run',
+              taskId: 'ws_aglref_workspace123-demo-task',
+              x_aglit_ai_tool_reason: 'UI: Run task now',
+            },
           },
         });
         return new Response(JSON.stringify({ sessionId: 'task-session-1' }), {
@@ -1515,6 +1524,7 @@ describe('Remote chat proxy session sync security', () => {
       ASSETS: { fetch: (request: Request) => Promise<Response> };
     };
     await seedSharedWorkspaceDevice(env);
+    await seedPublishedWorkspaceReference(env);
     env.ASSETS = {
       fetch: jest.fn(async (request: Request) => {
         const url = new URL(request.url);
@@ -1533,7 +1543,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const app = createApp();
     const response = await app.request(
-      '/remote-access/workspaces?deviceId=device-shared',
+      '/remote-access/workspaces?deviceId=device-shared&workspaceId=aglref_workspace123',
       {
         method: 'GET',
         headers: {
@@ -1548,12 +1558,63 @@ describe('Remote chat proxy session sync security', () => {
     expect(html).toContain('__REMOTE_CHAT_SCOPE__');
     expect(html).toContain('"workspace"');
     expect(html).not.toContain('__AGLIT_REMOTE_USER_TOKEN__');
+    expect(html).toContain('"workspaceId":"aglref_workspace123"');
+    expect(html).toContain('"slug":"anthropic-aglit"');
+    expect(html).toContain(
+      '"companyLogoUrl":"\\u002fremote-access\\u002fworkspace-branding\\u002flogo?workspaceId=aglref_workspace123"'
+    );
+    expect(html).toContain('"remoteAccessAllowedEmailPatterns":["*@anthropic.com"]');
+    expect(html).toContain('"primaryAssistantAgentId":"aglref_workspace123-anthropic-lucas-agent"');
+    expect(html).toContain('"primaryAssistantName":"Claude Workspace Assistant"');
     expect(html).toContain('href="/favicon.png"');
     expect(html).toContain('src="/logo-icon.png"');
     expect(html).toContain('src="/aglit-splash-screen.mp4"');
     expect(html).toContain('url(/startup-triangle-overlay-vertical.svg)');
     expect(html).not.toContain('/remote-access/workspaces/logo-icon.png');
     expect(html).not.toContain('/remote-access/workspaces/aglit-splash-screen.mp4');
+  });
+
+  it('serves published workspace logos through a cacheable same-origin path', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    await seedPublishedWorkspaceReference(env);
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = typeof input === 'string' ? input : (input as Request).url;
+      if (url === 'https://www.anthropic.com/favicon.ico') {
+        return new Response('png-bytes', {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/png',
+            ETag: '"logo-etag"',
+            'Last-Modified': 'Mon, 01 Jan 2024 00:00:00 GMT',
+          },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://anthropic.aglit.ai/remote-access/workspace-branding/logo?workspaceId=aglref_workspace123',
+        {
+          method: 'GET',
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('png-bytes');
+      expect(response.headers.get('content-type')).toBe('image/png');
+      expect(response.headers.get('cache-control')).toBe(
+        'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800'
+      );
+      expect(response.headers.get('etag')).toBe('"logo-etag"');
+      expect(response.headers.get('last-modified')).toBe('Mon, 01 Jan 2024 00:00:00 GMT');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('passes through workspace email auth requirements without forcing worker auth', async () => {
@@ -1614,8 +1675,12 @@ describe('Remote chat proxy session sync security', () => {
           displayName: 'Anthropic',
           companyId: 'anthropic.com',
           companyName: 'Anthropic',
-          companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
+          companyLogoUrl: '/remote-access/workspace-branding/logo?workspaceId=aglref_workspace123',
           remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+          primaryAssistantAgentId: 'aglref_workspace123-anthropic-lucas-agent',
+          primaryAssistantName: 'Claude Workspace Assistant',
+          primaryAssistantShortDescription: 'Use Anthropic workspace tools and tasks.',
+          primaryAssistantExamplePhrases: ['Review this policy', 'Draft a safer prompt'],
         },
         authenticated: false,
         authMode: 'email',
@@ -1702,8 +1767,12 @@ describe('Remote chat proxy session sync security', () => {
           displayName: 'Anthropic',
           companyId: 'anthropic.com',
           companyName: 'Anthropic',
-          companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
+          companyLogoUrl: '/remote-access/workspace-branding/logo?workspaceId=aglref_workspace123',
           remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+          primaryAssistantAgentId: 'aglref_workspace123-anthropic-lucas-agent',
+          primaryAssistantName: 'Claude Workspace Assistant',
+          primaryAssistantShortDescription: 'Use Anthropic workspace tools and tasks.',
+          primaryAssistantExamplePhrases: ['Review this policy', 'Draft a safer prompt'],
         },
         authenticated: false,
         authMode: 'email',
@@ -1715,6 +1784,77 @@ describe('Remote chat proxy session sync security', () => {
       expect(await env.USER_REGISTRY.get('aglit-reference-by-id:aglref_workspace123', 'text')).toBe(
         'aglit-reference:company:aglit.ai:aglref_workspace123'
       );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('resolves published workspace tunnels directly from the global device registry keyed by device hash', async () => {
+    const env = createEnv();
+    await seedPublishedWorkspaceReference(env, {
+      workspaceId: 'ws_aglit_workspace',
+      ownerUserId: 'google_admin_user',
+      ownerUserEmail: 'allen@aglit.ai',
+    });
+    await seedWorkspaceSubdomain(env, {
+      subdomain: 'aglit',
+      workspaceId: 'ws_aglit_workspace',
+      deviceId: 'device-hash-123',
+    });
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:global:device:device-hash-123',
+      JSON.stringify({
+        deviceId: 'device-hash-123',
+        deviceName: 'Demo Host Mac',
+        tunnelUrl: 'https://device-hash-tunnel.example.com',
+        enabled: true,
+        ownerUserId: 'google_demo_user',
+        ownerEmail: 'allen@aglit.ai',
+        lastUpdated: '2026-04-07T00:00:00.000Z',
+      })
+    );
+
+    const proxiedAuthUrls: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.includes('/chats/auth')) {
+        proxiedAuthUrls.push(url);
+        return new Response(
+          JSON.stringify({
+            authenticated: false,
+            authMode: 'email',
+            requiresApiKey: false,
+            requiresEmail: true,
+          }),
+          {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/workspaces/api/chats/auth?workspaceId=ws_aglit_workspace&deviceId=device-hash-123',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(401);
+      expect(proxiedAuthUrls).toHaveLength(1);
+      expect(proxiedAuthUrls[0]).toContain('https://device-hash-tunnel.example.com');
     } finally {
       fetchSpy.mockRestore();
     }
@@ -1775,8 +1915,12 @@ describe('Remote chat proxy session sync security', () => {
           slug: 'anthropic-aglit',
           displayName: 'Anthropic',
           companyId: 'anthropic.com',
-          companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
+          companyLogoUrl: '/remote-access/workspace-branding/logo?workspaceId=aglref_workspace123',
           remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+          primaryAssistantAgentId: 'aglref_workspace123-anthropic-lucas-agent',
+          primaryAssistantName: 'Claude Workspace Assistant',
+          primaryAssistantShortDescription: 'Use Anthropic workspace tools and tasks.',
+          primaryAssistantExamplePhrases: ['Review this policy', 'Draft a safer prompt'],
         },
       });
     } finally {
@@ -1840,8 +1984,12 @@ describe('Remote chat proxy session sync security', () => {
           slug: 'anthropic-aglit',
           displayName: 'Anthropic',
           companyId: 'anthropic.com',
-          companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
+          companyLogoUrl: '/remote-access/workspace-branding/logo?workspaceId=aglref_workspace123',
           remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+          primaryAssistantAgentId: 'aglref_workspace123-anthropic-lucas-agent',
+          primaryAssistantName: 'Claude Workspace Assistant',
+          primaryAssistantShortDescription: 'Use Anthropic workspace tools and tasks.',
+          primaryAssistantExamplePhrases: ['Review this policy', 'Draft a safer prompt'],
         },
       });
     } finally {
@@ -1902,10 +2050,87 @@ describe('Remote chat proxy session sync security', () => {
           displayName: 'Anthropic',
           companyId: 'anthropic.com',
           companyName: 'Anthropic',
-          companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
+          companyLogoUrl: '/remote-access/workspace-branding/logo?workspaceId=aglref_workspace123',
           remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+          primaryAssistantAgentId: 'aglref_workspace123-anthropic-lucas-agent',
+          primaryAssistantName: 'Claude Workspace Assistant',
+          primaryAssistantShortDescription: 'Use Anthropic workspace tools and tasks.',
+          primaryAssistantExamplePhrases: ['Review this policy', 'Draft a safer prompt'],
         },
       });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('prefers the owner device tunnel over a stale scoped tunnel for published workspaces', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env, {
+      deviceId: 'device-shared',
+      tunnelUrl: 'https://stale-scoped-tunnel.example.com',
+      ownerUserId: 'google_owner_workspace',
+    });
+    await env.USER_TUNNELS.put(
+      'google_owner_workspace',
+      JSON.stringify({
+        userId: 'google_owner_workspace',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://fresh-owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-04-07T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+    await seedPublishedWorkspaceReference(env);
+    await seedWorkspaceSubdomain(env);
+
+    const proxiedAuthUrls: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.includes('/chats/auth')) {
+        proxiedAuthUrls.push(url);
+        return new Response(
+          JSON.stringify({
+            authenticated: false,
+            authMode: 'email',
+            requiresApiKey: false,
+            requiresEmail: true,
+          }),
+          {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://app.aglit.ai/remote-access/workspaces/api/chats/auth?deviceId=device-shared&workspaceId=aglref_workspace123',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(401);
+      expect(proxiedAuthUrls).toHaveLength(1);
+      expect(proxiedAuthUrls[0]).toContain('https://fresh-owner-tunnel.example.com');
+      expect(proxiedAuthUrls[0]).not.toContain('https://stale-scoped-tunnel.example.com');
     } finally {
       fetchSpy.mockRestore();
     }

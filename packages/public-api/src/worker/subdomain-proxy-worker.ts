@@ -356,6 +356,7 @@ const shouldInjectWorkspaceScope = (pathname: string): boolean => {
     return true;
   }
   return (
+    pathname === '/remote-access/workspace-branding/logo' ||
     pathname === '/remote-access/public' ||
     pathname.startsWith('/remote-access/public/') ||
     pathname === '/remote-access/workspaces' ||

@@ -41,7 +41,9 @@ export class WorkspaceSubdomainService {
     if (!normalized) {
       return null;
     }
-    const raw = await this.kv.get(`${FORWARD_KEY_PREFIX}${normalized}`);
+    const raw = await this.kv.get(`${FORWARD_KEY_PREFIX}${normalized}`, {
+      cacheTtlBypass: true,
+    } as any);
     if (!raw) {
       return null;
     }
@@ -57,7 +59,9 @@ export class WorkspaceSubdomainService {
     if (!normalizedWorkspaceId) {
       return null;
     }
-    const subdomain = await this.kv.get(`${REVERSE_KEY_PREFIX}${normalizedWorkspaceId}`);
+    const subdomain = await this.kv.get(`${REVERSE_KEY_PREFIX}${normalizedWorkspaceId}`, {
+      cacheTtlBypass: true,
+    } as any);
     if (!subdomain) {
       let cursor: string | undefined;
       do {
@@ -67,7 +71,9 @@ export class WorkspaceSubdomainService {
           cursor,
         });
         for (const entry of listed.keys) {
-          const raw = await this.kv.get(entry.name);
+          const raw = await this.kv.get(entry.name, {
+            cacheTtlBypass: true,
+          } as any);
           if (!raw) {
             continue;
           }

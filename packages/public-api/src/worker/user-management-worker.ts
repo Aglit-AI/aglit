@@ -337,6 +337,7 @@ const syncDemoSubdomainRegistration = async (
 type ScopedRemoteDeviceListRow = {
   deviceId: string;
   deviceName: string;
+  tunnelUrl?: string;
   enabled?: boolean;
   registeredAt?: string;
   lastSeen?: string;
@@ -518,6 +519,10 @@ const normalizeScopedRemoteDeviceListRow = (
   return {
     deviceId,
     deviceName,
+    tunnelUrl:
+      typeof record.tunnelUrl === 'string' && record.tunnelUrl.trim().length > 0
+        ? record.tunnelUrl.trim()
+        : undefined,
     enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
     registeredAt:
       typeof record.registeredAt === 'string' && record.registeredAt.trim().length > 0
@@ -560,6 +565,63 @@ const normalizeScopedRemoteDeviceListRow = (
         ? record.registeredByRole
         : undefined,
   };
+};
+
+const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
+
+const globalRemoteDeviceKey = (deviceId: string): string =>
+  `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(deviceId.trim())}`;
+
+const upsertGlobalRemoteDevice = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser,
+  device: Pick<
+    DeviceRegistration,
+    | 'deviceId'
+    | 'deviceName'
+    | 'tunnelUrl'
+    | 'enabled'
+    | 'registeredAt'
+    | 'lastSeen'
+    | 'lastUpdated'
+  >
+): Promise<void> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return;
+  }
+
+  const normalizedDeviceId = device.deviceId.trim();
+  const normalizedDeviceName = device.deviceName.trim();
+  const normalizedTunnel = normalizeTunnelOrigin(device.tunnelUrl, env);
+  if (!normalizedDeviceId || !normalizedDeviceName || !normalizedTunnel.origin) {
+    return;
+  }
+
+  await env.SCOPED_REMOTE_DEVICES.put(
+    globalRemoteDeviceKey(normalizedDeviceId),
+    JSON.stringify({
+      deviceId: normalizedDeviceId,
+      deviceName: normalizedDeviceName,
+      tunnelUrl: normalizedTunnel.origin,
+      enabled: device.enabled ?? true,
+      registeredAt: device.registeredAt,
+      lastSeen: device.lastSeen,
+      lastUpdated: device.lastUpdated,
+      ownerUserId: authenticatedUser.id,
+      ownerEmail: authenticatedUser.email.trim().toLowerCase(),
+    })
+  );
+};
+
+const deleteGlobalRemoteDevice = async (env: Env, deviceId: string): Promise<void> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return;
+  }
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return;
+  }
+  await env.SCOPED_REMOTE_DEVICES.delete(globalRemoteDeviceKey(normalizedDeviceId));
 };
 
 const getDeviceSortTimestamp = (device: {
@@ -4340,6 +4402,8 @@ const USER_WORKER_PUBLIC_ROUTES = [
   buildRouteMatcher('PATCH', /^\/remote-access\/workspaces(?:\/.*)?$/),
   buildRouteMatcher('DELETE', /^\/remote-access\/workspaces(?:\/.*)?$/),
   buildRouteMatcher('OPTIONS', /^\/remote-access\/workspaces(?:\/.*)?$/),
+  buildRouteMatcher('GET', /^\/workspace-branding\/logo$/),
+  buildRouteMatcher('HEAD', /^\/workspace-branding\/logo$/),
   buildRouteMatcher('OPTIONS', /^\/session\/sync$/),
   buildRouteMatcher('POST', /^\/session\/sync$/),
   buildRouteMatcher('POST', /^\/create-with-oauth$/),
@@ -8555,6 +8619,7 @@ app.post('/me/devices', requireAuth, async c => {
     }
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
+    await upsertGlobalRemoteDevice(c.env, authenticatedUser, newDevice);
     await syncDemoSubdomainRegistration(c.env, authenticatedUser, record);
 
     return c.json({
@@ -9108,6 +9173,7 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
     await c.env.USER_TUNNELS.put(acting.subject.id, JSON.stringify(record));
     await deleteDemoSubdomainRegistrationByHash(c.env, removedDevice?.deviceId);
     await syncDemoSubdomainRegistration(c.env, acting.subject, record);
+    await deleteGlobalRemoteDevice(c.env, deviceId);
     await deleteScopedRemoteDeviceForUser(c.env, acting.subject, deviceId);
 
     infoLog(`📱 [UserManagement] Removed device ${deviceId} for user ${acting.subject.id}`);
