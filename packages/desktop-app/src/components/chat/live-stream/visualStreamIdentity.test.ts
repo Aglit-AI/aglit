@@ -94,4 +94,21 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
       })
     ).toBe(true);
   });
+
+  it('allows dedicated WebRTC for scoped remote workspace desktop streams', () => {
+    mockNavigator('MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X)');
+    mockWebRtcSupport();
+    (window as any).__CHAT_MODE__ = 'public';
+    expect(
+      shouldUseDedicatedWebRtcVisualStream({
+        variant: 'full',
+        status: 'running',
+        sessionId: 'session-1',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        windowId: 'display:1',
+      })
+    ).toBe(true);
+    delete (window as any).__CHAT_MODE__;
+  });
 });

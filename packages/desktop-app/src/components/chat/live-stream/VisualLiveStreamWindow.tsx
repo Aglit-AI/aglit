@@ -418,7 +418,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Internal mode state - only used in full variant
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
-  const [mode] = useState<LiveStreamInteractionMode>(defaultMode);
+  const mode: LiveStreamInteractionMode = defaultMode;
 
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;

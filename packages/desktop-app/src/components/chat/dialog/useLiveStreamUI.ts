@@ -441,6 +441,30 @@ export function useLiveStreamUI({
     timelineSessionId,
   ]);
 
+  const preferredPublicForegroundStreamId = useMemo(() => {
+    if (!isPublicLayout || !desktopStreamPinned || !activeStream || !preferredPublicVisualStream) {
+      return null;
+    }
+    if (!isDesktopStream(activeStream) || isDesktopStream(preferredPublicVisualStream)) {
+      return null;
+    }
+    if (!isStreamRunning(preferredPublicVisualStream)) {
+      return null;
+    }
+    if (preferredPublicVisualStream.streamId === activeStream.streamId) {
+      return null;
+    }
+    return resolveStreamEntryRecency(preferredPublicVisualStream) >
+      resolveStreamEntryRecency(activeStream)
+      ? preferredPublicVisualStream.streamId
+      : null;
+  }, [
+    activeStream,
+    desktopStreamPinned,
+    isPublicLayout,
+    preferredPublicVisualStream,
+  ]);
+
   useEffect(() => {
     if (!activeStreamId || !activeStream) {
       return;
@@ -465,6 +489,16 @@ export function useLiveStreamUI({
   }, [activeStreamId, desktopStreamPinned, isPublicLayout, publicSelectedVisualStream]);
 
   useEffect(() => {
+    if (!preferredPublicForegroundStreamId) {
+      return;
+    }
+    if (activeStreamId === preferredPublicForegroundStreamId) {
+      return;
+    }
+    setActiveStreamId(preferredPublicForegroundStreamId);
+  }, [activeStreamId, preferredPublicForegroundStreamId]);
+
+  useEffect(() => {
     if (!desktopStreamPinned) {
       return;
     }
@@ -480,6 +514,9 @@ export function useLiveStreamUI({
     if (!desktopStreamPinned) {
       return;
     }
+    if (preferredPublicVisualStream && !isDesktopStream(preferredPublicVisualStream)) {
+      return;
+    }
     if (!desktopStream?.streamId || !isStreamRunning(desktopStream)) {
       return;
     }
@@ -487,7 +524,7 @@ export function useLiveStreamUI({
       return;
     }
     setActiveStreamId(desktopStream.streamId);
-  }, [activeStreamId, desktopStream, desktopStreamPinned]);
+  }, [activeStreamId, desktopStream, desktopStreamPinned, preferredPublicVisualStream]);
 
   useEffect(() => {
     if (windowed && !isWindowWideEnoughForPersistedRestore) {

@@ -30,6 +30,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   onScrollEvent?: VisualStreamWindowProps['onScrollEvent'];
   sessionId?: string | null;
   streamType: ReturnType<typeof getVisualStreamType>;
+  webRtcConnectedRef: React.MutableRefObject<boolean>;
   webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
@@ -50,13 +51,14 @@ export const useWebRtcLiveStreamInteractions = ({
   onScrollEvent,
   sessionId,
   streamType,
+  webRtcConnectedRef,
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
-  const [mode] = useState<LiveStreamInteractionMode>(defaultMode);
+  const mode: LiveStreamInteractionMode = defaultMode;
   const [zoom, setZoom] = useState(1);
   const [showTypePanel, setShowTypePanel] = useState(false);
   const [typeInput, setTypeInput] = useState('');
@@ -109,10 +111,14 @@ export const useWebRtcLiveStreamInteractions = ({
     enabled: isInteractive && hasInteractionContext,
     directInputTransport: {
       isReady: () =>
-        (webRtcInputReliableChannelRef.current?.readyState === 'open' &&
+        webRtcConnectedRef.current &&
+        ((webRtcInputReliableChannelRef.current?.readyState === 'open' &&
           webRtcInputVolatileChannelRef.current?.readyState === 'open') ||
-        webRtcInputReliableChannelRef.current?.readyState === 'open',
+          webRtcInputReliableChannelRef.current?.readyState === 'open'),
       sendReliable: payload => {
+        if (!webRtcConnectedRef.current) {
+          return false;
+        }
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
           return false;
@@ -125,6 +131,9 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       },
       sendVolatile: payload => {
+        if (!webRtcConnectedRef.current) {
+          return false;
+        }
         const channel =
           webRtcInputVolatileChannelRef.current?.readyState === 'open'
             ? webRtcInputVolatileChannelRef.current
