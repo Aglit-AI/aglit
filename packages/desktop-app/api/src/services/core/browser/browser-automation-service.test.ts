@@ -1316,7 +1316,6 @@ describe('BrowserAutomationService browser profile session modes', () => {
 
   it('falls back to desktop execution when the Chrome extension loses the tracked tab', async () => {
     const service = createService();
-    service.shouldUseChromeExtension = jest.fn().mockResolvedValue(true);
     service.buildExtensionControllerMetadata = jest.fn().mockResolvedValue({});
     service.extensionSessions.set('session-1', {
       agentId: 'root-agent',
@@ -1362,6 +1361,60 @@ describe('BrowserAutomationService browser profile session modes', () => {
       'window-42',
       'return 1 + 1'
     );
+  });
+
+  it('prefers an attached electron-automation session over extension tab lookup for numeric window ids', async () => {
+    const service = createService();
+    const evaluate = jest.fn().mockResolvedValue(2);
+    const mainFrame = {
+      evaluate,
+    };
+    service.chromeExtensionService = {
+      listTabs: jest.fn().mockResolvedValue([
+        {
+          id: 2081,
+          index: 0,
+          url: 'https://example.com',
+          title: 'Example',
+          active: true,
+          windowId: 77,
+        },
+      ]),
+      executeJavaScript: jest.fn().mockResolvedValue({
+        success: false,
+        error:
+          'Target browser tab could not be resolved for the requested window. Refusing to fall back to the active tab.',
+      }),
+    };
+    service.extensionSessions.set('session-ext', {
+      agentId: 'root-agent',
+      sessionId: 'session-ext',
+      windowId: '77',
+      browserType: 'chrome',
+      tabId: 2081,
+      browserWindowId: 77,
+    });
+    service.extensionSessionsByTabId.set('2081', 'session-ext');
+    service.getSessionByWindowIdentifier.mockReturnValue({
+      runtime: 'electron-automation',
+      page: {
+        mainFrame: () => mainFrame,
+        frames: () => [mainFrame],
+      },
+      context: {
+        pages: () => [],
+      },
+      lastActivity: 0,
+    });
+
+    const result = await service.executeJavaScript('2081', 'return 1 + 1');
+
+    expect(result).toEqual({
+      success: true,
+      returnValue: 2,
+    });
+    expect(service.chromeExtensionService.executeJavaScript).not.toHaveBeenCalled();
+    expect(evaluate).toHaveBeenCalled();
   });
 
   it('fails Safari coordinate clicks without JS injection fallback', async () => {

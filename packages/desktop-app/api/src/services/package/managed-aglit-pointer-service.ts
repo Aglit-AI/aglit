@@ -1074,13 +1074,9 @@ async function getCurrentOAuthSession(
   return { accessToken };
 }
 
-function prefixManagedToolReferences(
-  value: unknown,
-  originalToolIds: Set<string>,
-  workspaceId: string
-): unknown {
+function prefixManagedToolReferences(value: unknown, originalToolIds: Set<string>): unknown {
   if (Array.isArray(value)) {
-    return value.map(entry => prefixManagedToolReferences(entry, originalToolIds, workspaceId));
+    return value.map(entry => prefixManagedToolReferences(entry, originalToolIds));
   }
 
   if (!value || typeof value !== 'object') {
@@ -1093,13 +1089,13 @@ function prefixManagedToolReferences(
     if ((key === 'toolId' || key === 'tool_id') && typeof entry === 'string') {
       const normalized = entry.trim();
       if (originalToolIds.has(normalized)) {
-        next[key] = buildWorkspaceScopedResourceId(workspaceId, normalized, normalized);
+        next[key] = normalized;
       } else {
         next[key] = entry;
       }
       continue;
     }
-    next[key] = prefixManagedToolReferences(entry, originalToolIds, workspaceId);
+    next[key] = prefixManagedToolReferences(entry, originalToolIds);
   }
   return next;
 }
@@ -1126,21 +1122,17 @@ function toManagedCustomToolRecord(
     originalIdCandidate ?? originalName,
     `tool-${fallbackIndex + 1}`
   );
-  const scopedId = buildWorkspaceScopedResourceId(
-    source.workspaceId,
-    originalId,
-    `tool-${fallbackIndex + 1}`
-  );
+  const managedId = originalId;
 
   const nowIso = new Date().toISOString();
   const metadata = toRecord(toolEnvelope.metadata) ?? {};
-  const managedMetadata = buildManagedSourceMetadata(source, 'custom_tool', originalId, scopedId);
-  const sourceUrl = buildManagedSourceUrl(source, 'custom_tool', originalId, scopedId);
+  const managedMetadata = buildManagedSourceMetadata(source, 'custom_tool', originalId, managedId);
+  const sourceUrl = buildManagedSourceUrl(source, 'custom_tool', originalId, managedId);
   const categories = uniqueStrings([...toStringArray(toolEnvelope.categories), 'Managed']);
 
   const normalizedToolEnvelope: Record<string, unknown> = {
     ...deepClone(toolEnvelope),
-    id: scopedId,
+    id: managedId,
     categories,
     isReadOnly: true,
     metadata: {
@@ -1160,7 +1152,7 @@ function toManagedCustomToolRecord(
       : createdAt;
 
   const record: Record<string, unknown> = {
-    id: scopedId,
+    id: managedId,
     tool: normalizedToolEnvelope,
     createdAt,
     updatedAt,
@@ -1170,7 +1162,7 @@ function toManagedCustomToolRecord(
   };
 
   return {
-    id: scopedId,
+    id: managedId,
     originalId,
     record,
     source,
@@ -1198,11 +1190,7 @@ function toManagedTaskResource(
 
   taskRecord.id = scopedId;
   taskRecord.categories = uniqueStrings([...toStringArray(taskRecord.categories), 'Managed']);
-  taskRecord.sequence = prefixManagedToolReferences(
-    taskRecord.sequence,
-    managedCustomToolIds,
-    source.workspaceId
-  );
+  taskRecord.sequence = prefixManagedToolReferences(taskRecord.sequence, managedCustomToolIds);
   remapTaskAgentReferences(taskRecord, managedAgentIdsByOriginal);
 
   const sourceUrl = buildManagedSourceUrl(source, 'task', originalId, scopedId);
@@ -1372,23 +1360,13 @@ function toManagedAgentResource(
   );
   const clonedAgent = deepClone(rawAgent);
 
-  const toolIds = toStringArray(clonedAgent.toolIds).map(toolId =>
-    managedCustomToolIds.has(toolId)
-      ? buildWorkspaceScopedResourceId(source.workspaceId, toolId, toolId)
-      : toolId
-  );
+  const toolIds = toStringArray(clonedAgent.toolIds);
 
   const toolContext = toRecord(clonedAgent.toolIdToAgentSpecificToolContext) ?? {};
   const remappedContext: Record<string, unknown> = {};
   for (const [toolId, value] of Object.entries(toolContext)) {
-    const mappedToolId = managedCustomToolIds.has(toolId)
-      ? buildWorkspaceScopedResourceId(source.workspaceId, toolId, toolId)
-      : toolId;
-    remappedContext[mappedToolId] = prefixManagedToolReferences(
-      value,
-      managedCustomToolIds,
-      source.workspaceId
-    );
+    const mappedToolId = toolId;
+    remappedContext[mappedToolId] = prefixManagedToolReferences(value, managedCustomToolIds);
   }
 
   const scopedId = buildWorkspaceScopedResourceId(

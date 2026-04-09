@@ -8,13 +8,7 @@ interface BackgroundInputEntry {
   avoidForegroundFallback?: boolean;
 }
 
-const MACOS_BACKGROUND_INPUT: BackgroundInputEntry[] = [
-  {
-    appIds: ['com.meridian.desktop', 'meridian'],
-    actions: ['click', 'type', 'scroll', 'key'],
-    avoidForegroundFallback: true,
-  },
-];
+const MACOS_BACKGROUND_INPUT: BackgroundInputEntry[] = [];
 
 const WINDOWS_BACKGROUND_INPUT: BackgroundInputEntry[] = [
   {
@@ -57,7 +51,7 @@ export const isBackgroundInputAllowed = (options: {
   const platform = options.platform ?? process.platform;
   const entries = BACKGROUND_INPUT_WHITELIST[platform] ?? [];
   if (entries.length === 0) {
-    return BACKGROUND_INPUT_ENABLED && !STRICT_BACKGROUND_WHITELIST;
+    return false;
   }
 
   const candidates = [
@@ -93,6 +87,10 @@ export const shouldAvoidForegroundFallback = (options: {
   action: BackgroundInputAction;
   platform?: NodeJS.Platform;
 }): boolean => {
+  if (!BACKGROUND_INPUT_ENABLED) {
+    return false;
+  }
+
   const platform = options.platform ?? process.platform;
   const entries = BACKGROUND_INPUT_WHITELIST[platform] ?? [];
   if (entries.length === 0) {

@@ -33,6 +33,28 @@ const resolveAttachRuntime = (value: unknown): 'electron-automation' | null => {
   return null;
 };
 
+const withTimeout = async <T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> => {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+  }
+};
+
 @singleton()
 export class AttachDebuggerTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
@@ -163,13 +185,18 @@ export class AttachDebuggerTool extends BaseBrowserTool {
       openInBackground,
       allowElectronRelaunchRecovery: args.allowElectronRelaunchRecovery === true,
     };
+    const attachTimeoutMs = Math.max(5_000, Math.min(timeoutMs, 15_000));
 
     try {
-      const attachedSession = await this.browserService.getOrCreateSession(
-        sessionId,
-        navigationOptions,
-        agentId,
-        targetWindowId
+      const attachedSession = await withTimeout(
+        this.browserService.getOrCreateSession(
+          sessionId,
+          navigationOptions,
+          agentId,
+          targetWindowId
+        ),
+        attachTimeoutMs,
+        'Attach debugger'
       );
 
       let url = '';

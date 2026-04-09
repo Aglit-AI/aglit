@@ -150,6 +150,9 @@ type DesktopWindowAction =
   // Input actions (merged from p1_desktop_input)
   | 'click'
   | 'key'
+  | 'key_press'
+  | 'key_down'
+  | 'key_up'
   | 'type'
   | 'scroll'
   | 'drag'
@@ -1014,6 +1017,27 @@ export class DesktopWindowTool extends BaseDesktopTool {
 
       case 'key': {
         return this.keyTool.execute({ ...args, action: undefined }, context);
+      }
+
+      case 'key_press': {
+        return this.keyTool.execute(
+          { ...args, action: undefined, event: args.event ?? 'press' },
+          context
+        );
+      }
+
+      case 'key_down': {
+        return this.keyTool.execute(
+          { ...args, action: undefined, event: args.event ?? 'down' },
+          context
+        );
+      }
+
+      case 'key_up': {
+        return this.keyTool.execute(
+          { ...args, action: undefined, event: args.event ?? 'up' },
+          context
+        );
       }
 
       case 'type': {

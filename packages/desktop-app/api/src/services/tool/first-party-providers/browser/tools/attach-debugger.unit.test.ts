@@ -120,4 +120,46 @@ describe('AttachDebuggerTool', () => {
       '4312'
     );
   });
+
+  it('fails fast when attach debugger hangs', async () => {
+    jest.useFakeTimers();
+    const getOrCreateSession = jest.fn().mockImplementation(
+      () =>
+        new Promise(() => {
+          // Intentionally never resolves to exercise the timeout guard.
+        })
+    );
+
+    const browserService = {
+      resolveSessionIdForAgent: jest.fn().mockReturnValue(undefined),
+      generateSessionId: jest.fn().mockReturnValue('session-timeout'),
+      getOrCreateSession,
+      getLightweightMetadata: jest.fn(),
+      toSharedPath: jest.fn().mockImplementation((value: string) => value),
+    } as unknown as BrowserService;
+
+    const tool = new AttachDebuggerTool(browserService);
+    const context = { agentId: 'agent-1' } as ToolExecutionContext;
+
+    const runPromise = (tool as any).executeWithBrowser(
+      {
+        action: 'attach_debugger',
+        windowId: '4312',
+        timeout_ms: 6000,
+      },
+      context
+    );
+
+    await jest.advanceTimersByTimeAsync(6000);
+    const runResult = await runPromise;
+
+    expect(getOrCreateSession).toHaveBeenCalledTimes(1);
+    expect(runResult.result.isError).toBe(true);
+    const contentText = (runResult.result.content || [])
+      .filter((item: any) => item.type === 'text')
+      .map((item: any) => item.text)
+      .join('\n');
+    expect(contentText).toContain('Attach debugger failed: Attach debugger timed out after 6000ms');
+    jest.useRealTimers();
+  });
 });
