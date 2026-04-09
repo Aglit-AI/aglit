@@ -27,7 +27,9 @@ function parseJsonObjectFromText(text) {
 
   try {
     return JSON.parse(trimmed);
-  } catch {}
+  } catch {
+    // Fall through to extract the embedded JSON object from mixed output.
+  }
 
   const objectStart = trimmed.indexOf('{');
   const objectEnd = trimmed.lastIndexOf('}');
@@ -46,7 +48,9 @@ function parseJsonValueFromText(text) {
 
   try {
     return JSON.parse(trimmed);
-  } catch {}
+  } catch {
+    // Fall through to extract the embedded JSON object from mixed output.
+  }
 
   const objectStart = trimmed.indexOf('{');
   const objectEnd = trimmed.lastIndexOf('}');

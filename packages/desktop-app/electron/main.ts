@@ -3469,8 +3469,13 @@ const syncMacDemoMode = async (overrides?: {
 }): Promise<{ success: boolean; hidden: boolean; enabled: boolean; error?: string }> => {
   const enabled = await resolveMacDemoModeEnabled(overrides);
 
+  const shouldRestoreFromDemoMode = macDemoModeEnabled || macDemoModeActive;
+
   if (!enabled) {
     macDemoModeEnabled = false;
+    if (!shouldRestoreFromDemoMode) {
+      return { success: true, hidden: false, enabled: false };
+    }
     const restoreResult = await restoreFromMacDemoMode();
     return { ...restoreResult, enabled: false };
   }
