@@ -1,6 +1,9 @@
 import {
+  getMostRecentStream,
+  isPublicLiveStreamHoldActive,
   getPersistedLastLiveStreamId,
   persistLastLiveStreamId,
+  PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
   resolveOpenStreamState,
   resolvePendingStreamActivation,
 } from './useLiveStreamUIHelpers';
@@ -33,5 +36,34 @@ describe('useLiveStreamUI helper logic', () => {
     persistLastLiveStreamId('session-123', 'desktop-1');
     expect(getPersistedLastLiveStreamId('session-123')).toBe('desktop-1');
     expect(getPersistedLastLiveStreamId('session-456')).toBeNull();
+  });
+
+  it('prefers the most recent stream candidate deterministically', () => {
+    const result = getMostRecentStream([
+      { streamId: 'older', updatedAt: 100 } as any,
+      { streamId: 'newer', updatedAt: 200 } as any,
+      { streamId: 'newest', updatedAt: 300 } as any,
+    ]);
+    expect(result?.streamId).toBe('newest');
+  });
+
+  it('treats the held public tool stream as active only during the hold window', () => {
+    const now = 5_000;
+    expect(
+      isPublicLiveStreamHoldActive({
+        activeStreamId: 'browser-1',
+        heldStreamId: 'browser-1',
+        holdUntil: now + PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
+        now,
+      })
+    ).toBe(true);
+    expect(
+      isPublicLiveStreamHoldActive({
+        activeStreamId: 'browser-1',
+        heldStreamId: 'browser-1',
+        holdUntil: now - 1,
+        now,
+      })
+    ).toBe(false);
   });
 });

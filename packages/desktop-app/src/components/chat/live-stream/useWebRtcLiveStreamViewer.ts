@@ -84,7 +84,7 @@ export const useWebRtcLiveStreamViewer = ({
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
   const { hasFocus, isVisible, isIdle } = useRendererCoolingMode(ACTIVE_RECONNECT_IDLE_TIMEOUT_MS);
-  const preferStableFrameFallback = allowFrameFallback && isScopedRemoteChat() && hasVisualFrames;
+  const preferStableFrameFallback = allowFrameFallback && hasVisualFrames && !isScopedRemoteChat();
   const appendScopedAgentId = useCallback(
     (path: string): string => {
       if (!isScopedRemoteChat()) {
@@ -472,6 +472,13 @@ export const useWebRtcLiveStreamViewer = ({
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
         }
+        if (
+          peer.iceConnectionState === 'disconnected' ||
+          peer.iceConnectionState === 'failed' ||
+          peer.iceConnectionState === 'closed'
+        ) {
+          webRtcConnectedRef.current = false;
+        }
         console.log('[WebRTCLiveStreamWindow] ICE connection state changed', {
           sessionId,
           streamId,
@@ -483,6 +490,15 @@ export const useWebRtcLiveStreamViewer = ({
       peer.onconnectionstatechange = () => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
+        }
+        if (peer.connectionState === 'connected') {
+          webRtcConnectedRef.current = true;
+        } else if (
+          peer.connectionState === 'disconnected' ||
+          peer.connectionState === 'failed' ||
+          peer.connectionState === 'closed'
+        ) {
+          webRtcConnectedRef.current = false;
         }
         console.log('[WebRTCLiveStreamWindow] Peer connection state changed', {
           sessionId,

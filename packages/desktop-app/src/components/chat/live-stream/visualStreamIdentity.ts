@@ -2,7 +2,6 @@ import type { LiveStream } from '@aglit-ai/types';
 
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import type { VisualStreamType } from './useVisualStreamInteraction';
-
 export const extractNumericId = (
   id: string | null | undefined,
   options?: { prefix?: string }

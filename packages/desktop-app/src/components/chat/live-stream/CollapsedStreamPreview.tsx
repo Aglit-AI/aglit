@@ -27,8 +27,8 @@ const INNER_WIDTH = PREVIEW_MAX_WIDTH_COMPACT;
 const INNER_HEIGHT = PREVIEW_COMPACT_HEIGHT;
 const DEFAULT_SCALE = 0.5;
 const EMPHASIZED_SCALE = 0.72;
-const DEFAULT_MAX_WIDTH = 240;
-const EMPHASIZED_MAX_WIDTH = 320;
+const DEFAULT_MAX_WIDTH = 220;
+const EMPHASIZED_MAX_WIDTH = 288;
 
 // Inner dimensions - sized to the viewport at the given scale
 
@@ -168,18 +168,6 @@ function resolveCollapsedPreviewEntry(
     return exactEntry;
   }
 
-  const visualCandidates = Object.values(sessionStreams).filter(candidate => {
-    if (!candidate || candidate.streamId === exactEntry.streamId) {
-      return false;
-    }
-    return getRenderableVisualFrames(candidate).length > 0;
-  });
-
-  if (visualCandidates.length === 0) {
-    const crossSessionMatch = resolveCrossSessionPreviewEntry(streamsBySession, exactEntry);
-    return crossSessionMatch ?? exactEntry;
-  }
-
   const hints = deriveStreamTargetHints(undefined, [
     {
       streamId: exactEntry.streamId,
@@ -191,29 +179,25 @@ function resolveCollapsedPreviewEntry(
   ]);
 
   if (hasUniqueStreamTargetTuple(hints)) {
+    const visualCandidates = Object.values(sessionStreams).filter(candidate => {
+      if (!candidate || candidate.streamId === exactEntry.streamId) {
+        return false;
+      }
+      return getRenderableVisualFrames(candidate).length > 0;
+    });
     const tupleMatch = visualCandidates.find(candidate =>
       streamMatchesTargetTuple(candidate, hints)
     );
     if (tupleMatch) {
       return tupleMatch;
     }
-  }
-
-  const normalizedAppId = typeof exactEntry.appId === 'string' ? exactEntry.appId.trim() : '';
-  if (normalizedAppId) {
-    const sameAppCandidate = visualCandidates.find(
-      candidate => candidate.appId === normalizedAppId
-    );
-    if (sameAppCandidate) {
-      return sameAppCandidate;
+    const crossSessionMatch = resolveCrossSessionPreviewEntry(streamsBySession, exactEntry);
+    if (crossSessionMatch) {
+      return crossSessionMatch;
     }
   }
 
-  return (
-    visualCandidates[0] ??
-    resolveCrossSessionPreviewEntry(streamsBySession, exactEntry) ??
-    exactEntry
-  );
+  return exactEntry;
 }
 
 function resolveCrossSessionPreviewEntry(
@@ -230,53 +214,7 @@ function resolveCrossSessionPreviewEntry(
     return exactStreamMatch;
   }
 
-  const allVisualCandidates = Object.values(streamsBySession)
-    .flatMap(sessionStreams => Object.values(sessionStreams ?? {}))
-    .filter(candidate => {
-      if (!candidate || candidate.streamId === exactEntry.streamId) {
-        return false;
-      }
-      return getRenderableVisualFrames(candidate).length > 0;
-    });
-
-  const normalizedAppId = typeof exactEntry.appId === 'string' ? exactEntry.appId.trim() : '';
-  const normalizedWindowId =
-    typeof exactEntry.windowId === 'string' ? exactEntry.windowId.trim() : '';
-  const normalizedWindowName =
-    typeof exactEntry.windowName === 'string' ? exactEntry.windowName.trim().toLowerCase() : '';
-
-  if (normalizedAppId && normalizedWindowId) {
-    const sameWindowCandidate = allVisualCandidates.find(candidate => {
-      return candidate.appId === normalizedAppId && candidate.windowId === normalizedWindowId;
-    });
-    if (sameWindowCandidate) {
-      return sameWindowCandidate;
-    }
-  }
-
-  if (normalizedAppId && normalizedWindowName) {
-    const sameWindowNameCandidate = allVisualCandidates.find(candidate => {
-      return (
-        candidate.appId === normalizedAppId &&
-        typeof candidate.windowName === 'string' &&
-        candidate.windowName.trim().toLowerCase() === normalizedWindowName
-      );
-    });
-    if (sameWindowNameCandidate) {
-      return sameWindowNameCandidate;
-    }
-  }
-
-  if (normalizedAppId) {
-    const sameAppCandidate = allVisualCandidates.find(
-      candidate => candidate.appId === normalizedAppId
-    );
-    if (sameAppCandidate) {
-      return sameAppCandidate;
-    }
-  }
-
-  return allVisualCandidates[0] ?? null;
+  return null;
 }
 
 function getRenderableVisualFrames(entry: NonNullable<SessionStreamMap[string]>) {

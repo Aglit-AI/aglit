@@ -210,7 +210,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     agentId: stream.agentId,
     sessionId: stream.sessionId,
   };
-  const displayFallbackFramePath = lastVisibleFramePath ?? stableLastVisibleFramePath;
+  const shouldUseFallbackFrame = !(webRtcConnected && webRtcRemoteStream);
+  const displayFallbackFramePath = shouldUseFallbackFrame
+    ? (lastVisibleFramePath ?? stableLastVisibleFramePath)
+    : null;
   const lastVisibleFrameSrc = displayFallbackFramePath
     ? resolveSessionAssetSrc([displayFallbackFramePath], { hostFileContext })
     : undefined;

@@ -238,6 +238,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onScrollEvent,
     sessionId,
     streamType,
+    webRtcConnectedRef,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
     webRtcVideoRef,

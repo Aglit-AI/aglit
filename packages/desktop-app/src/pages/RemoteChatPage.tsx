@@ -4661,6 +4661,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     : `remote-chat-page safe-area-container flex w-full flex-col min-h-screen ${
         showBackground ? 'bg-slate-950' : 'bg-transparent'
       }`;
+  const remoteChatDialogKey = `${agentId ?? 'root-agent'}:${sessionIdParam ?? 'latest'}`;
 
   return (
     <div className={rootContainerClassName} style={remoteWorkspaceSurfaceStyle}>
@@ -4683,6 +4684,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       ) : hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
           <ChatDialog
+            key={remoteChatDialogKey}
             isOpen={true}
             onClose={() => {
               // Remote chat is a dedicated page; closing is a no-op.

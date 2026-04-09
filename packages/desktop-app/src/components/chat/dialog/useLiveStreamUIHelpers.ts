@@ -1,7 +1,11 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+
 import type { LiveStream } from '@aglit-ai/types';
+import { getVisualFrames, isDesktopStream, isStreamRunning } from '../../../stores/liveStreamStore';
 
 const LAST_ACTIVE_STREAM_STORAGE_PREFIX = 'aglit:last-live-stream:';
 export const WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX = 1024;
+export const PUBLIC_LIVE_STREAM_TOOL_HOLD_MS = 5_000;
 
 export const toIdentifierString = (value: unknown): string | undefined => {
   if (typeof value === 'string' && value.trim().length > 0) return value.trim();
@@ -43,6 +47,166 @@ export const resolveStreamEntryRecency = (entry: LiveStream): number => {
   }
   return 0;
 };
+
+export const compareStreamRecencyDesc = (a: LiveStream, b: LiveStream): number =>
+  resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a);
+
+export const getMostRecentStream = <T extends LiveStream>(streams: T[]): T | null =>
+  [...streams].sort(compareStreamRecencyDesc)[0] ?? null;
+
+export const isPublicLiveStreamHoldActive = ({
+  activeStreamId,
+  heldStreamId,
+  holdUntil,
+  now = Date.now(),
+}: {
+  activeStreamId: string | null;
+  heldStreamId: string | null;
+  holdUntil: number;
+  now?: number;
+}): boolean => {
+  if (!activeStreamId || !heldStreamId) {
+    return false;
+  }
+  if (activeStreamId !== heldStreamId) {
+    return false;
+  }
+  return holdUntil > now;
+};
+
+export function usePreferredPublicVisualStream({
+  isPublicLayout,
+  scopedVisualCandidates,
+  desktopStream,
+  resetKey,
+}: {
+  isPublicLayout: boolean;
+  scopedVisualCandidates: LiveStream[];
+  desktopStream: LiveStream | null;
+  resetKey: string | null;
+}): {
+  preferredPublicVisualStream: LiveStream | null;
+  publicToolHoldState: { streamId: string | null; holdUntil: number };
+} {
+  const [publicToolHoldState, setPublicToolHoldState] = useState<{
+    streamId: string | null;
+    holdUntil: number;
+  }>({
+    streamId: null,
+    holdUntil: 0,
+  });
+  const publicToolHoldTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setPublicToolHoldState({ streamId: null, holdUntil: 0 });
+  }, [resetKey]);
+
+  useEffect(() => {
+    return () => {
+      if (publicToolHoldTimeoutRef.current) {
+        clearTimeout(publicToolHoldTimeoutRef.current);
+        publicToolHoldTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isPublicLayout) {
+      return;
+    }
+    const latestToolVisualStream = getMostRecentStream(
+      scopedVisualCandidates.filter(stream => !isDesktopStream(stream))
+    );
+    if (!latestToolVisualStream?.streamId) {
+      return;
+    }
+    if (
+      publicToolHoldState.streamId === latestToolVisualStream.streamId &&
+      publicToolHoldState.holdUntil > Date.now()
+    ) {
+      return;
+    }
+    setPublicToolHoldState({
+      streamId: latestToolVisualStream.streamId,
+      holdUntil: Date.now() + PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
+    });
+  }, [
+    isPublicLayout,
+    publicToolHoldState.holdUntil,
+    publicToolHoldState.streamId,
+    scopedVisualCandidates,
+  ]);
+
+  useEffect(() => {
+    if (!publicToolHoldState.streamId || publicToolHoldState.holdUntil <= Date.now()) {
+      return;
+    }
+    if (publicToolHoldTimeoutRef.current) {
+      clearTimeout(publicToolHoldTimeoutRef.current);
+    }
+    publicToolHoldTimeoutRef.current = setTimeout(
+      () => {
+        setPublicToolHoldState(current =>
+          current.streamId === publicToolHoldState.streamId
+            ? { streamId: current.streamId, holdUntil: 0 }
+            : current
+        );
+      },
+      Math.max(0, publicToolHoldState.holdUntil - Date.now())
+    );
+    return () => {
+      if (publicToolHoldTimeoutRef.current) {
+        clearTimeout(publicToolHoldTimeoutRef.current);
+        publicToolHoldTimeoutRef.current = null;
+      }
+    };
+  }, [publicToolHoldState.holdUntil, publicToolHoldState.streamId]);
+
+  const preferredPublicVisualStream = useMemo(() => {
+    const heldCandidate =
+      publicToolHoldState.streamId && publicToolHoldState.holdUntil > Date.now()
+        ? (scopedVisualCandidates.find(
+            stream =>
+              stream.streamId === publicToolHoldState.streamId &&
+              !isDesktopStream(stream) &&
+              getVisualFrames(stream).length > 0
+          ) ?? null)
+        : null;
+    if (heldCandidate) {
+      return heldCandidate;
+    }
+
+    const nonDesktopRunningCandidates = scopedVisualCandidates
+      .filter(stream => !isDesktopStream(stream) && isStreamRunning(stream))
+      .sort(compareStreamRecencyDesc);
+    if (nonDesktopRunningCandidates.length > 0) {
+      return getMostRecentStream(nonDesktopRunningCandidates);
+    }
+
+    const nonDesktopCandidates = scopedVisualCandidates
+      .filter(stream => !isDesktopStream(stream))
+      .sort(compareStreamRecencyDesc);
+    if (nonDesktopCandidates.length > 0) {
+      return getMostRecentStream(nonDesktopCandidates);
+    }
+
+    if (desktopStream && getVisualFrames(desktopStream).length > 0) {
+      return desktopStream;
+    }
+
+    return scopedVisualCandidates[0] ?? null;
+  }, [
+    desktopStream,
+    publicToolHoldState.holdUntil,
+    publicToolHoldState.streamId,
+    scopedVisualCandidates,
+  ]);
+
+  return {
+    preferredPublicVisualStream,
+    publicToolHoldState,
+  };
+}
 
 export function resolveOpenStreamState(
   streamId: string,
