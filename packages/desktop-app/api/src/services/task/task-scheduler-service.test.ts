@@ -240,6 +240,89 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
+  it('disables auto-approve for managed/enterprise tasks regardless of task metadata', async () => {
+    const service = createService();
+    const setAutoApproveSpy = jest.spyOn(chatOrchestratorModule, 'setSessionAutoApproveTools');
+    const updateSessionAgentModeSpy = jest
+      .spyOn(chatHistoryModule, 'updateSessionAgentMode')
+      .mockResolvedValue();
+
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'managed-task-session',
+          agentId: 'import-acme-agent',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'enterprise-task-run',
+      name: 'Enterprise Task',
+      trigger: [],
+      managedSource: {
+        workspaceId: 'acme',
+      },
+    } as any;
+
+    const node = {
+      id: 'managed-node-1',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          agent_id: 'import-acme-agent',
+          message: 'Run enterprise task',
+        },
+        metadata: {
+          taskExecution: {
+            autoApproveTools: true,
+          },
+        },
+      },
+    } as any;
+
+    const context = {
+      taskId: 'enterprise-task-run',
+      taskName: 'Enterprise Task',
+      runId: 'run-managed-1',
+      sessionId: 'task-enterprise-task-run-run-managed-1',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(setAutoApproveSpy).toHaveBeenCalledWith('managed-task-session', false);
+    expect(updateSessionAgentModeSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/agents/import-acme-agent/sessions/managed-task-session'),
+      { autoApproveTools: false }
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      2,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'set_agent_mode',
+        sessionId: 'managed-task-session',
+        autoApproveTools: false,
+      }),
+      expect.objectContaining({
+        agentId: 'import-acme-agent',
+        sessionId: 'managed-task-session',
+      })
+    );
+    expect(setAutoApproveSpy).not.toHaveBeenCalledWith(expect.any(String), true);
+  });
+
   it('treats await_final_message timeout as success when final message evidence is present', async () => {
     const service = createService();
     service.toolsProviderService.executeTool

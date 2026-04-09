@@ -699,6 +699,18 @@ function mergeTaskExecutionMetadata(
   };
 }
 
+function isManagedTask(task: Task): boolean {
+  const taskRecord = task as Record<string, unknown>;
+  return isRecord(taskRecord['managedSource']);
+}
+
+function sanitizeTaskExecutionMetadata(task: Task, taskExecution: TaskExecutionMetadata) {
+  if (isManagedTask(task) && taskExecution.autoApproveTools) {
+    return { ...taskExecution, autoApproveTools: false };
+  }
+  return taskExecution;
+}
+
 function isToolError(result: unknown): boolean {
   if (!isRecord(result)) {
     return false;
@@ -1216,9 +1228,9 @@ export class TaskSchedulerService {
   ): Promise<NodeExecutionResult> {
     const startedAt = new Date();
     this.ensureNotCancelled(task.id);
-    const taskExecution = mergeTaskExecutionMetadata(
-      getTaskExecutionMetadata(node),
-      context.runtime?.taskExecution
+    const taskExecution = sanitizeTaskExecutionMetadata(
+      task,
+      mergeTaskExecutionMetadata(getTaskExecutionMetadata(node), context.runtime?.taskExecution)
     );
     const baseMetadata: Record<string, unknown> = {
       stopOnError: node.config.stopOnError ?? false,

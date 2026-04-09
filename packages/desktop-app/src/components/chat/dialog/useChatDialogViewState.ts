@@ -413,9 +413,7 @@ export const useChatDialogViewState = ({
     if (!pendingToolApproval) {
       return;
     }
-    const isAgentModeEnabled =
-      currentSession?.sessionContext?.autoApproveTools === true ||
-      autoApproveToolsOverride === true;
+    const isAgentModeEnabled = autoApproveToolsOverride === true;
     const isManual =
       pendingToolApproval?.type === 'manual' || pendingToolApproval?.type === 'permission';
     if (isAgentModeEnabled && !isManual) {
@@ -428,12 +426,7 @@ export const useChatDialogViewState = ({
           console.warn('[ChatDialogController] Failed to focus app for tool approval:', error)
         );
     }
-  }, [
-    pendingToolApproval?.id,
-    pendingToolApproval?.type,
-    currentSession?.sessionContext?.autoApproveTools,
-    autoApproveToolsOverride,
-  ]);
+  }, [pendingToolApproval?.id, pendingToolApproval?.type, autoApproveToolsOverride]);
 
   useEffect(() => {
     if (!pendingToolApproval) {
@@ -442,9 +435,7 @@ export const useChatDialogViewState = ({
     if (pendingToolApproval.type === 'manual' || pendingToolApproval.type === 'permission') {
       return;
     }
-    const isAgentModeEnabled =
-      currentSession?.sessionContext?.autoApproveTools === true ||
-      autoApproveToolsOverride === true;
+    const isAgentModeEnabled = autoApproveToolsOverride === true;
     if (!isAgentModeEnabled) {
       return;
     }
@@ -461,7 +452,6 @@ export const useChatDialogViewState = ({
   }, [
     pendingToolApproval?.id,
     pendingToolApproval?.type,
-    currentSession?.sessionContext?.autoApproveTools,
     autoApproveToolsOverride,
     approvingToolId,
     biometricToolApprovalEnabled,

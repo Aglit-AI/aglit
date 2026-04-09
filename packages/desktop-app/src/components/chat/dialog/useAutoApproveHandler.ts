@@ -278,34 +278,24 @@ export const useAutoApproveSync = ({
   useEffect(() => {
     const activeSessionId = currentSessionId;
     const previousSessionId = previousSessionIdRef.current;
-    const savedAutoApprove = currentSessionAutoApproveTools;
+    const isSessionChange = previousSessionId !== activeSessionId;
     const override = autoApproveOverrideRef.current;
 
-    if (override && Date.now() - override.timestamp < 10_000) {
+    if (isSessionChange) {
+      autoApproveOverrideRef.current = null;
+      if (autoApproveTools) {
+        setAutoApproveTools(false);
+      }
+    } else if (override && Date.now() - override.timestamp < 10_000) {
       if (autoApproveTools !== override.value) {
         setAutoApproveTools(override.value);
       }
     } else {
       autoApproveOverrideRef.current = null;
-      if (typeof savedAutoApprove === 'boolean' && savedAutoApprove !== autoApproveTools) {
-        setAutoApproveTools(savedAutoApprove);
-      } else if (
-        previousSessionId &&
-        previousSessionId !== activeSessionId &&
-        typeof savedAutoApprove !== 'boolean'
-      ) {
-        setAutoApproveTools(false);
-      }
     }
 
     previousSessionIdRef.current = activeSessionId;
-  }, [
-    autoApproveOverrideRef,
-    autoApproveTools,
-    currentSessionAutoApproveTools,
-    currentSessionId,
-    setAutoApproveTools,
-  ]);
+  }, [autoApproveOverrideRef, autoApproveTools, currentSessionId, setAutoApproveTools]);
 
   useEffect(() => {
     const activeSessionId = currentSessionId;

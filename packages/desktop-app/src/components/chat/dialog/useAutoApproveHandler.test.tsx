@@ -62,7 +62,6 @@ describe('useAutoApproveHandler', () => {
         skipTouchId: true,
       },
       agentId: 'root-agent',
-      sessionId: 'session-1',
       x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
     });
     expect(clearPausedActionMock).toHaveBeenCalledWith('session-1');
