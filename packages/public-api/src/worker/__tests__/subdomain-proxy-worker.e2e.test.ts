@@ -401,4 +401,42 @@ describe('Subdomain proxy worker', () => {
     expect(request).toBeInstanceOf(Request);
     expect((request as Request).url).toBe('http://localhost:8787/api/companies/me/roles');
   });
+
+  it('proxies workspace vanity shell assets directly to the app host in production', async () => {
+    const env = createEnv();
+    await env.WORKSPACE_SUBDOMAIN_REGISTRY.put(
+      'workspace-subdomain:meridian',
+      JSON.stringify({
+        subdomain: 'meridian',
+        workspaceId: 'aglref_workspace123',
+        deviceId: 'device123',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        actorEmail: 'developers@aglit.ai',
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('asset-ok', {
+        status: 200,
+        headers: { 'content-type': 'application/javascript' },
+      })
+    );
+
+    const response = await app.request(
+      'https://meridian.aglit.ai/assets/app-123.js',
+      {
+        method: 'GET',
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect(request).toBeInstanceOf(Request);
+    expect((request as Request).url).toBe('https://app.aglit.ai/assets/app-123.js');
+    expect((request as Request).headers.get('x-forwarded-host')).toBeNull();
+    expect((request as Request).headers.get('x-original-host')).toBeNull();
+  });
 });

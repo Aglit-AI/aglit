@@ -5705,9 +5705,9 @@ app.post('/auth/email/verify-code', async c => {
           email: normalizedEmail,
           firstName: names.firstName,
           lastName: names.lastName,
-          provider: 'email',
+          provider: 'email' as User['provider'],
         },
-        'email',
+        'email' as User['provider'],
         `email_${crypto.randomUUID()}`
       );
       user = createResult.user;

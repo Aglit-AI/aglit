@@ -364,6 +364,21 @@ const shouldInjectWorkspaceScope = (pathname: string): boolean => {
   );
 };
 
+const shouldProxyWorkspaceSubdomainViaPublicApi = (pathname: string): boolean => {
+  if (pathname === '/' || pathname.length === 0) {
+    return true;
+  }
+  return (
+    pathname === '/remote-access/workspace-branding/logo' ||
+    pathname === '/remote-access/public' ||
+    pathname.startsWith('/remote-access/public/') ||
+    pathname === '/remote-access/workspaces' ||
+    pathname.startsWith('/remote-access/workspaces/') ||
+    pathname === '/workspaces' ||
+    pathname.startsWith('/workspaces/')
+  );
+};
+
 const extractWorkspaceIdFromWorkspacePath = (pathname: string): string | null => {
   if (pathname !== '/workspaces' && !pathname.startsWith('/workspaces/')) {
     return null;
@@ -595,10 +610,22 @@ const buildLocalWorkspaceRuntimeProxyUrl = (url: URL): URL => {
   return proxyUrl;
 };
 
-const buildProxyRequest = (url: URL, request: Request, originalHost: string): Request => {
+const buildProxyRequest = (
+  url: URL,
+  request: Request,
+  originalHost: string,
+  options: { preserveOriginalHost?: boolean } = {}
+): Request => {
   const headers = new Headers(request.headers);
-  headers.set('x-forwarded-host', originalHost);
-  headers.set('x-original-host', originalHost);
+  if (options.preserveOriginalHost !== false) {
+    headers.set('x-forwarded-host', originalHost);
+    headers.set('x-original-host', originalHost);
+  } else {
+    headers.delete('x-forwarded-host');
+    headers.delete('x-original-host');
+    headers.delete('X-Forwarded-Host');
+    headers.delete('X-Original-Host');
+  }
   headers.delete('host');
   headers.delete('Host');
   return new Request(url.toString(), {
@@ -616,7 +643,11 @@ const proxyWorkspaceSubdomainViaPublicApi = (
   originalHost: string,
   workspaceRecord: WorkspaceSubdomainRecord
 ): Promise<Response> | null => {
-  if (env.ENVIRONMENT !== 'production' || !env.PUBLIC_API) {
+  if (
+    env.ENVIRONMENT !== 'production' ||
+    !env.PUBLIC_API ||
+    !shouldProxyWorkspaceSubdomainViaPublicApi(url.pathname)
+  ) {
     return null;
   }
 
@@ -749,7 +780,9 @@ app.all('*', async c => {
         return serviceBindingResponse;
       }
 
-      const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
+      const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort, {
+        preserveOriginalHost: shouldProxyWorkspaceSubdomainViaPublicApi(url.pathname),
+      });
       return fetch(proxiedRequest);
     }
   }

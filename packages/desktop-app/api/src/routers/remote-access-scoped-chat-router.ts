@@ -153,6 +153,30 @@ const hasLiveStreamDataForSession = (sessionDir: string): boolean => {
   return false;
 };
 
+const doesSessionExistForAgent = (
+  agentId: string | null | undefined,
+  sessionId: string | null | undefined,
+  storageManager: FileStorageManager | undefined
+): boolean => {
+  const trimmedAgentId = agentId?.trim() || '';
+  const trimmedSessionId = sessionId?.trim() || '';
+  if (!trimmedAgentId || !trimmedSessionId || !storageManager) {
+    return false;
+  }
+
+  try {
+    const sessionDir = path.join(
+      storageManager.getFullFilePath(['agents'], { ensureParent: false }),
+      trimmedAgentId,
+      'sessions',
+      trimmedSessionId
+    );
+    return fs.existsSync(sessionDir) && fs.statSync(sessionDir).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 const resolveAgentIdForPersistedSession = (
   sessionId: string,
   explicitAgentId: string | undefined,
@@ -160,7 +184,12 @@ const resolveAgentIdForPersistedSession = (
 ): string | null => {
   const trimmedExplicitAgentId = explicitAgentId?.trim();
   if (trimmedExplicitAgentId) {
-    return trimmedExplicitAgentId;
+    if (
+      !storageManager ||
+      doesSessionExistForAgent(trimmedExplicitAgentId, sessionId, storageManager)
+    ) {
+      return trimmedExplicitAgentId;
+    }
   }
 
   const activeInvocation = getActiveProviderInvocations().find(
@@ -1476,7 +1505,7 @@ export function createRemoteAccessScopedChatRouters(
     );
     const persistedResolvedAgentId = resolveAgentIdForPersistedSession(
       trimmedSessionId,
-      undefined,
+      trimmedRequestedAgentId ?? undefined,
       getStorageManager()
     );
 

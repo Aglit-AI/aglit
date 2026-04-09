@@ -921,8 +921,37 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       }
 
       const remoteUserToken = extractRemoteUserToken(req);
+      const remoteSessionToken =
+        (req.headers?.['x-aglit-remote-session'] as string | undefined)?.trim() ||
+        ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
+      const publicChatSessionId = mode === 'remote-chat' ? extractPublicChatSessionId(req) : null;
+      const publicChatSession =
+        mode === 'remote-chat' && agentId && publicChatSessionId
+          ? container
+              .resolve(RemoteAccessService)
+              .validatePublicChatSession(agentId, publicChatSessionId)
+          : null;
+      const sigInfo = getSignatureInfo(req);
+
       let preverifiedRemoteUser: { email: string; id?: string } | null = null;
       let remoteUserEmail = extractRemoteUserEmail(req);
+
+      if (
+        !remoteUserEmail &&
+        allowRemoteUser &&
+        mode === 'remote-chat' &&
+        publicChatSession?.authMode === 'email' &&
+        typeof publicChatSession.authenticatedEmail === 'string' &&
+        publicChatSession.authenticatedEmail.trim().length > 0 &&
+        (!requestedWorkspaceId ||
+          publicChatSession.aglitAccess?.workspaceId === requestedWorkspaceId)
+      ) {
+        remoteUserEmail = publicChatSession.authenticatedEmail.trim().toLowerCase();
+        req.remoteUser = {
+          email: remoteUserEmail,
+        };
+        (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
+      }
 
       if (!remoteUserEmail && allowRemoteUser && remoteUserToken) {
         const verifiedUser = await verifyGoogleAccessToken(remoteUserToken);
@@ -939,17 +968,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
       if (remoteUserEmail) {
         const token = remoteUserToken;
-        const remoteSessionToken =
-          (req.headers?.['x-aglit-remote-session'] as string | undefined)?.trim() ||
-          ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
-        const publicChatSessionId = mode === 'remote-chat' ? extractPublicChatSessionId(req) : null;
-        const publicChatSession =
-          mode === 'remote-chat' && agentId && publicChatSessionId
-            ? container
-                .resolve(RemoteAccessService)
-                .validatePublicChatSession(agentId, publicChatSessionId)
-            : null;
-        const sigInfo = getSignatureInfo(req);
         const hasRemoteUserAuthArtifacts = Boolean(
           token ||
           remoteSessionToken ||

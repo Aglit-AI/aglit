@@ -1381,9 +1381,9 @@ const DEFAULT_CHAT_SCOPE: ChatScope = 'public';
 const DEFAULT_SCOPE_PREFIX = CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
 
 const ALL_CHAT_PATH_PREFIXES: Array<{ scope: ChatScope; prefix: string }> = [
-  { scope: 'public', prefix: CHAT_SCOPE_PREFIXES.public },
-  { scope: 'user', prefix: CHAT_SCOPE_PREFIXES.user },
   { scope: 'workspace', prefix: CHAT_SCOPE_PREFIXES.workspace },
+  { scope: 'user', prefix: CHAT_SCOPE_PREFIXES.user },
+  { scope: 'public', prefix: CHAT_SCOPE_PREFIXES.public },
 ];
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 

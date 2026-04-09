@@ -366,6 +366,43 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
+  it('trusts workspace email sessions without a separate remote-user email header', async () => {
+    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'ws_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
+    (mockAgentManagementService.getAgent as any).mockResolvedValue({
+      id: 'root-agent',
+      remotePublicChatEnabled: true,
+    });
+    (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue({
+      authMode: 'email',
+      authenticatedEmail: 'viewer@example.com',
+      aglitAccess: {
+        workspaceId: 'ws_demo_123',
+      },
+    });
+
+    const { req, res, next } = await invoke({
+      method: 'POST',
+      path: '/tools/execute',
+      originalUrl: '/tools/execute?workspaceId=ws_demo_123&agentId=root-agent',
+      headers: { host: 'localhost:49218' },
+      cookies: {
+        aglit_public_chat_session: 'public_session_demo',
+      },
+      query: { workspaceId: 'ws_demo_123', agentId: 'root-agent' },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('root-agent');
+    expect(req.remoteUser).toEqual({ email: 'viewer@example.com' });
+    expect(res.status).not.toHaveBeenCalledWith(401);
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
   it('allows passive remote email headers for public chat routes', async () => {
     (mockGetResolvedAgentId as any).mockResolvedValue('root-agent-passive');
     (mockAgentManagementService.getAgent as any).mockResolvedValue({
