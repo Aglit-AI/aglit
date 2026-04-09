@@ -105,83 +105,124 @@ export class DesktopInputTool extends BaseDesktopTool {
       throw new Error('action is required');
     }
     // get_cursor_position doesn't need an appId - it just gets the screen cursor position
-    if (action !== 'get_cursor_position' && !normalizeAppId(args?.appId)) {
+    if (
+      action !== 'get_cursor_position' &&
+      !normalizeAppId(args?.appId) &&
+      this.normalizeWindowId(args?.windowId) === undefined
+    ) {
       throw new Error('appId is required');
     }
+  }
+
+  private async resolveWindowScopedAppId(args: Record<string, any>): Promise<Record<string, any>> {
+    if (normalizeAppId(args?.appId)) {
+      return args;
+    }
+    const normalizedWindowId = this.normalizeWindowId(args?.windowId);
+    if (normalizedWindowId === undefined) {
+      return args;
+    }
+    const targetWindow = await this.desktopService.getWindowById(normalizedWindowId);
+    const resolvedAppId = normalizeAppId(targetWindow?.appId);
+    if (!resolvedAppId) {
+      return args;
+    }
+    return {
+      ...args,
+      appId: resolvedAppId,
+    };
   }
 
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const action = args.action as DesktopInputAction;
+    this.validateArgs(args);
+    const resolvedArgs = await this.resolveWindowScopedAppId(args);
+    const action = resolvedArgs.action as DesktopInputAction;
 
     switch (action) {
       case 'click': {
-        const clickResult = await this.clickTool.execute({ ...args, action: undefined }, context);
+        const clickResult = await this.clickTool.execute(
+          { ...resolvedArgs, action: undefined },
+          context
+        );
         const meta = extractMetaPayload(clickResult);
         return attachResult(clickResult, {
           success: !clickResult.isError,
           operation: 'clicked',
-          x: meta.x ?? args.x ?? undefined,
-          y: meta.y ?? args.y ?? undefined,
+          x: meta.x ?? resolvedArgs.x ?? undefined,
+          y: meta.y ?? resolvedArgs.y ?? undefined,
           screenshotPath: meta.screenshotPath ?? undefined,
         });
       }
 
       case 'key': {
-        const keyResult = await this.keyTool.execute({ ...args, action: undefined }, context);
+        const keyResult = await this.keyTool.execute(
+          { ...resolvedArgs, action: undefined },
+          context
+        );
         const meta = extractMetaPayload(keyResult);
         return attachResult(keyResult, {
           success: !keyResult.isError,
           operation: 'keyed',
-          keys: meta.keys ?? args.keys ?? (args.key ? [args.key] : undefined),
-          event: meta.event ?? args.event ?? 'press',
+          keys:
+            meta.keys ?? resolvedArgs.keys ?? (resolvedArgs.key ? [resolvedArgs.key] : undefined),
+          event: meta.event ?? resolvedArgs.event ?? 'press',
         });
       }
 
       case 'type': {
-        const typeResult = await this.typeTool.execute({ ...args, action: undefined }, context);
+        const typeResult = await this.typeTool.execute(
+          { ...resolvedArgs, action: undefined },
+          context
+        );
         const meta = extractMetaPayload(typeResult);
         return attachResult(typeResult, {
           success: !typeResult.isError,
           operation: 'typed',
-          typed: meta.typed ?? args.text ?? undefined,
+          typed: meta.typed ?? resolvedArgs.text ?? undefined,
         });
       }
 
       case 'scroll': {
-        const scrollResult = await this.scrollTool.execute({ ...args, action: undefined }, context);
+        const scrollResult = await this.scrollTool.execute(
+          { ...resolvedArgs, action: undefined },
+          context
+        );
         const meta = extractMetaPayload(scrollResult);
         return attachResult(scrollResult, {
           success: !scrollResult.isError,
           operation: 'scrolled',
-          direction: meta.direction ?? args.direction ?? undefined,
-          amount: meta.amount ?? args.amount ?? undefined,
+          direction: meta.direction ?? resolvedArgs.direction ?? undefined,
+          amount: meta.amount ?? resolvedArgs.amount ?? undefined,
         });
       }
 
       case 'drag': {
-        const dragResult = await this.dragTool.execute({ ...args, action: undefined });
+        const dragResult = await this.dragTool.execute({ ...resolvedArgs, action: undefined });
         const meta = extractMetaPayload(dragResult);
         return attachResult(dragResult, {
           success: !dragResult.isError,
           operation: 'dragged',
-          startX: meta.startX ?? args.startX ?? undefined,
-          startY: meta.startY ?? args.startY ?? undefined,
-          endX: meta.endX ?? args.endX ?? undefined,
-          endY: meta.endY ?? args.endY ?? undefined,
+          startX: meta.startX ?? resolvedArgs.startX ?? undefined,
+          startY: meta.startY ?? resolvedArgs.startY ?? undefined,
+          endX: meta.endX ?? resolvedArgs.endX ?? undefined,
+          endY: meta.endY ?? resolvedArgs.endY ?? undefined,
         });
       }
 
       case 'move_cursor': {
-        const moveResult = await this.moveCursorTool.execute({ ...args, action: undefined });
+        const moveResult = await this.moveCursorTool.execute({
+          ...resolvedArgs,
+          action: undefined,
+        });
         const meta = extractMetaPayload(moveResult);
         return attachResult(moveResult, {
           success: !moveResult.isError,
           operation: 'moved_cursor',
-          x: meta.x ?? args.x ?? undefined,
-          y: meta.y ?? args.y ?? undefined,
+          x: meta.x ?? resolvedArgs.x ?? undefined,
+          y: meta.y ?? resolvedArgs.y ?? undefined,
         });
       }
 

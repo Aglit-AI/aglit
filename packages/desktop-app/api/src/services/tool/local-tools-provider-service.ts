@@ -2937,10 +2937,18 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       );
     }
 
-    // Check if this is an action tool from tool packages
-    const actionToolDir = this.getActionToolDirectory(customTool.id);
+    // Check if this is an action tool from tool packages. Managed workspace tools keep
+    // the scoped workspace id, but the runtime directory is still keyed by the original
+    // packaged action-tool id.
+    const managedOriginalId = this.resolveManagedCustomToolOriginalId(customTool);
+    const actionToolDir =
+      this.getActionToolDirectory(customTool.id) ||
+      (managedOriginalId ? this.getActionToolDirectory(managedOriginalId) : null);
     if (actionToolDir) {
-      const loadedActionMetadata = this.loadActionToolMetadata(customTool.id, actionToolDir);
+      const loadedActionMetadata = this.loadActionToolMetadata(
+        managedOriginalId || customTool.id,
+        actionToolDir
+      );
       const toolMetadata: Record<string, any> = loadedActionMetadata?.metadata || {};
       return this.executeCodeCustomTool(
         customTool,
@@ -4190,8 +4198,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     );
     tool.categories = normalizedCategories;
 
+    const toolIdCandidate =
+      typeof tool.id === 'string' && tool.id.trim().length > 0 ? tool.id.trim() : '';
     const idCandidate =
-      typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : resource.id;
+      toolIdCandidate ||
+      (typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : '') ||
+      resource.id;
     if (!idCandidate) {
       return null;
     }
@@ -4268,6 +4280,27 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     );
 
     return Array.from(new Set<string>(normalized));
+  }
+
+  private resolveManagedCustomToolOriginalId(customTool: CustomToolApiModel): string | null {
+    const directOriginalId =
+      typeof customTool.tool.originalId === 'string' ? customTool.tool.originalId.trim() : '';
+    if (directOriginalId) {
+      return directOriginalId;
+    }
+
+    const metadata =
+      customTool.tool.metadata && typeof customTool.tool.metadata === 'object'
+        ? (customTool.tool.metadata as Record<string, unknown>)
+        : null;
+    const managedSource =
+      metadata?.managedSource && typeof metadata.managedSource === 'object'
+        ? (metadata.managedSource as Record<string, unknown>)
+        : null;
+    const managedOriginalId =
+      typeof managedSource?.originalId === 'string' ? managedSource.originalId.trim() : '';
+
+    return managedOriginalId || null;
   }
 
   private resolvePayloadArgs(args: any[]): { payload: any; userId?: string } {

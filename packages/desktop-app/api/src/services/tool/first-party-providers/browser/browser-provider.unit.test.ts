@@ -1058,6 +1058,97 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     resolveSpy.mockRestore();
   });
 
+  it('allows execute_javascript on an attached electron automation session without tabId', async () => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      if (tokenName === 'WindowManagementService') {
+        return {
+          getWindowIdentity: jest.fn().mockResolvedValue({
+            windowId: '2085',
+            appId: 'com.meridian.desktop',
+            appName: 'Meridian',
+            windowName: 'Meridian',
+          }),
+        };
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserService = {
+      generateBrowserId: jest.fn(() => 'browser-generated'),
+      generateSessionId: jest.fn(() => 'session-fresh'),
+      resolveSessionIdForAgent: jest.fn(() => 'electron-session-1'),
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        sessionId: 'electron-session-1',
+        windowId: '2085',
+        runtime: 'electron-automation',
+      }),
+      getSession: jest.fn(() => ({
+        sessionId: 'electron-session-1',
+        windowId: '2085',
+        runtime: 'electron-automation',
+      })),
+      getSessionForAgent: jest.fn(() => ({
+        sessionId: 'electron-session-1',
+        windowId: '2085',
+        runtime: 'electron-automation',
+      })),
+      triggerBackgroundCapture: jest.fn(),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn(),
+      stopActionRecording: jest.fn(),
+    } as unknown as ChromeExtensionService;
+
+    const provider = new BrowserProvider(
+      browserService,
+      browserProfileService,
+      sessionManager,
+      chromeExtensionService
+    );
+
+    const context: ToolExecutionContext = {
+      agentId: 'ws-agent',
+      sessionId: 'chat-session-123',
+    };
+
+    const result = await provider.callTool(
+      'p1_browser',
+      {
+        action: 'execute_javascript',
+        sessionId: 'electron-session-1',
+        windowId: '2085',
+        code: 'document.title',
+      },
+      context
+    );
+
+    expect(result.isError).toBe(false);
+    expect(
+      browserSessionTool.execute.mock.calls.length + browserActionTool.execute.mock.calls.length
+    ).toBe(1);
+    resolveSpy.mockRestore();
+  });
+
   it('infers electron automation for real app windows without requiring tabId', async () => {
     const browserSessionTool = createFakeTool('p1_browser');
     const browserActionTool = createFakeTool('p1_browser_action');

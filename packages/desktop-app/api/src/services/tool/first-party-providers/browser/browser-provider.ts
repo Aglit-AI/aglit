@@ -938,12 +938,25 @@ export class BrowserProvider {
       if (inferredElectronAutomationTarget && !requestedRuntime) {
         toolArgs.runtime = 'electron-automation';
       }
+      const hasWindowScopedElectronSession =
+        Boolean(requestedWindowId) &&
+        ((explicitBrowserSession &&
+          typeof explicitBrowserSession.windowId === 'string' &&
+          explicitBrowserSession.windowId.trim() === requestedWindowId &&
+          typeof explicitBrowserSession.runtime === 'string' &&
+          explicitBrowserSession.runtime.trim().toLowerCase() === 'electron-automation') ||
+          (windowScopedBrowserSession &&
+            typeof windowScopedBrowserSession.windowId === 'string' &&
+            windowScopedBrowserSession.windowId.trim() === requestedWindowId &&
+            typeof windowScopedBrowserSession.runtime === 'string' &&
+            windowScopedBrowserSession.runtime.trim().toLowerCase() === 'electron-automation'));
       const isElectronAutomationActionRuntime =
         requestedRuntime === 'electron-automation' ||
         requestedRuntime === 'electron_automation' ||
         explicitToolSessionRuntime === 'electron-automation' ||
         explicitToolSessionRuntime === 'electron_automation' ||
-        inferredElectronAutomationTarget;
+        inferredElectronAutomationTarget ||
+        hasWindowScopedElectronSession;
       if (
         isBrowserActionTool &&
         normalizedRequestedAction &&
