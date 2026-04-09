@@ -115,10 +115,10 @@ export function EvaluationTrendCard({
                   payload,
                 }: {
                   active?: boolean;
-                  payload?: ReadonlyArray<{ payload: Record<string, any> }>;
+                  payload?: ReadonlyArray<{ payload?: Record<string, any> }>;
                 }) => {
-                  if (active && payload && payload.length) {
-                    const data = payload[0].payload as Record<string, any>;
+                  const data = payload?.[0]?.payload;
+                  if (active && data) {
                     const activeProviderModel = uniqueProviderModels.find(
                       pm => data[`score_${pm.replace(/[./]/g, '_')}`] !== undefined
                     );

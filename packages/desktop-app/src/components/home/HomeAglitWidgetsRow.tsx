@@ -109,6 +109,13 @@ const getHomeWidgetScopeCacheKey = (scopeFilter?: HomeWidgetsScopeFilter): strin
   return scopeId ? `${kind}:${scopeId}` : kind;
 };
 
+const formatTooltipValueLabel = (value: unknown): string => {
+  if (Array.isArray(value)) {
+    return value.map(item => String(item ?? '')).join(', ');
+  }
+  return String(value ?? '');
+};
+
 const normalizeMarkdownContent = (payload: unknown): string | null => {
   if (typeof payload === 'string') {
     const trimmed = payload.trim();
@@ -577,8 +584,8 @@ function MiniLineChart({
             width={28}
           />
           <Tooltip
-            formatter={(value: number | string | undefined) => [
-              String(value ?? ''),
+            formatter={(value: unknown) => [
+              formatTooltipValueLabel(value),
               t('home.widgets.tooltip.valueLabel'),
             ]}
             labelFormatter={label =>
@@ -642,8 +649,8 @@ function MiniBarChart({ bars }: { bars: Array<{ label: string; value: number }> 
               width={28}
             />
             <Tooltip
-              formatter={(value: number | string | undefined) => [
-                String(value ?? ''),
+              formatter={(value: unknown) => [
+                formatTooltipValueLabel(value),
                 t('home.widgets.tooltip.valueLabel'),
               ]}
               labelFormatter={label => t('home.widgets.tooltip.xLabel', { label: String(label) })}
@@ -848,8 +855,8 @@ function WidgetDetailDialog({
                   width={42}
                 />
                 <Tooltip
-                  formatter={(value: number | string | undefined) => [
-                    String(value ?? ''),
+                  formatter={(value: unknown) => [
+                    formatTooltipValueLabel(value),
                     t('home.widgets.tooltip.valueLabel'),
                   ]}
                   labelFormatter={label =>
@@ -905,8 +912,8 @@ function WidgetDetailDialog({
                   width={42}
                 />
                 <Tooltip
-                  formatter={(value: number | string | undefined) => [
-                    String(value ?? ''),
+                  formatter={(value: unknown) => [
+                    formatTooltipValueLabel(value),
                     t('home.widgets.tooltip.valueLabel'),
                   ]}
                   labelFormatter={label =>

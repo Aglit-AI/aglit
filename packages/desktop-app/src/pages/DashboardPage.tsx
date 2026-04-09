@@ -28,7 +28,6 @@ import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
-import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import type { ApiAgent } from '@/types/api';
 import {
@@ -571,6 +570,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const [sessionInitialMessage, setSessionInitialMessage] = useState('');
   const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
   const [sessionMode, setSessionMode] = useState<ChatUIMode>('text');
+  const [sessionOpenInApp, setSessionOpenInApp] = useState(false);
   const [chatDialogKey, setChatDialogKey] = useState(0);
   const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(
     null
@@ -583,8 +583,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const [taskStatusOverrides, setTaskStatusOverrides] = useState<
     Record<string, 'active' | 'paused'>
   >({});
-  const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
-  const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
   const canUseWindowedOverlay = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -1120,39 +1118,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     };
   }, [fetchPreferredProvider, setSessionProvider]);
 
-  useEffect(() => {
-    if (!pendingNavigation) {
-      return;
-    }
-
-    if (isScopedRemoteWorkspace && pendingNavigation.session?.id) {
-      navigateToRemoteScopedChatSession(pendingNavigation.session.id, { mode: 'text' });
-      setCurrentView('chat');
-      consumeNavigation();
-      return;
-    }
-
-    applyRootAgentContext(null);
-    setSessionAgentId(pendingNavigation.agentId);
-    setSessionProvider(pendingNavigation.provider);
-    preferredProviderRef.current = pendingNavigation.provider;
-    setSessionModel(preferredModelRef.current);
-    setSessionInitialSession(pendingNavigation.session);
-    setSessionInitialMessage('');
-    setSessionAutoLaunch(false);
-    setSessionMode('text');
-    setSessionContext(null);
-    setChatDialogKey(prev => prev + 1);
-    setShowChatDialog(true);
-    consumeNavigation();
-  }, [
-    applyRootAgentContext,
-    consumeNavigation,
-    isScopedRemoteWorkspace,
-    pendingNavigation,
-    setCurrentView,
-  ]);
-
   const handleLaunchAgent = useCallback(
     async (
       agentId: string,
@@ -1311,30 +1276,125 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   );
 
   const openTaskSession = useCallback(
-    (sessionId?: string, options?: { mode?: ChatUIMode }) => {
+    (
+      sessionId?: string,
+      options?: { mode?: ChatUIMode; agentId?: string; forceInApp?: boolean; title?: string }
+    ) => {
       const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
       const mode = options?.mode === 'voice' ? 'voice' : 'text';
+      const targetAgentId =
+        typeof options?.agentId === 'string' && options.agentId.trim().length > 0
+          ? options.agentId.trim()
+          : null;
+      const targetAgentName =
+        typeof options?.title === 'string' && options.title.trim().length > 0
+          ? options.title.trim()
+          : targetAgentId;
+      const shouldForceInApp = options?.forceInApp === true;
+
       if (trimmedSessionId) {
         if (isScopedRemoteWorkspace) {
-          navigateToRemoteScopedChatSession(trimmedSessionId, { mode });
+          navigateToRemoteScopedChatSession(trimmedSessionId, {
+            mode,
+            agentId: targetAgentId ?? undefined,
+          });
           setCurrentView('chat');
           return;
         }
-        if (!canUseWindowedOverlay && typeof window !== 'undefined') {
+
+        if (canUseWindowedOverlay && !shouldForceInApp) {
+          const opened = enableWindowedOverlay(
+            targetAgentId ?? AGLIT_ASSISTANT_ID,
+            trimmedSessionId,
+            mode,
+            {
+              agentName: targetAgentName ?? undefined,
+              skipMinimize: true,
+            }
+          );
+          if (opened) {
+            setSessionOpenInApp(false);
+            setShowChatDialog(false);
+            return;
+          }
+          console.warn(
+            '[DashboardPage] Failed to open task session overlay, falling back to dialog'
+          );
+        }
+
+        const resolvedAgentId = targetAgentId ?? AGLIT_ASSISTANT_ID;
+        const provider = preferredProviderRef.current;
+        const model = preferredModelRef.current;
+        const sessionTitle = targetAgentName ?? resolvedAgentId;
+        const syntheticSession: SessionConversation = {
+          id: trimmedSessionId,
+          agentId: resolvedAgentId,
+          agentName: sessionTitle,
+          sessionPath: '',
+          startTime: new Date(),
+          lastActivity: new Date(),
+          title: sessionTitle,
+          messages: [],
+          toolExecutions: [],
+          sessionContext: {
+            providerSettings: {
+              chatProvider: provider,
+              chatModel: model,
+              visionProvider: provider,
+              visionModel: model,
+            },
+            autoApproveTools: false,
+          },
+        };
+
+        setSessionAgentId(resolvedAgentId);
+        setSessionMode(mode);
+        setSessionInitialSession(syntheticSession);
+        setSessionInitialMessage('');
+        setSessionAutoLaunch(false);
+        setSessionContext(null);
+        setSessionOpenInApp(true);
+        setChatDialogKey(prev => prev + 1);
+        setShowChatDialog(true);
+
+        if (typeof window !== 'undefined') {
           try {
             const currentUrl = new URL(window.location.href);
             currentUrl.searchParams.set('sessionId', trimmedSessionId);
+            if (targetAgentId) {
+              currentUrl.searchParams.set('agent', targetAgentId);
+            } else {
+              currentUrl.searchParams.delete('agent');
+            }
             currentUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
             const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
             window.history.replaceState({}, '', nextUrl);
+            window.dispatchEvent(
+              new CustomEvent('aglit:remote-url-changed', {
+                detail: {
+                  href: window.location.href,
+                  replace: true,
+                },
+              })
+            );
           } catch (error) {
             console.warn('[DashboardPage] Failed to update URL while opening task chat:', error);
           }
         }
+        return;
       }
-      setCurrentView('chat');
+      setSessionOpenInApp(false);
+      setShowChatDialog(false);
     },
-    [canUseWindowedOverlay, isScopedRemoteWorkspace, setCurrentView]
+    [
+      AGLIT_ASSISTANT_ID,
+      canUseWindowedOverlay,
+      enableWindowedOverlay,
+      isScopedRemoteWorkspace,
+      preferredModelRef,
+      preferredProviderRef,
+      setCurrentView,
+    ]
   );
 
   const handleLaunchTask = useCallback(
@@ -1365,23 +1425,37 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               }
             : {}),
         });
+        const taskAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
+        const taskSessionId = getTaskRunSessionIdFromRunResponse(runResult);
+
         if (isScopedRemoteWorkspace) {
-          const taskSessionId = getTaskRunSessionIdFromRunResponse(runResult);
           if (taskSessionId) {
-            markOptimisticRemoteSessionActive(
-              taskSessionId,
-              selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID,
-              taskEntry.taskName
-            );
-          }
-          if (taskSessionId) {
-            openTaskSession(taskSessionId, { mode: 'text' });
+            markOptimisticRemoteSessionActive(taskSessionId, taskAgentId, taskEntry.taskName);
+            openTaskSession(taskSessionId, {
+              mode: 'text',
+              agentId: taskAgentId,
+              title: taskEntry.taskName,
+            });
           } else {
             console.warn('[DashboardPage] Task launch did not return a sessionId', {
               taskId: resolvedTaskId,
               runId: runResult.runId,
             });
           }
+          return;
+        }
+
+        if (taskSessionId) {
+          openTaskSession(taskSessionId, {
+            mode: 'text',
+            agentId: taskAgentId,
+            title: taskEntry.taskName,
+          });
+        } else {
+          console.warn('[DashboardPage] Task launch did not return a sessionId', {
+            taskId: resolvedTaskId,
+            runId: runResult.runId,
+          });
         }
       } catch (error) {
         toast.error(t('home.tasks.launchFailedToast', { name: taskEntry.taskName }));
@@ -1390,15 +1464,9 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         setRunningTaskId(current => (current === taskEntry.id ? null : current));
       }
     },
-    [
-      isScopedRemoteWorkspace,
-      openTaskSession,
-      runTaskMutation,
-      selectedWorkspace,
-      t,
-      toast,
-    ]
+    [isScopedRemoteWorkspace, openTaskSession, runTaskMutation, selectedWorkspace, t, toast]
   );
+
   const handleOpenTaskSettings = useCallback((taskId: string) => {
     setActiveTaskSettingsTaskId(taskId);
   }, []);
@@ -1750,12 +1818,15 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         onClose={() => setActiveTaskSettingsTaskId(null)}
       />
 
-      {showChatDialog && !canUseWindowedOverlay && sessionAgentId ? (
+      {showChatDialog && (sessionOpenInApp || !canUseWindowedOverlay) && sessionAgentId ? (
         <div className="fixed inset-0 z-50 bg-slate-950">
           <ChatDialog
             key={`home-session-${chatDialogKey}`}
             isOpen={showChatDialog}
-            onClose={() => setShowChatDialog(false)}
+            onClose={() => {
+              setSessionOpenInApp(false);
+              setShowChatDialog(false);
+            }}
             agentId={sessionAgentId}
             mode={sessionMode}
             initialMessage={sessionInitialMessage}
