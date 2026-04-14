@@ -15,10 +15,7 @@ async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.writeFile(filePath, JSON.stringify(value, null, 2), 'utf8');
 }
 
-function normalizeRemoteAccessAllowedEmailPatterns(
-  value: unknown,
-  companyId: string
-): string[] {
+function normalizeRemoteAccessAllowedEmailPatterns(value: unknown, companyId: string): string[] {
   const unique = new Set<string>();
   if (Array.isArray(value)) {
     for (const entry of value) {
@@ -29,10 +26,7 @@ function normalizeRemoteAccessAllowedEmailPatterns(
       if (!normalized) {
         continue;
       }
-      if (
-        !EMAIL_EXACT_PATTERN_RE.test(normalized) &&
-        !EMAIL_DOMAIN_WILDCARD_RE.test(normalized)
-      ) {
+      if (!EMAIL_EXACT_PATTERN_RE.test(normalized) && !EMAIL_DOMAIN_WILDCARD_RE.test(normalized)) {
         continue;
       }
       unique.add(normalized);
@@ -70,6 +64,7 @@ async function run(): Promise<void> {
 
   await writeJson(path.join(outputRoot, 'metadata.json'), {
     generatedAt: new Date().toISOString(),
+    workspaceId: PACKAGE_MANIFEST.workspaceId,
     slug: PACKAGE_MANIFEST.slug,
     displayName: PACKAGE_MANIFEST.displayName,
     companyId: PACKAGE_MANIFEST.companyId,

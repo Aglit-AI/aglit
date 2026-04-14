@@ -68,6 +68,7 @@ export interface AglitRepoResources {
 }
 
 export interface AglitRepoPackageManifest {
+  workspaceId?: string;
   slug: string;
   displayName: string;
   companyId: string;
