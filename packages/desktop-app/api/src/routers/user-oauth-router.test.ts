@@ -1,0 +1,241 @@
+import 'reflect-metadata';
+
+import {
+  OAuthStorageHelper,
+  type UnifiedOAuthStorage,
+} from '../services/core/oauth-storage-schema';
+
+const webStreams = require('stream/web') as {
+  ReadableStream: typeof globalThis.ReadableStream;
+  WritableStream: typeof globalThis.WritableStream;
+  TransformStream: typeof globalThis.TransformStream;
+};
+const workerThreads = require('worker_threads') as {
+  MessagePort: typeof globalThis.MessagePort;
+  MessageChannel: typeof globalThis.MessageChannel;
+};
+
+if (!(globalThis as any).ReadableStream) {
+  (globalThis as any).ReadableStream = webStreams.ReadableStream;
+}
+if (!(globalThis as any).WritableStream) {
+  (globalThis as any).WritableStream = webStreams.WritableStream;
+}
+if (!(globalThis as any).TransformStream) {
+  (globalThis as any).TransformStream = webStreams.TransformStream;
+}
+if (!(globalThis as any).MessagePort) {
+  (globalThis as any).MessagePort = workerThreads.MessagePort;
+}
+if (!(globalThis as any).MessageChannel) {
+  (globalThis as any).MessageChannel = workerThreads.MessageChannel;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { UserOAuthRouter } = require('./user-oauth-router') as typeof import('./user-oauth-router');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { createDesktopPublicApiClient } =
+  require('../utils/public-api-client') as typeof import('../utils/public-api-client');
+
+jest.mock('../utils/public-api-client', () => ({
+  createDesktopPublicApiClient: jest.fn(),
+  normalizePublicApiRefreshProvider: (provider?: string | null) => {
+    if (
+      provider === 'google' ||
+      provider === 'apple' ||
+      provider === 'facebook' ||
+      provider === 'x' ||
+      provider === 'microsoft'
+    ) {
+      return provider;
+    }
+    return provider ? undefined : 'google';
+  },
+  createBearerAuthHeaders: jest.fn(),
+}));
+
+const originalFetch = global.fetch;
+
+describe('UserOAuthRouter.refreshAccessToken', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('falls back to local Google refresh when the public API refresh request throws', async () => {
+    const activeSession = {
+      sessionId: 'session-google-1',
+      user: {
+        id: 'google_123',
+        userId: 'user-123',
+        email: 'allen@aglit.ai',
+        firstName: 'Allen',
+        lastName: 'A',
+        provider: 'google' as const,
+        providerId: '123',
+      },
+      tokens: {
+        accessToken: 'expired-token',
+        refreshToken: 'refresh-token',
+        tokenType: 'Bearer' as const,
+        expiresAt: '2026-04-18T00:00:00.000Z',
+        scopes: ['https://www.googleapis.com/auth/gmail.send'],
+      },
+      session: {
+        createdAt: '2026-04-17T00:00:00.000Z',
+        lastActivity: '2026-04-19T08:00:00.000Z',
+        expiresAt: '2026-04-20T00:00:00.000Z',
+        isActive: true,
+      },
+    };
+
+    const unifiedStorage: UnifiedOAuthStorage = OAuthStorageHelper.addSession(
+      OAuthStorageHelper.createEmptyStorage(),
+      activeSession
+    );
+
+    const storageManager = {
+      get: jest.fn().mockResolvedValue(unifiedStorage),
+      put: jest.fn().mockResolvedValue(undefined),
+    } as any;
+
+    (createDesktopPublicApiClient as jest.Mock).mockReturnValue({
+      request: jest.fn().mockRejectedValue(new Error('network down')),
+    });
+
+    jest.spyOn(UserOAuthRouter as any, 'refreshGoogleAccessTokenLocally').mockResolvedValue({
+      accessToken: 'refreshed-token',
+      refreshToken: 'refreshed-refresh-token',
+      expiresIn: 3600,
+      scopes: ['https://www.googleapis.com/auth/gmail.send'],
+    });
+
+    const refreshedToken = await (UserOAuthRouter as any).refreshAccessToken(storageManager);
+
+    expect(refreshedToken).toBe('refreshed-token');
+    expect(storageManager.put).toHaveBeenCalledTimes(1);
+    expect(storageManager.put).toHaveBeenCalledWith(
+      OAuthStorageHelper.STORAGE_KEY,
+      'sessions',
+      expect.objectContaining({
+        userSessions: expect.objectContaining({
+          [activeSession.sessionId]: expect.objectContaining({
+            tokens: expect.objectContaining({
+              accessToken: 'refreshed-token',
+              refreshToken: 'refreshed-refresh-token',
+            }),
+          }),
+        }),
+      })
+    );
+  });
+});
+
+describe('UserOAuthRouter Google auth defaults', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    global.fetch = originalFetch;
+  });
+
+  it('requests workspace scopes by default when no explicit Google scopes are provided', () => {
+    const router = new UserOAuthRouter({} as any);
+
+    const requestedScopes = (router as any).resolveRequestedGoogleScopes(undefined);
+    const authUrl = (router as any).buildGoogleOAuthUrl('state-123', requestedScopes);
+    const parsed = new URL(authUrl);
+    const scopeParam = parsed.searchParams.get('scope') || '';
+    const scopes = scopeParam.split(/\s+/).filter(Boolean);
+
+    expect(scopes).toContain('openid');
+    expect(scopes).toContain('https://www.googleapis.com/auth/gmail.modify');
+    expect(scopes).toContain('https://www.googleapis.com/auth/gmail.send');
+    expect(scopes).toContain('https://www.googleapis.com/auth/drive');
+  });
+});
+
+describe('UserOAuthRouter Google mailbox status', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    global.fetch = originalFetch;
+  });
+
+  it('returns disconnected status when no active Google session exists', async () => {
+    const router = new UserOAuthRouter({} as any);
+    (router as any).unifiedStorage = OAuthStorageHelper.createEmptyStorage();
+    const req = { query: {} } as any;
+    const res = { json: jest.fn(), status: jest.fn().mockReturnThis() } as any;
+
+    await (router as any).getGoogleMailboxStatus(req, res);
+
+    expect(res.json).toHaveBeenCalledWith({
+      provider: 'google',
+      connected: false,
+      ready: false,
+      requiredScopes: expect.arrayContaining([
+        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.send',
+      ]),
+      grantedScopes: [],
+      missingScopes: expect.arrayContaining([
+        'https://www.googleapis.com/auth/gmail.modify',
+        'https://www.googleapis.com/auth/gmail.send',
+      ]),
+    });
+  });
+
+  it('returns connected mailbox status with missing scopes when the Google session is incomplete', async () => {
+    const router = new UserOAuthRouter({} as any);
+    (router as any).unifiedStorage = OAuthStorageHelper.addSession(
+      OAuthStorageHelper.createEmptyStorage(),
+      {
+        sessionId: 'google-session-1',
+        user: {
+          id: 'google_123',
+          userId: 'user-123',
+          email: 'allen@aglit.ai',
+          firstName: 'Demo',
+          lastName: 'Aglit',
+          provider: 'google',
+          providerId: '123',
+        },
+        tokens: {
+          accessToken: 'token-123',
+          refreshToken: 'refresh-token',
+          tokenType: 'Bearer',
+          expiresAt: '2099-04-19T00:00:00.000Z',
+          scopes: ['https://www.googleapis.com/auth/gmail.send'],
+        },
+        session: {
+          createdAt: '2026-04-19T00:00:00.000Z',
+          lastActivity: '2026-04-19T08:00:00.000Z',
+          expiresAt: '2099-04-20T00:00:00.000Z',
+          isActive: true,
+        },
+      }
+    );
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ scope: 'https://www.googleapis.com/auth/gmail.send' }),
+    }) as any;
+
+    const req = { query: {} } as any;
+    const res = { json: jest.fn(), status: jest.fn().mockReturnThis() } as any;
+
+    await (router as any).getGoogleMailboxStatus(req, res);
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'google',
+        connected: true,
+        ready: false,
+        email: 'allen@aglit.ai',
+        grantedScopes: ['https://www.googleapis.com/auth/gmail.send'],
+        requiredScopes: [
+          'https://www.googleapis.com/auth/gmail.modify',
+          'https://www.googleapis.com/auth/gmail.send',
+        ],
+        missingScopes: ['https://www.googleapis.com/auth/gmail.modify'],
+        lastActivity: expect.any(String),
+      })
+    );
+  });
+});

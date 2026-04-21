@@ -496,6 +496,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     containerClassName = '',
     onSessionIdChange,
     hideHeader = false,
+    sessionId: routeSessionId = null,
     initialSession = null,
     onChatDeleted,
     examplePhraseTagFilter = null,
@@ -515,7 +516,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialAutopilotEnabled = false,
   } = props;
   const isPublicLayout = layout === 'public';
-  const isSplitLayoutEnabled = isPublicLayout || windowed;
+  const requestedPublicSurface = useMemo(() => {
+    if (!isPublicLayout || typeof window === 'undefined') {
+      return null;
+    }
+    try {
+      const normalized = new URLSearchParams(window.location.search).get('surface')?.trim();
+      return normalized ? normalized.toLowerCase() : null;
+    } catch {
+      return null;
+    }
+  }, [isPublicLayout]);
+  const disablePublicDesktopAutostart = isPublicLayout && requestedPublicSurface === 'chat';
+  const isSplitLayoutEnabled = (isPublicLayout && !disablePublicDesktopAutostart) || windowed;
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
       ? true
@@ -560,12 +573,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const biometricToolApprovalEnabled = useProviderSettingsStore(
     state => state.biometricToolApprovalEnabled
   );
-  const [autoApproveTools, setAutoApproveTools] = useState(() => initialAutopilotEnabled === true);
+  const [autoApproveTools, setAutoApproveTools] = useState(() => {
+    const initialSessionAutoApprove = initialSession?.sessionContext?.autoApproveTools;
+    if (typeof initialSessionAutoApprove === 'boolean') {
+      return initialSessionAutoApprove;
+    }
+    return initialAutopilotEnabled === true;
+  });
   const followUpReceivedAtRef = useRef<Record<string, number>>({});
   const lastProviderErrorSignatureRef = useRef<Record<string, string>>({});
   const viewState = useChatDialogViewState({
     autoLaunch: props.autoLaunch ?? false,
     initialMessage: props.initialMessage ?? '',
+    sessionId: routeSessionId,
     initialSession: props.initialSession ?? null,
     forkSessionId: props.forkSessionId ?? null,
     sessionContext: props.sessionContext ?? null,
@@ -891,14 +911,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }, remainingMs);
   }, [clearStopLatch, stopLatchActive]);
 
-  const lastLiveStreamMapRef = useRef<SessionStreamMap | null>(null);
+  const lastLiveStreamMapRef = useRef<{
+    sessionId: string | null;
+    map: SessionStreamMap | null;
+  }>({
+    sessionId: null,
+    map: null,
+  });
   const liveStreamMap = useMemo(() => {
     if (liveStreamMapRaw) {
-      lastLiveStreamMapRef.current = liveStreamMapRaw;
+      lastLiveStreamMapRef.current = {
+        sessionId: effectiveLiveMapSessionId,
+        map: liveStreamMapRaw,
+      };
       return liveStreamMapRaw;
     }
-    return lastLiveStreamMapRef.current ?? null;
-  }, [liveStreamMapRaw]);
+    if (lastLiveStreamMapRef.current.sessionId !== effectiveLiveMapSessionId) {
+      return null;
+    }
+    return lastLiveStreamMapRef.current.map ?? null;
+  }, [effectiveLiveMapSessionId, liveStreamMapRaw]);
   const sessionStateReconcileAttemptAtRef = useRef<Record<string, number>>({});
 
   const updateStreamingOutput = useCallback(
@@ -932,6 +964,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     return Object.values(liveStreamMap).some(entry => entry.status === 'running');
   }, [liveStreamMap]);
+  const isRemoteScopedViewer = isRemoteScopedLocation();
 
   const hasPendingApprovalSignal = useMemo(() => {
     if (storeActiveSession?.hasPendingApproval) {
@@ -1100,6 +1133,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       agentId ??
       sessionContextRef.current[storeSessionKey]?.agentId ??
       null;
+    if (isRemoteScopedViewer) {
+      return;
+    }
     if (targetAgentId && recoveryDue) {
       sessionStreamRecoveryAttemptAtRef.current[storeSessionKey] = Date.now();
       console.warn('[ChatDialogController] Recovering stale session stream', {
@@ -1141,6 +1177,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     currentSession?.agentId,
     isConnectionDegraded,
+    isRemoteScopedViewer,
     isSyntheticFillerOutput,
     liveStreamsRunning,
     markSessionActive,
@@ -2064,6 +2101,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionId,
       currentSession,
       agentId,
+      isPublicLayout,
       storeActiveSession,
       storeSessionEnded,
       storeSessionStopped,
@@ -2890,6 +2928,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
     },
   });
+  const liveStreamInteractionBlocked = Boolean(
+    shouldShowApprovalDialog && effectivePendingApproval
+  );
 
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
 
@@ -4228,7 +4269,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleOpenLiveStream,
     handleCloseLiveStream,
     setActiveStreamId,
-    publicSelectedVisualStream,
+    publicPaneStream,
     activeStream,
     startingPublicDesktopStream,
     publicDesktopStreamError,
@@ -4249,6 +4290,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
     isPublicLayout,
+    enablePublicDesktopAutostart: !disablePublicDesktopAutostart,
+    lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,
     allowSessionActions,
     fallbackSessionId: sessionId ?? null,
@@ -4278,40 +4321,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleCloseLiveStream();
   }, [activeStreamId, handleCloseLiveStream, trackChatInteraction]);
 
-  const publicPaneStream = activeStream ?? publicSelectedVisualStream;
   const isDesktopStreamSelectedForPublicPane = Boolean(
     desktopStream?.streamId && publicPaneStream?.streamId === desktopStream.streamId
   );
   const isDesktopStreamVisibleInPublicPane = Boolean(
     isDesktopStreamSelectedForPublicPane && (!isDesktopSplitLayout || shouldUseDesktopSplitLayout)
   );
-  const handleOpenComputerWithSplitReveal = useCallback(async () => {
-    if (isDesktopSplitLayout) {
-      if (isDesktopStreamVisibleInPublicPane) {
-        setIsSplitStreamPaneCollapsed(true);
-        return;
-      }
-      if (!shouldUseDesktopSplitLayout) {
-        setIsSplitStreamPaneCollapsed(false);
-        if (isDesktopStreamSelectedForPublicPane) {
+  const handleOpenComputerWithSplitReveal = useCallback(
+    async (options?: { auto?: boolean }) => {
+      if (isDesktopSplitLayout) {
+        if (isDesktopStreamVisibleInPublicPane) {
+          setIsSplitStreamPaneCollapsed(true);
           return;
         }
+        if (!shouldUseDesktopSplitLayout) {
+          setIsSplitStreamPaneCollapsed(false);
+          if (isDesktopStreamSelectedForPublicPane) {
+            return;
+          }
+        }
       }
-    }
-    await handleOpenComputer();
-  }, [
-    handleOpenComputer,
-    isDesktopSplitLayout,
-    isDesktopStreamSelectedForPublicPane,
-    isDesktopStreamVisibleInPublicPane,
-    shouldUseDesktopSplitLayout,
-  ]);
+      await handleOpenComputer(options);
+    },
+    [
+      handleOpenComputer,
+      isDesktopSplitLayout,
+      isDesktopStreamSelectedForPublicPane,
+      isDesktopStreamVisibleInPublicPane,
+      shouldUseDesktopSplitLayout,
+    ]
+  );
   const isPublicComputerButtonActive = isSplitLayoutEnabled
     ? isDesktopSplitLayout
       ? isDesktopStreamVisibleInPublicPane || startingPublicDesktopStream
       : Boolean(startingPublicDesktopStream || desktopStream?.streamId)
     : false;
   const publicSplitPaneAutostartSessionRef = useRef<string | null>(null);
+  const publicSplitPaneAutostartTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const splitLayoutSessionKey = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
   useEffect(() => {
@@ -4319,24 +4365,68 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [splitLayoutSessionKey]);
 
   useEffect(() => {
-    if (!isPublicLayout || !shouldUseDesktopSplitLayout) {
+    return () => {
+      if (publicSplitPaneAutostartTimeoutRef.current) {
+        clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
+        publicSplitPaneAutostartTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isPublicLayout || !shouldUseDesktopSplitLayout || disablePublicDesktopAutostart) {
+      if (publicSplitPaneAutostartTimeoutRef.current) {
+        clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
+        publicSplitPaneAutostartTimeoutRef.current = null;
+      }
       return;
     }
     const autostartSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
-    if (!autostartSessionId || publicPaneStream || startingPublicDesktopStream) {
+    if (!autostartSessionId) {
+      if (publicSplitPaneAutostartTimeoutRef.current) {
+        clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
+        publicSplitPaneAutostartTimeoutRef.current = null;
+      }
+      return;
+    }
+    if (publicPaneStream || startingPublicDesktopStream) {
+      if (publicSplitPaneAutostartTimeoutRef.current) {
+        clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
+        publicSplitPaneAutostartTimeoutRef.current = null;
+      }
       return;
     }
     if (publicSplitPaneAutostartSessionRef.current === autostartSessionId) {
       return;
     }
-    publicSplitPaneAutostartSessionRef.current = autostartSessionId;
-    void handleOpenComputerWithSplitReveal().catch(error => {
-      console.warn('[ChatDialog] Failed to auto-start public desktop stream:', error);
-      publicSplitPaneAutostartSessionRef.current = null;
-    });
+
+    forceHydrateLiveStreams?.(autostartSessionId, agentId ?? null);
+
+    if (publicSplitPaneAutostartTimeoutRef.current) {
+      clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
+    }
+
+    publicSplitPaneAutostartTimeoutRef.current = setTimeout(() => {
+      publicSplitPaneAutostartTimeoutRef.current = null;
+      publicSplitPaneAutostartSessionRef.current = autostartSessionId;
+      void handleOpenComputerWithSplitReveal({ auto: true }).catch(error => {
+        console.warn('[ChatDialog] Failed to auto-start public desktop stream:', error);
+        publicSplitPaneAutostartSessionRef.current = null;
+      });
+    }, 2_500);
+
+    return () => {
+      if (publicSplitPaneAutostartTimeoutRef.current) {
+        clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
+        publicSplitPaneAutostartTimeoutRef.current = null;
+      }
+    };
   }, [
+    agentId,
+    forceHydrateLiveStreams,
     handleOpenComputerWithSplitReveal,
     isPublicLayout,
+    disablePublicDesktopAutostart,
     publicPaneStream,
     sessionForTimeline.id,
     sessionId,
@@ -5235,6 +5325,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {publicPaneStream ? (
         <LiveStreamWindow
           event={publicPaneStream}
+          interactionBlocked={liveStreamInteractionBlocked}
           attachmentSessionId={attachmentSessionId ?? undefined}
           variant="full"
           showControls={true}
@@ -5428,6 +5519,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isOpen={true}
       isPublicLayout={isPublicLayout}
       activeStream={activeStream}
+      interactionBlocked={liveStreamInteractionBlocked}
       visualStreams={visualStreams}
       attachmentSessionId={attachmentSessionId}
       targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}

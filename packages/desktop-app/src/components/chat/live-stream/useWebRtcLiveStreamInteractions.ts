@@ -1,9 +1,10 @@
+/* eslint-disable max-lines */
 import type { KeyboardEvent, MouseEvent, PointerEvent, TouchEvent, WheelEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { VisualFrame } from '@aglit-ai/types';
 
-import { type LiveStreamInteractionMode, type VisualStreamWindowProps } from './live-stream-props';
+import { type LiveStreamInteractionMode } from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import { getTouchDistance } from './visualStreamTouchUtils';
 import {
@@ -25,16 +26,22 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   hasInteractionContext: boolean;
   isInteractive: boolean;
   isPreview: boolean;
-  onKeyEvent?: VisualStreamWindowProps['onKeyEvent'];
-  onMouseEvent?: VisualStreamWindowProps['onMouseEvent'];
-  onScrollEvent?: VisualStreamWindowProps['onScrollEvent'];
   sessionId?: string | null;
   streamType: ReturnType<typeof getVisualStreamType>;
-  webRtcConnectedRef: React.MutableRefObject<boolean>;
   webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
 };
+
+type LocalCursorOverlayState = {
+  visible: boolean;
+  x: number;
+  y: number;
+  pressed: boolean;
+  pulseKey: number;
+};
+
+const POINTER_MOVE_THROTTLE_MS = 8;
 
 export const useWebRtcLiveStreamInteractions = ({
   agentId,
@@ -46,12 +53,8 @@ export const useWebRtcLiveStreamInteractions = ({
   hasInteractionContext,
   isInteractive,
   isPreview,
-  onKeyEvent,
-  onMouseEvent,
-  onScrollEvent,
   sessionId,
   streamType,
-  webRtcConnectedRef,
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
   webRtcVideoRef,
@@ -64,6 +67,13 @@ export const useWebRtcLiveStreamInteractions = ({
   const [typeInput, setTypeInput] = useState('');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
   const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
+  const [localCursorOverlay, setLocalCursorOverlay] = useState<LocalCursorOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    pressed: false,
+    pulseKey: 0,
+  });
 
   const zoomRef = useRef(1);
   const interactiveContainerRef = useRef<HTMLDivElement | null>(null);
@@ -72,7 +82,14 @@ export const useWebRtcLiveStreamInteractions = ({
   const suppressNextClickRef = useRef(false);
   const hoverFocusedRef = useRef(false);
   const pointerCaptureRef = useRef<number | null>(null);
-  const pendingMoveFrameRef = useRef<number | null>(null);
+  const pointerDragStartRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
+  const pointerDragMovedRef = useRef(false);
+  const pendingMoveTimeoutRef = useRef<number | null>(null);
+  const lastPointerMoveSentAtRef = useRef(0);
   const pendingMoveEventRef = useRef<{
     x: number;
     y: number;
@@ -80,6 +97,7 @@ export const useWebRtcLiveStreamInteractions = ({
     screenX: number;
     screenY: number;
   } | null>(null);
+  const releaseCursorPressTimerRef = useRef<number | null>(null);
 
   const platformModifierKeys = useMemo(() => {
     const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
@@ -111,14 +129,10 @@ export const useWebRtcLiveStreamInteractions = ({
     enabled: isInteractive && hasInteractionContext,
     directInputTransport: {
       isReady: () =>
-        webRtcConnectedRef.current &&
-        ((webRtcInputReliableChannelRef.current?.readyState === 'open' &&
+        (webRtcInputReliableChannelRef.current?.readyState === 'open' &&
           webRtcInputVolatileChannelRef.current?.readyState === 'open') ||
-          webRtcInputReliableChannelRef.current?.readyState === 'open'),
+        webRtcInputReliableChannelRef.current?.readyState === 'open',
       sendReliable: payload => {
-        if (!webRtcConnectedRef.current) {
-          return false;
-        }
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
           return false;
@@ -131,13 +145,7 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       },
       sendVolatile: payload => {
-        if (!webRtcConnectedRef.current) {
-          return false;
-        }
-        const channel =
-          webRtcInputVolatileChannelRef.current?.readyState === 'open'
-            ? webRtcInputVolatileChannelRef.current
-            : webRtcInputReliableChannelRef.current;
+        const channel = webRtcInputVolatileChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
           return false;
         }
@@ -153,6 +161,12 @@ export const useWebRtcLiveStreamInteractions = ({
       },
     },
   });
+  const prefersBrowserViewportCoordinates =
+    streamType === 'app' &&
+    typeof browserTabId === 'number' &&
+    Number.isFinite(browserTabId) &&
+    typeof browserInteractionWindowId === 'string' &&
+    browserInteractionWindowId.trim().length > 0;
 
   useEffect(() => {
     if (!showTypePanel) {
@@ -173,6 +187,15 @@ export const useWebRtcLiveStreamInteractions = ({
     }
   }, [isInteractive]);
 
+  useEffect(() => {
+    return () => {
+      if (releaseCursorPressTimerRef.current != null) {
+        window.clearTimeout(releaseCursorPressTimerRef.current);
+        releaseCursorPressTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const updateZoom = useCallback((nextZoom: number) => {
     const clamped = Math.min(3, Math.max(1, nextZoom));
     zoomRef.current = clamped;
@@ -192,6 +215,169 @@ export const useWebRtcLiveStreamInteractions = ({
         : { width: nextWidth, height: nextHeight }
     );
   }, [webRtcVideoRef]);
+
+  const updateLocalCursorOverlay = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      options?: {
+        visible?: boolean;
+        pressed?: boolean;
+        pulse?: boolean;
+      }
+    ) => {
+      const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+      const media = webRtcVideoRef.current ?? interactiveContainerRef.current?.querySelector('img');
+      const mediaRect = media?.getBoundingClientRect();
+      if (!containerRect || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
+        return;
+      }
+      const nextX =
+        Math.min(Math.max(clientX, mediaRect.left), mediaRect.right) - containerRect.left;
+      const nextY =
+        Math.min(Math.max(clientY, mediaRect.top), mediaRect.bottom) - containerRect.top;
+      setLocalCursorOverlay(prev => ({
+        visible: options?.visible ?? true,
+        x: nextX,
+        y: nextY,
+        pressed: options?.pressed ?? prev.pressed,
+        pulseKey: options?.pulse ? prev.pulseKey + 1 : prev.pulseKey,
+      }));
+    },
+    [webRtcVideoRef]
+  );
+
+  const hideLocalCursorOverlay = useCallback(() => {
+    setLocalCursorOverlay(prev =>
+      prev.visible || prev.pressed ? { ...prev, visible: false, pressed: false } : prev
+    );
+  }, []);
+
+  const updateLocalCursorOverlayFromTarget = useCallback(
+    (
+      target: { x: number; y: number } | null,
+      coordinateSystem: 'viewport' | 'window' | 'display' | 'screen',
+      options?: {
+        visible?: boolean;
+        pressed?: boolean;
+        pulse?: boolean;
+      }
+    ) => {
+      if (!target) {
+        return;
+      }
+      const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+      const media = webRtcVideoRef.current ?? interactiveContainerRef.current?.querySelector('img');
+      const mediaRect = media?.getBoundingClientRect();
+      if (!containerRect || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
+        return;
+      }
+
+      const devicePixelRatio =
+        typeof currentFrame?.devicePixelRatio === 'number' && currentFrame.devicePixelRatio > 0
+          ? currentFrame.devicePixelRatio
+          : 1;
+      const resolveDimension = (value?: number | null, fallback?: number): number => {
+        if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+          return value;
+        }
+        if (typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0) {
+          return fallback;
+        }
+        return 0;
+      };
+
+      const naturalWidth =
+        (media instanceof HTMLVideoElement
+          ? media.videoWidth
+          : media instanceof HTMLImageElement
+            ? media.naturalWidth
+            : 0) ||
+        frameImageNaturalSize.width ||
+        currentFrame?.captureWidth ||
+        mediaRect.width;
+      const naturalHeight =
+        (media instanceof HTMLVideoElement
+          ? media.videoHeight
+          : media instanceof HTMLImageElement
+            ? media.naturalHeight
+            : 0) ||
+        frameImageNaturalSize.height ||
+        currentFrame?.captureHeight ||
+        mediaRect.height;
+
+      let normalizedX = 0;
+      let normalizedY = 0;
+
+      if (coordinateSystem === 'viewport') {
+        const viewportWidth = resolveDimension(
+          currentFrame?.viewportWidth,
+          naturalWidth / devicePixelRatio
+        );
+        const viewportHeight = resolveDimension(
+          currentFrame?.viewportHeight,
+          naturalHeight / devicePixelRatio
+        );
+        if (!viewportWidth || !viewportHeight) {
+          return;
+        }
+        normalizedX = target.x / viewportWidth;
+        normalizedY = target.y / viewportHeight;
+      } else if (coordinateSystem === 'window' || coordinateSystem === 'display') {
+        const surfaceWidth = resolveDimension(
+          currentFrame?.displayBounds?.width,
+          currentFrame?.viewportWidth ?? naturalWidth
+        );
+        const surfaceHeight = resolveDimension(
+          currentFrame?.displayBounds?.height,
+          currentFrame?.viewportHeight ?? naturalHeight
+        );
+        if (!surfaceWidth || !surfaceHeight) {
+          return;
+        }
+        normalizedX = target.x / surfaceWidth;
+        normalizedY = target.y / surfaceHeight;
+      } else {
+        const surfaceWidth = resolveDimension(currentFrame?.displayBounds?.width, naturalWidth);
+        const surfaceHeight = resolveDimension(currentFrame?.displayBounds?.height, naturalHeight);
+        const offsetX =
+          typeof currentFrame?.displayBounds?.x === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.x)
+            ? currentFrame.displayBounds.x
+            : typeof currentFrame?.offsetX === 'number'
+              ? currentFrame.offsetX
+              : 0;
+        const offsetY =
+          typeof currentFrame?.displayBounds?.y === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.y)
+            ? currentFrame.displayBounds.y
+            : typeof currentFrame?.offsetY === 'number'
+              ? currentFrame.offsetY
+              : 0;
+        if (!surfaceWidth || !surfaceHeight) {
+          return;
+        }
+        normalizedX = (target.x - offsetX) / surfaceWidth;
+        normalizedY = (target.y - offsetY) / surfaceHeight;
+      }
+
+      const nextX =
+        Math.min(Math.max(normalizedX, 0), 1) * mediaRect.width +
+        (mediaRect.left - containerRect.left);
+      const nextY =
+        Math.min(Math.max(normalizedY, 0), 1) * mediaRect.height +
+        (mediaRect.top - containerRect.top);
+
+      setLocalCursorOverlay(prev => ({
+        visible: options?.visible ?? true,
+        x: nextX,
+        y: nextY,
+        pressed: options?.pressed ?? prev.pressed,
+        pulseKey: options?.pulse ? prev.pulseKey + 1 : prev.pulseKey,
+      }));
+    },
+    [currentFrame, frameImageNaturalSize.height, frameImageNaturalSize.width, webRtcVideoRef]
+  );
 
   const updateHoverFocus = useCallback(
     (focused: boolean) => {
@@ -234,7 +420,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const convertToVideoCoordinates = useCallback(
     (clientX: number, clientY: number): InteractionCoordinateSet | null => {
-      const media = webRtcVideoRef.current;
+      const media = webRtcVideoRef.current ?? interactiveContainerRef.current?.querySelector('img');
       if (!media) {
         return null;
       }
@@ -250,12 +436,24 @@ export const useWebRtcLiveStreamInteractions = ({
         return null;
       }
 
+      const intrinsicWidth =
+        media instanceof HTMLVideoElement
+          ? media.videoWidth
+          : media instanceof HTMLImageElement
+            ? media.naturalWidth
+            : 0;
+      const intrinsicHeight =
+        media instanceof HTMLVideoElement
+          ? media.videoHeight
+          : media instanceof HTMLImageElement
+            ? media.naturalHeight
+            : 0;
       const naturalWidth =
-        currentFrame?.captureWidth ?? frameImageNaturalSize.width ?? media.videoWidth ?? rect.width;
+        intrinsicWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || rect.width;
       const naturalHeight =
-        currentFrame?.captureHeight ??
-        frameImageNaturalSize.height ??
-        media.videoHeight ??
+        intrinsicHeight ||
+        frameImageNaturalSize.height ||
+        currentFrame?.captureHeight ||
         rect.height;
       if (!naturalWidth || !naturalHeight) {
         return null;
@@ -390,6 +588,14 @@ export const useWebRtcLiveStreamInteractions = ({
         };
       }
 
+      if (prefersBrowserViewportCoordinates && coordSet.viewport) {
+        return {
+          target: coordSet.viewport,
+          screen: screenPoint,
+          coordinateSystem: 'viewport',
+        };
+      }
+
       if (coordSet.window) {
         return {
           target: coordSet.window,
@@ -412,24 +618,17 @@ export const useWebRtcLiveStreamInteractions = ({
         coordinateSystem: 'screen',
       };
     },
-    [desktopDisplayId, streamType]
+    [desktopDisplayId, prefersBrowserViewportCoordinates, streamType]
   );
 
   const triggerInteractionClick = useCallback(
-    (
-      clientX: number,
-      clientY: number,
-      clickType: 'left' | 'double' | 'right',
-      mouseEventType: 'click' | 'double_click' | 'right_click',
-      button: number,
-      reason: string
-    ) => {
+    (clientX: number, clientY: number, clickType: 'left' | 'double' | 'right', reason: string) => {
       if (!isInteractive || !interaction.isReady) {
         return;
       }
 
       const coords = convertToVideoCoordinates(clientX, clientY);
-      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
       if (!target) {
         return;
       }
@@ -441,15 +640,8 @@ export const useWebRtcLiveStreamInteractions = ({
         reason,
         coordinateSystem,
       });
-
-      onMouseEvent?.({
-        x: screen?.x ?? target.x,
-        y: screen?.y ?? target.y,
-        button,
-        type: mouseEventType,
-      });
     },
-    [convertToVideoCoordinates, interaction, isInteractive, onMouseEvent, resolveInteractionPoints]
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
   );
 
   const handleClick = useCallback(
@@ -465,8 +657,6 @@ export const useWebRtcLiveStreamInteractions = ({
         event.clientX,
         event.clientY,
         event.button === 2 ? 'right' : 'left',
-        'click',
-        event.button,
         'User click'
       );
     },
@@ -486,7 +676,8 @@ export const useWebRtcLiveStreamInteractions = ({
       return;
     }
     updateHoverFocus(false);
-  }, [updateHoverFocus]);
+    hideLocalCursorOverlay();
+  }, [hideLocalCursorOverlay, updateHoverFocus]);
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -495,14 +686,79 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       interactiveContainerRef.current?.focus();
       updateHoverFocus(true);
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: true,
+        pressed: true,
+        pulse: true,
+      });
       pointerCaptureRef.current = event.pointerId;
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      pointerDragStartRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            }
+          : null;
+      pointerDragMovedRef.current = false;
       event.currentTarget.setPointerCapture?.(event.pointerId);
     },
-    [interaction.isReady, isInteractive, updateHoverFocus]
+    [
+      convertToVideoCoordinates,
+      interaction.isReady,
+      isInteractive,
+      resolveInteractionPoints,
+      updateLocalCursorOverlay,
+      updateHoverFocus,
+    ]
   );
 
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (
+        isInteractive &&
+        interaction.isReady &&
+        pointerDragStartRef.current &&
+        pointerDragMovedRef.current &&
+        target
+      ) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 350);
+        void interaction.drag({
+          fromX: pointerDragStartRef.current.x,
+          fromY: pointerDragStartRef.current.y,
+          toX: target.x,
+          toY: target.y,
+          coordinateSystem,
+        });
+      } else if (
+        isInteractive &&
+        interaction.isReady &&
+        target &&
+        !pointerDragMovedRef.current &&
+        event.button === 0 &&
+        event.pointerType !== 'touch'
+      ) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 350);
+        void interaction.click({
+          x: target.x,
+          y: target.y,
+          clickType: 'left',
+          reason: 'User click',
+          coordinateSystem,
+        });
+      }
+      pointerDragStartRef.current = null;
+      pointerDragMovedRef.current = false;
       if (pointerCaptureRef.current === event.pointerId) {
         pointerCaptureRef.current = null;
         event.currentTarget.releasePointerCapture?.(event.pointerId);
@@ -519,30 +775,51 @@ export const useWebRtcLiveStreamInteractions = ({
             );
           })()
         : false;
+      if (target) {
+        updateLocalCursorOverlayFromTarget(target, coordinateSystem, {
+          visible: stillInside,
+          pressed: false,
+        });
+      } else {
+        updateLocalCursorOverlay(event.clientX, event.clientY, {
+          visible: stillInside,
+          pressed: false,
+        });
+      }
+      if (releaseCursorPressTimerRef.current != null) {
+        window.clearTimeout(releaseCursorPressTimerRef.current);
+      }
+      releaseCursorPressTimerRef.current = window.setTimeout(() => {
+        setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+      }, 120);
       updateHoverFocus(stillInside);
     },
-    [updateHoverFocus, webRtcVideoRef]
+    [
+      convertToVideoCoordinates,
+      interaction,
+      isInteractive,
+      resolveInteractionPoints,
+      updateLocalCursorOverlay,
+      updateHoverFocus,
+      webRtcVideoRef,
+    ]
   );
 
   const flushPendingPointerMove = useCallback(() => {
-    pendingMoveFrameRef.current = null;
+    pendingMoveTimeoutRef.current = null;
     const pending = pendingMoveEventRef.current;
     pendingMoveEventRef.current = null;
     if (!pending || !isInteractive || !interaction.isReady) {
       return;
     }
+    lastPointerMoveSentAtRef.current =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
     void interaction.move({
       x: pending.x,
       y: pending.y,
       coordinateSystem: pending.coordinateSystem,
     });
-    onMouseEvent?.({
-      x: pending.screenX,
-      y: pending.screenY,
-      button: 0,
-      type: 'mouse_move',
-    });
-  }, [interaction, isInteractive, onMouseEvent]);
+  }, [interaction, isInteractive]);
 
   const handlePointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -555,6 +832,15 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!target) {
         return;
       }
+      updateLocalCursorOverlayFromTarget(target, coordinateSystem, { visible: true });
+      if (pointerCaptureRef.current != null && pointerDragStartRef.current) {
+        const deltaX = target.x - pointerDragStartRef.current.x;
+        const deltaY = target.y - pointerDragStartRef.current.y;
+        if (Math.hypot(deltaX, deltaY) > 3) {
+          pointerDragMovedRef.current = true;
+        }
+        return;
+      }
       pendingMoveEventRef.current = {
         x: target.x,
         y: target.y,
@@ -562,10 +848,19 @@ export const useWebRtcLiveStreamInteractions = ({
         screenX: screen?.x ?? target.x,
         screenY: screen?.y ?? target.y,
       };
-      if (pendingMoveFrameRef.current != null) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const elapsedMs = now - lastPointerMoveSentAtRef.current;
+      if (elapsedMs >= POINTER_MOVE_THROTTLE_MS && pendingMoveTimeoutRef.current == null) {
+        flushPendingPointerMove();
         return;
       }
-      pendingMoveFrameRef.current = window.requestAnimationFrame(flushPendingPointerMove);
+      if (pendingMoveTimeoutRef.current != null) {
+        return;
+      }
+      pendingMoveTimeoutRef.current = window.setTimeout(
+        flushPendingPointerMove,
+        Math.max(0, POINTER_MOVE_THROTTLE_MS - elapsedMs)
+      );
     },
     [
       convertToVideoCoordinates,
@@ -573,6 +868,7 @@ export const useWebRtcLiveStreamInteractions = ({
       interaction,
       isInteractive,
       resolveInteractionPoints,
+      updateLocalCursorOverlayFromTarget,
       updateHoverFocus,
     ]
   );
@@ -582,14 +878,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive || !interaction.isReady) {
         return;
       }
-      triggerInteractionClick(
-        event.clientX,
-        event.clientY,
-        'double',
-        'double_click',
-        event.button,
-        'User double-click'
-      );
+      triggerInteractionClick(event.clientX, event.clientY, 'double', 'User double-click');
     },
     [interaction.isReady, isInteractive, triggerInteractionClick]
   );
@@ -600,14 +889,7 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       event.preventDefault();
-      triggerInteractionClick(
-        event.clientX,
-        event.clientY,
-        'right',
-        'right_click',
-        2,
-        'User right-click'
-      );
+      triggerInteractionClick(event.clientX, event.clientY, 'right', 'User right-click');
     },
     [interaction.isReady, isInteractive, triggerInteractionClick]
   );
@@ -640,22 +922,8 @@ export const useWebRtcLiveStreamInteractions = ({
         x: scrollOrigin?.x,
         y: scrollOrigin?.y,
       });
-
-      onScrollEvent?.({
-        deltaX: event.deltaX,
-        deltaY: event.deltaY,
-        x: screen?.x ?? 0,
-        y: screen?.y ?? 0,
-      });
     },
-    [
-      convertToVideoCoordinates,
-      interaction,
-      isInteractive,
-      onScrollEvent,
-      resolveInteractionPoints,
-      updateZoom,
-    ]
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints, updateZoom]
   );
 
   const handleTouchStart = useCallback(
@@ -775,7 +1043,7 @@ export const useWebRtcLiveStreamInteractions = ({
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 350);
-        triggerInteractionClick(touch.clientX, touch.clientY, 'left', 'click', 0, 'User tap');
+        triggerInteractionClick(touch.clientX, touch.clientY, 'left', 'User tap');
       }
       activeTouchGestureRef.current = null;
       event.preventDefault();
@@ -790,8 +1058,10 @@ export const useWebRtcLiveStreamInteractions = ({
   useEffect(() => {
     return () => {
       updateHoverFocus(false);
-      if (pendingMoveFrameRef.current != null) {
-        window.cancelAnimationFrame(pendingMoveFrameRef.current);
+      pointerDragStartRef.current = null;
+      pointerDragMovedRef.current = false;
+      if (pendingMoveTimeoutRef.current != null) {
+        window.clearTimeout(pendingMoveTimeoutRef.current);
       }
     };
   }, [updateHoverFocus]);
@@ -832,20 +1102,8 @@ export const useWebRtcLiveStreamInteractions = ({
         event.preventDefault();
         void interaction.type({ text: '\t' });
       }
-
-      onKeyEvent?.({
-        key: event.key,
-        code: event.code,
-        modifiers: {
-          ctrl: event.ctrlKey,
-          alt: event.altKey,
-          shift: event.shiftKey,
-          meta: event.metaKey,
-        },
-        type: 'key_down',
-      });
     },
-    [interaction, isInteractive, onKeyEvent, platformModifierKeys]
+    [interaction, isInteractive, platformModifierKeys]
   );
 
   const handleTypeSubmit = useCallback(() => {
@@ -955,6 +1213,7 @@ export const useWebRtcLiveStreamInteractions = ({
     interactiveContainerRef,
     isInteractive: mode === 'interact' && !isPreview,
     keyPanelRows,
+    localCursorOverlay,
     modifierPanelRows,
     pendingModifier,
     setShowTypePanel,

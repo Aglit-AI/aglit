@@ -17,7 +17,12 @@ import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import type { LiveStreamWindowBaseProps, StartFrameSpec } from './live-stream-props';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import { shouldUseDedicatedWebRtcVisualStream } from './visualStreamIdentity';
-import { getWebRtcLiveStreamKey, requestWebRtcRetryForStream } from './webRtcLiveStreamState';
+import { isScopedRemoteChat } from './webRtcLiveStreamShared';
+import {
+  getWebRtcLiveStreamKey,
+  isWebRtcDisabledForStream,
+  requestWebRtcRetryForStream,
+} from './webRtcLiveStreamState';
 
 export type { LiveStreamWindowVariant, StartFrameSpec };
 
@@ -42,6 +47,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  */
 export const LiveStreamWindow = memo(function LiveStreamWindow({
   event,
+  interactionBlocked = false,
   attachmentSessionId,
   fitPreviewToContent = false,
   browserProfileId,
@@ -118,9 +124,24 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     }
     return latestTimestamp;
   }, [effectiveLiveEvent.frames]);
+  const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
+    appId: effectiveLiveEvent.appId,
+    variant,
+    status: effectiveLiveEvent.status,
+    sessionId: effectiveLiveEvent.sessionId,
+    streamId: effectiveLiveEvent.streamId,
+    streamType: effectiveVisualStreamType,
+    windowId: effectiveLiveEvent.windowId,
+    latestActivityTimestamp:
+      latestVisualFrameTimestamp ??
+      effectiveLiveEvent.updatedAt ??
+      effectiveLiveEvent.timestamp ??
+      null,
+  });
   const defaultStartFrame =
     startFrame ??
     (variant === 'full' &&
+    !eligibleForDedicatedWebRtcViewer &&
     effectiveLiveEvent.status !== 'running' &&
     (effectiveVisualStreamType === 'desktop' ||
       effectiveVisualStreamType === 'app' ||
@@ -134,15 +155,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     effectiveLiveEvent.sessionId ?? event.sessionId,
     effectiveLiveEvent.streamId ?? event.streamId
   );
-  const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
-    appId: effectiveLiveEvent.appId,
-    variant,
-    status: effectiveLiveEvent.status,
-    sessionId: effectiveLiveEvent.sessionId,
-    streamId: effectiveLiveEvent.streamId,
-    streamType: effectiveVisualStreamType,
-    windowId: effectiveLiveEvent.windowId,
-  });
   const shouldAutoRequestWebRtc = useCallback((): boolean => {
     return eligibleForDedicatedWebRtcViewer && variant === 'full';
   }, [eligibleForDedicatedWebRtcViewer, variant]);
@@ -160,7 +172,9 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       !autoRequestedWebRtcStreamKeys.has(webRtcStreamKey)
     ) {
       autoRequestedWebRtcStreamKeys.add(webRtcStreamKey);
-      requestWebRtcRetryForStream(webRtcStreamKey);
+      if (isWebRtcDisabledForStream(webRtcStreamKey)) {
+        requestWebRtcRetryForStream(webRtcStreamKey);
+      }
       setSelectedStartFrame(null);
     }
     setWebRtcRequested(shouldAutoRequest);
@@ -169,7 +183,9 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   const handleChangeStartFrame = useCallback(
     (nextStartFrame: StartFrameSpec | null) => {
       if (nextStartFrame == null && eligibleForDedicatedWebRtcViewer) {
-        requestWebRtcRetryForStream(webRtcStreamKey);
+        if (isWebRtcDisabledForStream(webRtcStreamKey)) {
+          requestWebRtcRetryForStream(webRtcStreamKey);
+        }
         setWebRtcRequested(true);
       } else if (nextStartFrame != null) {
         setWebRtcRequested(false);
@@ -180,8 +196,11 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     [eligibleForDedicatedWebRtcViewer, onChangeStartFrame, webRtcStreamKey]
   );
 
+  const forceScopedDesktopWebRtcViewer =
+    appId === WELL_KNOWN_APP_IDS.DESKTOP && variant === 'full' && isScopedRemoteChat();
   const shouldRenderDedicatedWebRtcViewer =
-    eligibleForDedicatedWebRtcViewer && webRtcRequested && selectedStartFrame == null;
+    forceScopedDesktopWebRtcViewer ||
+    (eligibleForDedicatedWebRtcViewer && webRtcRequested && selectedStartFrame == null);
 
   // Discriminate by appId
   switch (appId) {
@@ -254,6 +273,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       return (
         <SketchLiveStreamWindow
           event={effectiveLiveEvent}
+          interactionBlocked={interactionBlocked}
           attachmentSessionId={attachmentSessionId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
@@ -275,6 +295,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       return shouldRenderDedicatedWebRtcViewer ? (
         <WebRTCLiveStreamWindow
           event={effectiveLiveEvent}
+          interactionBlocked={interactionBlocked}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
@@ -293,6 +314,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       ) : (
         <VisualLiveStreamWindow
           event={effectiveLiveEvent}
+          interactionBlocked={interactionBlocked}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           hideUserActionsFromAgent={hideUserActionsFromAgent}

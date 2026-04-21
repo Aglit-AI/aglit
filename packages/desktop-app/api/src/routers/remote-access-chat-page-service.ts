@@ -316,6 +316,17 @@ export interface RenderChatPageOptions {
   aglitAccess?: AglitReferenceAccess | null;
 }
 
+type BootstrappedWorkspaceResources = {
+  agents?: unknown[];
+  tasks?: unknown[];
+  customTools?: unknown[];
+  skills?: unknown[];
+  widgets?: unknown[];
+  browserProfiles?: unknown[];
+  containerProfiles?: unknown[];
+  desktopAppProfiles?: unknown[];
+};
+
 const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
 
 const loadRemoteChatIndexHtml = async (
@@ -393,6 +404,57 @@ const loadRemoteChatIndexHtml = async (
   }
 };
 
+const loadBootstrappedWorkspaceResources = async (
+  aglitAccess: AglitReferenceAccess | null | undefined
+): Promise<BootstrappedWorkspaceResources | null> => {
+  const workspaceId =
+    typeof aglitAccess?.workspaceId === 'string' ? aglitAccess.workspaceId.trim() : '';
+  if (!workspaceId) {
+    return null;
+  }
+
+  const searchParams = new URLSearchParams();
+  if (typeof aglitAccess?.companyId === 'string' && aglitAccess.companyId.trim().length > 0) {
+    searchParams.set('companyId', aglitAccess.companyId.trim());
+  }
+  if (
+    typeof aglitAccess?.organizationId === 'string' &&
+    aglitAccess.organizationId.trim().length > 0
+  ) {
+    searchParams.set('organizationId', aglitAccess.organizationId.trim());
+  }
+  if (typeof aglitAccess?.teamId === 'string' && aglitAccess.teamId.trim().length > 0) {
+    searchParams.set('teamId', aglitAccess.teamId.trim());
+  }
+
+  const query = searchParams.toString();
+  const targetUrl = `${MAIN_SERVER_URL}/system/package-resources/references/${encodeURIComponent(workspaceId)}/resources${
+    query ? `?${query}` : ''
+  }`;
+
+  try {
+    const response = await fetch(targetUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+      },
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const payload = (await response.json().catch(() => null)) as {
+      success?: boolean;
+      resources?: BootstrappedWorkspaceResources;
+    } | null;
+    if (!payload?.success || !payload.resources || typeof payload.resources !== 'object') {
+      return null;
+    }
+    return payload.resources;
+  } catch {
+    return null;
+  }
+};
+
 export async function renderChatPage({
   agentId,
   agent,
@@ -404,6 +466,7 @@ export async function renderChatPage({
   const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
   const safeAgentPayload = buildSafeAgentBootstrapPayload(resolvedAgent, agentId);
   const isDemoComputer = await getSystemSettingsService().isDemoComputer();
+  const bootstrapResources = await loadBootstrappedWorkspaceResources(aglitAccess);
 
   let html = await loadRemoteChatIndexHtml('ChatPage', 'Failed to load chat interface');
 
@@ -458,7 +521,14 @@ export async function renderChatPage({
   const serializedChatMode = safeJsonForScript(chatMode);
   const serializedBasePath = safeJsonForScript(pageBasePath);
   const serializedApiBasePath = safeJsonForScript(apiBasePath);
-  const serializedAglitAccess = safeJsonForScript(aglitAccess);
+  const serializedAglitAccess = safeJsonForScript(
+    aglitAccess
+      ? {
+          ...aglitAccess,
+          ...(bootstrapResources ? { bootstrapResources } : {}),
+        }
+      : null
+  );
   const serializedIsDemoComputer = safeJsonForScript(isDemoComputer === true);
   const serializedRemoteRuntime = safeJsonForScript({
     enabled: true,

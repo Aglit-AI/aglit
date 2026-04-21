@@ -432,9 +432,24 @@ export class BrowserProvider {
     context?: ToolExecutionContext;
     resolvedSessionId?: string;
     resolvedTabId?: number;
+    browserProfileId?: string;
+    windowId?: string;
   }): string | null {
     if (!this.isBrowserActionTool(params.toolName)) {
       return null;
+    }
+    const browserProfileId =
+      typeof params.browserProfileId === 'string' && params.browserProfileId.trim().length > 0
+        ? params.browserProfileId.trim()
+        : null;
+    if (browserProfileId) {
+      if (typeof params.resolvedTabId === 'number' && Number.isFinite(params.resolvedTabId)) {
+        return `profile:${browserProfileId}:tab:${Math.trunc(params.resolvedTabId)}`;
+      }
+      if (typeof params.windowId === 'string' && params.windowId.trim().length > 0) {
+        return `profile:${browserProfileId}:window:${params.windowId.trim()}`;
+      }
+      return `profile:${browserProfileId}:global`;
     }
     const agentId =
       typeof params.context?.agentId === 'string' && params.context.agentId.trim().length > 0
@@ -552,6 +567,104 @@ export class BrowserProvider {
     };
   }
 
+  private resolveActionRecordingTarget(
+    toolArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): { tabId?: number; windowId?: string } {
+    const explicitTabId = this.parseNumericTabId(toolArgs.tabId);
+    if (explicitTabId !== null) {
+      return {
+        tabId: explicitTabId,
+        windowId:
+          typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
+            ? toolArgs.windowId.trim()
+            : context?.windowId,
+      };
+    }
+
+    if (typeof context?.tabId === 'number' && Number.isFinite(context.tabId)) {
+      return {
+        tabId: Math.floor(context.tabId),
+        windowId:
+          typeof context.windowId === 'string' && context.windowId.trim().length > 0
+            ? context.windowId.trim()
+            : typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
+              ? toolArgs.windowId.trim()
+              : undefined,
+      };
+    }
+
+    const requestedWindowId =
+      typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
+        ? toolArgs.windowId.trim()
+        : typeof context?.windowId === 'string' && context.windowId.trim().length > 0
+          ? context.windowId.trim()
+          : undefined;
+    const explicitSessionId =
+      typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
+        ? toolArgs.sessionId.trim()
+        : undefined;
+    const candidateSessionIds = new Set<string>();
+    const pushCandidate = (value: unknown) => {
+      if (typeof value === 'string' && value.trim().length > 0) {
+        candidateSessionIds.add(value.trim());
+      }
+    };
+
+    pushCandidate(explicitSessionId);
+    pushCandidate(context?.sessionId);
+
+    if (
+      context?.agentId &&
+      typeof (this.browserService as any).resolveSessionIdForAgent === 'function'
+    ) {
+      pushCandidate(
+        (this.browserService as any).resolveSessionIdForAgent(
+          context.agentId,
+          explicitSessionId ?? context.sessionId,
+          requestedWindowId
+        )
+      );
+    }
+
+    if (context?.agentId && typeof (this.browserService as any).getSessionForAgent === 'function') {
+      pushCandidate(
+        (this.browserService as any).getSessionForAgent(
+          context.agentId,
+          explicitSessionId ?? context.sessionId,
+          requestedWindowId
+        )?.sessionId
+      );
+      pushCandidate((this.browserService as any).getSessionForAgent(context.agentId)?.sessionId);
+    }
+
+    for (const sessionId of candidateSessionIds) {
+      const extensionSession = (this.browserService as any).getExtensionSession?.(sessionId);
+      if (typeof extensionSession?.tabId === 'number' && Number.isFinite(extensionSession.tabId)) {
+        return {
+          tabId: Math.floor(extensionSession.tabId),
+          windowId:
+            typeof extensionSession.windowId === 'string' &&
+            extensionSession.windowId.trim().length > 0
+              ? extensionSession.windowId.trim()
+              : requestedWindowId,
+        };
+      }
+
+      const sessionInfo = (this.browserService as any).getSessionInfo?.(sessionId);
+      const windowId =
+        typeof sessionInfo?.windowId === 'string' && sessionInfo.windowId.trim().length > 0
+          ? sessionInfo.windowId.trim()
+          : requestedWindowId;
+      const tabIdFromWindow = this.parseNumericTabId(windowId);
+      if (tabIdFromWindow !== null) {
+        return { tabId: tabIdFromWindow, windowId };
+      }
+    }
+
+    return { windowId: requestedWindowId };
+  }
+
   private async startActionRecording(
     toolArgs: Record<string, any>,
     context?: ToolExecutionContext
@@ -570,17 +683,14 @@ export class BrowserProvider {
     const maxEvents = Number.isFinite(maxEventsInput)
       ? Math.max(1, Math.min(2000, Math.floor(maxEventsInput)))
       : undefined;
-    const tabId =
-      typeof toolArgs.tabId === 'number' && Number.isFinite(toolArgs.tabId)
-        ? Math.floor(toolArgs.tabId)
-        : undefined;
+    const recordingTarget = this.resolveActionRecordingTarget(toolArgs, context);
     const recordingName =
       typeof toolArgs.recordingName === 'string' && toolArgs.recordingName.trim().length > 0
         ? toolArgs.recordingName.trim()
         : undefined;
 
     const startResult = await this.chromeExtensionService.startActionRecording({
-      tabId,
+      tabId: recordingTarget.tabId,
       recordingName,
       maxEvents,
     });
@@ -592,20 +702,26 @@ export class BrowserProvider {
           error:
             startResult.error || 'Failed to start browser action recorder in Chrome extension.',
         },
-        true
+        true,
+        recordingTarget.windowId
       );
     }
-    return this.createActionRecordingResponse({
-      success: true,
-      action: 'start_recording_actions',
-      actionRecordingId: startResult.recordingId || null,
-      recordingName: startResult.recordingName || recordingName || null,
-      startedAt: startResult.startedAt || new Date().toISOString(),
-      recordingActive: true,
-      maxEvents: startResult.maxEvents ?? maxEvents ?? null,
-      trackedTabIds: Array.isArray(startResult.trackedTabIds) ? startResult.trackedTabIds : [],
-      recordedActionCount: 0,
-    });
+    return this.createActionRecordingResponse(
+      {
+        success: true,
+        action: 'start_recording_actions',
+        actionRecordingId: startResult.recordingId || null,
+        recordingName: startResult.recordingName || recordingName || null,
+        startedAt: startResult.startedAt || new Date().toISOString(),
+        recordingActive: true,
+        maxEvents: startResult.maxEvents ?? maxEvents ?? null,
+        trackedTabIds: Array.isArray(startResult.trackedTabIds) ? startResult.trackedTabIds : [],
+        recordedActionCount: 0,
+        targetTabId: recordingTarget.tabId ?? null,
+      },
+      false,
+      recordingTarget.windowId
+    );
   }
 
   private async stopActionRecording(context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -896,6 +1012,10 @@ export class BrowserProvider {
       const explicitBrowserSession = explicitToolSessionId
         ? this.browserService.getSession(explicitToolSessionId)
         : undefined;
+      const contextScopedBrowserSession =
+        context?.agentId && context?.sessionId
+          ? this.browserService.getSessionForAgent(context.agentId, context.sessionId)
+          : undefined;
       const requestedWindowId =
         toolArgs.windowId === undefined || toolArgs.windowId === null
           ? undefined
@@ -922,12 +1042,24 @@ export class BrowserProvider {
         suppliedTabIdRaw === undefined || suppliedTabIdRaw === null
           ? ''
           : String(suppliedTabIdRaw).trim();
-      const hasSuppliedTabId = suppliedTabIdText.length > 0;
-      const parsedSuppliedTabId = hasSuppliedTabId
-        ? this.parseNumericTabId(suppliedTabIdRaw)
-        : null;
+      let hasSuppliedTabId = suppliedTabIdText.length > 0;
+      let parsedSuppliedTabId = hasSuppliedTabId ? this.parseNumericTabId(suppliedTabIdRaw) : null;
+      const hasRecoverableBrowserContext = Boolean(
+        explicitBrowserSession || windowScopedBrowserSession || contextScopedBrowserSession
+      );
+      let recoveredInvalidSuppliedTabId = false;
       if (hasSuppliedTabId && parsedSuppliedTabId === null) {
-        throw new Error('tabId must be a number');
+        if (hasRecoverableBrowserContext) {
+          console.warn(
+            `⚠️ [BrowserProvider] Ignoring non-numeric tabId ${JSON.stringify(suppliedTabIdRaw)} and falling back to the current browser target for agent ${context.agentId}.`
+          );
+          delete toolArgs.tabId;
+          hasSuppliedTabId = false;
+          parsedSuppliedTabId = null;
+          recoveredInvalidSuppliedTabId = true;
+        } else {
+          throw new Error('tabId must be a number');
+        }
       }
       const requestedRuntime =
         typeof toolArgs.runtime === 'string' ? toolArgs.runtime.trim().toLowerCase() : '';
@@ -962,7 +1094,8 @@ export class BrowserProvider {
         normalizedRequestedAction &&
         BrowserProvider.TAB_SCOPED_ACTIONS_REQUIRING_TAB_ID.has(normalizedRequestedAction) &&
         !isElectronAutomationActionRuntime &&
-        !hasSuppliedTabId
+        !hasSuppliedTabId &&
+        !recoveredInvalidSuppliedTabId
       ) {
         throw new Error(
           `tabId is required for p1_browser action "${normalizedRequestedAction}". Provide tabId explicitly.`
@@ -1239,6 +1372,9 @@ export class BrowserProvider {
         context,
         resolvedSessionId,
         resolvedTabId,
+        browserProfileId:
+          typeof toolArgs.browserProfileId === 'string' ? toolArgs.browserProfileId : undefined,
+        windowId: resolvedBrowserId,
       });
 
       // Check if should run in background

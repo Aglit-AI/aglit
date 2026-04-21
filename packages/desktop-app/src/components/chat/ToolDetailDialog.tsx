@@ -66,6 +66,8 @@ interface ToolDetailDialogProps {
   forceFormattedTabsReady?: boolean;
   /** Optional: render inline instead of using a portal (useful for visual previews/tests) */
   renderInline?: boolean;
+  /** Optional: allow clicks to pass through the backdrop outside the dialog panel */
+  allowBackgroundInteraction?: boolean;
 }
 
 type TabType = 'request' | 'response';
@@ -162,6 +164,7 @@ function ToolDetailDialogComponent({
   initialTab = 'request',
   forceFormattedTabsReady = false,
   renderInline = false,
+  allowBackgroundInteraction = false,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const { t } = useTypedTranslation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
@@ -746,13 +749,24 @@ function ToolDetailDialogComponent({
   ) : null;
 
   const dialogContent = (
-    <div className="fixed inset-0 z-[100015]">
-      <button
-        type="button"
-        className="absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"
-        aria-label={t('dialogs.closeDialog')}
-        onClick={onClose}
-      />
+    <div
+      className={`fixed inset-0 z-[100015] ${
+        allowBackgroundInteraction ? 'pointer-events-none' : ''
+      }`.trim()}
+    >
+      {allowBackgroundInteraction ? (
+        <div
+          className="pointer-events-none absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"
+          aria-hidden="true"
+        />
+      ) : (
+        <button
+          type="button"
+          className="absolute inset-0 bg-slate-950/62 backdrop-blur-[3px] transition-opacity"
+          aria-label={t('dialogs.closeDialog')}
+          onClick={onClose}
+        />
+      )}
       <div className="relative flex h-full items-center justify-center px-3 py-4 sm:px-6 sm:py-8 pointer-events-none">
         <div className="pointer-events-auto">
           <AnchoredDialog

@@ -1578,6 +1578,9 @@ p1_agent:
           memoryEnabled:
             type: boolean
             description: Memory enabled.
+          enableAutopilotByDefault:
+            type: boolean
+            description: Enable autopilot by default for new sessions.
           tags:
             type: array
             items:

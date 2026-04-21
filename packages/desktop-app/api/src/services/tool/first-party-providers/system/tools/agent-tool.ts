@@ -57,8 +57,10 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 
-type AgentAction =
-  Exclude<P1AgentInput['action'], 'update_scenario' | 'delete_scenario' | 'preview'>;
+type AgentAction = Exclude<
+  P1AgentInput['action'],
+  'update_scenario' | 'delete_scenario' | 'preview'
+>;
 
 type FlattenGeneratedInput<T> = {
   [K in T extends unknown ? keyof T : never]?: T extends { [P in K]?: infer V } ? V : never;
@@ -376,7 +378,12 @@ export class AgentTool extends BaseAgentBuilderTool {
       }
     }
 
-      const changes: Array<{ field: string; action: 'removed' | 'updated'; from: unknown; to?: unknown }> = [];
+    const changes: Array<{
+      field: string;
+      action: 'removed' | 'updated';
+      from: unknown;
+      to?: unknown;
+    }> = [];
     for (const [key, newValue] of Object.entries(updates)) {
       const oldValue = (existingAgent as any)[key];
       if (newValue === null) {
@@ -900,7 +907,11 @@ export class AgentTool extends BaseAgentBuilderTool {
             })
             .filter((prompt: string | undefined): prompt is string => typeof prompt === 'string')
         : undefined;
-    const collectedPrompts = this.collectPrompts(normalizedPrompts ?? [], resolvedConfig, filterTags);
+    const collectedPrompts = this.collectPrompts(
+      normalizedPrompts ?? [],
+      resolvedConfig,
+      filterTags
+    );
     if (collectedPrompts.length === 0) {
       const tagInfo = filterTags?.length ? ` with tags [${filterTags.join(', ')}]` : '';
       return {
@@ -2279,6 +2290,8 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
         return this.createErrorResult('promptSetVersionId is required for evaluate action');
       }
 
+      const resolvedProvider = provider ? this.resolveProvider(provider) : undefined;
+
       // Get or create the evaluation run first
       let run;
       if (existingRunId) {
@@ -2287,15 +2300,23 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
           return this.createErrorResult(`Evaluation run not found: ${existingRunId}`);
         }
       } else {
-        const agent = await this.agentManagementService!.getAgent(agentId);
+        const agent = await this.agentManagementService!.getAgent(agentId, {
+          skipProviderHydration: true,
+        });
         if (!agent) {
           return this.createErrorResult(`Agent not found: ${agentId}`);
         }
+        const providerForRun =
+          resolvedProvider ??
+          this.resolveProvider(
+            (agent.providerSettings?.chatProvider as string | undefined) ||
+              ((agent as { provider?: string }).provider ?? undefined)
+          );
         run = await storageService.createEvaluationRun({
           agentId,
           agentVersion: agent.version,
           promptSetVersionId: promptSetVersionId || '',
-          provider: provider || 'claude',
+          provider: providerForRun,
         });
       }
 
@@ -2308,7 +2329,7 @@ ${Object.entries(agent.toolIdToAgentSpecificToolContext || {})
           promptSetVersionId: promptSetVersionId || run.promptSetVersionId,
           runMode: runMode as 'all' | 'failed_only' | 'unevaluated_only',
           existingRunId: run.id,
-          provider: provider || run.provider,
+          provider: resolvedProvider || run.provider,
           waitSecondsBetweenPrompts: waitSecondsBetweenPrompts ?? 10,
           concurrency: effectiveConcurrency,
           onProgress: (updatedRun, currentPrompt) => {

@@ -47,6 +47,7 @@ import type { ProviderTool } from '../tool/tool-provider-types';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import { InMemoryStorageManager } from '../../testing/in-memory-storage-manager';
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
+import * as managedPointerService from '../package/managed-aglit-pointer-service';
 jest.setTimeout(20000);
 
 describe('Desktop IPC Harness - Agent Management', () => {
@@ -187,5 +188,60 @@ describe('Desktop IPC Harness - Agent Management', () => {
         categories: ['Test'],
       })
     ).rejects.toThrow('one level');
+  });
+
+  it('resolves managed agents by canonical original id for evaluation-style lookups', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const toolId = harness.manifest.toolIds[0] as ToolId;
+
+    const snapshotSpy = jest
+      .spyOn(managedPointerService, 'getManagedResourcesSnapshot')
+      .mockResolvedValue({
+        generatedAt: new Date().toISOString(),
+        references: [],
+        agents: [
+          {
+            id: 'ws_aglref_1234567890abcdef-meridian-lucas',
+            agent: {
+              id: 'ws_aglref_1234567890abcdef-meridian-lucas',
+              name: 'Meridian Lucas',
+              shortDescription: 'Managed Meridian agent',
+              systemPrompt: 'Test managed prompt',
+              toolIds: [toolId],
+              categories: ['Managed'],
+              importSource: {
+                agentId: 'meridian-lucas',
+                externalAgentId: 'meridian-lucas',
+                importedAt: new Date().toISOString(),
+                sourceUrl: 'package:meridian-ai-aglit',
+              },
+              managedSource: {
+                slug: 'meridian-ai-aglit',
+                resourceId: 'ws_aglref_1234567890abcdef-meridian-lucas',
+              },
+            } as any,
+            source: {
+              workspaceId: 'aglref_1234567890abcdef',
+              slug: 'meridian-ai-aglit',
+              sourcePath: '/tmp/meridian-ai-aglit',
+              deepLink: 'aglit-ai://aglits/aglref_1234567890abcdef',
+            },
+          },
+        ],
+        tasks: [],
+        customTools: [],
+        skills: [],
+        widgets: [],
+        conflicts: [],
+      });
+
+    try {
+      const resolved = await harness.agentManagementService.getAgent('meridian-lucas');
+      expect(resolved).toBeDefined();
+      expect(resolved?.name).toBe('Meridian Lucas');
+      expect(resolved?.toolIds).toContain(toolId);
+    } finally {
+      snapshotSpy.mockRestore();
+    }
   });
 });

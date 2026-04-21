@@ -40,6 +40,41 @@ import {
   refreshPublicAuthSession,
 } from './api-client-helpers';
 
+const getPublicAuthQueryParamsFromWindow = (): {
+  publicChatSessionId: string | null;
+  sessionOwnerToken: string | null;
+  auditToken: string | null;
+} => {
+  if (typeof window === 'undefined') {
+    return {
+      publicChatSessionId: null,
+      sessionOwnerToken: null,
+      auditToken: null,
+    };
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      publicChatSessionId:
+        params.get('publicChatSessionId')?.trim() ||
+        params.get('public_chat_session_id')?.trim() ||
+        getPublicChatAuthSessionId(),
+      sessionOwnerToken:
+        params.get('sessionOwnerToken')?.trim() ||
+        (params.get('sessionId')?.trim()
+          ? getPublicChatSessionOwnerToken(params.get('sessionId')!.trim())
+          : null),
+      auditToken: params.get('auditToken')?.trim() || null,
+    };
+  } catch {
+    return {
+      publicChatSessionId: getPublicChatAuthSessionId(),
+      sessionOwnerToken: null,
+      auditToken: null,
+    };
+  }
+};
+
 /**
  * API client that automatically chooses between IPC (Electron) and REST (web)
  * based on the environment, without the calling code needing to know.
@@ -47,6 +82,40 @@ import {
 class ApiClient {
   private ipcCache: IpcCache = new IpcCache();
   private static readonly PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
+  private static readonly TUNNEL_RETRY_MAX_ATTEMPTS = 4;
+  private static readonly TUNNEL_RETRY_DELAY_MS = 1200;
+  private getStableWorkspaceScopedPublicSessionHeader(resolvedPath: string): string | null {
+    if (typeof window === 'undefined' || !isRemoteWorkspacePagePath(window.location.pathname)) {
+      return null;
+    }
+    const workspaceId = getRemoteWorkspaceIdFromLocation();
+    const apiKey = getPublicRuntimeApiKey();
+    if (!workspaceId || !apiKey) {
+      return null;
+    }
+
+    try {
+      const parsed = new URL(resolvedPath, 'http://localhost');
+      const normalizedPathname = parsed.pathname.replace(/^\/remote-access\/workspaces\/api/, '');
+      const isWorkspaceScopedSessionPath = /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedPathname);
+      if (!isWorkspaceScopedSessionPath) {
+        return null;
+      }
+      if (
+        /^\/chats\/[^/]+$/.test(normalizedPathname) ||
+        /^\/chats\/[^/]+\/(?:queue|events\/stream|live-streams\/desktop(?:\/(?:start|stop))?|remote-desktop\/webrtc(?:\/.*)?)$/.test(
+          normalizedPathname
+        )
+      ) {
+        return `workspace:${workspaceId}`;
+      }
+    } catch {
+      return null;
+    }
+
+    return null;
+  }
+
   private async refreshPublicSessionOwnerToken(
     sessionId: string,
     requestHeaders?: Record<string, string>,
@@ -114,11 +183,22 @@ class ApiClient {
     const authPath = (() => {
       const searchParams = new URLSearchParams();
       searchParams.set('sessionId', trimmedSessionId);
+      const { publicChatSessionId, sessionOwnerToken, auditToken } =
+        getPublicAuthQueryParamsFromWindow();
       if (workspaceContext.workspaceId) {
         searchParams.set('workspaceId', workspaceContext.workspaceId);
       }
       if (workspaceContext.deviceId) {
         searchParams.set('deviceId', workspaceContext.deviceId);
+      }
+      if (publicChatSessionId) {
+        searchParams.set('publicChatSessionId', publicChatSessionId);
+      }
+      if (sessionOwnerToken) {
+        searchParams.set('sessionOwnerToken', sessionOwnerToken);
+      }
+      if (auditToken) {
+        searchParams.set('auditToken', auditToken);
       }
       if (scopedAgentId && !workspaceContext.isWorkspaceScoped) {
         searchParams.set('agentId', scopedAgentId);
@@ -216,6 +296,47 @@ class ApiClient {
       normalized.includes('http 502') ||
       normalized.includes('http 504')
     );
+  }
+
+  private shouldRetryTunnelBootstrap(
+    request: APIRequest,
+    path: string,
+    errorBody: unknown
+  ): boolean {
+    if (request.method !== 'GET') {
+      return false;
+    }
+    if (getRemoteRuntime().scope !== 'workspace') {
+      return false;
+    }
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    const isWorkspaceBootstrapPath =
+      normalizedPath.startsWith('/system/package-resources/references') ||
+      normalizedPath.startsWith(
+        '/remote-access/workspaces/api/system/package-resources/references'
+      );
+    if (!isWorkspaceBootstrapPath) {
+      return false;
+    }
+    const reason =
+      isRecord(errorBody) && typeof errorBody.error === 'string'
+        ? errorBody.error.toLowerCase()
+        : '';
+    const message =
+      isRecord(errorBody) && typeof errorBody.message === 'string'
+        ? errorBody.message.toLowerCase()
+        : typeof errorBody === 'string'
+          ? errorBody.toLowerCase()
+          : '';
+    return reason === 'tunnel_unreachable' || message.includes('tunnel not ready');
+  }
+
+  private async waitForTunnelRetry(attempt: number): Promise<void> {
+    const multiplier = Math.max(1, attempt);
+    const delayMs = ApiClient.TUNNEL_RETRY_DELAY_MS * multiplier;
+    await new Promise(resolve => {
+      window.setTimeout(resolve, delayMs);
+    });
   }
 
   private shouldAttachPublicChatKey(resolvedPath: string): boolean {
@@ -445,8 +566,14 @@ class ApiClient {
       const isApiKeyRemoteMode = isPublicChatMode || isWorkspaceScopedPublicMode;
       const publicRuntimeApiKey = getPublicRuntimeApiKey();
       const publicChatSessionId = getPublicChatAuthSessionId();
+      const stableWorkspacePublicSessionHeader =
+        this.getStableWorkspaceScopedPublicSessionHeader(normalizedResolvedPath);
+      const effectivePublicChatSessionId =
+        stableWorkspacePublicSessionHeader ?? publicChatSessionId ?? null;
       const hasPublicSymmetricKey =
-        isApiKeyRemoteMode && publicChatSessionId ? await hasCryptoKey(publicChatSessionId) : false;
+        isApiKeyRemoteMode && effectivePublicChatSessionId && !stableWorkspacePublicSessionHeader
+          ? await hasCryptoKey(effectivePublicChatSessionId)
+          : false;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
         normalizedResolvedPath === '/remote-access/public/api/chats/auth' ||
@@ -456,7 +583,10 @@ class ApiClient {
         ? getPublicChatSessionOwnerToken(chatSessionId)
         : null;
       const shouldAttachKeyHeader =
-        !hasPublicSymmetricKey || isPublicAuthPath || !ownerTokenForSession;
+        Boolean(stableWorkspacePublicSessionHeader) ||
+        !hasPublicSymmetricKey ||
+        isPublicAuthPath ||
+        !ownerTokenForSession;
       if (
         isApiKeyRemoteMode &&
         publicRuntimeApiKey &&
@@ -468,13 +598,18 @@ class ApiClient {
       }
       if (isApiKeyRemoteMode) {
         if (
-          publicChatSessionId &&
+          effectivePublicChatSessionId &&
           !hasHeader(headers, ApiClient.PUBLIC_CHAT_SESSION_HEADER) &&
           this.shouldAttachPublicChatKey(resolvedPath)
         ) {
-          headers[ApiClient.PUBLIC_CHAT_SESSION_HEADER] = publicChatSessionId;
+          headers[ApiClient.PUBLIC_CHAT_SESSION_HEADER] = effectivePublicChatSessionId;
         }
-        if (isPublicChatMode && chatSessionId && !hasHeader(headers, 'x-aglit-session-owner')) {
+        if (
+          chatSessionId &&
+          !stableWorkspacePublicSessionHeader &&
+          !hasHeader(headers, 'x-aglit-session-owner') &&
+          (isPublicChatMode || isWorkspaceScopedPublicMode)
+        ) {
           if (ownerTokenForSession) {
             headers['x-aglit-session-owner'] = ownerTokenForSession;
           }
@@ -495,13 +630,13 @@ class ApiClient {
         !request.isFormData &&
         (isUserRemoteChat ||
           (isApiKeyRemoteMode &&
-            Boolean(publicChatSessionId) &&
+            Boolean(effectivePublicChatSessionId) &&
             hasPublicSymmetricKey &&
             isMutatingRequest));
       const shouldEncryptRemoteRequests =
         !request.isFormData &&
         (isUserRemoteChat ||
-          (isApiKeyRemoteMode && Boolean(publicChatSessionId) && hasPublicSymmetricKey));
+          (isApiKeyRemoteMode && Boolean(effectivePublicChatSessionId) && hasPublicSymmetricKey));
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
         shouldSignRemoteRequests &&
@@ -511,8 +646,8 @@ class ApiClient {
 
       if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
         try {
-          if (isPublicChatMode && publicChatSessionId && hasPublicSymmetricKey) {
-            payloadToSend = await encryptSymmetricBody(publicChatSessionId, payloadToSend);
+          if (isApiKeyRemoteMode && effectivePublicChatSessionId && hasPublicSymmetricKey) {
+            payloadToSend = await encryptSymmetricBody(effectivePublicChatSessionId, payloadToSend);
           } else {
             payloadToSend = await encryptPayload(payloadToSend);
           }
@@ -555,8 +690,8 @@ class ApiClient {
                 ? canonicalBody
                 : {};
           const signingHeaders =
-            isApiKeyRemoteMode && publicChatSessionId && hasPublicSymmetricKey
-              ? await getSymmetricSigningHeaders(publicChatSessionId, signingTarget ?? {})
+            isApiKeyRemoteMode && effectivePublicChatSessionId && hasPublicSymmetricKey
+              ? await getSymmetricSigningHeaders(effectivePublicChatSessionId, signingTarget ?? {})
               : await getSigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
@@ -707,6 +842,18 @@ class ApiClient {
               sessionOwnerRetryAttempted: true,
             });
           }
+        }
+
+        const currentTunnelRetryCount = request.tunnelRetryCount ?? 0;
+        const shouldRetryTunnelBootstrap =
+          currentTunnelRetryCount < ApiClient.TUNNEL_RETRY_MAX_ATTEMPTS &&
+          this.shouldRetryTunnelBootstrap(request, normalizedResolvedPath, errorBody);
+        if (shouldRetryTunnelBootstrap) {
+          await this.waitForTunnelRetry(currentTunnelRetryCount + 1);
+          return this.call({
+            ...request,
+            tunnelRetryCount: currentTunnelRetryCount + 1,
+          });
         }
 
         const error = new Error(errorMessage);

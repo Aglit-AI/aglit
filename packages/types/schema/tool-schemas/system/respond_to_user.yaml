@@ -36,6 +36,28 @@ $defs:
           type: string
           minLength: 1
         description: Optional follow-up phrases to display after respond_to_user.
+      attachments:
+        type: array
+        description: Optional deliverables to include in the user-visible response. Use file paths for local artifacts and URLs for shared Google Docs/Sheets/Drive links.
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+              description: Local file path to attach to the response and outgoing email.
+            url:
+              type: string
+              description: URL to a shared asset such as a Google Doc, Sheet, Drive file, or other web resource.
+            name:
+              type: string
+              description: Optional display name for the attachment.
+            label:
+              type: string
+              description: Optional user-facing label. Used when name is omitted.
+            mimeType:
+              type: string
+              description: Optional MIME type override.
+          additionalProperties: false
       bugs:
         type: array
         description: Bug reports array.

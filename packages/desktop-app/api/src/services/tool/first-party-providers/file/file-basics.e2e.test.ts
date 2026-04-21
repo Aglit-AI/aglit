@@ -1,5 +1,5 @@
 /**
- * E2E tests for basic file tools (p1_file_write/view/update/search/delete)
+ * E2E tests for basic file actions (p1_file with write/view/update/search/delete)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)

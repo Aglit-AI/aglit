@@ -3272,7 +3272,11 @@ ${toolsList}
                 : typeof record.relativePath === 'string' && record.relativePath.trim().length > 0
                   ? record.relativePath.trim()
                   : undefined;
-            if (!sessionAssetUri && !relativePath) {
+            const url =
+              typeof record.url === 'string' && record.url.trim().length > 0
+                ? record.url.trim()
+                : undefined;
+            if (!sessionAssetUri && !relativePath && !url) {
               return;
             }
             const mimeType =
@@ -3289,6 +3293,7 @@ ${toolsList}
               size,
               sessionAssetUri,
               relativePath,
+              url,
             });
           });
         }

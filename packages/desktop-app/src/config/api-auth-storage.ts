@@ -285,6 +285,19 @@ export const getPublicChatAuthSessionId = (): string | null => {
     console.warn('⚠️ Failed to read public chat auth session ID from storage:', error);
   }
 
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const querySessionId =
+      sanitizeToken(params.get('publicChatSessionId')) ??
+      sanitizeToken(params.get('public_chat_session_id'));
+    if (querySessionId) {
+      setPublicChatAuthSessionId(querySessionId);
+      return querySessionId;
+    }
+  } catch {
+    /* ignore */
+  }
+
   return null;
 };
 
@@ -368,6 +381,17 @@ export const getPublicChatSessionOwnerToken = (sessionId: string): string | null
     }
   } catch (error) {
     console.warn('⚠️ Failed to read public chat owner token from storage:', error);
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryToken = sanitizeToken(params.get('sessionOwnerToken'));
+    if (queryToken) {
+      setPublicChatSessionOwnerToken(trimmedSessionId, queryToken);
+      return queryToken;
+    }
+  } catch {
+    /* ignore */
   }
 
   return null;

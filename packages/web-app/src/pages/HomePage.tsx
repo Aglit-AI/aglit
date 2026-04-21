@@ -2105,6 +2105,35 @@ function MarketingHomePage() {
             </div>
           </section>
         ) : null}
+        <section
+          id="upgrade-plan"
+          className="mb-6 w-full max-w-2xl rounded-2xl border border-cyan-300/20 bg-slate-900/75 p-4 shadow-[0_20px_70px_rgba(8,47,73,0.35)] backdrop-blur"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-left">
+              <h2 className="text-sm font-semibold text-cyan-100">Upgrade Plan</h2>
+              <p className="mt-1 text-sm leading-relaxed text-slate-300">
+                Move from the shared demo experience to company-grade security, private deployments,
+                and enterprise support.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (isMobileApp) {
+                  openLoginDialog('marketing_nav');
+                  return;
+                }
+                openTryDemoModal();
+              }}
+              data-analytics-skip="true"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
+            >
+              <Sparkles className="h-4 w-4" />
+              Upgrade Plan
+            </button>
+          </div>
+        </section>
         {/* ── Hero ── */}
         <section
           className="animate-fade-in-up w-full max-w-4xl text-center"

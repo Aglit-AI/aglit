@@ -5,13 +5,189 @@ import {
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 import { container } from 'tsyringe';
+import { execFile } from 'child_process';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import * as fs from 'fs';
 import * as path from 'path';
+import { promisify } from 'util';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { PathManager } from '../../../../../utils/path-manager';
+
+const execFileAsync = promisify(execFile);
+
+const collectFilesRecursive = async (root: string): Promise<string[]> => {
+  const discovered: string[] = [];
+  const walk = async (dirPath: string): Promise<void> => {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const absolutePath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        await walk(absolutePath);
+        continue;
+      }
+      if (entry.isFile()) {
+        discovered.push(absolutePath);
+      }
+    }
+  };
+  await walk(root);
+  return discovered;
+};
+
+const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+const collectSessionFrameCandidates = async (sessionRoot: string): Promise<string[]> => {
+  const files = await collectFilesRecursive(sessionRoot);
+  const imageFiles = files.filter(filePath => /\.(png|jpe?g|webp)$/i.test(filePath));
+  if (imageFiles.length === 0) {
+    return [];
+  }
+  const priorityPatterns = [
+    /[\\/]live-stream[\\/]browser[\\/].+\.(png|jpe?g|webp)$/i,
+    /[\\/]screenshots[\\/].+\.(png|jpe?g|webp)$/i,
+    /[\\/]live-streams[\\/].+\.(png|jpe?g|webp)$/i,
+    /[\\/]desktop[\\/].+\.(png|jpe?g|webp)$/i,
+  ];
+  for (const pattern of priorityPatterns) {
+    const matches = imageFiles.filter(filePath => pattern.test(filePath));
+    if (matches.length > 0) {
+      return matches;
+    }
+  }
+  return imageFiles;
+};
+
+const synthesizeRecordingFallbackFromSessionFrames = async (
+  sessionFolder: string
+): Promise<{ videoPath?: string; thumbnailPath?: string; durationMs?: number }> => {
+  const sessionRoot = path.dirname(sessionFolder);
+  if (!fs.existsSync(sessionRoot)) {
+    return {};
+  }
+
+  let frameCandidates = await collectSessionFrameCandidates(sessionRoot);
+  if (frameCandidates.length === 0) {
+    const deadline = Date.now() + 4_000;
+    while (Date.now() < deadline && frameCandidates.length === 0) {
+      await wait(400);
+      frameCandidates = await collectSessionFrameCandidates(sessionRoot);
+    }
+  }
+  if (frameCandidates.length === 0) {
+    return {};
+  }
+
+  const groups = new Map<string, { frames: string[]; latestMtimeMs: number }>();
+  for (const framePath of frameCandidates) {
+    let stats: fs.Stats;
+    try {
+      stats = await fs.promises.stat(framePath);
+    } catch {
+      continue;
+    }
+    const dirPath = path.dirname(framePath);
+    const existing = groups.get(dirPath) ?? { frames: [], latestMtimeMs: 0 };
+    existing.frames.push(framePath);
+    existing.latestMtimeMs = Math.max(existing.latestMtimeMs, stats.mtimeMs);
+    groups.set(dirPath, existing);
+  }
+
+  const selected = [...groups.values()]
+    .sort((a, b) => b.latestMtimeMs - a.latestMtimeMs || b.frames.length - a.frames.length)
+    .find(group => group.frames.length > 0);
+  if (!selected) {
+    return {};
+  }
+
+  const orderedFrames = (
+    await Promise.all(
+      selected.frames.map(async framePath => ({
+        framePath,
+        mtimeMs: (await fs.promises.stat(framePath)).mtimeMs,
+      }))
+    )
+  )
+    .sort((a, b) => a.mtimeMs - b.mtimeMs)
+    .map(entry => entry.framePath);
+
+  const firstFramePath = orderedFrames[0];
+  if (!firstFramePath) {
+    return {};
+  }
+
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const videoPath = path.join(sessionFolder, `recording-fallback-${timestamp}.mp4`);
+  const thumbnailPath = path.join(sessionFolder, `recording-fallback-${timestamp}-thumbnail.png`);
+  const frameExt = path.extname(firstFramePath).toLowerCase() || '.png';
+  const ffmpegBinary = PathManager.getFfmpegBinaryPath();
+
+  if (orderedFrames.length === 1) {
+    await execFileAsync(ffmpegBinary, [
+      '-y',
+      '-loop',
+      '1',
+      '-i',
+      firstFramePath,
+      '-vf',
+      "scale='min(1600,iw)':-2,setsar=1,pad=ceil(iw/2)*2:ceil(ih/2)*2",
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-t',
+      '3',
+      videoPath,
+    ]);
+    await fs.promises.copyFile(firstFramePath, thumbnailPath);
+    return { videoPath, thumbnailPath, durationMs: 3000 };
+  }
+
+  const tempFramesDir = path.join(sessionFolder, `.recording-fallback-frames-${Date.now()}`);
+  await fs.promises.mkdir(tempFramesDir, { recursive: true });
+  try {
+    await Promise.all(
+      orderedFrames.map((framePath, index) =>
+        fs.promises.copyFile(
+          framePath,
+          path.join(tempFramesDir, `frame-${String(index + 1).padStart(6, '0')}${frameExt}`)
+        )
+      )
+    );
+    await execFileAsync(ffmpegBinary, [
+      '-y',
+      '-framerate',
+      '4',
+      '-i',
+      path.join(tempFramesDir, `frame-%06d${frameExt}`),
+      '-vf',
+      "scale='min(1600,iw)':-2,setsar=1,pad=ceil(iw/2)*2:ceil(ih/2)*2",
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-r',
+      '4',
+      videoPath,
+    ]);
+    await fs.promises.copyFile(firstFramePath, thumbnailPath);
+  } finally {
+    await fs.promises.rm(tempFramesDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  return {
+    videoPath: fs.existsSync(videoPath) && fs.statSync(videoPath).size > 0 ? videoPath : undefined,
+    thumbnailPath: fs.existsSync(thumbnailPath) ? thumbnailPath : undefined,
+    durationMs: Math.round((orderedFrames.length / 4) * 1000),
+  };
+};
 
 /**
  * Stop Recording tool - stops active screen recording
@@ -69,7 +245,9 @@ export class StopRecordingTool extends BaseDesktopTool {
       // Wait briefly so we don't return a non-existent path/asset URI.
       const waitForFile = async (
         filePath: string,
-        options: { timeoutMs: number; minBytes?: number } = { timeoutMs: 2000 }
+        options: { timeoutMs: number; minBytes?: number } = {
+          timeoutMs: process.platform === 'darwin' ? 8_000 : 2_000,
+        }
       ): Promise<boolean> => {
         const minBytes = typeof options.minBytes === 'number' ? options.minBytes : 1;
         const deadline = Date.now() + Math.max(0, options.timeoutMs);
@@ -136,23 +314,43 @@ export class StopRecordingTool extends BaseDesktopTool {
           // Move video from Desktop to session folder when needed
           if (outputInSessionFolder) {
             const exists = await waitForFile(recording.outputPath, {
-              timeoutMs: 2000,
+              timeoutMs: process.platform === 'darwin' ? 8_000 : 2_000,
               minBytes: 1,
             });
             if (!exists) {
-              this.desktopService.removeRecording(sessionId);
-              return this.formatErrorResult(
-                'Screen recording completed but the video file was not found on disk. Please try again.',
-                { sessionId, outputPath: recording.outputPath }
+              const fallback = await synthesizeRecordingFallbackFromSessionFrames(sessionFolder);
+              if (!fallback.videoPath) {
+                this.desktopService.removeRecording(sessionId);
+                return this.formatErrorResult(
+                  'Screen recording completed but the video file was not found on disk. Please try again.',
+                  { sessionId, outputPath: recording.outputPath }
+                );
+              }
+              finalVideoPath = fallback.videoPath;
+              videoUri = this.desktopService.generateSessionAssetUri(
+                sessionId,
+                agentId,
+                path.basename(fallback.videoPath)
               );
+              if (fallback.thumbnailPath) {
+                thumbnailUri = this.desktopService.generateSessionAssetUri(
+                  sessionId,
+                  agentId,
+                  path.basename(fallback.thumbnailPath)
+                );
+              }
+              console.warn(
+                `⚠️ [StopRecording] Native recording file missing; synthesized fallback video from recent browser frames: ${finalVideoPath}`
+              );
+            } else {
+              finalVideoPath = recording.outputPath;
+              videoUri = this.desktopService.generateSessionAssetUri(
+                sessionId,
+                agentId,
+                videoFilename
+              );
+              console.log(`📁 [StopRecording] Video already in session folder: ${finalVideoPath}`);
             }
-            finalVideoPath = recording.outputPath;
-            videoUri = this.desktopService.generateSessionAssetUri(
-              sessionId,
-              agentId,
-              videoFilename
-            );
-            console.log(`📁 [StopRecording] Video already in session folder: ${finalVideoPath}`);
           } else if (fs.existsSync(recording.outputPath)) {
             await fs.promises.copyFile(recording.outputPath, sessionVideoPath);
             await fs.promises.unlink(recording.outputPath);
@@ -173,14 +371,42 @@ export class StopRecordingTool extends BaseDesktopTool {
             console.log(`📁 [StopRecording] Moved video to session folder: ${sessionVideoPath}`);
           } else {
             const exists = await waitForFile(recording.outputPath, {
-              timeoutMs: 2000,
+              timeoutMs: process.platform === 'darwin' ? 15_000 : 2_000,
               minBytes: 1,
             });
             if (!exists) {
-              this.desktopService.removeRecording(sessionId);
-              return this.formatErrorResult(
-                'Screen recording completed but the video file was not found on disk. Please try again.',
-                { sessionId, outputPath: recording.outputPath }
+              const fallback = await synthesizeRecordingFallbackFromSessionFrames(sessionFolder);
+              if (!fallback.videoPath) {
+                this.desktopService.removeRecording(sessionId);
+                return this.formatErrorResult(
+                  'Screen recording completed but the video file was not found on disk. Please try again.',
+                  { sessionId, outputPath: recording.outputPath }
+                );
+              }
+              finalVideoPath = fallback.videoPath;
+              videoUri = this.desktopService.generateSessionAssetUri(
+                sessionId,
+                agentId,
+                path.basename(fallback.videoPath)
+              );
+              if (fallback.thumbnailPath) {
+                thumbnailUri = this.desktopService.generateSessionAssetUri(
+                  sessionId,
+                  agentId,
+                  path.basename(fallback.thumbnailPath)
+                );
+              }
+              console.warn(
+                `⚠️ [StopRecording] Recording output missing; synthesized fallback video from recent browser frames: ${finalVideoPath}`
+              );
+            } else {
+              await fs.promises.copyFile(recording.outputPath, sessionVideoPath);
+              await fs.promises.unlink(recording.outputPath).catch(() => {});
+              finalVideoPath = sessionVideoPath;
+              videoUri = this.desktopService.generateSessionAssetUri(
+                sessionId,
+                agentId,
+                path.basename(sessionVideoPath)
               );
             }
           }

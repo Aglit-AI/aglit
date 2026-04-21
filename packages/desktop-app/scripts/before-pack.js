@@ -550,8 +550,12 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget }) {
 
 function validateCriticalBundledDeps({ packageNodeModules }) {
   const packageRoot = path.join(__dirname, '..');
-  const requiredPaths = [
+  const geminiCliEntrypoints = [
     path.join(packageNodeModules, '@google', 'gemini-cli', 'dist', 'index.js'),
+    path.join(packageNodeModules, '@google', 'gemini-cli', 'bundle', 'gemini.js'),
+  ];
+
+  const requiredPaths = [
     path.join(packageNodeModules, '@google', 'gemini-cli-core', 'package.json'),
     path.join(packageNodeModules, '@ffmpeg-installer', 'ffmpeg', 'package.json'),
     path.join(packageRoot, 'dist-electron', 'desktop-app', 'scripts', 'install-ffmpeg.js'),
@@ -568,6 +572,11 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
   ];
 
   const missing = requiredPaths.filter(candidate => !fs.existsSync(candidate));
+  if (!geminiCliEntrypoints.some(candidate => fs.existsSync(candidate))) {
+    missing.unshift(
+      `${path.join(packageNodeModules, '@google', 'gemini-cli')} (expected dist/index.js or bundle/gemini.js)`
+    );
+  }
   if (missing.length > 0) {
     throw new Error(
       `Critical bundled dependencies are missing:\n${missing.join('\n')}\n` +

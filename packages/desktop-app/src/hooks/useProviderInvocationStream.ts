@@ -200,6 +200,7 @@ export async function streamProviderInvocation(
     const headers = await runtimeAPI.getRequestHeaders('POST', requestBody, {
       agentId,
       sessionId: body.sessionId,
+      path: '/chats/stream',
     });
     headers['Accept'] = 'text/event-stream';
 

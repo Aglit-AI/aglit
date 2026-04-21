@@ -18,9 +18,15 @@ const EXTERNAL_RUNTIME_VISION_PACKAGES = [
   '@mediapipe/drawing_utils',
   '@mediapipe/holistic',
 ];
+const EXTERNAL_RUNTIME_BROWSER_PACKAGES = [
+  'playwright',
+  'playwright-core',
+  'playwright-extra',
+];
 const EXTERNAL_RUNTIME_TOOL_PACKAGES = [
   ...EXTERNAL_RUNTIME_PROVIDER_PACKAGES,
   ...EXTERNAL_RUNTIME_VISION_PACKAGES,
+  ...EXTERNAL_RUNTIME_BROWSER_PACKAGES,
 ];
 // Bundle runtime tools/python by default. Set to "0" to externalize.
 const shouldBundleRuntimeTools = (process.env.AGLIT_BUNDLE_RUNTIME_TOOLS || '').trim() !== '0';
@@ -49,19 +55,23 @@ if (shouldBundleRuntimeTools) {
     const providerUnpackPatterns = providerClosure.packages.map(
       packageName => `node_modules/${packageName}/**`
     );
+    const browserUnpackPatterns = EXTERNAL_RUNTIME_BROWSER_PACKAGES.map(
+      packageName => `node_modules/${packageName}/**`
+    );
+    const requiredUnpackPatterns = [...providerUnpackPatterns, ...browserUnpackPatterns];
 
     if (!Array.isArray(config.asarUnpack)) {
       config.asarUnpack = [];
     }
 
-    for (const pattern of providerUnpackPatterns) {
+    for (const pattern of requiredUnpackPatterns) {
       if (!config.asarUnpack.includes(pattern)) {
         config.asarUnpack.push(pattern);
       }
     }
 
     console.log(
-      `[electron-builder] Added ${providerUnpackPatterns.length} provider runtime packages to asarUnpack`
+      `[electron-builder] Added ${requiredUnpackPatterns.length} runtime packages to asarUnpack`
     );
   } catch (error) {
     console.warn(
@@ -114,6 +124,17 @@ if (shouldBundleRuntimeTools) {
   console.log(
     `[electron-builder] Runtime tools externalized (${EXTERNAL_RUNTIME_TOOL_PACKAGES.length} package roots excluded)`
   );
+}
+
+if (!Array.isArray(config.files)) {
+  config.files = [];
+}
+
+const requiredRuntimeKeepPatterns = ['node_modules/playwright/lib/mcp/test/**'];
+for (const pattern of requiredRuntimeKeepPatterns) {
+  if (!config.files.includes(pattern)) {
+    config.files.push(pattern);
+  }
 }
 
 if (!shouldBundleRuntimePython && Array.isArray(config.extraResources)) {

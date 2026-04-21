@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { delay, inject, singleton } from 'tsyringe';
 import sharp from 'sharp';
 
 import type { VisualFrame } from '@aglit-ai/types';
@@ -85,7 +85,7 @@ export class RemoteCameraService {
 
   constructor(
     @inject('StorageManager') private readonly storageManager: FileStorageManager,
-    @inject(LiveStreamControllerService)
+    @inject(delay(() => LiveStreamControllerService))
     private readonly liveStreamController: LiveStreamControllerService
   ) {}
 

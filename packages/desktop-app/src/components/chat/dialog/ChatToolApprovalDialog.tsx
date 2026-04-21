@@ -145,6 +145,7 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
       isApproving={isApproving}
       isRejecting={isRejecting}
       resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+      allowBackgroundInteraction
     />
   );
 });

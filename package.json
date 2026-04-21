@@ -106,18 +106,19 @@
     "yaml": "^2.8.2"
   },
   "dependencies": {
-    "@anthropic-ai/claude-code": "^2.1.50",
+    "@anthropic-ai/claude-code": "^2.1.116",
     "@github/copilot": "^1.0.3",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
-    "@google/gemini-cli": "^0.29.5",
-    "@google/gemini-cli-core": "^0.29.5",
-    "@openai/codex": "^0.111.0",
-    "@qwen-code/qwen-code": "^0.10.5",
+    "@google/gemini-cli": "^0.38.2",
+    "@google/gemini-cli-core": "^0.38.2",
+    "@openai/codex": "^0.122.0",
+    "@qwen-code/qwen-code": "^0.14.5",
     "http-proxy-middleware": "^3.0.5",
     "pino": "^9.11.0",
     "plist": "^3.1.0"
   },
   "overrides": {
+    "axios": "1.15.2",
     "chalk": "^4.1.2",
     "get-stream": "^8.0.0",
     "@types/react": "19.2.6",
@@ -160,6 +161,7 @@
       "workerd"
     ],
     "overrides": {
+      "axios": "1.15.2",
       "react": "19.1.0",
       "react-dom": "19.1.0"
     }

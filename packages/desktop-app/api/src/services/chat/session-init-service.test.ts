@@ -316,6 +316,61 @@ describe('initializeAgentSession', () => {
     });
   });
 
+  it('defaults autoApproveTools from the agent when the session request omits it', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-default-autopilot',
+        version: 2,
+        toolIds: ['custom_tool_1'],
+        enableAutopilotByDefault: true,
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-default-autopilot',
+      },
+      deps as any
+    );
+
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-default-autopilot',
+      result.body.sessionId
+    );
+    expect(sessionConfig.autoApproveTools).toBe(true);
+  });
+
+  it('lets explicit session autoApproveTools override the agent default', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-autopilot-override',
+        version: 2,
+        toolIds: ['custom_tool_1'],
+        enableAutopilotByDefault: true,
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-autopilot-override',
+        autoApproveTools: false,
+      },
+      deps as any
+    );
+
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-autopilot-override',
+      result.body.sessionId
+    );
+    expect(sessionConfig.autoApproveTools).toBe(false);
+  });
+
   it('persists no-sandbox terminal fallback for agents without explicit terminal security', async () => {
     const listProfiles = jest.fn().mockResolvedValue([
       { id: 'imported-sandbox', isActive: true },

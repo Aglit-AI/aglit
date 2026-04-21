@@ -140,7 +140,7 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
 });
 FileViewResponse.displayName = 'FileViewResponse';
 
-// p1_file_write
+// p1_file action="write"
 export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
@@ -186,7 +186,7 @@ export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolRes
 });
 FileWriteResponse.displayName = 'FileWriteResponse';
 
-// p1_file_update
+// p1_file action="update"
 export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;

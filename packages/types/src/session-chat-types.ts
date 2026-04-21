@@ -395,6 +395,15 @@ export interface SessionMessageAttachment extends AttachmentIdentity {
   sessionAssetUri?: string;
   relativePath?: string;
   localUri?: string | null;
+  url?: string;
+}
+
+export interface RespondToUserAttachmentInput {
+  path?: string;
+  url?: string;
+  name?: string;
+  label?: string;
+  mimeType?: string;
 }
 
 /**
@@ -710,6 +719,7 @@ export interface SystemFinalizeArguments {
   feedback: string;
   overallScore: number;
   followUpSuggestions?: string[];
+  attachments?: RespondToUserAttachmentInput[];
   bugs: SessionBugReport[];
   globalMemoryUpdates?: GlobalMemoryOperation[];
   memories?: string;

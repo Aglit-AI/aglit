@@ -260,10 +260,23 @@ export const useAutoApproveSync = ({
   const initialAutopilotAppliedRef = useRef(false);
   const autoApproveSyncRef = useRef<{ sessionId: string; value: boolean } | null>(null);
   const previousSessionIdRef = useRef<string | null>(null);
+  const getPersistedAutopilotValue = useCallback(
+    () => currentSessionAutoApproveTools === true,
+    [currentSessionAutoApproveTools]
+  );
 
   useEffect(() => {
     if (!isOpen) {
       initialAutopilotAppliedRef.current = false;
+      return;
+    }
+    if (typeof currentSessionAutoApproveTools === 'boolean') {
+      initialAutopilotAppliedRef.current = true;
+      autoApproveOverrideRef.current = null;
+      autoApproveSyncRef.current = null;
+      if (autoApproveTools !== currentSessionAutoApproveTools) {
+        setAutoApproveTools(currentSessionAutoApproveTools);
+      }
       return;
     }
     if (initialAutopilotEnabled !== true || initialAutopilotAppliedRef.current) {
@@ -273,18 +286,28 @@ export const useAutoApproveSync = ({
     autoApproveSyncRef.current = null;
     setAutoApproveTools(true);
     initialAutopilotAppliedRef.current = true;
-  }, [autoApproveOverrideRef, initialAutopilotEnabled, isOpen, setAutoApproveTools]);
+  }, [
+    autoApproveOverrideRef,
+    autoApproveSyncRef,
+    autoApproveTools,
+    currentSessionAutoApproveTools,
+    initialAutopilotEnabled,
+    isOpen,
+    setAutoApproveTools,
+  ]);
 
   useEffect(() => {
     const activeSessionId = currentSessionId;
     const previousSessionId = previousSessionIdRef.current;
     const isSessionChange = previousSessionId !== activeSessionId;
     const override = autoApproveOverrideRef.current;
+    const persistedAutopilotValue = getPersistedAutopilotValue();
 
     if (isSessionChange) {
       autoApproveOverrideRef.current = null;
-      if (autoApproveTools) {
-        setAutoApproveTools(false);
+      autoApproveSyncRef.current = null;
+      if (autoApproveTools !== persistedAutopilotValue) {
+        setAutoApproveTools(persistedAutopilotValue);
       }
     } else if (override && Date.now() - override.timestamp < 10_000) {
       if (autoApproveTools !== override.value) {
@@ -292,10 +315,19 @@ export const useAutoApproveSync = ({
       }
     } else {
       autoApproveOverrideRef.current = null;
+      if (autoApproveTools !== persistedAutopilotValue) {
+        setAutoApproveTools(persistedAutopilotValue);
+      }
     }
 
     previousSessionIdRef.current = activeSessionId;
-  }, [autoApproveOverrideRef, autoApproveTools, currentSessionId, setAutoApproveTools]);
+  }, [
+    autoApproveOverrideRef,
+    autoApproveTools,
+    currentSessionId,
+    getPersistedAutopilotValue,
+    setAutoApproveTools,
+  ]);
 
   useEffect(() => {
     const activeSessionId = currentSessionId;

@@ -1,23 +1,21 @@
-import { useCallback, useEffect } from 'react';
+/* eslint-disable max-lines */
+import { useCallback, useEffect, useRef } from 'react';
 
 import { apiClient } from '../../../api/api-client';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatSessionOwnerToken, isRemoteUserChat } from '../../../config/api';
-import { useRendererCoolingMode } from '../../../hooks/useRendererCoolingMode';
 import {
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
   WEBRTC_POLL_FAILURE_LIMIT,
-  WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS,
   clearWebRtcAttemptForStream,
   disableWebRtcForStream,
   enableWebRtcForStream,
-  getWebRtcLastAttemptForStream,
   isWebRtcDisabledForStream,
-  recordWebRtcAttemptForStream,
   requestWebRtcRetryForStream,
 } from './webRtcLiveStreamState';
 import {
   appendScopedAgentIdToPath,
+  getWorkspaceScopedPublicAuthHeaders,
   startFrameFallbackForStream,
   type UseWebRtcLiveStreamViewerOptions,
 } from './useWebRtcLiveStreamViewerHelpers';
@@ -29,14 +27,12 @@ import {
   isTransientWebRtcFailure,
   isUsablePeerConnection,
   isWorkspaceRemoteChat,
-  waitForIceGatheringComplete,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   WEBRTC_SOFT_RETRY_DELAY_MS,
   WEBRTC_SOFT_RETRY_LIMIT,
 } from './webRtcLiveStreamShared';
 
-const ACTIVE_RECONNECT_IDLE_TIMEOUT_MS = 20_000;
 const ACTIVE_RECONNECT_INTERVAL_MS = 3_000;
 const WEBRTC_SIGNALING_POLL_MS = 160;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
@@ -64,7 +60,6 @@ export const useWebRtcLiveStreamViewer = ({
   shouldUseDedicatedWebRtc,
   streamId,
   streamType,
-  webRtcClientActive,
   webRtcConnectTimeoutRef,
   webRtcConnectedRef,
   webRtcInputReliableChannelRef,
@@ -83,7 +78,10 @@ export const useWebRtcLiveStreamViewer = ({
   windowId,
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
-  const { hasFocus, isVisible, isIdle } = useRendererCoolingMode(ACTIVE_RECONNECT_IDLE_TIMEOUT_MS);
+  const stopWebRtcViewerRef = useRef<
+    ((options?: { terminateRemoteSession?: boolean; reason?: string }) => void) | null
+  >(null);
+  const viewerTargetKeyRef = useRef<string | null>(null);
   const preferStableFrameFallback = allowFrameFallback && hasVisualFrames && !isScopedRemoteChat();
   const appendScopedAgentId = useCallback(
     (path: string): string => {
@@ -98,11 +96,21 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [agentId]
   );
+  const workspaceScopedPublicAuthHeaders = getWorkspaceScopedPublicAuthHeaders();
 
   const stopWebRtcViewer = useCallback(
-    (options?: { terminateRemoteSession?: boolean }) => {
+    (options?: { terminateRemoteSession?: boolean; reason?: string }) => {
       const nextSessionId = webRtcSessionIdRef.current;
       const shouldTerminateRemoteSession = options?.terminateRemoteSession === true;
+      const stopReason = options?.reason ?? 'unspecified';
+      if (nextSessionId || webRtcPeerRef.current || webRtcStartingRef.current) {
+        console.log('[WebRTCLiveStreamWindow] Stopping WebRTC viewer', {
+          sessionId,
+          streamId,
+          webrtcSessionId: nextSessionId,
+          stopReason,
+        });
+      }
       webRtcInstanceTokenRef.current += 1;
       webRtcStartingRef.current = false;
       if (webRtcPollTimerRef.current != null) {
@@ -141,6 +149,9 @@ export const useWebRtcLiveStreamViewer = ({
             path: appendScopedAgentId(
               `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions/${encodeURIComponent(nextSessionId)}`
             ),
+            ...(workspaceScopedPublicAuthHeaders
+              ? { headers: workspaceScopedPublicAuthHeaders }
+              : {}),
           })
           .catch(error => {
             console.warn(
@@ -175,6 +186,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcStartingRef,
       sessionId,
       appendScopedAgentId,
+      workspaceScopedPublicAuthHeaders,
     ]
   );
 
@@ -285,13 +297,6 @@ export const useWebRtcLiveStreamViewer = ({
     if (webRtcStartingRef.current || webRtcPeerRef.current || webRtcSessionIdRef.current) {
       return;
     }
-    const now = Date.now();
-    const lastAttempt = getWebRtcLastAttemptForStream(webRtcStateKey);
-    if (now - lastAttempt < WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS) {
-      return;
-    }
-    recordWebRtcAttemptForStream(webRtcStateKey, now);
-
     stopWebRtcViewer();
     const instanceToken = webRtcInstanceTokenRef.current;
     webRtcStartingRef.current = true;
@@ -300,11 +305,11 @@ export const useWebRtcLiveStreamViewer = ({
     const sessionPathBase = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
 
     try {
-      if (isScopedRemoteChat() && !isWorkspaceRemoteChat()) {
+      if (isScopedRemoteChat()) {
         try {
           await getRuntimeAPI().checkAuth(sessionId);
         } catch (ownerTokenError) {
-          if (!getPublicChatSessionOwnerToken(sessionId)) {
+          if (!isWorkspaceRemoteChat() && !getPublicChatSessionOwnerToken(sessionId)) {
             console.warn(
               '[WebRTCLiveStreamWindow] Failed to refresh session owner token before WebRTC create:',
               ownerTokenError
@@ -316,6 +321,7 @@ export const useWebRtcLiveStreamViewer = ({
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
         path: appendScopedAgentId(sessionPathBase),
+        ...(workspaceScopedPublicAuthHeaders ? { headers: workspaceScopedPublicAuthHeaders } : {}),
         body: {
           streamId,
           streamType,
@@ -334,8 +340,21 @@ export const useWebRtcLiveStreamViewer = ({
         throw new Error('viewer session id missing');
       }
       if (instanceToken !== webRtcInstanceTokenRef.current) {
+        console.log(
+          '[WebRTCLiveStreamWindow] Aborting WebRTC viewer after session create because instance changed',
+          {
+            sessionId,
+            streamId,
+            webrtcSessionId,
+          }
+        );
         return;
       }
+      console.log('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
+        sessionId,
+        streamId,
+        webrtcSessionId,
+      });
       webRtcSessionIdRef.current = webrtcSessionId;
       if (typeof window !== 'undefined' && !isRemoteUserChat() && !isScopedRemoteChat()) {
         const eventDetail = {
@@ -384,6 +403,41 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcInputReliableChannelRef.current = reliableInputChannel;
       webRtcInputVolatileChannelRef.current = volatileInputChannel;
 
+      let hasRemoteVideoTrack = false;
+
+      const hasOpenInputChannel = (): boolean =>
+        webRtcInputReliableChannelRef.current?.readyState === 'open' ||
+        webRtcInputVolatileChannelRef.current?.readyState === 'open';
+
+      const hasEstablishedRemoteVideo = (): boolean => {
+        if (hasRemoteVideoTrack) {
+          return true;
+        }
+        return peer
+          .getReceivers()
+          .some(
+            receiver => receiver.track?.kind === 'video' && receiver.track.readyState !== 'ended'
+          );
+      };
+
+      const markInteractiveConnectionReady = (): void => {
+        if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+          return;
+        }
+        if (!hasEstablishedRemoteVideo()) {
+          return;
+        }
+        if (webRtcConnectTimeoutRef.current != null) {
+          window.clearTimeout(webRtcConnectTimeoutRef.current);
+          webRtcConnectTimeoutRef.current = null;
+        }
+        webRtcStartingRef.current = false;
+        webRtcConnectedRef.current = true;
+        setWebRtcConnected(true);
+        setWebRtcBootstrapping(false);
+        setWebRtcUnavailableMessage(null);
+      };
+
       const installInputChannelDiagnostics = (
         label: string,
         channel: RTCDataChannel,
@@ -392,6 +446,9 @@ export const useWebRtcLiveStreamViewer = ({
         channel.onopen = () => {
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
+          }
+          if (peer.connectionState === 'connected' || peer.iceConnectionState === 'connected') {
+            markInteractiveConnectionReady();
           }
           console.log('[WebRTCLiveStreamWindow] Input data channel opened', {
             label,
@@ -492,7 +549,13 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         if (peer.connectionState === 'connected') {
-          webRtcConnectedRef.current = true;
+          if (hasEstablishedRemoteVideo()) {
+            if (hasOpenInputChannel()) {
+              markInteractiveConnectionReady();
+            } else {
+              webRtcConnectedRef.current = true;
+            }
+          }
         } else if (
           peer.connectionState === 'disconnected' ||
           peer.connectionState === 'failed' ||
@@ -526,10 +589,32 @@ export const useWebRtcLiveStreamViewer = ({
         if (instanceToken !== webRtcInstanceTokenRef.current) {
           return;
         }
-        const [stream] = event.streams;
-        if (!stream) {
+        const [remoteStream] = event.streams;
+        const stream = remoteStream || new MediaStream(event.track ? [event.track] : []);
+        if (!stream || (stream.getTracks?.().length ?? 0) === 0) {
+          console.warn(
+            '[WebRTCLiveStreamWindow] Ignoring track event without remote media stream',
+            {
+              sessionId,
+              streamId,
+              webrtcSessionId,
+              trackKind: event.track?.kind ?? null,
+              streamCount: Array.isArray(event.streams) ? event.streams.length : 0,
+            }
+          );
           return;
         }
+        if (event.track.kind === 'video') {
+          hasRemoteVideoTrack = true;
+        }
+        console.log('[WebRTCLiveStreamWindow] Received remote media track', {
+          sessionId,
+          streamId,
+          webrtcSessionId,
+          trackKind: event.track?.kind ?? null,
+          streamCount: Array.isArray(event.streams) ? event.streams.length : 0,
+          streamTrackCount: stream.getTracks?.().length ?? 0,
+        });
         if (webRtcConnectTimeoutRef.current != null) {
           window.clearTimeout(webRtcConnectTimeoutRef.current);
           webRtcConnectTimeoutRef.current = null;
@@ -565,6 +650,9 @@ export const useWebRtcLiveStreamViewer = ({
             path: appendScopedAgentId(
               `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/ice`
             ),
+            ...(workspaceScopedPublicAuthHeaders
+              ? { headers: workspaceScopedPublicAuthHeaders }
+              : {}),
             body: {
               from: 'viewer',
               candidate: event.candidate.toJSON(),
@@ -580,38 +668,75 @@ export const useWebRtcLiveStreamViewer = ({
 
       const offer = await peer.createOffer();
       if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+        console.log(
+          '[WebRTCLiveStreamWindow] Aborting WebRTC viewer before setLocalDescription because instance changed',
+          {
+            sessionId,
+            streamId,
+            webrtcSessionId,
+          }
+        );
         return;
       }
-      await peer.setLocalDescription(offer);
-      if (!isCurrentWebRtcInstance(instanceToken, peer)) {
-        return;
-      }
-      await waitForIceGatheringComplete(peer, {
+      console.log('[WebRTCLiveStreamWindow] Setting local WebRTC offer', {
         sessionId,
         streamId,
         webrtcSessionId,
       });
+      await peer.setLocalDescription(offer);
       if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+        console.log(
+          '[WebRTCLiveStreamWindow] Aborting WebRTC viewer after setLocalDescription because instance changed',
+          {
+            sessionId,
+            streamId,
+            webrtcSessionId,
+          }
+        );
         return;
       }
       const localOffer = peer.localDescription;
 
+      console.log('[WebRTCLiveStreamWindow] Submitting local WebRTC offer', {
+        sessionId,
+        streamId,
+        webrtcSessionId,
+        hasLocalDescription: Boolean(localOffer?.sdp ?? offer.sdp),
+      });
       await apiClient.call({
         method: 'POST',
         path: appendScopedAgentId(
           `${sessionPathBase}/${encodeURIComponent(webrtcSessionId)}/offer`
         ),
+        ...(workspaceScopedPublicAuthHeaders ? { headers: workspaceScopedPublicAuthHeaders } : {}),
         body: {
           from: 'viewer',
           sdp: localOffer?.sdp ?? offer.sdp,
         },
       });
       if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+        console.log(
+          '[WebRTCLiveStreamWindow] Aborting WebRTC viewer after offer submit because instance changed',
+          {
+            sessionId,
+            streamId,
+            webrtcSessionId,
+          }
+        );
         return;
       }
+      console.log('[WebRTCLiveStreamWindow] Starting WebRTC answer poll loop', {
+        sessionId,
+        streamId,
+        webrtcSessionId,
+      });
 
       webRtcConnectTimeoutRef.current = window.setTimeout(() => {
         if (instanceToken !== webRtcInstanceTokenRef.current) {
+          return;
+        }
+        if (hasEstablishedRemoteVideo()) {
+          markInteractiveConnectionReady();
           return;
         }
         if (!webRtcConnectedRef.current) {
@@ -662,6 +787,9 @@ export const useWebRtcLiveStreamViewer = ({
             path: appendScopedAgentId(
               `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/events?role=viewer&since=${webRtcSinceRef.current}`
             ),
+            ...(workspaceScopedPublicAuthHeaders
+              ? { headers: workspaceScopedPublicAuthHeaders }
+              : {}),
             skipCache: true,
           });
           consecutivePollFailures = 0;
@@ -842,14 +970,64 @@ export const useWebRtcLiveStreamViewer = ({
   ]);
 
   useEffect(() => {
+    stopWebRtcViewerRef.current = stopWebRtcViewer;
+  }, [stopWebRtcViewer]);
+
+  useEffect(() => {
+    const nextTargetKey =
+      shouldUseDedicatedWebRtc && sessionId && streamId
+        ? [
+            sessionId,
+            streamId,
+            streamType,
+            appId ?? '',
+            windowId ?? '',
+            browserInteractionWindowId ?? '',
+            browserTabId != null ? String(browserTabId) : '',
+            desktopDisplayId != null ? String(desktopDisplayId) : '',
+          ].join('::')
+        : null;
+    const previousTargetKey = viewerTargetKeyRef.current;
+    if (!previousTargetKey) {
+      viewerTargetKeyRef.current = nextTargetKey;
+      return;
+    }
+    if (!nextTargetKey) {
+      viewerTargetKeyRef.current = null;
+      stopWebRtcViewer({ reason: 'viewer-target-cleared' });
+      return;
+    }
+    if (previousTargetKey === nextTargetKey) {
+      return;
+    }
+    viewerTargetKeyRef.current = nextTargetKey;
+    stopWebRtcViewer({ reason: 'viewer-target-changed' });
+  }, [
+    appId,
+    appName,
+    browserInteractionWindowId,
+    browserTabId,
+    desktopDisplayId,
+    sessionId,
+    shouldUseDedicatedWebRtc,
+    stopWebRtcViewer,
+    streamId,
+    streamType,
+    windowId,
+    windowName,
+  ]);
+
+  useEffect(() => {
     if (fallbackToFrames && !allowFrameFallback) {
       enableWebRtcForStream(webRtcStateKey);
       setFallbackToFrames(false);
       setRestartNonce(version => version + 1);
       return;
     }
-    if (!webRtcClientActive || !shouldUseDedicatedWebRtc || fallbackToFrames) {
-      stopWebRtcViewer();
+    if (!shouldUseDedicatedWebRtc || fallbackToFrames) {
+      stopWebRtcViewer({
+        reason: !shouldUseDedicatedWebRtc ? 'viewer-disabled' : 'frame-fallback-enabled',
+      });
       return;
     }
     if (isRemoteUserChat() && !webRtcRemoteCryptoReady) {
@@ -866,32 +1044,23 @@ export const useWebRtcLiveStreamViewer = ({
     shouldUseDedicatedWebRtc,
     startWebRtcViewer,
     stopWebRtcViewer,
-    webRtcClientActive,
     webRtcRemoteCryptoReady,
   ]);
 
   useEffect(() => {
     return () => {
-      stopWebRtcViewer();
+      stopWebRtcViewerRef.current?.({ reason: 'viewer-unmount' });
     };
-  }, [stopWebRtcViewer]);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
-    if (
-      !shouldUseDedicatedWebRtc ||
-      !webRtcStateKey ||
-      !webRtcClientActive ||
-      !webRtcRemoteCryptoReady
-    ) {
+    if (!shouldUseDedicatedWebRtc || !webRtcStateKey || !webRtcRemoteCryptoReady) {
       return;
     }
     if (preferStableFrameFallback) {
-      return;
-    }
-    if (!hasFocus || !isVisible || isIdle) {
       return;
     }
     if (!fallbackToFrames && !webRtcUnavailableMessage) {
@@ -915,12 +1084,8 @@ export const useWebRtcLiveStreamViewer = ({
     };
   }, [
     fallbackToFrames,
-    hasFocus,
     preferStableFrameFallback,
-    isIdle,
-    isVisible,
     shouldUseDedicatedWebRtc,
-    webRtcClientActive,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcRemoteCryptoReady,

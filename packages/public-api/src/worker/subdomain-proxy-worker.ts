@@ -9,17 +9,12 @@ import { SubdomainRegistration } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
-import {
-  WorkspaceSubdomainRecord,
-  WorkspaceSubdomainService,
-} from '../core/services/workspace-subdomain-service';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, Fetcher, KVNamespace } from '@cloudflare/workers-types';
 
 interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
-  WORKSPACE_SUBDOMAIN_REGISTRY: KVNamespace;
   PUBLIC_API?: Fetcher;
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
@@ -31,7 +26,6 @@ interface Env {
 
 type Variables = {
   storage: CloudflareKVStorage;
-  workspaceSubdomainService: WorkspaceSubdomainService;
 };
 
 const ALWAYS_LOG_EVENT_TYPES = new Set([
@@ -321,10 +315,6 @@ app.use('*', async (c, next) => {
     kv: c.env.SUBDOMAIN_REGISTRY,
   });
   c.set('storage', storage);
-  c.set(
-    'workspaceSubdomainService',
-    new WorkspaceSubdomainService(c.env.WORKSPACE_SUBDOMAIN_REGISTRY)
-  );
   await next();
 });
 
@@ -365,17 +355,28 @@ const shouldInjectWorkspaceScope = (pathname: string): boolean => {
 };
 
 const shouldProxyWorkspaceSubdomainViaPublicApi = (pathname: string): boolean => {
-  if (pathname === '/' || pathname.length === 0) {
-    return true;
-  }
   return (
     pathname === '/remote-access/workspace-branding/logo' ||
-    pathname === '/remote-access/public' ||
-    pathname.startsWith('/remote-access/public/') ||
-    pathname === '/remote-access/workspaces' ||
-    pathname.startsWith('/remote-access/workspaces/') ||
-    pathname === '/workspaces' ||
-    pathname.startsWith('/workspaces/')
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/') ||
+    pathname === '/companies' ||
+    pathname.startsWith('/companies/') ||
+    pathname === '/users' ||
+    pathname.startsWith('/users/') ||
+    pathname === '/subscriptions' ||
+    pathname.startsWith('/subscriptions/') ||
+    pathname === '/spoof' ||
+    pathname.startsWith('/spoof/') ||
+    pathname === '/subdomains' ||
+    pathname.startsWith('/subdomains/') ||
+    pathname === '/push' ||
+    pathname.startsWith('/push/') ||
+    pathname === '/remote-access/public/api' ||
+    pathname.startsWith('/remote-access/public/api/') ||
+    pathname === '/remote-access/workspaces/api' ||
+    pathname.startsWith('/remote-access/workspaces/api/')
   );
 };
 
@@ -506,7 +507,22 @@ const shouldProxyWorkspaceRequestViaLocalPublicApi = (pathname: string): boolean
   );
 };
 
-const buildWorkspaceProxyUrl = (url: URL, record: WorkspaceSubdomainRecord, env: Env): URL => {
+const shouldPreferWorkspaceHostFallback = (pathname: string): boolean => {
+  return (
+    pathname === '/' ||
+    pathname === '/workspaces' ||
+    pathname.startsWith('/workspaces/') ||
+    pathname === '/remote-access/workspaces' ||
+    pathname.startsWith('/remote-access/workspaces/') ||
+    pathname.startsWith('/remote-access/user/') ||
+    shouldProxyWorkspaceRequestViaLocalPublicApi(pathname) ||
+    shouldProxyWorkspaceSubdomainViaPublicApi(pathname) ||
+    pathname.startsWith('/assets/') ||
+    shouldProxyDemoRequestViaDesktopVite(pathname)
+  );
+};
+
+const buildWorkspaceProxyUrl = (url: URL, env: Env, headers: Headers): URL => {
   if (
     env.ENVIRONMENT !== 'production' &&
     (url.pathname === '/remote-access/user/api/session/sync' ||
@@ -515,14 +531,14 @@ const buildWorkspaceProxyUrl = (url: URL, record: WorkspaceSubdomainRecord, env:
   ) {
     const proxyUrl = new URL(`${getLocalPublicApiOrigin()}${url.pathname}`);
     proxyUrl.search = url.search;
-    if (record.deviceId && !proxyUrl.searchParams.has('deviceId')) {
-      proxyUrl.searchParams.set('deviceId', record.deviceId);
+    const workspaceContext = resolveWorkspaceRuntimeContext(url, headers);
+    if (workspaceContext.deviceId && !proxyUrl.searchParams.has('deviceId')) {
+      proxyUrl.searchParams.set('deviceId', workspaceContext.deviceId);
     }
     return proxyUrl;
   }
 
-  const targetPath =
-    url.pathname === '/' ? `/workspaces/${encodeURIComponent(record.workspaceId)}` : url.pathname;
+  const targetPath = url.pathname === '/' ? '/remote-access/workspaces' : url.pathname;
   const isWorkspacePagePath = targetPath === '/workspaces' || targetPath.startsWith('/workspaces/');
   const isRemoteWorkspaceApiPath =
     targetPath === '/remote-access/workspaces' ||
@@ -545,12 +561,13 @@ const buildWorkspaceProxyUrl = (url: URL, record: WorkspaceSubdomainRecord, env:
               : getAppHostOrigin(env);
   const proxyUrl = new URL(`${proxyOrigin}${targetPath}`);
   proxyUrl.search = url.search;
+  const workspaceContext = resolveWorkspaceRuntimeContext(url, headers);
   if (shouldInjectWorkspaceScope(targetPath) || targetPath.startsWith('/workspaces/')) {
-    if (!proxyUrl.searchParams.has('workspaceId')) {
-      proxyUrl.searchParams.set('workspaceId', record.workspaceId);
+    if (workspaceContext.workspaceId && !proxyUrl.searchParams.has('workspaceId')) {
+      proxyUrl.searchParams.set('workspaceId', workspaceContext.workspaceId);
     }
-    if (record.deviceId && !proxyUrl.searchParams.has('deviceId')) {
-      proxyUrl.searchParams.set('deviceId', record.deviceId);
+    if (workspaceContext.deviceId && !proxyUrl.searchParams.has('deviceId')) {
+      proxyUrl.searchParams.set('deviceId', workspaceContext.deviceId);
     }
   }
   return proxyUrl;
@@ -640,8 +657,7 @@ const proxyWorkspaceSubdomainViaPublicApi = (
   env: Env,
   url: URL,
   request: Request,
-  originalHost: string,
-  workspaceRecord: WorkspaceSubdomainRecord
+  originalHost: string
 ): Promise<Response> | null => {
   if (
     env.ENVIRONMENT !== 'production' ||
@@ -652,15 +668,16 @@ const proxyWorkspaceSubdomainViaPublicApi = (
   }
 
   const serviceUrl = new URL(url.toString());
+  const workspaceContext = resolveWorkspaceRuntimeContext(url, request.headers);
   if (
     shouldInjectWorkspaceScope(serviceUrl.pathname) ||
     serviceUrl.pathname.startsWith('/workspaces/')
   ) {
-    if (!serviceUrl.searchParams.has('workspaceId')) {
-      serviceUrl.searchParams.set('workspaceId', workspaceRecord.workspaceId);
+    if (workspaceContext.workspaceId && !serviceUrl.searchParams.has('workspaceId')) {
+      serviceUrl.searchParams.set('workspaceId', workspaceContext.workspaceId);
     }
-    if (workspaceRecord.deviceId && !serviceUrl.searchParams.has('deviceId')) {
-      serviceUrl.searchParams.set('deviceId', workspaceRecord.deviceId);
+    if (workspaceContext.deviceId && !serviceUrl.searchParams.has('deviceId')) {
+      serviceUrl.searchParams.set('deviceId', workspaceContext.deviceId);
     }
   }
 
@@ -728,44 +745,31 @@ app.all('*', async c => {
   });
 
   const workspaceSubdomainCandidate = extractWorkspaceSubdomainCandidate(hostname, c.env as Env);
-  if (workspaceSubdomainCandidate) {
-    const workspaceSubdomainService = c.get('workspaceSubdomainService');
-    const workspaceRecord = await workspaceSubdomainService.getBySubdomain(
-      workspaceSubdomainCandidate
-    );
-    if (workspaceRecord) {
-      const scopedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || '';
-      const scopedDeviceId = url.searchParams.get('deviceId')?.trim() || '';
-      const needsWorkspaceRedirect =
-        url.pathname === '/' ||
-        ((url.pathname === '/remote-access/workspaces' ||
-          url.pathname.startsWith('/remote-access/workspaces/')) &&
-          (scopedWorkspaceId !== workspaceRecord.workspaceId ||
-            scopedDeviceId !== workspaceRecord.deviceId));
-      if (needsWorkspaceRedirect) {
+  const shouldUseWorkspaceFallback = Boolean(
+    workspaceSubdomainCandidate && shouldPreferWorkspaceHostFallback(url.pathname)
+  );
+  const resolved = resolveSubdomainHash(hostname, url, c.req.raw.headers, c.env as Env);
+  const subdomainHash = resolved.subdomainHash;
+  if (!subdomainHash) {
+    if (workspaceSubdomainCandidate) {
+      if (url.pathname === '/') {
         const redirectUrl = new URL(url.toString());
         redirectUrl.protocol = 'https:';
         redirectUrl.host = requestHostWithPort;
-        if (url.pathname === '/') {
-          redirectUrl.pathname = '/remote-access/workspaces';
-        }
+        redirectUrl.pathname = '/remote-access/workspaces';
         redirectUrl.search = url.search;
-        redirectUrl.searchParams.set('workspaceId', workspaceRecord.workspaceId);
-        redirectUrl.searchParams.set('deviceId', workspaceRecord.deviceId);
-        logEvent(c, 'WORKSPACE_SUBDOMAIN_REDIRECT', {
+        logEvent(c, 'WORKSPACE_HOST_REDIRECT', {
           hostname,
-          subdomainHash: workspaceRecord.subdomain,
-          workspaceId: workspaceRecord.workspaceId,
+          subdomainHash: workspaceSubdomainCandidate,
           redirectUrl: redirectUrl.toString(),
         });
         return Response.redirect(redirectUrl.toString(), 302);
       }
 
-      const proxyUrl = buildWorkspaceProxyUrl(url, workspaceRecord, c.env as Env);
-      logEvent(c, 'WORKSPACE_SUBDOMAIN_FOUND', {
+      const proxyUrl = buildWorkspaceProxyUrl(url, c.env as Env, c.req.raw.headers);
+      logEvent(c, 'WORKSPACE_HOST_PROXY', {
         hostname,
-        subdomainHash: workspaceRecord.subdomain,
-        workspaceId: workspaceRecord.workspaceId,
+        subdomainHash: workspaceSubdomainCandidate,
         proxyUrl: proxyUrl.toString(),
       });
 
@@ -773,23 +777,18 @@ app.all('*', async c => {
         c.env as Env,
         url,
         c.req.raw,
-        requestHostWithPort,
-        workspaceRecord
+        requestHostWithPort
       );
       if (serviceBindingResponse) {
         return serviceBindingResponse;
       }
 
       const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort, {
-        preserveOriginalHost: shouldProxyWorkspaceSubdomainViaPublicApi(url.pathname),
+        preserveOriginalHost: true,
       });
       return fetch(proxiedRequest);
     }
-  }
 
-  const resolved = resolveSubdomainHash(hostname, url, c.req.raw.headers, c.env as Env);
-  const subdomainHash = resolved.subdomainHash;
-  if (!subdomainHash) {
     const reason = resolved.reason || 'invalid_domain';
     logEvent(c, 'REQUEST_BLOCKED', {
       hostname,
@@ -822,7 +821,7 @@ app.all('*', async c => {
     source: resolved.source,
   });
 
-  if (shouldProxyDemoRequestViaAppHost(url.pathname)) {
+  if (shouldProxyDemoRequestViaAppHost(url.pathname) && !shouldUseWorkspaceFallback) {
     const proxyUrl = buildDemoAppProxyUrl(url, c.env as Env, c.req.raw.headers);
     logEvent(c, 'DEMO_APP_PROXY', {
       hostname,
@@ -836,7 +835,8 @@ app.all('*', async c => {
 
   if (
     (c.env as Env).ENVIRONMENT !== 'production' &&
-    shouldProxyDemoRequestViaDesktopVite(url.pathname)
+    shouldProxyDemoRequestViaDesktopVite(url.pathname) &&
+    !shouldUseWorkspaceFallback
   ) {
     const proxyUrl = buildDesktopViteProxyUrl(url);
     logEvent(c, 'DEMO_DESKTOP_VITE_PROXY', {
@@ -858,6 +858,44 @@ app.all('*', async c => {
     );
 
     if (!registration) {
+      if (workspaceSubdomainCandidate && shouldUseWorkspaceFallback) {
+        if (url.pathname === '/') {
+          const redirectUrl = new URL(url.toString());
+          redirectUrl.protocol = 'https:';
+          redirectUrl.host = requestHostWithPort;
+          redirectUrl.pathname = '/remote-access/workspaces';
+          redirectUrl.search = url.search;
+          logEvent(c, 'WORKSPACE_HOST_REDIRECT', {
+            hostname,
+            subdomainHash: workspaceSubdomainCandidate,
+            redirectUrl: redirectUrl.toString(),
+          });
+          return Response.redirect(redirectUrl.toString(), 302);
+        }
+
+        const proxyUrl = buildWorkspaceProxyUrl(url, c.env as Env, c.req.raw.headers);
+        logEvent(c, 'WORKSPACE_HOST_PROXY', {
+          hostname,
+          subdomainHash: workspaceSubdomainCandidate,
+          proxyUrl: proxyUrl.toString(),
+        });
+
+        const serviceBindingResponse = proxyWorkspaceSubdomainViaPublicApi(
+          c.env as Env,
+          url,
+          c.req.raw,
+          requestHostWithPort
+        );
+        if (serviceBindingResponse) {
+          return serviceBindingResponse;
+        }
+
+        const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort, {
+          preserveOriginalHost: true,
+        });
+        return fetch(proxiedRequest);
+      }
+
       if (isLocalWorkspaceRuntimeFallbackEligible(url, c.env as Env)) {
         const localWorkspaceProxyUrl = buildLocalWorkspaceRuntimeProxyUrl(url);
         logEvent(c, 'LOCAL_WORKSPACE_RUNTIME_FALLBACK', {

@@ -255,7 +255,16 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
     private let ciContext = CIContext(options: nil)
 
     func nextFrame(timeoutMs: Int) async throws -> CapturePayload {
-        if let payload = queue.sync(execute: { latestPayload }) {
+        if let payload = queue.sync(execute: { () -> CapturePayload? in
+            let payload = latestPayload
+            // Consume the cached payload exactly once. Subsequent callers must
+            // wait for a fresh sampleBuffer instead of reusing the same frame
+            // forever, which otherwise freezes keepAlive WebRTC sessions on a
+            // stale image even after the desktop changes.
+            latestPayload = nil
+            return payload
+        }) {
+            sckLog("Serving cached stream frame immediately")
             return payload
         }
 
@@ -296,24 +305,16 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
             return
         }
         processingQueue.async {
-            let shouldProcess = self.queue.sync {
-                // Only process frames when a request is waiting or we don't have a cached payload
-                !self.pending.isEmpty || self.latestPayload == nil
-            }
-            guard shouldProcess else {
-                return
-            }
             guard let payload = self.convert(sampleBuffer: sampleBuffer) else {
                 return
             }
             self.queue.async {
+                self.latestPayload = payload
                 if let firstId = self.pendingOrder.first,
                    let pending = self.pending.removeValue(forKey: firstId) {
                     self.pendingOrder.removeFirst()
                     pending.timer.cancel()
                     pending.continuation.resume(returning: payload)
-                } else {
-                    self.latestPayload = payload
                 }
             }
         }

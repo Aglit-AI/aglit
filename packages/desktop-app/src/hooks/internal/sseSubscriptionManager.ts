@@ -800,6 +800,7 @@ class SSESubscriptionManager {
         // - Public chat API key
         const headers = await runtimeAPI.getRequestHeaders('GET', undefined, {
           agentId: resolvedAgentId || undefined,
+          path: '/chats/active',
         });
         headers['Accept'] = 'text/event-stream';
 

@@ -26,7 +26,22 @@ const DEFAULT_INVOKE_INLINE_LIMIT_BYTES = 12 * 1024;
 const stripToolExecutionIdSuffix = (value: string): string =>
   value.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
 
-const normalizeBrowserTarget = (value: unknown): string | null => {
+const normalizeBrowserTabId = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? String(Math.trunc(parsed)) : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(Math.trunc(value));
+  }
+  return null;
+};
+
+const normalizeBrowserWindowTarget = (value: unknown): string | null => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
@@ -727,8 +742,8 @@ export class CustomTool {
         parsedResult && typeof parsedResult === 'object'
           ? (parsedResult as Record<string, unknown>)
           : null;
-      const tabId = normalizeBrowserTarget(parsedResultRecord?.tabId);
-      const windowId = normalizeBrowserTarget(parsedResultRecord?.windowId);
+      const tabId = normalizeBrowserTabId(parsedResultRecord?.tabId);
+      const windowId = normalizeBrowserWindowTarget(parsedResultRecord?.windowId);
       const continuationHint =
         typeof parsedResultRecord?.continuationHint === 'string'
           ? parsedResultRecord.continuationHint.trim()

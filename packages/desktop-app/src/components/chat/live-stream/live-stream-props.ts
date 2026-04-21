@@ -70,6 +70,8 @@ export type StartFrameSpec = number;
 export interface LiveStreamWindowBaseProps {
   /** The live stream event containing frames, annotations, and metadata */
   event: LiveStream;
+  /** Disable direct interaction while another modal owns input focus */
+  interactionBlocked?: boolean;
   /** Session ID key to use for pending attachments in chat input */
   attachmentSessionId?: string;
   /** Shrink preview width to match the rendered content when true */

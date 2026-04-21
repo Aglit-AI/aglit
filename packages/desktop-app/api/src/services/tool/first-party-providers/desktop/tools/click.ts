@@ -1,15 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
-
-const parseScreenshotDim = (value: unknown): number | null => {
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
-  if (typeof value === 'string' && value.trim().length > 0) {
-    const n = Number(value.trim());
-    if (Number.isFinite(n) && n > 0) return n;
-  }
-  return null;
-};
-import type { LatestScreenshotMetadata } from '../../../utils/session-desktop-artifacts';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -22,6 +12,15 @@ import {
 } from '../utils/background-input-whitelist';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
+
+const parseScreenshotDim = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const n = Number(value.trim());
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+};
 
 /**
  * Click tool - clicks at specific coordinates within a macOS application window
@@ -44,7 +43,7 @@ export class DesktopClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click using coordinates taken directly from the most recent screenshot. For app windows pass the bundle ID and provide X/Y relative to the screenshot (0,0 = top-left of the capture). windowId is optional - if omitted, clicks the frontmost window. Use `"desktop"` as the appId to perform raw desktop/screen clicks.';
+    return 'Click using explicit coordinates. For app windows, X/Y are window-relative by default. If the coordinates were read from a screenshot instead of the live window, also pass screenshotWidth and screenshotHeight so the tool can scale them deterministically. windowId is optional - if omitted, clicks the frontmost window. Use `"desktop"` as the appId to perform raw desktop/screen clicks.';
   }
 
   get shortDescription(): string {
@@ -200,35 +199,6 @@ export class DesktopClickTool extends BaseDesktopTool {
       const inputX = args.x;
       const inputY = args.y;
       const treatInputAsScreen = requestedCoordinateSystem === 'screen';
-      let latestScreenshotMetadata: LatestScreenshotMetadata | null = null;
-      if (!treatInputAsScreen) {
-        latestScreenshotMetadata =
-          normalizedWindowId !== undefined
-            ? await this.getLatestScreenshotMetadataForWindow(context, appId, normalizedWindowId)
-            : null;
-        if (!latestScreenshotMetadata && isDesktopTarget) {
-          latestScreenshotMetadata = await this.getLatestScreenshotMetadata(context);
-        }
-        if (latestScreenshotMetadata) {
-          const metadataScope =
-            latestScreenshotMetadata.windowId !== undefined &&
-            latestScreenshotMetadata.windowId !== null
-              ? `window ${latestScreenshotMetadata.windowId}`
-              : latestScreenshotMetadata.displayId !== undefined &&
-                  latestScreenshotMetadata.displayId !== null
-                ? `display ${latestScreenshotMetadata.displayId}`
-                : 'latest';
-          console.log(
-            `[DesktopClick] Latest screenshot metadata found for ${appId} (${metadataScope}): path=${
-              latestScreenshotMetadata.screenshotPath ?? 'unknown'
-            }, size=${latestScreenshotMetadata.imageWidth ?? '??'}x${
-              latestScreenshotMetadata.imageHeight ?? '??'
-            }`
-          );
-        } else {
-          console.log(`[DesktopClick] No latest screenshot metadata available for ${appId}`);
-        }
-      }
 
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(appId);
@@ -276,35 +246,8 @@ export class DesktopClickTool extends BaseDesktopTool {
         const explicitW = parseScreenshotDim(args?.screenshotWidth);
         const explicitH = parseScreenshotDim(args?.screenshotHeight);
         if (explicitW !== null && explicitH !== null) {
-          // Caller supplied the size of the screenshot the coordinates were read from.
-          // Use these directly instead of auto-detecting from saved screenshot metadata.
           sourceDimensions = { width: explicitW, height: explicitH };
           scaleSourceLabel = 'explicitScreenshotSize';
-        } else if (latestScreenshotMetadata) {
-          const metadataApp = latestScreenshotMetadata.appBundleId
-            ? String(latestScreenshotMetadata.appBundleId).toLowerCase()
-            : null;
-          if (!metadataApp || metadataApp === normalizedBundleId) {
-            if (
-              typeof latestScreenshotMetadata.imageWidth === 'number' &&
-              typeof latestScreenshotMetadata.imageHeight === 'number'
-            ) {
-              sourceDimensions = {
-                width: latestScreenshotMetadata.imageWidth,
-                height: latestScreenshotMetadata.imageHeight,
-              };
-              scaleSourceLabel = 'latestScreenshotMetadata';
-            } else if (latestScreenshotMetadata.screenshotPath) {
-              sourceDimensions = await this.getImageDimensions(
-                latestScreenshotMetadata.screenshotPath
-              );
-              scaleSourceLabel = 'latestScreenshotPath';
-            }
-          } else {
-            console.log(
-              `[DesktopClick] Latest screenshot metadata belongs to ${metadataApp}, skipping scaling for ${appId}`
-            );
-          }
         }
 
         if (
@@ -323,11 +266,7 @@ export class DesktopClickTool extends BaseDesktopTool {
             x: Math.round(windowCoordinates.x * scaleX),
             y: Math.round(windowCoordinates.y * scaleY),
           };
-        } else if (!sourceDimensions) {
-          console.log(
-            `[DesktopClick] Screenshot metadata unavailable for ${appId} — using raw window-relative coordinates`
-          );
-        } else {
+        } else if (sourceDimensions) {
           console.log(
             `[DesktopClick] Unable to scale coordinates — missing source image dimensions for ${appId}`
           );

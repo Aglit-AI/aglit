@@ -595,6 +595,20 @@ export class StreamStateRepository {
 
     // Smart merge: preserve important fields like actionHistory
     const mergedStream = this.mergeStreamState(currentStream, updates);
+    const resolvedVisualStreamType =
+      mergedStream?.streamType ??
+      (typeof mergedStream?.appId === 'string' ? getStreamTypeFromAppId(mergedStream.appId) : null);
+    const currentFrames = Array.isArray(currentStream.frames) ? currentStream.frames : [];
+    const mergedFrames = Array.isArray(mergedStream.frames) ? mergedStream.frames : [];
+    if (
+      (resolvedVisualStreamType === 'browser' ||
+        resolvedVisualStreamType === 'desktop' ||
+        resolvedVisualStreamType === 'app') &&
+      currentFrames.length === 0 &&
+      mergedFrames.length === 0
+    ) {
+      return;
+    }
 
     // Update in memory
     sessionState[normalizedStreamId] = mergedStream;

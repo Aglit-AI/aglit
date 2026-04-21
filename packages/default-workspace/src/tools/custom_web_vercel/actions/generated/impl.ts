@@ -42,7 +42,7 @@ const toTabId = (value: unknown): string | number | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   const text = toNonEmptyString(value);
   if (!text) return undefined;
-  return /^\d+$/.test(text) ? Number(text) : text;
+  return /^\d+$/.test(text) ? Number(text) : undefined;
 };
 
 const parsePayload = (result: any): any =>

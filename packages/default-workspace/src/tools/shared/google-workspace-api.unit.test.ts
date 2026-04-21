@@ -96,4 +96,79 @@ describe('google-workspace-api', () => {
     expect(result.status).toBe(400);
     expect(result.reason).toBe('missing_required_path_params');
   });
+
+  it('falls back to drive-backed doc creation when docs scope is missing but drive.file exists', async () => {
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(
+        asResponse(200, {
+          scope: 'email profile https://www.googleapis.com/auth/drive.file',
+        })
+      )
+      .mockResolvedValueOnce(
+        asResponse(200, {
+          scope: 'email profile https://www.googleapis.com/auth/drive.file',
+        })
+      )
+      .mockResolvedValueOnce(
+        asResponse(200, {
+          id: 'doc123',
+          name: 'RL PRD',
+          mimeType: 'application/vnd.google-apps.document',
+          webViewLink: 'https://docs.google.com/document/d/doc123/edit',
+        })
+      ) as typeof fetch;
+
+    const catalog: GoogleWorkspaceMethodCatalog = {
+      toolId: 'custom_web_google_docs',
+      appId: 'google_docs',
+      serviceName: 'docs',
+      serviceVersion: 'v1',
+      discoveryUrl: 'https://docs.googleapis.com/$discovery/rest?version=v1',
+      rootUrl: 'https://docs.googleapis.com/',
+      servicePath: 'v1/',
+      generatedAt: new Date().toISOString(),
+      methods: {
+        'docs.documents.create': {
+          action: 'docs.documents.create',
+          httpMethod: 'POST',
+          pathTemplate: 'documents',
+          scopes: [
+            'https://www.googleapis.com/auth/documents',
+            'https://www.googleapis.com/auth/drive',
+            'https://www.googleapis.com/auth/drive.file',
+          ],
+          parameters: {
+            path: { properties: {}, required: [] },
+            query: { properties: {}, required: [] },
+          },
+        },
+      },
+    };
+
+    const result = await executeGoogleWorkspaceApiAction({
+      context: {
+        toolId: 'custom_web_google_docs',
+        action: 'docs.documents.create',
+        input: {
+          accessToken: 'fake-token',
+          body: { title: 'RL PRD' },
+        },
+      },
+      appId: 'google_docs',
+      methodCatalog: catalog,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({
+      response: {
+        documentId: 'doc123',
+        title: 'RL PRD',
+        webViewLink: 'https://docs.google.com/document/d/doc123/edit',
+      },
+      meta: {
+        fallbackMode: 'drive_create_google_doc',
+      },
+    });
+  });
 });

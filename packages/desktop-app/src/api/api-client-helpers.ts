@@ -1,6 +1,8 @@
 import {
   getApiUrl,
   getRemoteDeviceId,
+  getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
   getPublicRuntimeApiKey,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
@@ -8,6 +10,41 @@ import {
   setPublicChatSessionOwnerToken,
 } from '../config/api';
 import { storeApiKey } from '../utils/symmetricCrypto';
+
+const getPublicAuthQueryParamsFromWindow = (): {
+  publicChatSessionId: string | null;
+  sessionOwnerToken: string | null;
+  auditToken: string | null;
+} => {
+  if (typeof window === 'undefined') {
+    return {
+      publicChatSessionId: null,
+      sessionOwnerToken: null,
+      auditToken: null,
+    };
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      publicChatSessionId:
+        params.get('publicChatSessionId')?.trim() ||
+        params.get('public_chat_session_id')?.trim() ||
+        getPublicChatAuthSessionId(),
+      sessionOwnerToken:
+        params.get('sessionOwnerToken')?.trim() ||
+        (params.get('sessionId')?.trim()
+          ? getPublicChatSessionOwnerToken(params.get('sessionId')!.trim())
+          : null),
+      auditToken: params.get('auditToken')?.trim() || null,
+    };
+  } catch {
+    return {
+      publicChatSessionId: getPublicChatAuthSessionId(),
+      sessionOwnerToken: null,
+      auditToken: null,
+    };
+  }
+};
 
 export interface APIRequest<TBody = unknown> {
   method: string;
@@ -20,6 +57,7 @@ export interface APIRequest<TBody = unknown> {
   skipCache?: boolean;
   sessionOwnerRetryAttempted?: boolean;
   publicAuthRecoveryAttempted?: boolean;
+  tunnelRetryCount?: number;
 }
 
 interface CacheEntry {
@@ -233,11 +271,22 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
   const workspaceContext = extractWorkspaceContextFromPath(requestPath);
   const authPath = (() => {
     const searchParams = new URLSearchParams();
+    const { publicChatSessionId, sessionOwnerToken, auditToken } =
+      getPublicAuthQueryParamsFromWindow();
     if (workspaceContext.workspaceId) {
       searchParams.set('workspaceId', workspaceContext.workspaceId);
     }
     if (workspaceContext.deviceId) {
       searchParams.set('deviceId', workspaceContext.deviceId);
+    }
+    if (publicChatSessionId) {
+      searchParams.set('publicChatSessionId', publicChatSessionId);
+    }
+    if (sessionOwnerToken) {
+      searchParams.set('sessionOwnerToken', sessionOwnerToken);
+    }
+    if (auditToken) {
+      searchParams.set('auditToken', auditToken);
     }
     if (scopedAgentId && !workspaceContext.isWorkspaceScoped) {
       searchParams.set('agentId', scopedAgentId);

@@ -17,6 +17,12 @@ import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
 import {
+  dispatchWebRtcInput,
+  tryDispatchDirectDesktopWebRtcInput,
+  type WebRtcInputMessage,
+} from '../api/src/services/core/desktop/remote-desktop-webrtc-input-dispatch.js';
+import { subscribeRemoteDesktopWebRtcRequest } from '../api/src/services/core/desktop/remote-desktop-webrtc-request-bus.js';
+import {
   startLocalSdkServer,
   stopLocalSdkServer,
   type LocalSdkServerHandle,
@@ -35,17 +41,57 @@ import {
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
+import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service.js';
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LOG_RETENTION_DAYS = 7;
 const WINDOWS_APP_USER_MODEL_ID = 'ai.aglit.desktop';
+function detectImageMimeType(buffer: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' {
+  if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e) {
+    return 'image/png';
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return 'image/png';
+}
 let proactiveUserActivityListenerRegistered = false;
 let systemSuspendListenerRegistered = false;
 let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
 let proactiveIdleLastValue: number | null = null;
 let proactiveIdleLastSentAt = 0;
+
+const forwardRemoteDesktopWebRtcRequestToRendererWindows = (payload: Record<string, unknown>) => {
+  if (!BrowserWindow?.getAllWindows) {
+    return;
+  }
+  for (const window of BrowserWindow.getAllWindows()) {
+    try {
+      if (window?.isDestroyed?.()) {
+        continue;
+      }
+      const webContents = window.webContents;
+      if (!webContents || webContents.isDestroyed?.()) {
+        continue;
+      }
+      if (String(webContents.getURL?.() ?? '').includes('devtools')) {
+        continue;
+      }
+      webContents.send('remote-desktop:webrtc-request', payload);
+    } catch (error) {
+      console.warn('[RemoteDesktopWebRtc] Failed to forward request to renderer window:', error);
+    }
+  }
+};
 
 // -----------------------------------------------------------------------------
 // Startup profiling (writes to userData/logs/startup-profile.jsonl)
@@ -1163,6 +1209,9 @@ try {
   protocol = electron.protocol;
   powerMonitor = electron.powerMonitor;
   globalShortcut = electron.globalShortcut;
+  subscribeRemoteDesktopWebRtcRequest(payload => {
+    forwardRemoteDesktopWebRtcRequestToRendererWindows(payload as Record<string, unknown>);
+  });
   if (protocol?.registerSchemesAsPrivileged) {
     try {
       protocol.registerSchemesAsPrivileged([
@@ -1312,9 +1361,11 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     return null;
   }
 
+  const DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS = 15000;
+
   const getSourcesWithTimeout = async (
     options: Electron.SourcesOptions,
-    timeoutMs = 4000
+    timeoutMs = DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS
   ): Promise<Electron.DesktopCapturerSource[]> => {
     const fallbackGetSources = async (): Promise<Electron.DesktopCapturerSource[]> =>
       await Promise.race([
@@ -1371,6 +1422,12 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     typeof params.windowTitle === 'string' && params.windowTitle.trim().length > 0
       ? params.windowTitle.trim()
       : null;
+  let resolvedTargetWindowBounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null = null;
 
   if (
     params.streamType === 'desktop' ||
@@ -1470,8 +1527,70 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       if (resolvedWindowId != null) {
         targetNumericId = resolvedWindowId;
       }
+      if (candidateWindow?.bounds) {
+        resolvedTargetWindowBounds = {
+          x: Number(candidateWindow.bounds.x) || 0,
+          y: Number(candidateWindow.bounds.y) || 0,
+          width: Number(candidateWindow.bounds.width) || 0,
+          height: Number(candidateWindow.bounds.height) || 0,
+        };
+      }
     } catch {
       // Best-effort lookup; fall through to desktop capturer matching below.
+    }
+  }
+  if (
+    (params.streamType === 'app' || params.streamType === 'browser') &&
+    resolvedTargetWindowBounds &&
+    resolvedTargetWindowBounds.width > 0 &&
+    resolvedTargetWindowBounds.height > 0
+  ) {
+    try {
+      const electronScreen = require('electron')?.screen;
+      const displays = electronScreen?.getAllDisplays?.();
+      const targetCenterX = resolvedTargetWindowBounds.x + resolvedTargetWindowBounds.width / 2;
+      const targetCenterY = resolvedTargetWindowBounds.y + resolvedTargetWindowBounds.height / 2;
+      const containingDisplay = Array.isArray(displays)
+        ? displays.find((display: any) => {
+            const bounds = display?.bounds;
+            return (
+              bounds &&
+              targetCenterX >= bounds.x &&
+              targetCenterX < bounds.x + bounds.width &&
+              targetCenterY >= bounds.y &&
+              targetCenterY < bounds.y + bounds.height
+            );
+          })
+        : null;
+      if (containingDisplay?.id != null) {
+        const screenSources = await getSourcesWithTimeout({
+          types: ['screen'],
+          thumbnailSize: { width: 0, height: 0 },
+          fetchWindowIcons: false,
+        });
+        const match = matchDesktopCaptureScreenSource({
+          sources: screenSources,
+          requestedDisplayId: String(containingDisplay.id),
+          platform: process.platform,
+          displays: displays
+            .map((display: any) => ({
+              id: display?.id,
+              primary: Boolean(
+                display?.id != null && electronScreen?.getPrimaryDisplay?.()?.id === display?.id
+              ),
+            }))
+            .filter((display: any) => display.id != null),
+        });
+        if (match) {
+          return {
+            sourceId: String(match.id),
+            sourceName: String(match.name ?? ''),
+            targetType: 'screen',
+          };
+        }
+      }
+    } catch {
+      // Fall back to window capture if display resolution fails.
     }
   }
   const sources = await getSourcesWithTimeout({
@@ -1736,6 +1855,7 @@ import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
 import { fixAllVenvConfigs } from '../api/src/utils/python-env';
+import { resolveDesktopDistDir } from '../api/src/utils/dist-path-resolver.js';
 
 // Fix Python venv configs for cross-platform compatibility (macOS venvs on Windows, etc.)
 // This must run before any venv is used
@@ -2558,6 +2678,28 @@ const saveTrustedApps = (apps: TrustedAppEntry[]): void => {
   }
 };
 
+const isTrustedSdkRequester = (params: {
+  bundleId: string;
+  teamId: string;
+  executablePath?: string | null;
+}): boolean => {
+  const normalizedExecutable = params.executablePath ? path.resolve(params.executablePath) : null;
+  return loadTrustedApps().some(app => {
+    if (
+      params.bundleId !== 'Unknown' &&
+      params.teamId !== 'Unknown' &&
+      app.bundleId === params.bundleId &&
+      app.teamId === params.teamId
+    ) {
+      return true;
+    }
+    if (normalizedExecutable && app.executablePath) {
+      return path.resolve(app.executablePath) === normalizedExecutable;
+    }
+    return false;
+  });
+};
+
 const shouldUseXpcOnly = (): boolean =>
   process.platform === 'darwin' && process.env.AGLIT_SDK_XPC_ONLY !== '0';
 
@@ -2647,6 +2789,13 @@ const startSdkConsentServer = (): void => {
           pid ? `PID: ${pid}` : null,
           executablePath ? `Executable: ${executablePath}` : null,
         ].filter(Boolean);
+
+        if (isTrustedSdkRequester({ bundleId, teamId, executablePath })) {
+          console.log(`🔐 [LocalSDK] Consent auto-approved for trusted app ${displayName}`);
+          socket.write(`${JSON.stringify({ decision: 'allow_always' })}\n`);
+          socket.end();
+          continue;
+        }
 
         try {
           await app?.whenReady?.();
@@ -4377,6 +4526,256 @@ const registerAppLevelIpcHandlers = () => {
   );
 
   ipcMain.removeHandler('desktop-capture:get-source-id-for-stream');
+  ipcMain.handle(
+    'remote-desktop:dispatch-webrtc-input',
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: {
+        agentId?: string;
+        sessionId?: string;
+        message?: WebRtcInputMessage;
+      }
+    ) => {
+      const agentId = typeof payload?.agentId === 'string' ? payload.agentId.trim() : '';
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!sessionId || !payload?.message) {
+        return { success: false, error: 'sessionId and message are required' };
+      }
+      try {
+        if (await tryDispatchDirectDesktopWebRtcInput(sessionId, payload.message)) {
+          return { success: true, directDesktop: true };
+        }
+        await dispatchWebRtcInput(agentId || null, sessionId, payload.message);
+        return { success: true };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-list-pending-sessions');
+  ipcMain.handle(
+    'remote-desktop:webrtc-list-pending-sessions',
+    async (_event: IpcMainInvokeEvent, payload?: { since?: number }) => {
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const since =
+          typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
+        return {
+          success: true,
+          sessions: webrtc.listSessionsSince(since),
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-get-host-events');
+  ipcMain.handle(
+    'remote-desktop:webrtc-get-host-events',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; since?: number }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!sessionId) {
+        return { success: false, error: 'sessionId is required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const since =
+          typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
+        const result = webrtc.getEventsSince(sessionId, since, 'host');
+        if (!result) {
+          return { success: false, error: 'Session not found' };
+        }
+        return {
+          success: true,
+          events: result.events,
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-set-host-answer');
+  ipcMain.handle(
+    'remote-desktop:webrtc-set-host-answer',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; sdp?: string }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const sdp = typeof payload?.sdp === 'string' ? payload.sdp : '';
+      if (!sessionId || !sdp) {
+        return { success: false, error: 'sessionId and sdp are required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const result = webrtc.setAnswer(sessionId, 'host', sdp);
+        if (!result) {
+          return { success: false, error: 'Session not found' };
+        }
+        return { success: true };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-add-host-ice-candidate');
+  ipcMain.handle(
+    'remote-desktop:webrtc-add-host-ice-candidate',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; candidate?: unknown }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!sessionId || !payload?.candidate) {
+        return { success: false, error: 'sessionId and candidate are required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const result = webrtc.addIceCandidate(sessionId, 'host', payload.candidate);
+        if (!result) {
+          return { success: false, error: 'Session not found' };
+        }
+        return { success: true };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');
+  ipcMain.handle(
+    'remote-desktop:webrtc-capture-frame',
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: {
+        sessionId?: string;
+        streamType?: 'desktop' | 'app' | 'browser';
+        displayId?: number | null;
+        windowId?: string;
+        windowTitle?: string;
+        appId?: string;
+        appName?: string;
+        width?: number;
+        height?: number;
+      }
+    ) => {
+      const captureStartMs = Date.now();
+      try {
+        const windowRecordingService =
+          container.resolve<WindowRecordingService>(WindowRecordingService);
+        const streamType =
+          payload?.streamType === 'desktop' ||
+          payload?.streamType === 'app' ||
+          payload?.streamType === 'browser'
+            ? payload.streamType
+            : 'desktop';
+        const width =
+          typeof payload?.width === 'number' && Number.isFinite(payload.width) && payload.width > 0
+            ? Math.round(payload.width)
+            : 1280;
+        const height =
+          typeof payload?.height === 'number' &&
+          Number.isFinite(payload.height) &&
+          payload.height > 0
+            ? Math.round(payload.height)
+            : 720;
+        const sessionId =
+          typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
+            ? payload.sessionId.trim()
+            : undefined;
+
+        let buffer: Buffer;
+        if (streamType === 'desktop') {
+          const displayId =
+            typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
+              ? payload.displayId
+              : 1;
+          buffer = await windowRecordingService.captureDisplayScreenshotBuffer(displayId, {
+            format: 'jpeg',
+            quality: 80,
+            width,
+            height,
+            sessionId,
+          });
+        } else {
+          const windowId =
+            typeof payload?.windowId === 'string' && payload.windowId.trim().length > 0
+              ? payload.windowId.trim()
+              : '';
+          if (!windowId) {
+            return { success: false, error: 'windowId is required for app/browser capture' };
+          }
+          buffer = await windowRecordingService.captureWindowScreenshotBuffer(
+            {
+              id: windowId,
+              title: typeof payload?.windowTitle === 'string' ? payload.windowTitle : undefined,
+              appId: typeof payload?.appId === 'string' ? payload.appId : undefined,
+              appName: typeof payload?.appName === 'string' ? payload.appName : undefined,
+            },
+            {
+              format: 'jpeg',
+              quality: 80,
+              width,
+              height,
+              sessionId,
+            }
+          );
+        }
+
+        const response = {
+          success: true,
+          mimeType: detectImageMimeType(buffer),
+          dataBase64: buffer.toString('base64'),
+        };
+        const elapsedMs = Date.now() - captureStartMs;
+        if (elapsedMs >= 150) {
+          console.log('[RemoteDesktopWebRtc] capture_frame_slow', {
+            sessionId,
+            streamType,
+            displayId: payload?.displayId ?? null,
+            windowId: payload?.windowId ?? null,
+            width,
+            height,
+            bufferBytes: buffer.length,
+            elapsedMs,
+          });
+        }
+        return response;
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc] capture_frame_failed', {
+          sessionId:
+            typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
+              ? payload.sessionId.trim()
+              : null,
+          streamType: payload?.streamType ?? null,
+          displayId: payload?.displayId ?? null,
+          windowId: payload?.windowId ?? null,
+          width: payload?.width ?? null,
+          height: payload?.height ?? null,
+          elapsedMs: Date.now() - captureStartMs,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
   ipcMain.handle(
     'desktop-capture:get-source-id-for-stream',
     async (
@@ -6379,8 +6778,9 @@ async function initializeServices() {
       }
 
       // Serve built frontend assets statically (images, CSS, JS)
-      // Always serve static files - needed for published chat pages even in dev mode
-      const distDir = path.join(__dirname, '../../../dist');
+      // Always serve static files - needed for published chat pages even in dev mode.
+      // Use the shared dist resolver so packaged runtime does not fall back to a stale extracted bundle.
+      const distDir = resolveDesktopDistDir();
       console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
 
       // In packaged app, serve from the unpacked directory FIRST for large binary files (VRM, FBX models)
@@ -6392,11 +6792,13 @@ async function initializeServices() {
         expressApp.use(
           '/',
           express.static(unpackedDistDir, {
-            maxAge: '1h',
+            maxAge: 0,
             setHeaders: (res: any) => {
               res.set('Access-Control-Allow-Origin', '*');
               res.set('Access-Control-Allow-Methods', 'GET');
               res.set('Access-Control-Allow-Headers', 'Content-Type');
+              res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+              res.set('Pragma', 'no-cache');
             },
           })
         );
@@ -6406,11 +6808,13 @@ async function initializeServices() {
       expressApp.use(
         '/',
         express.static(distDir, {
-          maxAge: '1h', // Cache for 1 hour
+          maxAge: 0,
           setHeaders: (res: any) => {
             res.set('Access-Control-Allow-Origin', '*');
             res.set('Access-Control-Allow-Methods', 'GET');
             res.set('Access-Control-Allow-Headers', 'Content-Type');
+            res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.set('Pragma', 'no-cache');
           },
         })
       );

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import type { LiveStream, SessionConversation } from '@aglit-ai/types';
+import { runtimeAPI } from '../../../api/runtime-api';
 import {
   getVisualFrames,
   isDesktopStream,
@@ -18,6 +19,7 @@ export type UseChatDialogLiveStreamsViewParams = {
   sessionId: string | null;
   currentSession: SessionConversation | null;
   agentId: string | null | undefined;
+  isPublicLayout: boolean;
   storeActiveSession: { status?: string } | undefined;
   storeSessionEnded: boolean;
   storeSessionStopped: boolean;
@@ -36,9 +38,18 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     sessionId,
     currentSession,
     agentId,
+    isPublicLayout,
     applySnapshotsToLiveStreamStore,
     sessionContextRef,
   } = params;
+  const publicStateBackfillAttemptAtRef = useRef<Record<string, number>>({});
+  const urlAgentId = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const value = new URLSearchParams(window.location.search).get('agentId');
+    return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+  }, []);
 
   const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
     if (
@@ -269,8 +280,70 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
   }, [orderedStreams]);
 
   useEffect(() => {
+    if (!isPublicLayout) {
+      return;
+    }
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
-    const targetAgentId = currentSession?.agentId ?? agentId ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? urlAgentId ?? null;
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    const hasNonDesktopVisualStream = orderedStreams.some(
+      stream => !isDesktopStream(stream) && getVisualFrames(stream).length > 0
+    );
+    if (hasNonDesktopVisualStream) {
+      return;
+    }
+
+    const lastAttemptAt = publicStateBackfillAttemptAtRef.current[targetSessionId] ?? 0;
+    if (Date.now() - lastAttemptAt < 2_000) {
+      return;
+    }
+    publicStateBackfillAttemptAtRef.current[targetSessionId] = Date.now();
+
+    let cancelled = false;
+    void runtimeAPI
+      .getLiveStreamState(targetSessionId, targetAgentId)
+      .then(state => {
+        if (cancelled || !state || typeof state !== 'object') {
+          return;
+        }
+        const snapshotEntries = Object.values(state);
+        if (snapshotEntries.length === 0) {
+          return;
+        }
+        applySnapshotsToLiveStreamStore(
+          targetSessionId,
+          targetAgentId,
+          state as Record<string, LiveStream>,
+          { force: true }
+        );
+      })
+      .catch(error => {
+        console.warn(
+          '[useChatDialogLiveStreamsView] Failed to backfill public live streams:',
+          error
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    agentId,
+    applySnapshotsToLiveStreamStore,
+    currentSession?.agentId,
+    currentSession?.id,
+    isPublicLayout,
+    orderedStreams,
+    sessionId,
+    urlAgentId,
+  ]);
+
+  useEffect(() => {
+    const targetSessionId = sessionId ?? currentSession?.id ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? urlAgentId ?? null;
     const snapshots = targetSessionId
       ? sessionContextRef.current[targetSessionId]?.liveStreamSnapshots
       : undefined;
@@ -293,6 +366,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     currentSession?.id,
     sessionContextRef,
     sessionId,
+    urlAgentId,
   ]);
 
   return {

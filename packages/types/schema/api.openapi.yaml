@@ -2290,6 +2290,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/OAuthAuthUrlResponse'
 
+  /oauth/google/mailbox-status:
+    get:
+      operationId: getGoogleMailboxStatus
+      summary: Get monitored Google mailbox status for task email triggers
+      tags: [OAuth]
+      responses:
+        '200':
+          description: Google mailbox status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleMailboxStatusResponse'
+
   /oauth/apple/auth-url:
     get:
       operationId: getAppleAuthUrl
@@ -3850,6 +3863,8 @@ components:
           nullable: true
         memoryEnabled:
           type: boolean
+        enableAutopilotByDefault:
+          type: boolean
         tags:
           type: array
           items:
@@ -4249,6 +4264,8 @@ components:
           nullable: true
         memoryEnabled:
           type: boolean
+        enableAutopilotByDefault:
+          type: boolean
         tags:
           type: array
           items:
@@ -4362,6 +4379,8 @@ components:
           type: integer
           nullable: true
         memoryEnabled:
+          type: boolean
+        enableAutopilotByDefault:
           type: boolean
         tags:
           type: array
@@ -5370,6 +5389,7 @@ components:
       oneOf:
         - $ref: '#/components/schemas/TimeBasedTrigger'
         - $ref: '#/components/schemas/WebhookTrigger'
+        - $ref: '#/components/schemas/EmailTrigger'
         - $ref: '#/components/schemas/ScenarioTrigger'
 
     TimeBasedTrigger:
@@ -5410,6 +5430,41 @@ components:
           enum: [webhook]
         eventType:
           type: string
+
+    EmailTrigger:
+      type: object
+      additionalProperties: false
+      required: [type, provider]
+      properties:
+        type:
+          type: string
+          enum: [email]
+        provider:
+          type: string
+          enum: [gmail]
+          default: gmail
+        from:
+          type: string
+          description: Optional sender email filter.
+        to:
+          type: string
+          description: Optional recipient email filter.
+        allowedFromEmailPatterns:
+          type: array
+          description: Optional sender email allowlist patterns. Supports exact emails and wildcard domain patterns like "*@company.com".
+          items:
+            type: string
+        allowedToEmailPatterns:
+          type: array
+          description: Optional recipient email allowlist patterns. Supports exact emails and wildcard domain patterns like "*@company.com".
+          items:
+            type: string
+        subjectIncludes:
+          type: string
+          description: Optional subject substring filter.
+        query:
+          type: string
+          description: Optional raw Gmail search query appended to the generated filters.
 
     ScenarioTrigger:
       type: object
@@ -6242,6 +6297,38 @@ components:
           type: string
         message:
           type: string
+
+    GoogleMailboxStatusResponse:
+      type: object
+      additionalProperties: false
+      description: Status of the connected Google mailbox used for task email triggers
+      required: [provider, connected, ready, requiredScopes, grantedScopes, missingScopes]
+      properties:
+        provider:
+          type: string
+          enum: [google]
+        connected:
+          type: boolean
+        ready:
+          type: boolean
+        email:
+          type: string
+          format: email
+        requiredScopes:
+          type: array
+          items:
+            type: string
+        grantedScopes:
+          type: array
+          items:
+            type: string
+        missingScopes:
+          type: array
+          items:
+            type: string
+        lastActivity:
+          type: string
+          format: date-time
 
     DeleteAccountRequest:
       type: object

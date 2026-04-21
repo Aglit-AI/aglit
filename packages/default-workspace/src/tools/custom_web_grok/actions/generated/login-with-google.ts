@@ -1,4 +1,10 @@
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
+import {
+  autoCompleteGoogleSignIn,
+  clickVisibleGoogleSignInControl,
+  resolveGooglePassword,
+  resolvePreferredGoogleEmail,
+} from '../../../shared/google-login-auto';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'grok';
@@ -23,7 +29,7 @@ const toTabId = (value: unknown): string | number | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   const text = toNonEmptyString(value);
   if (!text) return undefined;
-  return /^\d+$/.test(text) ? Number(text) : text;
+  return /^\d+$/.test(text) ? Number(text) : undefined;
 };
 
 const toWindowId = (value: unknown): string | undefined => {
@@ -110,57 +116,6 @@ const composerVisible = async (target: Target, reasonPrefix: string): Promise<bo
   return result.ok === true;
 };
 
-const clickInPageGoogleSignIn = async (target: Target, reasonPrefix: string): Promise<boolean> => {
-  const payload = await browserCall(
-    'execute_javascript',
-    {
-      ...toTargetArgs(target),
-      code: String.raw`(() => {
-        const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
-        const visible = (el) => {
-          try {
-            const rect = el.getBoundingClientRect();
-            const style = window.getComputedStyle(el);
-            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-          } catch {
-            return true;
-          }
-        };
-        const enabled = (el) => {
-          const asAny = el;
-          if (typeof asAny.disabled === 'boolean' && asAny.disabled) return false;
-          return el.getAttribute('aria-disabled') !== 'true';
-        };
-        const candidates = Array.from(document.querySelectorAll('button, a[role="button"], [role="button"], a'));
-        for (const node of candidates) {
-          if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) continue;
-          const label = normalize(
-            String(node.getAttribute('aria-label') || '') +
-              ' ' +
-              String(node.textContent || '') +
-              ' ' +
-              String(node.getAttribute('title') || '')
-          );
-          if (!label.includes('google')) continue;
-          if (!/(continue|sign in|login|log in|use)/.test(label)) continue;
-          node.click();
-          return { clicked: true };
-        }
-        return { clicked: false };
-      })()`,
-      timeout: 8_000,
-    },
-    `${reasonPrefix}: click in-page google sign-in`,
-    15_000
-  ).catch(() => ({}) as Record<string, unknown>);
-
-  const result =
-    (payload.returnValue as Record<string, unknown>) ||
-    (payload.result as Record<string, unknown>) ||
-    payload;
-  return result.clicked === true;
-};
-
 const targetToResult = (
   target: Target
 ): Pick<GeneratedActionResult, 'tabId' | 'windowId' | 'appId'> => ({
@@ -173,6 +128,13 @@ export const runLoginWithGoogleAction = async (
   context: GeneratedActionContext
 ): Promise<GeneratedActionResult> => {
   const reasonPrefix = `${context.toolId}:${context.action}`;
+  const preferredEmail = resolvePreferredGoogleEmail(context.input.googleEmail, 'GROK');
+  const googlePassword = resolveGooglePassword(context.input.googlePassword, 'GROK');
+  const loginTimeoutMs =
+    typeof context.input.loginTimeoutMs === 'number' &&
+    Number.isFinite(context.input.loginTimeoutMs)
+      ? Math.max(15_000, Math.min(Math.floor(context.input.loginTimeoutMs), 180_000))
+      : 90_000;
   let target: Target = {
     tabId: toTabId(context.input.tabId),
     windowId: toWindowId(context.input.windowId),
@@ -185,36 +147,73 @@ export const runLoginWithGoogleAction = async (
 
   if (ready) {
     return {
-      response: 'Grok login is ready.',
+      response: `Grok login is ready (account ${preferredEmail}).`,
       attachments: [],
       ...targetToResult(target),
     };
   }
 
-  const clickedGoogle = await clickInPageGoogleSignIn(target, reasonPrefix);
-  await sleep(900);
-  const readyAfterClick = await composerVisible(target, reasonPrefix);
-  if (readyAfterClick) {
+  const autoLogin = await autoCompleteGoogleSignIn({
+    browserCall,
+    target,
+    toTargetArgs,
+    reasonPrefix,
+    continueUrl: BASE_URL,
+    isReady: composerVisible,
+    clickGoogleSignIn: (currentTarget, currentReasonPrefix) =>
+      clickVisibleGoogleSignInControl(
+        browserCall,
+        currentTarget,
+        toTargetArgs,
+        currentReasonPrefix
+      ),
+    login: {
+      preferredEmail,
+      password: googlePassword,
+      timeoutMs: loginTimeoutMs,
+    },
+  });
+  target = autoLogin.target;
+
+  if (autoLogin.ready) {
+    const accountSuffix = autoLogin.selectedEmail ? ` (account ${autoLogin.selectedEmail})` : '';
     return {
-      response: 'Grok login is ready.',
+      response: `Grok login is ready${accountSuffix}.`,
       attachments: [],
       ...targetToResult(target),
     };
   }
 
-  if (!clickedGoogle) {
+  if (autoLogin.reason === 'google_password_required') {
     return {
-      response: 'Open Grok sign-in and click Continue with Google on-page, then retry.',
+      response:
+        'Grok Google sign-in reached the password step. Supply GROK_GOOGLE_PASSWORD (or AGLIT_E2E_GOOGLE_PASSWORD), or finish sign-in in the current tab and retry.',
       attachments: [],
       error: 'not_logged_in',
+      needsUserAction: true,
+      ...targetToResult(target),
+    };
+  }
+
+  if (autoLogin.reason === 'google_additional_verification_required') {
+    return {
+      response:
+        'Grok Google sign-in needs additional verification. Complete it in the opened Google tab, then retry.',
+      attachments: [],
+      error: 'not_logged_in',
+      needsUserAction: true,
       ...targetToResult(target),
     };
   }
 
   return {
-    response: 'Clicked in-page Continue with Google. Complete sign-in and retry.',
+    response:
+      autoLogin.loginHostSeen || autoLogin.reason === 'google_login_timeout'
+        ? `Grok Google login is in progress for ${preferredEmail}. Complete any remaining sign-in step in that tab, then retry.`
+        : `Open Grok sign-in and continue with Google using ${preferredEmail}, then retry.`,
     attachments: [],
     error: 'not_logged_in',
+    needsUserAction: true,
     ...targetToResult(target),
   };
 };

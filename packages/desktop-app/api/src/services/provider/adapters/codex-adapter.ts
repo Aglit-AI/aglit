@@ -105,7 +105,7 @@ export class CodexAdapter implements ProviderAdapter {
         ? [
             'FILE READS:',
             '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
-            '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, use `p1_file` write/update tools.',
+            '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, use `p1_file` with `action:"write"`, `action:"update"`, or `action:"patch"`.',
             '- Never use provider-native edit tools (for example `apply_patch`) when writable `p1_file` actions are available. Route repository edits through `p1_file` so approvals and evidence stay in Aglit.',
             '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
             '- Session read paths are read mirrors only. Never target them with `write`/`update`/`patch`; edit canonical workspace paths instead.',
@@ -318,6 +318,15 @@ export class CodexAdapter implements ProviderAdapter {
     const defaultReasoningEffort = normalizeCodexReasoningEffort(
       params.env?.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT
     );
+    const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
+    const mcpArgs = [
+      `"${escapedCommandPath}"`,
+      '"--agent-id"',
+      `"${params.agentId}"`,
+      '"--session-id"',
+      `"${params.sessionId}"`,
+      ...(useDesktopApprovals ? ['"--use-desktop-approvals"'] : []),
+    ].join(', ');
 
     // Give Codex effectively infinite tool runtime by setting a huge timeout (≈100 years)
     // Codex CLI reads tool_timeout_sec from the MCP server entry in config.toml.
@@ -344,7 +353,7 @@ view_image_tool = true
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
-args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}", "--use-desktop-approvals"]
+args = [${mcpArgs}]
 tool_timeout_sec = ${toolTimeoutSec}
 
 [mcp_servers."${serverName}".env]
@@ -385,7 +394,7 @@ view_image_tool = true
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
-args = ["${escapedCommandPath}", "--agent-id", "${params.agentId}", "--session-id", "${params.sessionId}", "--use-desktop-approvals"]
+args = [${mcpArgs}]
 tool_timeout_sec = ${toolTimeoutSec}
 
 [tools]
@@ -1200,7 +1209,7 @@ class CodexInvocationRuntime {
       'Use the MCP terminal tools to run commands instead:',
       '1. Open a terminal with `p1_terminal` `{"action":"open"}`.',
       '2. Send commands via `p1_terminal` `{"action":"type"}` (include \\n for Enter).',
-      '   Use `p1_file_write`, `p1_file_update`, or `p1_file` with `action:"patch"` to edit files directly.',
+      '   Use `p1_file` with `action:"write"`, `action:"update"`, or `action:"patch"` to edit files directly.',
       '3. Read output with `p1_terminal` `{"action":"view","windowId":"<terminal-id>"}`.',
       '4. Close terminals with `p1_terminal` `{"action":"close"}` when finished.',
     ];

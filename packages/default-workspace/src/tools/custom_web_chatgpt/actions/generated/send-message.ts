@@ -49,6 +49,12 @@ type CompletedAssistantTextOptions = {
   requireSettled?: boolean;
 };
 
+type ComposerVisibilityState = {
+  ready: boolean;
+  requiresLogin: boolean;
+  indeterminate: boolean;
+};
+
 export const resolveCompletedAssistantText = (
   candidate: AssistantResponseCandidate,
   options: CompletedAssistantTextOptions = {}
@@ -73,7 +79,7 @@ const toTabId = (value: unknown): string | number | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   const text = toNonEmptyString(value);
   if (!text) return undefined;
-  return /^\d+$/.test(text) ? Number(text) : text;
+  return /^\d+$/.test(text) ? Number(text) : undefined;
 };
 
 const toWindowId = (value: unknown): string | undefined => {
@@ -176,7 +182,49 @@ const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
   return [...out];
 };
 
-const composerVisible = async (target: Target, reasonPrefix: string): Promise<boolean> => {
+const resolveChatGptHostState = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<Pick<ComposerVisibilityState, 'requiresLogin' | 'indeterminate'>> => {
+  const payload = await browserCall(
+    'get_current_url',
+    {
+      ...toTargetArgs(target),
+    },
+    `${reasonPrefix}: composer url fallback`,
+    8_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  const currentUrl =
+    toNonEmptyString(result.url) ||
+    toNonEmptyString(result.currentUrl) ||
+    toNonEmptyString(result.href) ||
+    '';
+  if (!currentUrl) {
+    return { requiresLogin: false, indeterminate: true };
+  }
+  try {
+    const parsed = new URL(currentUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (host.includes('accounts.google.com') || host.includes('auth.openai.com')) {
+      return { requiresLogin: true, indeterminate: false };
+    }
+    if (host.includes('chatgpt.com') || host.includes('chat.openai.com')) {
+      return { requiresLogin: false, indeterminate: true };
+    }
+  } catch {
+    return { requiresLogin: false, indeterminate: true };
+  }
+  return { requiresLogin: false, indeterminate: false };
+};
+
+const composerVisible = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<ComposerVisibilityState> => {
   const payload = await browserCall(
     'execute_javascript',
     {
@@ -205,16 +253,33 @@ const composerVisible = async (target: Target, reasonPrefix: string): Promise<bo
         }
         return { ok: false };
       })()`,
-      timeout: 6_000,
+      timeout: 12_000,
     },
     `${reasonPrefix}: composer visible`,
-    12_000
+    20_000
   ).catch(() => ({}) as Record<string, unknown>);
   const result =
     (payload.returnValue as Record<string, unknown>) ||
     (payload.result as Record<string, unknown>) ||
     payload;
-  return result.ok === true;
+  if (result.ok === true) {
+    return { ready: true, requiresLogin: false, indeterminate: false };
+  }
+  if (result.reason === 'not_on_chatgpt_app') {
+    const host = toNonEmptyString(result.host) || '';
+    if (host.includes('accounts.google.com') || host.includes('auth.openai.com')) {
+      return { ready: false, requiresLogin: true, indeterminate: false };
+    }
+  }
+  if (Object.keys(result).length === 0) {
+    const fallback = await resolveChatGptHostState(target, reasonPrefix);
+    return {
+      ready: false,
+      requiresLogin: fallback.requiresLogin,
+      indeterminate: fallback.indeterminate,
+    };
+  }
+  return { ready: false, requiresLogin: false, indeterminate: false };
 };
 
 const openUploadSurface = async (target: Target, reasonPrefix: string): Promise<void> => {
@@ -1257,13 +1322,17 @@ export const runSendMessageAction = async (
 
   const prompt = parsePrompt(context.input);
   const filePaths = parseFileAssetPaths(context.input);
-  const hasComposer = await composerVisible(target, reasonPrefix);
-  if (!hasComposer) {
+  const composerState = await composerVisible(target, reasonPrefix);
+  if (!composerState.ready) {
     return {
       success: false,
-      response: 'ChatGPT requires sign-in before sending messages.',
+      response: composerState.requiresLogin
+        ? 'ChatGPT requires sign-in before sending messages.'
+        : composerState.indeterminate
+          ? 'ChatGPT is open but the message composer could not be confirmed yet.'
+          : 'ChatGPT is open but the message composer is not ready yet.',
       ...toAssetFields([]),
-      error: 'not_logged_in',
+      error: composerState.requiresLogin ? 'not_logged_in' : 'composer_not_ready',
       ...targetToResult(target),
     };
   }

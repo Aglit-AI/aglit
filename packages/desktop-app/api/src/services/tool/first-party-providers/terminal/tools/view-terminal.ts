@@ -272,7 +272,7 @@ No terminal sessions are currently running.
 
 **To create a session:**
 1. Use \`p1_terminal\` with \`{"action":"open"}\` to start a headless terminal stream
-2. Use \`p1_terminal\` with \`{"action":"type"}\` to send commands (include \\n for Enter). For file edits, call \`p1_file_write\`, \`p1_file_update\`, or \`p1_file\` with \`{"action":"patch","patch":"*** Begin Patch..."}\`.
+2. Use \`p1_terminal\` with \`{"action":"type"}\` to send commands (include \\n for Enter). For file edits, call \`p1_file\` with \`{"action":"write"}\`, \`{"action":"update"}\`, or \`{"action":"patch","patch":"*** Begin Patch..."}\`.
 3. Check back here to view terminal output`,
           },
         ],
@@ -531,7 +531,7 @@ _Source: persisted backlog_
 
 Session ID \`${sessionId}\` | Terminal ID \`${windowId}\` is active but no commands have been executed yet.
 
-Use \`p1_terminal\` with \`{"action":"type"}\` to send input (include \\n for Enter), or call \`p1_file_write\`/\`p1_file_update\`/\`p1_file action="patch"\` for file edits. Then re-run \`p1_terminal\` with \`{"action":"view","windowId":"${windowId}"}\`.`,
+Use \`p1_terminal\` with \`{"action":"type"}\` to send input (include \\n for Enter), or call \`p1_file\` with \`{"action":"write"}\`, \`{"action":"update"}\`, or \`{"action":"patch"}\` for file edits. Then re-run \`p1_terminal\` with \`{"action":"view","windowId":"${windowId}"}\`.`,
           },
         ],
         isError: false,

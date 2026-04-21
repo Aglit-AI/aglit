@@ -27,7 +27,7 @@ export const shouldRedirectRemoteWorkspaceAuthToApp = (options: {
   isPublicChatMode: boolean;
   routeScope: 'public' | 'workspace';
 }): boolean => {
-  if (!options.isPublicChatMode || options.routeScope !== 'workspace' || options.status !== 401) {
+  if (options.routeScope !== 'workspace' || options.status !== 401) {
     return false;
   }
 
@@ -37,12 +37,19 @@ export const shouldRedirectRemoteWorkspaceAuthToApp = (options: {
           code?: unknown;
           requiresEmail?: unknown;
           requiresApiKey?: unknown;
+          error?: unknown;
+          message?: unknown;
         })
       : null;
 
+  if (payload?.requiresEmail === true || payload?.requiresApiKey === true) {
+    return false;
+  }
+
+  const message = typeof payload?.message === 'string' ? payload.message.toLowerCase() : '';
   return (
-    payload?.code === 'auth_required' &&
-    payload?.requiresEmail !== true &&
-    payload?.requiresApiKey !== true
+    (payload?.code === 'auth_required' && true) ||
+    (payload?.error === 'Unauthorized' && message.includes('missing authentication')) ||
+    (!payload && options.isPublicChatMode)
   );
 };

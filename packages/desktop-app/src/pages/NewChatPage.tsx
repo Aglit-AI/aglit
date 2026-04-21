@@ -32,7 +32,6 @@ import {
   createReferencesBySlug,
   matchesWorkspace,
   matchesWorkspaceAgent,
-  resolveManagedAgentSource,
   resolveManagedTaskSource,
 } from '@/utils/aglitWorkspace';
 
@@ -113,7 +112,6 @@ const NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME =
 
 type WorkspaceAssistantOption = {
   id: string;
-  originalId?: string;
   name?: string;
   shortDescription?: string;
   description?: string;
@@ -132,7 +130,7 @@ const toWorkspaceAssistantExamplePhrases = (
 
 const matchesPrimaryAssistantAgentId = (
   expectedAgentId: string,
-  agent: Pick<WorkspaceAssistantOption, 'id' | 'originalId'>
+  agent: Pick<WorkspaceAssistantOption, 'id'>
 ): boolean => {
   const normalizedExpected = expectedAgentId.trim().toLowerCase();
   if (!normalizedExpected) {
@@ -143,12 +141,6 @@ const matchesPrimaryAssistantAgentId = (
   if (normalizedAgentId === normalizedExpected) {
     return true;
   }
-
-  const normalizedOriginalId = agent.originalId?.trim().toLowerCase();
-  if (normalizedOriginalId === normalizedExpected) {
-    return true;
-  }
-
   return Boolean(
     normalizedAgentId &&
     normalizedAgentId.length > normalizedExpected.length + 1 &&
@@ -828,7 +820,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (selectedWorkspace.kind === 'reference') {
       const resourceAgents = workspaceReferenceResources.agents.map(resource => ({
         id: resource.id,
-        ...(resource.originalId ? { originalId: resource.originalId } : {}),
         name: resource.name,
         ...(resource.description ? { shortDescription: resource.description } : {}),
         ...(resource.description ? { description: resource.description } : {}),
@@ -869,13 +860,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       sortedAgents.find(agent =>
         matchesPrimaryAssistantAgentId(primaryAssistantId, {
           id: agent.id,
-          originalId: resolveManagedAgentSource(agent)?.originalId,
         })
       ) ||
       agents.find(agent =>
         matchesPrimaryAssistantAgentId(primaryAssistantId, {
           id: agent.id,
-          originalId: resolveManagedAgentSource(agent)?.originalId,
         })
       ) ||
       null;

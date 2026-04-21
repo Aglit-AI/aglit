@@ -81,17 +81,6 @@ type DeviceRegistrationsForScopeResponse = {
   error?: string;
 };
 
-type WorkspaceSubdomainRegistrationResponse = {
-  success?: boolean;
-  error?: string;
-  url?: string;
-};
-
-type WorkspaceSubdomainDeleteResponse = {
-  success?: boolean;
-  error?: string;
-};
-
 type PackageReferenceRecord = {
   id: string;
   slug?: string;
@@ -146,38 +135,6 @@ interface CompanyDeviceListItem extends BaseListItem {
 
 const inputClassName =
   'w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none transition focus:border-sky-400';
-
-const getWorkspaceSubdomainApiBase = (): string => {
-  if (typeof window !== 'undefined') {
-    const { protocol, hostname } = window.location;
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      return `${protocol}//localhost:8787/api`;
-    }
-  }
-  return 'https://app.aglit.ai/api';
-};
-
-const getWorkspaceSubdomainAccessToken = (): string | null => {
-  if (typeof document === 'undefined') {
-    return null;
-  }
-  const userDataCookie = document.cookie
-    .split(';')
-    .map(cookie => cookie.trim())
-    .find(cookie => cookie.startsWith('user_data='));
-  if (!userDataCookie) {
-    return null;
-  }
-  try {
-    const rawValue = userDataCookie.slice('user_data='.length);
-    const parsed = JSON.parse(decodeURIComponent(rawValue)) as { access_token?: unknown };
-    return typeof parsed.access_token === 'string' && parsed.access_token.trim().length > 0
-      ? parsed.access_token.trim()
-      : null;
-  } catch {
-    return null;
-  }
-};
 
 const trimToUndefined = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -584,14 +541,6 @@ function CompanyDevicesPageContent({
   const [tunnelUrlDraft, setTunnelUrlDraft] = useState('');
   const [ownerEmailDraft, setOwnerEmailDraft] = useState('');
   const [registerScopeKey, setRegisterScopeKey] = useState('');
-  const [workspaceUrlDialogOpen, setWorkspaceUrlDialogOpen] = useState(false);
-  const [workspaceIdDraft, setWorkspaceIdDraft] = useState('');
-  const [workspaceDeviceIdDraft, setWorkspaceDeviceIdDraft] = useState('');
-  const [workspaceSubdomainDraft, setWorkspaceSubdomainDraft] = useState('');
-  const [workspaceUrlResult, setWorkspaceUrlResult] = useState<string | null>(null);
-  const [workspaceUrlError, setWorkspaceUrlError] = useState<string | null>(null);
-  const [workspaceUrlRegisterBusy, setWorkspaceUrlRegisterBusy] = useState(false);
-  const [workspaceUrlDeleteBusy, setWorkspaceUrlDeleteBusy] = useState(false);
   const [publishWorkspaceDialogOpen, setPublishWorkspaceDialogOpen] = useState(false);
   const [publishWorkspaceBusy, setPublishWorkspaceBusy] = useState(false);
   const [publishWorkspaceError, setPublishWorkspaceError] = useState<string | null>(null);
@@ -1004,94 +953,6 @@ function CompanyDevicesPageContent({
     [canManageAnyScope, refreshAllData, t]
   );
 
-  const handleRegisterWorkspaceUrl = useCallback(async () => {
-    const trimmedWorkspaceId = workspaceIdDraft.trim();
-    const trimmedDeviceId = workspaceDeviceIdDraft.trim();
-    const trimmedSubdomain = workspaceSubdomainDraft.trim().toLowerCase();
-
-    if (!trimmedWorkspaceId || !trimmedDeviceId || !trimmedSubdomain) {
-      setWorkspaceUrlError(t('security.companyDevices.workspaceUrlRequiredFields'));
-      return;
-    }
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    const accessToken = getWorkspaceSubdomainAccessToken();
-    if (accessToken) {
-      headers.Authorization = `Bearer ${accessToken}`;
-    }
-
-    setWorkspaceUrlRegisterBusy(true);
-    setWorkspaceUrlError(null);
-    try {
-      const response = await fetch(
-        `${getWorkspaceSubdomainApiBase()}/subdomains/register-workspace`,
-        {
-          method: 'POST',
-          credentials: 'include',
-          headers,
-          body: JSON.stringify({
-            workspaceId: trimmedWorkspaceId,
-            deviceId: trimmedDeviceId,
-            subdomain: trimmedSubdomain,
-          }),
-        }
-      );
-      const payload =
-        ((await response.json().catch(() => ({}))) as WorkspaceSubdomainRegistrationResponse) ?? {};
-      if (!response.ok || !payload.success || !payload.url) {
-        throw new Error(payload.error || t('security.companyDevices.workspaceUrlRegisterFailed'));
-      }
-      setWorkspaceUrlResult(payload.url);
-    } catch (err) {
-      setWorkspaceUrlError(
-        err instanceof Error ? err.message : t('security.companyDevices.workspaceUrlRegisterFailed')
-      );
-    } finally {
-      setWorkspaceUrlRegisterBusy(false);
-    }
-  }, [t, workspaceDeviceIdDraft, workspaceIdDraft, workspaceSubdomainDraft]);
-
-  const handleDeleteWorkspaceUrl = useCallback(async () => {
-    const trimmedWorkspaceId = workspaceIdDraft.trim();
-    if (!trimmedWorkspaceId) {
-      setWorkspaceUrlError(t('security.companyDevices.workspaceUrlWorkspaceIdRequired'));
-      return;
-    }
-
-    const headers: Record<string, string> = {};
-    const accessToken = getWorkspaceSubdomainAccessToken();
-    if (accessToken) {
-      headers.Authorization = `Bearer ${accessToken}`;
-    }
-
-    setWorkspaceUrlDeleteBusy(true);
-    setWorkspaceUrlError(null);
-    try {
-      const response = await fetch(
-        `${getWorkspaceSubdomainApiBase()}/subdomains/unregister-workspace/${encodeURIComponent(trimmedWorkspaceId)}`,
-        {
-          method: 'DELETE',
-          credentials: 'include',
-          headers,
-        }
-      );
-      const payload =
-        ((await response.json().catch(() => ({}))) as WorkspaceSubdomainDeleteResponse) ?? {};
-      if (!response.ok || !payload.success) {
-        throw new Error(payload.error || t('security.companyDevices.workspaceUrlDeleteFailed'));
-      }
-      setWorkspaceUrlResult(null);
-    } catch (err) {
-      setWorkspaceUrlError(
-        err instanceof Error ? err.message : t('security.companyDevices.workspaceUrlDeleteFailed')
-      );
-    } finally {
-      setWorkspaceUrlDeleteBusy(false);
-    }
-  }, [t, workspaceIdDraft]);
-
   const loadAvailableWorkspaceReferences = useCallback(async () => {
     const response = await typedApi.call<PackageReferencesResponse>({
       method: 'GET',
@@ -1359,20 +1220,6 @@ function CompanyDevicesPageContent({
                   <span>{t('security.companyDevices.workspacePublishAction')}</span>
                 </button>
               ) : null}
-              {mode === 'admin-console' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWorkspaceUrlError(null);
-                    setWorkspaceUrlResult(null);
-                    setWorkspaceUrlDialogOpen(true);
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{t('security.companyDevices.workspaceUrlAction')}</span>
-                </button>
-              ) : null}
             </div>
           }
         />
@@ -1532,126 +1379,6 @@ function CompanyDevicesPageContent({
           </div>
         </Dialog>
       )}
-
-      {workspaceUrlDialogOpen && mode === 'admin-console' ? (
-        <Dialog
-          isOpen={workspaceUrlDialogOpen}
-          onClose={() => {
-            if (!workspaceUrlRegisterBusy && !workspaceUrlDeleteBusy) {
-              setWorkspaceUrlDialogOpen(false);
-            }
-          }}
-          maxWidth="xl"
-        >
-          <div className="space-y-6 p-6 text-sm text-slate-200">
-            <div>
-              <h2 className="text-xl font-semibold text-white">
-                {t('security.companyDevices.workspaceUrlDialogTitle')}
-              </h2>
-              <p className="mt-1 text-slate-400">
-                {t('security.companyDevices.workspaceUrlDialogDescription')}
-              </p>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="space-y-2 sm:col-span-2">
-                <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
-                  {t('security.companyDevices.workspaceUrlWorkspaceId')}
-                </span>
-                <input
-                  type="text"
-                  value={workspaceIdDraft}
-                  onChange={event => setWorkspaceIdDraft(event.target.value)}
-                  placeholder={t('security.companyDevices.workspaceUrlWorkspaceIdPlaceholder')}
-                  className={inputClassName}
-                />
-              </label>
-
-              <label className="space-y-2">
-                <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
-                  Device ID
-                </span>
-                <input
-                  type="text"
-                  value={workspaceDeviceIdDraft}
-                  onChange={event => setWorkspaceDeviceIdDraft(event.target.value)}
-                  placeholder="Enter the registered device ID"
-                  className={inputClassName}
-                />
-              </label>
-
-              <label className="space-y-2">
-                <span className="block text-xs uppercase tracking-[0.25em] text-slate-500">
-                  {t('security.companyDevices.workspaceUrlSubdomain')}
-                </span>
-                <input
-                  type="text"
-                  value={workspaceSubdomainDraft}
-                  onChange={event => setWorkspaceSubdomainDraft(event.target.value)}
-                  placeholder={t('security.companyDevices.workspaceUrlSubdomainPlaceholder')}
-                  className={inputClassName}
-                />
-              </label>
-            </div>
-
-            <div className="rounded-2xl border border-slate-800/60 bg-slate-950/60 p-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <InfoRow
-                  label={t('security.companyDevices.workspaceUrlPreview')}
-                  value={
-                    workspaceSubdomainDraft.trim()
-                      ? `https://${workspaceSubdomainDraft.trim().toLowerCase()}.aglit.ai`
-                      : '—'
-                  }
-                />
-                <InfoRow
-                  label={t('security.companyDevices.workspaceUrlRegistered')}
-                  value={workspaceUrlResult || '—'}
-                />
-              </div>
-            </div>
-
-            {workspaceUrlError ? (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-rose-100">
-                {workspaceUrlError}
-              </div>
-            ) : null}
-
-            <div className="flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setWorkspaceUrlDialogOpen(false)}
-                className="rounded-full border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
-              >
-                {t('common.action.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDeleteWorkspaceUrl()}
-                disabled={workspaceUrlRegisterBusy || workspaceUrlDeleteBusy}
-                className="rounded-full border border-rose-400/40 px-4 py-2 text-sm font-medium text-rose-100 transition hover:border-rose-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {workspaceUrlDeleteBusy
-                  ? t('security.companyDevices.workspaceUrlDeleting')
-                  : t('security.companyDevices.workspaceUrlDelete')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleRegisterWorkspaceUrl()}
-                disabled={workspaceUrlRegisterBusy || workspaceUrlDeleteBusy}
-                className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 px-4 py-2 text-sm font-medium text-amber-100 transition hover:border-amber-300 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Lock className="h-4 w-4" />
-                <span>
-                  {workspaceUrlRegisterBusy
-                    ? t('security.companyDevices.workspaceUrlRegistering')
-                    : t('security.companyDevices.workspaceUrlRegister')}
-                </span>
-              </button>
-            </div>
-          </div>
-        </Dialog>
-      ) : null}
 
       {publishWorkspaceDialogOpen && mode === 'admin-console' ? (
         <Dialog

@@ -71,6 +71,7 @@ export type ChatDialogProps = {
   initialAutopilotEnabled?: boolean;
   autoLaunch?: boolean;
   onAutoLaunchComplete?: () => void;
+  sessionId?: string | null;
   initialSession?: SessionConversation | null;
   messagePlaceholder?: string;
   allowSessionActions?: boolean;

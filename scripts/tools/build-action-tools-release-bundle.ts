@@ -26,7 +26,7 @@ const JavaScriptObfuscator = safeRequire('javascript-obfuscator');
 const TOOL_PACKAGES = [
   {
     id: 'tools',
-    sourceRoot: path.join(repoRoot, 'packages', 'default-workspace', 'dist', 'tools'),
+    sourceRoot: path.join(repoRoot, 'packages', 'default-workspace', 'dist', 'src', 'tools'),
   },
   {
     id: 'app-tools',
@@ -35,6 +35,7 @@ const TOOL_PACKAGES = [
       'packages',
       'default-workspace',
       'dist',
+      'src',
       'tools',
       'app-tools'
     ),
@@ -46,11 +47,21 @@ const TOOL_PACKAGES = [
       'packages',
       'default-workspace',
       'dist',
+      'src',
       'tools',
       'device-tools'
     ),
   },
 ] as const;
+
+const ACTION_TOOLS_BIN_SOURCE_ROOT = path.join(
+  repoRoot,
+  'packages',
+  'default-workspace',
+  'src',
+  'tools',
+  'bin'
+);
 
 const OBFUSCATION_CONFIG = {
   compact: true,
@@ -192,6 +203,56 @@ const hasResolvableRelativeImportTarget = (basePath: string): boolean => {
   return false;
 };
 
+const resolveRelativeImportSpecifier = (
+  importerPath: string,
+  specifier: string
+): string | undefined => {
+  if (!specifier.startsWith('.')) {
+    return undefined;
+  }
+  const resolvedBasePath = path.resolve(path.dirname(importerPath), specifier);
+  if (path.extname(specifier)) {
+    if (fs.existsSync(resolvedBasePath) && fs.statSync(resolvedBasePath).isFile()) {
+      return undefined;
+    }
+  }
+  const extensionCandidates = ['.js', '.mjs', '.cjs', '.json'];
+  for (const extension of extensionCandidates) {
+    const candidate = `${resolvedBasePath}${extension}`;
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return `${specifier}${extension}`;
+    }
+  }
+
+  for (const indexName of ['index.js', 'index.mjs', 'index.cjs']) {
+    const candidate = path.join(resolvedBasePath, indexName);
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return `${specifier}/${indexName}`;
+    }
+  }
+
+  return undefined;
+};
+
+const rewriteRelativeImports = (rootDir: string): void => {
+  const jsFiles = getAllJavaScriptFiles(rootDir);
+  for (const filePath of jsFiles) {
+    const original = fs.readFileSync(filePath, 'utf8');
+    let next = original;
+
+    for (const pattern of IMPORT_SPECIFIER_PATTERNS) {
+      next = next.replace(pattern, (fullMatch, specifier: string) => {
+        const rewritten = resolveRelativeImportSpecifier(filePath, specifier.trim());
+        return rewritten ? fullMatch.replace(specifier, rewritten) : fullMatch;
+      });
+    }
+
+    if (next !== original) {
+      fs.writeFileSync(filePath, next, 'utf8');
+    }
+  }
+};
+
 const verifyRelativeImports = (rootDir: string, label: string): void => {
   const jsFiles = getAllJavaScriptFiles(rootDir);
   const missing: Array<{ importer: string; specifier: string }> = [];
@@ -297,6 +358,7 @@ const main = async () => {
 
     const packageWorkRoot = path.join(workDir, toolPackage.id);
     copyDirectory(toolPackage.sourceRoot, packageWorkRoot);
+    rewriteRelativeImports(packageWorkRoot);
     verifyRelativeImports(packageWorkRoot, toolPackage.id);
     await minifyAndObfuscate(packageWorkRoot, Boolean(args.skipObfuscation));
     verifyRelativeImports(packageWorkRoot, `${toolPackage.id} (post-build)`);
@@ -317,6 +379,9 @@ const main = async () => {
   ensureDirectory(aggregateWorkRoot);
   for (const toolPackage of TOOL_PACKAGES) {
     copyDirectory(path.join(workDir, toolPackage.id), path.join(aggregateWorkRoot, toolPackage.id));
+  }
+  if (fs.existsSync(ACTION_TOOLS_BIN_SOURCE_ROOT)) {
+    copyDirectory(ACTION_TOOLS_BIN_SOURCE_ROOT, path.join(aggregateWorkRoot, 'bin'));
   }
   verifyRelativeImports(aggregateWorkRoot, 'action-tools aggregate');
 

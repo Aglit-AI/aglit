@@ -3899,6 +3899,12 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               toolCatalogSection,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
+              additionalEnv:
+                sessionAutoApproveTools === true
+                  ? {
+                      AGLIT_AUTO_APPROVE_TOOLS: '1',
+                    }
+                  : undefined,
             })
             .then((invocationHandle: ProviderInvocationHandle) => {
               const adapter = sessionOrchestratorService.getAdapter(invocationProvider);

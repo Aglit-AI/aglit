@@ -57,6 +57,37 @@ export interface SubdomainResolutionOptions {
   fallbackAgentId?: string;
 }
 
+const ROOT_AGENT_ID = 'root-agent';
+
+function isWorkspaceScopedRequest(req: Request): boolean {
+  const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : req.url || '';
+  if (
+    originalUrl.startsWith('/remote-access/workspaces') ||
+    originalUrl === '/workspaces' ||
+    originalUrl.startsWith('/workspaces/')
+  ) {
+    return true;
+  }
+
+  const workspaceId =
+    typeof req.query?.workspaceId === 'string'
+      ? req.query.workspaceId.trim()
+      : Array.isArray(req.query?.workspaceId)
+        ? String(req.query.workspaceId[0] ?? '').trim()
+        : '';
+  return workspaceId.length > 0;
+}
+
+function getEffectiveExternalHost(req: Request): string | undefined {
+  return (
+    req.get('X-Aglit-Original-Host') ||
+    req.get('X-Original-Host') ||
+    req.get('X-Forwarded-Host') ||
+    req.get('Host') ||
+    undefined
+  );
+}
+
 /**
  * Extract subdomain from Host header
  * Supports formats:
@@ -237,7 +268,7 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
 
       // Check X-Forwarded-Host first (set by Cloudflare Worker proxy)
       // Then fall back to Host header for direct tunnel access
-      const host = req.get('X-Forwarded-Host') || req.get('Host');
+      const host = getEffectiveExternalHost(req);
 
       if (!host) {
         console.log('⚠️ [Subdomain] No Host or X-Forwarded-Host header found in request');
@@ -322,6 +353,12 @@ export function createSubdomainResolver(options: SubdomainResolutionOptions = {}
 
       if (resolvedAgent) {
         req.resolvedAgent = resolvedAgent;
+      } else if (isWorkspaceScopedRequest(req)) {
+        req.resolvedAgent = {
+          agentId: ROOT_AGENT_ID,
+          subdomainHash: subdomain,
+          isVerified: true,
+        };
       }
 
       next();
@@ -351,7 +388,7 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
   // If not resolved, try to resolve it now by looking up the effective external host first.
   // The public proxy preserves the workspace/company vanity hostname in X-Forwarded-Host even
   // when the actual transport Host is a tunnel URL.
-  const host = req.get('X-Forwarded-Host') || req.get('Host');
+  const host = getEffectiveExternalHost(req);
 
   if (!host) {
     throw new Error('No Host header found in request');
@@ -389,6 +426,9 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
       const agent = await remoteAccessService.cloudflareURLToAgent(hostWithoutPort);
 
       if (!agent) {
+        if (isWorkspaceScopedRequest(req)) {
+          return ROOT_AGENT_ID;
+        }
         throw new Error(
           'No agent resolved from Cloudflare URL. Subdomain resolution is required for external requests.'
         );
@@ -408,6 +448,9 @@ export async function getResolvedAgentId(req: SubdomainRequest): Promise<string>
       const agent = await remoteAccessService.subdomainHashToAgent(subdomain);
 
       if (!agent) {
+        if (isWorkspaceScopedRequest(req)) {
+          return ROOT_AGENT_ID;
+        }
         throw new Error(
           'No agent resolved from aglit.ai domain. Subdomain resolution is required for external requests.'
         );

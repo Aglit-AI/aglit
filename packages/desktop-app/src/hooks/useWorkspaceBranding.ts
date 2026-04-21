@@ -68,15 +68,6 @@ const resolveWorkspaceCompanyLogoUrl = (
     return undefined;
   }
 
-  if (
-    /^https?:\/\//i.test(logoValue) ||
-    logoValue.startsWith('/') ||
-    logoValue.startsWith('./') ||
-    logoValue.startsWith('../')
-  ) {
-    return logoValue;
-  }
-
   // Always derive from the same-origin icon proxy endpoint to avoid CORS-tainted canvases.
   const path = buildWorkspaceReferenceIconPath(workspaceId);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
@@ -460,6 +451,12 @@ export const useWorkspaceBranding = (
   >
 ): WorkspaceBrandingOutput => {
   const logoPaletteUrl = useMemo(() => resolveWorkspaceCompanyLogoUrl(workspace), [workspace]);
+  const workspaceBackgroundUrl = useMemo(() => {
+    if (workspace.kind !== 'reference') {
+      return undefined;
+    }
+    return resolveWorkspaceBrandingAssetUrl(workspace, workspace.websiteBranding?.background?.path);
+  }, [workspace]);
 
   const resolvedFonts = useMemo<ResolvedWorkspaceFont[]>(() => {
     const fonts = workspace.websiteBranding?.fonts || [];
@@ -617,7 +614,9 @@ export const useWorkspaceBranding = (
   }, [logoPaletteUrl, workspace]);
 
   return {
-    backgroundLayer: undefined,
+    backgroundLayer: workspaceBackgroundUrl
+      ? `linear-gradient(180deg, rgba(2, 6, 23, 0.58), rgba(2, 6, 23, 0.78)), url("${workspaceBackgroundUrl.replace(/"/g, '\\"')}")`
+      : undefined,
     fontFamily:
       resolvedFonts.length > 0
         ? `var(--aglit-workspace-font-family, ${DEFAULT_FONT_STACK})`

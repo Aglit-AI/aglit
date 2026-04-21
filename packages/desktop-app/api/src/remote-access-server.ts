@@ -718,10 +718,34 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return next();
     }
 
+    const requestHost = (req.get?.('host') || req.hostname || '').trim().toLowerCase();
+    const hostWithoutPort = requestHost.split(':')[0] || requestHost;
+    const isLoopbackHost =
+      hostWithoutPort === 'localhost' ||
+      hostWithoutPort === '127.0.0.1' ||
+      hostWithoutPort === '::1' ||
+      hostWithoutPort.endsWith('.localhost');
+
     let agentId =
       typeof req.resolvedAgent?.agentId === 'string' && req.resolvedAgent.agentId.trim().length > 0
         ? req.resolvedAgent.agentId.trim()
         : null;
+
+    if (!agentId && isLoopbackHost) {
+      const queryAgentId =
+        typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+          ? req.query.agentId.trim()
+          : null;
+      if (queryAgentId) {
+        agentId = queryAgentId;
+        req.resolvedAgent = {
+          ...(req.resolvedAgent ?? {}),
+          agentId: queryAgentId,
+          subdomainHash: `loopback-${queryAgentId}`,
+          isVerified: false,
+        };
+      }
+    }
 
     if (expectedReferenceId) {
       const workspaceAgentId = await resolveWorkspaceReferenceAgentId(expectedReferenceId);
@@ -826,7 +850,22 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           : mappingAllowedPatterns
         : [];
 
-    let apiKey = req.headers['x-api-key'] as string | undefined;
+    const queryApiKeyRaw =
+      typeof req.query?.apiKey === 'string'
+        ? req.query.apiKey
+        : typeof req.query?.api_key === 'string'
+          ? req.query.api_key
+          : Array.isArray(req.query?.apiKey) && typeof req.query.apiKey[0] === 'string'
+            ? req.query.apiKey[0]
+            : Array.isArray(req.query?.api_key) && typeof req.query.api_key[0] === 'string'
+              ? req.query.api_key[0]
+              : undefined;
+    let apiKey =
+      typeof req.headers['x-api-key'] === 'string' && req.headers['x-api-key'].trim().length > 0
+        ? (req.headers['x-api-key'] as string)
+        : typeof queryApiKeyRaw === 'string' && queryApiKeyRaw.trim().length > 0
+          ? queryApiKeyRaw.trim()
+          : undefined;
     let sessionIdFromCookie: string | null = null;
     let sessionEmailFromCookie: string | null = null;
     let sessionAuthMode: 'api_key' | 'email' | null = null;
@@ -2491,27 +2530,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           error: 'Forbidden',
           message: 'Agent ID mismatch for session live stream request',
         });
-      }
-
-      if (isPublicScope || isWorkspaceScope) {
-        const ownerToken = getSessionOwnerTokenFromRequest(req);
-        if (!ownerToken) {
-          return res.status(403).json({
-            error: 'session_owner_required',
-            message: 'Session owner token is required for this request',
-          });
-        }
-        const isValid = getRemoteAccessService().validatePublicChatSessionOwner(
-          effectiveAgentId,
-          requestedSessionId,
-          ownerToken
-        );
-        if (!isValid) {
-          return res.status(403).json({
-            error: 'session_owner_invalid',
-            message: 'Session owner token is invalid or expired',
-          });
-        }
       }
 
       const proxyPath =

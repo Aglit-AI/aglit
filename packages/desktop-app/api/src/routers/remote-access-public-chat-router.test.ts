@@ -52,8 +52,19 @@ if (typeof globalThis.MessageChannel === 'undefined' && workerThreads.MessageCha
 const mockRemoteAccessService = {
   createPublicChatEmailSession: jest.fn(() => ({
     sessionId: 'public-email-session-1',
-    expiresAt: '2099-01-01T00:00:00.000Z',
+    expiresAt: Date.parse('2099-01-01T00:00:00.000Z'),
   })),
+  createPublicChatSessionOwner: jest.fn(() => 'owner-token-1'),
+  resolvePublicChatSessionAgentId: jest.fn(() => null),
+  validatePublicChatSession: jest.fn(() => null),
+  revokePublicChatSession: jest.fn(),
+};
+const mockTaskEmailRelayService = {
+  validateAuditRefreshToken: jest.fn(() => null),
+};
+const mockPublicApiInvoke = jest.fn(async () => ({ ok: true }));
+const mockChatHistoryService = {
+  getConversationById: jest.fn(async () => ({ id: 'session-123' })),
 };
 
 const mockLoadChatResources = jest.fn(async () => ({
@@ -110,11 +121,23 @@ jest.mock('../services/package/aglit-reference-api-key-service.js', () => ({
     mockResolveAglitReferenceAccessByReferenceId(...args),
 }));
 
+jest.mock('../utils/public-api-client.js', () => ({
+  createDesktopPublicApiClient: () => ({
+    invoke: (...args: any[]) => mockPublicApiInvoke(...args),
+  }),
+}));
+
 jest.mock('tsyringe', () => ({
   container: {
     resolve: jest.fn((token: any) => {
       if (token?.name === 'RemoteAccessService' || token === 'RemoteAccessService') {
         return mockRemoteAccessService;
+      }
+      if (token?.name === 'TaskEmailRelayService' || token === 'TaskEmailRelayService') {
+        return mockTaskEmailRelayService;
+      }
+      if (token?.name === 'ChatHistoryService' || token === 'ChatHistoryService') {
+        return mockChatHistoryService;
       }
       return {};
     }),
@@ -132,20 +155,21 @@ jest.mock('tsyringe', () => ({
 import { createRemoteAccessPublicChatRouters } from './remote-access-public-chat-router';
 
 describe('remote-access-public-chat-router email login (e2e)', () => {
-  const originalFetch = global.fetch;
-
   beforeEach(() => {
     jest.clearAllMocks();
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: async () => '',
-    } as Response);
+    mockPublicApiInvoke.mockResolvedValue({ ok: true });
+    mockLoadChatResources.mockResolvedValue({
+      chatConfig: {
+        authMode: 'email',
+        allowedEmailPatterns: ['*@aglit.ai'],
+      },
+      fullAgentConfig: null,
+    });
     mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue(null);
-  });
-
-  afterAll(() => {
-    global.fetch = originalFetch;
+    mockRemoteAccessService.validatePublicChatSession.mockReturnValue(null);
+    mockTaskEmailRelayService.validateAuditRefreshToken.mockReturnValue(null);
+    mockRemoteAccessService.resolvePublicChatSessionAgentId.mockReturnValue(null);
+    mockChatHistoryService.getConversationById.mockResolvedValue({ id: 'session-123' });
   });
 
   it('delegates email verification request and verify to public api', async () => {
@@ -168,20 +192,8 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
       })
     );
 
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-
-    const [emailUrl, emailRequestInit] = (global.fetch as jest.Mock).mock.calls[0] as [
-      string,
-      RequestInit,
-    ];
-    expect(emailUrl).toBe('https://app.aglit.ai/auth/email/request-code');
-    expect(emailRequestInit.headers).toEqual(
-      expect.objectContaining({
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      })
-    );
-    expect(JSON.parse(String(emailRequestInit.body || '{}'))).toEqual({
+    expect(mockPublicApiInvoke).toHaveBeenCalledTimes(1);
+    expect(mockPublicApiInvoke).toHaveBeenNthCalledWith(1, '/auth/email/request-code', {
       email: 'allen@aglit.ai',
     });
 
@@ -198,13 +210,8 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
         authenticatedEmail: 'allen@aglit.ai',
       })
     );
-    expect(global.fetch).toHaveBeenCalledTimes(2);
-    const [verifyUrl, verifyRequestInit] = (global.fetch as jest.Mock).mock.calls[1] as [
-      string,
-      RequestInit,
-    ];
-    expect(verifyUrl).toBe('https://app.aglit.ai/auth/email/verify-code');
-    expect(JSON.parse(String(verifyRequestInit.body || '{}'))).toEqual({
+    expect(mockPublicApiInvoke).toHaveBeenCalledTimes(2);
+    expect(mockPublicApiInvoke).toHaveBeenNthCalledWith(2, '/auth/email/verify-code', {
       email: 'allen@aglit.ai',
       code: '654321',
     });
@@ -263,12 +270,85 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
         codeSent: true,
       })
     );
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    const [workspaceEmailUrl, workspaceEmailRequestInit] = (global.fetch as jest.Mock).mock
-      .calls[0] as [string, RequestInit];
-    expect(workspaceEmailUrl).toBe('https://app.aglit.ai/auth/email/request-code');
-    expect(JSON.parse(String(workspaceEmailRequestInit.body || '{}'))).toEqual({
+    expect(mockPublicApiInvoke).toHaveBeenCalledTimes(1);
+    expect(mockPublicApiInvoke).toHaveBeenNthCalledWith(1, '/auth/email/request-code', {
       email: 'person@anthropic.com',
     });
+  });
+
+  it('accepts publicChatSessionId from the query on workspace auth checks', async () => {
+    mockRemoteAccessService.validatePublicChatSession.mockReturnValue({
+      authMode: 'email',
+      authenticatedEmail: 'allen@aglit.ai',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      aglitAccess: null,
+    });
+
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    app.use('/api', apiRouter);
+
+    const authCheckResponse = await request(app).get(
+      '/api/chats/auth?publicChatSessionId=public-email-session-1'
+    );
+
+    expect(authCheckResponse.status).toBe(200);
+    expect(authCheckResponse.body).toEqual(
+      expect.objectContaining({
+        authenticated: true,
+        authMode: 'email',
+        sessionId: 'public-email-session-1',
+        authenticatedEmail: 'allen@aglit.ai',
+      })
+    );
+    expect(mockRemoteAccessService.validatePublicChatSession).toHaveBeenCalledWith(
+      'agent-email-auth',
+      'public-email-session-1'
+    );
+    expect(mockSetPublicChatSessionCookie).toHaveBeenCalled();
+  });
+
+  it('restores workspace email auth from a valid audit token when the in-memory session is gone', async () => {
+    mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
+      workspaceId: 'aglref_workspace_1',
+      slug: 'aglit',
+      companyId: 'aglit.ai',
+      remoteAccessAllowedEmailPatterns: ['*@aglit.ai'],
+    });
+    mockTaskEmailRelayService.validateAuditRefreshToken.mockReturnValue({
+      agentId: 'agent-email-auth',
+      sessionId: 'session-123',
+      recipientEmail: 'allen@aglit.ai',
+      expiresAt: Date.now() + 60_000,
+    });
+
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    app.use('/api', apiRouter);
+
+    const response = await request(app).get(
+      '/api/chats/auth?workspaceId=aglref_workspace_1&sessionId=session-123&auditToken=valid-token'
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        authenticated: true,
+        authMode: 'email',
+        requiresEmail: false,
+        sessionId: 'public-email-session-1',
+        authenticatedEmail: 'allen@aglit.ai',
+      })
+    );
+    expect(mockTaskEmailRelayService.validateAuditRefreshToken).toHaveBeenCalledWith('valid-token');
+    expect(mockRemoteAccessService.createPublicChatEmailSession).toHaveBeenCalledWith(
+      'agent-email-auth',
+      'allen@aglit.ai',
+      expect.objectContaining({
+        ttlMs: expect.any(Number),
+      })
+    );
   });
 });

@@ -253,6 +253,17 @@ function extractPublicChatSessionId(req: SubdomainRequest): string | null {
     return headerValue;
   }
 
+  const queryValue =
+    extractOptionalQueryString(
+      (req.query as Record<string, unknown> | undefined)?.publicChatSessionId
+    ) ??
+    extractOptionalQueryString(
+      (req.query as Record<string, unknown> | undefined)?.public_chat_session_id
+    );
+  if (queryValue) {
+    return queryValue;
+  }
+
   const cookies = (req as any).cookies as Record<string, string | undefined> | undefined;
   const cookieValue =
     typeof cookies?.[PUBLIC_CHAT_SESSION_COOKIE] === 'string'

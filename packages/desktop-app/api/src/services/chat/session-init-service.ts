@@ -359,6 +359,12 @@ export async function initializeAgentSession(
           ])
         )
       : [...ALWAYS_ENABLED_TOOL_IDS];
+    const resolvedAutoApproveTools =
+      typeof autoApproveTools === 'boolean'
+        ? autoApproveTools
+        : resolvedAgentConfig?.enableAutopilotByDefault === true
+          ? true
+          : undefined;
 
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();
@@ -377,7 +383,9 @@ export async function initializeAgentSession(
       ...(agentFilePath ? { agentFilePath } : {}),
       ...(normalizedAglitReferenceId ? { workspaceId: normalizedAglitReferenceId } : {}),
       userInitiated: userInitiated === true,
-      ...(typeof autoApproveTools === 'boolean' ? { autoApproveTools } : {}),
+      ...(typeof resolvedAutoApproveTools === 'boolean'
+        ? { autoApproveTools: resolvedAutoApproveTools }
+        : {}),
       ...(normalizedRemoteAuth ? { remoteAuth: normalizedRemoteAuth } : {}),
       toolIds: toolIdsSnapshot,
       ...(resolvedTerminalProfileId

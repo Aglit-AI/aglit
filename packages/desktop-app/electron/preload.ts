@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, desktopCapturer, ipcRenderer, screen } from 'electron';
 
 import type { ApiAgent } from '../src/types/api';
 import type { ScreenOverlayState } from '../shared/screen-overlay';
@@ -11,6 +11,7 @@ type AgentConfig = ApiAgent & {
   apiKeys?: Array<{ id?: string; name?: string }>;
 };
 import log from 'electron-log/renderer';
+import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import { resolveRuntimeEnvValue } from '../shared/runtime-env';
 
 // Initialize renderer logging - forwards to main process log file
@@ -90,6 +91,202 @@ type DeepLinkNavigatePayload = {
   resourceId?: string;
 };
 
+type DesktopCaptureStreamLookupPayload = {
+  streamId?: string;
+  streamType?: 'desktop' | 'app' | 'browser';
+  appId?: string;
+  appName?: string;
+  windowId?: string;
+  windowTitle?: string;
+  displayId?: number | null;
+};
+
+type DesktopCaptureSourceResult = {
+  success: boolean;
+  sourceId?: string;
+  sourceName?: string;
+  targetType?: 'screen' | 'window';
+  error?: string;
+};
+
+const DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS = 15000;
+
+const getSourcesWithTimeout = async (
+  options: Electron.SourcesOptions,
+  timeoutMs = DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS
+): Promise<Electron.DesktopCapturerSource[]> =>
+  await Promise.race([
+    desktopCapturer.getSources(options),
+    new Promise<never>((_, reject) => {
+      setTimeout(() => {
+        reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    }),
+  ]);
+
+const getDesktopCaptureSourceForStream = async (
+  payload?: DesktopCaptureStreamLookupPayload
+): Promise<DesktopCaptureSourceResult> => {
+  const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
+  if (!streamId) {
+    return { success: false, error: 'streamId is required' };
+  }
+
+  const hintedDisplayId =
+    typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
+      ? String(payload.displayId)
+      : null;
+  const isDesktopStream =
+    payload?.streamType === 'desktop' ||
+    Boolean(hintedDisplayId) ||
+    streamId.toLowerCase().startsWith('display-');
+
+  if (!isDesktopStream) {
+    return (await ipcRenderer.invoke(
+      'desktop-capture:get-source-id-for-stream',
+      payload
+    )) as DesktopCaptureSourceResult;
+  }
+
+  const requestedDisplayId = hintedDisplayId ?? streamId.slice('display-'.length).trim();
+  if (!requestedDisplayId) {
+    return { success: false, error: `No display id found for ${streamId}` };
+  }
+
+  try {
+    if (!desktopCapturer || typeof desktopCapturer.getSources !== 'function') {
+      throw new Error('renderer desktopCapturer unavailable');
+    }
+    const sources = await getSourcesWithTimeout({
+      types: ['screen'],
+      thumbnailSize: { width: 0, height: 0 },
+      fetchWindowIcons: false,
+    });
+    const primaryDisplayId = screen.getPrimaryDisplay()?.id;
+    const displays = screen
+      .getAllDisplays()
+      .map(display => ({
+        id: display.id,
+        primary:
+          display.id != null &&
+          primaryDisplayId != null &&
+          String(display.id) === String(primaryDisplayId),
+      }))
+      .filter(display => display.id != null);
+    const match = matchDesktopCaptureScreenSource({
+      sources,
+      requestedDisplayId,
+      platform: process.platform,
+      displays,
+    });
+    if (!match) {
+      return {
+        success: false,
+        error: `No desktop capture source found for ${streamId}`,
+      };
+    }
+    return {
+      success: true,
+      sourceId: String(match.id ?? ''),
+      sourceName: String(match.name ?? ''),
+      targetType: 'screen',
+    };
+  } catch (error) {
+    console.warn('[Preload] Renderer desktop capture lookup failed, falling back to main', {
+      streamId,
+      streamType: payload?.streamType,
+      displayId: payload?.displayId,
+      error,
+    });
+    return (await ipcRenderer.invoke(
+      'desktop-capture:get-source-id-for-stream',
+      payload
+    )) as DesktopCaptureSourceResult;
+  }
+};
+
+const interceptRemoteDesktopWebRtcApiRequest = async (
+  channel: string,
+  data: unknown
+): Promise<unknown | null> => {
+  if (channel !== 'api' || !data || typeof data !== 'object') {
+    return null;
+  }
+
+  const request = data as {
+    method?: string;
+    path?: string;
+    body?: Record<string, unknown> | null;
+  };
+  const method = typeof request.method === 'string' ? request.method.toUpperCase() : '';
+  const path = typeof request.path === 'string' ? request.path : '';
+  if (!method || !path) {
+    return null;
+  }
+
+  if (method === 'GET' && path.startsWith('/chats/remote-desktop/webrtc/sessions?')) {
+    const parsed = new URL(path, 'http://localhost');
+    const since = Number.parseInt(parsed.searchParams.get('since') || '0', 10);
+    return await ipcRenderer.invoke('remote-desktop:webrtc-list-pending-sessions', {
+      since: Number.isFinite(since) ? since : 0,
+    });
+  }
+
+  const eventsMatch = path.match(
+    /^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/([^/?]+)\/events\?(.*)$/i
+  );
+  if (method === 'GET' && eventsMatch?.[1] && eventsMatch[2]) {
+    const parsed = new URL(`http://localhost${path}`);
+    if (parsed.searchParams.get('role') === 'host') {
+      const since = Number.parseInt(parsed.searchParams.get('since') || '0', 10);
+      return await ipcRenderer.invoke('remote-desktop:webrtc-get-host-events', {
+        sessionId: decodeURIComponent(eventsMatch[1]),
+        since: Number.isFinite(since) ? since : 0,
+      });
+    }
+  }
+
+  const answerMatch = path.match(
+    /^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/([^/?]+)\/answer$/i
+  );
+  if (
+    method === 'POST' &&
+    answerMatch?.[1] &&
+    request.body &&
+    request.body.from === 'host' &&
+    typeof request.body.sdp === 'string'
+  ) {
+    return await ipcRenderer.invoke('remote-desktop:webrtc-set-host-answer', {
+      sessionId: decodeURIComponent(answerMatch[1]),
+      sdp: request.body.sdp,
+    });
+  }
+
+  const iceMatch = path.match(/^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/([^/?]+)\/ice$/i);
+  if (
+    method === 'POST' &&
+    iceMatch?.[1] &&
+    request.body &&
+    request.body.from === 'host' &&
+    request.body.candidate != null
+  ) {
+    return await ipcRenderer.invoke('remote-desktop:webrtc-add-host-ice-candidate', {
+      sessionId: decodeURIComponent(iceMatch[1]),
+      candidate: request.body.candidate,
+    });
+  }
+
+  return null;
+};
+
+const invokeElectronApi = async (channel: string, data: any): Promise<unknown> => {
+  const intercepted = await interceptRemoteDesktopWebRtcApiRequest(channel, data);
+  if (intercepted !== null) {
+    return intercepted;
+  }
+  return await ipcRenderer.invoke(channel, data);
+};
+
 // Deep link events can arrive before React has registered listeners (App.tsx useEffect).
 // Buffer the latest event in preload and deliver it to the first subscriber.
 let pendingAgentImport: DeepLinkAgentImportPayload | null = null;
@@ -141,13 +338,43 @@ ipcRenderer.on('deep-link-navigate', (_event, data: DeepLinkNavigatePayload) => 
   }
 });
 
+ipcRenderer.on('remote-desktop:webrtc-request', (_event, payload: Record<string, unknown>) => {
+  const chatSessionId =
+    typeof payload?.chatSessionId === 'string' && payload.chatSessionId.trim().length > 0
+      ? payload.chatSessionId.trim()
+      : null;
+  const detail = {
+    type: 'remote_desktop_webrtc_request',
+    data: payload,
+    sessionId: chatSessionId,
+  };
+
+  if (chatSessionId) {
+    window.dispatchEvent(
+      new CustomEvent(`aglit-session-event-${chatSessionId}`, {
+        detail: {
+          type: 'remote_desktop_webrtc_request',
+          data: payload,
+        },
+      })
+    );
+  }
+
+  window.dispatchEvent(
+    new CustomEvent('aglit-remote-desktop-webrtc-request', {
+      detail,
+    })
+  );
+});
+
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
   platform: process.platform,
 
   // Generic IPC invoke method for UnifiedAPIService
-  invoke: (channel: string, data: any) => ipcRenderer.invoke(channel, data),
+  invoke: invokeElectronApi,
+  getDesktopCaptureSourceForStream,
 
   sendChatMessage: (args: {
     modelRequest: {

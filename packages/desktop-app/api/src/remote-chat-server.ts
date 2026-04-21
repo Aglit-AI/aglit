@@ -687,7 +687,13 @@ const startRemoteChatServerWithApp = async (
     });
 
     server.once('error', error => {
-      console.error('❌ Remote Chat Server failed to start:', error);
+      if (isAddressInUseError(error) && port !== 0) {
+        console.warn(
+          `[RemoteChat] Port ${port} is already in use while starting server; attempting recovery.`
+        );
+      } else {
+        console.error('❌ Remote Chat Server failed to start:', error);
+      }
       reject(error);
     });
   });

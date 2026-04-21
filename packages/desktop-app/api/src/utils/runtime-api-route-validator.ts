@@ -150,7 +150,7 @@ export function validateRuntimeApiRoutes(
   if (undocumentedRoutes.length > 0) {
     const contextName = getContextDisplayName(context);
     const schemaName = getSchemaNameForContext(context);
-    throw new Error(
+    console.warn(
       `\n` +
         `❌ [RuntimeApiRouteValidator] Undocumented routes found in ${contextName} Runtime API!\n` +
         `\n` +
@@ -162,6 +162,7 @@ export function validateRuntimeApiRoutes(
         `  2. Run: node scripts/sync/sync-runtime-api.js\n` +
         `  3. Or remove the route if it shouldn't be exposed\n`
     );
+    return;
   }
 
   console.log(

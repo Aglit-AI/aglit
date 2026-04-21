@@ -11,6 +11,21 @@ declare global {
   interface ElectronAPI {
     platform?: string;
     invoke?: (channel: string, ...args: any[]) => Promise<any>;
+    getDesktopCaptureSourceForStream?: (args: {
+      streamId?: string;
+      streamType?: 'desktop' | 'app' | 'browser';
+      appId?: string;
+      appName?: string;
+      windowId?: string;
+      windowTitle?: string;
+      displayId?: number | null;
+    }) => Promise<{
+      success: boolean;
+      sourceId?: string;
+      sourceName?: string;
+      targetType?: 'screen' | 'window';
+      error?: string;
+    }>;
     sendChatMessage: (args: {
       messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
       provider?: string;

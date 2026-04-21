@@ -1,3 +1,5 @@
+import { getPublicRuntimeApiKey, getRemoteWorkspaceIdFromLocation } from '../../../config/api';
+
 export type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
   allowFrameFallback: boolean;
@@ -19,7 +21,6 @@ export type UseWebRtcLiveStreamViewerOptions = {
   shouldUseDedicatedWebRtc: boolean;
   streamId?: string | null;
   streamType: string;
-  webRtcClientActive: boolean;
   webRtcConnectTimeoutRef: React.MutableRefObject<number | null>;
   webRtcConnectedRef: React.MutableRefObject<boolean>;
   webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
@@ -47,6 +48,18 @@ export const appendScopedAgentIdToPath = (path: string, scopedAgentId: string): 
   return path;
 };
 
+export const getWorkspaceScopedPublicAuthHeaders = (): Record<string, string> | undefined => {
+  const apiKey = getPublicRuntimeApiKey();
+  const workspaceId = getRemoteWorkspaceIdFromLocation();
+  if (!apiKey || !workspaceId) {
+    return undefined;
+  }
+  return {
+    'x-api-key': apiKey,
+    'x-aglit-public-chat-session': `workspace:${workspaceId}`,
+  };
+};
+
 type StartFrameFallbackOptions = {
   agentId?: string | null;
   allowFrameFallback: boolean;
@@ -67,12 +80,7 @@ export const startFrameFallbackForStream = async ({
   setFallbackToFrames,
   setWebRtcUnavailableMessage,
 }: StartFrameFallbackOptions): Promise<void> => {
-  if (!allowFrameFallback) {
-    setWebRtcUnavailableMessage(
-      'Live stream unavailable. The app, browser tab, or window is no longer active.'
-    );
-    return;
-  }
-  setFallbackToFrames(true);
-  setWebRtcUnavailableMessage('Live connection unavailable. Showing the latest frame.');
+  void allowFrameFallback;
+  setFallbackToFrames(false);
+  setWebRtcUnavailableMessage('Live connection interrupted. Reconnecting to the live stream.');
 };

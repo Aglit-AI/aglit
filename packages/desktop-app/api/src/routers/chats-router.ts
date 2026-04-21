@@ -35,6 +35,12 @@ import { BrowserService } from '../services/core/browser/browser-automation-serv
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
+import {
+  dispatchWebRtcInput,
+  tryDispatchDirectDesktopWebRtcInput,
+  type WebRtcInputMessage,
+  type WebRtcInputTarget,
+} from '../services/core/desktop/remote-desktop-webrtc-input-dispatch';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
@@ -67,6 +73,120 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
   : () => {};
+
+const toFiniteNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const toTrimmedString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const parseWebRtcInputTarget = (value: unknown): WebRtcInputTarget | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const streamType =
+    record.streamType === 'desktop' ||
+    record.streamType === 'app' ||
+    record.streamType === 'browser'
+      ? record.streamType
+      : null;
+  if (!streamType) {
+    return null;
+  }
+  const tabId = toFiniteNumber(record.tabId);
+  const displayId = toFiniteNumber(record.displayId);
+  return {
+    streamType,
+    ...(toTrimmedString(record.appId) ? { appId: toTrimmedString(record.appId) ?? undefined } : {}),
+    ...(toTrimmedString(record.windowId)
+      ? { windowId: toTrimmedString(record.windowId) ?? undefined }
+      : {}),
+    ...(tabId !== null ? { tabId: Math.trunc(tabId) } : {}),
+    ...(displayId !== null ? { displayId: Math.trunc(displayId) } : {}),
+  };
+};
+
+const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
+  if (!body || typeof body !== 'object') {
+    return null;
+  }
+  const record = body as Record<string, unknown>;
+  const type = toTrimmedString(record.type);
+  const target = parseWebRtcInputTarget(record.target);
+  if (!type || !target) {
+    return null;
+  }
+  switch (type) {
+    case 'focus':
+      return { type: 'focus', target };
+    case 'move': {
+      const x = toFiniteNumber(record.x);
+      const y = toFiniteNumber(record.y);
+      return x === null || y === null ? null : { type: 'move', target, x, y };
+    }
+    case 'click': {
+      const x = toFiniteNumber(record.x);
+      const y = toFiniteNumber(record.y);
+      return x === null || y === null
+        ? null
+        : {
+            type: 'click',
+            target,
+            x,
+            y,
+            clickType:
+              record.clickType === 'right' || record.clickType === 'double'
+                ? record.clickType
+                : 'left',
+          };
+    }
+    case 'drag': {
+      const fromX = toFiniteNumber(record.fromX);
+      const fromY = toFiniteNumber(record.fromY);
+      const toX = toFiniteNumber(record.toX);
+      const toY = toFiniteNumber(record.toY);
+      return fromX === null || fromY === null || toX === null || toY === null
+        ? null
+        : {
+            type: 'drag',
+            target,
+            fromX,
+            fromY,
+            toX,
+            toY,
+          };
+    }
+    case 'scroll':
+      return {
+        type: 'scroll',
+        target,
+        ...(toFiniteNumber(record.deltaX) !== null
+          ? { deltaX: toFiniteNumber(record.deltaX) ?? 0 }
+          : {}),
+        ...(toFiniteNumber(record.deltaY) !== null
+          ? { deltaY: toFiniteNumber(record.deltaY) ?? 0 }
+          : {}),
+        ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
+        ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
+      };
+    case 'type':
+      return typeof record.text === 'string' ? { type: 'type', target, text: record.text } : null;
+    case 'key':
+      return typeof record.key === 'string'
+        ? {
+            type: 'key',
+            target,
+            key: record.key,
+            ...(record.modifiers && typeof record.modifiers === 'object'
+              ? { modifiers: record.modifiers }
+              : {}),
+          }
+        : null;
+    default:
+      return null;
+  }
+};
 
 export interface ChatsRouterDependencies {
   // All dependencies are optional - resolved from container if not provided
@@ -1887,12 +2007,22 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           .json({ success: false, error: 'sessionId and streamId are required' });
       }
 
-      const session = remoteDesktopWebRtcService.createSession(sessionId, streamId, {
-        ...(streamType ? { streamType } : {}),
-        ...(appId ? { appId } : {}),
-        ...(windowId ? { windowId } : {}),
-        ...(displayId != null ? { displayId } : {}),
-      });
+      const requestAgentId =
+        typeof (req as { agentId?: unknown }).agentId === 'string' &&
+        (req as { agentId?: string }).agentId!.trim().length > 0
+          ? (req as { agentId?: string }).agentId!.trim()
+          : null;
+      const session = remoteDesktopWebRtcService.createSession(
+        requestAgentId,
+        sessionId,
+        streamId,
+        {
+          ...(streamType ? { streamType } : {}),
+          ...(appId ? { appId } : {}),
+          ...(windowId ? { windowId } : {}),
+          ...(displayId != null ? { displayId } : {}),
+        }
+      );
       emitEventToSession(sessionId, {
         type: 'remote_desktop_webrtc_request',
         sessionId,
@@ -2008,6 +2138,35 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     return res.json({ success: true, sessionId: session.sessionId, updatedAt: session.updatedAt });
   };
 
+  const dispatchRemoteDesktopWebRtcInputHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const requestAgentId =
+        typeof (req as { agentId?: unknown }).agentId === 'string' &&
+        (req as { agentId?: string }).agentId!.trim().length > 0
+          ? (req as { agentId?: string }).agentId!.trim()
+          : null;
+      if (!sessionId) {
+        return res.status(400).json({ success: false, error: 'sessionId is required' });
+      }
+      const inputMessage = parseWebRtcInputMessage(req.body);
+      if (!inputMessage) {
+        return res.status(400).json({ success: false, error: 'Invalid WebRTC input payload' });
+      }
+      if (await tryDispatchDirectDesktopWebRtcInput(sessionId, inputMessage)) {
+        return res.json({ success: true, directDesktop: true });
+      }
+      await dispatchWebRtcInput(requestAgentId, sessionId, inputMessage);
+      return res.json({ success: true });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to dispatch WebRTC input:', error);
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to dispatch WebRTC input',
+      });
+    }
+  };
+
   const getRemoteDesktopWebRtcEventsHandler = async (req: Request, res: Response) => {
     const { sessionId, webrtcSessionId } = req.params;
     const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
@@ -2090,6 +2249,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/remote-desktop/webrtc/sessions',
       method: 'GET',
       handler: listRemoteDesktopWebRtcSessionsHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/input',
+      method: 'POST',
+      handler: dispatchRemoteDesktopWebRtcInputHandler,
     },
     {
       path: '/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/offer',

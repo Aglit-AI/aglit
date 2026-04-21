@@ -5,6 +5,7 @@ export type TaskStatus = components['schemas']['Task']['status'];
 export type TimeBasedTaskFrequency = components['schemas']['TimeBasedTrigger']['frequency'];
 export type TimeBasedTrigger = components['schemas']['TimeBasedTrigger'];
 export type WebhookTrigger = components['schemas']['WebhookTrigger'];
+export type EmailTrigger = components['schemas']['EmailTrigger'];
 export type TaskTrigger = components['schemas']['TaskTrigger'];
 
 export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';

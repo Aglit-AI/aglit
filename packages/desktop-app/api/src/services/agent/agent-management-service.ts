@@ -813,16 +813,16 @@ export const buildApprovalRequest = (params: {
   return '';
 };
 
-const buildManagedOriginKey = (slug: unknown, originalId: unknown): string | null => {
-  if (typeof slug !== 'string' || typeof originalId !== 'string') {
+const buildManagedOriginKey = (slug: unknown, resourceId: unknown): string | null => {
+  if (typeof slug !== 'string' || typeof resourceId !== 'string') {
     return null;
   }
   const normalizedSlug = slug.trim().toLowerCase();
-  const normalizedOriginalId = originalId.trim();
-  if (!normalizedSlug || !normalizedOriginalId) {
+  const normalizedResourceId = resourceId.trim();
+  if (!normalizedSlug || !normalizedResourceId) {
     return null;
   }
-  return `${normalizedSlug}:${normalizedOriginalId}`;
+  return `${normalizedSlug}:${normalizedResourceId}`;
 };
 
 const deriveManagedSlugFromImportSource = (sourceUrl: unknown): string | null => {
@@ -856,7 +856,7 @@ const getManagedOriginKeyFromAgent = (agent: AgentConfig | null | undefined): st
   }
 
   const managedSource = (agent as any)?.managedSource as Record<string, unknown> | undefined;
-  const managedOriginKey = buildManagedOriginKey(managedSource?.slug, managedSource?.originalId);
+  const managedOriginKey = buildManagedOriginKey(managedSource?.slug, managedSource?.resourceId);
   if (managedOriginKey) {
     return managedOriginKey;
   }
@@ -866,6 +866,41 @@ const getManagedOriginKeyFromAgent = (agent: AgentConfig | null | undefined): st
     typeof importSource?.agentId === 'string' ? importSource.agentId.trim() : '';
   const importSlug = deriveManagedSlugFromImportSource(importSource?.sourceUrl);
   return buildManagedOriginKey(importSlug, importAgentId);
+};
+
+const canonicalizeManagedAgentLookupId = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const legacyScopedMatch = /^ws_[a-z0-9]+-(.+)$/i.exec(trimmed);
+  return (legacyScopedMatch?.[1] || trimmed).trim() || null;
+};
+
+const managedAgentMatchesLookupId = (
+  entry: { id: string; agent: AgentConfig },
+  requestedAgentId: string
+): boolean => {
+  const requestedCanonical = canonicalizeManagedAgentLookupId(requestedAgentId);
+  if (!requestedCanonical) {
+    return false;
+  }
+
+  const importSource = (entry.agent as any)?.importSource as Record<string, unknown> | undefined;
+  const managedSource = (entry.agent as any)?.managedSource as Record<string, unknown> | undefined;
+  const candidates = [
+    entry.id,
+    entry.agent.id,
+    typeof importSource?.agentId === 'string' ? importSource.agentId : null,
+    typeof managedSource?.resourceId === 'string' ? managedSource.resourceId : null,
+  ];
+
+  return candidates.some(
+    candidate => canonicalizeManagedAgentLookupId(candidate) === requestedCanonical
+  );
 };
 
 const isPersistedManagedPackageAgent = (agent: AgentConfig | null | undefined): boolean =>
@@ -2928,7 +2963,9 @@ try {
       }
       if (isPersistedManagedPackageAgent(persistedAgent)) {
         const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
-        const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
+        const managedAgent = managedSnapshot.agents.find(entry =>
+          managedAgentMatchesLookupId(entry, agentId)
+        );
         if (managedAgent) {
           return this.normalizeAgentToolContext(
             mergeManagedAgentWithPersistedState(managedAgent.agent, persistedAgent)
@@ -2944,7 +2981,9 @@ try {
     }
 
     const managedSnapshot = await this.getManagedSnapshotSafely(`getRawAgentById:${agentId}`);
-    const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
+    const managedAgent = managedSnapshot.agents.find(entry =>
+      managedAgentMatchesLookupId(entry, agentId)
+    );
     if (managedAgent) {
       return this.normalizeAgentToolContext(managedAgent.agent);
     }
@@ -3055,7 +3094,7 @@ try {
         continue;
       }
 
-      const originKey = buildManagedOriginKey(managedAgent.source.slug, managedAgent.originalId);
+      const originKey = buildManagedOriginKey(managedAgent.source.slug, managedAgent.id);
       if (originKey) {
         const existingAgentId = managedOriginToAgentId.get(originKey);
         if (existingAgentId) {
@@ -3134,7 +3173,10 @@ try {
   }
 
   // Get agent data (includes hidden agents)
-  async getAgent(agentId: string, options?: { skipReload?: boolean }): Promise<AgentConfig | null> {
+  async getAgent(
+    agentId: string,
+    options?: { skipReload?: boolean; skipProviderHydration?: boolean }
+  ): Promise<AgentConfig | null> {
     if (agentId === ROOT_AGENT_ID) {
       await this.ensureRootAgentUpToDateIfStale();
     }
@@ -3150,7 +3192,9 @@ try {
     if (rawAgent) {
       const inherited = await this.resolveAgentInheritance(rawAgent);
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
-        await this.hydrateRootAgentTools(inherited)
+        await this.hydrateRootAgentTools(inherited, {
+          skipProviderHydration: options?.skipProviderHydration,
+        })
       );
       const result = this.ensureAlwaysEnabledTools(hydrated);
       resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
@@ -3159,7 +3203,10 @@ try {
 
     if (!options?.skipReload) {
       await this.reloadAgentsFromDiskIfStale(`getAgent:${agentId}`);
-      return this.getAgent(agentId, { skipReload: true });
+      return this.getAgent(agentId, {
+        skipReload: true,
+        skipProviderHydration: options?.skipProviderHydration,
+      });
     }
     return null;
   }
@@ -3263,8 +3310,13 @@ try {
     return this.ensureAlwaysEnabledTools(hydrated);
   }
 
-  private async hydrateRootAgentTools(agent: AgentConfig): Promise<AgentConfig> {
-    const agentWithProvider = await this.ensureAgentProvider(agent);
+  private async hydrateRootAgentTools(
+    agent: AgentConfig,
+    options?: { skipProviderHydration?: boolean }
+  ): Promise<AgentConfig> {
+    const agentWithProvider = options?.skipProviderHydration
+      ? agent
+      : await this.ensureAgentProvider(agent);
     const agentWithDefaults = await this.applySystemModel(agentWithProvider);
     const agentWithExampleTags = this.applyRootAgentExampleTagFallbacks(agentWithDefaults);
     if (agentWithExampleTags.id !== ROOT_AGENT_ID) {
@@ -3830,6 +3882,7 @@ try {
       'startDirectory',
       'toolTimeoutSeconds',
       'prewarmOnStartup',
+      'enableAutopilotByDefault',
       'examplePhrases',
       'introductionPhrases',
       'toolIds',
@@ -4213,6 +4266,13 @@ try {
           agentConfig.toolTimeoutSeconds = normalizedTimeout;
         }
       }
+    }
+
+    if (
+      agentConfig.enableAutopilotByDefault !== undefined &&
+      typeof agentConfig.enableAutopilotByDefault !== 'boolean'
+    ) {
+      errors.push('enableAutopilotByDefault must be a boolean');
     }
 
     const effectiveToolIdsForContextValidation = new Set<string>([

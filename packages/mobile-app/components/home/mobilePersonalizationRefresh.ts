@@ -112,7 +112,7 @@ const buildRefreshTaskSequence = (requestedAgentId: string) => ({
       metadata: {
         [TASK_EXECUTION_METADATA_KEY]: {
           openWindowedChat: false,
-          autoApproveTools: true,
+          autoApproveTools: false,
         },
         personalizationRefresh: {
           agentId: MOBILE_MYRA_PERSONALIZATION_AGENT_ID,

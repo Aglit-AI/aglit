@@ -3708,7 +3708,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       'POST /system/package-resources/references/sync-server',
       async (req: RemoteAccessRequest, res: Response) => {
         try {
-          const targetUrl = `${getMainServerUrl()}/system/package-resources/references/sync-server`;
+          const targetUrl = `${getMainServerUrl()}/api/system/package-resources/references/sync-server`;
           const response = await fetch(targetUrl, {
             method: 'POST',
             headers: buildMainServerProxyHeaders(req, {

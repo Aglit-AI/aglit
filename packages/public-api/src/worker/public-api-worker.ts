@@ -36,7 +36,6 @@ import { createRequestObservabilityMiddleware } from './middleware/request-obser
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
   SCOPED_REMOTE_DEVICES?: KVNamespace;
-  WORKSPACE_SUBDOMAIN_REGISTRY: KVNamespace;
   AGLIT_ARTIFACTS?: R2Bucket;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;

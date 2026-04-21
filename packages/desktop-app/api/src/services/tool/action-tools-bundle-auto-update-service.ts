@@ -14,6 +14,7 @@ const ACTION_TOOL_PACKAGE_IDS = ['tools', 'app-tools', 'device-tools'] as const;
 type ActionToolPackageId = (typeof ACTION_TOOL_PACKAGE_IDS)[number];
 
 const ACTION_TOOLS_ROOT_DIR = 'action-tools';
+const ACTION_TOOLS_BIN_DIR = 'bin';
 const UPDATE_STATE_DIR = '.remote-update';
 const UPDATE_STATE_FILE = 'state.json';
 const REMOTE_UPDATE_MARKER_FILE = '.aglit-remote-update-state.json';
@@ -947,6 +948,16 @@ async function applyArchiveSource(options: {
       await verifyActionToolsPackageImports(sourcePackageRoot, `${packageId} (archive)`);
       await replaceDirectoryAtomically(sourcePackageRoot, targetPackageRoot);
       appliedPackages.push(packageId);
+    }
+
+    const sourceBinRoot = path.join(
+      extractionRoot,
+      options.archive.rootDir || '',
+      ACTION_TOOLS_BIN_DIR
+    );
+    if (await pathExists(sourceBinRoot)) {
+      const targetBinRoot = path.join(actionToolsRoot, ACTION_TOOLS_BIN_DIR);
+      await replaceDirectoryAtomically(sourceBinRoot, targetBinRoot);
     }
 
     return appliedPackages;

@@ -31,6 +31,10 @@ import { runTypeAction } from './actions/type.js';
 import { runExportCsvAction } from './actions/export-csv.js';
 import { runGetChatHistoryAction } from './actions/get-chat-history.js';
 import { runNewWindowAction } from './actions/new-window.js';
+import {
+  captureMeridianProofWithDesktopFallback as captureMeridianProofWithDesktopFallbackHelper,
+  describeMeridianProofSource as describeMeridianProofSourceHelper,
+} from './proof.js';
 
 type MeridianAppAction =
   | 'view'
@@ -328,12 +332,35 @@ const normalizeElectronAutomationAppId = (value: string): string =>
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'default';
 
+const resolveToolUserHomeDir = (): string => {
+  const envHome = parseString(process.env.HOME);
+  if (envHome && !envHome.includes('/Library/Application Support/Aglit AI/tools/')) {
+    return envHome;
+  }
+  const envUser = parseString(process.env.USER);
+  if (envUser && process.platform === 'darwin') {
+    return path.join('/Users', envUser);
+  }
+  return os.homedir();
+};
+
+const resolveAglitUserDataPath = (): string => {
+  const override = parseString(process.env.AGLIT_USER_DATA_PATH);
+  if (override) {
+    if (override === '~') {
+      return resolveToolUserHomeDir();
+    }
+    if (override.startsWith('~/')) {
+      return path.join(resolveToolUserHomeDir(), override.slice(2));
+    }
+    return override;
+  }
+  return path.join(resolveToolUserHomeDir(), 'Library', 'Application Support', 'Aglit AI');
+};
+
 const getElectronAutomationConfigPath = (appId: string): string =>
   path.join(
-    os.homedir(),
-    'Library',
-    'Application Support',
-    'Aglit AI',
+    resolveAglitUserDataPath(),
     'self-automation',
     `${normalizeElectronAutomationAppId(appId)}.json`
   );
@@ -826,25 +853,55 @@ const listRankedMeridianWindows = async (
   return { rankedWindows, listResult };
 };
 
+const waitForExactMeridianWindow = async (
+  preferredWindowId: string,
+  options: {
+    timeoutMs?: number;
+    pollMs?: number;
+    reason?: string;
+  } = {}
+): Promise<RankedWindowEntry | null> => {
+  const timeoutMs = Math.max(250, options.timeoutMs ?? 3_000);
+  const pollMs = Math.max(100, options.pollMs ?? 400);
+  const deadline = Date.now() + timeoutMs;
+  let lastVisibleWindowIds: string[] = [];
+
+  while (Date.now() <= deadline) {
+    const { rankedWindows } = await listRankedMeridianWindows(preferredWindowId);
+    const exactMatch =
+      rankedWindows.find(entry => parseString(entry.window?.windowId) === preferredWindowId) ||
+      null;
+    if (exactMatch) {
+      return exactMatch;
+    }
+    lastVisibleWindowIds = rankedWindows
+      .map(entry => parseString(entry.window?.windowId))
+      .filter((value): value is string => Boolean(value));
+    await sleep(pollMs);
+  }
+
+  console.warn(
+    `[custom_meridian_app] Requested Meridian window ${preferredWindowId} was not present after ${timeoutMs}ms${options.reason ? ` while ${options.reason}` : ''}. Visible Meridian windows: ${
+      lastVisibleWindowIds.length > 0 ? lastVisibleWindowIds.join(', ') : 'none'
+    }`
+  );
+  return null;
+};
+
 const resolveMeridianWindowIdFromDesktopView = async (
   options: {
     windowId?: string;
   } = {}
 ): Promise<string | undefined> => {
   const preferredWindowId = parseString(options.windowId);
-  const { rankedWindows, listResult } = await listRankedMeridianWindows(preferredWindowId);
   if (preferredWindowId) {
-    const explicitlyRequestedWindow = rankedWindows.find(
-      entry => parseString(entry.window?.windowId) === preferredWindowId
-    )?.window;
-    return (
-      parseString(explicitlyRequestedWindow?.windowId) ||
-      parseString(rankedWindows[0]?.window?.windowId) ||
-      parseString(listResult.windowId) ||
-      preferredWindowId
-    );
+    const exactMatch = await waitForExactMeridianWindow(preferredWindowId, {
+      reason: 'resolving an explicit Meridian window id',
+    });
+    return parseString(exactMatch?.window?.windowId) || preferredWindowId;
   }
 
+  const { rankedWindows, listResult } = await listRankedMeridianWindows(preferredWindowId);
   return parseString(rankedWindows[0]?.window?.windowId) || parseString(listResult.windowId);
 };
 
@@ -974,6 +1031,41 @@ const captureMeridianDesktopViewWithOcr = async (
   };
 };
 
+const waitForMeridianVisualIdle = async (
+  input: MeridianAppInput,
+  timeoutMs: number
+): Promise<void> => {
+  const deadline = Date.now() + Math.max(5_000, Math.min(timeoutMs, 45_000));
+  let sawBusy = false;
+  let idlePollCount = 0;
+
+  while (Date.now() < deadline) {
+    const desktopView = await captureMeridianDesktopViewWithOcr(input).catch(() => null);
+    const normalizedOcr = normalizeComposerText(desktopView?.ocrText || '').toLowerCase();
+    const busy =
+      normalizedOcr.includes('generating') ||
+      normalizedOcr.includes('planning next move') ||
+      /\bstop\b/.test(normalizedOcr);
+
+    if (busy) {
+      sawBusy = true;
+      idlePollCount = 0;
+    } else if (!sawBusy) {
+      idlePollCount += 1;
+      if (idlePollCount >= 2) {
+        return;
+      }
+    } else {
+      idlePollCount += 1;
+      if (idlePollCount >= 2) {
+        return;
+      }
+    }
+
+    await sleep(1500);
+  }
+};
+
 const resolveMeridianDesktopComposerTarget = async (
   preferredWindowId?: string
 ): Promise<{
@@ -983,17 +1075,27 @@ const resolveMeridianDesktopComposerTarget = async (
   clickX: number;
   clickY: number;
 }> => {
-  const { rankedWindows, listResult } = await listRankedMeridianWindows(preferredWindowId);
-  const targetWindow =
-    (preferredWindowId
-      ? rankedWindows.find(entry => parseString(entry.window?.windowId) === preferredWindowId)
-      : null) ||
-    rankedWindows.find(entry => isActionableMeridianWindow(entry.window)) ||
-    rankedWindows[0];
-  const windowId =
-    parseString(targetWindow?.window?.windowId) ||
-    parseString(listResult.windowId) ||
-    parseString(preferredWindowId);
+  let targetWindow: RankedWindowEntry | null = null;
+  let windowId = parseString(preferredWindowId);
+  if (preferredWindowId) {
+    targetWindow = await waitForExactMeridianWindow(preferredWindowId, {
+      timeoutMs: 4_000,
+      reason: 'resolving the same-window Meridian desktop composer target',
+    });
+    if (!targetWindow) {
+      throw new Error(
+        `Requested Meridian window ${preferredWindowId} is not visible; refusing to retarget desktop fallback to a different Meridian window.`
+      );
+    }
+    windowId = parseString(targetWindow.window?.windowId) || preferredWindowId;
+  } else {
+    const { rankedWindows, listResult } = await listRankedMeridianWindows(preferredWindowId);
+    targetWindow =
+      rankedWindows.find(entry => isActionableMeridianWindow(entry.window)) ||
+      rankedWindows[0] ||
+      null;
+    windowId = parseString(targetWindow?.window?.windowId) || parseString(listResult.windowId);
+  }
   if (!windowId) {
     throw new Error('Could not resolve a Meridian desktop window id for fallback input.');
   }
@@ -1532,6 +1634,64 @@ const extractListedBrowserSessions = (value: unknown): ListedBrowserSession[] =>
   return [];
 };
 
+const isElectronAutomationRuntime = (value: string | undefined): boolean =>
+  String(value || '')
+    .trim()
+    .toLowerCase() === 'electron-automation';
+
+const tabLooksLikeMeridianCopilot = (tab: Record<string, unknown> | null): boolean => {
+  if (!tab) {
+    return false;
+  }
+  const normalizedTitle = String(tab.title || '').toLowerCase();
+  const normalizedUrl = String(tab.url || tab.currentUrl || '').toLowerCase();
+  return (
+    normalizedTitle.includes('meridian') ||
+    normalizedUrl.includes('meridian.ai') ||
+    normalizedUrl.includes('copilot.meridian.ai')
+  );
+};
+
+const resolveMeridianDebuggerTab = (
+  tabs: Array<Record<string, unknown>>
+): {
+  tab: Record<string, unknown> | null;
+  tabId?: number;
+  looksMeridian: boolean;
+} => {
+  const tabsWithTargets = tabs
+    .map(tab => ({ tab, tabId: resolveDebuggerTabTarget(tab) }))
+    .filter(
+      (entry): entry is { tab: Record<string, unknown>; tabId: number } => entry.tabId !== undefined
+    );
+
+  const meridianMatch =
+    tabsWithTargets.find(entry => tabLooksLikeMeridianCopilot(entry.tab)) || null;
+  if (meridianMatch) {
+    return {
+      tab: meridianMatch.tab,
+      tabId: meridianMatch.tabId,
+      looksMeridian: true,
+    };
+  }
+
+  const activeMatch =
+    tabsWithTargets.find(entry => parseBoolean(entry.tab.isActive) === true) || tabsWithTargets[0];
+  if (activeMatch) {
+    return {
+      tab: activeMatch.tab,
+      tabId: activeMatch.tabId,
+      looksMeridian: tabLooksLikeMeridianCopilot(activeMatch.tab),
+    };
+  }
+
+  return {
+    tab: null,
+    tabId: undefined,
+    looksMeridian: false,
+  };
+};
+
 const findExistingMeridianBrowserSession = async (
   windowId: string
 ): Promise<ListedBrowserSession | undefined> => {
@@ -1541,21 +1701,35 @@ const findExistingMeridianBrowserSession = async (
       'List existing browser automation sessions for Meridian reuse'
     );
     const sessions = extractListedBrowserSessions(listResult);
-    const exactMatch = sessions.find(session => session.windowId === windowId && session.sessionId);
+    const exactMatch = sessions.find(
+      session =>
+        session.windowId === windowId &&
+        session.sessionId &&
+        isElectronAutomationRuntime(session.runtime)
+    );
     if (exactMatch) {
+      console.error(
+        `[custom_meridian_app] Reusing Meridian electron automation session ${exactMatch.sessionId} for window ${windowId}`
+      );
       return exactMatch;
     }
-    const meridianMatch = sessions.find(session => {
+    const ignoredMeridianBrowserSessions = sessions.filter(session => {
       const normalizedTitle = String(session.title || '').toLowerCase();
       const normalizedUrl = String(session.currentUrl || '').toLowerCase();
       return (
         session.sessionId &&
+        !isElectronAutomationRuntime(session.runtime) &&
         (normalizedTitle.includes('meridian') ||
           normalizedUrl.includes('meridian.ai') ||
           normalizedUrl.includes('copilot.meridian.ai'))
       );
     });
-    return meridianMatch;
+    if (ignoredMeridianBrowserSessions.length > 0) {
+      console.warn(
+        `[custom_meridian_app] Ignoring ${ignoredMeridianBrowserSessions.length} non-electron Meridian browser session(s) while resolving window ${windowId}`
+      );
+    }
+    return undefined;
   } catch {
     return undefined;
   }
@@ -1574,117 +1748,18 @@ const resolveMeridianBrowserSession = async (
   if (!requestedWindowId) {
     throw new Error('Could not resolve a live Meridian OS window id.');
   }
-
-  let lastError: string | undefined;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const liveWindowId =
-        (await resolveLiveMeridianWindowId(requestedWindowId)) || requestedWindowId;
-      await focusMeridianWindow(liveWindowId).catch(() => undefined);
-      const existingSession = await findExistingMeridianBrowserSession(liveWindowId);
-      if (existingSession?.sessionId) {
-        let tabId: number | undefined;
-        let initialFrame: BrowserFrameRef | undefined;
-        try {
-          const listTabsResult = await runBrowserTool(
-            {
-              action: 'list_tabs',
-              windowId: liveWindowId,
-            },
-            'Resolve the active Meridian debugger tab from an existing browser session',
-            existingSession.sessionId
-          );
-          const tabs = extractBrowserTabs(listTabsResult);
-          const activeTab =
-            tabs.find(tab => tab.isActive === true) ||
-            tabs.find(tab => resolveDebuggerTabTarget(tab) !== undefined) ||
-            null;
-          tabId = resolveDebuggerTabTarget(activeTab);
-          const frame = extractBrowserFrameRef(listTabsResult);
-          if (hasBrowserFrameRef(frame)) {
-            initialFrame = frame;
-          }
-        } catch {
-          tabId = undefined;
-        }
-        return {
-          windowId: liveWindowId,
-          browserSessionId: existingSession.sessionId,
-          tabId,
-          browserTargetWindowId: liveWindowId,
-          initialFrame,
-        };
-      }
-
-      const attachResult = await withTimeout(
-        runBrowserTool(
-          {
-            action: 'attach_debugger',
-            windowId: liveWindowId,
-            allowElectronRelaunchRecovery: true,
-          },
-          'Attach CDP debugger to the Meridian desktop window'
-        ),
-        8_000,
-        'Attach CDP debugger to Meridian'
-      );
-
-      const attachedWindowId =
-        parseString(attachResult.windowId) ||
-        (await resolveLiveMeridianWindowId(parseString(attachResult.windowId) || liveWindowId)) ||
-        liveWindowId;
-      const browserSessionId = parseString(attachResult.sessionId);
-      if (!browserSessionId) {
-        throw new Error('Debugger attach did not return a browser session id.');
-      }
-      if (attachedWindowId && attachedWindowId !== liveWindowId) {
-        throw new Error(
-          `Attached to Meridian window ${attachedWindowId} instead of requested window ${liveWindowId}.`
-        );
-      }
-
-      let tabId: number | undefined;
-      let initialFrame: BrowserFrameRef | undefined;
-      try {
-        const listTabsResult = await runBrowserTool(
-          {
-            action: 'list_tabs',
-            windowId: attachedWindowId,
-          },
-          'Resolve the active Meridian debugger tab',
-          browserSessionId
-        );
-        const tabs = extractBrowserTabs(listTabsResult);
-        const activeTab =
-          tabs.find(tab => tab.isActive === true) ||
-          tabs.find(tab => resolveDebuggerTabTarget(tab) !== undefined) ||
-          null;
-        tabId = resolveDebuggerTabTarget(activeTab);
-        const frame = extractBrowserFrameRef(listTabsResult);
-        if (hasBrowserFrameRef(frame)) {
-          initialFrame = frame;
-        }
-      } catch {
-        tabId = undefined;
-      }
-
-      return {
-        windowId: attachedWindowId,
-        browserSessionId,
-        tabId,
-        // Keep browser actions anchored to the resolved OS window id and pass tabId separately.
-        // Using the numeric tab id as the browser windowId causes debugger-backed view capture
-        // to miss the real Meridian window and fall back to brittle desktop capture.
-        browserTargetWindowId: attachedWindowId,
-        initialFrame,
-      };
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-      await sleep(1_000 * (attempt + 1));
-    }
-  }
-
-  throw new Error(lastError || 'Failed to attach CDP debugger to Meridian.');
+  console.warn(
+    `[custom_meridian_app] resolveMeridianBrowserSession direct-electron path: input=${parseString(input.windowId) || 'none'} open=${parseString(openResult.windowId) || 'none'} resolved=${requestedWindowId}`
+  );
+  await focusMeridianWindow(requestedWindowId).catch(() => undefined);
+  const existingSession = await findExistingMeridianBrowserSession(requestedWindowId).catch(
+    () => undefined
+  );
+  return {
+    windowId: requestedWindowId,
+    browserSessionId: existingSession?.sessionId,
+    browserTargetWindowId: requestedWindowId,
+  };
 };
 
 const captureMeridianBrowserView = async (
@@ -1777,6 +1852,31 @@ const captureMeridianBrowserProof = async (
   };
 };
 
+const captureMeridianProofWithDesktopFallback = async (
+  session: MeridianBrowserSession,
+  input: MeridianAppInput,
+  reason: string
+): Promise<{ frame: BrowserFrameRef; screenshotSize?: ScreenshotSize; source: string }> => {
+  return captureMeridianProofWithDesktopFallbackHelper({
+    session,
+    input,
+    hasBrowserSession: Boolean(session.browserSessionId),
+    reason,
+    captureBrowserProof: captureMeridianBrowserProof,
+    captureDesktopView: fallbackInput =>
+      captureMeridianDesktopView({
+        ...fallbackInput,
+        action: 'view',
+        windowId: session.windowId,
+      }),
+    mapDesktopViewToFrame: desktopView => ({
+      localPath: desktopView.screenshotPath,
+      sessionAssetUri: desktopView.screenshotSessionAssetUri,
+    }),
+    hasFrameRef: hasBrowserFrameRef,
+  });
+};
+
 const executeMeridianBrowserScript = async <T>(
   session: MeridianBrowserSession,
   code: string,
@@ -1787,17 +1887,32 @@ const executeMeridianBrowserScript = async <T>(
   const effectiveTimeoutMs = timeoutMs ?? 8_000;
   const frameUrlIncludes = parseString(options?.frameUrlIncludes);
   if (frameUrlIncludes) {
-    try {
-      const appId = await resolveMeridianAppId(session.windowId);
-      return await executeMeridianElectronFrameScript<T>(
-        appId,
-        code,
-        frameUrlIncludes,
-        effectiveTimeoutMs
-      );
-    } catch {
-      // Fall back to the installed browser runtime if direct frame execution fails.
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const appId = await resolveMeridianAppId(session.windowId);
+        return await executeMeridianElectronFrameScript<T>(
+          appId,
+          code,
+          frameUrlIncludes,
+          effectiveTimeoutMs
+        );
+      } catch (error) {
+        lastError = error;
+        if (attempt === 0) {
+          meridianAppIdCache.delete('default');
+          if (session.windowId) {
+            meridianAppIdCache.delete(`window:${session.windowId}`);
+          }
+          await sleep(250);
+        }
+      }
     }
+    const errorMessage =
+      lastError instanceof Error ? lastError.message : String(lastError ?? 'Unknown error');
+    throw new Error(
+      `Meridian direct frame execution failed for ${frameUrlIncludes}. ${errorMessage}`
+    );
   }
 
   const baseArgs: Record<string, unknown> = {
@@ -1810,8 +1925,23 @@ const executeMeridianBrowserScript = async <T>(
       ? { frameUrlIncludes: parseString(options?.frameUrlIncludes) }
       : {}),
   };
-  const jsResult = await runBrowserTool(baseArgs, reason, session.browserSessionId);
+  const jsResult = await withTimeout(
+    runBrowserTool(baseArgs, reason, session.browserSessionId),
+    effectiveTimeoutMs + 2_000,
+    `${reason} via attached browser runtime`
+  );
   return extractBrowserReturnValue(jsResult) as T;
+};
+
+const describeMeridianProofSource = (
+  proof: { frame: BrowserFrameRef; source: string },
+  options: {
+    browserAvailableText: string;
+    desktopAvailableText: string;
+    missingText: string;
+  }
+): string => {
+  return describeMeridianProofSourceHelper(proof, options, hasBrowserFrameRef);
 };
 
 const locateMeridianComposer = async (
@@ -2005,11 +2135,27 @@ const waitForMeridianSubmissionIdle = async (
       submitDisabled?: boolean;
       submitLabel?: string;
       composerValue?: string;
+      hasStopControl?: boolean;
+      hasGeneratingIndicator?: boolean;
+      hasBusyRegion?: boolean;
+      bodyText?: string;
     }>(
       session,
       `(() => {
         const submitButton = document.querySelector(${JSON.stringify(composer.submitButtonSelector)});
         const textarea = document.querySelector(${JSON.stringify(composer.textareaSelector)});
+        const visibleElements = Array.from(
+          document.querySelectorAll('button,[role="button"],[aria-busy="true"],[data-state]')
+        ).filter(element => {
+          if (!(element instanceof HTMLElement)) return false;
+          const rect = element.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+        const normalizeLabel = (value) =>
+          String(value || '')
+            .replace(/\\s+/g, ' ')
+            .trim()
+            .toLowerCase();
         const submitLabel =
           submitButton instanceof HTMLElement
             ? [
@@ -2032,7 +2178,42 @@ const waitForMeridianSubmissionIdle = async (
             : textarea instanceof HTMLElement
               ? String(textarea.innerText || '')
               : '';
-        return { submitDisabled, submitLabel, composerValue };
+        const bodyText = normalizeLabel(document.body?.innerText || '');
+        const hasStopControl = visibleElements.some(element => {
+          const label = normalizeLabel(
+            [
+              element.innerText || '',
+              element.getAttribute('title') || '',
+              element.getAttribute('aria-label') || '',
+            ].join(' ')
+          );
+          return label === 'stop' || label === 'cancel' || label.includes('stop generating');
+        }) || bodyText.includes(' generating... ') || bodyText.startsWith('generating... ') || bodyText.endsWith(' generating...');
+        const hasGeneratingIndicator = visibleElements.some(element => {
+          const label = normalizeLabel(element.innerText || '');
+          return (
+            label === 'generating...' ||
+            label === 'generating' ||
+            label === 'working...' ||
+            label === 'working' ||
+            label === 'thinking...' ||
+            label === 'thinking'
+          );
+        }) || bodyText.includes('generating...');
+        const hasBusyRegion = visibleElements.some(
+          element =>
+            element.getAttribute('aria-busy') === 'true' ||
+            normalizeLabel(element.getAttribute('data-state')).includes('loading')
+        ) || bodyText.includes('generating...') || bodyText.includes(' stop ');
+        return {
+          submitDisabled,
+          submitLabel,
+          composerValue,
+          hasStopControl,
+          hasGeneratingIndicator,
+          hasBusyRegion,
+          bodyText,
+        };
       })()`,
       'Wait for Meridian to finish the current workbook action',
       undefined,
@@ -2045,7 +2226,10 @@ const waitForMeridianSubmissionIdle = async (
       submitDisabled ||
       submitLabel.includes('stop') ||
       submitLabel.includes('cancel') ||
-      submitLabel.includes('working');
+      submitLabel.includes('working') ||
+      state?.hasStopControl === true ||
+      state?.hasGeneratingIndicator === true ||
+      state?.hasBusyRegion === true;
     const composerValue = normalize(parseString(state?.composerValue) || '');
     const composerCleared = composerValue.length === 0 || composerValue !== normalizedPrompt;
 
@@ -2068,6 +2252,107 @@ const waitForMeridianSubmissionIdle = async (
     }
 
     await sleep(500);
+  }
+};
+
+const waitForMeridianWindowIdle = async (
+  session: MeridianBrowserSession,
+  timeoutMs: number
+): Promise<void> => {
+  const normalize = (value: string): string =>
+    String(value || '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\r/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  const deadline = Date.now() + Math.max(5_000, Math.min(timeoutMs, 45_000));
+  let sawBusy = false;
+  let idlePollCount = 0;
+
+  while (Date.now() < deadline) {
+    const state = await executeMeridianBrowserScript<{
+      bodyText?: string;
+      hasStopControl?: boolean;
+      hasGeneratingIndicator?: boolean;
+      hasBusyRegion?: boolean;
+    }>(
+      session,
+      `(() => {
+        const normalizeLabel = value =>
+          String(value || '')
+            .replace(/\\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+        const visibleElements = Array.from(document.querySelectorAll('*')).filter(element => {
+          if (!(element instanceof HTMLElement)) return false;
+          const rect = element.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+        const bodyText = normalizeLabel(document.body?.innerText || '');
+        const hasStopControl = visibleElements.some(element => {
+          const label = normalizeLabel(
+            [
+              element.innerText || '',
+              element.getAttribute('title') || '',
+              element.getAttribute('aria-label') || '',
+            ].join(' ')
+          );
+          return label === 'stop' || label === 'cancel' || label.includes('stop generating');
+        });
+        const hasGeneratingIndicator =
+          bodyText.includes('generating...') ||
+          visibleElements.some(element => {
+            const label = normalizeLabel(element.innerText || '');
+            return (
+              label === 'generating...' ||
+              label === 'generating' ||
+              label === 'working...' ||
+              label === 'working' ||
+              label === 'thinking...' ||
+              label === 'thinking'
+            );
+          });
+        const hasBusyRegion = visibleElements.some(
+          element =>
+            element.getAttribute('aria-busy') === 'true' ||
+            normalizeLabel(element.getAttribute('data-state')).includes('loading')
+        );
+        return {
+          bodyText,
+          hasStopControl,
+          hasGeneratingIndicator,
+          hasBusyRegion,
+        };
+      })()`,
+      'Wait for Meridian window activity to settle',
+      undefined,
+      { frameUrlIncludes: 'copilot.meridian.ai' }
+    );
+
+    const bodyText = normalize(parseString(state?.bodyText) || '');
+    const busy =
+      state?.hasStopControl === true ||
+      state?.hasGeneratingIndicator === true ||
+      state?.hasBusyRegion === true ||
+      bodyText.includes('generating...');
+
+    if (busy) {
+      sawBusy = true;
+      idlePollCount = 0;
+    } else if (!sawBusy) {
+      idlePollCount += 1;
+      if (idlePollCount >= 2) {
+        return;
+      }
+    } else {
+      idlePollCount += 1;
+      if (idlePollCount >= 2) {
+        return;
+      }
+    }
+
+    await sleep(1200);
   }
 };
 
@@ -2279,7 +2564,13 @@ const waitForMeridianReply = async (
       .replace(/\u00a0/g, ' ')
       .replace(/\r/g, '')
       .trim();
-  const ignored = [/^give me a second\.?$/i, /^thinking\.?$/i, /^working on it\.?$/i];
+  const ignored = [
+    /^give me a second\.?$/i,
+    /^thinking\.?$/i,
+    /^working on it\.?$/i,
+    /^planning next moves\.?$/i,
+    /^thought for \d+(?:\.\d+)?(?:ms|s)\.?$/i,
+  ];
   const expectedExactReply = normalize(extractExpectedExactReply(prompt) || '');
   const isPlaceholderReply = (value: string): boolean => {
     const normalizedValue = normalize(value);
@@ -2296,6 +2587,12 @@ const waitForMeridianReply = async (
     if (lines.length === 1) {
       const onlyLine = lines[0];
       if (/^(plan|draft|thinking|analysis|working|result|results|answer)\s*:\s*$/i.test(onlyLine)) {
+        return true;
+      }
+      if (/^planning next moves\.?$/i.test(onlyLine)) {
+        return true;
+      }
+      if (/^thought for \d+(?:\.\d+)?(?:ms|s)\.?$/i.test(onlyLine)) {
         return true;
       }
       if (/^[A-Z][A-Z0-9 _-]{0,16}:\s*$/.test(onlyLine)) {
@@ -2437,6 +2734,84 @@ const waitForMeridianReplySafely = async (
   }
 };
 
+const revealMeridianTargetCell = async (
+  session: MeridianBrowserSession,
+  targetCell: string
+): Promise<boolean> => {
+  try {
+    const result = await executeMeridianBrowserScript<{
+      ok?: boolean;
+      matched?: string;
+      error?: string;
+    }>(
+      session,
+      `(() => {
+        const targetCell = ${JSON.stringify(targetCell)};
+        const isElementVisible = element => {
+          if (!(element instanceof HTMLElement)) return false;
+          const style = window.getComputedStyle(element);
+          if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
+          const rect = element.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+        const candidates = Array.from(document.querySelectorAll('input,[role="textbox"],textarea'))
+          .filter(isElementVisible)
+          .map(element => {
+            const rect = element.getBoundingClientRect();
+            const value = 'value' in element ? String(element.value || '') : '';
+            const meta = [
+              value,
+              element.getAttribute('placeholder') || '',
+              element.getAttribute('aria-label') || '',
+              element.getAttribute('name') || '',
+              element.id || '',
+              element.className || '',
+            ]
+              .join(' ')
+              .toLowerCase();
+            return { element, rect, value, meta };
+          })
+          .filter(entry => entry.rect.y < 220 && entry.rect.x < 320 && entry.rect.width <= 180);
+        const target =
+          candidates.find(entry => /^[A-Z]{1,4}\\d{1,7}$/.test(String(entry.value || '').trim())) ||
+          candidates.find(entry => entry.meta.includes('name box')) ||
+          candidates.find(entry => entry.meta.includes('cell')) ||
+          candidates[0];
+        if (!target || !(target.element instanceof HTMLElement)) {
+          return { ok: false, error: 'Could not find Meridian name box / cell reference input.' };
+        }
+        target.element.focus();
+        target.element.click();
+        if ('value' in target.element) {
+          target.element.value = targetCell;
+          target.element.dispatchEvent(new Event('input', { bubbles: true }));
+          target.element.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        const keydown = new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        });
+        const keyup = new KeyboardEvent('keyup', {
+          key: 'Enter',
+          code: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        });
+        target.element.dispatchEvent(keydown);
+        target.element.dispatchEvent(keyup);
+        return { ok: true, matched: String(target.value || '') };
+      })()`,
+      `Reveal Meridian target cell ${targetCell} before final proof capture`,
+      8_000
+    );
+    return parseBoolean(result?.ok) === true;
+  } catch {
+    return false;
+  }
+};
+
 const extractExpectedExactReply = (prompt: string): string | undefined => {
   const normalizedPrompt = prompt.trim();
   if (!normalizedPrompt) return undefined;
@@ -2461,6 +2836,24 @@ const normalizeReplyLines = (value: string): string[] => {
     );
 };
 
+const looksLikeWorkbookMutationPrompt = (prompt: string): boolean => {
+  const normalizedPrompt = prompt.trim().toLowerCase();
+  if (!normalizedPrompt) return false;
+  return /(sheet|workbook|cell|row|column|grid|checker|board|insert|create|switch|format|data|price|diagonal)/.test(
+    normalizedPrompt
+  );
+};
+
+const extractRequestedVisibleCell = (prompt: string): string | undefined => {
+  const normalizedPrompt = prompt.trim();
+  if (!normalizedPrompt) return undefined;
+  if (!/(visible on screen|keep .* visible|show .* on screen|scroll to)/i.test(normalizedPrompt)) {
+    return undefined;
+  }
+  const match = normalizedPrompt.match(/\bcell\s+([A-Z]{1,4}\d{1,7})\b/i);
+  return match?.[1]?.toUpperCase();
+};
+
 /**
  * View the Meridian AI app and capture a screenshot
  */
@@ -2479,20 +2872,28 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
       12_000,
       'Resolve Meridian browser session'
     );
+    const canUseBrowserProof =
+      Boolean(session.browserSessionId) || hasBrowserFrameRef(session.initialFrame || {});
     const captured = hasBrowserFrameRef(session.initialFrame || {})
       ? {
           frame: session.initialFrame || {},
           screenshotSize: resolveBrowserScreenshotSize(session.initialFrame || {}),
           source: 'browser_tabs',
         }
-      : await withTimeout(
-          captureMeridianBrowserProof(
-            session,
-            'Capture the current Meridian window via attached debugger view'
-          ),
-          12_000,
-          'Capture Meridian browser proof'
-        );
+      : canUseBrowserProof
+        ? await withTimeout(
+            captureMeridianBrowserProof(
+              session,
+              'Capture the current Meridian window via attached debugger view'
+            ),
+            12_000,
+            'Capture Meridian browser proof'
+          )
+        : {
+            frame: {} as BrowserFrameRef,
+            screenshotSize: undefined,
+            source: 'none',
+          };
     if (hasBrowserFrameRef(captured.frame)) {
       browserView = {
         windowId: session.windowId,
@@ -2629,16 +3030,20 @@ const sendMessage = async (
   }
 
   try {
+    const workbookMutationPrompt = looksLikeWorkbookMutationPrompt(input.message);
     const session = await resolveMeridianBrowserSession(input);
-    const beforeView = await captureMeridianBrowserProof(
+    const beforeView = await captureMeridianProofWithDesktopFallback(
       session,
+      input,
       'Capture Meridian before sending a chat message'
-    ).catch(() => ({
-      frame: (session.initialFrame || {}) as BrowserFrameRef,
-      screenshotSize: resolveBrowserScreenshotSize(session.initialFrame || {}),
-      source: 'initial_frame_fallback',
-    }));
-    const baselineChatHistory = await readMeridianChatHistory(session);
+    );
+    const baselineChatHistory = workbookMutationPrompt
+      ? ([] as ChatMessage[])
+      : await withTimeout(
+          readMeridianChatHistory(session).catch(() => []),
+          10_000,
+          'Read Meridian baseline chat history'
+        ).catch(() => [] as ChatMessage[]);
     const composer = await locateMeridianComposer(session);
     const browserTargetArgs = getBrowserTargetArgs(session);
 
@@ -2684,12 +3089,12 @@ const sendMessage = async (
     };
 
     if (input.waitForReply !== false) {
-      const domReplySnapshot = await waitForMeridianReplySafely(
-        session,
-        input.message,
-        baselineChatHistory,
-        timeoutMs
-      );
+      const domReplySnapshot = workbookMutationPrompt
+        ? {
+            reply: '',
+            pageText: '',
+          }
+        : await waitForMeridianReplySafely(session, input.message, baselineChatHistory, timeoutMs);
       const appliedChanges = await applyMeridianPendingChangesIfPresent(
         session,
         composer,
@@ -2698,24 +3103,50 @@ const sendMessage = async (
       if (appliedChanges.applied) {
         await sleep(1500);
       }
+      if (workbookMutationPrompt) {
+        await sleep(Math.min(10_000, Math.max(3_000, Math.floor(timeoutMs / 6))));
+        const lateAppliedChanges = await applyMeridianPendingChangesIfPresent(
+          session,
+          composer,
+          Math.min(timeoutMs, 20_000)
+        );
+        if (lateAppliedChanges.applied) {
+          await sleep(1500);
+        }
+        await waitForMeridianWindowIdle(session, Math.min(timeoutMs, 30_000));
+        await waitForMeridianVisualIdle(
+          {
+            ...input,
+            windowId: session.windowId,
+          },
+          Math.min(timeoutMs, 30_000)
+        );
+        const requestedVisibleCell = extractRequestedVisibleCell(input.message);
+        if (requestedVisibleCell) {
+          const revealed = await revealMeridianTargetCell(session, requestedVisibleCell);
+          if (revealed) {
+            await sleep(1500);
+          }
+        }
+      }
       await sleep(1000);
-      const finalView = await captureMeridianBrowserProof(
+      const finalView = await captureMeridianProofWithDesktopFallback(
         session,
+        input,
         'Capture Meridian after the workbook action settled'
-      ).catch(() => ({
-        frame: {} as BrowserFrameRef,
-        screenshotSize: undefined,
-        source: 'none',
-      }));
+      );
       evidence.afterSessionAssetUri = finalView.frame.sessionAssetUri;
       evidence.afterLocalPath = finalView.frame.localPath;
       const inspectionSummary = [
         session.windowId
           ? `Captured Meridian window ${session.windowId} after the workbook action settled.`
           : 'Captured Meridian after the workbook action settled.',
-        hasBrowserFrameRef(finalView.frame)
-          ? 'Included the final post-reply browser screenshot.'
-          : 'No final browser screenshot was available.',
+        describeMeridianProofSource(finalView, {
+          browserAvailableText: 'Included the final post-reply browser screenshot.',
+          desktopAvailableText:
+            'Included a desktop screenshot fallback after the workbook action settled.',
+          missingText: 'No final Meridian screenshot was available.',
+        }),
       ]
         .filter((value): value is string => Boolean(value))
         .join(' ');
@@ -2764,23 +3195,22 @@ const sendMessage = async (
       await sleep(DEFAULT_WAIT_MS);
     }
 
-    const finalView = await captureMeridianBrowserProof(
+    const finalView = await captureMeridianProofWithDesktopFallback(
       session,
+      input,
       'Capture Meridian after sending a chat message'
-    ).catch(() => ({
-      frame: {} as BrowserFrameRef,
-      screenshotSize: undefined,
-      source: 'none',
-    }));
+    );
     evidence.afterSessionAssetUri = finalView.frame.sessionAssetUri;
     evidence.afterLocalPath = finalView.frame.localPath;
     const inspectionSummary = [
       session.windowId
         ? `Captured Meridian window ${session.windowId} after sending a message.`
         : 'Captured Meridian after sending a message.',
-      hasBrowserFrameRef(finalView.frame)
-        ? 'Included the post-send browser screenshot.'
-        : 'No post-send browser screenshot was available.',
+      describeMeridianProofSource(finalView, {
+        browserAvailableText: 'Included the post-send browser screenshot.',
+        desktopAvailableText: 'Included a desktop screenshot fallback after sending the message.',
+        missingText: 'No post-send Meridian screenshot was available.',
+      }),
     ]
       .filter((value): value is string => Boolean(value))
       .join(' ');
@@ -2826,39 +3256,56 @@ const askMeridian = async (
     return { sent: false, error: 'message is required for ask_meridian action' };
   }
 
-  try {
-    const overallTimeoutMs = Math.max(
-      45_000,
-      Math.min((input.replyTimeoutMs || 30_000) + 25_000, 180_000)
-    );
-    return await withTimeout(
-      sendMessage({
-        ...input,
-        waitForReply: true,
-      }),
-      overallTimeoutMs,
-      'Run Meridian ask_meridian'
-    );
-  } catch (error) {
+  const captureFailureProof = async (
+    failureReason: string
+  ): Promise<{
+    sent: boolean;
+    message?: string;
+    aiReply?: string;
+    error?: string;
+    windowId?: string;
+    browserSessionId?: string;
+    screenshotPath?: string;
+    screenshotSessionAssetUri?: string;
+    inspectionSummary?: string;
+    evidence?: ToolEvidence;
+  }> => {
     const viewResult = await viewApp({
       ...input,
       action: 'view',
     }).catch(() => null);
-    const errorMessage = error instanceof Error ? error.message : String(error);
     return {
       sent: false,
       message: input.message,
-      error: `Meridian ask_meridian timed out before the debugger-backed send flow completed. ${errorMessage}`,
+      error: failureReason,
       windowId: viewResult?.windowId || input.windowId,
       screenshotPath: viewResult?.screenshotPath,
       screenshotSessionAssetUri: viewResult?.screenshotSessionAssetUri,
       inspectionSummary: [
         viewResult?.inspectionSummary,
-        'Use the returned screenshot as proof and continue with same-window fallback controls.',
+        'Debugger-backed Meridian send failed; returned same-window proof without desktop-input fallback.',
       ]
         .filter((value): value is string => Boolean(value))
         .join(' '),
     };
+  };
+
+  try {
+    const sendResult = await sendMessage({
+      ...input,
+      waitForReply: true,
+    });
+    if (sendResult.sent) {
+      return sendResult;
+    }
+    return await captureFailureProof(
+      sendResult.error || 'Meridian debugger-backed send did not complete successfully.'
+    );
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    return await captureFailureProof(
+      `Meridian ask_meridian failed before the debugger-backed flow completed. ${errorMessage}`
+    );
   }
 };
 

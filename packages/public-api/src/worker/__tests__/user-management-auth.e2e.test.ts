@@ -1,6 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { webcrypto } from 'crypto';
-import type { ExecutionContext } from '@cloudflare/workers-types';
 import app from '../user-management-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 import { createInMemoryR2 } from './helpers/in-memory-r2';

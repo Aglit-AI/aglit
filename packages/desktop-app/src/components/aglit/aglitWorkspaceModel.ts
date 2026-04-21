@@ -233,8 +233,8 @@ const matchesPrimaryAssistantAgentId = (
   }
 
   const managedSource = resolveManagedAgentSource(agent, options);
-  const normalizedOriginalId = managedSource?.originalId?.trim().toLowerCase();
-  if (normalizedOriginalId === normalizedExpected) {
+  const normalizedResourceId = managedSource?.resourceId?.trim().toLowerCase();
+  if (normalizedResourceId === normalizedExpected) {
     return true;
   }
 

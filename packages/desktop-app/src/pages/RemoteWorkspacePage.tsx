@@ -1,6 +1,7 @@
 import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 
 import { REMOTE_ACCESS_PREFIXES, RuntimeApiEndpoint, requestRuntimeApi } from '@aglit-ai/types';
 import { Loader2, Smartphone } from 'lucide-react';
@@ -12,6 +13,7 @@ import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceMod
 import {
   clearPublicRuntimeApiKey,
   getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
   getPublicRuntimeApiKey,
   getRemoteDeviceId,
   getRemoteUserAuthHeaders,
@@ -52,6 +54,7 @@ interface WorkspaceAccessPayload {
   primaryAssistantExamplePhrases?: string[];
   apiKeyId?: string;
   apiKeyName?: string;
+  bootstrapResources?: unknown;
 }
 
 type QueryRemoteUserAuth = {
@@ -213,6 +216,49 @@ const getSessionIdFromUrl = (): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const getPublicApiKeyFromUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const canonicalApiKey = params.get('apiKey')?.trim();
+    if (canonicalApiKey) {
+      return canonicalApiKey;
+    }
+    const legacyApiKey = params.get('api_key')?.trim();
+    return legacyApiKey || null;
+  } catch {
+    return null;
+  }
+};
+
+const getPublicChatSessionIdFromUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const value =
+      params.get('publicChatSessionId')?.trim() || params.get('public_chat_session_id')?.trim();
+    return value || null;
+  } catch {
+    return null;
+  }
+};
+
+const getSessionOwnerTokenFromUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const value = new URLSearchParams(window.location.search).get('sessionOwnerToken')?.trim();
+    return value || null;
+  } catch {
+    return null;
+  }
+};
+
 const getQueryRemoteUserAuthFromUrl = (): QueryRemoteUserAuth | null => {
   if (typeof window === 'undefined' || !isLocalDevRemoteAuthHost()) {
     return null;
@@ -263,6 +309,7 @@ const getCookieValue = (name: string): string | null => {
 
 export function RemoteWorkspacePage() {
   const { t } = useTypedTranslation();
+  const location = useLocation();
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
@@ -283,6 +330,24 @@ export function RemoteWorkspacePage() {
   const deviceId = useMemo(() => getRemoteDeviceId(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
+  const publicChatSessionId = useMemo(
+    () => getPublicChatSessionIdFromUrl() || getPublicChatAuthSessionId(),
+    [location.search]
+  );
+  const requestedSessionOwnerToken = useMemo(() => {
+    if (!requestedSessionId) {
+      return null;
+    }
+    return getSessionOwnerTokenFromUrl() || getPublicChatSessionOwnerToken(requestedSessionId);
+  }, [requestedSessionId, location.search]);
+  const auditToken = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const value = params.get('auditToken');
+    return value && value.trim().length > 0 ? value.trim() : null;
+  }, [location.search]);
   const routeScope = useMemo<'public' | 'workspace'>(() => {
     if (typeof window === 'undefined') {
       return workspaceReferenceId ? 'workspace' : 'public';
@@ -303,13 +368,25 @@ export function RemoteWorkspacePage() {
       return true;
     }
     if (
+      params.get('publicChatSessionId')?.trim() ||
+      params.get('public_chat_session_id')?.trim() ||
+      params.get('sessionOwnerToken')?.trim() ||
+      params.get('auditToken')?.trim() ||
+      params.get('audit')?.trim() === '1'
+    ) {
+      return true;
+    }
+    if (
       (window as any).__CHAT_MODE__ === 'public' ||
       (window as any).__CHAT_MODE__ === 'workspace'
     ) {
       return true;
     }
+    if (publicChatSessionId) {
+      return true;
+    }
     return false;
-  }, [workspaceReferenceId]);
+  }, [publicChatSessionId, workspaceReferenceId]);
 
   useEffect(() => {
     if (!queryRemoteUserAuth || typeof window === 'undefined') {
@@ -345,7 +422,9 @@ export function RemoteWorkspacePage() {
     if (!isPublicChatMode || !workspaceReferenceId) {
       return false;
     }
-    return Boolean(getPublicRuntimeApiKey() || getPublicChatAuthSessionId());
+    return Boolean(
+      getPublicApiKeyFromUrl() || getPublicRuntimeApiKey() || getPublicChatAuthSessionId()
+    );
   }, [isPublicChatMode, workspaceReferenceId]);
 
   useEffect(() => {
@@ -386,7 +465,7 @@ export function RemoteWorkspacePage() {
       return;
     }
     setPublicRuntimeApiKey(queryApiKey.trim());
-  }, [isPublicChatMode]);
+  }, [isPublicChatMode, location.search]);
 
   const remoteRuntimeApiBasePath = useMemo(() => {
     const defaultApiBase = isPublicChatMode
@@ -453,6 +532,7 @@ export function RemoteWorkspacePage() {
         primaryAssistantExamplePhrases: payload.primaryAssistantExamplePhrases,
         apiKeyId: payload.apiKeyId,
         apiKeyName: payload.apiKeyName,
+        bootstrapResources: payload.bootstrapResources,
       });
       setSelectedWorkspaceId(workspaceId);
     },
@@ -472,7 +552,21 @@ export function RemoteWorkspacePage() {
     try {
       setIsInitializing(true);
       const resolvedBaseUrl = resolveWorkspaceRuntimeBaseUrl(remoteRuntimeApiBasePath);
-      const publicApiKey = isPublicChatMode ? getPublicRuntimeApiKey() : null;
+      const currentPublicChatSessionId =
+        getPublicChatSessionIdFromUrl() || publicChatSessionId || getPublicChatAuthSessionId();
+      const currentSessionOwnerToken =
+        (requestedSessionId ? getSessionOwnerTokenFromUrl() : null) ||
+        requestedSessionOwnerToken ||
+        (requestedSessionId ? getPublicChatSessionOwnerToken(requestedSessionId) : null);
+      const currentAuditToken =
+        (typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('auditToken')?.trim() || null
+          : null) || auditToken;
+      const scopedUrlApiKey = isPublicChatMode ? getPublicApiKeyFromUrl() : null;
+      const publicApiKey = isPublicChatMode ? scopedUrlApiKey || getPublicRuntimeApiKey() : null;
+      if (isPublicChatMode && scopedUrlApiKey) {
+        setPublicRuntimeApiKey(scopedUrlApiKey);
+      }
       const apiHeaders: Record<string, string> | undefined = isPublicChatMode
         ? (() => {
             const remoteUserHeaders = getRemoteUserAuthHeaders();
@@ -510,6 +604,9 @@ export function RemoteWorkspacePage() {
             workspaceId: workspaceReferenceId,
             deviceId,
             sessionId: requestedSessionId,
+            publicChatSessionId: currentPublicChatSessionId,
+            sessionOwnerToken: currentSessionOwnerToken,
+            auditToken: currentAuditToken,
           }),
           context: routeScope,
           headers: { 'x-api-key': publicApiKey },
@@ -617,6 +714,9 @@ export function RemoteWorkspacePage() {
           workspaceId: workspaceReferenceId,
           deviceId,
           sessionId: requestedSessionId,
+          publicChatSessionId: currentPublicChatSessionId,
+          sessionOwnerToken: currentSessionOwnerToken,
+          auditToken: currentAuditToken,
         }),
         context: isPublicChatMode ? routeScope : 'user',
         headers: apiHeaders,
@@ -703,9 +803,12 @@ export function RemoteWorkspacePage() {
     isPublicChatMode,
     deviceId,
     requestedSessionId,
+    requestedSessionOwnerToken,
     remoteRuntimeApiBasePath,
     routeScope,
     t,
+    publicChatSessionId,
+    auditToken,
   ]);
 
   useEffect(() => {

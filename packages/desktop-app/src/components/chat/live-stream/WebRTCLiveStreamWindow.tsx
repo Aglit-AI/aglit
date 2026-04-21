@@ -1,10 +1,11 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
@@ -33,6 +34,8 @@ import {
   getLatestAnnotation,
   getVisualFrames,
   isChromeAppId,
+  isLowLevelInteractionAnnotation,
+  isScopedRemoteChat,
 } from './webRtcLiveStreamShared';
 
 const isMacPlatform = (): boolean => {
@@ -64,14 +67,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 ) {
   const {
     event,
+    interactionBlocked = false,
     browserProfileId,
     variant = 'full',
     fitPreviewToContent = false,
     onClose,
     showControls = true,
-    onMouseEvent,
-    onScrollEvent,
-    onKeyEvent,
     className,
     onChangeStartFrame,
     zIndex,
@@ -108,7 +109,17 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
   const currentFrame = visualFrames[visualFrames.length - 1] ?? null;
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
-  const footerText = useMemo(() => formatFooterText(latestAnnotation), [latestAnnotation]);
+  const filteredLatestAnnotation = useMemo(() => {
+    if (!isScopedRemoteChat() || !isLowLevelInteractionAnnotation(latestAnnotation)) {
+      return latestAnnotation;
+    }
+    return null;
+  }, [latestAnnotation]);
+  const footerText = useMemo(
+    () => formatFooterText(filteredLatestAnnotation),
+    [filteredLatestAnnotation]
+  );
+  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const title = useMemo(
     () => deriveStreamTitle(appName, windowName, tabName),
     [appName, windowName, tabName]
@@ -121,6 +132,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     streamId,
     streamType,
     windowId,
+    latestActivityTimestamp: currentFrame?.timestamp ?? event.updatedAt ?? event.timestamp ?? null,
   });
   const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } = useMemo(
     () =>
@@ -159,7 +171,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     typeof onChangeStartFrame === 'function' &&
     (visualFrames.length > 0 || !framesVisible);
   const showTimeline = canToggleFramesVisible && framesVisible;
-  const allowFrameFallback = status !== 'ended';
+  const allowFrameFallback = status !== 'ended' && !isScopedRemoteChat();
   const {
     fallbackToFrames,
     restartNonce,
@@ -170,7 +182,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     webRtcBootstrapping,
-    webRtcClientActive,
     webRtcConnectTimeoutRef,
     webRtcConnected,
     webRtcConnectedRef,
@@ -193,6 +204,35 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     sessionId,
     streamId,
   });
+  const isRtcInteractive =
+    !interactionBlocked && !isPreview && hasInteractionContext && webRtcConnected;
+
+  useEffect(() => {
+    const shouldKeepSessionLive = webRtcConnected || webRtcBootstrapping;
+    if (!sessionId || !shouldKeepSessionLive) {
+      return;
+    }
+
+    markSessionActive(sessionId, {
+      agentId,
+      streamId,
+      isStreaming: true,
+      lastActivity: Date.now(),
+    });
+
+    const interval = window.setInterval(() => {
+      markSessionActive(sessionId, {
+        agentId,
+        streamId,
+        isStreaming: true,
+        lastActivity: Date.now(),
+      });
+    }, 2000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [agentId, markSessionActive, sessionId, streamId, webRtcBootstrapping, webRtcConnected]);
   const {
     handleClick,
     handleContextMenu,
@@ -213,8 +253,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleVideoLoadedMetadata,
     handleWheel,
     interactiveContainerRef,
-    isInteractive,
     keyPanelRows,
+    localCursorOverlay,
     modifierPanelRows,
     pendingModifier,
     setShowTypePanel,
@@ -232,13 +272,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     desktopDisplayId,
     hasInteractionContext,
     isPreview,
-    isInteractive: !isPreview && hasInteractionContext,
-    onKeyEvent,
-    onMouseEvent,
-    onScrollEvent,
+    isInteractive: isRtcInteractive,
     sessionId,
     streamType,
-    webRtcConnectedRef,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
     webRtcVideoRef,
@@ -274,7 +310,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     shouldUseDedicatedWebRtc,
     streamId,
     streamType,
-    webRtcClientActive,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcInputReliableChannelRef,
@@ -464,7 +499,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       handleFixedKey={handleFixedKey}
       handleReturnKeySubmit={handleReturnKeySubmit}
       handleTypeSubmit={handleTypeSubmit}
-      isInteractive={isInteractive}
+      isInteractive={isRtcInteractive}
       isPreview={isPreview}
       modifierPanelRows={modifierPanelRows}
       pendingModifier={pendingModifier}
@@ -492,11 +527,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
-  if (
-    !shouldUseDedicatedWebRtc ||
-    (allowFrameFallback &&
-      (fallbackToFrames || (Boolean(webRtcUnavailableMessage) && visualFrames.length > 0)))
-  ) {
+  if (!shouldUseDedicatedWebRtc) {
     return <VisualLiveStreamWindow {...props} />;
   }
 
@@ -519,23 +550,25 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       previewHeight={previewHeight}
       previewBodyHeight={previewBodyHeight}
       isPreview={isPreview}
-      isInteractive={isInteractive}
+      isInteractive={isRtcInteractive}
+      interactionBlocked={interactionBlocked}
       streamType={streamType}
       interactiveContainerRef={interactiveContainerRef}
-      onClick={isInteractive ? handleClick : undefined}
-      onPointerDown={isInteractive ? handlePointerDown : undefined}
-      onPointerEnter={isInteractive ? handlePointerEnter : undefined}
-      onPointerLeave={isInteractive ? handlePointerLeave : undefined}
-      onPointerMove={isInteractive ? handlePointerMove : undefined}
-      onPointerUp={isInteractive ? handlePointerUp : undefined}
-      onDoubleClick={isInteractive ? handleDoubleClick : undefined}
-      onContextMenu={isInteractive ? handleContextMenu : undefined}
-      onWheel={isInteractive ? handleWheel : undefined}
-      onTouchStart={isInteractive ? handleTouchStart : undefined}
-      onTouchMove={isInteractive ? handleTouchMove : undefined}
-      onTouchEnd={isInteractive ? handleTouchEnd : undefined}
-      onTouchCancel={isInteractive ? handleTouchCancel : undefined}
-      onKeyDown={isInteractive ? handleKeyDown : undefined}
+      localCursorOverlay={localCursorOverlay}
+      onClick={isRtcInteractive ? handleClick : undefined}
+      onPointerDown={isRtcInteractive ? handlePointerDown : undefined}
+      onPointerEnter={isRtcInteractive ? handlePointerEnter : undefined}
+      onPointerLeave={isRtcInteractive ? handlePointerLeave : undefined}
+      onPointerMove={isRtcInteractive ? handlePointerMove : undefined}
+      onPointerUp={isRtcInteractive ? handlePointerUp : undefined}
+      onDoubleClick={isRtcInteractive ? handleDoubleClick : undefined}
+      onContextMenu={isRtcInteractive ? handleContextMenu : undefined}
+      onWheel={isRtcInteractive ? handleWheel : undefined}
+      onTouchStart={isRtcInteractive ? handleTouchStart : undefined}
+      onTouchMove={isRtcInteractive ? handleTouchMove : undefined}
+      onTouchEnd={isRtcInteractive ? handleTouchEnd : undefined}
+      onTouchCancel={isRtcInteractive ? handleTouchCancel : undefined}
+      onKeyDown={isRtcInteractive ? handleKeyDown : undefined}
       webRtcConnected={webRtcConnected}
       webRtcRemoteStream={webRtcRemoteStream}
       webRtcBootstrapping={webRtcBootstrapping}
@@ -543,6 +576,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       webRtcVideoRef={webRtcVideoRef}
       onLoadedMetadata={handleVideoLoadedMetadata}
       zoom={zoom}
+      allowFrameFallback={allowFrameFallback}
       lastVisibleFramePath={currentFrame?.path ?? null}
       latestAnnotationReason={latestAnnotation?.toolReason}
       showTimeline={showTimeline}

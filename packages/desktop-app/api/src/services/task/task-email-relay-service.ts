@@ -1,0 +1,2129 @@
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { container, inject, singleton } from 'tsyringe';
+
+import type { EmailTrigger } from '@aglit-ai/types';
+
+import { UserOAuthRouter } from '../../routers/user-oauth-router';
+import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { AgentManagementService } from '../agent/agent-management-service';
+import { getManagedResourcesSnapshot } from '../package/managed-aglit-pointer-service';
+import {
+  PUBLIC_CHAT_SESSION_TTL_MS,
+  RemoteAccessService,
+  getDeviceId,
+} from '../remote/remote-access-service';
+import { normalizePublicApiRefreshProvider } from '../../utils/public-api-client';
+
+const EMAIL_EVENT_TYPES = new Set([
+  'email.received',
+  'email.message',
+  'email.message_received',
+  'gmail.message_received',
+]);
+const GMAIL_API_BASE_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const DEFAULT_GMAIL_MAX_RESULTS = 10;
+const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
+const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
+const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
+const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
+const GMAIL_POLL_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.modify'];
+const GMAIL_SEND_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
+const AUDIT_LINK_QUERY_PARAM = 'auditToken';
+const APP_BASE_URL = 'https://app.aglit.ai';
+const UPGRADE_PLAN_URL = 'https://aglit.ai/#upgrade-plan';
+const EMAIL_EXAMPLE_PHRASE_LIMIT = 4;
+
+type WebhookEvent = {
+  eventType: string;
+  payload: unknown;
+  headers: Record<string, string>;
+  receivedAt: string;
+};
+
+type StringRecord = Record<string, unknown>;
+
+type GmailListResponse = {
+  messages?: Array<{ id?: string; threadId?: string }>;
+};
+
+type GmailMessageBody = {
+  data?: string;
+  attachmentId?: string;
+};
+
+type GmailMessagePart = {
+  mimeType?: string;
+  filename?: string;
+  headers?: Array<{ name?: string; value?: string }>;
+  body?: GmailMessageBody;
+  parts?: GmailMessagePart[];
+};
+
+type GmailMessageResponse = {
+  id?: string;
+  threadId?: string;
+  snippet?: string;
+  internalDate?: string;
+  payload?: GmailMessagePart;
+};
+
+export interface EmailInboundMessage {
+  eventType: string;
+  messageId: string;
+  threadId: string;
+  subject: string;
+  text: string;
+  snippet?: string;
+  attachments: Array<{
+    filename: string;
+    mimeType?: string;
+    attachmentId?: string;
+  }>;
+  fromEmail: string;
+  fromName?: string;
+  replyToEmail?: string;
+  toEmails: string[];
+  ccEmails: string[];
+  receivedAt: string;
+  internetMessageId?: string;
+  references: string[];
+}
+
+export interface EmailSessionRelayTarget {
+  threadId: string;
+  toEmail: string;
+  replyMailboxEmail?: string;
+  subject: string;
+  internetMessageId?: string;
+  references: string[];
+}
+
+export interface EmailRelayAttachment {
+  name: string;
+  mimeType?: string;
+  size?: number;
+  localPath?: string;
+  url?: string;
+}
+
+export interface EmailAuditLink {
+  url: string;
+  expiresAt: string;
+  recipientEmail: string;
+  sessionId: string;
+  agentId: string;
+  refreshToken: string;
+}
+
+export interface EmailPostOptions {
+  attachments?: EmailRelayAttachment[];
+  auditLink?: EmailAuditLink | null;
+  agentName?: string;
+  examplePhrases?: string[];
+  workspaceLink?: string | null;
+}
+
+export interface EmailPostResult {
+  sent: boolean;
+  reason?: 'no_target' | 'auth_missing' | 'network_error' | 'http_error' | 'api_error';
+  statusCode?: number;
+  error?: string;
+}
+
+type GmailSendRequestBody = {
+  raw: string;
+  threadId?: string;
+};
+type AuditRefreshTokenPayload = {
+  agentId: string;
+  sessionId: string;
+  recipientEmail: string;
+  expiresAt: number;
+};
+const EMAIL_ADDRESS_PATTERN = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+function isRecord(value: unknown): value is StringRecord {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function toNonEmptyString(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function coerceStringArray(value: unknown): string[] {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map(entry => entry.trim())
+    .filter(Boolean);
+}
+
+function normalizeEmailAddress(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  return normalized && EMAIL_ADDRESS_PATTERN.test(normalized) ? normalized : null;
+}
+
+function normalizeEmailPatternList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map(entry => entry.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function matchesEmailPattern(email: string, pattern: string): boolean {
+  const normalizedEmail = normalizeEmailAddress(email);
+  const normalizedPattern = pattern.trim().toLowerCase();
+  if (!normalizedEmail || !normalizedPattern) {
+    return false;
+  }
+  if (EMAIL_ADDRESS_PATTERN.test(normalizedPattern)) {
+    return normalizedEmail === normalizedPattern;
+  }
+  if (/^\*@[a-z0-9.-]+\.[a-z]{2,}$/i.test(normalizedPattern)) {
+    const domain = normalizedPattern.slice(2);
+    return normalizedEmail.endsWith(`@${domain}`);
+  }
+  return false;
+}
+
+function matchesAnyEmailPattern(emails: string[], patterns: string[]): boolean {
+  if (patterns.length === 0) {
+    return true;
+  }
+  return emails.some(email => patterns.some(pattern => matchesEmailPattern(email, pattern)));
+}
+
+export function matchesInboundEmailTrigger(
+  inbound: EmailInboundMessage,
+  trigger: EmailTrigger
+): boolean {
+  const exactFrom = normalizeEmailAddress(trigger.from);
+  if (exactFrom && normalizeEmailAddress(inbound.fromEmail) !== exactFrom) {
+    return false;
+  }
+
+  const exactTo = normalizeEmailAddress(trigger.to);
+  const recipients = [...inbound.toEmails, ...inbound.ccEmails];
+  if (exactTo && !recipients.some(email => normalizeEmailAddress(email) === exactTo)) {
+    return false;
+  }
+
+  const allowedFromPatterns = normalizeEmailPatternList(trigger.allowedFromEmailPatterns);
+  if (!matchesAnyEmailPattern([inbound.fromEmail], allowedFromPatterns)) {
+    return false;
+  }
+
+  const allowedToPatterns = normalizeEmailPatternList(trigger.allowedToEmailPatterns);
+  if (!matchesAnyEmailPattern(recipients, allowedToPatterns)) {
+    return false;
+  }
+
+  const subjectIncludes = toNonEmptyString(trigger.subjectIncludes);
+  if (subjectIncludes && !inbound.subject.toLowerCase().includes(subjectIncludes.toLowerCase())) {
+    return false;
+  }
+
+  return true;
+}
+
+function normalizeLineEndings(value: string): string {
+  return value.replace(/\r\n?/g, '\n');
+}
+
+function sanitizeMimeHeaderValue(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
+function quoteMimeDisplayName(value: string): string {
+  return `"${sanitizeMimeHeaderValue(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function extractHtmlAttribute(tag: string, attributeName: string): string | null {
+  const quoted = tag.match(new RegExp(`${attributeName}\\s*=\\s*([\"'])(.*?)\\1`, 'i'));
+  if (quoted?.[2]) {
+    const trimmed = quoted[2].trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  const unquoted = tag.match(new RegExp(`${attributeName}\\s*=\\s*([^\\s>]+)`, 'i'));
+  if (unquoted?.[1]) {
+    const trimmed = unquoted[1].trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  return null;
+}
+
+function normalizeInlineImageMarkup(value: string): string {
+  return value.replace(/<img\b[^>]*>/gi, tag => {
+    const src = extractHtmlAttribute(tag, 'src');
+    if (!src) {
+      return '';
+    }
+    const alt = extractHtmlAttribute(tag, 'alt') ?? 'Image';
+    return `![${alt}](${src})`;
+  });
+}
+
+function shouldRetryWithoutThreadId(
+  statusCode: number,
+  responseBody: string,
+  threadId?: string
+): boolean {
+  if (statusCode !== 400 || !threadId) {
+    return false;
+  }
+  return /invalid thread[_\s-]?id value|invalid_argument/i.test(responseBody);
+}
+
+function markdownToEmailText(markdown: string): string {
+  const normalized = normalizeLineEndings(normalizeInlineImageMarkup(markdown));
+  return normalized
+    .replace(/```([\s\S]*?)```/g, (_, code: string) => `\n${code.trim()}\n`)
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt: string, src: string) => {
+      const label = alt?.trim() ? alt.trim() : 'Image';
+      return `${label}: ${src}`;
+    })
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '• ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function buildMailtoHref(toEmail: string, subject: string, body: string): string {
+  const params = new URLSearchParams();
+  const normalizedSubject = toNonEmptyString(subject);
+  const normalizedBody = toNonEmptyString(body);
+  if (normalizedSubject) {
+    params.set('subject', normalizedSubject);
+  }
+  if (normalizedBody) {
+    params.set('body', normalizedBody);
+  }
+  const query = params.toString();
+  return query ? `mailto:${toEmail}?${query}` : `mailto:${toEmail}`;
+}
+
+function normalizeEmailCtaPhrases(phrases: EmailPostOptions['examplePhrases']): string[] {
+  if (!Array.isArray(phrases)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const phrase of phrases) {
+    if (typeof phrase !== 'string') {
+      continue;
+    }
+    const trimmed = phrase.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    normalized.push(trimmed);
+    if (normalized.length >= EMAIL_EXAMPLE_PHRASE_LIMIT) {
+      break;
+    }
+  }
+  return normalized;
+}
+
+function deriveWorkspaceSubdomain(slug: string | undefined, companyId?: string): string | null {
+  const trimmedCompanyId = toNonEmptyString(companyId);
+  if (trimmedCompanyId) {
+    const normalizedHost = trimmedCompanyId
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .split('/')[0]
+      ?.split(':')[0]
+      ?.trim();
+    if (normalizedHost) {
+      const [candidate] = normalizedHost.split('.');
+      const normalizedCandidate = candidate?.replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+      if (normalizedCandidate) {
+        return normalizedCandidate;
+      }
+    }
+  }
+
+  const trimmed = toNonEmptyString(slug);
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = trimmed
+    .toLowerCase()
+    .replace(/-aglit$/, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized.length > 0 ? normalized : null;
+}
+
+function buildWorkspaceLink(
+  workspaceId: string,
+  slug?: string,
+  companyId?: string,
+  options?: {
+    deviceId?: string | null;
+    runtimePath?: boolean;
+  }
+): string {
+  const encodedWorkspaceId = encodeURIComponent(workspaceId);
+  const params = new URLSearchParams({ workspaceId });
+  const trimmedDeviceId =
+    typeof options?.deviceId === 'string' && options.deviceId.trim().length > 0
+      ? options.deviceId.trim()
+      : null;
+  if (trimmedDeviceId) {
+    params.set('deviceId', trimmedDeviceId);
+  }
+  const query = params.toString();
+  const subdomain = deriveWorkspaceSubdomain(slug, companyId);
+  const targetPath = options?.runtimePath
+    ? '/remote-access/workspaces'
+    : `/workspaces/${encodedWorkspaceId}`;
+  if (subdomain) {
+    return `https://${subdomain}.aglit.ai${targetPath}?${query}`;
+  }
+  return `${APP_BASE_URL}${targetPath}?${query}`;
+}
+
+function replaceLocalMarkdownImages(markdown: string): string {
+  return markdown.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt: string, rawSrc: string) => {
+    const src = rawSrc.trim();
+    if (/^https?:\/\//i.test(src)) {
+      return `![${alt}](${src})`;
+    }
+    const label = alt?.trim() ? alt.trim() : 'Image';
+    return `[${label}](${src})`;
+  });
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderInlineMarkdown(value: string): string {
+  let html = escapeHtml(value);
+  html = html.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt: string, src: string) => {
+    const trimmedSrc = src.trim();
+    const safeAlt = escapeHtml(alt?.trim() || 'Image');
+    if (/^https?:\/\//i.test(trimmedSrc)) {
+      return `<img src="${escapeHtml(trimmedSrc)}" alt="${safeAlt}" />`;
+    }
+    return `<a href="${escapeHtml(trimmedSrc)}">${safeAlt}</a>`;
+  });
+  html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label: string, href: string) => {
+    return `<a href="${escapeHtml(href.trim())}">${escapeHtml(label.trim())}</a>`;
+  });
+  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  html = html.replace(/_([^_]+)_/g, '<em>$1</em>');
+  return html;
+}
+
+function renderMarkdownTable(lines: string[]): string | null {
+  if (lines.length < 2) {
+    return null;
+  }
+  const divider = lines[1].trim();
+  if (!/^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(divider)) {
+    return null;
+  }
+
+  const parseRow = (line: string): string[] =>
+    line
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map(cell => renderInlineMarkdown(cell.trim()));
+
+  const headerCells = parseRow(lines[0]);
+  const bodyRows = lines.slice(2).map(parseRow);
+  return [
+    '<table>',
+    '<thead><tr>',
+    ...headerCells.map(cell => `<th>${cell}</th>`),
+    '</tr></thead>',
+    '<tbody>',
+    ...bodyRows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`),
+    '</tbody>',
+    '</table>',
+  ].join('');
+}
+
+function renderMarkdownBlocks(markdown: string): string {
+  const normalized = normalizeLineEndings(
+    replaceLocalMarkdownImages(normalizeInlineImageMarkup(markdown))
+  ).trim();
+  if (!normalized) {
+    return '';
+  }
+
+  const lines = normalized.split('\n');
+  const blocks: string[] = [];
+  let index = 0;
+
+  while (index < lines.length) {
+    const rawLine = lines[index];
+    const line = rawLine.trim();
+
+    if (!line) {
+      index += 1;
+      continue;
+    }
+
+    if (line.startsWith('```')) {
+      const codeLines: string[] = [];
+      index += 1;
+      while (index < lines.length && !lines[index].trim().startsWith('```')) {
+        codeLines.push(lines[index]);
+        index += 1;
+      }
+      if (index < lines.length) {
+        index += 1;
+      }
+      blocks.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+      continue;
+    }
+
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+    if (headingMatch?.[2]) {
+      const level = Math.min(6, headingMatch[1].length);
+      blocks.push(`<h${level}>${renderInlineMarkdown(headingMatch[2].trim())}</h${level}>`);
+      index += 1;
+      continue;
+    }
+
+    const tableCandidate: string[] = [];
+    let tableIndex = index;
+    while (
+      tableIndex < lines.length &&
+      lines[tableIndex].includes('|') &&
+      lines[tableIndex].trim()
+    ) {
+      tableCandidate.push(lines[tableIndex]);
+      tableIndex += 1;
+    }
+    const renderedTable = renderMarkdownTable(tableCandidate);
+    if (renderedTable) {
+      blocks.push(renderedTable);
+      index = tableIndex;
+      continue;
+    }
+
+    if (/^\s*[-*+]\s+/.test(rawLine)) {
+      const items: string[] = [];
+      while (index < lines.length && /^\s*[-*+]\s+/.test(lines[index])) {
+        items.push(lines[index].replace(/^\s*[-*+]\s+/, ''));
+        index += 1;
+      }
+      blocks.push(
+        `<ul>${items.map(item => `<li>${renderInlineMarkdown(item.trim())}</li>`).join('')}</ul>`
+      );
+      continue;
+    }
+
+    if (/^\s*\d+\.\s+/.test(rawLine)) {
+      const items: string[] = [];
+      while (index < lines.length && /^\s*\d+\.\s+/.test(lines[index])) {
+        items.push(lines[index].replace(/^\s*\d+\.\s+/, ''));
+        index += 1;
+      }
+      blocks.push(
+        `<ol>${items.map(item => `<li>${renderInlineMarkdown(item.trim())}</li>`).join('')}</ol>`
+      );
+      continue;
+    }
+
+    const paragraphLines: string[] = [];
+    while (index < lines.length && lines[index].trim()) {
+      if (
+        lines[index].trim().startsWith('```') ||
+        /^(#{1,6})\s+/.test(lines[index].trim()) ||
+        /^\s*[-*+]\s+/.test(lines[index]) ||
+        /^\s*\d+\.\s+/.test(lines[index])
+      ) {
+        break;
+      }
+      paragraphLines.push(lines[index].trim());
+      index += 1;
+    }
+    blocks.push(`<p>${renderInlineMarkdown(paragraphLines.join(' '))}</p>`);
+  }
+
+  return blocks.join('\n');
+}
+
+function markdownToEmailHtml(
+  markdown: string,
+  target: EmailSessionRelayTarget,
+  options?: Pick<EmailPostOptions, 'agentName' | 'auditLink' | 'examplePhrases' | 'workspaceLink'>
+): string {
+  const body = renderMarkdownBlocks(markdown);
+  const auditUrl = toNonEmptyString(options?.auditLink?.url);
+  const workspaceUrl = toNonEmptyString(options?.workspaceLink);
+  const agentLabel = toNonEmptyString(options?.agentName) ?? 'Aglit';
+  const cardRailOpen = `<div class="email-card-rail" style="width:100%;max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;margin:0 auto;">`;
+  const cardRailClose = '</div>';
+  const cardInnerOpen = `<div class="email-card-inner" style="width:100%;max-width:${DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX}px;margin:0 auto;text-align:left;">`;
+  const cardInnerClose = '</div>';
+  const responseCardOpen =
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-card" style="width:100%;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;padding:28px;">';
+  const infoCardOpen =
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-card" style="width:100%;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;padding:20px 24px;">';
+  const responseHeaderHtml = [
+    '<div style="font-size:14px;line-height:20px;font-weight:700;color:#0f172a;margin:0 0 14px;">',
+    `${escapeHtml(agentLabel)} responded:`,
+    '</div>',
+  ].join('');
+  const actionCtaHtml =
+    auditUrl || workspaceUrl
+      ? [
+          '<tr>',
+          '<td style="padding-top:24px;padding-bottom:8px;">',
+          cardInnerOpen,
+          '<div style="white-space:nowrap;">',
+          ...(auditUrl
+            ? [
+                `<a href="${escapeHtml(auditUrl)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">Interact with Computer</a>`,
+              ]
+            : []),
+          ...(workspaceUrl
+            ? [
+                `<a href="${escapeHtml(workspaceUrl)}" style="display:inline-block;background:#ffffff;color:#0f172a;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 0 8px;">View Workspace</a>`,
+              ]
+            : []),
+          '</div>',
+          cardInnerClose,
+          '</td>',
+          '</tr>',
+        ].join('')
+      : '';
+  const examplePhrases = normalizeEmailCtaPhrases(options?.examplePhrases);
+  const examplePhraseHtml =
+    examplePhrases.length > 0
+      ? [
+          '<tr>',
+          '<td style="padding-top:0;">',
+          cardInnerOpen,
+          '<div style="font-size:13px;line-height:18px;font-weight:600;color:#475569;margin-bottom:12px;">Try asking next</div>',
+          '<div style="display:block;width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:0 0 4px;-webkit-overflow-scrolling:touch;">',
+          '<div style="display:inline-block;white-space:nowrap;padding-right:8px;">',
+          examplePhrases
+            .map(
+              phrase =>
+                `<a href="${escapeHtml(buildMailtoHref(target.replyMailboxEmail ?? target.toEmail, formatReplySubject(target.subject, true), phrase))}" style="display:inline-block;vertical-align:top;white-space:nowrap;margin:0 8px 0 0;background:#f8fafc;color:#0f172a;text-decoration:none;font-size:13px;line-height:18px;font-weight:500;padding:10px 14px;border-radius:999px;border:1px solid #cbd5e1;">&quot;${escapeHtml(phrase)}&quot;</a>`
+            )
+            .join(''),
+          '</div>',
+          '</div>',
+          cardInnerClose,
+          '</td>',
+          '</tr>',
+        ].join('')
+      : '';
+  const warningHtml = [
+    '<tr>',
+    `<td class="email-footnote" style="padding-top:${examplePhrases.length > 0 ? 18 : 0}px;font-size:12px;line-height:18px;color:#64748b;">`,
+    cardInnerOpen,
+    'Reply to this email to send a follow-up and continue the same conversation. ',
+    'This is a shared demo account. Please avoid sending passwords, secrets, regulated data, or other sensitive information. ',
+    `<a href="${escapeHtml(UPGRADE_PLAN_URL)}" style="color:#1d4ed8;text-decoration:underline;">Upgrade your plan</a>`,
+    ' for company-grade security and private deployments.',
+    cardInnerClose,
+    '</td>',
+    '</tr>',
+  ].join('');
+  return [
+    '<!doctype html>',
+    '<html>',
+    '<head>',
+    '<meta charset="UTF-8" />',
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+    '<style>',
+    '@media (prefers-color-scheme: dark) {',
+    '  .email-bg { background: #0f172a !important; }',
+    '  .email-card { background: #111827 !important; border-color: #1e293b !important; }',
+    '  .email-title, .email-content h1, .email-content h2, .email-content h3, .email-content h4, .email-content h5, .email-content h6 { color: #f8fafc !important; }',
+    '  .email-subcopy, .email-footnote, .email-content p, .email-content li, .email-content td, .email-content th { color: #cbd5e1 !important; }',
+    '  .email-content pre { background: #020617 !important; color: #e2e8f0 !important; }',
+    '  .email-content table, .email-content th, .email-content td { border-color: #334155 !important; }',
+    '  .email-content th { background: #0f172a !important; }',
+    '  .email-content blockquote { border-left-color: #334155 !important; color: #94a3b8 !important; }',
+    '  .email-logo { filter: invert(1) !important; }',
+    '}',
+    '[data-ogsc] .email-bg { background: #0f172a !important; }',
+    '[data-ogsc] .email-card { background: #111827 !important; border-color: #1e293b !important; }',
+    '[data-ogsc] .email-title, [data-ogsc] .email-content h1, [data-ogsc] .email-content h2, [data-ogsc] .email-content h3, [data-ogsc] .email-content h4, [data-ogsc] .email-content h5, [data-ogsc] .email-content h6 { color: #f8fafc !important; }',
+    '[data-ogsc] .email-subcopy, [data-ogsc] .email-footnote, [data-ogsc] .email-content p, [data-ogsc] .email-content li, [data-ogsc] .email-content td, [data-ogsc] .email-content th { color: #cbd5e1 !important; }',
+    '[data-ogsc] .email-content pre { background: #020617 !important; color: #e2e8f0 !important; }',
+    '[data-ogsc] .email-content table, [data-ogsc] .email-content th, [data-ogsc] .email-content td { border-color: #334155 !important; }',
+    '[data-ogsc] .email-content th { background: #0f172a !important; }',
+    '[data-ogsc] .email-content blockquote { border-left-color: #334155 !important; color: #94a3b8 !important; }',
+    '[data-ogsc] .email-logo { filter: invert(1) !important; }',
+    '.email-content p{margin:0 0 16px;line-height:1.6;}',
+    '.email-content h1,.email-content h2,.email-content h3,.email-content h4,.email-content h5,.email-content h6{margin:0 0 16px;color:#0f172a;line-height:1.3;}',
+    '.email-content ul,.email-content ol{margin:0 0 16px 24px;padding:0;}',
+    '.email-content li{margin:0 0 8px;line-height:1.6;}',
+    '.email-content pre{margin:0 0 16px;padding:16px;background:#0f172a;color:#e2e8f0;border-radius:12px;overflow:auto;}',
+    '.email-content code{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,Liberation Mono,monospace;}',
+    '.email-content table{width:100%;margin:0 0 16px;border-collapse:collapse;border:1px solid #cbd5e1;}',
+    '.email-content th,.email-content td{padding:10px 12px;border:1px solid #cbd5e1;text-align:left;vertical-align:top;}',
+    '.email-content th{background:#f1f5f9;font-weight:600;}',
+    '.email-content img{max-width:100%;height:auto;border-radius:12px;}',
+    '.email-content blockquote{margin:0 0 16px;padding-left:16px;border-left:4px solid #cbd5e1;color:#475569;}',
+    '.email-content a{color:#2563eb;text-decoration:underline;}',
+    '.email-content hr{border:none;border-top:1px solid #e2e8f0;margin:24px 0;}',
+    '.email-footnote a{color:#1d4ed8 !important;}',
+    '</style>',
+    '</head>',
+    '<body class="email-bg" style="margin:0;padding:0;background:#f5f7fb;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">',
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-bg" style="padding:24px 12px;">',
+    '<tr>',
+    '<td align="center">',
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;">`,
+    '<tr>',
+    '<td align="center" style="padding-bottom:16px;">',
+    '<img src="https://app.aglit.ai/logo-icon.png" alt="Aglit" width="32" height="32" class="email-logo" style="display:block;border-radius:8px;" />',
+    '</td>',
+    '</tr>',
+    '<tr>',
+    '<td>',
+    cardRailOpen,
+    responseCardOpen,
+    '<tr>',
+    '<td style="font-size:14px;line-height:20px;color:#0f172a;padding-top:4px;">',
+    cardInnerOpen,
+    responseHeaderHtml,
+    '<div class="email-content">',
+    body,
+    '</div>',
+    cardInnerClose,
+    '</td>',
+    '</tr>',
+    actionCtaHtml,
+    '</table>',
+    cardRailClose,
+    '</td>',
+    '</tr>',
+    '<tr>',
+    '<td style="height:12px;font-size:0;line-height:0;">&nbsp;</td>',
+    '</tr>',
+    '<tr>',
+    '<td>',
+    cardRailOpen,
+    infoCardOpen,
+    examplePhraseHtml,
+    warningHtml,
+    '</table>',
+    cardRailClose,
+    '</td>',
+    '</tr>',
+    '</table>',
+    '</td>',
+    '</tr>',
+    '</table>',
+    '</body>',
+    '</html>',
+  ].join('');
+}
+
+function toBase64UrlBuffer(value: Buffer): string {
+  return value.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(value: string): Buffer {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padding = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return Buffer.from(`${normalized}${padding}`, 'base64');
+}
+
+function wrapBase64(value: string, lineLength = 76): string {
+  const chunks: string[] = [];
+  for (let index = 0; index < value.length; index += lineLength) {
+    chunks.push(value.slice(index, index + lineLength));
+  }
+  return chunks.join('\r\n');
+}
+
+function guessMimeType(name: string, explicitMimeType?: string): string {
+  const trimmedExplicit = toNonEmptyString(explicitMimeType);
+  if (trimmedExplicit) {
+    return trimmedExplicit;
+  }
+
+  const extension = path.extname(name).toLowerCase();
+  switch (extension) {
+    case '.pdf':
+      return 'application/pdf';
+    case '.csv':
+      return 'text/csv';
+    case '.txt':
+    case '.md':
+      return 'text/plain';
+    case '.json':
+      return 'application/json';
+    case '.doc':
+      return 'application/msword';
+    case '.docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case '.xls':
+      return 'application/vnd.ms-excel';
+    case '.xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case '.ppt':
+      return 'application/vnd.ms-powerpoint';
+    case '.pptx':
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.gif':
+      return 'image/gif';
+    case '.webp':
+      return 'image/webp';
+    case '.svg':
+      return 'image/svg+xml';
+    case '.zip':
+      return 'application/zip';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+function quoteMimeParameter(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function normalizeEmailRelayAttachments(
+  attachments: EmailPostOptions['attachments']
+): EmailRelayAttachment[] {
+  if (!Array.isArray(attachments)) {
+    return [];
+  }
+
+  const normalized: EmailRelayAttachment[] = [];
+  for (const attachment of attachments) {
+    if (!attachment || typeof attachment !== 'object') {
+      continue;
+    }
+    const name = toNonEmptyString(attachment.name) ?? 'attachment';
+    const url = toNonEmptyString(attachment.url) ?? undefined;
+    const localPath = toNonEmptyString(attachment.localPath) ?? undefined;
+    if (!url && !localPath) {
+      continue;
+    }
+    normalized.push({
+      name,
+      mimeType: toNonEmptyString(attachment.mimeType) ?? undefined,
+      size:
+        typeof attachment.size === 'number' && Number.isFinite(attachment.size)
+          ? attachment.size
+          : undefined,
+      ...(url ? { url } : {}),
+      ...(localPath ? { localPath } : {}),
+    });
+  }
+  return normalized;
+}
+
+function appendOutboundEmailSections(markdown: string, options?: EmailPostOptions): string {
+  const trimmedMarkdown = markdown.trim();
+  const normalizedAttachments = normalizeEmailRelayAttachments(options?.attachments);
+  const linkAttachments = normalizedAttachments.filter(
+    attachment => typeof attachment.url === 'string'
+  );
+  const sections = [trimmedMarkdown];
+
+  if (linkAttachments.length > 0) {
+    sections.push(
+      [
+        '## Shared assets',
+        ...linkAttachments.map(attachment => `- [${attachment.name}](${attachment.url})`),
+      ].join('\n')
+    );
+  }
+
+  return sections.filter(Boolean).join('\n\n').trim();
+}
+
+function appendOutboundEmailTextSections(
+  markdown: string,
+  target: EmailSessionRelayTarget,
+  options?: EmailPostOptions
+): string {
+  const sections = [appendOutboundEmailSections(markdown, options)];
+  const examplePhrases = normalizeEmailCtaPhrases(options?.examplePhrases);
+  const workspaceUrl = toNonEmptyString(options?.workspaceLink);
+
+  if (options?.auditLink) {
+    const expiryLabel = new Date(options.auditLink.expiresAt).toLocaleString('en-US', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+    sections.push(
+      [
+        'Interact with Computer',
+        `Review the full session here (valid until ${expiryLabel}):`,
+        options.auditLink.url,
+        'If this audit link has expired when you open it, we will email a fresh link to you automatically.',
+      ].join('\n')
+    );
+  }
+
+  if (workspaceUrl) {
+    sections.push(['View Workspace', workspaceUrl].join('\n'));
+  }
+
+  if (examplePhrases.length > 0) {
+    sections.push(
+      [
+        'Try asking next',
+        ...examplePhrases.map(
+          phrase =>
+            `• "${phrase}" (${buildMailtoHref(target.replyMailboxEmail ?? target.toEmail, formatReplySubject(target.subject, true), phrase)})`
+        ),
+      ].join('\n')
+    );
+  }
+
+  sections.push(
+    [
+      'Demo account notice',
+      'Reply to this email to send a follow-up and continue the same conversation.',
+      'This response came from a shared demo account. Do not send passwords, secrets, regulated data, or other sensitive information to this inbox.',
+      `Upgrade your plan for company-grade security and private deployments: ${UPGRADE_PLAN_URL}`,
+    ].join('\n')
+  );
+
+  return sections.filter(Boolean).join('\n\n').trim();
+}
+
+function extractAddressParts(value: string | null): { email: string | null; name?: string } {
+  const normalized = toNonEmptyString(value);
+  if (!normalized) {
+    return { email: null };
+  }
+  const angleMatch = normalized.match(/^(.*)<([^>]+)>$/);
+  if (angleMatch?.[2]) {
+    const email = toNonEmptyString(angleMatch[2]);
+    const name = angleMatch[1]?.trim().replace(/^"|"$/g, '');
+    return {
+      email,
+      ...(name ? { name } : {}),
+    };
+  }
+  return { email: normalized };
+}
+
+function parseHeaderMap(
+  headers: Array<{ name?: string; value?: string }> | undefined
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const header of headers ?? []) {
+    const name = toNonEmptyString(header?.name)?.toLowerCase();
+    const value = toNonEmptyString(header?.value);
+    if (name && value) {
+      map.set(name, value);
+    }
+  }
+  return map;
+}
+
+function decodeBase64Url(data: string | undefined): string {
+  if (!data) {
+    return '';
+  }
+  const normalized = data.replace(/-/g, '+').replace(/_/g, '/');
+  const padding = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return Buffer.from(`${normalized}${padding}`, 'base64').toString('utf8');
+}
+
+function stripHtmlTags(value: string): string {
+  return value
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeBodyText(value: string): string {
+  return normalizeLineEndings(value).replace(/\s+$/g, '').trim();
+}
+
+function extractAttachmentMetadata(
+  part: GmailMessagePart | undefined
+): Array<{ filename: string; mimeType?: string; attachmentId?: string }> {
+  if (!part) {
+    return [];
+  }
+
+  const attachments: Array<{ filename: string; mimeType?: string; attachmentId?: string }> = [];
+  const filename = toNonEmptyString(part.filename);
+  const attachmentId = toNonEmptyString(part.body?.attachmentId) ?? undefined;
+  const mimeType = toNonEmptyString(part.mimeType) ?? undefined;
+
+  if (filename) {
+    attachments.push({
+      filename,
+      ...(mimeType ? { mimeType } : {}),
+      ...(attachmentId ? { attachmentId } : {}),
+    });
+  }
+
+  for (const child of part.parts ?? []) {
+    attachments.push(...extractAttachmentMetadata(child));
+  }
+
+  return attachments;
+}
+
+function extractBodyText(part: GmailMessagePart | undefined): string {
+  if (!part) {
+    return '';
+  }
+  if (part.mimeType === 'text/plain') {
+    return decodeBase64Url(part.body?.data);
+  }
+  if (part.parts?.length) {
+    for (const child of part.parts) {
+      const text = extractBodyText(child);
+      if (text) {
+        return text;
+      }
+    }
+  }
+  if (part.mimeType === 'text/html') {
+    return stripHtmlTags(decodeBase64Url(part.body?.data));
+  }
+  return '';
+}
+
+function toIsoTimestamp(internalDate: string | undefined, fallback: string): string {
+  if (!internalDate) {
+    return fallback;
+  }
+  const millis = Number.parseInt(internalDate, 10);
+  if (!Number.isFinite(millis)) {
+    return fallback;
+  }
+  return new Date(millis).toISOString();
+}
+
+function buildGmailSearchQuery(trigger: EmailTrigger): string {
+  const parts = ['is:unread', '-label:sent', '-label:drafts'];
+  const from = toNonEmptyString(trigger.from);
+  const to = toNonEmptyString(trigger.to);
+  const subject = toNonEmptyString(trigger.subjectIncludes);
+  const query = toNonEmptyString(trigger.query);
+  if (from) {
+    parts.push(`from:${JSON.stringify(from)}`);
+  }
+  if (to) {
+    parts.push(`to:${JSON.stringify(to)}`);
+  }
+  if (subject) {
+    parts.push(`subject:${JSON.stringify(subject)}`);
+  }
+  if (query) {
+    parts.push(query);
+  }
+  return parts.join(' ');
+}
+
+function toBase64Url(value: string): string {
+  return Buffer.from(value, 'utf8')
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function formatReplySubject(subject: string, preserveOriginalSubject: boolean): string {
+  const trimmed = subject.trim();
+  if (!trimmed) {
+    return 'Re:';
+  }
+  if (preserveOriginalSubject) {
+    return trimmed;
+  }
+  return /^re:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
+}
+
+function stripOutboundSubjectLine(markdown: string): string {
+  const normalized = markdown.replace(/^\s*Subject:\s*[^\n]+\n+/i, '').trim();
+  return normalized.length > 0 ? normalized : markdown.trim();
+}
+
+@singleton()
+export class TaskEmailRelayService {
+  private readonly threadToSession = new Map<string, string>();
+  private readonly sessionTargets = new Map<string, EmailSessionRelayTarget>();
+  private persistedThreadIndexLoaded = false;
+
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+
+  public supportsEventType(eventType: string): boolean {
+    return EMAIL_EVENT_TYPES.has(eventType.trim().toLowerCase());
+  }
+
+  public parseInboundMessage(event: WebhookEvent): EmailInboundMessage | null {
+    const eventType = toNonEmptyString(event.eventType)?.toLowerCase();
+    if (!eventType || !this.supportsEventType(eventType)) {
+      return null;
+    }
+    const rootPayload = isRecord(event.payload) ? event.payload : null;
+    if (!rootPayload) {
+      return null;
+    }
+    const payload = isRecord(rootPayload.payload) ? rootPayload.payload : rootPayload;
+
+    const messageId = toNonEmptyString(payload.messageId);
+    const threadId = toNonEmptyString(payload.threadId);
+    const subject = toNonEmptyString(payload.subject) ?? '(No subject)';
+    const text = normalizeBodyText(
+      toNonEmptyString(payload.text) ??
+        toNonEmptyString(payload.textBody) ??
+        toNonEmptyString(payload.snippet) ??
+        ''
+    );
+    const fromEmail = toNonEmptyString(payload.fromEmail) ?? toNonEmptyString(payload.from);
+    const attachments = Array.isArray(payload.attachments)
+      ? payload.attachments
+          .filter(isRecord)
+          .map(entry => ({
+            filename: toNonEmptyString(entry.filename) ?? '',
+            mimeType: toNonEmptyString(entry.mimeType) ?? undefined,
+            attachmentId: toNonEmptyString(entry.attachmentId) ?? undefined,
+          }))
+          .filter(entry => entry.filename.length > 0)
+      : [];
+    if (!messageId || !threadId || !fromEmail) {
+      return null;
+    }
+    if (!text && !subject && attachments.length === 0) {
+      return null;
+    }
+
+    return {
+      eventType,
+      messageId,
+      threadId,
+      subject,
+      text,
+      snippet: toNonEmptyString(payload.snippet) ?? undefined,
+      attachments,
+      fromEmail,
+      fromName: toNonEmptyString(payload.fromName) ?? undefined,
+      replyToEmail:
+        toNonEmptyString(payload.replyToEmail) ?? toNonEmptyString(payload.replyTo) ?? undefined,
+      toEmails: coerceStringArray(payload.toEmails ?? payload.to),
+      ccEmails: coerceStringArray(payload.ccEmails ?? payload.cc),
+      receivedAt: toNonEmptyString(payload.receivedAt) ?? event.receivedAt,
+      internetMessageId: toNonEmptyString(payload.internetMessageId) ?? undefined,
+      references: coerceStringArray(payload.references),
+    };
+  }
+
+  public async listInboundMessages(
+    trigger: EmailTrigger,
+    processedMessageIds: string[]
+  ): Promise<EmailInboundMessage[]> {
+    const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
+      this.storageManager,
+      GMAIL_POLL_REQUIRED_SCOPES
+    );
+    if (!tokenResult.ok) {
+      throw new Error(tokenResult.message);
+    }
+    const accessToken = tokenResult.accessToken;
+
+    const query = buildGmailSearchQuery(trigger);
+    const listResponse = await this.fetchGmailJson<GmailListResponse>(
+      `/messages?q=${encodeURIComponent(query)}&maxResults=${DEFAULT_GMAIL_MAX_RESULTS}`,
+      accessToken
+    );
+
+    const seenProcessed = new Set(processedMessageIds);
+    const messages = listResponse.messages ?? [];
+    const inbound: EmailInboundMessage[] = [];
+
+    for (const message of messages) {
+      const messageId = toNonEmptyString(message.id);
+      if (!messageId || seenProcessed.has(messageId)) {
+        continue;
+      }
+      const details = await this.fetchGmailJson<GmailMessageResponse>(
+        `/messages/${encodeURIComponent(messageId)}?format=full`,
+        accessToken
+      );
+      const normalized = this.normalizeGmailMessage(details);
+      if (normalized && matchesInboundEmailTrigger(normalized, trigger)) {
+        inbound.push(normalized);
+      }
+    }
+
+    inbound.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
+    return inbound;
+  }
+
+  public toWebhookEvent(inbound: EmailInboundMessage): WebhookEvent {
+    return {
+      eventType: inbound.eventType,
+      payload: {
+        messageId: inbound.messageId,
+        threadId: inbound.threadId,
+        subject: inbound.subject,
+        text: inbound.text,
+        snippet: inbound.snippet,
+        attachments: inbound.attachments,
+        fromEmail: inbound.fromEmail,
+        fromName: inbound.fromName,
+        replyToEmail: inbound.replyToEmail,
+        toEmails: inbound.toEmails,
+        ccEmails: inbound.ccEmails,
+        receivedAt: inbound.receivedAt,
+        internetMessageId: inbound.internetMessageId,
+        references: inbound.references,
+      },
+      headers: {},
+      receivedAt: inbound.receivedAt,
+    };
+  }
+
+  public resolveSessionForInbound(inbound: Pick<EmailInboundMessage, 'threadId'>): string | null {
+    const direct = this.threadToSession.get(inbound.threadId);
+    if (direct) {
+      return direct;
+    }
+
+    this.loadPersistedThreadMappings(inbound.threadId);
+    return this.threadToSession.get(inbound.threadId) ?? null;
+  }
+
+  public bindInboundToSession(inbound: EmailInboundMessage, sessionId: string): void {
+    const trimmedSessionId = toNonEmptyString(sessionId);
+    if (!trimmedSessionId) {
+      return;
+    }
+    this.threadToSession.set(inbound.threadId, trimmedSessionId);
+    this.setSessionRelayTarget(trimmedSessionId, {
+      threadId: inbound.threadId,
+      toEmail: inbound.replyToEmail ?? inbound.fromEmail,
+      replyMailboxEmail: toNonEmptyString(inbound.toEmails[0]) ?? undefined,
+      subject: inbound.subject,
+      internetMessageId: inbound.internetMessageId,
+      references: inbound.references,
+    });
+  }
+
+  public setSessionRelayTarget(sessionId: string, target: EmailSessionRelayTarget): void {
+    const trimmedSessionId = toNonEmptyString(sessionId);
+    if (!trimmedSessionId || !target.threadId || !target.toEmail) {
+      return;
+    }
+    const existing = this.sessionTargets.get(trimmedSessionId);
+    this.sessionTargets.set(trimmedSessionId, {
+      threadId: target.threadId,
+      toEmail: target.toEmail,
+      replyMailboxEmail: target.replyMailboxEmail ?? existing?.replyMailboxEmail,
+      subject: target.subject || existing?.subject || '',
+      internetMessageId: target.internetMessageId ?? existing?.internetMessageId,
+      references: target.references.length > 0 ? target.references : (existing?.references ?? []),
+    });
+    this.persistSessionRelayTarget(trimmedSessionId);
+  }
+
+  public getSessionRelayTarget(sessionId: string): EmailSessionRelayTarget | null {
+    const trimmedSessionId = toNonEmptyString(sessionId);
+    if (!trimmedSessionId) {
+      return null;
+    }
+    const existing = this.sessionTargets.get(trimmedSessionId);
+    if (existing) {
+      return existing;
+    }
+
+    const persisted = this.loadPersistedSessionRelayTarget(trimmedSessionId);
+    if (persisted) {
+      this.sessionTargets.set(trimmedSessionId, persisted);
+      this.threadToSession.set(persisted.threadId, trimmedSessionId);
+      return persisted;
+    }
+
+    const derived = this.deriveRelayTargetFromSessionTimeline(trimmedSessionId);
+    if (derived) {
+      this.sessionTargets.set(trimmedSessionId, derived);
+      this.threadToSession.set(derived.threadId, trimmedSessionId);
+      return derived;
+    }
+
+    return null;
+  }
+
+  public transferSessionRelayTarget(fromSessionId: string, toSessionId: string): void {
+    const sourceSessionId = toNonEmptyString(fromSessionId);
+    const targetSessionId = toNonEmptyString(toSessionId);
+    if (!sourceSessionId || !targetSessionId || sourceSessionId === targetSessionId) {
+      return;
+    }
+
+    const target = this.getSessionRelayTarget(sourceSessionId);
+    if (!target) {
+      return;
+    }
+
+    this.setSessionRelayTarget(targetSessionId, target);
+  }
+
+  public buildChatPromptForInbound(
+    inbound: EmailInboundMessage,
+    taskPrompt?: string | null
+  ): string {
+    const trimmedBody = inbound.text.trim();
+    const attachmentLines =
+      inbound.attachments.length > 0
+        ? inbound.attachments.map(attachment => {
+            const detailParts = [
+              attachment.mimeType,
+              attachment.attachmentId ? `attachment id ${attachment.attachmentId}` : null,
+            ].filter((entry): entry is string => Boolean(entry));
+            return detailParts.length > 0
+              ? `- ${attachment.filename} (${detailParts.join(', ')})`
+              : `- ${attachment.filename}`;
+          })
+        : [];
+    const lines = [
+      'This request came from email.',
+      `Email thread: ${inbound.threadId}`,
+      `From: ${inbound.fromEmail}`,
+      `Subject: ${inbound.subject}`,
+      '',
+      'Email message:',
+      trimmedBody || '(No email body provided.)',
+      ...(attachmentLines.length > 0 ? ['', 'Email attachments:', ...attachmentLines] : []),
+      '',
+      'Email handling notes:',
+      '- The email content above is the authoritative thread context for this turn.',
+      '- Do not open Gmail just to reread the same thread unless you truly need information that is not already included above.',
+      '- The value after "Email thread:" is a Gmail thread ID for reply routing. It is not an RFC822 message id and must not be used in an rfc822msgid: Gmail query.',
+      '- Include the email subject, message body, and any attachment metadata when reasoning about the request.',
+      '- Do not repeat the email subject back in the reply body unless the user explicitly asks for it.',
+      '- Never start the email body with "Subject:" or another subject echo. The email system already sets the actual subject line.',
+      '- Present the answer clearly. Prefer polished formatting, strong structure, and readable sections over a plain text wall.',
+      '- When the deliverable is a document, spreadsheet, or shareable asset, default to Google Docs, Google Sheets, or Google Drive unless the user explicitly wants another format.',
+      '- Prefer shared Google Docs/Sheets/Drive assets over local office files when the result is meant to be opened, reviewed, or forwarded by the requester.',
+      '- For analytical or tabular deliverables, prefer a well-formatted Google Sheet with clear headers, readable tables, sensible ordering, and share-ready presentation quality instead of a raw spreadsheet export.',
+      '- Prefer deliverable formats that are easy to read directly from email or the browser, such as Google Docs, Google Sheets, PDF, CSV, HTML, SVG, and PNG.',
+      '- Use multimodal output when it materially improves the answer: include good tables, inline images, charts, diagrams, screenshots, and attached files when useful.',
+      '- If you generate an image or diagram, prefer a browser-readable format. SVG is excellent for diagrams and illustrations, and PNG is a good fallback for broad email compatibility.',
+      '- The audit session link, demo-account notice, and upgrade footer are added automatically by the email system. Do not search the Aglit codebase just to add or verify those footer sections.',
+      '- Unless the user explicitly asks for code or debugging help, do not inspect, modify, or reverse engineer Aglit AI itself. Focus on completing the user-facing request and replying over email.',
+      `- Before you include a Google Doc, Sheet, or Drive file in respond_to_user attachments or links, share it with ${inbound.fromEmail}.`,
+      '- Put deliverables in p1_system action=respond_to_user attachments so they show up in the UI and outbound email.',
+      '- Do not tell the user to open a local file path, file:// URL, localhost URL, or other machine-local artifact. If a file matters, include it in respond_to_user attachments instead.',
+      '- If an image should be part of the answer, render it inline in the response when possible and also attach it when the user may need the file itself.',
+      '- When you are done, call p1_system action=respond_to_user exactly once so the reply is sent back on the same email thread.',
+    ];
+    const taskPromptText = toNonEmptyString(taskPrompt);
+    if (taskPromptText) {
+      lines.push('', 'Task instructions:', taskPromptText);
+    }
+    return lines.join('\n');
+  }
+
+  public async postSessionMessage(
+    sessionId: string,
+    markdown: string,
+    options?: EmailPostOptions
+  ): Promise<EmailPostResult> {
+    const target = this.getSessionRelayTarget(sessionId);
+    if (!target) {
+      return { sent: false, reason: 'no_target' };
+    }
+    return this.postMessage(target, markdown, options);
+  }
+
+  public async postMessage(
+    target: EmailSessionRelayTarget,
+    markdown: string,
+    options?: EmailPostOptions
+  ): Promise<EmailPostResult> {
+    const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
+      this.storageManager,
+      GMAIL_SEND_REQUIRED_SCOPES
+    );
+    if (!tokenResult.ok) {
+      return { sent: false, reason: 'auth_missing', error: tokenResult.message };
+    }
+    const accessToken = tokenResult.accessToken;
+
+    const normalizedMarkdown = stripOutboundSubjectLine(markdown);
+    const finalMarkdown = appendOutboundEmailSections(normalizedMarkdown, options);
+    const normalizedAttachments = normalizeEmailRelayAttachments(options?.attachments);
+    const fileAttachments = normalizedAttachments.filter(
+      attachment => typeof attachment.localPath === 'string'
+    );
+    const senderEmail = await this.getActiveGoogleSenderEmail();
+    const senderDisplayName = toNonEmptyString(options?.agentName);
+    const fromHeader =
+      senderEmail && senderDisplayName
+        ? `${quoteMimeDisplayName(`${senderDisplayName} (${senderEmail})`)} <${sanitizeMimeHeaderValue(senderEmail)}>`
+        : senderEmail
+          ? sanitizeMimeHeaderValue(senderEmail)
+          : null;
+    const text = markdownToEmailText(
+      appendOutboundEmailTextSections(normalizedMarkdown, target, options)
+    );
+    const html = markdownToEmailHtml(finalMarkdown, target, options);
+    const boundary = `aglit-boundary-${Math.random().toString(36).slice(2, 10)}`;
+    const alternativeBoundary = `aglit-alt-${Math.random().toString(36).slice(2, 10)}`;
+    const references = Array.from(
+      new Set([
+        ...(target.references ?? []),
+        ...(target.internetMessageId ? [target.internetMessageId] : []),
+      ])
+    );
+    const mimeLines = [
+      ...(fromHeader ? [`From: ${fromHeader}`] : []),
+      `To: ${target.toEmail}`,
+      `Subject: ${formatReplySubject(
+        target.subject,
+        Boolean(target.threadId || target.internetMessageId || target.references.length > 0)
+      )}`,
+      'MIME-Version: 1.0',
+      `Content-Type: ${fileAttachments.length > 0 ? 'multipart/mixed' : 'multipart/alternative'}; boundary="${boundary}"`,
+      ...(target.internetMessageId ? [`In-Reply-To: ${target.internetMessageId}`] : []),
+      ...(references.length > 0 ? [`References: ${references.join(' ')}`] : []),
+      '',
+    ];
+
+    if (fileAttachments.length > 0) {
+      mimeLines.push(
+        `--${boundary}`,
+        `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`,
+        '',
+        `--${alternativeBoundary}`,
+        'Content-Type: text/plain; charset="UTF-8"',
+        'Content-Transfer-Encoding: 7bit',
+        '',
+        text || ' ',
+        '',
+        `--${alternativeBoundary}`,
+        'Content-Type: text/html; charset="UTF-8"',
+        'Content-Transfer-Encoding: 7bit',
+        '',
+        html,
+        '',
+        `--${alternativeBoundary}--`,
+        ''
+      );
+
+      for (const attachment of fileAttachments) {
+        const filePath = attachment.localPath!;
+        if (!fs.existsSync(filePath)) {
+          continue;
+        }
+        const encodedName = quoteMimeParameter(attachment.name);
+        const mimeType = guessMimeType(attachment.name, attachment.mimeType);
+        const fileBase64 = wrapBase64(fs.readFileSync(filePath).toString('base64'));
+        mimeLines.push(
+          `--${boundary}`,
+          `Content-Type: ${mimeType}; name=${encodedName}`,
+          'Content-Transfer-Encoding: base64',
+          `Content-Disposition: attachment; filename=${encodedName}`,
+          '',
+          fileBase64,
+          ''
+        );
+      }
+    } else {
+      mimeLines.push(
+        `--${boundary}`,
+        'Content-Type: text/plain; charset="UTF-8"',
+        'Content-Transfer-Encoding: 7bit',
+        '',
+        text || ' ',
+        '',
+        `--${boundary}`,
+        'Content-Type: text/html; charset="UTF-8"',
+        'Content-Transfer-Encoding: 7bit',
+        '',
+        html,
+        ''
+      );
+    }
+
+    mimeLines.push(`--${boundary}--`, '');
+
+    const sendRequest = async (body: GmailSendRequestBody): Promise<Response> =>
+      fetch(`${GMAIL_API_BASE_URL}/messages/send`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+        body: JSON.stringify(body),
+      });
+
+    const requestBody: GmailSendRequestBody = {
+      raw: toBase64Url(mimeLines.join('\r\n')),
+      ...(target.threadId ? { threadId: target.threadId } : {}),
+    };
+
+    let response: Response;
+    try {
+      response = await sendRequest(requestBody);
+    } catch (error) {
+      return {
+        sent: false,
+        reason: 'network_error',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      if (shouldRetryWithoutThreadId(response.status, body, requestBody.threadId)) {
+        try {
+          response = await sendRequest({ raw: requestBody.raw });
+        } catch (error) {
+          return {
+            sent: false,
+            reason: 'network_error',
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+        if (response.ok) {
+          return { sent: true };
+        }
+      }
+      return {
+        sent: false,
+        reason: 'http_error',
+        statusCode: response.status,
+        error: body || `Gmail HTTP ${response.status}`,
+      };
+    }
+
+    return { sent: true };
+  }
+
+  private async getActiveGoogleSenderEmail(): Promise<string | null> {
+    try {
+      const unifiedStorage = await this.storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+      if (!unifiedStorage?.userSessions) {
+        return null;
+      }
+
+      const session = Object.values(unifiedStorage.userSessions)
+        .filter(
+          candidate =>
+            candidate.session.isActive &&
+            normalizePublicApiRefreshProvider(candidate.user.provider) === 'google'
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.session.lastActivity).getTime() - new Date(a.session.lastActivity).getTime()
+        )[0];
+
+      return normalizeEmailAddress(session?.user?.email) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async createAuditLink(
+    agentId: string,
+    sessionId: string,
+    options?: {
+      workspaceUrl?: string | null;
+    }
+  ): Promise<EmailAuditLink | null> {
+    const trimmedAgentId = toNonEmptyString(agentId);
+    const trimmedSessionId = toNonEmptyString(sessionId);
+    const target = trimmedSessionId ? this.getSessionRelayTarget(trimmedSessionId) : null;
+    if (!trimmedAgentId || !trimmedSessionId || !target) {
+      return null;
+    }
+
+    let remoteAccessService: RemoteAccessService;
+    try {
+      remoteAccessService = container.resolve(RemoteAccessService);
+    } catch {
+      return null;
+    }
+
+    const workspaceUrl =
+      toNonEmptyString(options?.workspaceUrl) ??
+      (await this.createWorkspaceLink(trimmedAgentId).catch(() => null));
+    const chatConfig = await remoteAccessService.getChatConfig(trimmedAgentId).catch(() => null);
+    const publicChatUrl =
+      chatConfig && typeof chatConfig.remotePublicChatUrl === 'string'
+        ? chatConfig.remotePublicChatUrl.trim()
+        : '';
+    const fallbackPublicChatUrl = `${APP_BASE_URL}/agents/${encodeURIComponent(trimmedAgentId)}/chats/${encodeURIComponent(trimmedSessionId)}`;
+    const effectivePublicChatUrl = workspaceUrl || publicChatUrl || fallbackPublicChatUrl;
+
+    const expiresAtMs = Date.now() + PUBLIC_CHAT_SESSION_TTL_MS;
+    const publicChatSession = remoteAccessService.createPublicChatEmailSession(
+      trimmedAgentId,
+      target.toEmail,
+      { ttlMs: PUBLIC_CHAT_SESSION_TTL_MS }
+    );
+    const sessionOwnerToken = remoteAccessService.createPublicChatSessionOwner(
+      trimmedAgentId,
+      trimmedSessionId
+    );
+    const refreshToken = this.createAuditRefreshToken({
+      agentId: trimmedAgentId,
+      sessionId: trimmedSessionId,
+      recipientEmail: target.toEmail,
+      expiresAt: expiresAtMs,
+    });
+    if (!refreshToken) {
+      return null;
+    }
+
+    const url = new URL(effectivePublicChatUrl);
+    url.searchParams.set('sessionId', trimmedSessionId);
+    url.searchParams.set('publicChatSessionId', publicChatSession.sessionId);
+    url.searchParams.set('sessionOwnerToken', sessionOwnerToken);
+    url.searchParams.set('audit', '1');
+    url.searchParams.set(AUDIT_LINK_QUERY_PARAM, refreshToken);
+
+    return {
+      url: url.toString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      recipientEmail: target.toEmail,
+      sessionId: trimmedSessionId,
+      agentId: trimmedAgentId,
+      refreshToken,
+    };
+  }
+
+  public async createWorkspaceLink(
+    agentId: string,
+    options?: { runtimePath?: boolean }
+  ): Promise<string | null> {
+    const trimmedAgentId = toNonEmptyString(agentId);
+    if (!trimmedAgentId) {
+      return null;
+    }
+    const deviceId = getDeviceId();
+
+    try {
+      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+      const managedAgent = snapshot.agents.find(entry => entry.id === trimmedAgentId);
+      if (managedAgent?.source?.workspaceId) {
+        return buildWorkspaceLink(
+          managedAgent.source.workspaceId,
+          managedAgent.source.slug,
+          managedAgent.source.companyId,
+          {
+            deviceId,
+            runtimePath: options?.runtimePath === true,
+          }
+        );
+      }
+
+      const reference = snapshot.references.find(
+        entry => toNonEmptyString(entry.primaryAssistantAgentId) === trimmedAgentId
+      );
+      if (reference?.id) {
+        let fallbackSlug: string | undefined;
+        let fallbackCompanyId: string | undefined;
+        try {
+          const agentManagementService = container.resolve(AgentManagementService);
+          const liveAgent = await agentManagementService.getAgent(trimmedAgentId, {
+            skipProviderHydration: true,
+          });
+          const liveAgentRecord =
+            liveAgent && typeof liveAgent === 'object'
+              ? (liveAgent as unknown as Record<string, unknown>)
+              : null;
+          const managedSource =
+            liveAgentRecord?.managedSource && typeof liveAgentRecord.managedSource === 'object'
+              ? (liveAgentRecord.managedSource as Record<string, unknown>)
+              : null;
+          fallbackSlug = toNonEmptyString(managedSource?.slug) ?? undefined;
+          fallbackCompanyId = toNonEmptyString(managedSource?.companyId) ?? undefined;
+        } catch {
+          // Best effort only.
+        }
+
+        return buildWorkspaceLink(
+          reference.id,
+          reference.slug || fallbackSlug,
+          reference.companyId || fallbackCompanyId,
+          {
+            deviceId,
+            runtimePath: options?.runtimePath === true,
+          }
+        );
+      }
+    } catch {
+      return null;
+    }
+
+    return null;
+  }
+
+  public validateAuditRefreshToken(token: string): AuditRefreshTokenPayload | null {
+    const trimmedToken = toNonEmptyString(token);
+    if (!trimmedToken) {
+      return null;
+    }
+
+    const [encodedPayload, encodedSignature] = trimmedToken.split('.');
+    if (!encodedPayload || !encodedSignature) {
+      return null;
+    }
+
+    const secret = this.getAuditSigningSecret();
+    if (!secret) {
+      return null;
+    }
+
+    const expectedSignature = crypto.createHmac('sha256', secret).update(encodedPayload).digest();
+    const actualSignature = fromBase64Url(encodedSignature);
+    if (
+      expectedSignature.length !== actualSignature.length ||
+      !crypto.timingSafeEqual(expectedSignature, actualSignature)
+    ) {
+      return null;
+    }
+
+    try {
+      const payload = JSON.parse(
+        fromBase64Url(encodedPayload).toString('utf8')
+      ) as Partial<AuditRefreshTokenPayload>;
+      const agentId = toNonEmptyString(payload.agentId);
+      const sessionId = toNonEmptyString(payload.sessionId);
+      const recipientEmail = normalizeEmailAddress(payload.recipientEmail);
+      const expiresAt =
+        typeof payload.expiresAt === 'number' && Number.isFinite(payload.expiresAt)
+          ? payload.expiresAt
+          : NaN;
+      if (!agentId || !sessionId || !recipientEmail || !Number.isFinite(expiresAt)) {
+        return null;
+      }
+      if (expiresAt <= Date.now()) {
+        return null;
+      }
+      return {
+        agentId,
+        sessionId,
+        recipientEmail,
+        expiresAt,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  public async sendFreshAuditLink(
+    agentId: string,
+    sessionId: string,
+    token: string
+  ): Promise<boolean> {
+    const payload = this.validateAuditRefreshToken(token);
+    const trimmedAgentId = toNonEmptyString(agentId);
+    const trimmedSessionId = toNonEmptyString(sessionId);
+    if (
+      !payload ||
+      !trimmedAgentId ||
+      !trimmedSessionId ||
+      payload.agentId !== trimmedAgentId ||
+      payload.sessionId !== trimmedSessionId
+    ) {
+      return false;
+    }
+
+    const target = this.getSessionRelayTarget(trimmedSessionId);
+    if (!target || target.toEmail !== payload.recipientEmail) {
+      return false;
+    }
+
+    const auditLink = await this.createAuditLink(trimmedAgentId, trimmedSessionId);
+    if (!auditLink) {
+      return false;
+    }
+
+    const result = await this.postMessage(
+      target,
+      'Your previous audit link expired, so here is a fresh one.',
+      { auditLink }
+    );
+    return result.sent;
+  }
+
+  private async fetchGmailJson<T>(resourcePath: string, accessToken: string): Promise<T> {
+    const response = await fetch(`${GMAIL_API_BASE_URL}${resourcePath}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (!response.ok) {
+      throw new Error(`Gmail API request failed (${response.status}): ${await response.text()}`);
+    }
+    return (await response.json()) as T;
+  }
+
+  private normalizeGmailMessage(message: GmailMessageResponse): EmailInboundMessage | null {
+    const messageId = toNonEmptyString(message.id);
+    const threadId = toNonEmptyString(message.threadId);
+    if (!messageId || !threadId) {
+      return null;
+    }
+
+    const headers = parseHeaderMap(message.payload?.headers);
+    const fromHeader = headers.get('from') ?? null;
+    const replyToHeader = headers.get('reply-to') ?? null;
+    const subject = headers.get('subject') ?? '(No subject)';
+    const bodyText = normalizeBodyText(
+      extractBodyText(message.payload) || toNonEmptyString(message.snippet) || ''
+    );
+    const attachments = extractAttachmentMetadata(message.payload);
+    const from = extractAddressParts(fromHeader);
+    const replyTo = extractAddressParts(replyToHeader);
+    if (!from.email) {
+      return null;
+    }
+    if (!bodyText && !subject && attachments.length === 0) {
+      return null;
+    }
+
+    const toEmails = (headers.get('to') ?? '')
+      .split(',')
+      .map(entry => extractAddressParts(entry).email)
+      .filter((entry): entry is string => Boolean(entry));
+    const ccEmails = (headers.get('cc') ?? '')
+      .split(',')
+      .map(entry => extractAddressParts(entry).email)
+      .filter((entry): entry is string => Boolean(entry));
+    const references = (headers.get('references') ?? '')
+      .split(/\s+/)
+      .map(entry => entry.trim())
+      .filter(Boolean);
+
+    return {
+      eventType: 'gmail.message_received',
+      messageId,
+      threadId,
+      subject,
+      text: bodyText,
+      snippet: toNonEmptyString(message.snippet) ?? undefined,
+      attachments,
+      fromEmail: from.email,
+      fromName: from.name,
+      replyToEmail: replyTo.email ?? undefined,
+      toEmails,
+      ccEmails,
+      receivedAt: toIsoTimestamp(message.internalDate, new Date().toISOString()),
+      internetMessageId: headers.get('message-id') ?? undefined,
+      references,
+    };
+  }
+
+  private persistSessionRelayTarget(sessionId: string): void {
+    const target = this.sessionTargets.get(sessionId);
+    if (!target) {
+      return;
+    }
+
+    const filePath = this.resolveRelayTargetFilePath(sessionId, true);
+    if (!filePath) {
+      return;
+    }
+
+    try {
+      fs.writeFileSync(filePath, JSON.stringify(target, null, 2), 'utf8');
+    } catch {
+      // Best-effort persistence only; in-memory state still covers the active process.
+    }
+  }
+
+  private loadPersistedSessionRelayTarget(sessionId: string): EmailSessionRelayTarget | null {
+    const filePath = this.resolveRelayTargetFilePath(sessionId, false);
+    if (!filePath) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(filePath, 'utf8')
+      ) as Partial<EmailSessionRelayTarget>;
+      const threadId = toNonEmptyString(parsed.threadId);
+      const toEmail = toNonEmptyString(parsed.toEmail);
+      const subject = toNonEmptyString(parsed.subject) ?? '';
+      if (!threadId || !toEmail) {
+        return null;
+      }
+      return {
+        threadId,
+        toEmail,
+        replyMailboxEmail: toNonEmptyString(parsed.replyMailboxEmail) ?? undefined,
+        subject,
+        internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
+        references: coerceStringArray(parsed.references),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private loadPersistedThreadMappings(threadId?: string): void {
+    if (!threadId && this.persistedThreadIndexLoaded) {
+      return;
+    }
+
+    const userDataPath =
+      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
+        ? ((this.storageManager as any).userDataPath as string)
+        : '';
+    if (!userDataPath) {
+      return;
+    }
+
+    const agentsDir = path.join(userDataPath, 'agents');
+    if (!fs.existsSync(agentsDir)) {
+      return;
+    }
+
+    const requestedThreadId = toNonEmptyString(threadId);
+    const latestByThread = new Map<
+      string,
+      { sessionId: string; target: EmailSessionRelayTarget; mtimeMs: number }
+    >();
+
+    for (const agentEntry of fs.readdirSync(agentsDir)) {
+      const sessionsDir = path.join(agentsDir, agentEntry, 'sessions');
+      if (!fs.existsSync(sessionsDir)) {
+        continue;
+      }
+
+      for (const sessionEntry of fs.readdirSync(sessionsDir)) {
+        const filePath = path.join(sessionsDir, sessionEntry, EMAIL_RELAY_TARGET_FILENAME);
+        if (!fs.existsSync(filePath)) {
+          continue;
+        }
+
+        try {
+          const parsed = JSON.parse(
+            fs.readFileSync(filePath, 'utf8')
+          ) as Partial<EmailSessionRelayTarget>;
+          const persistedThreadId = toNonEmptyString(parsed.threadId);
+          const toEmail = toNonEmptyString(parsed.toEmail);
+          if (!persistedThreadId || !toEmail) {
+            continue;
+          }
+          if (requestedThreadId && persistedThreadId !== requestedThreadId) {
+            continue;
+          }
+
+          const target: EmailSessionRelayTarget = {
+            threadId: persistedThreadId,
+            toEmail,
+            replyMailboxEmail: toNonEmptyString(parsed.replyMailboxEmail) ?? undefined,
+            subject: toNonEmptyString(parsed.subject) ?? '',
+            internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
+            references: coerceStringArray(parsed.references),
+          };
+          const mtimeMs = fs.statSync(filePath).mtimeMs;
+          const existing = latestByThread.get(persistedThreadId);
+          if (!existing || existing.mtimeMs <= mtimeMs) {
+            latestByThread.set(persistedThreadId, {
+              sessionId: sessionEntry,
+              target,
+              mtimeMs,
+            });
+          }
+        } catch {
+          continue;
+        }
+      }
+    }
+
+    for (const [persistedThreadId, entry] of latestByThread.entries()) {
+      this.threadToSession.set(persistedThreadId, entry.sessionId);
+      this.sessionTargets.set(entry.sessionId, entry.target);
+    }
+
+    if (!requestedThreadId) {
+      this.persistedThreadIndexLoaded = true;
+    }
+  }
+
+  private resolveRelayTargetFilePath(sessionId: string, createDirectory: boolean): string | null {
+    const sessionDir = this.findSessionDirectory(sessionId, createDirectory);
+    if (!sessionDir) {
+      return null;
+    }
+    return path.join(sessionDir, EMAIL_RELAY_TARGET_FILENAME);
+  }
+
+  private findSessionDirectory(sessionId: string, createDirectory: boolean): string | null {
+    const userDataPath =
+      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
+        ? ((this.storageManager as any).userDataPath as string)
+        : '';
+    if (!userDataPath) {
+      return null;
+    }
+
+    const agentsDir = path.join(userDataPath, 'agents');
+    if (!fs.existsSync(agentsDir)) {
+      return null;
+    }
+
+    for (const agentEntry of fs.readdirSync(agentsDir)) {
+      const sessionDir = path.join(agentsDir, agentEntry, 'sessions', sessionId);
+      if (fs.existsSync(sessionDir)) {
+        return sessionDir;
+      }
+    }
+
+    if (createDirectory) {
+      const fallbackDir = path.join(agentsDir, 'root-agent', 'sessions', sessionId);
+      try {
+        fs.mkdirSync(fallbackDir, { recursive: true });
+        return fallbackDir;
+      } catch {
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  private deriveRelayTargetFromSessionTimeline(sessionId: string): EmailSessionRelayTarget | null {
+    const sessionDir = this.findSessionDirectory(sessionId, false);
+    if (!sessionDir) {
+      return null;
+    }
+
+    const timelinePath = path.join(sessionDir, 'timeline', 'chunk-000000.jsonl');
+    if (!fs.existsSync(timelinePath)) {
+      return null;
+    }
+
+    try {
+      const [firstLine] = fs.readFileSync(timelinePath, 'utf8').split('\n').filter(Boolean);
+      if (!firstLine) {
+        return null;
+      }
+      const entry = JSON.parse(firstLine) as { content?: unknown };
+      const content = typeof entry.content === 'string' ? entry.content : '';
+      if (!content) {
+        return null;
+      }
+
+      const threadId = content.match(/Email thread:\s*([^\n]+)/)?.[1]?.trim();
+      const toEmail =
+        content.match(/Reply-To:\s*([^\n]+)/)?.[1]?.trim() ||
+        content.match(/From:\s*([^\n]+)/)?.[1]?.trim();
+      const subject = content.match(/Subject:\s*([^\n]+)/)?.[1]?.trim() ?? '';
+
+      if (!threadId || !toEmail) {
+        return null;
+      }
+
+      return {
+        threadId,
+        toEmail,
+        replyMailboxEmail: undefined,
+        subject,
+        references: [],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private createAuditRefreshToken(payload: AuditRefreshTokenPayload): string | null {
+    const secret = this.getAuditSigningSecret();
+    if (!secret) {
+      return null;
+    }
+
+    const encodedPayload = toBase64UrlBuffer(Buffer.from(JSON.stringify(payload), 'utf8'));
+    const signature = crypto.createHmac('sha256', secret).update(encodedPayload).digest();
+    return `${encodedPayload}.${toBase64UrlBuffer(signature)}`;
+  }
+
+  private getAuditSigningSecret(): Buffer | null {
+    const secretPath = this.resolveAuditSecretPath();
+    if (!secretPath) {
+      return null;
+    }
+
+    try {
+      if (fs.existsSync(secretPath)) {
+        return fs.readFileSync(secretPath);
+      }
+
+      fs.mkdirSync(path.dirname(secretPath), { recursive: true });
+      const secret = crypto.randomBytes(32);
+      fs.writeFileSync(secretPath, secret);
+      return secret;
+    } catch {
+      return null;
+    }
+  }
+
+  private resolveAuditSecretPath(): string | null {
+    const userDataPath =
+      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
+        ? ((this.storageManager as any).userDataPath as string)
+        : '';
+    if (!userDataPath) {
+      return null;
+    }
+    return path.join(userDataPath, 'security', EMAIL_AUDIT_SECRET_FILENAME);
+  }
+}

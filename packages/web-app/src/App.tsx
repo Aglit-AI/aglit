@@ -164,7 +164,10 @@ const resolveWorkspaceRuntimeBridgeOrigin = (): string => {
   if (typeof window === 'undefined') {
     return APP_CANONICAL_BASE_URL;
   }
-  return window.location.origin;
+  if (isAppHost()) {
+    return window.location.origin;
+  }
+  return APP_CANONICAL_BASE_URL;
 };
 
 function AnalyticsListener() {

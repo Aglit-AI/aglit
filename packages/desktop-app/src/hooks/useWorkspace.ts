@@ -50,6 +50,8 @@ type CompanyRoleRecord = {
 
 let lastLoadedWorkspaceReferencesCache: AglitReferenceSummary[] | null = null;
 const lastResolvedWorkspaceCache = new Map<string, AglitWorkspace>();
+const REMOTE_TUNNEL_RETRY_MAX_ATTEMPTS = 4;
+const REMOTE_TUNNEL_RETRY_DELAY_MS = 1200;
 
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -674,6 +676,62 @@ const appendScopeFilterSearchParams = (
   }
 };
 
+const isTunnelBootstrapResponse = async (response: Response): Promise<boolean> => {
+  if (response.status !== 404 && response.status !== 502 && response.status !== 504) {
+    return false;
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  const responseText = await response.text().catch(() => '');
+  if (!responseText.trim()) {
+    return false;
+  }
+
+  if (contentType.includes('application/json')) {
+    try {
+      const payload = JSON.parse(responseText) as { error?: unknown; message?: unknown };
+      return (
+        typeof payload.error === 'string' &&
+        payload.error.trim().toLowerCase() === 'tunnel_unreachable'
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  return responseText.toLowerCase().includes('remote tunnel not ready yet');
+};
+
+const waitForRemoteTunnelRetry = async (attempt: number): Promise<void> => {
+  const multiplier = Math.max(1, attempt);
+  await new Promise(resolve => {
+    window.setTimeout(resolve, REMOTE_TUNNEL_RETRY_DELAY_MS * multiplier);
+  });
+};
+
+const fetchDirectRemoteJsonWithRetry = async (
+  targetUrl: string,
+  options: RequestInit,
+  attempt = 0
+): Promise<unknown | null> => {
+  try {
+    const response = await fetch(targetUrl, options);
+    if (!response.ok) {
+      if (
+        attempt < REMOTE_TUNNEL_RETRY_MAX_ATTEMPTS &&
+        (await isTunnelBootstrapResponse(response))
+      ) {
+        await waitForRemoteTunnelRetry(attempt + 1);
+        return fetchDirectRemoteJsonWithRetry(targetUrl, options, attempt + 1);
+      }
+      return null;
+    }
+    return response.json().catch(() => null);
+  } catch {
+    return null;
+  }
+};
+
 const loadDirectRemoteReferences = async (
   filters: ReferenceScopeFilterPayload = {}
 ): Promise<AglitReferenceSummary[] | null> => {
@@ -699,22 +757,19 @@ const loadDirectRemoteReferences = async (
   }
 
   for (const targetUrl of candidateUrls) {
-    try {
-      const response = await fetch(targetUrl, {
+    const payload = (await fetchDirectRemoteJsonWithRetry(
+      targetUrl,
+      {
         method: 'GET',
         headers: getDirectRemoteFetchHeaders(),
         credentials: 'include',
-      });
-
-      if (!response.ok) {
-        continue;
-      }
-
-      const payload = (await response.json().catch(() => null)) as AglitReferencesResponse | null;
-      return normalizeReferences(payload?.references);
-    } catch {
+      },
+      0
+    )) as AglitReferencesResponse | null;
+    if (!payload) {
       continue;
     }
+    return normalizeReferences(payload?.references);
   }
 
   return null;
@@ -776,24 +831,23 @@ const loadDirectRemoteCompanyRoles = async (): Promise<CompanyRoleRecord[] | nul
   for (const rolePath of rolePaths) {
     const candidateUrls = buildRemotePublicApiCandidateUrls(rolePath);
     for (const targetUrl of candidateUrls) {
-      try {
-        const response = await fetch(targetUrl, {
+      const payload = (await fetchDirectRemoteJsonWithRetry(
+        targetUrl,
+        {
           method: 'GET',
           headers: getDirectRemoteFetchHeaders(),
           credentials: 'include',
-        });
-        if (!response.ok) {
-          continue;
-        }
-        sawSuccessfulResponse = true;
-        const payload = (await response.json().catch(() => null)) as {
-          success?: boolean;
-          roles?: unknown;
-        } | null;
-        return normalizeCompanyRoles(payload?.roles);
-      } catch {
+        },
+        0
+      )) as {
+        success?: boolean;
+        roles?: unknown;
+      } | null;
+      if (!payload) {
         continue;
       }
+      sawSuccessfulResponse = true;
+      return normalizeCompanyRoles(payload?.roles);
     }
   }
 
@@ -805,6 +859,8 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const activeAccessActivationToken =
+    typeof activeAccess?.activatedAt === 'number' ? activeAccess.activatedAt : null;
   const selectedWorkspaceId = useSelectedWorkspaceStore(state => state.selectedWorkspaceId);
   const sourceMode = useSelectedWorkspaceStore(state => state.sourceMode);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
@@ -964,6 +1020,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       cancelled = true;
     };
   }, [
+    activeAccessActivationToken,
     activeAccess?.workspaceId,
     activeAccess?.companyId,
     activeAccess?.organizationId,

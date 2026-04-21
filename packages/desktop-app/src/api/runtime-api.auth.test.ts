@@ -2,7 +2,7 @@ import { jest } from '@jest/globals';
 
 jest.mock('../config/api', () => ({
   getApiBaseUrl: () => 'https://example.com',
-  getPublicRuntimeApiKey: () => null,
+  getPublicRuntimeApiKey: jest.fn(() => 'sk_test_public'),
   getPublicChatAuthSessionId: jest.fn(() => null),
   getPublicChatSessionOwnerToken: () => null,
   getRemoteDeviceId: () => new URLSearchParams(window.location.search).get('deviceId'),
@@ -31,9 +31,15 @@ jest.mock('../utils/symmetricCrypto', () => ({
 }));
 
 import { RuntimeAPI } from './runtime-api';
-import { getPublicChatAuthSessionId, setPublicChatAuthSessionId } from '../config/api';
+import {
+  getPublicChatAuthSessionId,
+  getPublicRuntimeApiKey,
+  setPublicChatAuthSessionId,
+} from '../config/api';
 import {
   decryptBody,
+  encryptBody,
+  getSigningHeaders,
   hasCryptoKey,
   isEncryptedPayload,
   storeApiKey,
@@ -350,6 +356,7 @@ describe('RuntimeAPI.getChat', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
+    (window as any).__REMOTE_CHAT_SCOPE__ = undefined;
     window.history.replaceState(
       {},
       '',
@@ -360,9 +367,13 @@ describe('RuntimeAPI.getChat', () => {
     (hasCryptoKey as jest.Mock).mockResolvedValue(false);
     (isEncryptedPayload as jest.Mock).mockReturnValue(false);
     (decryptBody as jest.Mock).mockReset();
+    (encryptBody as jest.Mock).mockReset();
+    (getSigningHeaders as jest.Mock).mockReset();
+    (getPublicRuntimeApiKey as jest.Mock).mockReturnValue('sk_test_public');
   });
 
   test('public-remote: decrypts workspace chat payloads with the request auth session id', async () => {
+    window.history.replaceState({}, '', '/remote-access/public');
     (getPublicChatAuthSessionId as jest.Mock).mockReturnValue('public-session-old');
     (hasCryptoKey as jest.Mock).mockResolvedValue(true);
     (isEncryptedPayload as jest.Mock).mockReturnValue(true);
@@ -394,6 +405,56 @@ describe('RuntimeAPI.getChat', () => {
       'public-session-new',
       expect.objectContaining({ _aglitEncrypted: true })
     );
+  });
+
+  test('public-remote: workspace chat polling uses stable workspace session header', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123'
+    );
+    (getPublicChatAuthSessionId as jest.Mock).mockReturnValue('public-session-rotating');
+    (hasCryptoKey as jest.Mock).mockResolvedValue(false);
+    (isEncryptedPayload as jest.Mock).mockReturnValue(false);
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { success: true, conversation: { id: 'session-123', messages: [] } },
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'workspace-agent-1' });
+    await api.getChat('session-123');
+
+    const [, options] = (global.fetch as jest.Mock).mock.calls.at(-1) ?? [];
+    expect(options?.headers?.['x-aglit-public-chat-session']).toBe('workspace:ws_demo_123');
+    expect(options?.headers?.['x-aglit-session-owner']).toBeUndefined();
+  });
+
+  test('public-remote: workspace desktop start uses stable workspace auth contract', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123'
+    );
+    (getPublicChatAuthSessionId as jest.Mock).mockReturnValue('public-session-rotating');
+    (hasCryptoKey as jest.Mock).mockResolvedValue(true);
+    (isEncryptedPayload as jest.Mock).mockReturnValue(false);
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'workspace-agent-1' });
+    const headers = await api.getRequestHeaders(
+      'POST',
+      { displayId: 1, streamTransport: 'webrtc' },
+      {
+        sessionId: 'session-123',
+        path: '/chats/session-123/live-streams/desktop/start',
+      }
+    );
+
+    expect(headers['x-aglit-public-chat-session']).toBe('workspace:ws_demo_123');
+    expect(headers['x-api-key']).toBe('sk_test_public');
+    expect(headers['x-aglit-session-owner']).toBeUndefined();
+    expect(getSigningHeaders).not.toHaveBeenCalled();
+    expect(encryptBody).not.toHaveBeenCalled();
   });
 });
 

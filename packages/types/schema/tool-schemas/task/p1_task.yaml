@@ -10,6 +10,7 @@ p1_task:
         oneOf:
           - $ref: "#/$defs/TimeBasedTrigger"
           - $ref: "#/$defs/WebhookTrigger"
+          - $ref: "#/$defs/EmailTrigger"
           - $ref: "#/$defs/ScenarioTrigger"
       TimeBasedTrigger:
         type: object
@@ -73,6 +74,46 @@ p1_task:
           eventType:
             type: string
             description: Event type.
+      EmailTrigger:
+        type: object
+        additionalProperties: false
+        required:
+          - type
+          - provider
+        properties:
+          type:
+            type: string
+            enum:
+              - email
+            description: Type.
+          provider:
+            type: string
+            enum:
+              - gmail
+            default: gmail
+            description: Email provider.
+          from:
+            type: string
+            description: Optional sender email filter.
+          to:
+            type: string
+            description: Optional recipient email filter.
+          allowedFromEmailPatterns:
+            type: array
+            description: Optional sender email allowlist patterns. Supports exact emails and wildcard domain patterns like "*@company.com".
+            items:
+              type: string
+          allowedToEmailPatterns:
+            type: array
+            description: Optional recipient email allowlist patterns. Supports exact emails and wildcard domain patterns like "*@company.com".
+            items:
+              type: string
+          subjectIncludes:
+            type: string
+            description: Optional subject substring filter.
+          query:
+            type: string
+            description: Optional raw Gmail search query appended to the generated filters.
       ScenarioTrigger:
         type: object
         additionalProperties: false

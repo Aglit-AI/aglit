@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { delay, inject, singleton } from 'tsyringe';
 
 import type { VisualFrame } from '@aglit-ai/types';
 import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
@@ -34,7 +34,7 @@ export class CameraCaptureService {
 
   constructor(
     @inject('StorageManager') private readonly storageManager: FileStorageManager,
-    @inject(LiveStreamControllerService)
+    @inject(delay(() => LiveStreamControllerService))
     private readonly liveStreamController: LiveStreamControllerService
   ) {
     this.worker.setFrameHandler(event => {

@@ -122,6 +122,40 @@ const ENABLE_BACKGROUND_APP_INSTALL_DETECTION =
   process.env.AGLIT_ENABLE_BACKGROUND_APP_INSTALL_DETECTION === '1';
 const DEBUG_CUSTOM_TOOL_PREVIEW = process.env.AGLIT_DEBUG_CUSTOM_TOOL_PREVIEW === '1';
 
+export function buildActionToolSearchPaths(options: {
+  sourcePaths: string[];
+  editableDistPaths: string[];
+  distPaths: string[];
+  preferEditableRoots: boolean;
+  preferTypeScriptEntry: boolean;
+  shouldPrioritizeSourceRoots: boolean;
+}): string[] {
+  const {
+    sourcePaths,
+    editableDistPaths,
+    distPaths,
+    preferEditableRoots,
+    preferTypeScriptEntry,
+    shouldPrioritizeSourceRoots,
+  } = options;
+
+  if (shouldPrioritizeSourceRoots) {
+    return [...sourcePaths, ...editableDistPaths, ...distPaths];
+  }
+
+  if (preferEditableRoots) {
+    return [...editableDistPaths, ...sourcePaths, ...distPaths];
+  }
+
+  if (preferTypeScriptEntry) {
+    return [...sourcePaths, ...distPaths, ...editableDistPaths];
+  }
+
+  // In packaged/runtime mode, packaged dist roots are the source of truth unless an explicit
+  // editable or remote-update preference is active. Keep editable overlays only as a fallback.
+  return [...distPaths, ...editableDistPaths];
+}
+
 const previewDebugLog = (...args: unknown[]): void => {
   if (!DEBUG_CUSTOM_TOOL_PREVIEW) {
     return;
@@ -1522,7 +1556,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
             ? autoExecuteRaw.map((entry: unknown) => String(entry).trim()).filter(Boolean)
             : undefined;
 
-      const entryPoint = fs.existsSync(path.join(toolDirectory, 'main.ts')) ? 'main.ts' : 'main.js';
+      const entryPoint = this.resolvePreferredActionToolEntryPoint(toolDirectory);
       const sessionId = this.inferActionToolSessionIdFromDirectory(toolDirectory);
 
       return {
@@ -1680,7 +1714,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           : Array.isArray(autoExecuteRaw)
             ? autoExecuteRaw.map((entry: unknown) => String(entry).trim()).filter(Boolean)
             : undefined;
-      const entryPoint = fs.existsSync(path.join(toolDirectory, 'main.ts')) ? 'main.ts' : 'main.js';
+      const entryPoint = this.resolvePreferredActionToolEntryPoint(toolDirectory);
       const sessionId = this.inferActionToolSessionIdFromDirectory(toolDirectory);
 
       return {
@@ -2055,13 +2089,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const shouldPrioritizeSourceRoots =
       !preferEditableRoots && candidateSourceRoots.length > 0 && canExecuteTypeScriptTools;
 
-    const possiblePaths = shouldPrioritizeSourceRoots
-      ? [...sourcePaths, ...editableDistPaths, ...distPaths]
-      : preferEditableRoots
-        ? [...editableDistPaths, ...sourcePaths, ...distPaths]
-        : preferTypeScriptEntry
-          ? [...sourcePaths, ...editableDistPaths, ...distPaths]
-          : [...editableDistPaths, ...distPaths];
+    const possiblePaths = buildActionToolSearchPaths({
+      sourcePaths,
+      editableDistPaths,
+      distPaths,
+      preferEditableRoots,
+      preferTypeScriptEntry,
+      shouldPrioritizeSourceRoots,
+    });
 
     console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
     console.log(`[ACTION-TOOLS] cwd: ${process.cwd()}`);
@@ -3273,11 +3308,21 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (forcedPreference === '0' || forcedPreference === 'false') {
       return false;
     }
-    return (
-      process.env.AGLIT_API_MODE === 'hmr' ||
-      process.env.NODE_ENV === 'development' ||
-      this.hasEditableActionToolsOverlay
-    );
+    return process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV === 'development';
+  }
+
+  private resolvePreferredActionToolEntryPoint(toolDirectory: string): string {
+    const mainJsPath = path.join(toolDirectory, 'main.js');
+    if (fs.existsSync(mainJsPath)) {
+      return 'main.js';
+    }
+
+    const mainTsPath = path.join(toolDirectory, 'main.ts');
+    if (fs.existsSync(mainTsPath)) {
+      return 'main.ts';
+    }
+
+    return 'main.js';
   }
 
   private shouldPreferEditableActionToolsRoots(): boolean {
@@ -3356,6 +3401,64 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       if (fs.existsSync(workspaceNodeModules)) {
         candidates.push(workspaceNodeModules);
       }
+    }
+
+    const deduped = Array.from(new Set(candidates.filter(Boolean)));
+    if (deduped.length === 0) {
+      return undefined;
+    }
+
+    return deduped.join(path.delimiter);
+  }
+
+  private buildCustomToolPathEnv(): string | undefined {
+    const candidates: string[] = [];
+
+    try {
+      const actionToolsBin = path.join(
+        PathManager.getUserDataPath(),
+        ACTION_TOOLS_EDITABLE_STORAGE_DIR,
+        'bin'
+      );
+      if (fs.existsSync(actionToolsBin)) {
+        candidates.push(actionToolsBin);
+      }
+    } catch {
+      // Ignore action-tools path lookup failures.
+    }
+
+    try {
+      const runtimeRoot = PathManager.getCanonicalRuntimeRoot();
+      if (runtimeRoot) {
+        const runtimeBin = path.join(runtimeRoot, 'bin');
+        if (fs.existsSync(runtimeBin)) {
+          candidates.push(runtimeBin);
+        }
+        const runtimeNodeBins = path.join(runtimeRoot, 'node_modules', '.bin');
+        if (fs.existsSync(runtimeNodeBins)) {
+          candidates.push(runtimeNodeBins);
+        }
+      }
+    } catch {
+      // Ignore runtime root lookup failures.
+    }
+
+    const cwdNodeBins = path.join(process.cwd(), 'node_modules', '.bin');
+    if (fs.existsSync(cwdNodeBins)) {
+      candidates.push(cwdNodeBins);
+    }
+
+    const workspaceRoot = process.env.AGLIT_WORKSPACE_ROOT?.trim();
+    if (workspaceRoot) {
+      const workspaceNodeBins = path.join(workspaceRoot, 'node_modules', '.bin');
+      if (fs.existsSync(workspaceNodeBins)) {
+        candidates.push(workspaceNodeBins);
+      }
+    }
+
+    const currentPath = process.env.PATH || process.env.Path || '';
+    if (currentPath.trim()) {
+      candidates.push(currentPath);
     }
 
     const deduped = Array.from(new Set(candidates.filter(Boolean)));
@@ -3765,9 +3868,22 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         'sdk-ipc.json'
       );
     }
+    if (!environmentVariables.AGLIT_ACTION_TOOLS_ROOT) {
+      environmentVariables.AGLIT_ACTION_TOOLS_ROOT = path.join(
+        environmentVariables.AGLIT_USER_DATA_PATH,
+        ACTION_TOOLS_EDITABLE_STORAGE_DIR
+      );
+    }
+    if (!environmentVariables.AGLIT_NODE_EXECUTABLE) {
+      environmentVariables.AGLIT_NODE_EXECUTABLE = PathManager.getNodeExecutablePath();
+    }
     const nodePathEnv = this.buildNodePathEnv();
     if (nodePathEnv) {
       environmentVariables.NODE_PATH = nodePathEnv;
+    }
+    const pathEnv = this.buildCustomToolPathEnv();
+    if (pathEnv) {
+      environmentVariables.PATH = pathEnv;
     }
     this.injectToolOAuthEnvironmentVariables(customTool.id, environmentVariables);
 

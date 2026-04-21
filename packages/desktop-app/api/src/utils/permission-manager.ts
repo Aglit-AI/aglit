@@ -27,6 +27,93 @@ export class PermissionManager {
   private static readonly PERMISSION_STATE_FILE = 'screen-recording-permission.json';
   private static stateFilePath: string | null = null;
 
+  private static async checkAccessibilityStatusViaElectron(): Promise<
+    'granted' | 'denied' | 'unknown' | null
+  > {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+
+    try {
+      const electronModule = (await import('electron')) as {
+        systemPreferences?: {
+          isTrustedAccessibilityClient?: (prompt: boolean) => boolean;
+        };
+      };
+      const accessibilityClient = electronModule.systemPreferences?.isTrustedAccessibilityClient;
+      if (typeof accessibilityClient === 'function') {
+        return accessibilityClient(false) ? 'granted' : 'denied';
+      }
+    } catch {
+      // Fall back to the subprocess probe outside Electron contexts.
+    }
+
+    return null;
+  }
+
+  private static async checkAccessibilityStatusViaTccDatabase(): Promise<
+    'granted' | 'denied' | 'unknown' | null
+  > {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+
+    const tccDbPath = path.join(
+      os.homedir(),
+      'Library',
+      'Application Support',
+      'com.apple.TCC',
+      'TCC.db'
+    );
+    if (!fs.existsSync(tccDbPath)) {
+      return null;
+    }
+
+    const candidateClients = Array.from(
+      new Set(
+        ['ai.aglit.desktop', process.execPath]
+          .map(value => (typeof value === 'string' ? value.trim() : ''))
+          .filter(value => value.length > 0)
+      )
+    );
+    if (candidateClients.length === 0) {
+      return null;
+    }
+
+    const quotedClients = candidateClients
+      .map(value => `'${value.replace(/'/g, "''")}'`)
+      .join(', ');
+    const query = [
+      'select auth_value from access',
+      "where service = 'kTCCServiceAccessibility'",
+      `and client in (${quotedClients});`,
+    ].join(' ');
+
+    try {
+      const { stdout } = await execAsync(`sqlite3 "${tccDbPath}" "${query}"`, {
+        timeout: 5000,
+      });
+      const values = stdout
+        .split(/\s+/)
+        .map(value => value.trim())
+        .filter(Boolean)
+        .map(value => Number.parseInt(value, 10))
+        .filter(value => Number.isFinite(value));
+      if (values.some(value => value === 2)) {
+        console.log('✅ [PermissionManager] Accessibility check passed via TCC database');
+        return 'granted';
+      }
+      if (values.length > 0) {
+        return 'denied';
+      }
+    } catch (error) {
+      console.warn('⚠️ [PermissionManager] Failed to query TCC accessibility state:', error);
+      return 'unknown';
+    }
+
+    return null;
+  }
+
   /**
    * Get the path to the permission state file
    */
@@ -447,6 +534,16 @@ export class PermissionManager {
     }
 
     try {
+      const electronStatus = await this.checkAccessibilityStatusViaElectron();
+      if (electronStatus === 'granted') {
+        console.log('✅ [PermissionManager] Accessibility check passed via Electron');
+        return 'granted';
+      }
+      const tccStatus = await this.checkAccessibilityStatusViaTccDatabase();
+      if (tccStatus === 'granted' || tccStatus === 'denied') {
+        return tccStatus;
+      }
+
       // Use AX trust check instead of System Events so status checks do not
       // trigger Apple Events automation prompts.
       const testScript = `ObjC.import("ApplicationServices"); $.AXIsProcessTrusted() ? "granted" : "denied"`;

@@ -68,7 +68,7 @@ export const matchDesktopCaptureScreenSource = (params: {
     return exactMatch;
   }
 
-  if (platform !== 'win32' || !isPositiveIntegerString(requestedDisplayId)) {
+  if (!isPositiveIntegerString(requestedDisplayId)) {
     return null;
   }
 

@@ -16,7 +16,7 @@ export const MYRA_PERSONALIZATION_REFRESH_TASK_DESCRIPTION =
   'Generate wow-worthy personalized art backgrounds and music.';
 export const MYRA_DAILY_GLINT_TASK_NAME = 'Daily Glint';
 export const MYRA_DAILY_GLINT_TASK_DESCRIPTION =
-  'Run Myra once a day in Autopilot mode to refresh personalized backgrounds and music.';
+  'Run Myra once a day to refresh personalized backgrounds and music.';
 
 export const MYRA_PERSONALIZATION_REFRESH_TASK_MESSAGE = `Refresh Glint run contract (strict):
 
@@ -118,7 +118,7 @@ export const MYRA_DAILY_GLINT_TASK_TEMPLATE = {
       label: MYRA_DAILY_GLINT_TASK_NAME,
       description: MYRA_DAILY_GLINT_TASK_DESCRIPTION,
       openWindowedChat: false,
-      autoApproveTools: true,
+      autoApproveTools: false,
     }),
   },
 };

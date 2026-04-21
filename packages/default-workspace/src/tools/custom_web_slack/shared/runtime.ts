@@ -4,7 +4,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { resolveToolInput } from './args';
+import { resolveToolInput } from './args.js';
 
 // Minimal Local SDK IPC client for action-tools.
 // We intentionally keep this dependency-free (no @aglit-ai/sdk import) because action-tools are
@@ -467,6 +467,16 @@ const BROWSER_LANE_MAX_COOLDOWN_MS = 15_000;
 const BROWSER_LANE_TIMEOUT_PATTERN = /timeout after (\d+)ms/i;
 const BROWSER_LANE_CONTENTION_PATTERN =
   /busy with another debugger operation|another debugger operation|debugger operation in progress|local sdk ipc timeout|native messaging timeout|timed out|connection closed/i;
+const BROWSER_LANE_RETRYABLE_ACTIONS = new Set([
+  'execute_javascript',
+  'query_dom',
+  'view',
+  'list_tabs',
+  'list_windows',
+  'get_current_url',
+  'get_page_title',
+  'get_selected_text',
+]);
 const BROWSER_LANE_DEBUG =
   process.env.AGLIT_BROWSER_LANE_DEBUG === '1' || process.env.AGLIT_BROWSER_LANE_DEBUG === 'true';
 const TRACE_ARG_KEYS = [
@@ -502,10 +512,14 @@ const toNonEmptyIdentifier = (value: unknown): string | undefined => {
 };
 
 const buildBrowserToolLaneKey = (sessionId: string, args: Record<string, unknown>): string => {
+  const browserProfileId = toNonEmptyIdentifier(args.browserProfileId);
   const tabId = toNonEmptyIdentifier(args.tabId);
+  if (browserProfileId && tabId) return `profile:${browserProfileId}:tab:${tabId}`;
   if (tabId) return `${sessionId}:tab:${tabId}`;
   const windowId = toNonEmptyIdentifier(args.windowId);
+  if (browserProfileId && windowId) return `profile:${browserProfileId}:window:${windowId}`;
   if (windowId) return `${sessionId}:window:${windowId}`;
+  if (browserProfileId) return `profile:${browserProfileId}:global`;
   return `${sessionId}:global`;
 };
 
@@ -568,6 +582,16 @@ const applyBrowserToolLaneCooldown = (
   const cooldownMs = Math.min(BROWSER_LANE_MAX_COOLDOWN_MS, derivedCooldownMs);
   lane.cooldownUntilMs = Math.max(lane.cooldownUntilMs, Date.now() + cooldownMs);
   return cooldownMs;
+};
+
+const shouldRetryBrowserLaneAction = (
+  request: { toolName: string },
+  action: string | undefined,
+  errorMessage: string
+): boolean => {
+  if (request.toolName !== 'p1_browser') return false;
+  if (!action || !BROWSER_LANE_RETRYABLE_ACTIONS.has(action)) return false;
+  return BROWSER_LANE_CONTENTION_PATTERN.test(errorMessage);
 };
 
 const deriveCustomToolIdFromCwd = (): string | undefined => {
@@ -1908,6 +1932,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     request.toolName === 'p1_browser' ? buildBrowserToolLaneKey(sessionId, requestArgs) : undefined;
   let acquiredBrowserLane: BrowserToolLaneState | undefined;
   let releaseBrowserLane: (() => void) | undefined;
+  let retriedBrowserLaneAction = false;
 
   if (debug) {
     console.error(`[runTool] Calling ${request.toolName} with timeout ${timeoutMs}ms`);
@@ -1922,64 +1947,89 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     releaseBrowserLane = acquired.release;
   }
   try {
-    let result = await callLocalSdkIpc(
-      {
-        method: 'POST',
-        path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
-        body,
-        headers: apiKey ? { 'x-api-key': apiKey } : undefined,
-      },
-      { timeoutMs }
-    );
-
-    if (!request.skipDeferredPolling && !isViewToolResultCall) {
-      const unwrapped = unwrapToolResult({ data: result } as any);
-      const isExecuting = isExecutingResult(unwrapped);
-      const executionId = extractExecutionId(unwrapped);
-      if (isExecuting && executionId) {
-        const maxDeferredWaitMs = Math.max(
-          DEFERRED_POLL_MIN_WAIT_MS,
-          Math.min(timeoutMs, DEFERRED_POLL_MAX_WAIT_MS)
+    while (true) {
+      try {
+        let result = await callLocalSdkIpc(
+          {
+            method: 'POST',
+            path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+            body,
+            headers: apiKey ? { 'x-api-key': apiKey } : undefined,
+          },
+          { timeoutMs }
         );
-        const resolvedResult = await waitForDeferredToolResult({
-          toolName: request.toolName,
-          executionId,
-          agentId,
-          sessionId,
-          maxWaitMs: maxDeferredWaitMs,
-        });
-        if (resolvedResult) {
-          result = resolvedResult;
+
+        if (!request.skipDeferredPolling && !isViewToolResultCall) {
+          const unwrapped = unwrapToolResult({ data: result } as any);
+          const isExecuting = isExecutingResult(unwrapped);
+          const executionId = extractExecutionId(unwrapped);
+          if (isExecuting && executionId) {
+            const maxDeferredWaitMs = Math.max(
+              DEFERRED_POLL_MIN_WAIT_MS,
+              Math.min(timeoutMs, DEFERRED_POLL_MAX_WAIT_MS)
+            );
+            const resolvedResult = await waitForDeferredToolResult({
+              toolName: request.toolName,
+              executionId,
+              agentId,
+              sessionId,
+              maxWaitMs: maxDeferredWaitMs,
+            });
+            if (resolvedResult) {
+              result = resolvedResult;
+            }
+          }
         }
+
+        if (debug) {
+          console.error(`[runTool] ${request.toolName} completed`);
+        }
+        assertToolResultSucceeded(result);
+        const browserTargetFromResult = extractBrowserTargetFromPayload(result);
+        const windowIdFromResult = browserTargetFromResult.windowId || undefined;
+        const tabIdFromResult = browserTargetFromResult.tabId || undefined;
+        setWindowId(browserTargetFromResult.windowId);
+        setTabId(browserTargetFromResult.tabId);
+        const finishedAtMs = Date.now();
+        appendToolCallTrace({
+          callId,
+          toolName: request.toolName,
+          status: 'success',
+          startedAt,
+          finishedAt: new Date(finishedAtMs).toISOString(),
+          durationMs: Math.max(0, finishedAtMs - startedAtMs),
+          ...(action ? { action } : {}),
+          ...(windowIdFromResult || windowIdFromArgs
+            ? { windowId: windowIdFromResult || windowIdFromArgs }
+            : {}),
+          ...(tabIdFromResult || tabIdFromArgs ? { tabId: tabIdFromResult || tabIdFromArgs } : {}),
+          ...(request.reason ? { reason: request.reason } : {}),
+          ...(retriedBrowserLaneAction ? { retryCount: 1 } : {}),
+        });
+
+        return { data: result };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        if (
+          !retriedBrowserLaneAction &&
+          acquiredBrowserLane &&
+          shouldRetryBrowserLaneAction(request, action, errorMessage)
+        ) {
+          retriedBrowserLaneAction = true;
+          const cooldownMs = applyBrowserToolLaneCooldown(acquiredBrowserLane, errorMessage);
+          if (cooldownMs) {
+            console.warn(
+              `[WebToolRuntime] browser_lane_retry lane=${browserLaneKey || 'unknown'} cooldownMs=${cooldownMs} tool=${request.toolName} action=${
+                action || 'unknown'
+              } session=${sessionId} error="${errorMessage}"`
+            );
+            await sleep(cooldownMs);
+          }
+          continue;
+        }
+        throw error;
       }
     }
-
-    if (debug) {
-      console.error(`[runTool] ${request.toolName} completed`);
-    }
-    assertToolResultSucceeded(result);
-    const browserTargetFromResult = extractBrowserTargetFromPayload(result);
-    const windowIdFromResult = browserTargetFromResult.windowId || undefined;
-    const tabIdFromResult = browserTargetFromResult.tabId || undefined;
-    setWindowId(browserTargetFromResult.windowId);
-    setTabId(browserTargetFromResult.tabId);
-    const finishedAtMs = Date.now();
-    appendToolCallTrace({
-      callId,
-      toolName: request.toolName,
-      status: 'success',
-      startedAt,
-      finishedAt: new Date(finishedAtMs).toISOString(),
-      durationMs: Math.max(0, finishedAtMs - startedAtMs),
-      ...(action ? { action } : {}),
-      ...(windowIdFromResult || windowIdFromArgs
-        ? { windowId: windowIdFromResult || windowIdFromArgs }
-        : {}),
-      ...(tabIdFromResult || tabIdFromArgs ? { tabId: tabIdFromResult || tabIdFromArgs } : {}),
-      ...(request.reason ? { reason: request.reason } : {}),
-    });
-
-    return { data: result };
   } catch (error) {
     appendChildToolError(request.toolName, requestArgs, error);
     const finishedAtMs = Date.now();

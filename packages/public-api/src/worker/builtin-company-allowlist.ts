@@ -28,6 +28,14 @@ export const BUILTIN_COMPANY_ALLOWLIST = new Map<string, BuiltinCompanyAllowlist
   ],
   ['apple.com', { companyId: 'apple.com', companyName: 'Apple' }],
   ['capitalone.com', { companyId: 'capitalone.com', companyName: 'Capital One' }],
+  [
+    'cartesia.ai',
+    {
+      companyId: 'cartesia.ai',
+      companyName: 'Cartesia',
+      companyLogoUrl: 'https://framerusercontent.com/images/5jGhWBgOI7ZZpIovFZnuwgRvVU.png',
+    },
+  ],
   ['coinbase.com', { companyId: 'coinbase.com', companyName: 'Coinbase' }],
   ['datadoghq.com', { companyId: 'datadoghq.com', companyName: 'Datadog' }],
   ['decagon.ai', { companyId: 'decagon.ai', companyName: 'Decagon' }],

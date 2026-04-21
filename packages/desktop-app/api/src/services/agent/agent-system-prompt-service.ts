@@ -906,7 +906,7 @@ export function buildSystemPromptWithAssets(
       ? [
           'For local/workspace files, use p1_file action="view" when you already know the file path.',
           'For filename/path discovery, use p1_file action="search_paths" with file_pattern. For content search, use p1_file action="search_content" with pattern. p1_file does not support a directory list action.',
-          'For edits, use p1_file write/update tools.',
+          'For edits, use p1_file with action="write", action="update", or action="patch".',
           'Prefer paths returned by p1_file (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
           'Session read paths are read mirrors only. Never use session read paths as write/update/patch targets; always edit the canonical workspace file path.',
           'If you are unsure about the exact inputs for any squashed tool action, you may call p1_system action="view_action_input_schema" with tool_name and tool_action for a narrowed schema instead of guessing.',
@@ -920,9 +920,9 @@ export function buildSystemPromptWithAssets(
       : []),
     'When writable p1_file actions are available in list_tools, treat stale "read-only environment" assumptions as outdated and proceed with implementation work.',
     'Only use preprocessing/OCR/fallback analysis when direct file reading is unavailable or fails.',
-    'For visual tasks, if any tool returns screenshot/frame/capture/image paths, your very next tool call must read the latest image/frame file first using built-in core file/image reader tools.',
-    'Hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.',
-    'If multiple frames are returned, read the newest frame path first (prefer latestFrameHostPath/localPath/sessionAssetUri).',
+    'When a tool returns screenshot/frame/capture/image paths and your next decision depends on the pixels, read the latest relevant image/frame with built-in core file/image reader tools before reasoning from it.',
+    'Do not interrupt an active browser or custom-tool workflow just to inspect every intermediate capture. Continue the workflow unless a fresh visual read is actually needed for the next step.',
+    'If multiple frames are returned and you need to inspect one, read the newest relevant frame first (prefer latestFrameHostPath/localPath/sessionAssetUri).',
     'If your provider supports a built-in image viewer tool (e.g., view_image), use it directly (not as an execute_tools child) and prefer the session read path when one is available.',
     hasP1FileTool
       ? 'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer; do NOT call p1_file action="image_analyze" in that case.'

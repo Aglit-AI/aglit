@@ -210,8 +210,36 @@ export function getLatestAnnotation(
   return annotations[annotations.length - 1];
 }
 
-export function formatFooterText(annotation: ToolAnnotation | null): string | null {
+const LOW_LEVEL_INTERACTION_PATTERN =
+  /\b(move(?:[_\s-]?cursor)?|click|double(?:[_\s-]?click)?|right(?:[_\s-]?click)?|scroll|drag|type|key(?:[_\s-]?press)?)\b/i;
+
+export const isLowLevelInteractionAnnotation = (annotation: ToolAnnotation | null): boolean => {
   if (!annotation) {
+    return false;
+  }
+
+  const candidates = [
+    annotation.action,
+    annotation.toolReason,
+    (annotation as any).displayName,
+    (annotation as any).actionLabel,
+  ];
+
+  return candidates.some(
+    value => typeof value === 'string' && LOW_LEVEL_INTERACTION_PATTERN.test(value.trim())
+  );
+};
+
+export function formatFooterText(
+  annotation: ToolAnnotation | null,
+  options?: {
+    suppressLowLevelInteractions?: boolean;
+  }
+): string | null {
+  if (!annotation) {
+    return null;
+  }
+  if (options?.suppressLowLevelInteractions && isLowLevelInteractionAnnotation(annotation)) {
     return null;
   }
 
@@ -333,6 +361,15 @@ export type WebRtcInputClickMessage = WebRtcInputMessageBase & {
   clickType: 'left' | 'right' | 'double';
 };
 
+export type WebRtcInputDragMessage = WebRtcInputMessageBase & {
+  type: 'drag';
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  coordinateSystem: WebRtcInputCoordinateSystem;
+};
+
 export type WebRtcInputScrollMessage = WebRtcInputMessageBase & {
   type: 'scroll';
   deltaX?: number;
@@ -356,6 +393,7 @@ export type WebRtcInputMessage =
   | WebRtcInputFocusMessage
   | WebRtcInputMoveMessage
   | WebRtcInputClickMessage
+  | WebRtcInputDragMessage
   | WebRtcInputScrollMessage
   | WebRtcInputTypeMessage
   | WebRtcInputKeyMessage;

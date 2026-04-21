@@ -182,6 +182,17 @@ export class PathManager {
       }
     }
 
+    // Packaged app paths must win even when NODE_ENV is accidentally left as "development".
+    if (execPath.includes('.app/Contents/')) {
+      const appBundlePath = `${execPath.split('.app/Contents/')[0]}.app`;
+      const bundledResourcesPath = path.join(appBundlePath, 'Contents', 'Resources');
+      return bundledResourcesPath;
+    }
+
+    if (resourcesPath && fs.existsSync(resourcesPath)) {
+      return resourcesPath;
+    }
+
     if (process.env.NODE_ENV === 'development') {
       const workspaceRoot = this.findWorkspaceRoot();
       if (workspaceRoot) {
@@ -193,18 +204,6 @@ export class PathManager {
         return workspaceRoot;
       }
       return process.cwd();
-    }
-
-    // macOS .app bundle
-    if (execPath.includes('.app/Contents/')) {
-      const appBundlePath = `${execPath.split('.app/Contents/')[0]}.app`;
-      const resourcesPath = path.join(appBundlePath, 'Contents', 'Resources');
-      return resourcesPath;
-    }
-
-    // Packaged Windows/Linux builds expose resourcesPath; prefer it when available.
-    if (resourcesPath && fs.existsSync(resourcesPath)) {
-      return resourcesPath;
     }
 
     // Fall back to the executable directory if we can resolve it.
@@ -1089,6 +1088,7 @@ export class PathManager {
   static getFfmpegBinaryCandidates(): string[] {
     const binaryName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
     const candidates = new Set<string>();
+    candidates.add(path.resolve(path.join(os.homedir(), '.aglit-ai', 'bin', binaryName)));
     const resourceRoot = this.getCanonicalDesktopResourceRoot();
     if (resourceRoot) {
       candidates.add(path.resolve(path.join(resourceRoot, 'bin', binaryName)));

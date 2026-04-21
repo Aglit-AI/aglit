@@ -257,7 +257,9 @@ describe('FileSearchTool', () => {
     });
 
     const filesystemResult = {
-      content: [{ type: 'text', text: 'Found 1 file matching "*linkedin*" in /tmp\n\n  /tmp/linkedin.ts' }],
+      content: [
+        { type: 'text', text: 'Found 1 file matching "*linkedin*" in /tmp\n\n  /tmp/linkedin.ts' },
+      ],
       isError: false,
       _meta: { action: 'file_search', searchMode: 'file', executionMode: 'filesystem' },
     };
@@ -281,7 +283,9 @@ describe('FileSearchTool', () => {
   it('prefers direct ripgrep file search before terminal fallback', async () => {
     const tool = new FileSearchTool();
     const directResult = {
-      content: [{ type: 'text', text: 'Found 1 file matching "*linkedin*" in /tmp\n\n  /tmp/linkedin.ts' }],
+      content: [
+        { type: 'text', text: 'Found 1 file matching "*linkedin*" in /tmp\n\n  /tmp/linkedin.ts' },
+      ],
       isError: false,
       _meta: { action: 'file_search', searchMode: 'file', executionMode: 'subprocess' },
     };
@@ -308,7 +312,9 @@ describe('FileSearchTool', () => {
   it('prefers direct ripgrep content search before terminal fallback', async () => {
     const tool = new FileSearchTool();
     const directResult = {
-      content: [{ type: 'text', text: 'Found 1 match for \"linkedin\" in /tmp\n\n/tmp/file.ts:1:linkedin' }],
+      content: [
+        { type: 'text', text: 'Found 1 match for \"linkedin\" in /tmp\n\n/tmp/file.ts:1:linkedin' },
+      ],
       isError: false,
       _meta: { action: 'file_search', searchMode: 'content', executionMode: 'subprocess' },
     };
@@ -330,5 +336,67 @@ describe('FileSearchTool', () => {
     expect(directSpy).toHaveBeenCalledTimes(1);
     expect(terminalSpy).not.toHaveBeenCalled();
     expect(result).toBe(directResult);
+  });
+
+  it('falls back to filesystem content search when ripgrep is unavailable', async () => {
+    const tool = new FileSearchTool();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-tool-content-'));
+    const filePath = path.join(root, 'sample.txt');
+    fs.writeFileSync(filePath, 'alpha\nexecute_javascript is present\nomega\n');
+
+    try {
+      jest.spyOn(tool as any, 'executeContentSearchWithRipgrep').mockResolvedValue(null);
+      const terminalSpy = jest.spyOn(tool as any, 'runViaTerminalType');
+
+      const result = await (tool as any).executeContentSearch(
+        {} as any,
+        { pattern: 'execute_javascript', context_lines: 0 },
+        root,
+        20,
+        'session-1',
+        'window-1'
+      );
+
+      expect(terminalSpy).not.toHaveBeenCalled();
+      expect(result.isError).toBe(false);
+      expect((result.content?.[0] as any)?.text).toContain(
+        'Found 1 match for "execute_javascript"'
+      );
+      expect((result.content?.[0] as any)?.text).toContain(
+        `${filePath}:2:execute_javascript is present`
+      );
+      expect(result._meta?.executionMode).toBe('filesystem');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('returns a no-match filesystem content result when ripgrep is unavailable and nothing matches', async () => {
+    const tool = new FileSearchTool();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-tool-content-empty-'));
+    fs.writeFileSync(path.join(root, 'sample.txt'), 'alpha\nbeta\n');
+
+    try {
+      jest.spyOn(tool as any, 'executeContentSearchWithRipgrep').mockResolvedValue(null);
+      const terminalSpy = jest.spyOn(tool as any, 'runViaTerminalType');
+
+      const result = await (tool as any).executeContentSearch(
+        {} as any,
+        { pattern: 'execute_javascript', context_lines: 0 },
+        root,
+        20,
+        'session-1',
+        'window-1'
+      );
+
+      expect(terminalSpy).not.toHaveBeenCalled();
+      expect(result.isError).toBe(false);
+      expect((result.content?.[0] as any)?.text).toContain(
+        'No matches found for pattern "execute_javascript"'
+      );
+      expect(result._meta?.executionMode).toBe('filesystem');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

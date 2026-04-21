@@ -45,6 +45,8 @@ import { createConversationPipeline } from './hooks/useConversationPipeline';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
+import { useWorkspace } from './hooks/useWorkspace';
+import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { DashboardPage } from './pages/DashboardPage';
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
@@ -287,6 +289,11 @@ export default function App({
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(false);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const { selectedWorkspace: shellWorkspace } = useWorkspace({
+    forcedReferenceId: remoteScoped ? (activeWorkspaceAccess?.workspaceId ?? null) : null,
+  });
+  const shellWorkspaceThemeStyle = useWorkspaceThemeStyle(shellWorkspace);
+  const shellWorkspaceBranding = useWorkspaceBranding(shellWorkspace);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     if (typeof window === 'undefined') {
       return true;
@@ -1852,7 +1859,16 @@ export default function App({
   // When auth completes, force a server-scope Aglit sync so company pointers
   // are available immediately instead of waiting for the background auto-refresh window.
   useEffect(() => {
+    const pathname = typeof window !== 'undefined' ? (window.location.pathname ?? '') : '';
+    const isRemoteRuntimeSurface =
+      pathname.startsWith('/remote-access/') ||
+      isRemoteWorkspacePagePath(pathname) ||
+      isRemotePublicChatPagePath(pathname);
     if (!isAuthResolved || !isAuthenticated || !user) {
+      lastAglitSyncIdentityRef.current = null;
+      return;
+    }
+    if (isRemoteRuntimeSurface) {
       lastAglitSyncIdentityRef.current = null;
       return;
     }
@@ -2522,6 +2538,29 @@ export default function App({
   const currentWorkspacePlan = useMemo(() => toPlanCardId(subscription.plan), [subscription.plan]);
   const showWorkspacePlanUpgradeHint =
     remoteScoped && isPublicRemoteContext && !isCompanyPlan(currentWorkspacePlan);
+  const appShellStyle = useMemo<React.CSSProperties>(
+    () => ({
+      WebkitAppRegion: remoteScoped ? 'no-drag' : 'drag',
+      ...(shellWorkspaceThemeStyle ?? {}),
+      ...(shellWorkspaceBranding.fontFamily
+        ? { fontFamily: shellWorkspaceBranding.fontFamily }
+        : {}),
+      ...(shellWorkspaceBranding.backgroundLayer
+        ? {
+            backgroundImage: shellWorkspaceBranding.backgroundLayer,
+            backgroundAttachment: 'fixed',
+            backgroundPosition: 'center',
+            backgroundSize: 'cover',
+          }
+        : {}),
+    }),
+    [
+      remoteScoped,
+      shellWorkspaceBranding.backgroundLayer,
+      shellWorkspaceBranding.fontFamily,
+      shellWorkspaceThemeStyle,
+    ]
+  );
 
   const handleNavigateToAgents = useCallback(() => {
     handleSidebarClick('agents');
@@ -2578,7 +2617,7 @@ export default function App({
     <RemoteDesktopWebRtcHostProvider sessionId={null}>
       <div
         className="relative h-screen app-background text-slate-900 dark:text-slate-100 overflow-hidden"
-        style={{ WebkitAppRegion: remoteScoped ? 'no-drag' : 'drag' } as React.CSSProperties}
+        style={appShellStyle}
       >
         {/* Subtle ambient background - blends with sidebar */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
@@ -2706,8 +2745,10 @@ export default function App({
                                 You are on a shared demo computer. Do not enter sensitive info on
                                 the demo computer. Other companies may be able to see your actions.
                                 If you want this agent to process docs, share them with{' '}
-                                allen@aglit.ai. Upgrade your plan and download the app locally
-                                for isolation, security, and custom workspaces.
+                                allen@aglit.ai. Anyone at your company can also email{' '}
+                                allen@aglit.ai to test this workspace&apos;s capabilities.
+                                Upgrade your plan and download the app locally for isolation,
+                                security, and custom workspaces.
                               </div>
                             ) : null}
                             {showWorkspacePlanUpgradeHint ? (

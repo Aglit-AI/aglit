@@ -158,6 +158,7 @@ interface WebsiteBrandingConfig {
 }
 
 interface PackageResourceManifest {
+  workspaceId?: string;
   slug: string;
   version?: string;
   displayName?: string;
@@ -532,7 +533,6 @@ export interface PackageAutoRefreshRunResult {
 
 interface ReferenceResourceSummary {
   id: string;
-  originalId: string;
   name: string;
   description?: string;
   icon?: string;
@@ -579,7 +579,6 @@ interface ReferenceResourceDigest {
 
 interface HomeWidgetItem {
   id: string;
-  originalId: string;
   name: string;
   description?: string;
   primitive: string;
@@ -629,28 +628,32 @@ function normalizeResourceId(raw: string | undefined, fallback: string): string 
   return normalized || fallback;
 }
 
+function canonicalizeManagedResourceId(raw: string | undefined, fallback: string): string {
+  const candidate = toTrimmedString(raw);
+  if (!candidate) {
+    return normalizeResourceId(undefined, fallback);
+  }
+  const legacyScopedMatch = /^ws_[a-z0-9]+-(.+)$/i.exec(candidate);
+  return normalizeResourceId(legacyScopedMatch?.[1] || candidate, fallback);
+}
+
 function buildWorkspaceScopedResourceId(
-  workspaceId: string,
+  _workspaceId: string,
   originalId: string,
   fallbackId: string
 ): string {
-  const normalizedWorkspaceId = normalizeResourceId(workspaceId, 'workspace').replace(/^ws_/, '');
-  const normalizedResourceId = normalizeResourceId(originalId, fallbackId);
-  return `ws_${normalizedWorkspaceId}-${normalizedResourceId}`;
+  return canonicalizeManagedResourceId(originalId, fallbackId);
 }
 
 function scopeReferencePrimaryAssistantAgentId(
-  workspaceId: string,
+  _workspaceId: string,
   agentId: string | undefined
 ): string | undefined {
   const trimmedAgentId = toTrimmedString(agentId);
   if (!trimmedAgentId) {
     return undefined;
   }
-  if (trimmedAgentId.startsWith('ws_')) {
-    return trimmedAgentId;
-  }
-  return buildWorkspaceScopedResourceId(workspaceId, trimmedAgentId, 'agent');
+  return canonicalizeManagedResourceId(trimmedAgentId, 'agent');
 }
 
 function normalizeSelectionIds(value: unknown): string[] {
@@ -889,6 +892,28 @@ function createGeneratedReferenceId(): string {
 
 function createDeterministicReferenceIdFromSeed(seed: string): string {
   return `ws_${createHash('sha256').update(seed).digest('hex').slice(0, 32)}`;
+}
+
+function resolvePinnedWorkspaceIdFromManifest(
+  manifest: Pick<PackageResourceManifest, 'workspaceId' | 'slug' | 'companyId'>
+): string | undefined {
+  const explicitWorkspaceId = toOptionalTrimmedString(manifest.workspaceId);
+  if (explicitWorkspaceId) {
+    return explicitWorkspaceId;
+  }
+
+  const normalizedSlug = toOptionalTrimmedString(manifest.slug);
+  const normalizedCompanyId = toOptionalTrimmedString(manifest.companyId);
+  if (!normalizedSlug || !normalizedCompanyId) {
+    return undefined;
+  }
+
+  return `aglref_${createHash('sha256')
+    .update(
+      `enterprise-workspace:${normalizedSlug.toLowerCase()}:${normalizedCompanyId.toLowerCase()}`
+    )
+    .digest('hex')
+    .slice(0, 32)}`;
 }
 
 function expandHomePath(inputPath: string): string {
@@ -1638,6 +1663,7 @@ async function loadManifestFromDefaults(
   };
 
   const metadata = (await readJson('metadata.json', {})) as Record<string, unknown>;
+  const workspaceId = toOptionalTrimmedString(metadata.workspaceId);
   const slug =
     typeof metadata.slug === 'string' && metadata.slug.trim().length > 0
       ? metadata.slug.trim()
@@ -1682,6 +1708,7 @@ async function loadManifestFromDefaults(
   const widgets = normalizeWidgets(await readJson('widgets/widgets.json', []));
 
   const manifest: PackageResourceManifest = {
+    ...(workspaceId ? { workspaceId } : {}),
     slug,
     version:
       typeof metadata.version === 'string' && metadata.version.trim().length > 0
@@ -1765,6 +1792,10 @@ async function loadPackageManifest(
       const fallbackWidgets = defaultsManifest.resources.widgets;
 
       const manifest: PackageResourceManifest = {
+        workspaceId:
+          typeof rawManifest?.workspaceId === 'string' && rawManifest.workspaceId.trim().length > 0
+            ? rawManifest.workspaceId.trim()
+            : defaultsManifest.workspaceId,
         slug,
         version:
           typeof rawManifest?.version === 'string' && rawManifest.version.trim().length > 0
@@ -2887,10 +2918,20 @@ async function loadReferenceForRequest(
   workspaceId: string,
   filters?: RequestedReferenceFilters | null
 ): Promise<PackageReferenceRecord | null> {
-  const existing = await storageManager.get<PackageReferenceRecord>(
+  let existing = await storageManager.get<PackageReferenceRecord>(
     PACKAGE_TRACKING_DATABASE,
     `${REFERENCE_KEY_PREFIX}${workspaceId}`
   );
+  if (!existing) {
+    const references = await listReferences(storageManager, {
+      includeInternal: true,
+      requestedFilters: filters ?? undefined,
+    });
+    existing =
+      references.find(
+        reference => typeof reference.id === 'string' && reference.id.trim() === workspaceId.trim()
+      ) ?? null;
+  }
   if (!existing) {
     return null;
   }
@@ -3536,7 +3577,6 @@ function buildReferenceResourceGroups(
     const originalId = normalizeResourceId(rawOriginalId, fallbackId);
     return {
       id: buildReferenceScopedResourceId(reference, originalId, fallbackId),
-      originalId,
       name: name || originalId,
       description,
       icon,
@@ -3552,7 +3592,6 @@ function buildReferenceResourceGroups(
       const examplePhrases = normalizePrimaryAssistantExamplePhrases(record.examplePhrases);
       const summary = {
         id: buildReferenceScopedResourceId(reference, originalId, `agent-${index + 1}`),
-        originalId,
         name: toTrimmedString(record.name) || originalId,
         description:
           toTrimmedString(record.shortDescription) || toTrimmedString(record.description),
@@ -3569,7 +3608,6 @@ function buildReferenceResourceGroups(
       const originalId = normalizeResourceId(toTrimmedString(taskRecord.id), `task-${index + 1}`);
       return {
         id: buildReferenceScopedResourceId(reference, originalId, `task-${index + 1}`),
-        originalId,
         name: toTrimmedString(taskRecord.name) || originalId,
         description: toTrimmedString(taskRecord.description),
         readOnly: true,
@@ -3621,7 +3659,6 @@ function buildReferenceResourceGroups(
       const scopedId = buildReferenceScopedResourceId(reference, originalId, `widget-${index + 1}`);
       return {
         id: scopedId,
-        originalId,
         name: toTrimmedString(widgetRecord.name) || originalId,
         description: toTrimmedString(widgetRecord.description),
         icon: toTrimmedString(widgetRecord.icon)
@@ -3978,6 +4015,15 @@ function buildReferenceScopeKey(record: PackageReferenceRecord): string {
   ].join('|');
 }
 
+function buildReferenceIdentityKey(record: PackageReferenceRecord): string | null {
+  const normalizedSlug = toOptionalTrimmedString(record.slug)?.toLowerCase();
+  if (!normalizedSlug) {
+    return null;
+  }
+
+  return `${buildReferenceScopeKey(record)}:${normalizedSlug}`;
+}
+
 function buildLocalReferenceDedupKey(record: PackageReferenceRecord): string | null {
   if (record.sourceType !== 'local_path' && record.sourceType !== 'package') {
     return null;
@@ -4039,6 +4085,7 @@ async function listReferences(
 
       return {
         ...record,
+        id: resolvePinnedWorkspaceIdFromManifest(context.manifest) || record.id,
         slug: context.manifest.slug,
         displayName: context.manifest.displayName,
         packageName: firstNonEmptyString(packageName, record.packageName),
@@ -4075,7 +4122,7 @@ async function listReferences(
           context.manifest.companyId
         ),
         primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
-          record.id,
+          resolvePinnedWorkspaceIdFromManifest(context.manifest) || record.id,
           firstNonEmptyString(
             context.manifest.primaryAssistantAgentId,
             record.primaryAssistantAgentId
@@ -4158,9 +4205,25 @@ async function listReferences(
     };
   });
 
+  const dedupedByIdentity = new Map<string, PackageReferenceRecord>();
+  const passthroughByIdentity: PackageReferenceRecord[] = [];
+  for (const record of normalized) {
+    const identityKey = buildReferenceIdentityKey(record);
+    if (!identityKey) {
+      passthroughByIdentity.push(record);
+      continue;
+    }
+
+    const existing = dedupedByIdentity.get(identityKey);
+    if (!existing || parseReferenceRecency(record) > parseReferenceRecency(existing)) {
+      dedupedByIdentity.set(identityKey, record);
+    }
+  }
+
+  const identityDeduped = [...passthroughByIdentity, ...Array.from(dedupedByIdentity.values())];
   const dedupedLocals = new Map<string, PackageReferenceRecord>();
   const passthrough: PackageReferenceRecord[] = [];
-  for (const record of normalized) {
+  for (const record of identityDeduped) {
     const dedupKey = buildLocalReferenceDedupKey(record);
     if (!dedupKey) {
       passthrough.push(record);
@@ -4314,6 +4377,49 @@ async function disableDuplicateLocalReferencesForPackageRoot(
   return disabledCount;
 }
 
+async function disableDuplicateReferencesForIdentity(
+  storageManager: FileStorageManager,
+  keepRecord: PackageReferenceRecord,
+  actor: string
+): Promise<number> {
+  const keepIdentityKey = buildReferenceIdentityKey(keepRecord);
+  if (!keepIdentityKey) {
+    return 0;
+  }
+
+  const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+  let disabledCount = 0;
+
+  for (const key of keys) {
+    const record = await storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key);
+    if (!record || record.id === keepRecord.id || record.enabled === false) {
+      continue;
+    }
+    if (buildReferenceIdentityKey(record) !== keepIdentityKey) {
+      continue;
+    }
+
+    const updated = appendReferenceHistory(
+      {
+        ...record,
+        enabled: false,
+        lastCheckedAt: new Date().toISOString(),
+      },
+      createHistoryEntry({
+        actor,
+        action: 'reference_auto_disabled_duplicate',
+        summary: `Disabled duplicate workspace reference in favor of ${keepRecord.id}.`,
+        changedFields: ['enabled'],
+      })
+    );
+
+    await storageManager.put(PACKAGE_TRACKING_DATABASE, key, updated);
+    disabledCount += 1;
+  }
+
+  return disabledCount;
+}
+
 async function getAutoRefreshState(
   storageManager: FileStorageManager
 ): Promise<PackageAutoRefreshState> {
@@ -4356,10 +4462,14 @@ async function buildReferenceRecordFromContext(
   }
 ): Promise<PackageReferenceRecord> {
   const nowIso = new Date().toISOString();
+  const pinnedWorkspaceId = resolvePinnedWorkspaceIdFromManifest(context.manifest);
   const workspaceId =
-    toOptionalTrimmedString(existing?.id) ||
     toOptionalTrimmedString(options?.workspaceId) ||
-    createGeneratedReferenceId();
+    pinnedWorkspaceId ||
+    toOptionalTrimmedString(existing?.id) ||
+    createDeterministicReferenceIdFromSeed(
+      `local:${context.packageRoot}:${context.manifest.slug}:${context.manifest.companyId || ''}`
+    );
   const fingerprint = await collectFingerprint(context);
   const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
     ? 'team'
@@ -4723,10 +4833,10 @@ async function buildServerReferenceRecord(
   const sourceReference = payload.source.trim();
   const sourceType = payload.sourceType;
   const seed = `${payload.scopeType}:${payload.scopeId}:${sourceType}:${sourceReference}:${normalizedSlug}`;
-  const workspaceId =
+  const requestedWorkspaceId =
     toOptionalTrimmedString(payload.id) ||
     toOptionalTrimmedString(existing?.id) ||
-    createGeneratedReferenceId();
+    createDeterministicReferenceIdFromSeed(`server:${seed}`);
 
   let resolvedContext: LoadedPackageContext | null = null;
   let sourcePath =
@@ -4755,7 +4865,7 @@ async function buildServerReferenceRecord(
     }
   } else if (sourceType === 'package') {
     const sourceContext = await loadPackageContextFromReference(storageManager, {
-      id: workspaceId,
+      id: requestedWorkspaceId,
       slug: normalizedSlug,
       sourceType,
       sourceReference,
@@ -4787,6 +4897,10 @@ async function buildServerReferenceRecord(
     resolvedContext?.manifest.version ||
     existing?.version;
   const slug = resolvedContext?.manifest.slug || normalizedSlug;
+  const workspaceId =
+    (resolvedContext
+      ? resolvePinnedWorkspaceIdFromManifest(resolvedContext.manifest)
+      : undefined) || requestedWorkspaceId;
 
   const scopedNames = resolveScopedNames(payload);
   const companyId = scopedNames.companyId;
@@ -5062,13 +5176,11 @@ async function syncServerReferences(
           sourceReference: reference.source,
           slug: seedSlug,
         });
-    const workspaceId =
-      explicitReferenceId || toOptionalTrimmedString(existing?.id) || createGeneratedReferenceId();
     let normalized = await buildServerReferenceRecord(
       storageManager,
       {
         ...reference,
-        id: workspaceId,
+        ...(explicitReferenceId ? { id: explicitReferenceId } : {}),
       },
       existing
     );
@@ -5098,6 +5210,7 @@ async function syncServerReferences(
       `${REFERENCE_KEY_PREFIX}${normalized.id}`,
       normalized
     );
+    await disableDuplicateReferencesForIdentity(storageManager, normalized, actor);
 
     if (existing) {
       updated += 1;
@@ -5997,27 +6110,22 @@ export function createPackageResourcesRouter(
           managed: {
             agents: snapshot.agents.map(entry => ({
               id: entry.id,
-              originalId: entry.originalId,
               source: entry.source,
             })),
             tasks: snapshot.tasks.map(entry => ({
               id: entry.id,
-              originalId: entry.originalId,
               source: entry.source,
             })),
             customTools: snapshot.customTools.map(entry => ({
               id: entry.id,
-              originalId: entry.originalId,
               source: entry.source,
             })),
             skills: snapshot.skills.map(entry => ({
               id: entry.id,
-              originalId: entry.originalId,
               source: entry.source,
             })),
             widgets: snapshot.widgets.map(entry => ({
               id: entry.id,
-              originalId: entry.originalId,
               source: entry.source,
             })),
           },
@@ -6669,15 +6777,11 @@ export function createPackageResourcesRouter(
                 sourceReference,
                 slug: seedSlug,
               });
-          const workspaceId =
-            explicitReferenceId ||
-            toOptionalTrimmedString(existing?.id) ||
-            createGeneratedReferenceId();
 
           const record = await buildServerReferenceRecord(
             storageManager,
             {
-              id: workspaceId,
+              ...(explicitReferenceId ? { id: explicitReferenceId } : {}),
               scopeType,
               scopeId,
               sourceType,
@@ -6745,10 +6849,16 @@ export function createPackageResourcesRouter(
             `${REFERENCE_KEY_PREFIX}${scopedRecord.id}`,
             scopedRecord
           );
+          const disabledDuplicates = await disableDuplicateReferencesForIdentity(
+            storageManager,
+            scopedRecord,
+            actor
+          );
 
           res.status(existing ? 200 : 201).json({
             success: true,
             reference: scopedRecord,
+            disabledDuplicates,
           });
           return;
         }
@@ -6831,12 +6941,17 @@ export function createPackageResourcesRouter(
           context.packageRoot,
           actor
         );
+        const disabledIdentityDuplicates = await disableDuplicateReferencesForIdentity(
+          storageManager,
+          scopedRecord,
+          actor
+        );
         await refreshManagedToolRuntimeCaches(storageManager, 'package-references-create');
 
         res.status(existing ? 200 : 201).json({
           success: true,
           reference: scopedRecord,
-          disabledDuplicates,
+          disabledDuplicates: disabledDuplicates + disabledIdentityDuplicates,
         });
       },
     },
@@ -7003,11 +7118,7 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const key = `${REFERENCE_KEY_PREFIX}${workspaceId}`;
-        const existing = await storageManager.get<PackageReferenceRecord>(
-          PACKAGE_TRACKING_DATABASE,
-          key
-        );
+        const existing = await loadReferenceForRequest(storageManager, workspaceId);
         if (!existing) {
           res.status(404).json({
             success: false,
@@ -7122,7 +7233,6 @@ export function createPackageResourcesRouter(
 
           widgets.push({
             id: entry.id,
-            originalId: entry.originalId,
             name:
               (typeof widget.name === 'string' && widget.name.trim().length > 0
                 ? widget.name.trim()

@@ -728,6 +728,60 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('should constrain the session tool snapshot when tool_ids are provided', async () => {
+      mockAgentService.getAgent.mockResolvedValue({
+        ...mockAgentConfig,
+        toolIds: ['p1_browser', 'p1_desktop', 'custom_meridian_app', 'custom_web_google_sheets'],
+      });
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('meridian-task-session')) {
+          return false;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Run the Meridian regression task',
+          create_session_id: 'meridian-task-session',
+          agent_id: 'test-agent',
+          tool_ids: ['custom_meridian_app', 'custom_web_google_sheets'],
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'context-seeded-session' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockSessionManager.initializeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'meridian-task-session',
+          tools: ['custom_meridian_app', 'custom_web_google_sheets'],
+        })
+      );
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'meridian-task-session',
+          agentConfig: expect.objectContaining({
+            toolIds: ['custom_meridian_app', 'custom_web_google_sheets'],
+          }),
+        })
+      );
+
+      scheduleSpy.mockRestore();
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
     it('should invoke provider using existing session_id', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       const { loadConversationHistory } = await import('./chat-history-service');
@@ -1031,6 +1085,14 @@ describe('ChatTool', () => {
     it('should honor context timeout override for task sessions', () => {
       const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs('task-test-session', 240_000);
       expect(timeout).toBe(240_000);
+    });
+
+    it('should allow extended task timeout overrides above the default task ceiling', () => {
+      const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs(
+        'task-test-session',
+        30 * 60 * 1000
+      );
+      expect(timeout).toBe(30 * 60 * 1000);
     });
 
     it('should clamp too-small context timeout overrides', () => {

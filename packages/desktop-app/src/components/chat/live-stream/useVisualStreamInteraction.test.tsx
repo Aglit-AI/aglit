@@ -48,52 +48,21 @@ describe('useVisualStreamInteraction', () => {
     executeToolMock.mockReset();
   });
 
-  it('routes browser click interactions to p1_browser', async () => {
+  it('does not fall back to tool execution for browser clicks', async () => {
     render(<ClickHarness streamType="browser" windowId="644907453" tabId={644907453} />);
 
     fireEvent.click(screen.getByText('Click'));
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    expect(executeToolMock).toHaveBeenCalledWith({
-      toolName: 'p1_browser',
-      args: {
-        action: 'click',
-        x: 10,
-        y: 20,
-        clickType: 'left',
-        windowId: '644907453',
-        tabId: 644907453,
-      },
-      agentId: 'agent-1',
-      sessionId: 'session-1',
-      x_aglit_ai_tool_reason: 'UI: User click on live stream',
-      userInitiated: true,
-    });
+    expect(executeToolMock).not.toHaveBeenCalled();
   });
 
-  it('routes browser scroll interactions to p1_browser', async () => {
+  it('does not fall back to tool execution for browser scroll', async () => {
     render(<ClickHarness streamType="browser" windowId="644907453" tabId={644907453} />);
 
     fireEvent.click(screen.getByText('Scroll'));
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    expect(executeToolMock).toHaveBeenCalledWith({
-      toolName: 'p1_browser',
-      args: {
-        action: 'scroll',
-        deltaX: 0,
-        deltaY: 120,
-        x: 10,
-        y: 20,
-        direction: 'down',
-        amount: 120,
-        windowId: '644907453',
-        tabId: 644907453,
-      },
-      agentId: 'agent-1',
-      sessionId: 'session-1',
-      x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
-      userInitiated: true,
-    });
+    expect(executeToolMock).not.toHaveBeenCalled();
   });
 });

@@ -333,6 +333,57 @@ const getRemoteWorkspaceReferenceId = (): string | null => {
   return getRemoteWorkspaceIdFromLocation();
 };
 
+const getPublicChatSessionIdFromLocation = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const value = params.get('publicChatSessionId') ?? params.get('public_chat_session_id');
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+};
+
+const getAuditTokenFromLocation = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const value = params.get('auditToken');
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+};
+
+const getSessionOwnerTokenFromLocation = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const value = params.get('sessionOwnerToken');
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+};
+
 const isRemoteApiPath = (pathname: string): boolean =>
   pathname.startsWith(REMOTE_ACCESS_PREFIXES.user) ||
   pathname.startsWith(REMOTE_ACCESS_PREFIXES.public) ||
@@ -349,7 +400,17 @@ const ensureRemoteAgentQuery = (value: string): string => {
   const agentId = getRemoteAgentId();
   const deviceId = getRemoteDeviceId();
   const workspaceId = getRemoteWorkspaceReferenceId();
-  if (!agentId && !deviceId && !workspaceId) {
+  const publicChatSessionId = getPublicChatSessionIdFromLocation();
+  const sessionOwnerToken = getSessionOwnerTokenFromLocation();
+  const auditToken = getAuditTokenFromLocation();
+  if (
+    !agentId &&
+    !deviceId &&
+    !workspaceId &&
+    !publicChatSessionId &&
+    !sessionOwnerToken &&
+    !auditToken
+  ) {
     return value;
   }
 
@@ -364,6 +425,17 @@ const ensureRemoteAgentQuery = (value: string): string => {
     const hasReferenceParam = Array.from(params.keys()).some(
       key => key.toLowerCase() === 'workspaceid'
     );
+    const hasPublicChatSessionParam = Array.from(params.keys()).some(
+      key =>
+        key.toLowerCase() === 'publicchatsessionid' ||
+        key.toLowerCase() === 'public_chat_session_id'
+    );
+    const hasSessionOwnerTokenParam = Array.from(params.keys()).some(
+      key => key.toLowerCase() === 'sessionownertoken'
+    );
+    const hasAuditTokenParam = Array.from(params.keys()).some(
+      key => key.toLowerCase() === 'audittoken'
+    );
     if (shouldAppendAgentId && agentId && !hasAgentParam) {
       params.append('agentId', agentId);
     }
@@ -372,6 +444,15 @@ const ensureRemoteAgentQuery = (value: string): string => {
     }
     if (workspaceId && !hasReferenceParam) {
       params.append('workspaceId', workspaceId);
+    }
+    if (isPublicRemoteApiPath(pathname) && publicChatSessionId && !hasPublicChatSessionParam) {
+      params.append('publicChatSessionId', publicChatSessionId);
+    }
+    if (isPublicRemoteApiPath(pathname) && sessionOwnerToken && !hasSessionOwnerTokenParam) {
+      params.append('sessionOwnerToken', sessionOwnerToken);
+    }
+    if (isPublicRemoteApiPath(pathname) && auditToken && !hasAuditTokenParam) {
+      params.append('auditToken', auditToken);
     }
     const query = params.toString();
     return `${pathname}${query ? `?${query}` : ''}${hash}`;
@@ -392,6 +473,17 @@ const ensureRemoteAgentQuery = (value: string): string => {
       const hasReferenceParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'workspaceid'
       );
+      const hasPublicChatSessionParam = Array.from(params.keys()).some(
+        key =>
+          key.toLowerCase() === 'publicchatsessionid' ||
+          key.toLowerCase() === 'public_chat_session_id'
+      );
+      const hasSessionOwnerTokenParam = Array.from(params.keys()).some(
+        key => key.toLowerCase() === 'sessionownertoken'
+      );
+      const hasAuditTokenParam = Array.from(params.keys()).some(
+        key => key.toLowerCase() === 'audittoken'
+      );
       if (shouldAppendAgentId && agentId && !hasAgentParam) {
         params.append('agentId', agentId);
       }
@@ -400,6 +492,19 @@ const ensureRemoteAgentQuery = (value: string): string => {
       }
       if (workspaceId && !hasReferenceParam) {
         params.append('workspaceId', workspaceId);
+      }
+      if (
+        isPublicRemoteApiPath(url.pathname) &&
+        publicChatSessionId &&
+        !hasPublicChatSessionParam
+      ) {
+        params.append('publicChatSessionId', publicChatSessionId);
+      }
+      if (isPublicRemoteApiPath(url.pathname) && sessionOwnerToken && !hasSessionOwnerTokenParam) {
+        params.append('sessionOwnerToken', sessionOwnerToken);
+      }
+      if (isPublicRemoteApiPath(url.pathname) && auditToken && !hasAuditTokenParam) {
+        params.append('auditToken', auditToken);
       }
       url.search = params.toString();
       return url.toString();

@@ -6,6 +6,7 @@ import { getVisualFrames, isDesktopStream, isStreamRunning } from '../../../stor
 const LAST_ACTIVE_STREAM_STORAGE_PREFIX = 'aglit:last-live-stream:';
 export const WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX = 1024;
 export const PUBLIC_LIVE_STREAM_TOOL_HOLD_MS = 5_000;
+export const PUBLIC_LIVE_STREAM_STALE_MS = 30_000;
 
 export const toIdentifierString = (value: unknown): string | undefined => {
   if (typeof value === 'string' && value.trim().length > 0) return value.trim();
@@ -50,6 +51,12 @@ export const resolveStreamEntryRecency = (entry: LiveStream): number => {
 
 export const compareStreamRecencyDesc = (a: LiveStream, b: LiveStream): number =>
   resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a);
+
+export const isFreshPublicVisualStream = (
+  entry: LiveStream,
+  now = Date.now(),
+  staleMs = PUBLIC_LIVE_STREAM_STALE_MS
+): boolean => now - resolveStreamEntryRecency(entry) <= staleMs;
 
 export const getMostRecentStream = <T extends LiveStream>(streams: T[]): T | null =>
   [...streams].sort(compareStreamRecencyDesc)[0] ?? null;
@@ -163,9 +170,12 @@ export function usePreferredPublicVisualStream({
   }, [publicToolHoldState.holdUntil, publicToolHoldState.streamId]);
 
   const preferredPublicVisualStream = useMemo(() => {
+    const freshScopedVisualCandidates = scopedVisualCandidates.filter(stream =>
+      isFreshPublicVisualStream(stream)
+    );
     const heldCandidate =
       publicToolHoldState.streamId && publicToolHoldState.holdUntil > Date.now()
-        ? (scopedVisualCandidates.find(
+        ? (freshScopedVisualCandidates.find(
             stream =>
               stream.streamId === publicToolHoldState.streamId &&
               !isDesktopStream(stream) &&
@@ -176,25 +186,22 @@ export function usePreferredPublicVisualStream({
       return heldCandidate;
     }
 
-    const nonDesktopRunningCandidates = scopedVisualCandidates
+    const nonDesktopRunningCandidates = freshScopedVisualCandidates
       .filter(stream => !isDesktopStream(stream) && isStreamRunning(stream))
       .sort(compareStreamRecencyDesc);
     if (nonDesktopRunningCandidates.length > 0) {
       return getMostRecentStream(nonDesktopRunningCandidates);
     }
 
-    const nonDesktopCandidates = scopedVisualCandidates
-      .filter(stream => !isDesktopStream(stream))
-      .sort(compareStreamRecencyDesc);
-    if (nonDesktopCandidates.length > 0) {
-      return getMostRecentStream(nonDesktopCandidates);
-    }
-
-    if (desktopStream && getVisualFrames(desktopStream).length > 0) {
+    if (
+      desktopStream &&
+      getVisualFrames(desktopStream).length > 0 &&
+      isFreshPublicVisualStream(desktopStream)
+    ) {
       return desktopStream;
     }
 
-    return scopedVisualCandidates[0] ?? null;
+    return freshScopedVisualCandidates[0] ?? null;
   }, [
     desktopStream,
     publicToolHoldState.holdUntil,

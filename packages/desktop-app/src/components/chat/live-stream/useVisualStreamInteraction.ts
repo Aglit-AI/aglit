@@ -2,8 +2,6 @@ import { useCallback, useMemo, useRef } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
-import { executeTool } from '../../../hooks/useToolsAPI';
-
 // ============================================================================
 // Types
 // ============================================================================
@@ -106,6 +104,14 @@ export interface UseVisualStreamInteractionResult {
   move: (params: Omit<ClickParams, 'clickType' | 'reason'>) => Promise<void>;
   /** Send a click event */
   click: (params: ClickParams) => Promise<void>;
+  /** Send a drag event */
+  drag: (params: {
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+    coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+  }) => Promise<void>;
   /** Send a scroll event */
   scroll: (params: ScrollParams) => Promise<void>;
   /** Send a type event */
@@ -116,22 +122,24 @@ export interface UseVisualStreamInteractionResult {
   isReady: boolean;
 }
 
-// ============================================================================
-// Timing helpers
-// ============================================================================
-
-const logInteractionTiming = (label: string, startedAt: number, meta?: Record<string, unknown>) => {
-  const elapsedMs = Math.max(0, performance.now() - startedAt);
-  console.info(`[VisualStreamInteraction] ${label} took ${elapsedMs.toFixed(1)}ms`, meta ?? {});
+const warnDirectInputUnavailable = (
+  action: 'move' | 'click' | 'scroll' | 'type' | 'key',
+  streamType: VisualStreamType
+): void => {
+  console.warn('[VisualStreamInteraction] WebRTC direct input unavailable', {
+    action,
+    streamType,
+  });
 };
 
-const assertToolExecutionSucceeded = (
-  result: Awaited<ReturnType<typeof executeTool>>,
-  action: string
+const logDirectInputDispatch = (
+  action: 'click' | 'drag' | 'scroll' | 'type' | 'key',
+  payload: Record<string, unknown>
 ): void => {
-  if (!result.success || result.isError) {
-    throw new Error(result.error || `${action} failed`);
-  }
+  console.log('[VisualStreamInteraction] WebRTC direct input dispatched', {
+    action,
+    ...payload,
+  });
 };
 
 // ============================================================================
@@ -175,12 +183,22 @@ export function useVisualStreamInteraction({
   windowId,
   appId,
   tabId,
-  screenshotWidth,
-  screenshotHeight,
   enabled = true,
   directInputTransport,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   const directInputSequenceRef = useRef(0);
+  const effectiveDirectInputStreamType = useMemo<VisualStreamType>(() => {
+    if (
+      streamType === 'app' &&
+      typeof tabId === 'number' &&
+      Number.isFinite(tabId) &&
+      typeof windowId === 'string' &&
+      windowId.trim().length > 0
+    ) {
+      return 'browser';
+    }
+    return streamType;
+  }, [streamType, tabId, windowId]);
   const normalizedDisplayId = useMemo(
     () =>
       typeof displayId === 'number' && Number.isFinite(displayId) && displayId > 0
@@ -194,7 +212,7 @@ export function useVisualStreamInteraction({
     if (!enabled || !sessionId || !agentId) {
       return false;
     }
-    switch (streamType) {
+    switch (effectiveDirectInputStreamType) {
       case 'desktop':
         return true;
       case 'app':
@@ -208,11 +226,11 @@ export function useVisualStreamInteraction({
       default:
         return false;
     }
-  }, [enabled, sessionId, agentId, streamType, appId, windowId, tabId]);
+  }, [effectiveDirectInputStreamType, enabled, sessionId, agentId, appId, windowId, tabId]);
 
   const buildDirectInputTarget = useCallback(
     () => ({
-      streamType,
+      streamType: effectiveDirectInputStreamType,
       ...(appId ? { appId } : {}),
       ...(typeof windowId === 'string' && windowId.trim().length > 0
         ? { windowId: windowId.trim() }
@@ -220,7 +238,7 @@ export function useVisualStreamInteraction({
       ...(typeof tabId === 'number' && Number.isFinite(tabId) ? { tabId } : {}),
       ...(normalizedDisplayId !== undefined ? { displayId: normalizedDisplayId } : {}),
     }),
-    [appId, normalizedDisplayId, streamType, tabId, windowId]
+    [appId, effectiveDirectInputStreamType, normalizedDisplayId, tabId, windowId]
   );
 
   const sendDirectInput = useCallback(
@@ -245,7 +263,7 @@ export function useVisualStreamInteraction({
     async ({
       x,
       y,
-      coordinateSystem = streamType === 'browser' ? 'viewport' : 'window',
+      coordinateSystem = effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window',
     }: Omit<ClickParams, 'clickType' | 'reason'>) => {
       if (!isReady) {
         return;
@@ -264,48 +282,9 @@ export function useVisualStreamInteraction({
       ) {
         return;
       }
-      if (directInputTransport) {
-        return;
-      }
-
-      if (streamType === 'browser') {
-        return;
-      }
-
-      const startedAt = performance.now();
-      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
-      try {
-        const result = await executeTool({
-          toolName: 'p1_desktop',
-          args: {
-            action: 'move_cursor',
-            appId: resolvedAppId,
-            x: normalizedX,
-            y: normalizedY,
-            initiatedBy: 'user',
-            source: 'user',
-            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
-          },
-          agentId,
-          sessionId,
-          x_aglit_ai_tool_reason: 'UI: User moving cursor on live stream',
-          userInitiated: true,
-        });
-        assertToolExecutionSucceeded(result, 'Desktop move cursor');
-      } finally {
-        logInteractionTiming('desktop move', startedAt, { streamType });
-      }
+      warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
     },
-    [
-      agentId,
-      appId,
-      directInputTransport,
-      isReady,
-      normalizedDisplayId,
-      sendDirectInput,
-      sessionId,
-      streamType,
-    ]
+    [effectiveDirectInputStreamType, isReady, sendDirectInput]
   );
 
   // Click handler using p1_desktop tool
@@ -325,107 +304,70 @@ export function useVisualStreamInteraction({
           x: normalizedX,
           y: normalizedY,
           clickType,
-          coordinateSystem: coordinateSystem ?? (streamType === 'browser' ? 'viewport' : 'window'),
+          coordinateSystem:
+            coordinateSystem ??
+            (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window'),
         })
       ) {
-        return;
-      }
-
-      if (streamType === 'browser') {
-        const resolvedWindowId =
-          typeof windowId === 'string' && windowId.trim().length > 0
-            ? windowId.trim()
-            : typeof tabId === 'number'
-              ? String(tabId)
-              : undefined;
-        const startedAt = performance.now();
-        try {
-          const result = await executeTool({
-            toolName: 'p1_browser',
-            args: {
-              action: 'click',
-              x: normalizedX,
-              y: normalizedY,
-              clickType,
-              initiatedBy: 'user',
-              source: 'user',
-              ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
-              ...(typeof tabId === 'number' ? { tabId } : {}),
-            },
-            agentId,
-            sessionId,
-            x_aglit_ai_tool_reason: 'UI: User click on live stream',
-            userInitiated: true,
-          });
-          assertToolExecutionSucceeded(result, 'Browser click');
-        } finally {
-          logInteractionTiming('browser click', startedAt, {
-            streamType,
-            clickType,
-          });
-        }
-        return;
-      }
-
-      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
-
-      // Parse windowId to number if present (p1_desktop expects number)
-      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
-
-      const startedAt = performance.now();
-      try {
-        const result = await executeTool({
-          toolName: 'p1_desktop',
-          args: {
-            action: 'click',
-            appId: resolvedAppId,
-            x: normalizedX,
-            y: normalizedY,
-            clickType,
-            initiatedBy: 'user',
-            source: 'user',
-            ...(coordinateSystem ? { coordinateSystem } : {}),
-            ...(streamType === 'app' &&
-            coordinateSystem !== 'screen' &&
-            typeof screenshotWidth === 'number' &&
-            typeof screenshotHeight === 'number'
-              ? {
-                  screenshotWidth: Math.round(screenshotWidth),
-                  screenshotHeight: Math.round(screenshotHeight),
-                }
-              : {}),
-            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
-            windowId: streamType === 'app' ? numericWindowId : undefined,
-          },
-          agentId,
-          sessionId,
-          x_aglit_ai_tool_reason: 'UI: User click on live stream',
-          userInitiated: true,
-        });
-        assertToolExecutionSucceeded(result, 'Desktop click');
-      } catch (error) {
-        console.error('[VisualStreamInteraction] Click failed:', error);
-        throw error;
-      } finally {
-        logInteractionTiming('desktop click', startedAt, {
-          streamType,
+        logDirectInputDispatch('click', {
+          streamType: effectiveDirectInputStreamType,
+          x: normalizedX,
+          y: normalizedY,
           clickType,
+          coordinateSystem:
+            coordinateSystem ??
+            (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window'),
         });
+        return;
       }
+      void coordinateSystem;
+      warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
     },
-    [
-      agentId,
-      appId,
-      isReady,
-      normalizedDisplayId,
-      screenshotHeight,
-      screenshotWidth,
-      sessionId,
-      streamType,
-      tabId,
-      windowId,
-      sendDirectInput,
-    ]
+    [effectiveDirectInputStreamType, isReady, sendDirectInput]
+  );
+
+  const drag = useCallback(
+    async ({
+      fromX,
+      fromY,
+      toX,
+      toY,
+      coordinateSystem = effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window',
+    }: {
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+    }) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
+      if (
+        sendDirectInput('reliable', {
+          type: 'drag',
+          fromX: Math.round(fromX),
+          fromY: Math.round(fromY),
+          toX: Math.round(toX),
+          toY: Math.round(toY),
+          coordinateSystem,
+        })
+      ) {
+        logDirectInputDispatch('drag', {
+          streamType: effectiveDirectInputStreamType,
+          fromX: Math.round(fromX),
+          fromY: Math.round(fromY),
+          toX: Math.round(toX),
+          toY: Math.round(toY),
+          coordinateSystem,
+        });
+        return;
+      }
+      warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
+    },
+    [effectiveDirectInputStreamType, isReady, sendDirectInput]
   );
 
   // Scroll handler using p1_desktop tool
@@ -460,86 +402,22 @@ export function useVisualStreamInteraction({
           ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
         })
       ) {
+        logDirectInputDispatch('scroll', {
+          streamType: effectiveDirectInputStreamType,
+          deltaX: deltaX ?? null,
+          deltaY: deltaY ?? null,
+          x: typeof x === 'number' ? Math.round(x) : null,
+          y: typeof y === 'number' ? Math.round(y) : null,
+        });
         return;
       }
-
-      if (streamType === 'browser') {
-        const resolvedWindowId =
-          typeof windowId === 'string' && windowId.trim().length > 0
-            ? windowId.trim()
-            : typeof tabId === 'number'
-              ? String(tabId)
-              : undefined;
-        const startedAt = performance.now();
-        try {
-          const result = await executeTool({
-            toolName: 'p1_browser',
-            args: {
-              action: 'scroll',
-              deltaX,
-              deltaY,
-              x,
-              y,
-              initiatedBy: 'user',
-              source: 'user',
-              ...(derivedDirection ? { direction: derivedDirection } : {}),
-              ...(scrollAmount ? { amount: scrollAmount } : {}),
-              ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
-              ...(typeof tabId === 'number' ? { tabId } : {}),
-            },
-            agentId,
-            sessionId,
-            x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
-            userInitiated: true,
-          });
-          assertToolExecutionSucceeded(result, 'Browser scroll');
-        } finally {
-          logInteractionTiming('browser scroll', startedAt, {
-            streamType,
-            direction: derivedDirection,
-          });
-        }
-        return;
-      }
-
-      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
-
-      // Parse windowId to number if present (p1_desktop expects number)
-      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
-
-      const startedAt = performance.now();
-      try {
-        const result = await executeTool({
-          toolName: 'p1_desktop',
-          args: {
-            action: 'scroll',
-            appId: resolvedAppId,
-            direction: derivedDirection,
-            amount: scrollAmount,
-            x,
-            y,
-            initiatedBy: 'user',
-            source: 'user',
-            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
-            windowId: streamType === 'app' ? numericWindowId : undefined,
-          },
-          agentId,
-          sessionId,
-          x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
-          userInitiated: true,
-        });
-        assertToolExecutionSucceeded(result, 'Desktop scroll');
-      } catch (error) {
-        console.error('[VisualStreamInteraction] Scroll failed:', error);
-        throw error;
-      } finally {
-        logInteractionTiming('desktop scroll', startedAt, {
-          streamType,
-          direction: derivedDirection,
-        });
-      }
+      void derivedDirection;
+      void scrollAmount;
+      void x;
+      void y;
+      warnDirectInputUnavailable('scroll', effectiveDirectInputStreamType);
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId, tabId, sendDirectInput]
+    [effectiveDirectInputStreamType, isReady, sendDirectInput]
   );
 
   // Type handler using p1_desktop tool
@@ -556,84 +434,17 @@ export function useVisualStreamInteraction({
           text,
         })
       ) {
-        return;
-      }
-
-      if (streamType === 'browser') {
-        const resolvedWindowId =
-          typeof windowId === 'string' && windowId.trim().length > 0
-            ? windowId.trim()
-            : typeof tabId === 'number'
-              ? String(tabId)
-              : undefined;
-        const startedAt = performance.now();
-        try {
-          const result = await executeTool({
-            toolName: 'p1_browser',
-            args: {
-              action: 'type_text',
-              text,
-              initiatedBy: 'user',
-              source: 'user',
-              ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
-              ...(typeof tabId === 'number' ? { tabId } : {}),
-            },
-            agentId,
-            sessionId,
-            x_aglit_ai_tool_reason: reason ?? 'UI: User typing on live stream',
-            userInitiated: true,
-          });
-          assertToolExecutionSucceeded(result, 'Browser type');
-        } catch (error) {
-          console.error('[VisualStreamInteraction] Browser type failed:', error);
-          throw error;
-        } finally {
-          logInteractionTiming('browser type', startedAt, {
-            streamType,
-            textLength: text.length,
-          });
-        }
-        return;
-      }
-
-      if (streamType !== 'app' && streamType !== 'desktop') {
-        console.warn('[VisualStreamInteraction] Typing requires an app or desktop stream');
-        return;
-      }
-
-      // Parse windowId to number if present (p1_desktop expects number)
-      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
-
-      const startedAt = performance.now();
-      try {
-        const result = await executeTool({
-          toolName: 'p1_desktop',
-          args: {
-            action: 'type',
-            appId: streamType === 'desktop' ? 'desktop' : (appId ?? ''),
-            text,
-            initiatedBy: 'user',
-            source: 'user',
-            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
-            windowId: streamType === 'app' ? numericWindowId : undefined,
-          },
-          agentId,
-          sessionId,
-          x_aglit_ai_tool_reason: reason ?? 'UI: User typing on live stream',
-          userInitiated: true,
+        logDirectInputDispatch('type', {
+          streamType: effectiveDirectInputStreamType,
+          text,
         });
-        assertToolExecutionSucceeded(result, 'Desktop type');
-      } catch (error) {
-        console.error('[VisualStreamInteraction] Type failed:', error);
-        throw error;
-      } finally {
-        logInteractionTiming('desktop type', startedAt, {
-          streamType,
-          textLength: text.length,
-        });
+        return;
       }
+      void text;
+      void reason;
+      warnDirectInputUnavailable('type', effectiveDirectInputStreamType);
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId, tabId, sendDirectInput]
+    [effectiveDirectInputStreamType, isReady, sendDirectInput]
   );
 
   // Key handler using p1_desktop tool action
@@ -651,54 +462,25 @@ export function useVisualStreamInteraction({
           ...(modifiers ? { modifiers } : {}),
         })
       ) {
+        logDirectInputDispatch('key', {
+          streamType: effectiveDirectInputStreamType,
+          key: key.trim(),
+          modifiers: modifiers ?? null,
+        });
         return;
       }
-
-      if (streamType === 'browser') {
-        console.warn('[VisualStreamInteraction] Key events are not supported for browser streams');
-        return;
-      }
-
-      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
-      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
-
-      const startedAt = performance.now();
-      try {
-        const result = await executeTool({
-          toolName: 'p1_desktop',
-          args: {
-            action: 'key',
-            appId: resolvedAppId,
-            key: key.trim(),
-            event: 'press',
-            initiatedBy: 'user',
-            source: 'user',
-            ...(modifiers ? { modifiers } : {}),
-            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
-            ...(streamType === 'app' ? { windowId: numericWindowId } : {}),
-          },
-          agentId,
-          sessionId,
-          x_aglit_ai_tool_reason: reason ?? 'UI: User key press on live stream',
-          userInitiated: true,
-        });
-        assertToolExecutionSucceeded(result, 'Desktop key');
-      } catch (error) {
-        console.error('[VisualStreamInteraction] Key failed:', error);
-        throw error;
-      } finally {
-        logInteractionTiming('desktop key', startedAt, {
-          streamType,
-          key,
-        });
-      }
+      void key;
+      void reason;
+      void modifiers;
+      warnDirectInputUnavailable('key', effectiveDirectInputStreamType);
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId, normalizedDisplayId, sendDirectInput]
+    [effectiveDirectInputStreamType, isReady, sendDirectInput]
   );
 
   return {
     move,
     click,
+    drag,
     scroll,
     type,
     key,

@@ -1,4 +1,4 @@
-import { resolveToolInput } from './args';
+import { resolveToolInput } from './args.js';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './runtime';
 
 export type WebsiteToolConfig = {

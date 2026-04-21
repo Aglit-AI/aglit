@@ -25,6 +25,7 @@ const ACTION_ALIASES: Record<string, string> = {
   create_sheet: 'sheets.spreadsheets.create',
   update_sheet: 'sheets.spreadsheets.batchUpdate',
   batch_update: 'sheets.spreadsheets.batchUpdate',
+  get_spreadsheet: 'sheets.spreadsheets.get',
   get_sheet_metadata: 'sheets.spreadsheets.developerMetadata.get',
   search_sheet_metadata: 'sheets.spreadsheets.developerMetadata.search',
   get_sheet: 'sheets.spreadsheets.get',

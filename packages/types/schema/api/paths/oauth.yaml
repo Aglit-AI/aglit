@@ -29,6 +29,19 @@
               schema:
                 $ref: '#/components/schemas/OAuthAuthUrlResponse'
 
+  /oauth/google/mailbox-status:
+    get:
+      operationId: getGoogleMailboxStatus
+      summary: Get monitored Google mailbox status for task email triggers
+      tags: [OAuth]
+      responses:
+        '200':
+          description: Google mailbox status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleMailboxStatusResponse'
+
   /oauth/apple/auth-url:
     get:
       operationId: getAppleAuthUrl

@@ -428,7 +428,9 @@ const readWidgetDataDocument = async (
           .filter((entry): entry is AglitWidgetMediaItem => entry !== null)
       : undefined;
 
-    const normalizedPayload = hasOwn(parsed, 'payload') ? normalizePayloadValue(parsed.payload) : undefined;
+    const normalizedPayload = hasOwn(parsed, 'payload')
+      ? normalizePayloadValue(parsed.payload)
+      : undefined;
 
     return {
       data: {
@@ -527,16 +529,6 @@ export class WidgetTool extends BaseTool {
       return byManagedId;
     }
 
-    const byOriginalId = snapshot.widgets.filter(widget => widget.originalId === widgetId);
-    if (byOriginalId.length === 1) {
-      return byOriginalId[0];
-    }
-    if (byOriginalId.length > 1) {
-      throw new Error(
-        `Multiple managed widgets matched originalId "${widgetId}". Use the exact managed widget id from p1_widget list.`
-      );
-    }
-
     const byPrefixedSuffix = snapshot.widgets.filter(widget => widget.id.endsWith(`_${widgetId}`));
     if (byPrefixedSuffix.length === 1) {
       return byPrefixedSuffix[0];
@@ -574,7 +566,6 @@ export class WidgetTool extends BaseTool {
 
         return {
           id: widgetEntry.id,
-          originalId: widgetEntry.originalId,
           name: widgetEntry.widget.name,
           primitive: widgetEntry.widget.primitive,
           dataFilePath,
@@ -587,7 +578,7 @@ export class WidgetTool extends BaseTool {
 
     const widgetLines = widgets.map(
       widget =>
-        `- id: ${widget.id} | originalId: ${widget.originalId} | primitive: ${widget.primitive} | hasData: ${widget.hasData ? 'yes' : 'no'}`
+        `- id: ${widget.id} | primitive: ${widget.primitive} | hasData: ${widget.hasData ? 'yes' : 'no'}`
     );
     const summaryText =
       widgets.length > 0
@@ -630,7 +621,6 @@ export class WidgetTool extends BaseTool {
       action: 'get',
       widget: {
         id: widget.id,
-        originalId: widget.originalId,
         name: widget.widget.name,
         primitive: widget.widget.primitive,
         dataFilePath,

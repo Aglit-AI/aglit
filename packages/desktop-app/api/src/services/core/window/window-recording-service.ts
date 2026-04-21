@@ -2065,17 +2065,13 @@ export class WindowRecordingService {
 
     const sessionKey = `screenshot-display-${normalizedDisplayId}`;
 
-    // Track which sessionId owns this screenshot session for cleanup
-    if (options?.sessionId) {
-      const owners = this.screenshotSessionOwners.get(sessionKey) ?? new Set();
-      owners.add(options.sessionId);
-      this.screenshotSessionOwners.set(sessionKey, owners);
-    }
-
-    const attemptCaptureViaScreenCaptureKit = async (timeoutMs: number): Promise<Buffer> => {
+    const captureDisplayViaScreenCaptureKit = async (
+      timeoutMs: number,
+      restartOnFailure = false
+    ): Promise<Buffer> => {
       const worker = this.getScreenCaptureKitWorker();
       if (!worker) {
-        throw new Error('ScreenCaptureKit helper not available');
+        throw new Error('ScreenCaptureKit helper not available for display screenshot');
       }
       const captureStart = Date.now();
       const result = await worker.capture({
@@ -2094,13 +2090,20 @@ export class WindowRecordingService {
       const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
       this.resetScreenshotSessionIdleTimer(sessionKey);
       verboseLog(
-        `✅ [WindowRecordingService] ScreenCaptureKit display screenshot captured: (${buffer.length} bytes, capture=${captureMs}ms)`
+        `✅ [WindowRecordingService] ScreenCaptureKit display screenshot captured: (${buffer.length} bytes, capture=${captureMs}ms${restartOnFailure ? ', after restart' : ''})`
       );
       return buffer;
     };
 
+    // Track which sessionId owns this screenshot session for cleanup
+    if (options?.sessionId) {
+      const owners = this.screenshotSessionOwners.get(sessionKey) ?? new Set();
+      owners.add(options.sessionId);
+      this.screenshotSessionOwners.set(sessionKey, owners);
+    }
+
     try {
-      if (!this.getScreenCaptureKitWorker()) {
+      if (process.platform !== 'darwin' && !this.getScreenCaptureKitWorker()) {
         return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
           displayId,
           format,
@@ -2109,24 +2112,23 @@ export class WindowRecordingService {
           height
         );
       }
-      return await attemptCaptureViaScreenCaptureKit(5000);
+      return await captureDisplayViaScreenCaptureKit(5000);
     } catch (error) {
       this.throwPermissionAwareCaptureError('display screenshot', error);
       console.warn(
         '⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...'
       );
-      if (this.getScreenCaptureKitWorker()) {
+      if (process.platform === 'darwin') {
         await this.restartScreenCaptureHelper();
-        return await attemptCaptureViaScreenCaptureKit(20000);
-      } else {
-        return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
-          displayId,
-          format,
-          quality,
-          width,
-          height
-        );
+        return await captureDisplayViaScreenCaptureKit(20000, true);
       }
+      return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
+        displayId,
+        format,
+        quality,
+        width,
+        height
+      );
     }
   }
 

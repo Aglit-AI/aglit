@@ -24,7 +24,7 @@ jest.mock('../config/remote-config', () => ({
   }),
 }));
 
-import { getResolvedAgentId } from './subdomain-resolver-middleware';
+import { createSubdomainResolver, getResolvedAgentId } from './subdomain-resolver-middleware';
 
 describe('getResolvedAgentId', () => {
   beforeEach(() => {
@@ -51,5 +51,130 @@ describe('getResolvedAgentId', () => {
     await expect(getResolvedAgentId(req)).resolves.toBe('root-agent');
     expect(mockSubdomainHashToAgent).toHaveBeenCalledWith('aglit');
     expect(mockCloudflareURLToAgent).not.toHaveBeenCalled();
+  });
+
+  it('falls back to root-agent for workspace vanity hosts when no chat subdomain mapping exists', async () => {
+    mockSubdomainHashToAgent.mockResolvedValue(null);
+
+    const req = {
+      resolvedAgent: undefined,
+      originalUrl:
+        '/remote-access/workspaces/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      query: {
+        workspaceId: 'aglref_workspace123',
+      },
+      get: (header: string) => {
+        const normalized = header.toLowerCase();
+        if (normalized === 'x-forwarded-host') {
+          return 'meridian.aglit.ai';
+        }
+        if (normalized === 'host') {
+          return 'owner-tunnel.trycloudflare.com';
+        }
+        return undefined;
+      },
+    } as any;
+
+    await expect(getResolvedAgentId(req)).resolves.toBe('root-agent');
+    expect(mockSubdomainHashToAgent).toHaveBeenCalledWith('meridian');
+    expect(mockCloudflareURLToAgent).not.toHaveBeenCalled();
+  });
+
+  it('falls back to root-agent for workspace-scoped trycloudflare hosts without an agent mapping', async () => {
+    mockCloudflareURLToAgent.mockResolvedValue(null);
+
+    const req = {
+      resolvedAgent: undefined,
+      originalUrl:
+        '/remote-access/workspaces/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      query: {
+        workspaceId: 'aglref_workspace123',
+      },
+      get: (header: string) => {
+        const normalized = header.toLowerCase();
+        if (normalized === 'host') {
+          return 'owner-tunnel.trycloudflare.com';
+        }
+        return undefined;
+      },
+    } as any;
+
+    await expect(getResolvedAgentId(req)).resolves.toBe('root-agent');
+    expect(mockCloudflareURLToAgent).toHaveBeenCalledWith('owner-tunnel.trycloudflare.com');
+  });
+
+  it('prefers x-aglit-original-host over x-forwarded-host for workspace vanity requests', async () => {
+    mockSubdomainHashToAgent.mockResolvedValue(null);
+
+    const req = {
+      resolvedAgent: undefined,
+      originalUrl:
+        '/remote-access/workspaces/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      query: {
+        workspaceId: 'aglref_workspace123',
+      },
+      get: (header: string) => {
+        const normalized = header.toLowerCase();
+        if (normalized === 'x-aglit-original-host') {
+          return 'meridian.aglit.ai';
+        }
+        if (normalized === 'x-forwarded-host') {
+          return 'owner-tunnel.trycloudflare.com';
+        }
+        if (normalized === 'host') {
+          return 'owner-tunnel.trycloudflare.com';
+        }
+        return undefined;
+      },
+    } as any;
+
+    await expect(getResolvedAgentId(req)).resolves.toBe('root-agent');
+    expect(mockSubdomainHashToAgent).toHaveBeenCalledWith('meridian');
+    expect(mockCloudflareURLToAgent).not.toHaveBeenCalled();
+  });
+});
+
+describe('createSubdomainResolver', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('sets req.resolvedAgent to root-agent for workspace vanity hosts without a chat subdomain mapping', async () => {
+    mockSubdomainHashToAgent.mockResolvedValue(null);
+
+    const middleware = createSubdomainResolver({ allowLocalhost: true });
+    const req = {
+      method: 'GET',
+      path: '/remote-access/workspaces/api/chats/auth',
+      originalUrl:
+        '/remote-access/workspaces/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      query: {
+        workspaceId: 'aglref_workspace123',
+      },
+      headers: {},
+      get: (header: string) => {
+        const normalized = header.toLowerCase();
+        if (normalized === 'x-forwarded-host') {
+          return 'meridian.aglit.ai';
+        }
+        if (normalized === 'host') {
+          return 'owner-tunnel.trycloudflare.com';
+        }
+        return undefined;
+      },
+    } as any;
+    const res = {
+      setHeader: jest.fn(),
+    } as any;
+    const next = jest.fn();
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+    expect(req.resolvedAgent).toEqual({
+      agentId: 'root-agent',
+      subdomainHash: 'meridian',
+      isVerified: true,
+    });
   });
 });

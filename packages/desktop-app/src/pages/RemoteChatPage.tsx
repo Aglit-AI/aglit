@@ -33,7 +33,9 @@ import {
   clearPublicRuntimeApiKey,
   clearRemoteSessionToken,
   getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
   getPublicRuntimeApiKey,
+  getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -56,6 +58,7 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import type { ApiAgent } from '../types/api';
+import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import {
   clearEncryptionKey,
   generateEncryptionKeyPair,
@@ -184,10 +187,9 @@ const SESSION_VALIDATION_TRANSIENT_STATUSES = new Set([
 const HTML_DOCUMENT_PREFIX_RE = /^\s*<(?:!doctype\s+html|html\b)/i;
 const USER_MODE_MAX_AUTO_RETRIES = 6;
 const PUBLIC_MODE_MAX_AUTO_RETRIES = 12;
-const REMOTE_CHAT_CACHE_VERSION = 1;
+const REMOTE_CHAT_CACHE_VERSION = 2;
 const REMOTE_CHAT_CACHE_KEY_PREFIX = 'aglit:remote-chat-cache:v1';
 const REMOTE_CHAT_CACHE_MAX_MESSAGES = 40;
-const REMOTE_CHAT_CACHE_MAX_TOOL_EXECUTIONS = 24;
 const REMOTE_CHAT_CACHE_MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const REMOTE_CHAT_CACHE_MAX_STRING_LENGTH = 2000;
 const REMOTE_CHAT_CACHE_MAX_ARRAY_ITEMS = 12;
@@ -324,6 +326,10 @@ const sanitizeConversationForCache = (
                 typeof attachment.sessionAssetUri === 'string'
                   ? sanitizeStringForCache(attachment.sessionAssetUri)
                   : attachment.sessionAssetUri,
+              url:
+                typeof attachment.url === 'string'
+                  ? sanitizeStringForCache(attachment.url)
+                  : attachment.url,
               relativePath:
                 typeof attachment.relativePath === 'string'
                   ? sanitizeStringForCache(attachment.relativePath)
@@ -335,18 +341,14 @@ const sanitizeConversationForCache = (
       }))
     : [];
 
-  const sanitizedToolExecutions = Array.isArray(conversation.toolExecutions)
-    ? conversation.toolExecutions.slice(-REMOTE_CHAT_CACHE_MAX_TOOL_EXECUTIONS).map(tool => ({
-        ...tool,
-        displayName: sanitizeStringForCache(tool.displayName),
-        toolName: sanitizeStringForCache(tool.toolName),
-        filePath: '',
-        arguments: (sanitizeValueForCache(tool.arguments) ?? {}) as Record<string, unknown>,
-        result: sanitizeValueForCache(tool.result),
-        metadata: sanitizeValueForCache(tool.metadata) as Record<string, unknown> | undefined,
-        fullToolData: undefined,
-      }))
-    : [];
+  // Tool execution history and approval state are too volatile for remote-page cache.
+  // Restoring them creates stale approval/tool UI before live session state hydrates.
+  const sanitizedToolExecutions: SessionConversation['toolExecutions'] = [];
+  const sanitizedSessionContext = {
+    ...((sanitizeValueForCache(conversation.sessionContext) ??
+      {}) as SessionConversation['sessionContext']),
+    hasPendingApproval: false,
+  };
 
   return {
     id: conversation.id,
@@ -360,10 +362,8 @@ const sanitizeConversationForCache = (
     title: sanitizeStringForCache(conversation.title),
     messages: sanitizedMessages,
     toolExecutions: sanitizedToolExecutions,
-    pausedAction: (sanitizeValueForCache(conversation.pausedAction) ??
-      null) as SessionConversation['pausedAction'],
-    sessionContext: (sanitizeValueForCache(conversation.sessionContext) ??
-      {}) as SessionConversation['sessionContext'],
+    pausedAction: null,
+    sessionContext: sanitizedSessionContext,
     followUpSuggestions: Array.isArray(conversation.followUpSuggestions)
       ? conversation.followUpSuggestions
           .slice(0, REMOTE_CHAT_CACHE_MAX_FOLLOW_UP_SUGGESTIONS)
@@ -811,12 +811,22 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const remoteWorkspaceBranding = useWorkspaceBranding(remoteWorkspace);
   const remoteWorkspaceSurfaceStyle = useMemo<CSSProperties | undefined>(
     () =>
-      remoteWorkspaceBranding.fontFamily
+      remoteWorkspaceBranding.fontFamily || remoteWorkspaceBranding.backgroundLayer
         ? {
-            fontFamily: remoteWorkspaceBranding.fontFamily,
+            ...(remoteWorkspaceBranding.fontFamily
+              ? { fontFamily: remoteWorkspaceBranding.fontFamily }
+              : {}),
+            ...(remoteWorkspaceBranding.backgroundLayer
+              ? {
+                  backgroundImage: remoteWorkspaceBranding.backgroundLayer,
+                  backgroundAttachment: 'fixed',
+                  backgroundPosition: 'center',
+                  backgroundSize: 'cover',
+                }
+              : {}),
           }
         : undefined,
-    [remoteWorkspaceBranding.fontFamily]
+    [remoteWorkspaceBranding.backgroundLayer, remoteWorkspaceBranding.fontFamily]
   );
 
   const resolveChatMode = (): 'user' | 'public' => {
@@ -926,6 +936,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const encryptionRepairAttemptedRef = useRef(false);
   const publicCryptoUpgradeAttemptedRef = useRef(false);
   const missingDeviceVerificationRecoveryRef = useRef(false);
+  const auditRefreshTriggeredRef = useRef(false);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     () => readEmbeddedInitialSessionSnapshot()
   );
@@ -1739,15 +1750,23 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       return `${remoteRuntimeApiBasePath}/chats/auth`;
     }
     const params = new URLSearchParams(window.location.search);
-    const scopedWorkspaceId = getRemoteWorkspaceIdFromLocation();
-    const scopedSessionId = params.get('sessionId')?.trim();
-    const authQuery = new URLSearchParams();
-    if (scopedWorkspaceId) {
-      authQuery.set('workspaceId', scopedWorkspaceId);
-    }
-    if (scopedSessionId) {
-      authQuery.set('sessionId', scopedSessionId);
-    }
+    const authQuery = new URLSearchParams(
+      buildRemoteWorkspaceAuthQuery({
+        workspaceId: getRemoteWorkspaceIdFromLocation(),
+        deviceId: getRemoteDeviceId(),
+        sessionId: params.get('sessionId')?.trim() || null,
+        publicChatSessionId:
+          params.get('publicChatSessionId')?.trim() ||
+          params.get('public_chat_session_id')?.trim() ||
+          getPublicChatAuthSessionId(),
+        sessionOwnerToken:
+          params.get('sessionOwnerToken')?.trim() ||
+          (params.get('sessionId')?.trim()
+            ? getPublicChatSessionOwnerToken(params.get('sessionId')!.trim())
+            : null),
+        auditToken: params.get('auditToken')?.trim() || null,
+      })
+    );
     const queryString = authQuery.toString();
     return `${remoteRuntimeApiBasePath}/chats/auth${queryString ? `?${queryString}` : ''}`;
   }, [remoteRuntimeApiBasePath]);
@@ -2153,6 +2172,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         };
 
         if (isPublicChat) {
+          const validationSessionId =
+            typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+              ? sessionIdParam.trim()
+              : null;
           // Workspace/public chat auth requires API key on first handshake before cookie session exists.
           const scopedUrlApiKey =
             typeof window !== 'undefined'
@@ -2165,6 +2188,16 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             if (scopedUrlApiKey) {
               setPublicRuntimeApiKey(scopedUrlApiKey);
             }
+          }
+          const ownerToken = validationSessionId
+            ? getPublicChatSessionOwnerToken(validationSessionId)
+            : null;
+          if (ownerToken) {
+            headers['x-aglit-session-owner'] = ownerToken;
+          }
+          const publicAuthSessionId = getPublicChatAuthSessionId();
+          if (publicAuthSessionId) {
+            headers['x-aglit-public-chat-session'] = publicAuthSessionId;
           }
         }
 
@@ -3950,6 +3983,47 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   }, []);
 
   useEffect(() => {
+    auditRefreshTriggeredRef.current = false;
+  }, [sessionIdParam]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isPublicChat || !sessionIdParam || isAuthenticated) {
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const auditEnabled = params.get('audit')?.trim() === '1';
+    const auditToken = params.get('auditToken')?.trim() || null;
+    if (!auditEnabled || !auditToken || auditRefreshTriggeredRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (auditRefreshTriggeredRef.current || isAuthenticatedRef.current) {
+        return;
+      }
+      auditRefreshTriggeredRef.current = true;
+      void fetch(
+        `${remoteRuntimeApiBasePath}/chats/${encodeURIComponent(sessionIdParam)}/audit-link/refresh`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({ auditToken }),
+        }
+      ).catch(error => {
+        console.warn('[RemoteChatPage] Failed to request audit-link refresh:', error);
+      });
+    }, 3000);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isAuthenticated, isPublicChat, remoteRuntimeApiBasePath, sessionIdParam]);
+
+  useEffect(() => {
     const activeSessionId = persistedSnapshotConfig?.activeSessionId;
     if (!activeSessionId || activeSessionId.trim().length === 0) {
       return;
@@ -4033,12 +4107,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         const loadConversation = async (): Promise<SessionConversation | null> => {
           const result = await runtimeApi.getChat(sessionIdParam, agentId, {
             includeMessages: true,
-            includeToolExecutions: true,
-            includeFullToolData: true,
+            includeToolExecutions: false,
+            includeFullToolData: false,
             messageLimit: 80,
             messageOffset: 0,
-            toolExecutionLimit: 80,
-            toolExecutionOffset: 0,
           });
           return ((result as any)?.conversation as SessionConversation | undefined) ?? null;
         };
@@ -4105,12 +4177,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         const runtimeApi = getRuntimeAPI();
         const result = await runtimeApi.getChat(sessionIdParam, agentId, {
           includeMessages: true,
-          includeToolExecutions: true,
-          includeFullToolData: true,
+          includeToolExecutions: false,
+          includeFullToolData: false,
           messageLimit: 120,
           messageOffset: 0,
-          toolExecutionLimit: 120,
-          toolExecutionOffset: 0,
         });
         const conversation =
           ((result as any)?.conversation as SessionConversation | undefined) ?? null;
@@ -4690,6 +4760,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
               // Remote chat is a dedicated page; closing is a no-op.
             }}
             agentId={agentId ?? ''}
+            sessionId={sessionIdParam ?? null}
             mode={chatModeParam}
             initialMessage=""
             autoLaunch={false}

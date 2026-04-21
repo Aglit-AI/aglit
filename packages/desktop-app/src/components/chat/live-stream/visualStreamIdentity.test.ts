@@ -1,6 +1,9 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { shouldUseDedicatedWebRtcVisualStream } from './visualStreamIdentity';
+import {
+  resolveBrowserStreamTarget,
+  shouldUseDedicatedWebRtcVisualStream,
+} from './visualStreamIdentity';
 
 describe('shouldUseDedicatedWebRtcVisualStream', () => {
   const originalPlatform = navigator.platform;
@@ -110,5 +113,80 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
       })
     ).toBe(true);
     delete (window as any).__CHAT_MODE__;
+  });
+
+  it('allows dedicated WebRTC for ended desktop streams when opened in the full viewer', () => {
+    mockNavigator('MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X)');
+    mockWebRtcSupport();
+    expect(
+      shouldUseDedicatedWebRtcVisualStream({
+        variant: 'full',
+        status: 'ended',
+        sessionId: 'session-1',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        windowId: 'display:1',
+      })
+    ).toBe(true);
+  });
+
+  it('keeps dedicated WebRTC disabled for preview variants', () => {
+    mockNavigator('MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X)');
+    mockWebRtcSupport();
+    expect(
+      shouldUseDedicatedWebRtcVisualStream({
+        variant: 'preview',
+        status: 'ended',
+        sessionId: 'session-1',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        windowId: 'display:1',
+      })
+    ).toBe(false);
+  });
+});
+
+describe('resolveBrowserStreamTarget', () => {
+  it('does not derive a browser tab id from desktop stream ids', () => {
+    expect(
+      resolveBrowserStreamTarget({
+        streamType: 'desktop',
+        streamId: 'display-1',
+        windowId: '1',
+      })
+    ).toEqual({
+      isExtensionBrowserStream: false,
+      browserTabId: null,
+      browserInteractionWindowId: '1',
+    });
+  });
+
+  it('extracts desktop display ids from hyphenated window ids', () => {
+    expect(
+      resolveBrowserStreamTarget({
+        streamType: 'desktop',
+        streamId: 'display-1',
+        windowId: 'display-1',
+      })
+    ).toEqual({
+      isExtensionBrowserStream: false,
+      browserTabId: null,
+      browserInteractionWindowId: 'display-1',
+    });
+  });
+
+  it('does not derive a browser tab id from app window ids', () => {
+    expect(
+      resolveBrowserStreamTarget({
+        streamType: 'app',
+        appId: 'com.meridian.desktop',
+        streamId: '2085',
+        windowId: '2085',
+      })
+    ).toEqual({
+      isExtensionBrowserStream: false,
+      browserTabId: null,
+      browserInteractionWindowId: '2085',
+    });
   });
 });

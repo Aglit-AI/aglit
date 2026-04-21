@@ -26,6 +26,7 @@ import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { DesktopService } from '../core/desktop-automation-service';
+import { TaskEmailRelayService } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
 import { PathManager } from '../../utils/path-manager';
@@ -412,6 +413,17 @@ function getTimeTrigger(triggers: TaskTrigger[] | null | undefined): TimeBasedTr
   return (match as TimeBasedTrigger) ?? null;
 }
 
+function getEmailTriggers(
+  triggers: TaskTrigger[] | null | undefined
+): Array<Extract<TaskTrigger, { type: 'email' }>> {
+  if (!Array.isArray(triggers)) {
+    return [];
+  }
+  return triggers.filter(trigger => trigger.type === 'email') as Array<
+    Extract<TaskTrigger, { type: 'email' }>
+  >;
+}
+
 function matchesWebhookTrigger(
   triggers: TaskTrigger[] | null | undefined,
   event: WebhookEvent
@@ -699,15 +711,8 @@ function mergeTaskExecutionMetadata(
   };
 }
 
-function isManagedTask(task: Task): boolean {
-  const taskRecord = task as Record<string, unknown>;
-  return isRecord(taskRecord['managedSource']);
-}
-
 function sanitizeTaskExecutionMetadata(task: Task, taskExecution: TaskExecutionMetadata) {
-  if (isManagedTask(task) && taskExecution.autoApproveTools) {
-    return { ...taskExecution, autoApproveTools: false };
-  }
+  void task;
   return taskExecution;
 }
 
@@ -788,7 +793,8 @@ export class TaskSchedulerService {
     @inject(DesktopService) private readonly desktopService: DesktopService,
     @inject(PendingUserMessageService)
     private readonly pendingUserMessageService: PendingUserMessageService,
-    @inject(TaskSlackRelayService) private readonly slackRelayService: TaskSlackRelayService
+    @inject(TaskSlackRelayService) private readonly slackRelayService: TaskSlackRelayService,
+    @inject(TaskEmailRelayService) private readonly emailRelayService: TaskEmailRelayService
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
     this.intervalMs =
@@ -897,7 +903,7 @@ export class TaskSchedulerService {
       : undefined;
 
     this.incrementActiveRun(task.id);
-    const execution = this.startTaskExecution(task, {
+    const execution = await this.startTaskExecution(task, {
       triggerSource: options?.triggerSource ?? 'manual',
       triggerEvent,
       runtime: options?.runtime,
@@ -941,6 +947,31 @@ export class TaskSchedulerService {
       }
     }
 
+    const emailInbound = this.emailRelayService.parseInboundMessage(event);
+    if (emailInbound) {
+      const mappedSessionId = this.emailRelayService.resolveSessionForInbound(emailInbound);
+      if (mappedSessionId) {
+        const hasWaiter = this.pendingUserMessageService.hasWaiter(mappedSessionId);
+        if (hasWaiter) {
+          this.pendingUserMessageService.queue(mappedSessionId, emailInbound.text, {
+            source: 'email_webhook',
+          });
+          this.emailRelayService.bindInboundToSession(emailInbound, mappedSessionId);
+          resumePausedSession(mappedSessionId);
+          return { matchedTaskIds: [] };
+        }
+
+        const resumeResult = resumePausedSession(mappedSessionId);
+        if (resumeResult.resumed) {
+          this.pendingUserMessageService.queue(mappedSessionId, emailInbound.text, {
+            source: 'email_webhook',
+          });
+          this.emailRelayService.bindInboundToSession(emailInbound, mappedSessionId);
+          return { matchedTaskIds: [] };
+        }
+      }
+    }
+
     let tasks: Task[] = [];
     try {
       tasks = await this.taskService.listTasks();
@@ -962,9 +993,11 @@ export class TaskSchedulerService {
       }
       this.incrementActiveRun(task.id);
       matchedTaskIds.push(task.id);
-      const execution = this.startTaskExecution(task, {
+      const execution = await this.startTaskExecution(task, {
         triggerSource: 'webhook',
         triggerEvent: event,
+        slackInbound: slackInbound ?? undefined,
+        emailInbound: emailInbound ?? undefined,
       });
       void execution.completion.finally(() => {
         this.decrementActiveRun(task.id);
@@ -972,6 +1005,84 @@ export class TaskSchedulerService {
     }
 
     return { matchedTaskIds };
+  }
+
+  private async processEmailTriggers(tasks: Task[]): Promise<void> {
+    const eligibleTasks = tasks.filter(
+      task => task.status === 'active' && getEmailTriggers(task.trigger).length > 0
+    );
+
+    for (const task of eligibleTasks) {
+      const processedMessageIds = await this.taskService.getProcessedEmailMessageIds(task.id);
+      const seenThisTick = new Set<string>();
+
+      for (const trigger of getEmailTriggers(task.trigger)) {
+        let inboundMessages = [] as Awaited<
+          ReturnType<TaskEmailRelayService['listInboundMessages']>
+        >;
+        try {
+          inboundMessages = await this.emailRelayService.listInboundMessages(trigger, [
+            ...processedMessageIds,
+            ...seenThisTick,
+          ]);
+        } catch (error) {
+          console.warn(
+            `⚠️ [TaskScheduler] Failed to poll email trigger for task ${task.id}:`,
+            error
+          );
+          continue;
+        }
+
+        for (const inbound of inboundMessages) {
+          if (seenThisTick.has(inbound.messageId)) {
+            continue;
+          }
+
+          const mappedSessionId = this.emailRelayService.resolveSessionForInbound(inbound);
+          if (mappedSessionId) {
+            const hasWaiter = this.pendingUserMessageService.hasWaiter(mappedSessionId);
+            if (hasWaiter) {
+              this.pendingUserMessageService.queue(mappedSessionId, inbound.text, {
+                source: 'email_trigger',
+              });
+              this.emailRelayService.bindInboundToSession(inbound, mappedSessionId);
+              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              seenThisTick.add(inbound.messageId);
+              resumePausedSession(mappedSessionId);
+              continue;
+            }
+
+            const resumeResult = resumePausedSession(mappedSessionId);
+            if (resumeResult.resumed) {
+              this.pendingUserMessageService.queue(mappedSessionId, inbound.text, {
+                source: 'email_trigger',
+              });
+              this.emailRelayService.bindInboundToSession(inbound, mappedSessionId);
+              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              seenThisTick.add(inbound.messageId);
+              continue;
+            }
+          }
+
+          const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+          if (this.hasActiveRun(task.id) || this.hasActiveRunForKey(singleFlightKey)) {
+            continue;
+          }
+
+          this.incrementActiveRun(task.id);
+          const execution = await this.startTaskExecution(task, {
+            triggerSource: 'webhook',
+            triggerEvent: this.emailRelayService.toWebhookEvent(inbound),
+            emailInbound: inbound,
+          });
+          await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+          seenThisTick.add(inbound.messageId);
+          void execution.completion.finally(() => {
+            this.decrementActiveRun(task.id);
+          });
+        }
+      }
+    }
   }
 
   private async tick(): Promise<void> {
@@ -986,6 +1097,8 @@ export class TaskSchedulerService {
       console.error('❌ [TaskScheduler] Failed to list tasks:', error);
       return;
     }
+
+    await this.processEmailTriggers(tasks);
 
     const now = new Date();
 
@@ -1016,21 +1129,23 @@ export class TaskSchedulerService {
       }
 
       this.incrementActiveRun(task.id);
-      const execution = this.startTaskExecution(task, { triggerSource: 'time' });
+      const execution = await this.startTaskExecution(task, { triggerSource: 'time' });
       void execution.completion.finally(() => {
         this.decrementActiveRun(task.id);
       });
     }
   }
 
-  private startTaskExecution(
+  private async startTaskExecution(
     task: Task,
     options?: {
       triggerSource?: WorkflowContext['triggerSource'];
       triggerEvent?: WebhookEvent;
       runtime?: TaskExecutionRuntimeOptions;
+      slackInbound?: Parameters<TaskSlackRelayService['bindInboundToSession']>[0];
+      emailInbound?: Parameters<TaskEmailRelayService['bindInboundToSession']>[0];
     }
-  ): { runId: string; sessionId: string; completion: Promise<void> } {
+  ): Promise<{ runId: string; sessionId: string; completion: Promise<void> }> {
     const startedAt = new Date();
     const runId = randomUUID();
     const taskSessionId = `task-${task.id}-${runId}`;
@@ -1057,6 +1172,35 @@ export class TaskSchedulerService {
         headers: options.triggerEvent.headers,
         receivedAt: options.triggerEvent.receivedAt,
       };
+    }
+
+    if (options?.slackInbound) {
+      this.slackRelayService.bindInboundToSession(options.slackInbound, taskSessionId);
+    }
+
+    if (options?.emailInbound) {
+      this.emailRelayService.bindInboundToSession(options.emailInbound, taskSessionId);
+    }
+
+    try {
+      await this.taskService.recordTaskRun(task.id, {
+        id: workflowContext.runId,
+        status: 'running',
+        startedAt: startedAt.toISOString(),
+        summary: `Task "${task.name}" is running.`,
+        triggerSnapshot: {
+          triggerSource,
+          triggers: task.trigger,
+          scheduledNextRun: task.nextRunAt ?? null,
+          event: options?.triggerEvent ?? null,
+        },
+        actionSnapshot: {
+          workflowContext,
+        },
+        logs: workflowContext.logs,
+      });
+    } catch (error) {
+      console.error('⚠️ [TaskScheduler] Failed to record initial task run state:', error);
     }
 
     return {
@@ -1248,12 +1392,17 @@ export class TaskSchedulerService {
     const isNativeOpenUrl = node.config.toolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = node.config.toolId === TOOL_IDS.chat && action === 'send_message';
-    const slackInbound =
-      context.triggerSource === 'webhook' && context.event
-        ? this.slackRelayService.parseInboundMessage(context.event)
-        : null;
+    const slackInbound = context.event
+      ? this.slackRelayService.parseInboundMessage(context.event)
+      : null;
+    const emailInbound = context.event
+      ? this.emailRelayService.parseInboundMessage(context.event)
+      : null;
     const mappedSlackSessionId = slackInbound
       ? this.slackRelayService.resolveSessionForInbound(slackInbound)
+      : null;
+    const mappedEmailSessionId = emailInbound
+      ? this.emailRelayService.resolveSessionForInbound(emailInbound)
       : null;
     let hasExplicitSessionId =
       Boolean(coerceOptionalString(toolArgs.sessionId)) ||
@@ -1262,6 +1411,10 @@ export class TaskSchedulerService {
       Boolean(coerceOptionalString(toolArgs.create_session_id));
     if (isChatSendMessage && !hasExplicitSessionId && mappedSlackSessionId) {
       toolArgs.sessionId = mappedSlackSessionId;
+      hasExplicitSessionId = true;
+    }
+    if (isChatSendMessage && !hasExplicitSessionId && mappedEmailSessionId) {
+      toolArgs.sessionId = mappedEmailSessionId;
       hasExplicitSessionId = true;
     }
     const implicitCreateSessionId =
@@ -1277,13 +1430,19 @@ export class TaskSchedulerService {
           slackInbound,
           inboundPrompt
         );
+      } else if (emailInbound) {
+        toolArgs.message = this.emailRelayService.buildChatPromptForInbound(
+          emailInbound,
+          inboundPrompt
+        );
       }
       if (typeof toolArgs.focus !== 'boolean') {
-        toolArgs.focus = slackInbound
-          ? false
-          : hasExplicitSessionId
-            ? openWindowedChat
-            : !suppressDesktopFocus;
+        toolArgs.focus =
+          slackInbound || emailInbound
+            ? false
+            : hasExplicitSessionId
+              ? openWindowedChat
+              : !suppressDesktopFocus;
       }
       if (
         implicitCreateSessionId &&
@@ -1291,6 +1450,13 @@ export class TaskSchedulerService {
         !coerceOptionalString(toolArgs.create_session_id)
       ) {
         toolArgs.create_session_id = implicitCreateSessionId;
+      }
+      if (
+        taskExecution.autoApproveTools &&
+        typeof toolArgs.enable_agent_mode !== 'boolean' &&
+        typeof toolArgs.enable_autopilot !== 'boolean'
+      ) {
+        toolArgs.enable_agent_mode = true;
       }
     }
 
@@ -1328,6 +1494,30 @@ export class TaskSchedulerService {
       coerceOptionalString(toolArgs.session_id) ??
       executionContext.sessionId ??
       context.sessionId;
+
+    const chatSessionSeedAgentId =
+      executionContext.agentId ??
+      coerceOptionalString(toolArgs.agentId) ??
+      coerceOptionalString(toolArgs.agent_id) ??
+      null;
+
+    if (
+      isChatSendMessage &&
+      taskExecution.autoApproveTools &&
+      chatSessionSeedAgentId &&
+      ensuredTaskSessionId &&
+      ensuredTaskSessionId !== 'hidden'
+    ) {
+      const seededSessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        chatSessionSeedAgentId,
+        'sessions',
+        ensuredTaskSessionId
+      );
+      setSessionAutoApproveTools(ensuredTaskSessionId, true);
+      await updateSessionAgentMode(seededSessionPath, { autoApproveTools: true });
+    }
 
     if (!isChatSendMessage && !isNativeOpenUrl) {
       const seedAgentId = executionContext.agentId ?? 'root-agent';
@@ -1406,36 +1596,6 @@ export class TaskSchedulerService {
       !coerceOptionalString(toolArgs.create_session_id)
     ) {
       toolArgs.sessionId = ensuredTaskSessionId;
-    }
-
-    if (isChatSendMessage && taskExecution.autoApproveTools && ensuredTaskSessionId) {
-      const preflightChatAgentId =
-        coerceOptionalString(toolArgs.agentId) ??
-        coerceOptionalString(toolArgs.agent_id) ??
-        executionContext.agentId ??
-        'root-agent';
-      const preflightSessionPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        preflightChatAgentId,
-        'sessions',
-        ensuredTaskSessionId
-      );
-      try {
-        setSessionAutoApproveTools(ensuredTaskSessionId, true);
-        await updateSessionAgentMode(preflightSessionPath, { autoApproveTools: true });
-        this.ensureTaskSessionRegistered(task, context, {
-          agentId: preflightChatAgentId,
-          sessionId: ensuredTaskSessionId,
-          autoApproveTools: true,
-        });
-      } catch (error) {
-        this.appendLog(
-          context,
-          'warn',
-          `Failed to pre-enable chat autopilot for session ${ensuredTaskSessionId}: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
     }
 
     if (isNativeOpenUrl) {
@@ -1602,6 +1762,12 @@ export class TaskSchedulerService {
         this.slackRelayService.bindInboundToSession(slackInbound, resolvedSlackSessionId);
       }
     }
+    if (!resultIsError && isChatSendMessage && emailInbound) {
+      const resolvedEmailSessionId = autopilotSessionId ?? ensuredTaskSessionId;
+      if (resolvedEmailSessionId) {
+        this.emailRelayService.bindInboundToSession(emailInbound, resolvedEmailSessionId);
+      }
+    }
 
     if (awaitFinalMessageFailed) {
       this.appendLog(
@@ -1714,6 +1880,10 @@ export class TaskSchedulerService {
     const sessionId = coerceOptionalString(options?.sessionId) ?? context.sessionId;
     if (!sessionId || sessionId === 'hidden') {
       return;
+    }
+
+    if (sessionId !== context.sessionId) {
+      this.emailRelayService.transferSessionRelayTarget(context.sessionId, sessionId);
     }
 
     const agentId =

@@ -61,7 +61,17 @@ async function build() {
       throw new Error(`Schema source directory not found: ${schemaSrcDir}`);
     }
     fs.mkdirSync(path.dirname(schemaOutDir), { recursive: true });
-    fs.rmSync(schemaOutDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(schemaOutDir, { recursive: true, force: true });
+    } catch (error) {
+      if (error && typeof error === 'object' && error.code === 'ENOTEMPTY') {
+        console.warn(
+          `[build-mcp-stdio-server] Non-fatal schema cleanup race for ${schemaOutDir}; overwriting in place`
+        );
+      } else {
+        throw error;
+      }
+    }
     fs.cpSync(schemaSrcDir, schemaOutDir, { recursive: true, force: true });
 
     console.log(`[build-mcp-stdio-server] Successfully bundled MCP stdio server to ${outFile}`);

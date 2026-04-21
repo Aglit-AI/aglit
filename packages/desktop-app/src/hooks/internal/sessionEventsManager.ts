@@ -790,6 +790,7 @@ class SessionEventsManager {
               ...(await runtimeAPI.getRequestHeaders('GET', undefined, {
                 agentId: resolvedAgentId || undefined,
                 sessionId,
+                path: `/chats/${encodeURIComponent(sessionId)}/events/stream`,
               })),
               Accept: 'text/event-stream',
             },

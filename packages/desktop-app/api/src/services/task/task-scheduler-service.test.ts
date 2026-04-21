@@ -40,6 +40,15 @@ type PrivateTaskSchedulerService = TaskSchedulerService & {
     bindInboundToSession: jest.Mock<void, [any, string]>;
     buildChatPromptForInbound: jest.Mock<string, [any, string | null | undefined]>;
   };
+  emailRelayService: {
+    parseInboundMessage: jest.Mock<any, [any]>;
+    resolveSessionForInbound: jest.Mock<string | null, [any]>;
+    bindInboundToSession: jest.Mock<void, [any, string]>;
+    transferSessionRelayTarget: jest.Mock<void, [string, string]>;
+    buildChatPromptForInbound: jest.Mock<string, [any, string | null | undefined]>;
+    listInboundMessages: jest.Mock<Promise<any[]>, [any, string[]]>;
+    toWebhookEvent: jest.Mock<any, [any]>;
+  };
   appendLog: jest.Mock<void, [unknown, string, string, (Record<string, unknown> | undefined)?]>;
   ensureNotCancelled(taskId: string): void;
 };
@@ -66,6 +75,17 @@ const createService = (): PrivateTaskSchedulerService => {
     buildChatPromptForInbound: jest.fn(
       (inbound, prompt) => `slack:${String(inbound?.text || '')}${prompt ? `\\n${prompt}` : ''}`
     ),
+  };
+  service.emailRelayService = {
+    parseInboundMessage: jest.fn(() => null),
+    resolveSessionForInbound: jest.fn(() => null),
+    bindInboundToSession: jest.fn(),
+    transferSessionRelayTarget: jest.fn(),
+    buildChatPromptForInbound: jest.fn(
+      (inbound, prompt) => `email:${String(inbound?.text || '')}${prompt ? `\\n${prompt}` : ''}`
+    ),
+    listInboundMessages: jest.fn(async () => []),
+    toWebhookEvent: jest.fn(inbound => inbound),
   };
   (service as any).runningTaskCounts = new Map<string, number>();
   (service as any).runningTaskKeyCounts = new Map<string, number>();
@@ -156,7 +176,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('pre-enables auto-approve before the first implicit task chat send', async () => {
+  it('disables auto-approve before the first implicit task chat send', async () => {
     const service = createService();
     const setAutoApproveSpy = jest.spyOn(chatOrchestratorModule, 'setSessionAutoApproveTools');
     const updateSessionAgentModeSpy = jest
@@ -219,10 +239,17 @@ describe('TaskSchedulerService chat task session routing', () => {
       'task-aglit-designer-on-demand-run-chat-1',
       true
     );
-    expect(updateSessionAgentModeSpy).toHaveBeenCalledWith(
+    expect(setAutoApproveSpy).toHaveBeenCalledWith('task-chat-session', true);
+    expect(updateSessionAgentModeSpy).toHaveBeenNthCalledWith(
+      1,
       expect.stringContaining(
         '/agents/aglit-agle-agent/sessions/task-aglit-designer-on-demand-run-chat-1'
       ),
+      { autoApproveTools: true }
+    );
+    expect(updateSessionAgentModeSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('/agents/aglit-agle-agent/sessions/task-chat-session'),
       { autoApproveTools: true }
     );
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
@@ -232,6 +259,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         action: 'send_message',
         agent_id: 'aglit-agle-agent',
         create_session_id: 'task-aglit-designer-on-demand-run-chat-1',
+        enable_agent_mode: true,
       }),
       expect.objectContaining({
         agentId: 'aglit-agle-agent',
@@ -240,7 +268,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('disables auto-approve for managed/enterprise tasks regardless of task metadata', async () => {
+  it('preserves auto-approve for managed/enterprise tasks when task metadata enables it', async () => {
     const service = createService();
     const setAutoApproveSpy = jest.spyOn(chatOrchestratorModule, 'setSessionAutoApproveTools');
     const updateSessionAgentModeSpy = jest
@@ -302,10 +330,33 @@ describe('TaskSchedulerService chat task session routing', () => {
     const result = await (service as any).executeToolNode(task, node, context);
 
     expect(result.status).toBe('succeeded');
-    expect(setAutoApproveSpy).toHaveBeenCalledWith('managed-task-session', false);
-    expect(updateSessionAgentModeSpy).toHaveBeenCalledWith(
+    expect(setAutoApproveSpy).toHaveBeenCalledWith('task-enterprise-task-run-run-managed-1', true);
+    expect(setAutoApproveSpy).toHaveBeenCalledWith('managed-task-session', true);
+    expect(updateSessionAgentModeSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining(
+        '/agents/import-acme-agent/sessions/task-enterprise-task-run-run-managed-1'
+      ),
+      { autoApproveTools: true }
+    );
+    expect(updateSessionAgentModeSpy).toHaveBeenNthCalledWith(
+      2,
       expect.stringContaining('/agents/import-acme-agent/sessions/managed-task-session'),
-      { autoApproveTools: false }
+      { autoApproveTools: true }
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      1,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agent_id: 'import-acme-agent',
+        create_session_id: 'task-enterprise-task-run-run-managed-1',
+        enable_agent_mode: true,
+      }),
+      expect.objectContaining({
+        agentId: 'import-acme-agent',
+        sessionId: 'hidden',
+      })
     );
     expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
       2,
@@ -313,14 +364,13 @@ describe('TaskSchedulerService chat task session routing', () => {
       expect.objectContaining({
         action: 'set_agent_mode',
         sessionId: 'managed-task-session',
-        autoApproveTools: false,
+        autoApproveTools: true,
       }),
       expect.objectContaining({
         agentId: 'import-acme-agent',
         sessionId: 'managed-task-session',
       })
     );
-    expect(setAutoApproveSpy).not.toHaveBeenCalledWith(expect.any(String), true);
   });
 
   it('treats await_final_message timeout as success when final message evidence is present', async () => {
@@ -493,9 +543,167 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(service.taskService.listTasks).not.toHaveBeenCalled();
   });
 
+  it('routes email replies directly to waiting sessions before task matching', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Here is the clarification.',
+      threadId: 'thread-123',
+      messageId: 'message-123',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Aglit Email Trigger Smoke',
+    };
+    service.emailRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.emailRelayService.resolveSessionForInbound.mockReturnValue('session-email-1');
+    service.pendingUserMessageService.hasWaiter.mockReturnValue(true);
+
+    const result = await service.triggerWebhookEvent({
+      eventType: 'email.received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(result).toEqual({ matchedTaskIds: [] });
+    expect(service.pendingUserMessageService.queue).toHaveBeenCalledWith(
+      'session-email-1',
+      'Here is the clarification.',
+      { source: 'email_webhook' }
+    );
+    expect(service.emailRelayService.bindInboundToSession).toHaveBeenCalledWith(
+      inbound,
+      'session-email-1'
+    );
+    expect(service.taskService.listTasks).not.toHaveBeenCalled();
+  });
+
+  it('binds inbound email metadata to newly started webhook task sessions', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Please reply to this email.',
+      threadId: 'thread-456',
+      messageId: 'message-456',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Aglit Email Trigger Smoke',
+    };
+    service.emailRelayService.parseInboundMessage.mockReturnValue(inbound);
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-email-1',
+        status: 'active',
+        trigger: [{ type: 'webhook', eventType: 'email.received' }],
+      } as any,
+    ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-email-1',
+      sessionId: 'task-session-email-1',
+      completion: Promise.resolve(),
+    });
+
+    const result = await service.triggerWebhookEvent({
+      eventType: 'email.received',
+      payload: {},
+      headers: {},
+      receivedAt: new Date().toISOString(),
+    } as any);
+
+    expect(result).toEqual({ matchedTaskIds: ['task-email-1'] });
+    expect((service as any).startTaskExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'task-email-1' }),
+      expect.objectContaining({
+        triggerSource: 'webhook',
+        triggerEvent: expect.objectContaining({ eventType: 'email.received' }),
+        emailInbound: inbound,
+      })
+    );
+    expect(service.emailRelayService.bindInboundToSession).not.toHaveBeenCalled();
+  });
+
+  it('binds inbound email metadata before task execution starts', async () => {
+    const service = createService();
+    const inbound = {
+      eventType: 'email.received',
+      text: 'Please reply to this email.',
+      threadId: 'thread-prebind-1',
+      messageId: 'message-prebind-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['allen@aglit.ai'],
+      subject: 'Aglit Email Trigger Smoke',
+    };
+    const bindOrder: string[] = [];
+    service.emailRelayService.bindInboundToSession.mockImplementation(() => {
+      bindOrder.push('bind');
+    });
+    service.taskService.recordTaskRun.mockImplementation(async () => {
+      bindOrder.push('record');
+      return {};
+    });
+    jest.spyOn(service as any, 'executeTask').mockImplementation(async () => {
+      bindOrder.push('execute');
+    });
+
+    await (service as any).startTaskExecution(
+      {
+        id: 'task-email-1',
+        name: 'Email relay smoke test',
+        trigger: [],
+      },
+      {
+        triggerSource: 'webhook',
+        triggerEvent: {
+          eventType: 'email.received',
+          payload: {},
+          headers: {},
+          receivedAt: new Date().toISOString(),
+        },
+        emailInbound: inbound,
+      }
+    );
+
+    expect(bindOrder).toEqual(['bind', 'record', 'execute']);
+    expect(service.emailRelayService.bindInboundToSession).toHaveBeenCalledWith(
+      inbound,
+      expect.stringMatching(/^task-task-email-1-/)
+    );
+  });
+
+  it('moves email relay targets from synthetic task sessions to the real chat session', () => {
+    const service = createService();
+
+    (service as any).ensureTaskSessionRegistered(
+      { id: 'task-email-1', name: 'Email task' },
+      {
+        taskId: 'task-email-1',
+        taskName: 'Email task',
+        runId: 'run-email-1',
+        sessionId: 'task-task-email-1-run-email-1',
+        triggeredAt: new Date().toISOString(),
+        trigger: [],
+        triggerSource: 'webhook',
+        results: {},
+        nodes: {},
+        logs: [],
+      },
+      {
+        agentId: 'root-agent',
+        sessionId: 'real-chat-session-1',
+        autoApproveTools: true,
+      }
+    );
+
+    expect(service.emailRelayService.transferSessionRelayTarget).toHaveBeenCalledWith(
+      'task-task-email-1-run-email-1',
+      'real-chat-session-1'
+    );
+  });
+
   it('restores synthetic task session state after seeding a non-chat task session', async () => {
     const service = createService();
     const registerSpy = jest.spyOn(chatOrchestratorModule, 'registerProviderInvocation');
+    jest.spyOn(chatHistoryModule, 'updateSessionAgentMode').mockResolvedValue();
     service.toolsProviderService.executeTool
       .mockResolvedValueOnce({
         isError: false,
@@ -563,9 +771,10 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('applies runtime task execution overrides over baked task metadata', async () => {
+  it('applies runtime task execution overrides that enable auto-approve', async () => {
     const service = createService();
     const registerSpy = jest.spyOn(chatOrchestratorModule, 'registerProviderInvocation');
+    jest.spyOn(chatHistoryModule, 'updateSessionAgentMode').mockResolvedValue();
     service.toolsProviderService.executeTool
       .mockResolvedValueOnce({
         isError: false,
@@ -688,5 +897,43 @@ describe('TaskSchedulerService chat task session routing', () => {
     await Promise.resolve();
 
     expect((service as any).runningTaskCounts.has(task.id)).toBe(false);
+  });
+
+  it('records a running task run before runTaskNow resolves', async () => {
+    const service = createService();
+    const task = {
+      id: 'task-running-1',
+      name: 'Running Task',
+      trigger: [],
+      nextRunAt: null,
+    } as any;
+    service.taskService.getTask.mockResolvedValue(task);
+
+    let releaseExecution: (() => void) | null = null;
+    const execution = new Promise<void>(resolve => {
+      releaseExecution = resolve;
+    });
+    jest.spyOn(service as any, 'executeTask').mockImplementation(() => execution);
+
+    const run = await service.runTaskNow(task.id, { triggerSource: 'manual' });
+
+    expect(run).toEqual(
+      expect.objectContaining({
+        runId: expect.any(String),
+        sessionId: expect.stringMatching(/^task-task-running-1-/),
+      })
+    );
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: run.runId,
+        status: 'running',
+        startedAt: expect.any(String),
+        summary: `Task "${task.name}" is running.`,
+      })
+    );
+
+    releaseExecution?.();
+    await Promise.resolve();
   });
 });

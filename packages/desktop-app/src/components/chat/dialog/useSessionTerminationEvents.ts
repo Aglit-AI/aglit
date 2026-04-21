@@ -57,18 +57,21 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
     rebuildConversationFromEvents,
   } = params as any;
 
-  const isAssistantThoughtMessage = useCallback((message: SessionMessage | undefined | null): boolean => {
-    if (!message || message.role !== 'assistant') {
-      return false;
-    }
-    if (message.messageType === 'thought') {
-      return true;
-    }
-    const metadata = asRecord(message.metadata);
-    const metadataMessageType =
-      typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-    return metadataMessageType === 'thought' || metadata?.isReasoning === true;
-  }, [asRecord]);
+  const isAssistantThoughtMessage = useCallback(
+    (message: SessionMessage | undefined | null): boolean => {
+      if (!message || message.role !== 'assistant') {
+        return false;
+      }
+      if (message.messageType === 'thought') {
+        return true;
+      }
+      const metadata = asRecord(message.metadata);
+      const metadataMessageType =
+        typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+      return metadataMessageType === 'thought' || metadata?.isReasoning === true;
+    },
+    [asRecord]
+  );
 
   const hasFinalAssistantMessage = useCallback(
     (messages: SessionMessage[] | undefined, finalText: string): boolean => {
@@ -89,7 +92,12 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
   );
 
   const appendFinalAssistantMessage = useCallback(
-    (trackedSessionId: string, finalText: string, timestampValue?: unknown): void => {
+    (
+      trackedSessionId: string,
+      finalText: string,
+      timestampValue?: unknown,
+      attachments?: SessionMessage['attachments']
+    ): void => {
       const trimmedFinal = finalText.trim();
       if (!trimmedFinal) {
         return;
@@ -107,13 +115,15 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
         timestamp: finalTimestamp,
         id: crypto.randomUUID(),
         messageType: 'message',
+        ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
         metadata: { fromRespondToUserTool: true },
       };
 
       const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
       const alreadyInEvents = existingEvents.some(
         (eventEntry: any) =>
-          eventEntry.kind === 'message' && hasFinalAssistantMessage([eventEntry.message], trimmedFinal)
+          eventEntry.kind === 'message' &&
+          hasFinalAssistantMessage([eventEntry.message], trimmedFinal)
       );
       const alreadyInSession = hasFinalAssistantMessage(currentSession?.messages, trimmedFinal);
       if (alreadyInEvents || alreadyInSession) {
@@ -159,11 +169,16 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
     (event: any, trackedSessionId: string): boolean => {
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;
+        const finalAttachments = Array.isArray((event as any)?.attachments)
+          ? ((event as any)?.attachments as SessionMessage['attachments'])
+          : undefined;
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
         const bugReports = sanitizeBugReportPayload((event as any)?.bugs);
         const hiddenFromConversation = (event as any)?.hiddenFromConversation === true;
         const hasFinalMessage =
-          typeof finalMessage === 'string' && finalMessage.trim().length > 0 && !hiddenFromConversation;
+          typeof finalMessage === 'string' &&
+          finalMessage.trim().length > 0 &&
+          !hiddenFromConversation;
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
             '✅ [ChatDialogController] session_finalized:',
@@ -180,7 +195,8 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
           appendFinalAssistantMessage(
             trackedSessionId,
             finalMessage.trim(),
-            (event as any)?.timestamp ?? Date.now()
+            (event as any)?.timestamp ?? Date.now(),
+            finalAttachments
           );
         }
         const normalizedSuggestions = Array.isArray(followUpSuggestions)
@@ -239,7 +255,9 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
           });
           const toolsChanged =
             normalizedTools.length !== (prev.toolExecutions ?? []).length ||
-            normalizedTools.some((tool: any, index: any) => tool !== (prev.toolExecutions ?? [])[index]);
+            normalizedTools.some(
+              (tool: any, index: any) => tool !== (prev.toolExecutions ?? [])[index]
+            );
           if (!toolsChanged) {
             return prev;
           }
@@ -319,13 +337,16 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
         );
         if (awaitingUserMessage && !hasUserMessage) {
           if (ENABLE_SESSION_DEBUG_LOGS) {
-            sessionDebugLog('🛑 [ChatDialogController] Ignoring session_stop for hidden prewarm session');
+            sessionDebugLog(
+              '🛑 [ChatDialogController] Ignoring session_stop for hidden prewarm session'
+            );
           }
           setLoading(false);
           return true;
         }
 
-        const hasUnresolvedTodos = (event as { hasUnresolvedTodos?: boolean })?.hasUnresolvedTodos === true;
+        const hasUnresolvedTodos =
+          (event as { hasUnresolvedTodos?: boolean })?.hasUnresolvedTodos === true;
         if (hasUnresolvedTodos) {
           sessionEndedRef.current = false;
           awaitingUserMessageRef.current[trackedSessionId] = true;

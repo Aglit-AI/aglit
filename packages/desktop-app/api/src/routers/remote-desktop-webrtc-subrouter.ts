@@ -6,7 +6,15 @@ import {
   RemoteDesktopWebRtcService,
   type RemoteDesktopWebRtcSessionTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-service.js';
+import { BrowserService } from '../services/core/browser/browser-automation-service.js';
 import { DesktopService } from '../services/core/desktop-automation-service.js';
+import {
+  dispatchWebRtcInput,
+  tryDispatchDirectDesktopWebRtcInput,
+  type WebRtcInputMessage,
+  type WebRtcInputTarget,
+} from '../services/core/desktop/remote-desktop-webrtc-input-dispatch.js';
+import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus.js';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository.js';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
@@ -18,6 +26,7 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
 const getDesktopService = () => container.resolve(DesktopService);
+const getBrowserService = () => container.resolve(BrowserService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
 
 const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | undefined => {
@@ -155,6 +164,120 @@ const deriveRequestedStreamIdFromState = (agentId: string, chatSessionId: string
     : '';
 };
 
+const toFiniteNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const toTrimmedString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const parseWebRtcInputTarget = (value: unknown): WebRtcInputTarget | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const streamType =
+    record.streamType === 'desktop' ||
+    record.streamType === 'app' ||
+    record.streamType === 'browser'
+      ? record.streamType
+      : null;
+  if (!streamType) {
+    return null;
+  }
+  const tabId = toFiniteNumber(record.tabId);
+  const displayId = toFiniteNumber(record.displayId);
+  return {
+    streamType,
+    ...(toTrimmedString(record.appId) ? { appId: toTrimmedString(record.appId) ?? undefined } : {}),
+    ...(toTrimmedString(record.windowId)
+      ? { windowId: toTrimmedString(record.windowId) ?? undefined }
+      : {}),
+    ...(tabId !== null ? { tabId: Math.trunc(tabId) } : {}),
+    ...(displayId !== null ? { displayId: Math.trunc(displayId) } : {}),
+  };
+};
+
+const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
+  if (!body || typeof body !== 'object') {
+    return null;
+  }
+  const record = body as Record<string, unknown>;
+  const type = toTrimmedString(record.type);
+  const target = parseWebRtcInputTarget(record.target);
+  if (!type || !target) {
+    return null;
+  }
+  switch (type) {
+    case 'focus':
+      return { type: 'focus', target };
+    case 'move': {
+      const x = toFiniteNumber(record.x);
+      const y = toFiniteNumber(record.y);
+      return x === null || y === null ? null : { type: 'move', target, x, y };
+    }
+    case 'click': {
+      const x = toFiniteNumber(record.x);
+      const y = toFiniteNumber(record.y);
+      return x === null || y === null
+        ? null
+        : {
+            type: 'click',
+            target,
+            x,
+            y,
+            clickType:
+              record.clickType === 'right' || record.clickType === 'double'
+                ? record.clickType
+                : 'left',
+          };
+    }
+    case 'drag': {
+      const fromX = toFiniteNumber(record.fromX);
+      const fromY = toFiniteNumber(record.fromY);
+      const toX = toFiniteNumber(record.toX);
+      const toY = toFiniteNumber(record.toY);
+      return fromX === null || fromY === null || toX === null || toY === null
+        ? null
+        : {
+            type: 'drag',
+            target,
+            fromX,
+            fromY,
+            toX,
+            toY,
+          };
+    }
+    case 'scroll':
+      return {
+        type: 'scroll',
+        target,
+        ...(toFiniteNumber(record.deltaX) !== null
+          ? { deltaX: toFiniteNumber(record.deltaX) ?? 0 }
+          : {}),
+        ...(toFiniteNumber(record.deltaY) !== null
+          ? { deltaY: toFiniteNumber(record.deltaY) ?? 0 }
+          : {}),
+        ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
+        ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
+      };
+    case 'type':
+      return typeof record.text === 'string' ? { type: 'type', target, text: record.text } : null;
+    case 'key':
+      return typeof record.key === 'string'
+        ? {
+            type: 'key',
+            target,
+            key: record.key,
+            ...(record.modifiers && typeof record.modifiers === 'object'
+              ? { modifiers: record.modifiers }
+              : {}),
+          }
+        : null;
+    default:
+      return null;
+  }
+};
+
 export function addRemoteDesktopWebRtcRoutes(
   router: Router,
   options: RemoteDesktopWebRtcSubrouterOptions
@@ -196,7 +319,12 @@ export function addRemoteDesktopWebRtcRoutes(
 
         const requestedTarget = getRequestedTarget(req.body);
         const webrtc = getRemoteDesktopWebRtcService();
-        const session = webrtc.createSession(chatSessionId, streamId, requestedTarget);
+        const session = webrtc.createSession(
+          requestAgentId,
+          chatSessionId,
+          streamId,
+          requestedTarget
+        );
         emitEventToSession(chatSessionId, {
           type: 'remote_desktop_webrtc_request',
           sessionId: chatSessionId,
@@ -212,6 +340,18 @@ export function addRemoteDesktopWebRtcRoutes(
             ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
           },
           timestamp: new Date().toISOString(),
+        });
+        emitRemoteDesktopWebRtcRequest({
+          ...(requestAgentId ? { agentId: requestAgentId } : {}),
+          streamId,
+          webrtcSessionId: session.sessionId,
+          chatSessionId,
+          ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
+          ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
+          ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
+          ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
+          ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
+          ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
         });
         console.log(
           `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
@@ -242,6 +382,43 @@ export function addRemoteDesktopWebRtcRoutes(
       const webrtc = getRemoteDesktopWebRtcService();
       const sessions = webrtc.listSessionsSince(Number.isFinite(since) ? since : 0);
       return res.json({ success: true, sessions });
+    }
+  );
+
+  router.post(
+    '/chats/:sessionId/remote-desktop/webrtc/input',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const chatSessionId = req.params?.sessionId;
+        const requestAgentId =
+          typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
+            ? req.query.agentId.trim()
+            : req.agentId;
+        if (!chatSessionId || !requestAgentId) {
+          return res
+            .status(400)
+            .json({ success: false, error: 'sessionId and agentId are required' });
+        }
+        if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+          return;
+        }
+        const inputMessage = parseWebRtcInputMessage(req.body);
+        if (!inputMessage) {
+          return res.status(400).json({ success: false, error: 'Invalid WebRTC input payload' });
+        }
+        if (await tryDispatchDirectDesktopWebRtcInput(chatSessionId, inputMessage)) {
+          return res.json({ success: true, directDesktop: true });
+        }
+        await dispatchWebRtcInput(requestAgentId, chatSessionId, inputMessage);
+        return res.json({ success: true });
+      } catch (error: any) {
+        console.error(`❌ [${logPrefix}] Failed to dispatch WebRTC input:`, error);
+        return res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to dispatch WebRTC input',
+        });
+      }
     }
   );
 

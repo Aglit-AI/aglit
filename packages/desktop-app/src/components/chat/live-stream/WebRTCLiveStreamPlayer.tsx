@@ -16,7 +16,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Loader2 } from 'lucide-react';
+import { Loader2, MousePointer2 } from 'lucide-react';
 
 import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
@@ -43,8 +43,16 @@ type WebRTCLiveStreamPlayerProps = {
   previewBodyHeight: number;
   isPreview: boolean;
   isInteractive: boolean;
+  interactionBlocked?: boolean;
   streamType: VisualStreamType;
   interactiveContainerRef: RefObject<HTMLDivElement | null>;
+  localCursorOverlay?: {
+    visible: boolean;
+    x: number;
+    y: number;
+    pressed: boolean;
+    pulseKey: number;
+  };
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onPointerDown?: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerEnter?: (event: PointerEvent<HTMLDivElement>) => void;
@@ -66,6 +74,7 @@ type WebRTCLiveStreamPlayerProps = {
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata: () => void;
   zoom: number;
+  allowFrameFallback?: boolean;
   lastVisibleFramePath?: string | null;
   latestAnnotationReason?: string | null;
   showTimeline: boolean;
@@ -97,8 +106,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   previewBodyHeight,
   isPreview,
   isInteractive,
+  interactionBlocked = false,
   streamType,
   interactiveContainerRef,
+  localCursorOverlay,
   onClick,
   onPointerDown,
   onPointerEnter,
@@ -120,6 +131,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   webRtcVideoRef,
   onLoadedMetadata,
   zoom,
+  allowFrameFallback = true,
   lastVisibleFramePath,
   showTimeline,
   framesVisible,
@@ -206,19 +218,43 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     webRtcVideoRef,
   ]);
 
+  useEffect(() => {
+    const video = webRtcVideoRef.current;
+    if (!video) {
+      return;
+    }
+
+    if (webRtcConnected && webRtcRemoteStream) {
+      if (video.srcObject !== webRtcRemoteStream) {
+        video.srcObject = webRtcRemoteStream;
+        console.log('[WebRTCLiveStreamWindow] Attached remote stream to video element', {
+          trackCount: webRtcRemoteStream.getTracks().length,
+          active: webRtcRemoteStream.active,
+        });
+      }
+      void video.play().catch(() => {
+        // Ignore autoplay races; the next user gesture will recover.
+      });
+      return;
+    }
+
+    if (video.srcObject) {
+      video.srcObject = null;
+    }
+  }, [webRtcConnected, webRtcRemoteStream, webRtcVideoRef]);
+
   const hostFileContext = {
     agentId: stream.agentId,
     sessionId: stream.sessionId,
   };
-  const shouldUseFallbackFrame = !(webRtcConnected && webRtcRemoteStream);
-  const displayFallbackFramePath = shouldUseFallbackFrame
-    ? (lastVisibleFramePath ?? stableLastVisibleFramePath)
-    : null;
+  const displayFallbackFramePath = lastVisibleFramePath ?? stableLastVisibleFramePath;
   const lastVisibleFrameSrc = displayFallbackFramePath
     ? resolveSessionAssetSrc([displayFallbackFramePath], { hostFileContext })
     : undefined;
-  const showFallbackFrame = Boolean(lastVisibleFrameSrc);
-  const showStatusOverlay = !isPreview && !showFallbackFrame;
+  const showFallbackFrame =
+    allowFrameFallback && Boolean(lastVisibleFrameSrc) && !(webRtcConnected && webRtcRemoteStream);
+  const showStatusOverlay =
+    !isPreview && !(showFallbackFrame || (webRtcConnected && webRtcRemoteStream));
 
   return (
     <div
@@ -253,11 +289,24 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       <div
         ref={interactiveContainerRef}
         data-testid="webrtc-live-stream-interactive-container"
-        className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-none' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={{
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive ? { touchAction: 'none' as const } : {}),
         }}
+        onClick={onClick}
+        onPointerDown={onPointerDown}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
+        onWheel={onWheel}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchCancel}
         onKeyDown={onKeyDown}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}
@@ -267,27 +316,62 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             : undefined
         }
       >
+        {interactionBlocked ? (
+          <div className="pointer-events-none absolute inset-x-4 top-4 z-20 flex justify-center">
+            <div className="rounded-full border border-amber-400/40 bg-slate-950/88 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur">
+              Approve or reject the pending tool to control the live stream.
+            </div>
+          </div>
+        ) : null}
+        {isInteractive && localCursorOverlay?.visible ? (
+          <div
+            className="pointer-events-none absolute z-30"
+            style={{
+              left: `${localCursorOverlay.x}px`,
+              top: `${localCursorOverlay.y}px`,
+              transform: 'translate(-3px, -3px)',
+            }}
+          >
+            <div className="relative">
+              <MousePointer2
+                className={`h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)] ${
+                  localCursorOverlay.pressed ? 'scale-90 text-sky-300' : 'text-white'
+                }`}
+                strokeWidth={2.25}
+                fill="rgba(15,23,42,0.68)"
+              />
+              <div
+                key={localCursorOverlay.pulseKey}
+                className={`absolute left-0 top-0 h-5 w-5 rounded-full border ${
+                  localCursorOverlay.pressed
+                    ? 'border-sky-300/90 opacity-100'
+                    : 'border-white/0 opacity-0'
+                }`}
+                style={{
+                  transform: 'translate(-2px, -2px) scale(1.35)',
+                  transition: 'opacity 140ms ease-out, border-color 140ms ease-out',
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
         {webRtcConnected && webRtcRemoteStream ? (
           <div className="relative flex h-full w-full items-center justify-center p-2">
+            {showFallbackFrame ? (
+              <SecureImage
+                src={lastVisibleFrameSrc}
+                assetId={displayFallbackFramePath ?? undefined}
+                alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
+                className="absolute inset-0 h-full w-full object-contain"
+                draggable={false}
+              />
+            ) : null}
             <div
               data-testid="webrtc-live-stream-surface"
-              className={`relative inline-flex max-h-full max-w-full items-center justify-center ${
-                isInteractive ? 'cursor-crosshair' : ''
+              className={`relative z-10 inline-flex max-h-full max-w-full items-center justify-center ${
+                isInteractive ? 'cursor-none' : ''
               }`}
               style={isInteractive ? { touchAction: 'none' as const } : undefined}
-              onClick={onClick}
-              onPointerDown={onPointerDown}
-              onPointerEnter={onPointerEnter}
-              onPointerLeave={onPointerLeave}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onDoubleClick={onDoubleClick}
-              onContextMenu={onContextMenu}
-              onWheel={onWheel}
-              onTouchStart={onTouchStart}
-              onTouchMove={onTouchMove}
-              onTouchEnd={onTouchEnd}
-              onTouchCancel={onTouchCancel}
             >
               <video
                 ref={webRtcVideoRef}
@@ -307,7 +391,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : (
           <div className="relative flex h-full w-full items-center justify-center">
             {showFallbackFrame ? (
-              <>
+              <div
+                data-testid="webrtc-live-stream-fallback-surface"
+                className={`relative z-10 inline-flex h-full w-full items-center justify-center ${
+                  isInteractive ? 'cursor-crosshair' : ''
+                }`}
+                style={isInteractive ? { touchAction: 'none' as const } : undefined}
+              >
                 <SecureImage
                   src={lastVisibleFrameSrc}
                   assetId={displayFallbackFramePath ?? undefined}
@@ -315,7 +405,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   className="absolute inset-0 h-full w-full object-contain"
                   draggable={false}
                 />
-              </>
+              </div>
             ) : null}
             {showStatusOverlay ? (
               <div className="relative z-10 flex items-center gap-2 text-slate-300">

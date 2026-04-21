@@ -6,7 +6,6 @@ export type ManagedSource = {
   workspaceId?: string;
   slug?: string;
   resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
-  originalId?: string;
   resourceId?: string;
   companyId?: string;
   organizationId?: string;
@@ -75,7 +74,6 @@ const parseManagedSourceUrl = (
   workspaceId?: string;
   slug?: string;
   resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
-  originalId?: string;
   resourceId?: string;
   companyId?: string;
   organizationId?: string;
@@ -113,7 +111,6 @@ const parseManagedSourceUrl = (
       workspaceId: read('workspaceId'),
       slug: read('slug'),
       resourceType,
-      originalId: read('originalId'),
       resourceId: read('resourceId'),
       companyId: read('companyId'),
       organizationId: read('organizationId'),
@@ -173,13 +170,9 @@ export const resolveManagedAgentSource = (
   const workspaceId =
     readTrimmedString(managedSource, 'workspaceId') || parsedManagedSourceUrl?.workspaceId;
   const importSourceAgentId = readTrimmedString(importSource, 'agentId');
-  const originalId =
-    readTrimmedString(managedSource, 'originalId') ||
-    importSourceAgentId ||
-    parsedManagedSourceUrl?.originalId ||
-    undefined;
   const resourceId =
     readTrimmedString(managedSource, 'resourceId') ||
+    importSourceAgentId ||
     parsedManagedSourceUrl?.resourceId ||
     undefined;
   const resourceTypeRaw =
@@ -201,7 +194,6 @@ export const resolveManagedAgentSource = (
         parsePackageSlug(sourceUrl) ||
         undefined,
       resourceType,
-      originalId,
       resourceId,
       companyId:
         readTrimmedString(managedSource, 'companyId') ||
@@ -262,8 +254,7 @@ export const resolveManagedAgentSource = (
     workspaceId: matchedReference.id,
     slug: matchedReference.slug,
     resourceType: 'agent',
-    originalId: importSourceAgentId || parsedImportSourceUrl?.originalId || agent.id,
-    resourceId: agent.id,
+    resourceId: importSourceAgentId || parsedImportSourceUrl?.resourceId || agent.id,
     companyId: matchedReference.companyId,
     organizationId: matchedReference.organizationId,
     teamId: matchedReference.teamId,
@@ -305,8 +296,6 @@ export const resolveManagedTaskSource = (task: unknown): ManagedSource | null =>
       parsePackageSlug(managedSourceUrl) ||
       undefined,
     resourceType: 'task',
-    originalId:
-      readTrimmedString(source, 'originalId') || parsedManagedSourceUrl?.originalId || undefined,
     resourceId:
       readTrimmedString(source, 'resourceId') || parsedManagedSourceUrl?.resourceId || undefined,
     companyId:
@@ -345,7 +334,6 @@ export const buildManagedSourceStableKey = (
   const workspaceId = source.workspaceId?.trim().toLowerCase();
   const resourceType = source.resourceType?.trim().toLowerCase();
   const stableResourceId =
-    source.originalId?.trim().toLowerCase() ||
     source.resourceId?.trim().toLowerCase() ||
     (typeof fallbackId === 'string' ? fallbackId.trim().toLowerCase() : '');
   const logicalScopeIdentity = buildManagedScopeIdentity({
@@ -448,11 +436,6 @@ export const findManagedAgentByIdentity = (
       return agent;
     }
 
-    const originalIdCandidates = buildAgentIdentityCandidates(managedSource?.originalId);
-    if (targetValues.some(target => originalIdCandidates.includes(target))) {
-      return agent;
-    }
-
     const resourceIdCandidates = buildAgentIdentityCandidates(managedSource?.resourceId);
     if (targetValues.some(target => resourceIdCandidates.includes(target))) {
       return agent;
@@ -510,8 +493,8 @@ export const matchesWorkspaceAgent = (
     return true;
   }
 
-  const normalizedOriginalId = normalizeAgentIdentity(managedSource?.originalId);
-  if (normalizedOriginalId && expectedOriginalIds.includes(normalizedOriginalId)) {
+  const normalizedResourceId = normalizeAgentIdentity(managedSource?.resourceId);
+  if (normalizedResourceId && expectedOriginalIds.includes(normalizedResourceId)) {
     return true;
   }
 

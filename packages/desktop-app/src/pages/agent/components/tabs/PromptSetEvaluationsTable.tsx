@@ -274,7 +274,6 @@ export function PromptSetEvaluationsTable({
           agentId,
           promptSetVersionId: selectedPromptSet,
           runMode: 'all',
-          provider: 'claude',
         },
         x_aglit_ai_tool_reason: `UI: Run evaluation for ${agentId}`,
       });

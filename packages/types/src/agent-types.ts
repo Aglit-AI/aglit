@@ -373,6 +373,12 @@ export interface AgentConfig extends Omit<
   memoryEnabled?: boolean;
 
   /**
+   * When true, new sessions for this agent start with autoApproveTools enabled unless the
+   * session creator explicitly overrides the setting.
+   */
+  enableAutopilotByDefault?: boolean;
+
+  /**
    * Maximum number of assistant turns (thoughts) allowed before forcibly terminating the
    * provider invocation. This prevents runaway sessions that waste quota. The counter
    * resets when a user sends a new message. Defaults to 200. Set to null for no limit.

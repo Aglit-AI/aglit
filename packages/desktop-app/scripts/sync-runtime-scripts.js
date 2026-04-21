@@ -161,12 +161,22 @@ function safeRemoveDirectory(target) {
 function copyDirectory(source, target) {
   // Remove target directory if it exists to avoid symlink issues
   safeRemoveDirectory(target);
-  fs.cpSync(source, target, {
-    recursive: true,
-    force: true,
-    errorOnExist: false,
-    dereference: false,
-  });
+  try {
+    fs.cpSync(source, target, {
+      recursive: true,
+      force: true,
+      errorOnExist: false,
+      dereference: false,
+    });
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      console.warn(
+        `[sync-runtime-scripts] Skipping directory that disappeared during copy: ${source}`
+      );
+      return;
+    }
+    throw error;
+  }
 }
 
 function main() {

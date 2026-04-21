@@ -53,7 +53,7 @@ export class EvaluationRunnerService {
       promptSetVersionId,
       runMode = 'all',
       existingRunId,
-      provider = 'claude',
+      provider = 'codex',
       waitSecondsBetweenPrompts = 30,
       concurrency = 1,
       timeoutPerPromptMs = 300000, // 5 minutes default

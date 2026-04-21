@@ -25,13 +25,13 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../../api/desktop-api';
-import { getDesktopLocalPackageResourceUrl } from '../../config/api';
 import { AnchoredDialog, anchoredDialogTopSectionClassName } from '../../components/AnchoredDialog';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
 import { SplitDiffPreview } from '../../components/chat/live-stream/SplitDiffPreview';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { ActionConfig, BaseListItem, TabConfig } from '../../components/layouts';
+import { getDesktopLocalPackageResourceUrl } from '../../config/api';
 import { p1_workspacesTools } from '../../generated/tool-client';
 import { agentKeys } from '../../hooks/useAgents';
 import { useAuth } from '../../hooks/useAuth';
@@ -106,7 +106,6 @@ type ImportPackageResponse = {
 
 type AglitResource = {
   id: string;
-  originalId: string;
   name: string;
   description?: string;
   icon?: string;

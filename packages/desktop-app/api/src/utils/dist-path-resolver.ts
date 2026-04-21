@@ -31,6 +31,9 @@ export function resolveDesktopDistDir(): string {
       ? PathManager.getAppInstallationPath()
       : null;
   const cwd = process.cwd();
+  const isPackagedRuntime =
+    process.env.AGLIT_IS_PACKAGED === '1' ||
+    (typeof appInstallPath === 'string' && appInstallPath.includes('.app/Contents/Resources'));
 
   // Explicit override for development / testing
   // Try the env var as-is first, then also try it relative to workspace root
@@ -38,6 +41,13 @@ export function resolveDesktopDistDir(): string {
   addCandidate(process.env.AGLIT_DESKTOP_DIST_DIR ?? null);
   if (process.env.AGLIT_DESKTOP_DIST_DIR && workspaceRoot) {
     addCandidate(path.join(workspaceRoot, process.env.AGLIT_DESKTOP_DIST_DIR));
+  }
+
+  if (isPackagedRuntime) {
+    addCandidate(appInstallPath ? path.join(appInstallPath, 'app.asar', 'dist') : null);
+    addCandidate(appInstallPath ? path.join(appInstallPath, 'app.asar.unpacked', 'dist') : null);
+    addCandidate(appInstallPath ? path.join(appInstallPath, 'packages/desktop-app/dist') : null);
+    addCandidate(appInstallPath ? path.join(appInstallPath, 'dist') : null);
   }
 
   // Workspace dist should take precedence during development
@@ -52,8 +62,10 @@ export function resolveDesktopDistDir(): string {
   addCandidate(path.join(__dirname, '../../dist-dev'));
   addCandidate(path.join(__dirname, '../../dist'));
 
-  addCandidate(appInstallPath ? path.join(appInstallPath, 'packages/desktop-app/dist') : null);
-  addCandidate(appInstallPath ? path.join(appInstallPath, 'dist') : null);
+  if (!isPackagedRuntime) {
+    addCandidate(appInstallPath ? path.join(appInstallPath, 'packages/desktop-app/dist') : null);
+    addCandidate(appInstallPath ? path.join(appInstallPath, 'dist') : null);
+  }
   addCandidate(path.join(cwd, 'packages/desktop-app/dist-dev'));
   addCandidate(path.join(cwd, 'packages/desktop-app/dist'));
   addCandidate(path.join(cwd, 'dist-dev'));

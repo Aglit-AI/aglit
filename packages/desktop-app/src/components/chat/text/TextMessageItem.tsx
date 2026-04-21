@@ -109,6 +109,9 @@ const formatAttachmentUrl = (
   session: SessionConversation,
   attachment: SessionMessageAttachment
 ): string | undefined => {
+  if (typeof attachment.url === 'string' && attachment.url.trim().length > 0) {
+    return attachment.url.trim();
+  }
   if (attachment.localUri) return attachment.localUri;
   const relative =
     typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
@@ -196,6 +199,7 @@ const isImageAttachment = (attachment: SessionMessageAttachment): boolean => {
   }
   const basename =
     getAttachmentBasename(attachment.name) ??
+    getAttachmentBasename(attachment.url) ??
     getAttachmentBasename(attachment.relativePath) ??
     getAttachmentBasename(attachment.localUri) ??
     getAttachmentBasename(attachment.sessionAssetUri);
@@ -212,6 +216,7 @@ const resolveAttachmentDisplayName = (
 ): string => {
   const candidateNames = [
     attachment.name,
+    getAttachmentBasename(attachment.url),
     getAttachmentBasename(attachment.relativePath),
     getAttachmentBasename(attachment.localUri),
     getAttachmentBasename(attachment.sessionAssetUri),

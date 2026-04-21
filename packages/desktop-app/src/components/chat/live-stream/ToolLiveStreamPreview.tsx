@@ -12,6 +12,7 @@ import { StreamFooter } from '../../shared/StreamFooter';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
+import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
 import { useTerminalStream } from './useTerminalStream';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
@@ -134,39 +135,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         if (!streamId) {
           return null;
         }
-        if (preferredSessionId) {
-          const sessionMatch = state.streams[preferredSessionId]?.[streamId];
-          if (sessionMatch) {
-            return sessionMatch;
-          }
-        }
-
-        let bestMatch: LiveStream | null = null;
-        let bestScore = -1;
-        for (const sessionStreams of Object.values(state.streams)) {
-          const stream = sessionStreams?.[streamId];
-          if (!stream) {
-            continue;
-          }
-          const frames = Array.isArray(stream.frames) ? stream.frames : [];
-          const lastFrameTs =
-            frames.length > 0 && typeof frames[frames.length - 1]?.timestamp === 'number'
-              ? (frames[frames.length - 1]?.timestamp as number)
-              : 0;
-          let score = Math.max(
-            typeof stream.updatedAt === 'number' ? stream.updatedAt : 0,
-            typeof stream.timestamp === 'number' ? stream.timestamp : 0,
-            lastFrameTs
-          );
-          if (stream.status === 'running') {
-            score += 2_000_000_000_000;
-          }
-          if (score >= bestScore) {
-            bestScore = score;
-            bestMatch = stream;
-          }
-        }
-        return bestMatch;
+        return selectBestToolLiveStreamPreviewStream(state.streams, streamId, preferredSessionId);
       },
       [preferredSessionId, streamId]
     )

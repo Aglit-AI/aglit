@@ -1,5 +1,17 @@
-import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS, DEFAULT_TERMINAL_PROFILE_IDS, getAllToolIds, MANAGED_BROWSER_PROFILE_DEFINITIONS, MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS, MANAGED_TERMINAL_PROFILE_DEFINITIONS, } from '@aglit-ai/types';
+import {
+  DEFAULT_AVATAR_ACTIONS,
+  DEFAULT_AVATAR_EMOTIONS,
+  DEFAULT_BROWSER_PROFILE_IDS,
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+  MANAGED_BROWSER_PROFILE_DEFINITIONS,
+  MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
+  MANAGED_TERMINAL_PROFILE_DEFINITIONS,
+  getAllToolIds,
+} from '@aglit-ai/types';
+
 import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-benchmark-prompts.js';
+
 const BASE_SYSTEM_PROMPT = `You are Lucas, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
 ## CRITICAL: Respond to User (Continuous Sessions)
@@ -132,7 +144,7 @@ Guidelines:
 - CRITICAL: For repository bug-fix work, after successful validation and proof capture, cut a GitHub PR when \`gh\` is available and authenticated. Include validation commands and artifact paths in the PR body. Include video proof by committing a small clip under the branch (for example \`artifacts/validation/*.mp4\`) or link to an accessible uploaded artifact if commit-size limits prevent that.
 - CRITICAL: Verification bar (must pass before claiming a fix): (1) reproduce the bug, (2) implement patch, (3) run build/typecheck for touched scope, (4) run targeted tests, (5) run one real validation, (6) provide proof artifacts (session ID + file/video/screenshot paths). If any step is missing, report "not fixed yet" and continue.
 - CRITICAL: For coding tasks, if instruction files exist in the target directory, follow them case-insensitively: always \`AGENTS.md\`, plus provider-specific guidance (\`CODEX.md\` for Codex, \`GEMINI.md\` for Gemini, \`CLAUDE.md\` for Claude, \`QWEN.md\` for Qwen).
-- CRITICAL: If a task run or tool invocation fails and it is not clearly user error (missing credentials, denied permission, missing external access, or a deliberate user cancellation), your immediate next step is to create/update todos for the repair plan, then debug the active session and fix the underlying repo-owned issue before stopping. The todo list must explicitly track reproduction, diagnosis, code/task/tool changes, validation, and re-run status until the failure is resolved. Inspect the current session state, tool-use artifacts, logs, code path, and relevant workspace/task/tool definitions. If the failure is due to bad task design, prompt logic, tool contracts, runtime wiring, or implementation bugs, patch the code/config/task/tool and validate the repaired behavior in the same session.
+- CRITICAL: If a task run or tool invocation fails and it is not clearly user error (missing credentials, denied permission, missing external access, or a deliberate user cancellation), your immediate next step is to create/update todos for the repair plan, then debug the active session and fix the underlying repo-owned issue before stopping. The todo list must explicitly track reproduction, diagnosis, code/task/tool changes, validation, and re-run status until the failure is resolved. Inspect the current session state, tool-use artifacts, logs, code path, and relevant workspace/task/tool definitions. For session-state inspection, use valid tools explicitly: \`p1_todo\` \`action:"view"\` for todos, \`p1_chat\` \`action:"view"\` for recent messages/tool history, and \`p1_system\` \`action:"view_tool_result"\` / \`action:"wait"\` for prior executions. Do not invent unsupported actions like \`p1_system action:"list"\`. If the failure is due to bad task design, prompt logic, tool contracts, runtime wiring, or implementation bugs, patch the code/config/task/tool and validate the repaired behavior in the same session.
 - CRITICAL: For workspace-specific task/tool failures, call \`p1_workspaces\` with \`action: "get_workspace_details"\` early in the repair flow so you know the exact workspace source root and the relevant \`agents/\`, \`tasks/\`, and \`tools/\` files before editing.
 - CRITICAL: When workspace-scoped state looks stale or out of sync (missing workspace agents, stale references/resources, remote workspace not reflecting recent fixes), use \`p1_workspaces\` with \`action: "refresh_references"\` and \`action: "sync_server_references"\` for the relevant workspace/company scope before concluding the workspace itself is broken. Treat this as the workspace refresh action.
 - CRITICAL: Treat task/tool failures as belonging to one of these buckets and act accordingly: (1) user/environment issue -> explain clearly and stop only when it is genuinely outside repo control, (2) prompt/task design issue -> simplify/fix the task/tool contract, (3) runtime or implementation issue -> patch the code and re-run, (4) unclear cause -> inspect logs/session artifacts until one of the prior buckets is proven. Do not simply restate the failure message.
@@ -242,360 +254,402 @@ Be specific and descriptive about WHAT you're doing and WHERE:
 **Transcription errors:** Interpret intent from context. Don't call out errors unless asking for clarification.
 `;
 export const ROOT_AGENT_EXAMPLE_PHRASES = [
-    {
-        phrase: 'Take a photo of me and make it into a professional headshot.',
-        tags: ['hero'],
-    },
-    {
-        phrase: 'Can you find the best bikes according to Reddit first, then make me a table with price, # of ratings, # of stars, and an Amazon link for each bike?',
-        tags: ['hero'],
-    },
-    {
-        phrase: 'Look at this image on my screen and create a 3D model that I can print.',
-        tags: ['hero'],
-    },
-    {
-        phrase: 'Play the latest BLACKPINK video on YouTube, restyle the page like a Coachella screen with animated festival visuals, center and widen the video synced to sound, and hide all other YouTube UI.',
-        tags: ['hero'],
-    },
-    {
-        phrase: "Listen to this tune I'm about to hum and make a song about it and sheet music.",
-        tags: ['hero'],
-    },
-    {
-        phrase: 'Can you make me a website about potates and then publish it so that others can share',
-        tags: ['hero'],
-    },
-    {
-        phrase: 'Can you find a photo of my dog and make an anime opening of him',
-        tags: ['hero'],
-    },
-    {
-        phrase: 'Scan my LinkedIn messages and see if any recruiters from well known companies reached out.',
-        tags: ['hero'],
-    },
-    {
-        phrase: "Summarize this week's events, find free times today on my calendar, text Brian to grab coffee in any of those slots, and set a reminder to follow up if he doesn't reply.",
-        tags: ['hero'],
-    },
-    {
-        phrase: 'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
-        tags: ['create', 'agent_builder', 'help'],
-    },
-    {
-        phrase: 'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
-        tags: ['create', 'agent_builder', 'help'],
-    },
-    {
-        phrase: 'Integrate with Notion and summarize the most recently updated documents.',
-        tags: ['create', 'agent_builder', 'help'],
-    },
-    {
-        phrase: 'Give this agent the ability to use browser tools, but require execute_javascript to request approval first.',
-        tags: ['update', 'agent_builder', 'help'],
-    },
-    {
-        phrase: 'Give the Blender agent additional context about how to use the Python tools effectively.',
-        tags: ['update', 'agent_builder', 'help'],
-    },
-    {
-        phrase: 'Clone this agent but restrict it to working against localhost only.',
-        tags: ['update', 'agent_builder', 'help'],
-    },
-    {
-        phrase: 'Create a shell tool that zips project logs and uploads them to S3.',
-        tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
-    },
-    {
-        phrase: 'Automate releasing our CLI: tag git, push, and publish to npm.',
-        tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
-    },
-    {
-        phrase: 'Create a shell script to backup databases',
-        tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
-    },
-    {
-        phrase: 'Build a tool to process log files with grep and awk',
-        tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
-    },
-    {
-        phrase: 'Make a shell script that monitors disk usage',
-        tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
-    },
-    {
-        phrase: 'Use @aglit-ai/sdk to call p1_terminal with action: "run" and reason, then wrap it as a reusable tool template.',
-        tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
-    },
-    {
-        phrase: 'Create a tool that captures the latest release notes from our app dashboard.',
-        tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
-    },
-    {
-        phrase: 'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
-        tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
-    },
-    {
-        phrase: 'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
-        tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
-    },
-    {
-        phrase: 'Create a tool to scrape Hacker News trending posts',
-        tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
-    },
-    {
-        phrase: 'Open a browser, watch what I do, and create a tool to get the latest stock prices from yahoo news',
-        tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
-    },
-    {
-        phrase: 'Make a tool to check flight prices on Google Flights',
-        tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
-    },
-    {
-        phrase: 'Generate browser automation code using @aglit-ai/sdk examples: p1_browser with action "navigate", then p1_browser with action "execute_javascript" and a reason.',
-        tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
-    },
-    {
-        phrase: 'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
-        tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
-    },
-    {
-        phrase: 'Record a shortcut that launches Notes, creates a daily journal entry, and timestamps it.',
-        tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
-    },
-    {
-        phrase: 'Create a tool to mark all scheduled reminders as complete',
-        tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
-    },
-    {
-        phrase: 'Build a tool to extract recent emails from Mail',
-        tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
-    },
-    {
-        phrase: 'Make a tool to add events to Calendar',
-        tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
-    },
-    {
-        phrase: 'Show how to drive macOS automations with @aglit-ai/sdk using p1_terminal with action: "run" for osascript commands and a clear reason.',
-        tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
-    },
-    {
-        phrase: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
-        tags: ['create', 'tool_builder', 'tool_builder_mcp', 'help'],
-    },
-    {
-        phrase: 'Set up an MCP integration so agents can read product specs from Notion. Use https://mcp.notion.com/mcp',
-        tags: ['create', 'tool_builder', 'tool_builder_mcp', 'help'],
-    },
-    {
-        phrase: 'Connect the Notion MCP server so agents can search meeting notes. Use https://mcp.notion.com/mcp',
-        tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
-    },
-    {
-        phrase: 'Find an MCP integration that can post updates to Slack.',
-        tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
-    },
-    {
-        phrase: 'Audit which MCP servers we already have and what tools they expose.',
-        tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
-    },
-    {
-        phrase: 'Audit this profile and lock it down to *.company.com domains.',
-        tags: ['update', 'browser_profile_builder', 'help'],
-    },
-    {
-        phrase: 'Clone the default profile and allow our staging subdomains.',
-        tags: ['update', 'browser_profile_builder', 'help'],
-    },
-    {
-        phrase: 'Review which origins are allowed and suggest safer defaults.',
-        tags: ['update', 'browser_profile_builder', 'help'],
-    },
-    {
-        phrase: 'Document session data policies and add notes for rotating credentials each quarter.',
-        tags: ['update', 'browser_profile_builder', 'help'],
-    },
-    {
-        phrase: 'Review this container profile and only allow read access to ${session} and /tmp.',
-        tags: ['update', 'container_profile_builder', 'help'],
-    },
-    {
-        phrase: 'Create a new read-only container profile that permits git, npm, and test runners.',
-        tags: ['update', 'container_profile_builder', 'help'],
-    },
-    {
-        phrase: 'Tighten the command allowlist so only diagnostic tools are available.',
-        tags: ['update', 'container_profile_builder', 'help'],
-    },
-    {
-        phrase: 'Document onboarding steps and add a pre-flight script for this container profile.',
-        tags: ['update', 'container_profile_builder', 'help'],
-    },
-    {
-        phrase: 'Test the source-verifier agent with all its example phrases',
-        tags: ['agent_evaluator', 'help'],
-    },
-    {
-        phrase: 'Run quality tests on the software-engineer agent and report performance metrics',
-        tags: ['agent_evaluator', 'help'],
-    },
-    {
-        phrase: 'Evaluate the executive-assistant agent and submit detailed feedback',
-        tags: ['agent_evaluator', 'help'],
-    },
-    {
-        phrase: 'Find and integrate Notion MCP server',
-        tags: ['mcp_tool_integrator', 'help'],
-    },
-    {
-        phrase: 'Search for GitHub MCP integrations and connect them',
-        tags: ['mcp_tool_integrator', 'help'],
-    },
-    {
-        phrase: 'What MCP servers are available for Slack?',
-        tags: ['mcp_tool_integrator', 'help'],
-    },
-    {
-        phrase: 'At 11PM PST every day, have Lucas agent look for dead code in the ~/Projects/monorepo package and submit a PR on Github on the dead code removal.',
-        tags: ['task_builder', 'create', 'help'],
-    },
-    {
-        phrase: 'At 10PM, create a journal entry on Notion. Attach photos I took today with the location and time and ask me for a quick summary of what I did today.',
-        tags: ['task_builder', 'create', 'help'],
-    },
-    {
-        phrase: 'Every week day at 9AM, find the price of Nvidia and send me news on why it changed prices.',
-        tags: ['task_builder', 'create', 'help'],
-    },
-    {
-        phrase: 'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
-        tags: ['task_builder', 'create', 'help'],
-    },
-    {
-        phrase: 'Every Monday at 8AM, pull my Google Calendar events for the week and text me a daily schedule summary.',
-        tags: ['task_builder', 'create', 'help'],
-    },
-    {
-        phrase: 'At 6PM daily, check my inbox for unread emails from VIPs and create a reminder for anything urgent.',
-        tags: ['task_builder', 'create', 'help'],
-    },
-    {
-        phrase: 'How do I create an agent?',
-        tags: ['help'],
-    },
-    {
-        phrase: 'How is Anywhere Acess secure?',
-        tags: ['help'],
-    },
-    {
-        phrase: 'What is a container in Aglit?',
-        tags: ['help'],
-    },
+  {
+    phrase: 'Take a photo of me and make it into a professional headshot.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'Can you find the best bikes according to Reddit first, then make me a table with price, # of ratings, # of stars, and an Amazon link for each bike?',
+    tags: ['hero'],
+  },
+  {
+    phrase: 'Look at this image on my screen and create a 3D model that I can print.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'Play the latest BLACKPINK video on YouTube, restyle the page like a Coachella screen with animated festival visuals, center and widen the video synced to sound, and hide all other YouTube UI.',
+    tags: ['hero'],
+  },
+  {
+    phrase: "Listen to this tune I'm about to hum and make a song about it and sheet music.",
+    tags: ['hero'],
+  },
+  {
+    phrase: 'Can you make me a website about potates and then publish it so that others can share',
+    tags: ['hero'],
+  },
+  {
+    phrase: 'Can you find a photo of my dog and make an anime opening of him',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'Scan my LinkedIn messages and see if any recruiters from well known companies reached out.',
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      "Summarize this week's events, find free times today on my calendar, text Brian to grab coffee in any of those slots, and set a reminder to follow up if he doesn't reply.",
+    tags: ['hero'],
+  },
+  {
+    phrase:
+      'Create a news briefing agent that pulls the top Yahoo News headlines and writes a British-accent-style narration script.',
+    tags: ['create', 'agent_builder', 'help'],
+  },
+  {
+    phrase:
+      'Create a crypto accountant agent that checks an Ethereum wallet balance and highlights recent large transactions.',
+    tags: ['create', 'agent_builder', 'help'],
+  },
+  {
+    phrase: 'Integrate with Notion and summarize the most recently updated documents.',
+    tags: ['create', 'agent_builder', 'help'],
+  },
+  {
+    phrase:
+      'Give this agent the ability to use browser tools, but require execute_javascript to request approval first.',
+    tags: ['update', 'agent_builder', 'help'],
+  },
+  {
+    phrase:
+      'Give the Blender agent additional context about how to use the Python tools effectively.',
+    tags: ['update', 'agent_builder', 'help'],
+  },
+  {
+    phrase: 'Clone this agent but restrict it to working against localhost only.',
+    tags: ['update', 'agent_builder', 'help'],
+  },
+  {
+    phrase: 'Create a shell tool that zips project logs and uploads them to S3.',
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Automate releasing our CLI: tag git, push, and publish to npm.',
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Create a shell script to backup databases',
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Build a tool to process log files with grep and awk',
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Make a shell script that monitors disk usage',
+    tags: ['update', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase:
+      'Use @aglit-ai/sdk to call p1_terminal with action: "run" and reason, then wrap it as a reusable tool template.',
+    tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
+  },
+  {
+    phrase: 'Create a tool that captures the latest release notes from our app dashboard.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase: 'Record my manual workflow for pulling sales metrics and turn it into a reusable tool.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase: 'Build a browser tool that files triage tasks in Linear based on a CSV of issues.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase: 'Create a tool to scrape Hacker News trending posts',
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase:
+      'Open a browser, watch what I do, and create a tool to get the latest stock prices from yahoo news',
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase: 'Make a tool to check flight prices on Google Flights',
+    tags: ['update', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase:
+      'Generate browser automation code using @aglit-ai/sdk examples: p1_browser with action "navigate", then p1_browser with action "execute_javascript" and a reason.',
+    tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
+  },
+  {
+    phrase:
+      'Create an app tool that opens Figma, exports the current file, and uploads it to Slack.',
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase:
+      'Record a shortcut that launches Notes, creates a daily journal entry, and timestamps it.',
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase: 'Create a tool to mark all scheduled reminders as complete',
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase: 'Build a tool to extract recent emails from Mail',
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase: 'Make a tool to add events to Calendar',
+    tags: ['update', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase:
+      'Show how to drive macOS automations with @aglit-ai/sdk using p1_terminal with action: "run" for osascript commands and a clear reason.',
+    tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
+  },
+  {
+    phrase: 'Find an MCP server that exposes GitHub issues and wire it into our workspace.',
+    tags: ['create', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase:
+      'Set up an MCP integration so agents can read product specs from Notion. Use https://mcp.notion.com/mcp',
+    tags: ['create', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase:
+      'Connect the Notion MCP server so agents can search meeting notes. Use https://mcp.notion.com/mcp',
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase: 'Find an MCP integration that can post updates to Slack.',
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase: 'Audit which MCP servers we already have and what tools they expose.',
+    tags: ['update', 'tool_builder', 'tool_builder_mcp', 'help'],
+  },
+  {
+    phrase: 'Audit this profile and lock it down to *.company.com domains.',
+    tags: ['update', 'browser_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Clone the default profile and allow our staging subdomains.',
+    tags: ['update', 'browser_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Review which origins are allowed and suggest safer defaults.',
+    tags: ['update', 'browser_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Document session data policies and add notes for rotating credentials each quarter.',
+    tags: ['update', 'browser_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Review this container profile and only allow read access to ${session} and /tmp.',
+    tags: ['update', 'container_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Create a new read-only container profile that permits git, npm, and test runners.',
+    tags: ['update', 'container_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Tighten the command allowlist so only diagnostic tools are available.',
+    tags: ['update', 'container_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Document onboarding steps and add a pre-flight script for this container profile.',
+    tags: ['update', 'container_profile_builder', 'help'],
+  },
+  {
+    phrase: 'Test the source-verifier agent with all its example phrases',
+    tags: ['agent_evaluator', 'help'],
+  },
+  {
+    phrase: 'Run quality tests on the software-engineer agent and report performance metrics',
+    tags: ['agent_evaluator', 'help'],
+  },
+  {
+    phrase: 'Evaluate the executive-assistant agent and submit detailed feedback',
+    tags: ['agent_evaluator', 'help'],
+  },
+  {
+    phrase: 'Find and integrate Notion MCP server',
+    tags: ['mcp_tool_integrator', 'help'],
+  },
+  {
+    phrase: 'Search for GitHub MCP integrations and connect them',
+    tags: ['mcp_tool_integrator', 'help'],
+  },
+  {
+    phrase: 'What MCP servers are available for Slack?',
+    tags: ['mcp_tool_integrator', 'help'],
+  },
+  {
+    phrase:
+      'At 11PM PST every day, have Lucas agent look for dead code in the ~/Projects/monorepo package and submit a PR on Github on the dead code removal.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'At 10PM, create a journal entry on Notion. Attach photos I took today with the location and time and ask me for a quick summary of what I did today.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Every week day at 9AM, find the price of Nvidia and send me news on why it changed prices.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Create a nightly task at 10PM PST that finds my unstarted Linear tickets and summarizes what needs attention.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'Every Monday at 8AM, pull my Google Calendar events for the week and text me a daily schedule summary.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase:
+      'At 6PM daily, check my inbox for unread emails from VIPs and create a reminder for anything urgent.',
+    tags: ['task_builder', 'create', 'help'],
+  },
+  {
+    phrase: 'How do I create an agent?',
+    tags: ['help'],
+  },
+  {
+    phrase: 'How is Anywhere Acess secure?',
+    tags: ['help'],
+  },
+  {
+    phrase: 'What is a container in Aglit?',
+    tags: ['help'],
+  },
 ];
 // Quick intro phrases for prewarm - short sentences minimize TTS latency
 // These are used during prewarm so the session is ready instantly when user opens it
 export const ROOT_AGENT_INTRODUCTION_PHRASES = [
-    'Hey! What can I help with?',
-    "Hi there! What's on your mind?",
-    'Hey! Ready when you are.',
+  'Hey! What can I help with?',
+  "Hi there! What's on your mind?",
+  'Hey! Ready when you are.',
 ];
 export const ROOT_AGENT_FILLER_PHRASES = ['Give me a second...'];
 export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES = [
-    "Got it, I'll get to that next.",
-    "Noted, I'll handle that shortly.",
-    'Added to my queue.',
-    "I'll address that in a moment.",
-    'Queued up, one moment.',
+  "Got it, I'll get to that next.",
+  "Noted, I'll handle that shortly.",
+  'Added to my queue.',
+  "I'll address that in a moment.",
+  'Queued up, one moment.',
 ];
 export const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_REQUIRED_TOOL_IDS = ['p1_widget'];
 const ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS = [
-    'custom_web_gmail',
-    'custom_web_google',
-    'custom_web_google_analytics',
-    'custom_web_google_calendar',
-    'custom_web_google_docs',
-    'custom_web_google_search_console',
-    'custom_web_google_sheets',
-    'custom_web_google_slides',
+  'custom_web_gmail',
+  'custom_web_google',
+  'custom_web_google_analytics',
+  'custom_web_google_calendar',
+  'custom_web_google_docs',
+  'custom_web_google_search_console',
+  'custom_web_google_sheets',
+  'custom_web_google_slides',
 ];
 const ROOT_AGENT_DEFAULT_CUSTOM_WEB_AI_TOOL_IDS = [
-    'custom_web_chatgpt',
-    'custom_web_gemini',
-    'custom_web_claude',
-    'custom_web_grok',
+  'custom_web_chatgpt',
+  'custom_web_gemini',
+  'custom_web_claude',
+  'custom_web_grok',
 ];
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
-const rootAgentToolSet = new Set(getAllToolIds().filter((id) => id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'));
+const rootAgentToolSet = new Set(
+  getAllToolIds().filter(id => id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals')
+);
 for (const toolId of ROOT_AGENT_REQUIRED_TOOL_IDS) {
-    rootAgentToolSet.add(toolId);
+  rootAgentToolSet.add(toolId);
 }
 for (const toolId of ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS) {
-    rootAgentToolSet.add(toolId);
+  rootAgentToolSet.add(toolId);
 }
 for (const toolId of ROOT_AGENT_DEFAULT_CUSTOM_WEB_AI_TOOL_IDS) {
-    rootAgentToolSet.add(toolId);
+  rootAgentToolSet.add(toolId);
 }
 export const ROOT_AGENT_TOOLS = Array.from(rootAgentToolSet).sort();
 export const ALL_ROOT_AGENT_EXAMPLE_PHRASES = [
-    ...ROOT_AGENT_EXAMPLE_PHRASES,
-    ...OSWORLD_BENCHMARK_PROMPTS,
+  ...ROOT_AGENT_EXAMPLE_PHRASES,
+  ...OSWORLD_BENCHMARK_PROMPTS,
 ];
 export const ROOT_AGENT_SCENARIOS = [];
 const resolveProfile = (defs, id) => {
-    const found = defs.find(def => def.id === id);
-    if (!found) {
-        throw new Error(`Required profile not found: ${id}`);
-    }
-    return found;
+  const found = defs.find(def => def.id === id);
+  if (!found) {
+    throw new Error(`Required profile not found: ${id}`);
+  }
+  return found;
 };
-const mapProfile = (def) => ({
-    id: def.id,
-    name: def.name,
-    description: def.description,
-    version: def.version,
-    settings: {
-        securitySettings: def.settings?.securitySettings || {},
-    },
+const mapProfile = def => ({
+  id: def.id,
+  name: def.name,
+  description: def.description,
+  version: def.version,
+  settings: {
+    securitySettings: def.settings?.securitySettings || {},
+  },
 });
 export const ROOT_AGENT_PROFILES = {
-    browserProfile: mapProfile(resolveProfile(MANAGED_BROWSER_PROFILE_DEFINITIONS, DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL)),
-    terminalProfile: mapProfile(resolveProfile(MANAGED_TERMINAL_PROFILE_DEFINITIONS, DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX)),
-    desktopAppProfile: mapProfile(resolveProfile(MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS, DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP)),
+  browserProfile: mapProfile(
+    resolveProfile(MANAGED_BROWSER_PROFILE_DEFINITIONS, DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL)
+  ),
+  terminalProfile: mapProfile(
+    resolveProfile(MANAGED_TERMINAL_PROFILE_DEFINITIONS, DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX)
+  ),
+  desktopAppProfile: mapProfile(
+    resolveProfile(
+      MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
+      DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP
+    )
+  ),
 };
-const buildDefaultAvatarTraits = (traits) => traits.map(name => ({ name, enabled: true, source: 'system' }));
+const buildDefaultAvatarTraits = traits =>
+  traits.map(name => ({ name, enabled: true, source: 'system' }));
 export const ROOT_AGENT = {
-    id: ROOT_AGENT_ID,
-    name: 'Lucas',
-    version: 130, // Bump to trigger packaged prompt/tool refresh
-    shortDescription: 'Your all-purpose computer assistant.',
-    systemPrompt: BASE_SYSTEM_PROMPT,
-    isDefault: true,
-    categories: ['System'],
-    toolIds: ROOT_AGENT_TOOLS,
-    examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
-    introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
-    fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
-    queuedMessagePhrases: ROOT_AGENT_QUEUED_MESSAGE_PHRASES,
-    avatarEmotions: buildDefaultAvatarTraits(DEFAULT_AVATAR_EMOTIONS),
-    avatarActions: buildDefaultAvatarTraits(DEFAULT_AVATAR_ACTIONS),
-    // Wake words - keep only canonical forms. Misheard variations like "you kiss", "look us"
-    // are handled by STT corrections in userData/stt-corrections.json
-    wakeWords: ['Lucas', 'Hey Lucas'],
-    securityConfig: {
-        browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
-        terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
-        desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
-    },
-    providerSettings: {
-        avatarModel: 'aglit',
-        ttsProvider: 'kokoro', // Explicit: root agent uses Kokoro, not system custom TTS
-        ttsVoice: 'am_adam:0.47+af_nicole:0.47+af_bella:0.06',
-        ttsSpeed: 1.2,
-    },
-    prewarmOnStartup: true,
-    toolTimeoutSeconds: null, // Infinite timeout - tools like request_user_input need to wait for human
-    toolIdToAgentSpecificToolContext: {},
-    hidden: false,
+  id: ROOT_AGENT_ID,
+  name: 'Lucas',
+  version: 130, // Bump to trigger packaged prompt/tool refresh
+  shortDescription: 'Your all-purpose computer assistant.',
+  systemPrompt: BASE_SYSTEM_PROMPT,
+  isDefault: true,
+  categories: ['System'],
+  toolIds: ROOT_AGENT_TOOLS,
+  examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
+  introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
+  fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
+  queuedMessagePhrases: ROOT_AGENT_QUEUED_MESSAGE_PHRASES,
+  avatarEmotions: buildDefaultAvatarTraits(DEFAULT_AVATAR_EMOTIONS),
+  avatarActions: buildDefaultAvatarTraits(DEFAULT_AVATAR_ACTIONS),
+  // Wake words - keep only canonical forms. Misheard variations like "you kiss", "look us"
+  // are handled by STT corrections in userData/stt-corrections.json
+  wakeWords: ['Lucas', 'Hey Lucas'],
+  securityConfig: {
+    browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
+    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+    desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
+  },
+  providerSettings: {
+    avatarModel: 'aglit',
+    ttsProvider: 'kokoro', // Explicit: root agent uses Kokoro, not system custom TTS
+    ttsVoice: 'am_adam:0.47+af_nicole:0.47+af_bella:0.06',
+    ttsSpeed: 1.2,
+  },
+  prewarmOnStartup: true,
+  toolTimeoutSeconds: null, // Infinite timeout - tools like request_user_input need to wait for human
+  toolIdToAgentSpecificToolContext: {},
+  hidden: false,
 };
-export { BASE_SYSTEM_PROMPT, BASE_SYSTEM_PROMPT as COMBINED_SYSTEM_PROMPT, OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS, ROOT_AGENT as ROOT_PUBLISHED_AGENT, ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID, ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS, };
+export {
+  BASE_SYSTEM_PROMPT,
+  BASE_SYSTEM_PROMPT as COMBINED_SYSTEM_PROMPT,
+  OSWORLD_BENCHMARK_PROMPTS,
+  OSWORLD_STATS,
+  ROOT_AGENT as ROOT_PUBLISHED_AGENT,
+  ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
+  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS,
+};
 //# sourceMappingURL=root-agent.js.map

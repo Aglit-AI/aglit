@@ -20,14 +20,6 @@ export function createOnDemandCreateChatTask(
   const categories = Array.from(new Set([...(input.categories ?? []), 'on-demand']));
   const chatArguments = { ...(input.chatArguments ?? {}) };
 
-  if (
-    input.autoApproveTools === true &&
-    chatArguments.enable_autopilot !== true &&
-    chatArguments.enable_agent_mode !== true
-  ) {
-    chatArguments.enable_autopilot = true;
-  }
-
   return {
     id: input.id,
     runMode: 'on_demand',
@@ -85,11 +77,11 @@ export function createWebsiteLaunchTask(input: CreateWebsiteLaunchTaskInput): Ag
     agentId: input.agentId ?? 'root-agent',
     categories: [...(input.categories ?? []), 'website', 'vercel', 'gmail', 'deployment'],
     chatArguments: {
-      enable_autopilot: true,
+      enable_autopilot: false,
       await_final_message: true,
       focus: true,
     },
-    autoApproveTools: true,
+    autoApproveTools: false,
     message: `Build and deploy a website about ${topicToken}.
 
 Task inputs:

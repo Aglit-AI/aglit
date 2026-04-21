@@ -99,9 +99,7 @@ type AgentConfig = Agent | ApiAgent;
 type WorkspaceDashboardAgent = Pick<
   Agent,
   'id' | 'name' | 'description' | 'shortDescription' | 'examplePhrases' | 'categories'
-> & {
-  originalId?: string;
-};
+>;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
@@ -327,9 +325,19 @@ function HomeTaskCard({
   const canManageTask = task !== null;
   const effectiveTaskStatus = task?.status ?? 'active';
   const canActivateTask = effectiveTaskStatus !== 'active';
+  const accentIconStyle = useMemo(
+    () =>
+      ({
+        borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.34)',
+        background:
+          'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.18), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.08))',
+        color: 'rgb(var(--aglit-theme-primary-rgb, 224 242 254) / 0.94)',
+      }) as CSSProperties,
+    []
+  );
 
   return (
-    <article className="group relative w-[15rem] shrink-0 rounded-lg border border-sky-400/25 bg-slate-950/70 transition hover:border-sky-300/45 hover:bg-slate-900/80 sm:w-[16rem]">
+    <article className="aglit-accent-card group relative w-[15rem] shrink-0 rounded-lg border bg-slate-950/70 transition hover:bg-slate-900/80 sm:w-[16rem]">
       {canManageTask ? (
         <div
           className="absolute right-1.5 top-1.5 z-10"
@@ -361,7 +369,8 @@ function HomeTaskCard({
       >
         <span
           aria-hidden="true"
-          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 sm:h-6 sm:w-6"
+          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md border sm:h-6 sm:w-6"
+          style={accentIconStyle}
         >
           <PlayCircle size={12} />
         </span>
@@ -382,7 +391,10 @@ function HomeTaskCard({
             </span>
           ) : null}
           {triggerSummary ? (
-            <span className="truncate text-[10px] text-sky-200/75" title={triggerSummary}>
+            <span
+              className="aglit-accent-text truncate text-[10px] opacity-75"
+              title={triggerSummary}
+            >
               {triggerSummary}
             </span>
           ) : null}
@@ -610,13 +622,22 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;
-    if (!baseFontFamily) {
+    const workspaceBackgroundLayer = workspaceBranding.backgroundLayer;
+    if (!baseFontFamily && !workspaceBackgroundLayer) {
       return undefined;
     }
     return {
       ...(baseFontFamily ? { fontFamily: baseFontFamily } : {}),
+      ...(workspaceBackgroundLayer
+        ? {
+            backgroundImage: workspaceBackgroundLayer,
+            backgroundAttachment: 'fixed',
+            backgroundPosition: 'center',
+            backgroundSize: 'cover',
+          }
+        : {}),
     };
-  }, [theme?.bodyFontFamily, workspaceBranding.fontFamily]);
+  }, [theme?.bodyFontFamily, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
   const scopedAgents = useMemo(() => {
     const baseAgents = agents.filter(agent =>
@@ -628,7 +649,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
         ? workspaceReferenceResources.agents.map(resource => ({
             id: resource.id,
-            ...(resource.originalId ? { originalId: resource.originalId } : {}),
             name: resource.name,
             ...(resource.description ? { shortDescription: resource.description } : {}),
             ...(resource.description ? { description: resource.description } : {}),
@@ -643,11 +663,10 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     const managedNonLegacyNames = new Set(
       combinedAgents
         .filter(agent => {
-          const managedOriginalId =
-            'originalId' in agent && typeof agent.originalId === 'string'
-              ? agent.originalId.trim()
-              : resolveManagedAgentSource(agent, { referencesBySlug })?.originalId?.trim() || '';
-          return Boolean(managedOriginalId) && !hasImportedPrefix(agent.name);
+          const managedResourceId = resolveManagedAgentSource(agent, {
+            referencesBySlug,
+          })?.resourceId?.trim();
+          return Boolean(managedResourceId) && !hasImportedPrefix(agent.name);
         })
         .map(agent => stripImportedPrefix(agent.name).toLowerCase())
     );

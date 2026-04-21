@@ -11,22 +11,14 @@ import {
   SubdomainUnregistrationRequest,
 } from '@aglit-ai/types';
 import { Hono } from 'hono';
-import type { Context, Next } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
-import { WorkspaceSubdomainService } from '../core/services/workspace-subdomain-service';
-import { AuthorizationService } from '../services/authorization-service';
-import { UserInformationService } from '../core/services/user-information-service';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
 
 interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
-  WORKSPACE_SUBDOMAIN_REGISTRY: KVNamespace;
-  USER_REGISTRY: KVNamespace;
-  EMAIL_TO_USER_ID: KVNamespace;
-  USER_SESSIONS: KVNamespace;
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   DEBUG?: string;
@@ -36,13 +28,6 @@ interface Env {
 
 type Variables = {
   managementService: SubdomainManagementService;
-  workspaceSubdomainService: WorkspaceSubdomainService;
-  authService: AuthorizationService;
-  userService: UserInformationService;
-  authenticatedUser?: {
-    email: string;
-    userId?: string;
-  };
 };
 
 // Create Hono app with type safety
@@ -58,74 +43,11 @@ app.use('*', async (c, next) => {
     kv: c.env.SUBDOMAIN_REGISTRY,
   });
   const managementService = new SubdomainManagementService(storage);
-  const workspaceSubdomainService = new WorkspaceSubdomainService(
-    c.env.WORKSPACE_SUBDOMAIN_REGISTRY
-  );
-  const authService = new AuthorizationService(c.env.USER_SESSIONS);
-  const userService = new UserInformationService(c.env.USER_REGISTRY, c.env.EMAIL_TO_USER_ID);
 
   c.set('managementService', managementService);
-  c.set('workspaceSubdomainService', workspaceSubdomainService);
-  c.set('authService', authService);
-  c.set('userService', userService);
 
   await next();
 });
-
-const isAglitEmployeeEmail = (email: string): boolean =>
-  email.trim().toLowerCase().endsWith('@aglit.ai');
-
-const readAccessTokenFromCookie = (cookieHeader: string | null): string | null => {
-  if (!cookieHeader) {
-    return null;
-  }
-  const entry = cookieHeader
-    .split(';')
-    .map(part => part.trim())
-    .find(part => part.startsWith('user_data='));
-  if (!entry) {
-    return null;
-  }
-  try {
-    const rawValue = entry.slice('user_data='.length);
-    const parsed = JSON.parse(decodeURIComponent(rawValue)) as { access_token?: unknown };
-    return typeof parsed.access_token === 'string' && parsed.access_token.trim().length > 0
-      ? parsed.access_token.trim()
-      : null;
-  } catch {
-    return null;
-  }
-};
-
-const requireAglitEmployee = async (
-  c: Context<{ Bindings: Env; Variables: Variables }>,
-  next: Next
-) => {
-  const authHeader = c.req.header('Authorization');
-  const bearerToken =
-    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
-  const accessToken = bearerToken || readAccessTokenFromCookie(c.req.header('Cookie') ?? null);
-  if (!accessToken) {
-    return c.json({ success: false, error: 'Unauthorized' }, 401);
-  }
-
-  const authService = c.get('authService');
-  const userService = c.get('userService');
-  const googleUserInfo = await authService.verifyGoogleToken(accessToken);
-  if (!googleUserInfo?.email) {
-    return c.json({ success: false, error: 'Invalid or expired access token' }, 401);
-  }
-  if (!isAglitEmployeeEmail(googleUserInfo.email)) {
-    return c.json({ success: false, error: 'Forbidden' }, 403);
-  }
-
-  const existingUser = await userService.getUserByEmail(googleUserInfo.email);
-  c.set('authenticatedUser', {
-    email: googleUserInfo.email,
-    userId: existingUser?.userId ?? existingUser?.id ?? undefined,
-  });
-  await next();
-};
 
 // Routes
 
@@ -185,61 +107,6 @@ app.post('/revoke-chat', async c => {
       },
       500
     );
-  }
-});
-
-// POST /register-workspace - Reserved for workspace vanity/domain registration
-app.post('/register-workspace', requireAglitEmployee, async c => {
-  try {
-    const workspaceSubdomainService = c.get('workspaceSubdomainService');
-    const authenticatedUser = c.get('authenticatedUser') as
-      | { email?: string; userId?: string }
-      | undefined;
-    const requestData = (await c.req.json()) as {
-      workspaceId?: string;
-      deviceId?: string;
-      subdomain?: string;
-    };
-
-    const record = await workspaceSubdomainService.register({
-      workspaceId: typeof requestData.workspaceId === 'string' ? requestData.workspaceId : '',
-      deviceId: typeof requestData.deviceId === 'string' ? requestData.deviceId : '',
-      subdomain: typeof requestData.subdomain === 'string' ? requestData.subdomain : '',
-      actorEmail: authenticatedUser?.email ?? '',
-      actorUserId: authenticatedUser?.userId,
-    });
-
-    return c.json({
-      success: true,
-      workspace: record,
-      url: `https://${record.subdomain}.aglit.ai`,
-    });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Failed to register workspace subdomain';
-    const status = /already assigned|reserved|required|must use/i.test(message) ? 400 : 500;
-    return c.json({ success: false, error: message }, status);
-  }
-});
-
-// DELETE /unregister-workspace/:workspaceId - Remove an existing workspace vanity/domain registration
-app.delete('/unregister-workspace/:workspaceId', requireAglitEmployee, async c => {
-  try {
-    const workspaceSubdomainService = c.get('workspaceSubdomainService');
-    const workspaceId = c.req.param('workspaceId');
-    const removedRecord = await workspaceSubdomainService.unregisterByWorkspaceId(workspaceId);
-    if (!removedRecord) {
-      return c.json({ success: false, error: 'Workspace subdomain not found.' }, 404);
-    }
-
-    return c.json({
-      success: true,
-      workspace: removedRecord,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to delete workspace subdomain';
-    const status = /required/i.test(message) ? 400 : 500;
-    return c.json({ success: false, error: message }, status);
   }
 });
 

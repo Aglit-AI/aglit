@@ -3193,6 +3193,67 @@ const buildAglitReferenceScopePrefix = (
   scopeId: string
 ): string => `${AGLIT_REFERENCE_PREFIX}${scopeType}:${scopeId}:`;
 
+const normalizeAglitReferenceIdentityString = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim().toLowerCase();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const buildAglitReferenceLogicalIdentityKey = (params: {
+  slug?: string | null;
+  sourceType?: string | null;
+  source?: string | null;
+}): string | null => {
+  const normalizedSlug = normalizeAglitReferenceIdentityString(params.slug);
+  if (normalizedSlug) {
+    return `slug:${normalizedSlug}`;
+  }
+
+  const normalizedSourceType = normalizeAglitReferenceIdentityString(params.sourceType);
+  const normalizedSource = normalizeAglitReferenceIdentityString(params.source);
+  if (normalizedSourceType && normalizedSource) {
+    return `source:${normalizedSourceType}:${normalizedSource}`;
+  }
+
+  return null;
+};
+
+const findExistingAglitReferenceForLogicalWorkspace = async (
+  env: Env,
+  params: {
+    scopeType: AglitReferenceScopeType;
+    scopeId: string;
+    workspaceId: string;
+    slug?: string | null;
+    sourceType?: string | null;
+    source?: string | null;
+  }
+): Promise<AglitScopedReference | null> => {
+  const identityKey = buildAglitReferenceLogicalIdentityKey(params);
+  if (!identityKey) {
+    return null;
+  }
+
+  const references = await listAglitReferencesForScope(env, params.scopeType, params.scopeId);
+  const normalizedWorkspaceId = params.workspaceId.trim();
+  return (
+    references.find(reference => {
+      if (!reference?.id || reference.id.trim() === normalizedWorkspaceId) {
+        return false;
+      }
+      return (
+        buildAglitReferenceLogicalIdentityKey({
+          slug: reference.slug,
+          sourceType: reference.sourceType,
+          source: reference.source,
+        }) === identityKey
+      );
+    }) || null
+  );
+};
+
 const syncAglitReferenceByIdIndex = async (
   env: Env,
   referenceKey: string,
@@ -9890,7 +9951,22 @@ workspaceManagementInternalApp.post('/me/workspaces', requireAuth, async c => {
 
     const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
-    const existing = existingRaw ? (JSON.parse(existingRaw) as AglitScopedReference) : null;
+    const logicalExisting =
+      existingRaw || !workspaceId
+        ? null
+        : await findExistingAglitReferenceForLogicalWorkspace(c.env, {
+            scopeType: scopeTypeRaw,
+            scopeId,
+            workspaceId,
+            slug,
+            sourceType: sourceTypeRaw,
+            source,
+          });
+    const existing = existingRaw
+      ? (JSON.parse(existingRaw) as AglitScopedReference)
+      : logicalExisting;
+    const previousWorkspaceId =
+      existing?.id && existing.id.trim() !== workspaceId ? existing.id.trim() : null;
     const nowIso = new Date().toISOString();
 
     const baseRecord: AglitScopedReference = {
@@ -9950,6 +10026,14 @@ workspaceManagementInternalApp.post('/me/workspaces', requireAuth, async c => {
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(record));
     await syncAglitReferenceByIdIndex(c.env, key, workspaceId);
+    if (previousWorkspaceId) {
+      await Promise.all([
+        c.env.USER_REGISTRY.delete(
+          buildAglitReferenceKey(scopeTypeRaw, scopeId, previousWorkspaceId)
+        ),
+        removeAglitReferenceByIdIndex(c.env, previousWorkspaceId),
+      ]);
+    }
 
     return c.json(
       {
@@ -10357,7 +10441,26 @@ workspaceManagementInternalApp.put('/me/workspaces/:workspaceId/artifact', requi
     const nowIso = new Date().toISOString();
     const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, workspaceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
-    const existing = existingRaw ? (JSON.parse(existingRaw) as AglitScopedReference) : null;
+    const uploadSlug =
+      typeof publishMetadata.slug === 'string' && publishMetadata.slug.trim().length > 0
+        ? publishMetadata.slug.trim()
+        : null;
+    const logicalExisting =
+      existingRaw || !workspaceId
+        ? null
+        : await findExistingAglitReferenceForLogicalWorkspace(c.env, {
+            scopeType: scopeTypeRaw,
+            scopeId,
+            workspaceId,
+            slug: uploadSlug,
+            sourceType: 'zip_url',
+            source: artifactUrl,
+          });
+    const existing = existingRaw
+      ? (JSON.parse(existingRaw) as AglitScopedReference)
+      : logicalExisting;
+    const previousWorkspaceId =
+      existing?.id && existing.id.trim() !== workspaceId ? existing.id.trim() : null;
 
     await c.env.AGLIT_ARTIFACTS.put(artifactKey, artifactArrayBuffer, {
       httpMetadata: {
@@ -10433,6 +10536,14 @@ workspaceManagementInternalApp.put('/me/workspaces/:workspaceId/artifact', requi
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(record));
     await syncAglitReferenceByIdIndex(c.env, key, workspaceId);
+    if (previousWorkspaceId) {
+      await Promise.all([
+        c.env.USER_REGISTRY.delete(
+          buildAglitReferenceKey(scopeTypeRaw, scopeId, previousWorkspaceId)
+        ),
+        removeAglitReferenceByIdIndex(c.env, previousWorkspaceId),
+      ]);
+    }
     return c.json(
       {
         success: true,

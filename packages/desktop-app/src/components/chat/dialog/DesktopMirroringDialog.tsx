@@ -17,6 +17,7 @@ type DesktopMirroringDialogProps = {
   isOpen: boolean;
   isPublicLayout: boolean;
   activeStream: LiveStream | null;
+  interactionBlocked?: boolean;
   visualStreams: LiveStream[];
   attachmentSessionId: string | null;
   targetSessionId: string | null;
@@ -33,6 +34,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   isOpen,
   isPublicLayout,
   activeStream,
+  interactionBlocked = false,
   visualStreams,
   attachmentSessionId,
   targetSessionId,
@@ -211,6 +213,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
           {displayStream ? (
             <LiveStreamWindow
               event={displayStream}
+              interactionBlocked={interactionBlocked}
               attachmentSessionId={attachmentSessionId ?? undefined}
               variant="full"
               onClose={onClose}

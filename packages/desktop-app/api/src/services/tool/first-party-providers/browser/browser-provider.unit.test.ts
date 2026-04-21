@@ -58,6 +58,137 @@ const createFakeTool = (id: string): FakeTool => ({
   })),
 });
 
+describe('BrowserProvider action recording target resolution', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const createProvider = (overrides?: {
+    browserService?: Partial<BrowserService>;
+    chromeExtensionService?: Partial<ChromeExtensionService>;
+  }) => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      if (tokenName === 'WindowManagementService') {
+        return {
+          getWindowIdentity: jest.fn().mockResolvedValue(null),
+        };
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserService = {
+      getSessionInfo: jest.fn(() => null),
+      getSessionForAgent: jest.fn(() => undefined),
+      resolveSessionIdForAgent: jest.fn(() => undefined),
+      ...(overrides?.browserService ?? {}),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn().mockResolvedValue({
+        success: true,
+        recordingId: 'recording-1',
+        recordingName: 'recording-1',
+        startedAt: '2026-04-16T19:09:33.107Z',
+        trackedTabIds: [],
+      }),
+      stopActionRecording: jest.fn(),
+      ...(overrides?.chromeExtensionService ?? {}),
+    } as unknown as ChromeExtensionService;
+
+    return {
+      provider: new BrowserProvider(
+        browserService,
+        browserProfileService,
+        sessionManager,
+        chromeExtensionService
+      ),
+      browserService,
+      chromeExtensionService,
+      resolveSpy,
+    };
+  };
+
+  it('uses context.tabId when starting browser action recording without an explicit tab', async () => {
+    const { provider, chromeExtensionService, resolveSpy } = createProvider();
+
+    await provider.callTool(
+      'p1_browser',
+      {
+        action: 'start_recording_actions',
+      },
+      {
+        agentId: 'root-agent',
+        sessionId: 'session-1',
+        tabId: 944913821,
+        windowId: '944913389',
+      }
+    );
+
+    expect(chromeExtensionService.startActionRecording).toHaveBeenCalledWith({
+      tabId: 944913821,
+      recordingName: undefined,
+      maxEvents: undefined,
+    });
+
+    resolveSpy.mockRestore();
+  });
+
+  it('uses the tracked extension session tab when the caller only has session/window context', async () => {
+    const getExtensionSession = jest.fn((sessionId: string) =>
+      sessionId === 'session-ext' ? { sessionId, tabId: 944913821, windowId: '944913389' } : null
+    );
+    const { provider, browserService, chromeExtensionService, resolveSpy } = createProvider({
+      browserService: {
+        resolveSessionIdForAgent: jest.fn(() => 'session-ext'),
+        getSessionForAgent: jest.fn(() => ({ sessionId: 'session-ext' })),
+        getExtensionSession,
+      } as Partial<BrowserService>,
+    });
+
+    await provider.callTool(
+      'p1_browser',
+      {
+        action: 'start_recording_actions',
+        windowId: 'ext-rl-fix-20260416',
+      },
+      {
+        agentId: 'root-agent',
+        sessionId: 'rl-fix-20260416',
+        windowId: 'ext-rl-fix-20260416',
+      }
+    );
+
+    expect((browserService as any).resolveSessionIdForAgent).toHaveBeenCalled();
+    expect(getExtensionSession).toHaveBeenCalledWith('session-ext');
+    expect(chromeExtensionService.startActionRecording).toHaveBeenCalledWith({
+      tabId: 944913821,
+      recordingName: undefined,
+      maxEvents: undefined,
+    });
+
+    resolveSpy.mockRestore();
+  });
+});
+
 describe('BrowserProvider untargeted navigate session handling', () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-provider-test-'));
 
@@ -80,6 +211,11 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       }
       if (tokenName === 'BrowserActionTool') {
         return browserActionTool;
+      }
+      if (tokenName === 'WindowManagementService') {
+        return {
+          getWindowIdentity: jest.fn().mockResolvedValue(null),
+        };
       }
       throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
     });
@@ -161,6 +297,11 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       }
       if (tokenName === 'BrowserActionTool') {
         return browserActionTool;
+      }
+      if (tokenName === 'WindowManagementService') {
+        return {
+          getWindowIdentity: jest.fn().mockResolvedValue(null),
+        };
       }
       throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
     });
@@ -971,6 +1112,100 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     expect(browserService.ensureSessionForAgent).not.toHaveBeenCalled();
     expect(browserSessionTool.execute).not.toHaveBeenCalled();
     expect(browserActionTool.execute).not.toHaveBeenCalled();
+
+    resolveSpy.mockRestore();
+  });
+
+  it('ignores a non-numeric tabId when the current browser session can be recovered', async () => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      if (tokenName === 'WindowManagementService') {
+        return {
+          getWindowIdentity: jest.fn().mockResolvedValue(null),
+        };
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserService = {
+      generateBrowserId: jest.fn(() => 'browser-generated'),
+      generateSessionId: jest.fn(() => 'session-fresh'),
+      resolveSessionIdForAgent: jest.fn(() => 'browser-session-1'),
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        sessionId: 'browser-session-1',
+        windowId: 'ext-task-browser-window',
+        runtime: 'chrome',
+      }),
+      getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn((_agentId?: string, sessionId?: string, windowId?: string) => {
+        if (sessionId === 'chat-session-123' && windowId === undefined) {
+          return {
+            sessionId: 'browser-session-1',
+            windowId: 'ext-task-browser-window',
+            runtime: 'chrome',
+          };
+        }
+        return undefined;
+      }),
+      triggerBackgroundCapture: jest.fn(),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn(),
+      stopActionRecording: jest.fn(),
+    } as unknown as ChromeExtensionService;
+
+    const provider = new BrowserProvider(
+      browserService,
+      browserProfileService,
+      sessionManager,
+      chromeExtensionService
+    );
+
+    const context: ToolExecutionContext = {
+      agentId: 'root-agent',
+      sessionId: 'chat-session-123',
+    };
+
+    const result = await provider.callTool(
+      'p1_browser',
+      {
+        action: 'execute_javascript',
+        tabId: 'ext-task-browser-window',
+        code: 'return 1;',
+      },
+      context
+    );
+
+    expect(result.isError).toBe(false);
+    const executedCalls =
+      browserActionTool.execute.mock.calls.length > 0
+        ? browserActionTool.execute.mock.calls
+        : browserSessionTool.execute.mock.calls;
+    expect(executedCalls).toHaveLength(1);
+    expect(executedCalls[0]?.[0]).toMatchObject({
+      action: 'execute_javascript',
+      code: 'return 1;',
+    });
+    expect(executedCalls[0]?.[0]).not.toHaveProperty('tabId');
 
     resolveSpy.mockRestore();
   });

@@ -44,10 +44,12 @@ import {
   serializeRecentConversationSummaries,
 } from '../services/chat/recent-conversation-summary.js';
 import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service.js';
+import { TaskEmailRelayService } from '../services/task/task-email-relay-service.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
+const AUDIT_LINK_QUERY_PARAM = 'auditToken';
 const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
 const REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT = 500;
 
@@ -212,7 +214,8 @@ const resolveAgentIdForPersistedSession = (
     const candidateAgents = fs
       .readdirSync(agentsRoot)
       .filter(entry => entry && !entry.startsWith('.'));
-    let fallbackAgentId: string | null = null;
+    const liveStreamCandidates: string[] = [];
+    const fallbackCandidates: string[] = [];
 
     for (const candidateAgentId of candidateAgents) {
       const sessionDir = path.join(agentsRoot, candidateAgentId, 'sessions', sessionId);
@@ -220,14 +223,47 @@ const resolveAgentIdForPersistedSession = (
         continue;
       }
       if (hasLiveStreamDataForSession(sessionDir)) {
-        return candidateAgentId;
+        liveStreamCandidates.push(candidateAgentId);
+        continue;
       }
-      if (!fallbackAgentId) {
-        fallbackAgentId = candidateAgentId;
-      }
+      fallbackCandidates.push(candidateAgentId);
     }
 
-    return fallbackAgentId;
+    const rankAgentCandidate = (candidateAgentId: string): number => {
+      const trimmedCandidate = candidateAgentId.trim();
+      const isExplicitMatch = Boolean(
+        trimmedExplicitAgentId && trimmedCandidate === trimmedExplicitAgentId
+      );
+      const isRootAgent = trimmedCandidate === 'root-agent';
+
+      if (isExplicitMatch && !isRootAgent) {
+        return 0;
+      }
+      if (!isRootAgent) {
+        return 1;
+      }
+      if (isExplicitMatch) {
+        return 2;
+      }
+      return 3;
+    };
+
+    const sortCandidates = (candidates: string[]): string[] =>
+      [...candidates].sort((left, right) => {
+        const rankDiff = rankAgentCandidate(left) - rankAgentCandidate(right);
+        if (rankDiff !== 0) {
+          return rankDiff;
+        }
+        return left.localeCompare(right);
+      });
+
+    const sortedLiveStreamCandidates = sortCandidates(liveStreamCandidates);
+    if (sortedLiveStreamCandidates.length > 0) {
+      return sortedLiveStreamCandidates[0] ?? null;
+    }
+
+    const sortedFallbackCandidates = sortCandidates(fallbackCandidates);
+    return sortedFallbackCandidates[0] ?? null;
   } catch (error) {
     console.warn(
       `⚠️ [PublicChat] Failed to infer persisted agent for scoped session ${sessionId}:`,
@@ -250,7 +286,10 @@ const proxyDesktopSessionRequest = async (
 
     const response = await fetch(targetUrl, {
       method,
-      headers: bodyAllowed ? { 'Content-Type': 'application/json' } : undefined,
+      headers: buildMainServerProxyHeaders(
+        req,
+        bodyAllowed ? { 'Content-Type': 'application/json' } : {}
+      ),
       body,
     });
 
@@ -330,10 +369,45 @@ const sanitizeHeaderValue = (value: unknown): string | null => {
   return null;
 };
 
+const getQueryValueFromReferer = (req: RemoteAccessRequest, ...keys: string[]): string | null => {
+  const refererHeader = req.headers?.referer;
+  if (typeof refererHeader !== 'string' || refererHeader.trim().length === 0) {
+    return null;
+  }
+  try {
+    const refererUrl = new URL(refererHeader);
+    for (const key of keys) {
+      const value = refererUrl.searchParams.get(key)?.trim();
+      if (value) {
+        return value;
+      }
+    }
+  } catch {
+    // Ignore malformed referer headers.
+  }
+  return null;
+};
+
 const getPublicChatSessionIdFromRequest = (req: RemoteAccessRequest): string | null => {
   const headerSessionId = sanitizeHeaderValue(req.headers?.[PUBLIC_CHAT_SESSION_HEADER]);
   if (headerSessionId) {
     return headerSessionId;
+  }
+
+  const querySessionId =
+    sanitizeHeaderValue(req.query?.publicChatSessionId) ??
+    sanitizeHeaderValue(req.query?.public_chat_session_id);
+  if (querySessionId) {
+    return querySessionId;
+  }
+
+  const refererSessionId = getQueryValueFromReferer(
+    req,
+    'publicChatSessionId',
+    'public_chat_session_id'
+  );
+  if (refererSessionId) {
+    return refererSessionId;
   }
 
   const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
@@ -690,6 +764,101 @@ const issueSessionOwnerTokenForAuth = async (
     console.error('❌ [PublicChat] Failed to issue session owner token:', error);
     return null;
   }
+};
+
+const tryRestorePublicEmailSessionFromAuditToken = async (
+  req: RemoteAccessRequest,
+  res: Response,
+  agentId: string,
+  host: string | undefined,
+  allowedEmailPatterns: string[],
+  referenceAccess: AglitReferenceAccess | null
+): Promise<{ sessionId: string; expiresAt: number; authenticatedEmail: string } | null> => {
+  const debugAuditRecovery = (stage: string, extra?: Record<string, unknown>) => {
+    try {
+      fs.appendFileSync(
+        '/tmp/aglit-audit-recovery.log',
+        `${JSON.stringify(
+          {
+            stage,
+            at: new Date().toISOString(),
+            agentId,
+            host: host ?? null,
+            allowedEmailPatterns,
+            ...extra,
+          },
+          null,
+          0
+        )}\n`
+      );
+    } catch {
+      // Ignore debug logging failures.
+    }
+  };
+  const auditToken =
+    sanitizeHeaderValue(req.query?.[AUDIT_LINK_QUERY_PARAM]) ??
+    getQueryValueFromReferer(req, AUDIT_LINK_QUERY_PARAM);
+  if (!auditToken) {
+    debugAuditRecovery('missing_audit_token');
+    return null;
+  }
+
+  const requestedSessionId = getRequestedSessionId(req);
+  let payload: {
+    agentId: string;
+    sessionId: string;
+    recipientEmail: string;
+    expiresAt: number;
+  } | null = null;
+  try {
+    payload = container.resolve(TaskEmailRelayService).validateAuditRefreshToken(auditToken);
+  } catch (error) {
+    debugAuditRecovery('token_validation_error', {
+      requestedSessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    console.warn('[PublicChat] Failed to validate audit token for auth recovery:', error);
+    return null;
+  }
+
+  if (!payload) {
+    debugAuditRecovery('token_invalid', { requestedSessionId });
+    return null;
+  }
+
+  if (requestedSessionId && payload.sessionId !== requestedSessionId) {
+    debugAuditRecovery('session_mismatch', {
+      requestedSessionId,
+      payloadSessionId: payload.sessionId,
+      recipientEmail: payload.recipientEmail,
+    });
+    return null;
+  }
+
+  const remainingTtlMs = Math.max(1000, payload.expiresAt - Date.now());
+  const restored = getRemoteAccessService().createPublicChatEmailSession(
+    agentId,
+    payload.recipientEmail,
+    {
+      aglitAccess: referenceAccess,
+      ttlMs: remainingTtlMs,
+    }
+  );
+  RemoteAccessChatPageService.setPublicChatSessionCookie(res, restored.sessionId, host);
+  req.headers['x-aglit-user-email'] = payload.recipientEmail;
+  debugAuditRecovery('restored', {
+    requestedSessionId,
+    payloadSessionId: payload.sessionId,
+    restoredSessionId: restored.sessionId,
+    recipientEmail: payload.recipientEmail,
+    remainingTtlMs,
+  });
+
+  return {
+    sessionId: restored.sessionId,
+    expiresAt: restored.expiresAt,
+    authenticatedEmail: payload.recipientEmail,
+  };
 };
 
 async function resolveSessionApiKey(
@@ -1169,6 +1338,24 @@ const ensurePublicRouteAuth = async (
         apiKey: null,
         authenticatedEmail: trustedOAuthEmail,
         sessionId: created.sessionId,
+        aglitAccess: referenceAccess,
+      };
+    }
+
+    const restoredAuditSession = await tryRestorePublicEmailSessionFromAuditToken(
+      req,
+      res,
+      agentId,
+      host,
+      allowedEmailPatterns,
+      referenceAccess
+    );
+    if (restoredAuditSession) {
+      return {
+        authMode,
+        apiKey: null,
+        authenticatedEmail: restoredAuditSession.authenticatedEmail,
+        sessionId: restoredAuditSession.sessionId,
         aglitAccess: referenceAccess,
       };
     }
@@ -1724,6 +1911,20 @@ export function createRemoteAccessScopedChatRouters(
     remoteChatSecurity,
     withMetrics('GET /chats/auth', async (req, res) => {
       try {
+        try {
+          fs.appendFileSync(
+            '/tmp/aglit-audit-auth-entry.log',
+            `${JSON.stringify({
+              at: new Date().toISOString(),
+              route: 'GET /chats/auth',
+              query: req.query ?? null,
+              originalUrl: req.originalUrl ?? null,
+              baseUrl: req.baseUrl ?? null,
+            })}\n`
+          );
+        } catch {
+          // Ignore debug logging failures.
+        }
         const agentId = req.agentId!;
         const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
@@ -1833,6 +2034,37 @@ export function createRemoteAccessScopedChatRouters(
               );
               return res.json(payload);
             }
+
+            const restoredAuditSession = await tryRestorePublicEmailSessionFromAuditToken(
+              req,
+              res,
+              agentId,
+              host,
+              allowedEmailPatterns,
+              referenceAccess
+            );
+            if (restoredAuditSession) {
+              const payload = await maybeAttachRequestedSessionOwnerToken(
+                {
+                  authenticated: true,
+                  authMode,
+                  requiresApiKey: false,
+                  requiresEmail: false,
+                  expiresAt: restoredAuditSession.expiresAt,
+                  sessionId: restoredAuditSession.sessionId,
+                  authenticatedEmail: restoredAuditSession.authenticatedEmail,
+                  aglitAccess: referenceAccess,
+                },
+                {
+                  authMode,
+                  apiKey: null,
+                  authenticatedEmail: restoredAuditSession.authenticatedEmail,
+                  sessionId: restoredAuditSession.sessionId,
+                  aglitAccess: referenceAccess,
+                }
+              );
+              return res.json(payload);
+            }
           }
           return res.status(401).json({
             authenticated: false,
@@ -1845,6 +2077,73 @@ export function createRemoteAccessScopedChatRouters(
         const session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
         if (!session) {
           RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+          if (authMode === 'email') {
+            const trustedOAuthEmail = getTrustedOAuthEmail(req);
+            if (
+              trustedOAuthEmail &&
+              isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
+            ) {
+              const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
+                agentId,
+                trustedOAuthEmail,
+                {
+                  aglitAccess: referenceAccess,
+                }
+              );
+              RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
+              const payload = await maybeAttachRequestedSessionOwnerToken(
+                {
+                  authenticated: true,
+                  authMode,
+                  requiresApiKey: false,
+                  requiresEmail: false,
+                  expiresAt,
+                  sessionId,
+                  authenticatedEmail: trustedOAuthEmail,
+                  aglitAccess: referenceAccess,
+                },
+                {
+                  authMode,
+                  apiKey: null,
+                  authenticatedEmail: trustedOAuthEmail,
+                  sessionId,
+                  aglitAccess: referenceAccess,
+                }
+              );
+              return res.json(payload);
+            }
+
+            const restoredAuditSession = await tryRestorePublicEmailSessionFromAuditToken(
+              req,
+              res,
+              agentId,
+              host,
+              allowedEmailPatterns,
+              referenceAccess
+            );
+            if (restoredAuditSession) {
+              const payload = await maybeAttachRequestedSessionOwnerToken(
+                {
+                  authenticated: true,
+                  authMode,
+                  requiresApiKey: false,
+                  requiresEmail: false,
+                  expiresAt: restoredAuditSession.expiresAt,
+                  sessionId: restoredAuditSession.sessionId,
+                  authenticatedEmail: restoredAuditSession.authenticatedEmail,
+                  aglitAccess: referenceAccess,
+                },
+                {
+                  authMode,
+                  apiKey: null,
+                  authenticatedEmail: restoredAuditSession.authenticatedEmail,
+                  sessionId: restoredAuditSession.sessionId,
+                  aglitAccess: referenceAccess,
+                }
+              );
+              return res.json(payload);
+            }
+          }
           return res.status(401).json({
             authenticated: false,
             authMode,
@@ -1904,6 +2203,37 @@ export function createRemoteAccessScopedChatRouters(
             session.authMode !== 'email' ||
             !isAllowedEmailForPatterns(sessionEmail, allowedEmailPatterns)
           ) {
+            const restoredAuditSession = await tryRestorePublicEmailSessionFromAuditToken(
+              req,
+              res,
+              agentId,
+              host,
+              allowedEmailPatterns,
+              referenceAccess
+            );
+            if (restoredAuditSession) {
+              const payload = await maybeAttachRequestedSessionOwnerToken(
+                {
+                  authenticated: true,
+                  authMode,
+                  requiresApiKey: false,
+                  requiresEmail: false,
+                  expiresAt: restoredAuditSession.expiresAt,
+                  sessionId: restoredAuditSession.sessionId,
+                  authenticatedEmail: restoredAuditSession.authenticatedEmail,
+                  aglitAccess: referenceAccess,
+                },
+                {
+                  authMode,
+                  apiKey: null,
+                  authenticatedEmail: restoredAuditSession.authenticatedEmail,
+                  sessionId: restoredAuditSession.sessionId,
+                  aglitAccess: referenceAccess,
+                }
+              );
+              return res.json(payload);
+            }
+
             console.warn('[PublicChat] Email session invalid during auth validation', {
               agentId,
               sessionIdPreview: cookieSessionId.slice(0, 12),
@@ -2400,6 +2730,36 @@ export function createRemoteAccessScopedChatRouters(
             error: error instanceof Error ? error.message : 'Failed to fetch home personalization',
           });
         }
+      }
+    )
+  );
+
+  apiRouter.post(
+    '/chats/:sessionId/audit-link/refresh',
+    remoteChatSecurity,
+    withMetrics(
+      'POST /chats/:sessionId/audit-link/refresh',
+      async (req: RemoteAccessRequest, res: Response) => {
+        const agentId = req.agentId?.trim();
+        const sessionId =
+          typeof req.params?.sessionId === 'string' && req.params.sessionId.trim().length > 0
+            ? req.params.sessionId.trim()
+            : null;
+        const auditToken =
+          sanitizeHeaderValue(
+            req.body && typeof req.body === 'object' ? (req.body as any).auditToken : null
+          ) ?? sanitizeHeaderValue(req.query?.[AUDIT_LINK_QUERY_PARAM]);
+
+        if (agentId && sessionId && auditToken) {
+          try {
+            const emailRelayService = container.resolve(TaskEmailRelayService);
+            await emailRelayService.sendFreshAuditLink(agentId, sessionId, auditToken);
+          } catch (error) {
+            console.warn('[PublicChat] Failed to refresh audit link:', error);
+          }
+        }
+
+        return res.json({ success: true });
       }
     )
   );
@@ -3618,7 +3978,14 @@ export function createRemoteAccessScopedChatRouters(
             return;
           }
 
-          if (!requireSessionOwnerForScope(req, res, trimmedSessionId)) {
+          const isWorkspaceSessionLiveStreamsRequest =
+            pageScope === 'workspace' ||
+            (typeof req.baseUrl === 'string' &&
+              req.baseUrl.startsWith('/remote-access/workspaces/api'));
+          if (
+            !isWorkspaceSessionLiveStreamsRequest &&
+            !requireSessionOwnerForScope(req, res, trimmedSessionId)
+          ) {
             return;
           }
 

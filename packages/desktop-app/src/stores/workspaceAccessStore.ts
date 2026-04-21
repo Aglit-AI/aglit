@@ -22,6 +22,7 @@ export interface ActiveWorkspaceAccess {
   primaryAssistantExamplePhrases?: string[];
   apiKeyId?: string;
   apiKeyName?: string;
+  bootstrapResources?: unknown;
   activatedAt: number;
 }
 

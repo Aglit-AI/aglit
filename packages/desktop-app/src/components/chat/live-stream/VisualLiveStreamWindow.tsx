@@ -320,6 +320,7 @@ export type VisualLiveStreamWindowProps = VisualStreamWindowProps;
  */
 export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
+  interactionBlocked = false,
   browserProfileId,
   hideUserActionsFromAgent: _hideUserActionsFromAgent,
   variant = 'full',
@@ -421,7 +422,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const mode: LiveStreamInteractionMode = defaultMode;
 
   // Interaction is only enabled in 'interact' mode and full variant
-  const isInteractive = mode === 'interact' && !isPreview;
+  const isInteractive = !interactionBlocked && mode === 'interact' && !isPreview;
   const platformModifierKeys = useMemo(() => {
     const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
     return new Set(fixedDesktopModifierKeyRows(platform).map(item => item.key));
@@ -2050,6 +2051,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             : undefined
         }
       >
+        {interactionBlocked ? (
+          <div className="pointer-events-none absolute inset-x-4 top-4 z-20 flex justify-center">
+            <div className="rounded-full border border-amber-400/40 bg-slate-950/88 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur">
+              Approve or reject the pending tool to control the live stream.
+            </div>
+          </div>
+        ) : null}
         {hasContent ? (
           <>
             {/* Main image display */}

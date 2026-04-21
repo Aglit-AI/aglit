@@ -11,6 +11,7 @@ import {
   Clock,
   Copy,
   ListChecks,
+  Mail,
   PlayCircle,
   RefreshCcw,
   RotateCcw,
@@ -67,6 +68,17 @@ interface TaskListItem extends BaseListItem {
 
 type TimeBasedTrigger = components['schemas']['TimeBasedTrigger'];
 type WebhookTrigger = components['schemas']['WebhookTrigger'];
+type EmailTrigger = components['schemas']['EmailTrigger'];
+type GoogleMailboxStatusResponse = {
+  provider: 'google';
+  connected: boolean;
+  ready: boolean;
+  email?: string;
+  requiredScopes: string[];
+  grantedScopes: string[];
+  missingScopes: string[];
+  lastActivity?: string;
+};
 type TimeBasedTaskFrequency = TimeBasedTrigger['frequency'];
 type TaskActionNode = components['schemas']['TaskActionNode'];
 type ToolActionNode = components['schemas']['ToolActionNode'];
@@ -99,9 +111,13 @@ interface TaskTriggerTabProps {
   onChange: (updates: Partial<TriggerFormState>) => void;
   onToggleDay: (dayIndex: number) => void;
   webhookTriggers: WebhookTrigger[];
+  emailTriggers: EmailTrigger[];
   onAddWebhookTrigger: (eventType?: string) => void;
   onUpdateWebhookTrigger: (index: number, updates: Partial<WebhookTrigger>) => void;
   onRemoveWebhookTrigger: (index: number) => void;
+  onAddEmailTrigger: () => void;
+  onUpdateEmailTrigger: (index: number, updates: Partial<EmailTrigger>) => void;
+  onRemoveEmailTrigger: (index: number) => void;
 }
 
 interface TaskActionTabProps {
@@ -155,6 +171,7 @@ function formatStatus(status: TaskStatus): string {
 
 type ManagedTaskSource = {
   workspaceId?: string;
+  resourceId?: string;
   companyId?: string;
   organizationId?: string;
   teamId?: string;
@@ -322,6 +339,13 @@ const getWebhookTriggers = (triggers?: TaskTrigger[] | null): WebhookTrigger[] =
   return triggers.filter(trigger => trigger.type === 'webhook') as WebhookTrigger[];
 };
 
+const getEmailTriggers = (triggers?: TaskTrigger[] | null): EmailTrigger[] => {
+  if (!Array.isArray(triggers)) {
+    return [];
+  }
+  return triggers.filter(trigger => trigger.type === 'email') as EmailTrigger[];
+};
+
 const normalizeWebhookTriggers = (triggers: WebhookTrigger[]): WebhookTrigger[] =>
   triggers
     .map(trigger => ({
@@ -329,6 +353,53 @@ const normalizeWebhookTriggers = (triggers: WebhookTrigger[]): WebhookTrigger[] 
       eventType: trigger.eventType?.trim() ?? '',
     }))
     .filter(trigger => trigger.eventType.length > 0);
+
+const parseEmailPatternList = (value: string): string[] =>
+  Array.from(
+    new Set(
+      value
+        .split(/[,\n]/)
+        .map(entry => entry.trim())
+        .filter(Boolean)
+    )
+  );
+
+const formatEmailPatternList = (value?: string[] | null): string =>
+  Array.isArray(value) ? value.join(', ') : '';
+
+const normalizeEmailTriggers = (triggers: EmailTrigger[]): EmailTrigger[] =>
+  triggers.map(trigger => ({
+    type: 'email',
+    provider: 'gmail',
+    ...(trigger.from?.trim() ? { from: trigger.from.trim() } : {}),
+    ...(trigger.to?.trim() ? { to: trigger.to.trim() } : {}),
+    ...(Array.isArray(trigger.allowedFromEmailPatterns) &&
+    trigger.allowedFromEmailPatterns.some(pattern => pattern.trim().length > 0)
+      ? {
+          allowedFromEmailPatterns: Array.from(
+            new Set(trigger.allowedFromEmailPatterns.map(pattern => pattern.trim()).filter(Boolean))
+          ),
+        }
+      : {}),
+    ...(Array.isArray(trigger.allowedToEmailPatterns) &&
+    trigger.allowedToEmailPatterns.some(pattern => pattern.trim().length > 0)
+      ? {
+          allowedToEmailPatterns: Array.from(
+            new Set(trigger.allowedToEmailPatterns.map(pattern => pattern.trim()).filter(Boolean))
+          ),
+        }
+      : {}),
+    ...(trigger.subjectIncludes?.trim() ? { subjectIncludes: trigger.subjectIncludes.trim() } : {}),
+    ...(trigger.query?.trim() ? { query: trigger.query.trim() } : {}),
+  }));
+
+const GOOGLE_MONITORED_MAILBOX_SCOPES = [
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.send',
+];
+const GOOGLE_MONITORED_MAILBOX_SCOPE_QUERY = encodeURIComponent(
+  GOOGLE_MONITORED_MAILBOX_SCOPES.join(',')
+);
 
 const upsertTimeTrigger = (
   triggers: TaskTrigger[] | null | undefined,
@@ -480,9 +551,13 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   onChange,
   onToggleDay,
   webhookTriggers,
+  emailTriggers,
   onAddWebhookTrigger,
   onUpdateWebhookTrigger,
   onRemoveWebhookTrigger,
+  onAddEmailTrigger,
+  onUpdateEmailTrigger,
+  onRemoveEmailTrigger,
 }) => {
   const { t } = useTypedTranslation();
   const toast = useToast();
@@ -497,7 +572,27 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   const [generatedWebhookKey, setGeneratedWebhookKey] = useState<string | null>(null);
   const [webhookKeyStatus, setWebhookKeyStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const [showWebhookDocs, setShowWebhookDocs] = useState(false);
+  const [mailboxStatus, setMailboxStatus] = useState<GoogleMailboxStatusResponse | null>(null);
+  const [mailboxStatusState, setMailboxStatusState] = useState<'idle' | 'loading' | 'error'>(
+    'idle'
+  );
+  const [mailboxAuthInFlight, setMailboxAuthInFlight] = useState(false);
   const webhookRequestInFlight = useRef(false);
+  const mailboxPollTimeoutRef = useRef<number | null>(null);
+
+  const resolveElectronInvoke = useCallback(() => {
+    const electronAPI = (
+      window as typeof window & {
+        electronAPI?: {
+          invoke?: (channel: string, request: any) => Promise<any>;
+        };
+      }
+    ).electronAPI;
+    if (!electronAPI?.invoke) {
+      throw new Error('Electron IPC invoke not available in this environment');
+    }
+    return electronAPI.invoke;
+  }, []);
 
   const loadWebhookConfig = useCallback(async () => {
     if (webhookRequestInFlight.current) {
@@ -623,6 +718,90 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
     },
     [toast, t]
   );
+
+  const loadMailboxStatus = useCallback(
+    async (options?: { silent?: boolean }): Promise<GoogleMailboxStatusResponse | null> => {
+      try {
+        if (!options?.silent) {
+          setMailboxStatusState('loading');
+        }
+        const invoke = resolveElectronInvoke();
+        const response = (await invoke('api', {
+          method: 'GET',
+          path: `/oauth/google/mailbox-status?scopes=${GOOGLE_MONITORED_MAILBOX_SCOPE_QUERY}`,
+        })) as GoogleMailboxStatusResponse & { error?: string };
+        if (response?.error) {
+          throw new Error(response.error);
+        }
+        setMailboxStatus(response);
+        setMailboxStatusState('idle');
+        return response;
+      } catch (error) {
+        console.error('Failed to load monitored mailbox status:', error);
+        setMailboxStatusState('error');
+        if (!options?.silent) {
+          toast.error('Failed to load monitored mailbox status.');
+        }
+        return null;
+      }
+    },
+    [resolveElectronInvoke, toast]
+  );
+
+  const connectMonitoredMailbox = useCallback(async () => {
+    try {
+      setMailboxAuthInFlight(true);
+      const invoke = resolveElectronInvoke();
+      const response = (await invoke('api', {
+        method: 'GET',
+        path: `/oauth/google/auth-url?scopes=${GOOGLE_MONITORED_MAILBOX_SCOPE_QUERY}`,
+      })) as { authUrl?: string; error?: string };
+      if (!response?.authUrl) {
+        throw new Error(response?.error || 'Failed to get Google auth URL');
+      }
+      await invoke('api', {
+        method: 'POST',
+        path: '/system/open-external',
+        body: { url: response.authUrl },
+      });
+
+      const pollForMailboxReady = async (attempt: number) => {
+        const nextStatus = await loadMailboxStatus({ silent: true });
+        if (nextStatus?.ready) {
+          setMailboxAuthInFlight(false);
+          toast.success(
+            `Monitored mailbox ready: ${nextStatus.email || 'Google account connected'}`
+          );
+          return;
+        }
+        if (attempt >= 60) {
+          setMailboxAuthInFlight(false);
+          toast.error(
+            'Mailbox connection timed out before the required Gmail scopes were granted.'
+          );
+          return;
+        }
+        mailboxPollTimeoutRef.current = window.setTimeout(() => {
+          void pollForMailboxReady(attempt + 1);
+        }, 2000);
+      };
+
+      void pollForMailboxReady(0);
+    } catch (error) {
+      console.error('Failed to connect monitored mailbox:', error);
+      setMailboxAuthInFlight(false);
+      toast.error('Failed to start Google mailbox connection.');
+    }
+  }, [loadMailboxStatus, resolveElectronInvoke, toast]);
+
+  useEffect(() => {
+    void loadMailboxStatus({ silent: true });
+    return () => {
+      if (mailboxPollTimeoutRef.current !== null) {
+        window.clearTimeout(mailboxPollTimeoutRef.current);
+      }
+    };
+  }, [loadMailboxStatus]);
 
   const timezoneOptions = useMemo(() => {
     const supportedValuesOf = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] })
@@ -959,6 +1138,216 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
           >
             <Copy size={14} />
             {t('taskManagement.addWebhookTrigger')}
+          </button>
+        </div>
+
+        <div className="mt-6 space-y-4 rounded-xl border border-slate-800/60 bg-slate-950/30 p-4">
+          <div className="flex items-center gap-2">
+            <Mail size={16} className="text-sky-300" />
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+              Email triggers
+            </p>
+          </div>
+          <p className="text-sm text-slate-300">
+            Watch your Gmail inbox for matching messages and reply back into the same thread.
+          </p>
+          <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  Monitored mailbox
+                </p>
+                <p className="mt-1 text-sm text-slate-100">
+                  {mailboxStatus?.connected
+                    ? mailboxStatus.email || 'Google mailbox connected'
+                    : 'No Google mailbox connected'}
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  {mailboxStatus?.ready
+                    ? 'Ready to monitor inbox messages and send task replies.'
+                    : 'Requires a connected Google mailbox with Gmail read/send scopes.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-full px-2 py-1 text-[11px] font-medium ${
+                    mailboxStatus?.ready
+                      ? 'bg-emerald-950/50 text-emerald-200 border border-emerald-500/30'
+                      : mailboxStatus?.connected
+                        ? 'bg-amber-950/50 text-amber-200 border border-amber-500/30'
+                        : 'bg-slate-900/70 text-slate-300 border border-slate-700/60'
+                  }`}
+                >
+                  {mailboxStatus?.ready
+                    ? 'Ready'
+                    : mailboxStatus?.connected
+                      ? 'Missing scopes'
+                      : 'Not connected'}
+                </span>
+                <button
+                  onClick={() => void loadMailboxStatus()}
+                  disabled={mailboxStatusState === 'loading' || mailboxAuthInFlight}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80 disabled:opacity-60"
+                >
+                  <RefreshCcw size={14} />
+                  Refresh
+                </button>
+                <button
+                  onClick={() => void connectMonitoredMailbox()}
+                  disabled={mailboxAuthInFlight}
+                  className="inline-flex items-center gap-1 rounded-xl border border-sky-500/40 bg-sky-950/40 px-3 py-2 text-xs font-medium text-sky-100 hover:border-sky-400/60 hover:bg-sky-900/40 disabled:opacity-60"
+                >
+                  <Mail size={14} />
+                  {mailboxStatus?.connected ? 'Reconnect Gmail' : 'Connect Gmail'}
+                </button>
+              </div>
+            </div>
+            {mailboxStatusState === 'error' ? (
+              <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs text-rose-100">
+                <AlertCircle size={14} />
+                Failed to load mailbox status.
+              </div>
+            ) : null}
+            {mailboxAuthInFlight ? (
+              <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-950/30 px-3 py-2 text-xs text-sky-100">
+                <RefreshCcw size={14} className="animate-spin" />
+                Waiting for Google OAuth to finish and required Gmail scopes to appear.
+              </div>
+            ) : null}
+            {mailboxStatus?.missingScopes?.length ? (
+              <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-950/20 p-3">
+                <p className="text-xs font-medium uppercase tracking-wide text-amber-200">
+                  Missing Gmail scopes
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {mailboxStatus.missingScopes.map(scope => (
+                    <code
+                      key={scope}
+                      className="rounded-lg border border-amber-500/20 bg-slate-950/70 px-2 py-1 text-[11px] text-amber-100"
+                    >
+                      {scope}
+                    </code>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+          {emailTriggers.length === 0 ? (
+            <p className="text-sm text-slate-400">
+              No email triggers yet. Add one to start runs from inbound email.
+            </p>
+          ) : (
+            emailTriggers.map((trigger, index) => (
+              <div
+                key={`email-trigger-${index}`}
+                className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4"
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Provider
+                    </label>
+                    <input
+                      value="gmail"
+                      disabled
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/40 px-3 py-2 text-sm text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      From
+                    </label>
+                    <input
+                      value={trigger.from ?? ''}
+                      onChange={e => onUpdateEmailTrigger(index, { from: e.target.value })}
+                      placeholder="alerts@example.com"
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      To
+                    </label>
+                    <input
+                      value={trigger.to ?? ''}
+                      onChange={e => onUpdateEmailTrigger(index, { to: e.target.value })}
+                      placeholder="allen@aglit.ai"
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Allowed sender patterns
+                    </label>
+                    <input
+                      value={formatEmailPatternList(trigger.allowedFromEmailPatterns)}
+                      onChange={e =>
+                        onUpdateEmailTrigger(index, {
+                          allowedFromEmailPatterns: parseEmailPatternList(e.target.value),
+                        })
+                      }
+                      placeholder="*@aglit.ai, *@meridian.ai"
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Allowed recipient patterns
+                    </label>
+                    <input
+                      value={formatEmailPatternList(trigger.allowedToEmailPatterns)}
+                      onChange={e =>
+                        onUpdateEmailTrigger(index, {
+                          allowedToEmailPatterns: parseEmailPatternList(e.target.value),
+                        })
+                      }
+                      placeholder="allen@aglit.ai"
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Subject includes
+                    </label>
+                    <input
+                      value={trigger.subjectIncludes ?? ''}
+                      onChange={e =>
+                        onUpdateEmailTrigger(index, { subjectIncludes: e.target.value })
+                      }
+                      placeholder="Need approval"
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                    Gmail query
+                  </label>
+                  <input
+                    value={trigger.query ?? ''}
+                    onChange={e => onUpdateEmailTrigger(index, { query: e.target.value })}
+                    placeholder="label:important newer_than:2d"
+                    className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                  />
+                </div>
+                <div className="mt-4 flex justify-end">
+                  <button
+                    onClick={() => onRemoveEmailTrigger(index)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40"
+                  >
+                    <Trash2 size={14} />
+                    {t('common.action.remove')}
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+          <button
+            onClick={onAddEmailTrigger}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
+          >
+            <Mail size={14} />
+            Add email trigger
           </button>
         </div>
         <Dialog
@@ -2274,7 +2663,6 @@ export function TasksPage() {
       .map(resource => {
         const nowIso = new Date(0).toISOString();
         const managedSource: ManagedTaskSource & {
-          originalId?: string;
           slug?: string;
         } = {
           workspaceId: activeWorkspaceAccess.workspaceId,
@@ -2295,7 +2683,7 @@ export function TasksPage() {
           ...(activeWorkspaceAccess.companyLogoUrl
             ? { companyLogoUrl: activeWorkspaceAccess.companyLogoUrl }
             : {}),
-          ...(resource.originalId ? { originalId: resource.originalId } : {}),
+          resourceId: resource.id,
           slug: activeWorkspaceAccess.slug,
         };
 
@@ -2331,6 +2719,7 @@ export function TasksPage() {
   });
   const [triggerForm, setTriggerForm] = useState<TriggerFormState>(getDefaultTrigger);
   const [webhookTriggers, setWebhookTriggers] = useState<WebhookTrigger[]>([]);
+  const [emailTriggers, setEmailTriggers] = useState<EmailTrigger[]>([]);
   const [workflowForm, setWorkflowForm] = useState<WorkflowFormState>(createDefaultWorkflowForm);
 
   const [isSavingAll, setIsSavingAll] = useState(false);
@@ -2375,6 +2764,7 @@ export function TasksPage() {
         details: detailsForm,
         timeTrigger: triggerForm,
         webhookTriggers: normalizeWebhookTriggers(webhookTriggers),
+        emailTriggers: normalizeEmailTriggers(emailTriggers),
         workflow: workflowForm,
       };
       return [
@@ -2384,7 +2774,7 @@ export function TasksPage() {
     } catch {
       return null;
     }
-  }, [currentTask, detailsForm, triggerForm, webhookTriggers, workflowForm]);
+  }, [currentTask, detailsForm, triggerForm, webhookTriggers, emailTriggers, workflowForm]);
 
   const openTaskBuilderOverlay = useCallback(
     (
@@ -2453,6 +2843,7 @@ export function TasksPage() {
       });
       setTriggerForm(getDefaultTrigger());
       setWebhookTriggers([]);
+      setEmailTriggers([]);
       setWorkflowForm(createDefaultWorkflowForm());
       return;
     }
@@ -2478,6 +2869,7 @@ export function TasksPage() {
       daysOfWeek: normalizeDays(trigger.daysOfWeek),
     });
     setWebhookTriggers(getWebhookTriggers(currentTask.trigger));
+    setEmailTriggers(getEmailTriggers(currentTask.trigger));
     setWorkflowForm(currentWorkflow);
   }, [currentTask]);
 
@@ -2690,6 +3082,43 @@ export function TasksPage() {
     [isManagedTaskSelected]
   );
 
+  const handleAddEmailTrigger = useCallback(() => {
+    if (isManagedTaskSelected) {
+      return;
+    }
+    setEmailTriggers(prev => [
+      ...prev,
+      {
+        type: 'email',
+        provider: 'gmail',
+      },
+    ]);
+  }, [isManagedTaskSelected]);
+
+  const handleUpdateEmailTrigger = useCallback(
+    (index: number, updates: Partial<EmailTrigger>) => {
+      if (isManagedTaskSelected) {
+        return;
+      }
+      setEmailTriggers(prev =>
+        prev.map((trigger, idx) =>
+          idx === index ? { ...trigger, ...updates, type: 'email', provider: 'gmail' } : trigger
+        )
+      );
+    },
+    [isManagedTaskSelected]
+  );
+
+  const handleRemoveEmailTrigger = useCallback(
+    (index: number) => {
+      if (isManagedTaskSelected) {
+        return;
+      }
+      setEmailTriggers(prev => prev.filter((_, idx) => idx !== index));
+    },
+    [isManagedTaskSelected]
+  );
+
   const hasDetailsChanges = useMemo(() => {
     if (!currentTask) return false;
 
@@ -2735,8 +3164,12 @@ export function TasksPage() {
     const webhookChanged =
       JSON.stringify(normalizeWebhookTriggers(webhookTriggers)) !==
       JSON.stringify(currentWebhookTriggers);
-    return timeChanged || webhookChanged;
-  }, [currentTask, triggerForm, webhookTriggers]);
+    const currentEmailTriggers = normalizeEmailTriggers(getEmailTriggers(currentTask.trigger));
+    const emailChanged =
+      JSON.stringify(normalizeEmailTriggers(emailTriggers)) !==
+      JSON.stringify(currentEmailTriggers);
+    return timeChanged || webhookChanged || emailChanged;
+  }, [currentTask, triggerForm, webhookTriggers, emailTriggers]);
 
   const hasActionChanges = useMemo(() => {
     if (!currentTask) {
@@ -2875,7 +3308,11 @@ export function TasksPage() {
         }
 
         const normalizedWebhooks = normalizeWebhookTriggers(webhookTriggers);
-        const updatedTriggers = upsertTimeTrigger(normalizedWebhooks, payload);
+        const normalizedEmails = normalizeEmailTriggers(emailTriggers);
+        const updatedTriggers = upsertTimeTrigger(
+          [...normalizedWebhooks, ...normalizedEmails],
+          payload
+        );
         await updateTaskMutation.mutateAsync({
           taskId: currentTask.id,
           updates: { trigger: updatedTriggers },
@@ -2908,6 +3345,7 @@ export function TasksPage() {
     detailsForm,
     triggerForm,
     webhookTriggers,
+    emailTriggers,
     workflowForm,
     updateTaskMutation,
     toast,
@@ -2937,6 +3375,7 @@ export function TasksPage() {
       daysOfWeek: normalizeDays(trigger.daysOfWeek),
     });
     setWebhookTriggers(getWebhookTriggers(currentTask.trigger));
+    setEmailTriggers(getEmailTriggers(currentTask.trigger));
 
     setWorkflowForm(currentWorkflow);
   }, [currentTask]);
@@ -2986,9 +3425,13 @@ export function TasksPage() {
           onChange: updateTriggerForm,
           onToggleDay: toggleDayOfWeek,
           webhookTriggers,
+          emailTriggers,
           onAddWebhookTrigger: handleAddWebhookTrigger,
           onUpdateWebhookTrigger: handleUpdateWebhookTrigger,
           onRemoveWebhookTrigger: handleRemoveWebhookTrigger,
+          onAddEmailTrigger: handleAddEmailTrigger,
+          onUpdateEmailTrigger: handleUpdateEmailTrigger,
+          onRemoveEmailTrigger: handleRemoveEmailTrigger,
         },
       },
       {
@@ -3026,9 +3469,13 @@ export function TasksPage() {
       updateTriggerForm,
       toggleDayOfWeek,
       webhookTriggers,
+      emailTriggers,
       handleAddWebhookTrigger,
       handleUpdateWebhookTrigger,
       handleRemoveWebhookTrigger,
+      handleAddEmailTrigger,
+      handleUpdateEmailTrigger,
+      handleRemoveEmailTrigger,
       workflowForm,
       setWorkflowForm,
       handleRunTaskNow,

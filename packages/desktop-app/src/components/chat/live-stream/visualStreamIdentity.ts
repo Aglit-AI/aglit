@@ -16,20 +16,20 @@ export const extractNumericId = (
   }
 
   if (options?.prefix) {
-    const match = trimmed.match(new RegExp(`${options.prefix}:(\\d+)(?::|$)`, 'i'));
+    const match = trimmed.match(new RegExp(`${options.prefix}(?::|-)(\\d+)(?::|$)?`, 'i'));
     if (match?.[1]) {
       const parsed = Number(match[1]);
       return Number.isFinite(parsed) ? parsed : null;
     }
   }
 
-  const windowMatch = trimmed.match(/window:(\d+)(?::|$)/i);
+  const windowMatch = trimmed.match(/window(?::|-)(\d+)(?::|$)?/i);
   if (windowMatch?.[1]) {
     const parsed = Number(windowMatch[1]);
     return Number.isFinite(parsed) ? parsed : null;
   }
 
-  const displayMatch = trimmed.match(/display:(\d+)(?::|$)/i);
+  const displayMatch = trimmed.match(/display(?::|-)(\d+)(?::|$)?/i);
   if (displayMatch?.[1]) {
     const parsed = Number(displayMatch[1]);
     return Number.isFinite(parsed) ? parsed : null;
@@ -67,7 +67,6 @@ const hasNativeDesktopWindowTarget = (windowId: string | null | undefined): bool
 export const shouldUseDedicatedWebRtcVisualStream = ({
   appId,
   variant,
-  status,
   sessionId,
   streamId,
   streamType,
@@ -75,15 +74,15 @@ export const shouldUseDedicatedWebRtcVisualStream = ({
 }: {
   appId?: string | null;
   variant: LiveStreamWindowVariant;
-  status: LiveStream['status'];
+  status?: LiveStream['status'];
   sessionId?: string | null;
   streamId?: string | null;
   streamType: VisualStreamType;
   windowId?: string | null;
+  latestActivityTimestamp?: number | null;
 }): boolean =>
   hasWebRtcViewerSupport() &&
   variant === 'full' &&
-  status === 'running' &&
   Boolean(sessionId) &&
   Boolean(streamId) &&
   isWebRtcVisualStreamType(streamType) &&

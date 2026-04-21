@@ -411,7 +411,8 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           executeToolsChildCall: params.executeToolsChildCall === true,
         }
       );
-      const isError = result?.isError === true;
+      const resultMeta = isRecord(result?._meta) ? result._meta : null;
+      const isError = result?.isError === true || resultMeta?.agentToolError === true;
       return {
         index: call.index,
         toolName: call.toolName,

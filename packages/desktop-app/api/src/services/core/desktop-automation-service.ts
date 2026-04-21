@@ -39,6 +39,7 @@ import { WindowRecordingService } from './window/window-recording-service';
 import { FileStorageManager } from './file-storage-manager';
 import { WindowManagementService } from './window';
 import { SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE } from './screen-capture-kit-worker';
+import { PathManager } from '../../utils/path-manager';
 
 const recordingRegistryKey = '__AGLIT_DESKTOP_RECORDINGS__';
 const sharedRecordingRegistry: Map<string, RecordingState> =
@@ -50,21 +51,33 @@ if (!(globalThis as any)[recordingRegistryKey]) {
 const stopRecordingProcess = async (recording: RecordingState | number): Promise<void> => {
   const pid = typeof recording === 'number' ? recording : recording.pid;
   const processHandle = typeof recording === 'number' ? undefined : recording.process;
+  const waitForExit = async (timeoutMs: number): Promise<boolean> => {
+    if (!processHandle) {
+      await new Promise(resolve => setTimeout(resolve, timeoutMs));
+      return false;
+    }
+    return await Promise.race([
+      new Promise<boolean>(resolve => {
+        processHandle.once('exit', () => resolve(true));
+        processHandle.once('close', () => resolve(true));
+      }),
+      new Promise<boolean>(resolve => setTimeout(() => resolve(false), timeoutMs)),
+    ]);
+  };
 
   // Prefer a stdin-based stop when available (ffmpeg on Windows, screencapture on macOS).
   // This is more reliable than signals on some platforms/versions.
   if ((process.platform === 'win32' || process.platform === 'darwin') && processHandle?.stdin) {
     try {
-      // ffmpeg expects 'q'. screencapture stops on any character.
-      processHandle.stdin.write('q');
+      // ffmpeg expects 'q'. On macOS screencapture -v behaves more reliably when stdin is closed
+      // after a newline rather than leaving a detached pipe open.
+      if (process.platform === 'darwin') {
+        processHandle.stdin.end('\n');
+      } else {
+        processHandle.stdin.write('q');
+      }
       verboseLog(`⏹️  [DesktopService] Sent stdin stop to recording process PID ${pid}`);
-      const exited = await Promise.race([
-        new Promise<boolean>(resolve => {
-          processHandle.once('exit', () => resolve(true));
-          processHandle.once('close', () => resolve(true));
-        }),
-        new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000)),
-      ]);
+      const exited = await waitForExit(process.platform === 'darwin' ? 2500 : 5000);
       if (exited) {
         return;
       }
@@ -76,7 +89,7 @@ const stopRecordingProcess = async (recording: RecordingState | number): Promise
   try {
     process.kill(pid, 'SIGINT');
     verboseLog(`⏹️  [DesktopService] Sent stop signal to recording process ${pid}`);
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    await waitForExit(3000);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err && err.code === 'ESRCH') {
@@ -525,13 +538,14 @@ export class DesktopService {
     streamType?: 'desktop' | 'app';
     captureTarget?: DesktopStreamCaptureTarget;
     alwaysOn?: boolean;
+    allowInactiveSession?: boolean;
   }): Promise<void> {
     if (!this.liveStreamControllerService) {
       return;
     }
 
     // Don't start streams for sessions that are no longer active
-    if (!isSessionActive(params.sessionId)) {
+    if (!params.allowInactiveSession && !isSessionActive(params.sessionId)) {
       verboseLog(
         `⏭️ [DesktopService] Skipping stream start for ${params.streamId} (session not active)`
       );
@@ -1231,12 +1245,11 @@ export class DesktopService {
         : (captureTarget.appId ?? 'App'));
 
     try {
-      // Clear stopped status and mark as active for interactive mode
-      this.activeDesktopStreams.add(key);
-      this.interactiveStreams.add(key); // Mark as interactive to bypass session-active checks
-      this.desktopStreamCaptureTargets.set(key, captureTarget);
-      this.desktopStreamLabels.set(key, label);
-      this.streamLastActivity.set(key, Date.now());
+      // Interactive remote desktop must be able to revive an ended stream even
+      // after the underlying task session is no longer "active". Let the
+      // normal startup path republish the stream as running before we mark it
+      // interactive; pre-marking it active prevents ensureDesktopStreamStarted
+      // from recreating the live-stream snapshot.
       await this.ensureDesktopStreamStarted({
         agentId,
         sessionId,
@@ -1244,7 +1257,13 @@ export class DesktopService {
         label,
         streamType,
         captureTarget,
+        allowInactiveSession: true,
       });
+      this.activeDesktopStreams.add(key);
+      this.interactiveStreams.add(key); // Interactive streams bypass session-active checks.
+      this.desktopStreamCaptureTargets.set(key, captureTarget);
+      this.desktopStreamLabels.set(key, label);
+      this.streamLastActivity.set(key, Date.now());
 
       // Set faster capture interval for interactive mode
       const intervalMs =
@@ -1262,20 +1281,21 @@ export class DesktopService {
         await this.refreshAppCaptureTargetMetadata(captureTarget, { force: true });
       }
 
-      // Stop any existing capture loop before starting a new one
+      // Stop any existing capture loop before starting a new one.
+      // For WebRTC, keep only the live-stream state entry and interactive mode.
+      // Running the legacy frame loop in parallel causes capture contention and
+      // undermines the low-latency path we actually want.
       await this.stopDesktopCaptureForStream(key);
 
-      // Start a capture loop for both frame and WebRTC transports.
-      // The chat UI still depends on live-stream state/frame hydration to detect
-      // that a desktop stream exists and to provide fallback visuals while the
-      // WebRTC path comes up.
-      void this.startDesktopStreamCaptureLoop({
-        agentId,
-        sessionId,
-        streamId,
-        streamType,
-        label,
-      });
+      if ((params.streamTransport ?? 'frames') !== 'webrtc') {
+        void this.startDesktopStreamCaptureLoop({
+          agentId,
+          sessionId,
+          streamId,
+          streamType,
+          label,
+        });
+      }
 
       // Enable interactive mode for faster frame broadcasts
       this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, true);
@@ -3571,9 +3591,10 @@ export class DesktopService {
       const { execFile } = require('child_process');
       const { promisify } = require('util');
       const execFileAsync = promisify(execFile);
+      const ffmpegBinary = PathManager.getFfmpegBinaryPath();
 
       // Extract first frame at 1 second into the video
-      await execFileAsync('ffmpeg', [
+      await execFileAsync(ffmpegBinary, [
         '-i',
         videoPath,
         '-ss',
@@ -3619,8 +3640,9 @@ export class DesktopService {
       const maxWidth = Math.max(Math.floor(options?.maxWidth ?? 1600), 640);
       const fps = Math.min(Math.max(options?.fps ?? 15, 6), 30);
       const crf = Math.max(12, Math.min(options?.crf ?? 20, 30));
+      const ffmpegBinary = PathManager.getFfmpegBinaryPath();
 
-      await execFileAsync('ffmpeg', [
+      await execFileAsync(ffmpegBinary, [
         '-y',
         '-loop',
         '1',
@@ -4068,8 +4090,9 @@ export class DesktopService {
       const maxWidth = Math.max(Math.floor(options.maxWidth ?? 1600), 640);
       const crf = Math.max(12, Math.min(options.crf ?? 20, 30));
       const patternPath = path.join(framesDir, `frame-%06d.${extension}`).replace(/\\/g, '/');
+      const ffmpegBinary = PathManager.getFfmpegBinaryPath();
 
-      await execFileAsync('ffmpeg', [
+      await execFileAsync(ffmpegBinary, [
         '-y',
         '-framerate',
         String(fps),

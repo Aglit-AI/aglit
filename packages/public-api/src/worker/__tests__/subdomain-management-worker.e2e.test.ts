@@ -5,10 +5,6 @@ import { createInMemoryKV } from './helpers/in-memory-kv';
 
 const createEnv = () => ({
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
-  WORKSPACE_SUBDOMAIN_REGISTRY: createInMemoryKV(),
-  USER_REGISTRY: createInMemoryKV(),
-  EMAIL_TO_USER_ID: createInMemoryKV(),
-  USER_SESSIONS: createInMemoryKV(),
   ENVIRONMENT: 'test',
   CLOUDFLARE_ACCOUNT_ID: 'account',
 });
@@ -68,35 +64,5 @@ describe('Subdomain management worker', () => {
     expect(response.status).toBe(400);
     const payload = (await response.json()) as { error?: string };
     expect(payload.error).toBeDefined();
-  });
-
-  it('exposes register-workspace as a separate route surface', async () => {
-    const response = await app.request(
-      '/register-workspace',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      },
-      createEnv()
-    );
-
-    expect(response.status).toBe(401);
-    const payload = (await response.json()) as { error?: string };
-    expect(payload.error).toBe('Unauthorized');
-  });
-
-  it('exposes unregister-workspace as a separate route surface', async () => {
-    const response = await app.request(
-      '/unregister-workspace/aglref_test_workspace',
-      {
-        method: 'DELETE',
-      },
-      createEnv()
-    );
-
-    expect(response.status).toBe(401);
-    const payload = (await response.json()) as { error?: string };
-    expect(payload.error).toBe('Unauthorized');
   });
 });

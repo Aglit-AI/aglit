@@ -1,0 +1,156 @@
+/// <reference types="jest" />
+
+import { ReadableStream, TransformStream, WritableStream } from 'stream/web';
+
+Object.assign(globalThis, {
+  ReadableStream,
+  WritableStream,
+  TransformStream,
+});
+
+const mockResolveWorkspaceScope = jest.fn();
+const mockContainerResolve = jest.fn();
+
+jest.mock('tsyringe', () => ({
+  container: {
+    resolve: (...args: unknown[]) => mockContainerResolve(...args),
+  },
+  injectable: () => (target: unknown) => target,
+  singleton: () => (target: unknown) => target,
+  inject: () => () => {},
+  delay: (factory: unknown) => factory,
+}));
+
+jest.mock('./workspace-scope', () => {
+  const actual = jest.requireActual('./workspace-scope') as Record<string, unknown>;
+  return {
+    ...actual,
+    resolveWorkspaceScope: (...args: unknown[]) => mockResolveWorkspaceScope(...args),
+  };
+});
+
+jest.mock('../../../../task/task-scheduler-service', () => ({
+  TaskSchedulerService: class MockTaskSchedulerService {},
+}));
+
+jest.mock('../../../../agent/agent-management-service', () => ({
+  AgentManagementService: class AgentManagementService {},
+}));
+
+import { TaskTool } from './task-tool';
+
+describe('TaskTool', () => {
+  beforeEach(() => {
+    mockResolveWorkspaceScope.mockReset();
+    mockContainerResolve.mockReset();
+  });
+
+  it('creates tasks in the current agent workspace when no explicit workspace is provided', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+
+    const agentManagementService = {
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'workspace-agent',
+        managedSource: {
+          workspaceId: 'workspace-agent-home',
+        },
+      }),
+    };
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'AgentManagementService') {
+        return agentManagementService;
+      }
+      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
+    });
+
+    const taskService = {
+      createTask: jest.fn().mockImplementation(async payload => ({
+        id: 'task-123',
+        status: payload.status || 'draft',
+        ...payload,
+      })),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'create',
+        name: 'Agent-created task',
+        status: 'draft',
+        trigger: [{ type: 'scenario', scenarioId: 'agent-create-task' }],
+      },
+      {
+        agentId: 'workspace-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(agentManagementService.getAgent).toHaveBeenCalledWith('workspace-agent', {
+      skipProviderHydration: true,
+    });
+    expect(taskService.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Agent-created task',
+        source: 'workspace:workspace-agent-home',
+      })
+    );
+  });
+
+  it('keeps an explicit workspace override when provided', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'explicit-workspace',
+      defaultWorkspaceId: 'explicit-workspace',
+    });
+
+    const agentManagementService = {
+      getAgent: jest.fn(),
+    };
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'AgentManagementService') {
+        return agentManagementService;
+      }
+      throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
+    });
+
+    const taskService = {
+      createTask: jest.fn().mockImplementation(async payload => ({
+        id: 'task-456',
+        status: payload.status || 'draft',
+        ...payload,
+      })),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'create',
+        workspaceId: 'explicit-workspace',
+        name: 'Explicit workspace task',
+        status: 'draft',
+        trigger: [{ type: 'scenario', scenarioId: 'explicit-create-task' }],
+      },
+      {
+        agentId: 'workspace-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(agentManagementService.getAgent).not.toHaveBeenCalled();
+    expect(taskService.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'workspace:explicit-workspace',
+      })
+    );
+  });
+});

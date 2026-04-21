@@ -442,6 +442,8 @@ export class RemoteAccessService extends EventEmitter {
   private agentHeartbeats: Map<string, NodeJS.Timeout> = new Map();
   private agentHeartbeatInFlight: Set<string> = new Set();
   private agentTunnelCooldowns: Map<string, number> = new Map();
+  private agentTunnelStartupPromises: Map<string, Promise<string>> = new Map();
+  private tunnelStartupQueue: Promise<void> = Promise.resolve();
   private agentTunnelProvisioningAllowed = false;
   private remoteChatServer: { server: Server; port: number } | null = null;
   private remoteChatServerPromise: Promise<void> | null = null;
@@ -471,6 +473,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessMonitorRunning = false;
   private userRemoteAccessFailureCount = 0;
   private userTunnelCooldownUntil: number | null = null;
+  private userRemoteAccessTunnelStartupPromise: Promise<TunnelInfo> | null = null;
 
   // Tracks whether this specific desktop instance should expose public/user tunnels.
   // When the app runs inside a VM, the host switches to "thin proxy" mode and turns
@@ -530,6 +533,36 @@ export class RemoteAccessService extends EventEmitter {
   private clearAgentTunnelCooldown(agentId: string): void {
     if (this.agentTunnelCooldowns.has(agentId)) {
       this.agentTunnelCooldowns.delete(agentId);
+    }
+  }
+
+  private isTransientTunnelStartupError(error: unknown): boolean {
+    if (this.isRateLimitedError(error)) {
+      return true;
+    }
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    const lower = message.toLowerCase();
+    return (
+      lower.includes('startup timeout') ||
+      lower.includes('tunnel startup failed') ||
+      lower.includes('origin unreachable')
+    );
+  }
+
+  private async withSerializedTunnelStartup<T>(operation: () => Promise<T>): Promise<T> {
+    const previous = this.tunnelStartupQueue;
+    let release: (() => void) | undefined;
+    this.tunnelStartupQueue = new Promise<void>(resolve => {
+      release = resolve as () => void;
+    });
+    await previous.catch(() => undefined);
+    try {
+      return await operation();
+    } finally {
+      const resolveQueue = release;
+      if (typeof resolveQueue === 'function') {
+        resolveQueue();
+      }
     }
   }
 
@@ -731,14 +764,21 @@ export class RemoteAccessService extends EventEmitter {
     this.remoteChatBaseUrl = null;
   }
 
-  private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
-    // Enable dedicated tunnels for MCP and public chat since shared user tunnel is not implemented
-    // But only if the features are globally enabled
+  private mappingNeedsRemoteTunnel(mapping: RemoteAccessMapping): boolean {
     const mcpNeedsTunnel =
       mapping.remoteMcpEnabled === true && this.remoteInfraConfig.features.remoteMcpEnabled;
     const publicChatNeedsTunnel =
       mapping.publicChatEnabled === true && this.remoteInfraConfig.features.publicChatEnabled;
     return mcpNeedsTunnel || publicChatNeedsTunnel;
+  }
+
+  private requiresDedicatedAgentTunnel(mapping: RemoteAccessMapping): boolean {
+    // Production/shared-tunnel mode should route all agent/workspace traffic through the single
+    // device-scoped tunnel. Keep dedicated per-agent tunnels only for the local tunnel provider.
+    if (this.tunnelProvider?.id !== 'local') {
+      return false;
+    }
+    return this.mappingNeedsRemoteTunnel(mapping);
   }
 
   private async shouldProvisionUserTunnel(
@@ -749,7 +789,7 @@ export class RemoteAccessService extends EventEmitter {
       return true;
     }
 
-    return enabledMappings.some(mapping => this.requiresDedicatedAgentTunnel(mapping));
+    return enabledMappings.some(mapping => this.mappingNeedsRemoteTunnel(mapping));
   }
 
   private async ensureUserRemoteAccessForOwner(): Promise<void> {
@@ -1357,7 +1397,7 @@ export class RemoteAccessService extends EventEmitter {
   createPublicChatEmailSession(
     agentId: string,
     authenticatedEmail: string,
-    options?: { aglitAccess?: AglitReferenceAccess | null }
+    options?: { aglitAccess?: AglitReferenceAccess | null; ttlMs?: number }
   ): { sessionId: string; expiresAt: number } {
     const trimmedAgentId = agentId?.trim();
     const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
@@ -1378,7 +1418,11 @@ export class RemoteAccessService extends EventEmitter {
 
     const sessionId = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
-    const expiresAt = now + this.getPublicChatSessionTtlMs('email');
+    const ttlMs =
+      typeof options?.ttlMs === 'number' && Number.isFinite(options.ttlMs) && options.ttlMs > 0
+        ? options.ttlMs
+        : this.getPublicChatSessionTtlMs('email');
+    const expiresAt = now + ttlMs;
 
     sessionMap.set(sessionId, {
       sessionId,
@@ -2537,6 +2581,8 @@ export class RemoteAccessService extends EventEmitter {
     }
     try {
       verboseLog(`🚀 [RemoteAccess] Enabling remote access for agent: ${agentId}`);
+      const allowDedicatedTunnel =
+        requiresDedicatedTunnel === true && this.tunnelProvider?.id === 'local';
 
       // Check if remote access mapping exists (enabled or disabled)
       const existingMapping = await this.getRemoteAccessMapping(agentId);
@@ -2546,7 +2592,7 @@ export class RemoteAccessService extends EventEmitter {
         );
 
         // Check if this existing mapping now requires a dedicated tunnel
-        if (requiresDedicatedTunnel || this.requiresDedicatedAgentTunnel(existingMapping)) {
+        if (allowDedicatedTunnel || this.requiresDedicatedAgentTunnel(existingMapping)) {
           console.log(
             `🔄 [RemoteAccess] Existing mapping requires dedicated tunnel, ensuring tunnel exists...`
           );
@@ -2668,7 +2714,7 @@ export class RemoteAccessService extends EventEmitter {
         allowedPlatforms: ['desktop', 'web'],
       });
 
-      if (requiresDedicatedTunnel || this.requiresDedicatedAgentTunnel(mapping)) {
+      if (allowDedicatedTunnel || this.requiresDedicatedAgentTunnel(mapping)) {
         // Start heartbeat to handle tunnel creation and domain registration
         this.enabledAgents.add(agentId);
         this.startAgentHeartbeat(agentId);
@@ -4876,59 +4922,78 @@ export class RemoteAccessService extends EventEmitter {
    * Start tunnel and wait for URL - simple sequential approach
    */
   private async ensureAgentTunnelInitialized(agentId: string): Promise<string> {
-    // Check if this is a dedicated tunnel (MCP/public chat) - allow even if global provisioning is disabled
-    const mapping = await this.getRemoteAccessMapping(agentId);
-    const isDedicatedTunnel = mapping && this.requiresDedicatedAgentTunnel(mapping);
-
-    if (!this.agentTunnelProvisioningAllowed && !isDedicatedTunnel) {
-      throw new Error('Agent tunnel provisioning disabled on this instance');
+    const existingStartup = this.agentTunnelStartupPromises.get(agentId);
+    if (existingStartup) {
+      verboseLog(`⏳ [Tunnel] Reusing in-flight tunnel startup for ${agentId}`);
+      return await existingStartup;
     }
 
-    if (isDedicatedTunnel) {
-      console.log(
-        `✅ [Tunnel] Allowing dedicated tunnel creation for ${agentId} (bypassing global provisioning check)`
-      );
-    }
-    if (!this.ensureWorkerModeEnabled(`agent tunnel initialization for ${agentId}`)) {
-      throw new Error('Remote access worker mode disabled on this instance');
-    }
+    const startupPromise = this.withSerializedTunnelStartup(async () => {
+      // Check if this is a dedicated tunnel (MCP/public chat) - allow even if global provisioning is disabled
+      const mapping = await this.getRemoteAccessMapping(agentId);
+      const isDedicatedTunnel = mapping && this.requiresDedicatedAgentTunnel(mapping);
 
-    // Check if existing tunnel is still alive
-    const existing = this.agentTunnels.get(agentId);
-    if (existing?.process?.pid && existing.info?.url) {
-      try {
-        // Test if PID still exists (throws if dead)
-        process.kill(existing.process.pid, 0);
+      if (!this.agentTunnelProvisioningAllowed && !isDedicatedTunnel) {
+        throw new Error('Agent tunnel provisioning disabled on this instance');
+      }
 
-        if (!this.remoteGatewayReady) {
+      if (isDedicatedTunnel) {
+        console.log(
+          `✅ [Tunnel] Allowing dedicated tunnel creation for ${agentId} (bypassing global provisioning check)`
+        );
+      }
+      if (!this.ensureWorkerModeEnabled(`agent tunnel initialization for ${agentId}`)) {
+        throw new Error('Remote access worker mode disabled on this instance');
+      }
+
+      // Check if existing tunnel is still alive
+      const existing = this.agentTunnels.get(agentId);
+      if (existing?.process?.pid && existing.info?.url) {
+        try {
+          // Test if PID still exists (throws if dead)
+          process.kill(existing.process.pid, 0);
+
+          if (!this.remoteGatewayReady) {
+            verboseLog(
+              `⏳ [Tunnel] Gateway initializing; trusting existing tunnel ${existing.info.url}`
+            );
+            return existing.info.url;
+          }
+
+          // PID exists, but also check if tunnel URL is reachable
+          const isReachable = await this.checkTunnelReachability(existing.info.url, agentId);
+          if (isReachable) {
+            verboseLog(`✅ [Tunnel] Reusing active tunnel for ${agentId}: ${existing.info.url}`);
+            return existing.info.url;
+          } else {
+            verboseLog(
+              `🔍 [Tunnel] PID ${existing.process.pid} alive but tunnel ${existing.info.url} unreachable, creating new tunnel`
+            );
+            // Clean up tunnel with dead URL
+            void this.cleanupAgentTunnel(agentId);
+          }
+        } catch (error) {
           verboseLog(
-            `⏳ [Tunnel] Gateway initializing; trusting existing tunnel ${existing.info.url}`
+            `🔍 [Tunnel] Previous PID ${existing.process.pid} is dead, creating new tunnel`
           );
-          return existing.info.url;
-        }
-
-        // PID exists, but also check if tunnel URL is reachable
-        const isReachable = await this.checkTunnelReachability(existing.info.url, agentId);
-        if (isReachable) {
-          verboseLog(`✅ [Tunnel] Reusing active tunnel for ${agentId}: ${existing.info.url}`);
-          return existing.info.url;
-        } else {
-          verboseLog(
-            `🔍 [Tunnel] PID ${existing.process.pid} alive but tunnel ${existing.info.url} unreachable, creating new tunnel`
-          );
-          // Clean up tunnel with dead URL
+          // Clean up dead tunnel entry
           void this.cleanupAgentTunnel(agentId);
         }
-      } catch (error) {
-        verboseLog(`🔍 [Tunnel] Previous PID ${existing.process.pid} is dead, creating new tunnel`);
-        // Clean up dead tunnel entry
-        void this.cleanupAgentTunnel(agentId);
+      }
+
+      // Start new tunnel and wait for URL
+      verboseLog(`🚀 [Tunnel] Starting new tunnel for ${agentId}`);
+      return await this.initializeAgentTunnel(agentId);
+    });
+
+    this.agentTunnelStartupPromises.set(agentId, startupPromise);
+    try {
+      return await startupPromise;
+    } finally {
+      if (this.agentTunnelStartupPromises.get(agentId) === startupPromise) {
+        this.agentTunnelStartupPromises.delete(agentId);
       }
     }
-
-    // Start new tunnel and wait for URL
-    verboseLog(`🚀 [Tunnel] Starting new tunnel for ${agentId}`);
-    return await this.initializeAgentTunnel(agentId);
   }
 
   /**
@@ -5461,7 +5526,7 @@ export class RemoteAccessService extends EventEmitter {
     } catch (error) {
       console.error(`❌ [Monitor] Error monitoring agent ${agentId}:`, error);
 
-      if (this.isRateLimitedError(error)) {
+      if (this.isTransientTunnelStartupError(error)) {
         this.setAgentTunnelCooldown(agentId, 15 * 1000);
         return;
       }
@@ -5758,60 +5823,76 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
-    if (!this.ensureWorkerModeEnabled('user remote access tunnel initialization')) {
-      throw new Error('Remote access worker mode disabled on this instance');
+    if (this.userRemoteAccessTunnelStartupPromise) {
+      verboseLog('⏳ [UserRemoteAccess] Reusing in-flight tunnel startup');
+      return await this.userRemoteAccessTunnelStartupPromise;
     }
 
-    const desiredPort = this.getRemoteAccessServerPort();
-    const currentEntry = this.userRemoteAccessTunnel;
+    const startupPromise = this.withSerializedTunnelStartup(async () => {
+      if (!this.ensureWorkerModeEnabled('user remote access tunnel initialization')) {
+        throw new Error('Remote access worker mode disabled on this instance');
+      }
 
-    if (currentEntry?.process?.pid && currentEntry.info?.url) {
-      try {
-        process.kill(currentEntry.process.pid, 0);
-        if (currentEntry.info.localPort !== desiredPort) {
-          verboseLog(
-            `🔁 [RemoteAccess] User remote access tunnel bound to ${currentEntry.info.localPort}, expected ${desiredPort}. Recreating tunnel.`
-          );
-          await this.cleanupUserRemoteAccessTunnel();
-        } else {
-          if (!this.remoteGatewayReady) {
+      const desiredPort = this.getRemoteAccessServerPort();
+      const currentEntry = this.userRemoteAccessTunnel;
+
+      if (currentEntry?.process?.pid && currentEntry.info?.url) {
+        try {
+          process.kill(currentEntry.process.pid, 0);
+          if (currentEntry.info.localPort !== desiredPort) {
             verboseLog(
-              `⏳ [RemoteAccess] Gateway initializing; trusting existing tunnel ${currentEntry.info.url}`
+              `🔁 [RemoteAccess] User remote access tunnel bound to ${currentEntry.info.localPort}, expected ${desiredPort}. Recreating tunnel.`
             );
-            return currentEntry.info;
-          }
+            await this.cleanupUserRemoteAccessTunnel();
+          } else {
+            if (!this.remoteGatewayReady) {
+              verboseLog(
+                `⏳ [RemoteAccess] Gateway initializing; trusting existing tunnel ${currentEntry.info.url}`
+              );
+              return currentEntry.info;
+            }
 
-          const reachable = await this.checkTunnelReachability(
-            currentEntry.info.url,
-            USER_REMOTE_ACCESS_AGENT_ID
-          );
-          if (reachable) {
-            return currentEntry.info;
+            const reachable = await this.checkTunnelReachability(
+              currentEntry.info.url,
+              USER_REMOTE_ACCESS_AGENT_ID
+            );
+            if (reachable) {
+              return currentEntry.info;
+            }
+            verboseLog(
+              `⚠️ [RemoteAccess] Existing user remote access tunnel ${currentEntry.info.url} unreachable. Recreating.`
+            );
+            await this.cleanupUserRemoteAccessTunnel();
           }
+        } catch (error) {
           verboseLog(
-            `⚠️ [RemoteAccess] Existing user remote access tunnel ${currentEntry.info.url} unreachable. Recreating.`
+            `💀 [RemoteAccess] Existing user remote access tunnel process ${currentEntry.process.pid} is dead. Recreating.`
           );
           await this.cleanupUserRemoteAccessTunnel();
         }
-      } catch (error) {
-        verboseLog(
-          `💀 [RemoteAccess] Existing user remote access tunnel process ${currentEntry.process.pid} is dead. Recreating.`
-        );
+      } else if (currentEntry) {
         await this.cleanupUserRemoteAccessTunnel();
       }
-    } else if (currentEntry) {
-      await this.cleanupUserRemoteAccessTunnel();
-    }
 
-    if (!this.userRemoteAccessTunnel) {
-      const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
-      if (restored) {
-        return restored;
+      if (!this.userRemoteAccessTunnel) {
+        const restored = await this.tryRestoreUserRemoteAccessTunnel(userId, desiredPort);
+        if (restored) {
+          return restored;
+        }
+      }
+
+      verboseLog('🚀 [RemoteAccess] Starting dedicated tunnel for user remote access');
+      return this.startUserRemoteAccessTunnelProcess(userId);
+    });
+
+    this.userRemoteAccessTunnelStartupPromise = startupPromise;
+    try {
+      return await startupPromise;
+    } finally {
+      if (this.userRemoteAccessTunnelStartupPromise === startupPromise) {
+        this.userRemoteAccessTunnelStartupPromise = null;
       }
     }
-
-    verboseLog('🚀 [RemoteAccess] Starting dedicated tunnel for user remote access');
-    return this.startUserRemoteAccessTunnelProcess(userId);
   }
 
   private async startUserRemoteAccessTunnelProcess(userId: string): Promise<TunnelInfo> {

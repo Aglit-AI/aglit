@@ -2,13 +2,11 @@ import { typedApi } from '@/api/desktop-api';
 import { getRemoteDeviceId } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
-import { resolveManagedTaskSource } from '@/utils/aglitWorkspace';
 import { useEffect, useState } from 'react';
 import { buildWorkspaceReferenceResourcesPath } from '@aglit-ai/types';
 
 export type WorkspaceReferenceResource = {
   id: string;
-  originalId?: string;
   name: string;
   description?: string;
   icon?: string;
@@ -67,11 +65,6 @@ const normalizeResourceList = (value: unknown): WorkspaceReferenceResource[] => 
       }
       const record = entry as Record<string, unknown>;
       const id = typeof record.id === 'string' ? record.id.trim() : '';
-      const managedTaskSource = resolveManagedTaskSource(record);
-      const originalId =
-        typeof record.originalId === 'string' && record.originalId.trim().length > 0
-          ? record.originalId.trim()
-          : managedTaskSource?.originalId?.trim() || id;
       const name = typeof record.name === 'string' ? record.name.trim() : '';
       if (!id || !name) {
         return null;
@@ -91,7 +84,6 @@ const normalizeResourceList = (value: unknown): WorkspaceReferenceResource[] => 
         : undefined;
       return {
         id,
-        ...(originalId ? { originalId } : {}),
         name,
         ...(description ? { description } : {}),
         ...(icon ? { icon } : {}),
@@ -119,7 +111,19 @@ const normalizeResources = (
 export const useWorkspaceReferenceResources = (workspaceId: string | null | undefined) => {
   const normalizedWorkspaceId = workspaceId?.trim() || null;
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const bootstrapResources =
+    normalizedWorkspaceId &&
+    activeAccess?.workspaceId?.trim() === normalizedWorkspaceId &&
+    activeAccess?.bootstrapResources
+      ? normalizeResources(
+          activeAccess.bootstrapResources as Partial<WorkspaceReferenceResources> | undefined
+        )
+      : EMPTY_RESOURCES;
   const shouldApplyScopeFilters = getRemoteRuntime().enabled;
+  const accessActivationToken =
+    shouldApplyScopeFilters && typeof activeAccess?.activatedAt === 'number'
+      ? String(activeAccess.activatedAt)
+      : '';
   const hasResolvedRemoteWorkspaceAccess = shouldApplyScopeFilters
     ? Boolean(
         normalizedWorkspaceId &&
@@ -140,10 +144,11 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
         organizationId || '',
         teamId || '',
         deviceId || '',
+        accessActivationToken,
       ].join('|')
     : null;
   const [resources, setResources] = useState<WorkspaceReferenceResources>(() =>
-    cacheKey ? (workspaceResourcesCache.get(cacheKey) ?? EMPTY_RESOURCES) : EMPTY_RESOURCES
+    cacheKey ? (workspaceResourcesCache.get(cacheKey) ?? bootstrapResources) : bootstrapResources
   );
 
   useEffect(() => {
@@ -166,6 +171,8 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     const cachedResources = cacheKey ? workspaceResourcesCache.get(cacheKey) : undefined;
     if (cachedResources) {
       setResources(cachedResources);
+    } else if (bootstrapResources !== EMPTY_RESOURCES) {
+      setResources(bootstrapResources);
     }
 
     const existingInflight = cacheKey ? workspaceResourcesInflight.get(cacheKey) : undefined;
@@ -229,6 +236,8 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
       cancelled = true;
     };
   }, [
+    accessActivationToken,
+    bootstrapResources,
     cacheKey,
     companyId,
     deviceId,

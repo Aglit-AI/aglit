@@ -713,7 +713,7 @@ export function useMobileDeepLinkNotifications(props: any) {
                 );
                 const agentModePayload = {
                   agentId: resolvedAgent.baseAgentId,
-                  autoApproveTools: true,
+                  autoApproveTools: false,
                 };
                 const signedAgentModeRequest = buildSignedRequest('PATCH', agentModePayload, {
                   encrypt: true,

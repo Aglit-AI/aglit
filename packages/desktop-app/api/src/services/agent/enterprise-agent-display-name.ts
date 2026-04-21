@@ -6,6 +6,7 @@ const ENTERPRISE_AGENT_DISPLAY_NAMES_BY_ID: Record<string, string> = {
   'anthropic-lucas-agent': 'Anthy',
   'apple-lucas-agent': 'Appy',
   'capital-one-lucas-agent': 'Cappy',
+  'cartesia-lucas-agent': 'Carty',
   'coinbase-lucas-agent': 'Coiny',
   'decagon-lucas-agent': 'Deca',
   'datadog-lucas-agent': 'Datty',

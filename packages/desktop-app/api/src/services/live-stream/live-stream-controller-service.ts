@@ -1380,6 +1380,16 @@ export class LiveStreamControllerService implements LiveStreamController {
     const streamExisted = Boolean(currentStream);
 
     if (!currentStream) {
+      const isVisualFallbackStream =
+        fallbackStreamType === 'browser' ||
+        fallbackStreamType === 'desktop' ||
+        fallbackStreamType === 'app';
+      if (isVisualFallbackStream) {
+        verboseLog(
+          `[LiveStreamControllerService] Skipping annotation-only auto-create for visual stream ${streamId} (${fallbackStreamType})`
+        );
+        return;
+      }
       // Auto-create stream from tool metadata for resumed sessions or late annotations
       const appId = (meta.appId as string | undefined) ?? undefined;
       const windowId = (meta.windowId as string | undefined) ?? undefined;

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
+const shouldBypassNativeImagePreload = (src: string): boolean =>
+  /\/(?:remote-access\/(?:public|workspaces?|user)(?:\/api)?\/)?session-assets\//i.test(src) ||
+  /\/remote-access\//i.test(src) ||
+  /\/api\//i.test(src);
+
 function preloadAndDecodeImage(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -17,7 +22,8 @@ function preloadAndDecodeImage(src: string): Promise<void> {
     img.src = src;
 
     if (typeof img.decode === 'function') {
-      img.decode()
+      img
+        .decode()
         .then(() => finish(true))
         .catch(() => {
           // Some browsers can reject decode() even when the resource eventually loads.
@@ -107,6 +113,13 @@ export function useBufferedImageSwap<T>(
 
     const requestId = (requestIdRef.current += 1);
     setIsPending(true);
+
+    if (shouldBypassNativeImagePreload(nextSrc)) {
+      setSrc(nextSrc);
+      setValue(nextValue);
+      setIsPending(false);
+      return;
+    }
 
     preloadAndDecodeImage(nextSrc)
       .then(() => {

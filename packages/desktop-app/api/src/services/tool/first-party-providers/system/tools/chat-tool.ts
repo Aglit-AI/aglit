@@ -27,6 +27,23 @@ type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_set
 type SetAgentModeArgs = SetAgentModeInput & { agent_id?: string };
 type FinalMessagePartial = { type: string; text?: string; timestamp: string };
 
+const normalizeExplicitToolIds = (value: unknown): string[] | null => {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const normalized = Array.from(
+    new Set(
+      value
+        .filter((item): item is string => typeof item === 'string')
+        .map(item => item.trim())
+        .filter(item => item.length > 0)
+    )
+  );
+
+  return normalized.length > 0 ? normalized : null;
+};
+
 // All valid actions handled by ChatTool
 // Note: get_config, update_config, publish, unpublish are routed at SystemToolsProvider level
 type ChatAction =
@@ -418,6 +435,9 @@ export class ChatTool extends ChatInvocationTool {
     if (!agentConfig) {
       return this.createErrorResult(`Agent '${agentId}' is not registered.`);
     }
+    const explicitToolIds =
+      normalizeExplicitToolIds((args as { tool_ids?: unknown }).tool_ids) ??
+      normalizeExplicitToolIds((args as { toolIds?: unknown }).toolIds);
 
     const explicitSessionId =
       typeof args.session_id === 'string' && args.session_id.trim().length > 0
@@ -493,7 +513,7 @@ export class ChatTool extends ChatInvocationTool {
         return this.createChat(
           args as SendMessageTextInput,
           agentId,
-          agentConfig,
+          this.resolveInvocationAgentConfig(agentConfig, undefined, explicitToolIds),
           provider,
           context,
           awaitResponse,
@@ -508,7 +528,11 @@ export class ChatTool extends ChatInvocationTool {
         args as SendMessageTextInput,
         agentId,
         sessionId,
-        agentConfig,
+        this.resolveInvocationAgentConfig(
+          agentConfig,
+          this.getSessionPath(agentId, sessionId),
+          explicitToolIds
+        ),
         provider,
         context,
         awaitFinalMessage,
@@ -520,7 +544,7 @@ export class ChatTool extends ChatInvocationTool {
       return this.createChat(
         args as SendMessageTextInput,
         agentId,
-        agentConfig,
+        this.resolveInvocationAgentConfig(agentConfig, undefined, explicitToolIds),
         provider,
         context,
         awaitResponse,
@@ -742,7 +766,8 @@ export class ChatTool extends ChatInvocationTool {
       normalizedSessionContext,
       visionProviderForSession,
       visionModelForSession,
-      agentConfig.version ?? null
+      agentConfig.version ?? null,
+      normalizeExplicitToolIds(agentConfig.toolIds)
     );
 
     if (this.isAutopilotEnabled(args as unknown as Record<string, unknown>)) {
@@ -1158,21 +1183,21 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private getAwaitFinalMessageTimeoutMs(sessionId: string, contextTimeoutMs?: number): number {
+    const isTaskSession = sessionId.startsWith('task-');
+    const defaultTimeoutMs = isTaskSession ? 12 * 60 * 1000 : 5 * 60 * 1000;
+    const maxTimeoutMs = isTaskSession ? 60 * 60 * 1000 : defaultTimeoutMs;
+
     if (typeof contextTimeoutMs === 'number' && Number.isFinite(contextTimeoutMs)) {
       const normalized = Math.trunc(contextTimeoutMs);
       // Keep a sane lower bound so very small node budgets do not immediately fail,
-      // and cap to existing per-session defaults.
+      // and cap task overrides to a larger but still-bounded ceiling.
       if (normalized > 0) {
-        const maxDefault = sessionId.startsWith('task-') ? 12 * 60 * 1000 : 5 * 60 * 1000;
-        return Math.max(30_000, Math.min(normalized, maxDefault));
+        return Math.max(30_000, Math.min(normalized, maxTimeoutMs));
       }
     }
 
     // Scheduled task sessions are typically multi-step and need more time to finalize.
-    if (sessionId.startsWith('task-')) {
-      return 12 * 60 * 1000;
-    }
-    return 5 * 60 * 1000;
+    return defaultTimeoutMs;
   }
 
   private shouldDeferAwaitFinalTimeoutForPendingApproval(sessionId: string): boolean {
@@ -1601,6 +1626,42 @@ export class ChatTool extends ChatInvocationTool {
     return { sessionId, sessionPath };
   }
 
+  private resolveInvocationAgentConfig(
+    agentConfig: AgentConfig,
+    sessionPath?: string,
+    explicitToolIds?: string[] | null
+  ): AgentConfig {
+    const effectiveToolIds = explicitToolIds ?? this.readSessionToolIds(sessionPath);
+    if (!effectiveToolIds) {
+      return agentConfig;
+    }
+
+    return {
+      ...agentConfig,
+      toolIds: [...effectiveToolIds] as AgentConfig['toolIds'],
+    };
+  }
+
+  private readSessionToolIds(sessionPath?: string): string[] | null {
+    if (!sessionPath) {
+      return null;
+    }
+
+    const configPath = path.join(sessionPath, 'session-config.json');
+    if (!fs.existsSync(configPath)) {
+      return null;
+    }
+
+    try {
+      const raw = fs.readFileSync(configPath, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      return normalizeExplicitToolIds(parsed.toolIds);
+    } catch (error) {
+      console.warn('[ChatTool] Failed to read session toolIds from session-config.json:', error);
+      return null;
+    }
+  }
+
   private resolveWakeWords(agentConfig: AgentConfig, wakeWordOverride?: string): string[] {
     if (wakeWordOverride && wakeWordOverride.trim().length > 0) {
       return [wakeWordOverride.trim()];
@@ -2016,7 +2077,8 @@ export class ChatTool extends ChatInvocationTool {
     context: string | null,
     visionProvider?: Provider | null,
     visionModel?: string | null,
-    agentVersion?: number | null
+    agentVersion?: number | null,
+    toolIds?: string[] | null
   ): Promise<void> {
     const configPath = path.join(sessionPath, 'session-config.json');
     const timestamp = new Date().toISOString();
@@ -2056,6 +2118,12 @@ export class ChatTool extends ChatInvocationTool {
       nextConfig.context = context;
     } else if (existing?.context) {
       nextConfig.context = existing.context;
+    }
+
+    if (Array.isArray(toolIds) && toolIds.length > 0) {
+      nextConfig.toolIds = [...toolIds];
+    } else if (existing?.toolIds !== undefined) {
+      nextConfig.toolIds = existing.toolIds;
     }
 
     try {

@@ -161,7 +161,7 @@ export const FileViewRequest = memo(
 );
 FileViewRequest.displayName = 'FileViewRequest';
 
-// p1_file_write
+// p1_file action="write"
 export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
@@ -198,7 +198,7 @@ export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
 });
 FileWriteRequest.displayName = 'FileWriteRequest';
 
-// p1_file_update
+// p1_file action="update"
 export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;

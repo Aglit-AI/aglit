@@ -47,6 +47,28 @@ describe('remoteWorkspaceAuthRedirect', () => {
 
     expect(
       shouldRedirectRemoteWorkspaceAuthToApp({
+        status: 401,
+        payload: {
+          error: 'Unauthorized',
+          message:
+            'Missing authentication. Provide session cookie or Authorization: Bearer <google_access_token> header.',
+        },
+        isPublicChatMode: true,
+        routeScope: 'workspace',
+      })
+    ).toBe(true);
+
+    expect(
+      shouldRedirectRemoteWorkspaceAuthToApp({
+        status: 401,
+        payload: { code: 'auth_required' },
+        isPublicChatMode: false,
+        routeScope: 'workspace',
+      })
+    ).toBe(true);
+
+    expect(
+      shouldRedirectRemoteWorkspaceAuthToApp({
         status: 502,
         payload: { code: 'tunnel_unreachable' },
         isPublicChatMode: true,

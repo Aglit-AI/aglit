@@ -13,6 +13,41 @@ const packageDir = path.resolve(__dirname, '..');
 const apiDir = path.join(packageDir, 'api');
 const srcDir = path.join(apiDir, 'src');
 const outDir = path.join(apiDir, 'dist');
+const packagedApiOutDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'api');
+
+function shouldPrunePackagedApiFile(entryPath) {
+  const normalizedPath = entryPath.split(path.sep).join('/');
+
+  return (
+    normalizedPath.includes('/__tests__/') ||
+    normalizedPath.includes('/src/testing/') ||
+    normalizedPath.includes('/src/services/tool/first-party-providers/browser/fixtures/') ||
+    /\.(test|spec)\.(js|d\.ts|js\.map|d\.ts\.map)$/.test(normalizedPath) ||
+    /\.e2e(\.test)?\.(js|d\.ts|js\.map|d\.ts\.map)$/.test(normalizedPath)
+  );
+}
+
+function prunePackagedApiOutput(rootDir) {
+  if (!fs.existsSync(rootDir)) {
+    return;
+  }
+
+  const stack = [rootDir];
+  while (stack.length > 0) {
+    const currentDir = stack.pop();
+    const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const entryPath = path.join(currentDir, entry.name);
+      if (shouldPrunePackagedApiFile(entryPath)) {
+        fs.rmSync(entryPath, { recursive: true, force: true });
+        continue;
+      }
+      if (entry.isDirectory()) {
+        stack.push(entryPath);
+      }
+    }
+  }
+}
 
 // Ensure output directory exists
 if (!fs.existsSync(outDir)) {
@@ -89,5 +124,22 @@ try {
   console.log(`[build-api] ✅ Declarations generated in ${elapsed}s`);
 } catch (error) {
   console.error('[build-api] ❌ Declaration generation failed');
+  process.exit(1);
+}
+
+try {
+  console.log('[build-api] Syncing transpiled API output into dist-electron...');
+  const startTime = Date.now();
+
+  fs.rmSync(packagedApiOutDir, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(packagedApiOutDir), { recursive: true });
+  fs.cpSync(outDir, packagedApiOutDir, { recursive: true });
+  prunePackagedApiOutput(packagedApiOutDir);
+
+  const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+  console.log(`[build-api] ✅ dist-electron sync complete in ${elapsed}s`);
+} catch (error) {
+  console.error('[build-api] ❌ Failed to sync API output into dist-electron');
+  console.error(error);
   process.exit(1);
 }

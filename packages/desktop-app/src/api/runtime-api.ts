@@ -120,6 +120,37 @@ function withScopedRemoteWorkspaceContext(path: string): string {
   }
 }
 
+function getPublicAuthQueryParamsFromWindow(): {
+  publicChatSessionId: string | null;
+  sessionOwnerToken: string | null;
+  auditToken: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return {
+      publicChatSessionId: null,
+      sessionOwnerToken: null,
+      auditToken: null,
+    };
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      publicChatSessionId:
+        params.get('publicChatSessionId')?.trim() ||
+        params.get('public_chat_session_id')?.trim() ||
+        null,
+      sessionOwnerToken: params.get('sessionOwnerToken')?.trim() || null,
+      auditToken: params.get('auditToken')?.trim() || null,
+    };
+  } catch {
+    return {
+      publicChatSessionId: null,
+      sessionOwnerToken: null,
+      auditToken: null,
+    };
+  }
+}
+
 function isWorkspaceScopedPublicRemote(): boolean {
   if (getScopedAglitReferenceId()) {
     return true;
@@ -133,6 +164,47 @@ function isWorkspaceScopedPublicRemote(): boolean {
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   return isRemoteWorkspacePagePath(pathname);
+}
+
+function getStableWorkspaceScopedPublicSessionHeader(
+  context: ChatContext,
+  rawPath: string,
+  method: string
+): string | null {
+  if (context !== 'public-remote') {
+    return null;
+  }
+  const workspaceId = getScopedAglitReferenceId();
+  if (!workspaceId || !isWorkspaceScopedPublicRemote() || !getPublicRuntimeApiKey()) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(rawPath, 'http://localhost');
+    const normalizedMethod = method.toUpperCase();
+    const normalizedPathname = parsed.pathname.replace(/^\/remote-access\/workspaces\/api/, '');
+    const isWorkspaceScopedSessionPath = /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedPathname);
+
+    if (!isWorkspaceScopedSessionPath) {
+      return null;
+    }
+
+    if (normalizedMethod === 'GET' && /^\/chats\/[^/]+$/.test(normalizedPathname)) {
+      return `workspace:${workspaceId}`;
+    }
+
+    if (
+      /^\/chats\/[^/]+\/(?:queue|events\/stream|live-streams\/desktop(?:\/(?:start|stop))?|remote-desktop\/webrtc(?:\/.*)?)$/.test(
+        normalizedPathname
+      )
+    ) {
+      return `workspace:${workspaceId}`;
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 import {
@@ -944,23 +1016,29 @@ const buildHeaders = async (
     const sessionIdFromPath = extractSessionIdFromPath(_path);
     const sessionId = options?.sessionId?.trim() || sessionIdFromPath || null;
     const ownerToken = sessionId ? getPublicChatSessionOwnerToken(sessionId) : null;
-    const authSessionId = getPublicChatAuthSessionId();
+    const stableWorkspaceSessionId = getStableWorkspaceScopedPublicSessionHeader(
+      context,
+      _path,
+      _method
+    );
+    const authSessionId = stableWorkspaceSessionId ?? getPublicChatAuthSessionId();
     const hasSymmetricKey = authSessionId ? await hasCryptoKey(authSessionId) : false;
-    const shouldAttachApiKey = !hasSymmetricKey || isAuthPath || !ownerToken;
+    const shouldAttachApiKey =
+      stableWorkspaceSessionId !== null || !hasSymmetricKey || isAuthPath || !ownerToken;
     if (shouldAttachApiKey) {
       const apiKey = getPublicRuntimeApiKey();
       if (apiKey) {
         headers['x-api-key'] = apiKey;
       }
     }
-    if (ownerToken) {
+    if (ownerToken && stableWorkspaceSessionId === null) {
       headers['x-aglit-session-owner'] = ownerToken;
     }
     if (authSessionId) {
       headers['x-aglit-public-chat-session'] = authSessionId;
     }
 
-    if (authSessionId && hasSymmetricKey) {
+    if (authSessionId && hasSymmetricKey && stableWorkspaceSessionId === null) {
       const needsSignature = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(_method.toUpperCase());
       if (needsSignature) {
         try {
@@ -1032,11 +1110,17 @@ const makeRequest = async <T>(
   const publicAuthRecoveryAttempted = retryState?.publicAuthRecoveryAttempted === true;
   const publicOwnerRecoveryAttempted = retryState?.publicOwnerRecoveryAttempted === true;
   const requestSessionId = options?.sessionId?.trim() || extractSessionIdFromPath(path);
+  const stableWorkspaceSessionId = getStableWorkspaceScopedPublicSessionHeader(
+    context,
+    path,
+    method
+  );
   const shouldEncryptRemote = context === 'user-remote';
 
   if (
     context === 'public-remote' &&
     requestSessionId &&
+    !stableWorkspaceSessionId &&
     !isPublicAuthPath(path) &&
     !getPublicChatSessionOwnerToken(requestSessionId)
   ) {
@@ -1049,7 +1133,12 @@ const makeRequest = async <T>(
     payload = undefined;
   }
 
-  if (context === 'public-remote' && publicAuthSessionId && payload !== undefined) {
+  if (
+    context === 'public-remote' &&
+    publicAuthSessionId &&
+    payload !== undefined &&
+    !stableWorkspaceSessionId
+  ) {
     try {
       if (await hasCryptoKey(publicAuthSessionId)) {
         payload = await encryptSymmetricBody(publicAuthSessionId, payload);
@@ -1687,9 +1776,8 @@ export class RuntimeAPI {
    * Used for hydrating live stream state when loading a session.
    *
    * Context-aware routing:
-   * - Public chat: uses state.json for reference-scoped/public remote sessions and
-   *   only falls back to /session-live-streams/{agentId}/{sessionId} when that
-   *   route is allowed
+   * - Public/workspace chat: hydrate from the scoped state.json snapshot route
+   *   because it is API-key scoped and maps cleanly through the remote workspace proxy.
    * - Desktop/User: uses GET_SESSION_LIVE_STREAMS (agentId in path, returns events/snapshots)
    *
    * @returns { events: LiveStream[], snapshots: Record<string, LiveStream> } or null
@@ -1700,40 +1788,6 @@ export class RuntimeAPI {
     options?: LiveStreamSnapshotQueryOptions
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
     if (this.context === 'public-remote') {
-      const isReferenceScopedPublic = Boolean(getScopedAglitReferenceId());
-      const params = new URLSearchParams();
-      if (typeof options?.tail === 'number' && Number.isFinite(options.tail) && options.tail > 0) {
-        params.set('tail', String(Math.floor(options.tail)));
-      }
-      if (
-        typeof options?.since === 'number' &&
-        Number.isFinite(options.since) &&
-        options.since > 0
-      ) {
-        params.set('since', String(Math.floor(options.since)));
-      }
-      if (typeof options?.includeSnapshots === 'boolean') {
-        params.set('includeSnapshots', options.includeSnapshots ? 'true' : 'false');
-      }
-
-      const targetAgentId = agentId ?? this.agentId;
-      if (!isReferenceScopedPublic && targetAgentId && targetAgentId.trim().length > 0) {
-        const basePath = `/session-live-streams/${encodeURIComponent(targetAgentId.trim())}/${encodeURIComponent(sessionId)}`;
-        const path = params.size > 0 ? `${basePath}?${params.toString()}` : basePath;
-
-        try {
-          return await makeRequest<{ events?: any[]; snapshots?: Record<string, any> }>(
-            this.context,
-            'GET',
-            path,
-            undefined,
-            { sessionId }
-          );
-        } catch (error) {
-          console.warn('[RuntimeAPI] Failed to fetch merged public live stream snapshots:', error);
-        }
-      }
-
       const statePath = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE_PUBLIC, {
         sessionId,
       });
@@ -1805,15 +1859,31 @@ export class RuntimeAPI {
       if (this.context !== 'public-remote' || typeof window === 'undefined') {
         return path;
       }
+      const { publicChatSessionId, sessionOwnerToken, auditToken } =
+        getPublicAuthQueryParamsFromWindow();
       const sessionIdFromArg =
         typeof requestedSessionId === 'string' ? requestedSessionId.trim() : '';
       const sessionId =
         sessionIdFromArg || new URLSearchParams(window.location.search).get('sessionId')?.trim();
-      if (!sessionId) {
+      if (!sessionId && !publicChatSessionId && !sessionOwnerToken && !auditToken) {
         return path;
       }
-      const separator = path.includes('?') ? '&' : '?';
-      return `${path}${separator}sessionId=${encodeURIComponent(sessionId)}`;
+      const params = new URLSearchParams(path.includes('?') ? path.split('?')[1] : '');
+      if (sessionId && !params.has('sessionId')) {
+        params.set('sessionId', sessionId);
+      }
+      if (publicChatSessionId && !params.has('publicChatSessionId')) {
+        params.set('publicChatSessionId', publicChatSessionId);
+      }
+      if (sessionOwnerToken && !params.has('sessionOwnerToken')) {
+        params.set('sessionOwnerToken', sessionOwnerToken);
+      }
+      if (auditToken && !params.has('auditToken')) {
+        params.set('auditToken', auditToken);
+      }
+      const [pathname] = path.split('?');
+      const query = params.toString();
+      return query ? `${pathname}?${query}` : pathname;
     })();
     try {
       const response = await makeRequest<AuthCheckResponse>(this.context, 'GET', pathWithSession);
@@ -2009,9 +2079,9 @@ export class RuntimeAPI {
   async getRequestHeaders(
     method: string,
     body?: any,
-    options?: { agentId?: string; contentType?: string; sessionId?: string }
+    options?: { agentId?: string; contentType?: string; sessionId?: string; path?: string }
   ): Promise<Record<string, string>> {
-    const headers = await buildHeaders(this.context, '', method, body, {
+    const headers = await buildHeaders(this.context, options?.path ?? '', method, body, {
       sessionId: options?.sessionId,
     });
 
@@ -2437,7 +2507,7 @@ export const runtimeAPI = {
   getRequestHeaders(
     method: string,
     body?: any,
-    options?: { agentId?: string; contentType?: string; sessionId?: string }
+    options?: { agentId?: string; contentType?: string; sessionId?: string; path?: string }
   ): Promise<Record<string, string>> {
     return getRuntimeAPI().getRequestHeaders(method, body, options);
   },

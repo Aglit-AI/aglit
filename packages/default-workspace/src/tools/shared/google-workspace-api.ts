@@ -85,6 +85,127 @@ export type GoogleTokenResolution =
       details?: Record<string, unknown>;
     };
 
+const DRIVE_SCOPE_CANDIDATES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
+];
+
+const canCreateGoogleDocViaDrive = (scopes: string[]): boolean =>
+  DRIVE_SCOPE_CANDIDATES.some(scope => hasAllScopes(scopes, [scope]));
+
+const createGoogleDocViaDrive = async (params: {
+  context: GoogleWorkspaceActionContext;
+  appId: string;
+  accessToken: string;
+  tokenScopes: string[];
+  tokenSource: string;
+  accountEmail: string;
+}): Promise<GoogleWorkspaceActionResult> => {
+  const body = isObjectRecord(params.context.input.body)
+    ? params.context.input.body
+    : isObjectRecord(params.context.input.request)
+      ? params.context.input.request
+      : {};
+  const title =
+    toNonEmptyString(body.title) ||
+    toNonEmptyString((body as Record<string, unknown>).name) ||
+    'Untitled document';
+
+  let response: Response;
+  try {
+    response = await fetch(
+      'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: title,
+          mimeType: 'application/vnd.google-apps.document',
+        }),
+      }
+    );
+  } catch (error) {
+    return {
+      success: false,
+      action: params.context.action,
+      appId: params.appId,
+      status: 0,
+      error: sanitizeMessage(error instanceof Error ? error.message : String(error)),
+      reason: 'google_api_network_error',
+      data: {
+        url: 'https://www.googleapis.com/drive/v3/files',
+        method: 'POST',
+      },
+    };
+  }
+
+  const parsed = await readJsonResponse(response);
+  const payload = parsed.parsed ?? parsed.raw;
+
+  if (!response.ok) {
+    const payloadRecord = isObjectRecord(parsed.parsed)
+      ? (parsed.parsed as Record<string, unknown>)
+      : ({} as Record<string, unknown>);
+    const errorRecord = isObjectRecord(payloadRecord.error)
+      ? (payloadRecord.error as Record<string, unknown>)
+      : undefined;
+    return {
+      success: false,
+      action: params.context.action,
+      appId: params.appId,
+      status: response.status,
+      error: sanitizeMessage(
+        toNonEmptyString(errorRecord?.message) ||
+          toNonEmptyString(payloadRecord?.error_description) ||
+          toNonEmptyString(payloadRecord?.message) ||
+          `Google Drive create failed (${response.status})`
+      ),
+      reason: 'google_api_request_failed',
+      data: {
+        response: payload,
+        url: 'https://www.googleapis.com/drive/v3/files',
+        method: 'POST',
+      },
+    };
+  }
+
+  const responseRecord = isObjectRecord(parsed.parsed)
+    ? (parsed.parsed as Record<string, unknown>)
+    : {};
+  const documentId = toNonEmptyString(responseRecord.id);
+  const webViewLink =
+    toNonEmptyString(responseRecord.webViewLink) ||
+    (documentId ? `https://docs.google.com/document/d/${encodeURIComponent(documentId)}/edit` : '');
+
+  return {
+    success: true,
+    action: params.context.action,
+    appId: params.appId,
+    status: response.status,
+    data: {
+      response: {
+        ...responseRecord,
+        documentId,
+        title: toNonEmptyString(responseRecord.name) || title,
+        webViewLink,
+      },
+      meta: {
+        url: 'https://www.googleapis.com/drive/v3/files',
+        method: 'POST',
+        requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+        tokenScopes: params.tokenScopes,
+        tokenSource: params.tokenSource,
+        accountEmail: params.accountEmail,
+        fallbackMode: 'drive_create_google_doc',
+      },
+    },
+  };
+};
+
 const DEFAULT_MANAGEMENT_API_BASE = 'https://app.aglit.ai/api/users';
 
 const OAUTH_BASE_CANDIDATES = [
@@ -687,6 +808,27 @@ export const executeGoogleWorkspaceApiAction = async (params: {
   });
 
   if (!token.ok) {
+    if (
+      context.toolId === 'custom_web_google_docs' &&
+      context.action === 'docs.documents.create' &&
+      token.reason === 'google_scope_missing' &&
+      canCreateGoogleDocViaDrive(normalizeScopes(token.details?.tokenScopes))
+    ) {
+      const driveFallbackToken = await resolveGoogleAccessToken({
+        input: context.input,
+        requiredScopes: ['https://www.googleapis.com/auth/drive.file'],
+      });
+      if (driveFallbackToken.ok) {
+        return await createGoogleDocViaDrive({
+          context,
+          appId,
+          accessToken: driveFallbackToken.accessToken,
+          tokenScopes: driveFallbackToken.scopes,
+          tokenSource: driveFallbackToken.source,
+          accountEmail: driveFallbackToken.accountEmail,
+        });
+      }
+    }
     if (token.reason === 'google_scope_missing') {
       return await buildScopeMissingResult({
         action: context.action,

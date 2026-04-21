@@ -757,14 +757,15 @@ export class ChromeExtensionService {
 
       // Send execution request via native messaging
       const controllerMetadata = this.buildControllerMetadata(options);
+      const timeoutMs = 45000;
       const executeMessage = {
         type: 'executeScript',
         code,
         ...controllerMetadata,
         ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
-        timeoutMs: 10000,
+        timeoutMs,
       };
-      const response = await this.sendNativeMessage(executeMessage, 10000);
+      const response = await this.sendNativeMessage(executeMessage, timeoutMs);
 
       if (response.ok) {
         const result = response.result;
@@ -783,9 +784,9 @@ export class ChromeExtensionService {
               expression: code,
               ...controllerMetadata,
               ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
-              timeoutMs: 10000,
+              timeoutMs,
             };
-            const runtimeResponse = await this.sendNativeMessage(runtimeMessage, 10000);
+            const runtimeResponse = await this.sendNativeMessage(runtimeMessage, timeoutMs);
 
             if (runtimeResponse.ok) {
               const runtimeResult = runtimeResponse.result;
@@ -2398,7 +2399,8 @@ export class ChromeExtensionService {
 
   async navigateTab(
     url: string,
-    options?: { tabId?: number; timeoutMs?: number } & ExtensionAvailabilityOptions & ExtensionControllerMetadataOptions
+    options?: { tabId?: number; timeoutMs?: number } & ExtensionAvailabilityOptions &
+      ExtensionControllerMetadataOptions
   ): Promise<ExtensionNavigateResult> {
     const available = await this.ensureAvailable(options);
     if (!available) {

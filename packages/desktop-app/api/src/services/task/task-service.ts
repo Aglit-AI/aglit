@@ -45,10 +45,17 @@ const TASK_KEY_PREFIX = 'task:';
 const RUN_KEY_PREFIX = 'run:';
 const MANAGED_TASK_RUNTIME_DATABASE = 'managed-task-runtime';
 const MANAGED_TASK_RUNTIME_KEY_PREFIX = 'runtime:';
+const EMAIL_TRIGGER_RUNTIME_DATABASE = 'task-email-runtime';
+const EMAIL_TRIGGER_RUNTIME_KEY_PREFIX = 'email:';
+const MAX_PROCESSED_EMAIL_MESSAGE_IDS = 200;
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;
   status?: TaskStatus;
+  updatedAt: string;
+};
+type EmailTriggerRuntimeState = {
+  processedMessageIds: string[];
   updatedAt: string;
 };
 
@@ -243,6 +250,10 @@ export class TaskService {
     return `${MANAGED_TASK_RUNTIME_KEY_PREFIX}${taskId}`;
   }
 
+  private getEmailTriggerRuntimeKey(taskId: string): string {
+    return `${EMAIL_TRIGGER_RUNTIME_KEY_PREFIX}${taskId}`;
+  }
+
   private async resolveCanonicalTaskId(taskId: string): Promise<string> {
     const normalizedTaskId = toTrimmedString(taskId);
     if (!normalizedTaskId) {
@@ -251,12 +262,12 @@ export class TaskService {
 
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const managedMatch = snapshot.tasks.find(entry => {
-      if (entry.id === normalizedTaskId || entry.originalId === normalizedTaskId) {
+      if (entry.id === normalizedTaskId) {
         return true;
       }
       const managedSource = asRecord(entry.task.managedSource);
-      const managedOriginalId = toTrimmedString(managedSource?.originalId);
-      if (managedOriginalId === normalizedTaskId) {
+      const managedResourceId = toTrimmedString(managedSource?.resourceId);
+      if (managedResourceId === normalizedTaskId) {
         return true;
       }
       return matchesLegacyImportedTaskId(entry.id, normalizedTaskId);
@@ -288,7 +299,7 @@ export class TaskService {
         return localTaskId ?? normalizedTaskId;
       }
       const managedSource = asRecord(localRecord.managedSource);
-      if (toTrimmedString(managedSource?.originalId) === normalizedTaskId) {
+      if (toTrimmedString(managedSource?.resourceId) === normalizedTaskId) {
         return localTaskId ?? normalizedTaskId;
       }
       const importSource = asRecord(localRecord.importSource);
@@ -357,13 +368,13 @@ export class TaskService {
 
     const managedSource = asRecord(taskRecord.managedSource);
     const managedSlug = toTrimmedString(managedSource?.slug);
-    const managedOriginalId = toTrimmedString(managedSource?.originalId);
+    const managedResourceId = toTrimmedString(managedSource?.resourceId);
     const managedSourcePath = toTrimmedString(managedSource?.sourcePath);
-    if (managedSlug && managedOriginalId) {
-      return `managed:${normalizeOriginToken(managedSlug)}:${normalizeOriginToken(managedOriginalId)}`;
+    if (managedSlug && managedResourceId) {
+      return `managed:${normalizeOriginToken(managedSlug)}:${normalizeOriginToken(managedResourceId)}`;
     }
-    if (managedSourcePath && managedOriginalId) {
-      return `managed-path:${normalizePathForOriginKey(managedSourcePath)}:${normalizeOriginToken(managedOriginalId)}`;
+    if (managedSourcePath && managedResourceId) {
+      return `managed-path:${normalizePathForOriginKey(managedSourcePath)}:${normalizeOriginToken(managedResourceId)}`;
     }
 
     const importSource = asRecord(taskRecord.importSource);
@@ -745,6 +756,48 @@ export class TaskService {
     const runsDb = this.getRunsDatabase(canonicalTaskId);
     const runKeys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
     await Promise.all(runKeys.map(key => this.storageManager.delete(runsDb, key)));
+    await this.storageManager.delete(
+      EMAIL_TRIGGER_RUNTIME_DATABASE,
+      this.getEmailTriggerRuntimeKey(canonicalTaskId)
+    );
+  }
+
+  async getProcessedEmailMessageIds(taskId: string): Promise<string[]> {
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const runtime = await this.storageManager.get<EmailTriggerRuntimeState>(
+      EMAIL_TRIGGER_RUNTIME_DATABASE,
+      this.getEmailTriggerRuntimeKey(canonicalTaskId)
+    );
+    if (!runtime || !Array.isArray(runtime.processedMessageIds)) {
+      return [];
+    }
+    return runtime.processedMessageIds
+      .filter((messageId): messageId is string => typeof messageId === 'string')
+      .map(messageId => messageId.trim())
+      .filter(Boolean);
+  }
+
+  async markEmailMessageProcessed(taskId: string, messageId: string): Promise<void> {
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const trimmedMessageId = messageId.trim();
+    if (!trimmedMessageId) {
+      return;
+    }
+
+    const existing = await this.getProcessedEmailMessageIds(canonicalTaskId);
+    const next = [trimmedMessageId, ...existing.filter(id => id !== trimmedMessageId)].slice(
+      0,
+      MAX_PROCESSED_EMAIL_MESSAGE_IDS
+    );
+
+    await this.storageManager.put<EmailTriggerRuntimeState>(
+      EMAIL_TRIGGER_RUNTIME_DATABASE,
+      this.getEmailTriggerRuntimeKey(canonicalTaskId),
+      {
+        processedMessageIds: next,
+        updatedAt: new Date().toISOString(),
+      }
+    );
   }
 
   async listTaskRuns(taskId: string): Promise<TaskRun[]> {

@@ -9,6 +9,12 @@ const COMPOSER_SELECTORS = [
   'div[contenteditable="true"]',
   'rich-textarea div[contenteditable="true"]',
 ];
+const GEMINI_READY_CTA_PATTERNS = [
+  'chat with gemini',
+  'new chat',
+  'start chatting',
+  'try gemini',
+] as const;
 const FILE_SELECTORS = [
   'main input[type="file"]',
   'main input[type="file"][accept*="image" i]',
@@ -65,7 +71,7 @@ const toTabId = (value: unknown): string | number | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   const text = toNonEmptyString(value);
   if (!text) return undefined;
-  return /^\d+$/.test(text) ? Number(text) : text;
+  return /^\d+$/.test(text) ? Number(text) : undefined;
 };
 
 const toWindowId = (value: unknown): string | undefined => {
@@ -134,6 +140,175 @@ const ensureTab = async (target: Target, url: string, reasonPrefix: string): Pro
   return extractTarget(opened, target);
 };
 
+type GeminiPageState = {
+  ready: boolean;
+  signedIn: boolean;
+  hasGoogleSignIn: boolean;
+  hasReadyCta: boolean;
+  hasRetryError: boolean;
+  errorMessage: string;
+  host: string;
+  currentUrl: string;
+};
+
+type GeminiClickTarget = {
+  x: number;
+  y: number;
+  kind: 'dismiss' | 'entry';
+  href?: string;
+};
+
+const readGeminiPageState = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<GeminiPageState> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const selectors = ${JSON.stringify(COMPOSER_SELECTORS)};
+        const ctaPatterns = ${JSON.stringify([...GEMINI_READY_CTA_PATTERNS])};
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const labelFor = (el) =>
+          String(
+            el?.getAttribute?.('aria-label') ||
+              el?.getAttribute?.('title') ||
+              el?.textContent ||
+              ''
+          )
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+        const host = String(location.hostname || '').toLowerCase();
+        const bodyText = String(document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+        const bodyTextLower = bodyText.toLowerCase();
+        const ready = selectors.some(selector =>
+          Array.from(document.querySelectorAll(selector)).some(
+            node => node instanceof HTMLElement && visible(node)
+          )
+        );
+        const visibleControls = Array.from(
+          document.querySelectorAll('button, a, [role="button"], [aria-label], [title]')
+        ).filter(node => node instanceof HTMLElement && visible(node));
+        const labels = visibleControls.map(node => labelFor(node)).filter(Boolean);
+        const hasGoogleSignIn = labels.some(
+          label => label.includes('google') && /(continue|sign in|login|log in|use)/.test(label)
+        );
+        const hasReadyCta = labels.some(label =>
+          ctaPatterns.some(pattern => label.includes(pattern))
+        );
+        const hasRetryError = /something went wrong|try again|refresh the page|unexpected error/.test(
+          bodyTextLower
+        );
+        const signedIn = Boolean(
+          ready ||
+            hasReadyCta ||
+            labels.some(label => label.includes('google account')) ||
+            document.querySelector(
+              'img[alt*="google account" i], img[alt*="profile" i], [aria-label*="google account" i], [aria-label*="profile" i], [data-account-email]'
+            )
+        );
+        return {
+          ready,
+          signedIn,
+          hasGoogleSignIn,
+          hasReadyCta,
+          hasRetryError,
+          errorMessage: hasRetryError ? bodyText.slice(0, 240) : '',
+          host,
+          currentUrl: String(location.href || ''),
+        };
+      })()`,
+      timeout: 8_000,
+    },
+    `${reasonPrefix}: page state`,
+    12_000
+  ).catch(() => ({}) as Record<string, unknown>);
+
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  let currentUrl = toNonEmptyString(result.currentUrl) || '';
+  let host = toNonEmptyString(result.host) || '';
+  const ready = result.ready === true;
+  let signedIn = result.signedIn === true;
+  let hasGoogleSignIn = result.hasGoogleSignIn === true;
+  const hasReadyCta = result.hasReadyCta === true;
+  const hasRetryError = result.hasRetryError === true;
+  const errorMessage = toNonEmptyString(result.errorMessage) || '';
+
+  const stateLooksIndeterminate =
+    !currentUrl &&
+    !host &&
+    !ready &&
+    !signedIn &&
+    !hasGoogleSignIn &&
+    !hasReadyCta &&
+    !hasRetryError &&
+    !errorMessage;
+
+  if (stateLooksIndeterminate) {
+    const urlPayload = await browserCall(
+      'get_current_url',
+      {
+        ...toTargetArgs(target),
+      },
+      `${reasonPrefix}: current url fallback`,
+      8_000
+    ).catch(() => ({}) as Record<string, unknown>);
+    const urlResult =
+      (urlPayload.returnValue as Record<string, unknown>) ||
+      (urlPayload.result as Record<string, unknown>) ||
+      urlPayload;
+    const fallbackUrl =
+      toNonEmptyString(urlResult.url) ||
+      toNonEmptyString(urlResult.currentUrl) ||
+      toNonEmptyString(urlResult.href) ||
+      '';
+    if (fallbackUrl) {
+      currentUrl = fallbackUrl;
+      try {
+        host = new URL(fallbackUrl).hostname.toLowerCase();
+      } catch {
+        host = '';
+      }
+      const normalizedUrl = fallbackUrl.toLowerCase();
+      const googleAuthUrl =
+        host.includes('accounts.google.com') ||
+        /\/signin|\/login|service=gemini|continue=https?:\/\/gemini\.google\.com/i.test(
+          normalizedUrl
+        );
+      if (host.includes('gemini.google.com') && !googleAuthUrl) {
+        signedIn = true;
+      }
+      if (googleAuthUrl) {
+        hasGoogleSignIn = true;
+      }
+    }
+  }
+
+  return {
+    ready,
+    signedIn,
+    hasGoogleSignIn,
+    hasReadyCta,
+    hasRetryError,
+    errorMessage,
+    host,
+    currentUrl,
+  };
+};
+
 const parsePrompt = (input: Record<string, unknown>): string =>
   toNonEmptyString(input.prompt) || toNonEmptyString(input.message) || '';
 
@@ -195,17 +370,30 @@ const parseFileAssetPaths = (input: Record<string, unknown>): string[] => {
   return [...out];
 };
 
-const composerVisible = async (target: Target, reasonPrefix: string): Promise<boolean> => {
+const composerVisible = async (target: Target, reasonPrefix: string): Promise<boolean> =>
+  (await readGeminiPageState(target, reasonPrefix)).ready;
+
+const extractHrefCandidate = (node: HTMLElement): string => {
+  const directHref =
+    node instanceof HTMLAnchorElement
+      ? node.href
+      : toNonEmptyString(node.getAttribute('href')) ||
+        toNonEmptyString(node.getAttribute('data-href')) ||
+        toNonEmptyString(node.getAttribute('data-url'));
+  if (directHref) {
+    return directHref;
+  }
+  const anchor = node.closest('a[href]');
+  return anchor instanceof HTMLAnchorElement ? anchor.href : '';
+};
+
+const recoverGeminiEntry = async (target: Target, reasonPrefix: string): Promise<void> => {
   const payload = await browserCall(
     'execute_javascript',
     {
       ...toTargetArgs(target),
       code: String.raw`(() => {
-        const host = String(location.hostname || '').toLowerCase();
-        if (host.includes('accounts.google.com')) {
-          return { ok: false, host, reason: 'google_sign_in_page' };
-        }
-        const selectors = ${JSON.stringify(COMPOSER_SELECTORS)};
+        const ctaPatterns = ${JSON.stringify([...GEMINI_READY_CTA_PATTERNS])};
         const visible = (el) => {
           try {
             const rect = el.getBoundingClientRect();
@@ -215,23 +403,196 @@ const composerVisible = async (target: Target, reasonPrefix: string): Promise<bo
             return true;
           }
         };
-        for (const selector of selectors) {
-          const nodes = Array.from(document.querySelectorAll(selector));
-          if (nodes.some((node) => node instanceof HTMLElement && visible(node))) return { ok: true };
+        const enabled = (el) => {
+          const asAny = el;
+          if (typeof asAny.disabled === 'boolean' && asAny.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        const controls = Array.from(
+          document.querySelectorAll('button, a, [role="button"], [aria-label], [title]')
+        );
+        const findMatch = (patterns) =>
+          controls.find(node => {
+            if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return false;
+            const label = String(
+              node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toLowerCase();
+            return Boolean(label && patterns.some(pattern => label.includes(pattern)));
+          });
+        const dismiss = findMatch(['got it', 'dismiss', 'close', 'ok']);
+        if (dismiss instanceof HTMLElement) {
+          dismiss.click();
+          return { clicked: true, kind: 'dismiss' };
         }
-        return { ok: false, host };
+        const cta = findMatch(ctaPatterns);
+        if (cta instanceof HTMLElement) {
+          cta.click();
+          return { clicked: true, kind: 'entry' };
+        }
+        return { clicked: false, kind: '' };
       })()`,
-      timeout: 6_000,
+      timeout: 8_000,
     },
-    `${reasonPrefix}: composer visible`,
+    `${reasonPrefix}: recover entry`,
     12_000
   ).catch(() => ({}) as Record<string, unknown>);
-
   const result =
     (payload.returnValue as Record<string, unknown>) ||
     (payload.result as Record<string, unknown>) ||
     payload;
-  return result.ok === true;
+  if (result.clicked === true) {
+    await sleep(result.kind === 'dismiss' ? 500 : 1_200);
+    const stateAfterDomClick = await readGeminiPageState(target, reasonPrefix).catch(() => ({
+      ready: false,
+      signedIn: false,
+      hasGoogleSignIn: false,
+      hasReadyCta: false,
+      hasRetryError: false,
+      errorMessage: '',
+      host: '',
+    }));
+    if (
+      stateAfterDomClick.ready ||
+      (result.kind === 'dismiss' && !stateAfterDomClick.hasReadyCta) ||
+      (result.kind === 'entry' && !stateAfterDomClick.hasReadyCta)
+    ) {
+      return;
+    }
+  }
+
+  const clickTargetPayload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const ctaPatterns = ${JSON.stringify([...GEMINI_READY_CTA_PATTERNS])};
+        const visible = (el) => {
+          try {
+            const rect = el.getBoundingClientRect();
+            const style = window.getComputedStyle(el);
+            return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+          } catch {
+            return true;
+          }
+        };
+        const enabled = (el) => {
+          const asAny = el;
+          if (typeof asAny.disabled === 'boolean' && asAny.disabled) return false;
+          return el.getAttribute('aria-disabled') !== 'true';
+        };
+        const controls = Array.from(
+          document.querySelectorAll('button, a, [role="button"], [aria-label], [title]')
+        );
+        const resolveTarget = (patterns, kind) => {
+          for (const node of controls) {
+            if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) continue;
+            const label = String(
+              node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toLowerCase();
+            if (!label || !patterns.some(pattern => label.includes(pattern))) continue;
+            const rect = node.getBoundingClientRect();
+            return {
+              x: Math.round(rect.left + rect.width / 2),
+              y: Math.round(rect.top + rect.height / 2),
+              kind,
+              label,
+              area: Math.max(1, Math.round(rect.width * rect.height)),
+              href:
+                (node instanceof HTMLAnchorElement ? node.href : '') ||
+                node.getAttribute('href') ||
+                node.getAttribute('data-href') ||
+                node.getAttribute('data-url') ||
+                node.closest('a[href]')?.getAttribute('href') ||
+                '',
+            };
+          }
+          return null;
+        };
+        const dismissTarget = resolveTarget(['got it', 'dismiss', 'close', 'ok'], 'dismiss');
+        if (dismissTarget) return dismissTarget;
+        const entryTargets = controls
+          .map(node => {
+            if (!(node instanceof HTMLElement) || !visible(node) || !enabled(node)) return null;
+            const label = String(
+              node.getAttribute('aria-label') || node.getAttribute('title') || node.textContent || ''
+            )
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toLowerCase();
+            if (!label || !ctaPatterns.some(pattern => label.includes(pattern))) return null;
+            const rect = node.getBoundingClientRect();
+            return {
+              x: Math.round(rect.left + rect.width / 2),
+              y: Math.round(rect.top + rect.height / 2),
+              kind: 'entry',
+              label,
+              area: Math.max(1, Math.round(rect.width * rect.height)),
+              href:
+                (node instanceof HTMLAnchorElement ? node.href : '') ||
+                node.getAttribute('href') ||
+                node.getAttribute('data-href') ||
+                node.getAttribute('data-url') ||
+                node.closest('a[href]')?.getAttribute('href') ||
+                '',
+            };
+          })
+          .filter(Boolean)
+          .sort((a, b) => {
+            const labelScore = target =>
+              target.label.includes('chat with gemini') ? 3 : target.label.includes('new chat') ? 2 : 1;
+            return labelScore(b) - labelScore(a) || b.area - a.area;
+          });
+        return entryTargets[0] || { x: 0, y: 0, kind: '' };
+      })()`,
+      timeout: 8_000,
+    },
+    `${reasonPrefix}: recover entry target`,
+    12_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const clickTarget = ((clickTargetPayload.returnValue as Record<string, unknown>) ||
+    (clickTargetPayload.result as Record<string, unknown>) ||
+    clickTargetPayload) as Record<string, unknown>;
+  const x = typeof clickTarget.x === 'number' ? Math.trunc(clickTarget.x) : 0;
+  const y = typeof clickTarget.y === 'number' ? Math.trunc(clickTarget.y) : 0;
+  const kind =
+    clickTarget.kind === 'dismiss' ? 'dismiss' : clickTarget.kind === 'entry' ? 'entry' : '';
+  const href = toNonEmptyString(clickTarget.href);
+  if (kind === 'entry' && href) {
+    await browserCall(
+      'navigate',
+      {
+        ...toTargetArgs(target),
+        url: href,
+        background: true,
+        active: false,
+      },
+      `${reasonPrefix}: recover entry href`,
+      15_000
+    ).catch(() => ({}) as Record<string, unknown>);
+    await sleep(2_000);
+    return;
+  }
+  if (x > 0 && y > 0 && kind) {
+    await browserCall(
+      'click',
+      {
+        ...toTargetArgs(target),
+        x,
+        y,
+        active: kind === 'entry',
+        background: kind === 'entry' ? false : true,
+      },
+      `${reasonPrefix}: recover entry click`,
+      15_000
+    ).catch(() => ({}) as Record<string, unknown>);
+    await sleep(kind === 'dismiss' ? 600 : 2_000);
+  }
 };
 
 const openUploadSurface = async (target: Target, reasonPrefix: string): Promise<void> => {
@@ -1064,12 +1425,45 @@ export const runSendMessageAction = async (
 
   const prompt = parsePrompt(context.input);
   const filePaths = parseFileAssetPaths(context.input);
-  const ready = await composerVisible(target, reasonPrefix);
+  let pageState = await readGeminiPageState(target, reasonPrefix);
+  if (pageState.hasRetryError) {
+    await recoverGeminiEntry(target, reasonPrefix);
+    pageState = await readGeminiPageState(target, reasonPrefix);
+    if (pageState.hasRetryError) {
+      await browserCall(
+        'navigate',
+        {
+          ...toTargetArgs(target),
+          url: BASE_URL,
+          background: true,
+          active: false,
+        },
+        `${reasonPrefix}: recover retry error navigate`,
+        15_000
+      ).catch(() => ({}) as Record<string, unknown>);
+      await sleep(1_500);
+      pageState = await readGeminiPageState(target, reasonPrefix);
+    }
+    if (pageState.hasRetryError) {
+      target = await ensureTab({ tabId: undefined, windowId: undefined }, BASE_URL, reasonPrefix);
+      await sleep(1_200);
+      pageState = await readGeminiPageState(target, reasonPrefix);
+    }
+  }
+  if (pageState.hasReadyCta) {
+    await recoverGeminiEntry(target, reasonPrefix);
+    pageState = await readGeminiPageState(target, reasonPrefix);
+  }
+  const ready = pageState.ready;
   if (!ready) {
     return {
-      response: 'Gemini requires sign-in before sending prompts.',
+      response: pageState.signedIn
+        ? pageState.hasRetryError
+          ? 'Gemini is signed in but the app is showing a recoverable error page.'
+          : 'Gemini is signed in but the message composer is not ready yet.'
+        : 'Gemini requires sign-in before sending prompts.',
       attachments: [],
-      error: 'not_logged_in',
+      error: pageState.signedIn ? 'composer_not_ready' : 'not_logged_in',
       ...targetToResult(target),
     };
   }

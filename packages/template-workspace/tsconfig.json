@@ -12,6 +12,7 @@
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
+    "types": [],
     "typeRoots": ["./src/types", "../../node_modules/@types"],
     "paths": {
       "@aglit-ai/types": ["packages/types/dist/index"],

@@ -3907,6 +3907,10 @@ export class ChatOrchestratorService {
               `${continuationMessage}\n\n` +
               `When responding to the user, do not mention recovery, retries, or internal scaffolding.`;
 
+            // Drop the old invocation entry immediately before recovery restart so
+            // the new stream can register cleanly for the same session.
+            doUnregister();
+
             // Use invokeSession helper which goes through provider-request-handler
             // This ensures proper registration in activeProviderInvocations
             const success = await invokeSession({

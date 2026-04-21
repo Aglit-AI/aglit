@@ -26,6 +26,7 @@ export interface RemoteDesktopWebRtcSignalEvent {
 interface RemoteDesktopWebRtcSession {
   sessionId: string;
   chatSessionId: string;
+  agentId?: string;
   streamId: string;
   target?: RemoteDesktopWebRtcSessionTarget;
   hostUfrag?: string;
@@ -304,6 +305,7 @@ export class RemoteDesktopWebRtcService {
   }
 
   createSession(
+    agentId: string | null | undefined,
     chatSessionId: string,
     streamId: string,
     target?: RemoteDesktopWebRtcSessionTarget
@@ -319,6 +321,9 @@ export class RemoteDesktopWebRtcService {
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
       chatSessionId,
+      ...(typeof agentId === 'string' && agentId.trim().length > 0
+        ? { agentId: agentId.trim() }
+        : {}),
       streamId,
       target,
       createdAt: now,
@@ -457,6 +462,7 @@ export class RemoteDesktopWebRtcService {
   ): Array<{
     sessionId: string;
     chatSessionId: string;
+    agentId?: string;
     streamId: string;
     createdAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
@@ -469,6 +475,7 @@ export class RemoteDesktopWebRtcService {
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
+        ...(session.agentId ? { agentId: session.agentId } : {}),
         streamId: session.streamId,
         createdAt: session.createdAt,
         target: session.target,
@@ -478,6 +485,7 @@ export class RemoteDesktopWebRtcService {
   listSessionsSince(since: number): Array<{
     sessionId: string;
     chatSessionId: string;
+    agentId?: string;
     streamId: string;
     createdAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
@@ -490,6 +498,7 @@ export class RemoteDesktopWebRtcService {
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
+        ...(session.agentId ? { agentId: session.agentId } : {}),
         streamId: session.streamId,
         createdAt: session.createdAt,
         target: session.target,

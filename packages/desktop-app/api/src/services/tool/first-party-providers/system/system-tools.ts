@@ -20,7 +20,9 @@ import {
   type LiveStreamSubtitleTrack,
   P1ChatInput,
   P1TodoInput,
+  RespondToUserAttachmentInput,
   SessionBugReport,
+  SessionMessageAttachment,
   type VisualFrame,
   WebsiteMemoryUpdate,
   WELL_KNOWN_APP_IDS,
@@ -121,6 +123,10 @@ import { ApiKeyService } from '../../../auth/api-key-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
 import { SystemSettingsService } from '../../../system-settings-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
+import {
+  TaskEmailRelayService,
+  type EmailRelayAttachment,
+} from '../../../task/task-email-relay-service';
 import { TaskSlackRelayService } from '../../../task/task-slack-relay-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
@@ -2529,6 +2535,7 @@ export class SystemToolsProvider {
         websiteSpecificMemories: websiteSpecificMemoriesInput,
         followUpSuggestions: camelFollowUpInput,
         follow_up_suggestions: legacyFollowUpInput,
+        attachments: attachmentsInput,
         bugs: bugsInput,
         suggestedExamplePhrases: suggestedExamplePhrasesInput,
         suggestedIntroductionPhrase: suggestedIntroductionPhraseInput,
@@ -2646,6 +2653,22 @@ export class SystemToolsProvider {
         };
       }
 
+      const normalizedAttachments = this.normalizeRespondToUserAttachments(
+        attachmentsInput,
+        context
+      );
+      if (normalizedAttachments.error) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: normalizedAttachments.error,
+            },
+          ],
+          isError: true,
+        };
+      }
+
       const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
       const globalMemoryUpdatesInput =
@@ -2749,6 +2772,10 @@ export class SystemToolsProvider {
           finalMessage: resolvedFinalMessage.trim(),
           summary,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+          attachments:
+            normalizedAttachments.uiAttachments.length > 0
+              ? normalizedAttachments.uiAttachments
+              : undefined,
           bugs,
           hiddenFromConversation: hideFinalMessageInConversation,
           timestamp: new Date().toISOString(),
@@ -2758,6 +2785,12 @@ export class SystemToolsProvider {
         );
 
         await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
+        await this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
+          agentId: context.agentId,
+          attachments: normalizedAttachments.emailAttachments,
+          examplePhrases: targetAgent?.examplePhrases,
+          followUpSuggestions,
+        });
 
         // Persist the response message to the session timeline so it appears in chat history
         // This ensures the final response is the respond_to_user message, not the last reasoning output
@@ -2804,6 +2837,10 @@ export class SystemToolsProvider {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
                 followUpSuggestions:
                   followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+                attachments:
+                  normalizedAttachments.uiAttachments.length > 0
+                    ? normalizedAttachments.uiAttachments
+                    : undefined,
                 bugs,
                 ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
               },
@@ -4936,7 +4973,21 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const ORPHANED_EXECUTION_MIN_AGE_MS = 90_000;
-    const normalizeBrowserTarget = (value: unknown): string | null => {
+    const normalizeBrowserTabId = (value: unknown): string | null => {
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) {
+          return null;
+        }
+        const parsed = Number(trimmed);
+        return Number.isFinite(parsed) ? String(Math.trunc(parsed)) : null;
+      }
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(Math.trunc(value));
+      }
+      return null;
+    };
+    const normalizeBrowserWindowTarget = (value: unknown): string | null => {
       if (typeof value === 'string') {
         const trimmed = value.trim();
         return trimmed.length > 0 ? trimmed : null;
@@ -5087,8 +5138,8 @@ export class SystemToolsProvider {
       request.arguments && typeof request.arguments === 'object'
         ? (request.arguments as Record<string, unknown>)
         : {};
-    const tabId = normalizeBrowserTarget(requestArgs.tabId);
-    const windowId = normalizeBrowserTarget(requestArgs.windowId);
+    const tabId = normalizeBrowserTabId(requestArgs.tabId);
+    const windowId = normalizeBrowserWindowTarget(requestArgs.windowId);
     const fallbackHint = buildCustomWebFallbackHint({ toolName, tabId, windowId });
     const toolRecordAgeMs = Math.max(0, Date.now() - latestMatch.mtimeMs);
     const isToolExecutionStillActive =
@@ -7199,6 +7250,248 @@ export class SystemToolsProvider {
     }
   }
 
+  private async postEmailRelayMessage(
+    sessionId: string | undefined,
+    markdownMessage: string,
+    options?: {
+      agentId?: string;
+      agentName?: string;
+      attachments?: EmailRelayAttachment[];
+      examplePhrases?: Array<{ phrase?: string } | string>;
+      followUpSuggestions?: string[];
+    }
+  ): Promise<void> {
+    if (!sessionId || !markdownMessage.trim()) {
+      return;
+    }
+
+    try {
+      const emailRelayService = container.resolve(TaskEmailRelayService);
+      let resolvedAgentName =
+        typeof options?.agentName === 'string' ? options.agentName.trim() : '';
+      let resolvedExamplePhrases = Array.isArray(options?.examplePhrases)
+        ? options.examplePhrases
+        : [];
+      if (
+        !resolvedAgentName &&
+        typeof options?.agentId === 'string' &&
+        options.agentId.trim().length > 0
+      ) {
+        try {
+          const agentManagementService = container.resolve(AgentManagementService);
+          const agent = await agentManagementService.getAgent(options.agentId.trim());
+          resolvedAgentName = agent?.name?.trim() || options.agentId.trim();
+          if (resolvedExamplePhrases.length === 0 && Array.isArray(agent?.examplePhrases)) {
+            resolvedExamplePhrases = agent.examplePhrases;
+          }
+        } catch {
+          resolvedAgentName = options.agentId.trim();
+        }
+      }
+      const mergedExamplePhrases = Array.from(
+        new Set(
+          [
+            ...(Array.isArray(options?.followUpSuggestions) ? options.followUpSuggestions : []),
+            ...resolvedExamplePhrases
+              .map(entry => {
+                if (typeof entry === 'string') {
+                  return entry.trim();
+                }
+                return typeof entry?.phrase === 'string' ? entry.phrase.trim() : '';
+              })
+              .filter(Boolean),
+          ]
+            .map(entry => entry.trim())
+            .filter(Boolean)
+        )
+      );
+      const workspaceLink =
+        typeof options?.agentId === 'string' && options.agentId.trim().length > 0
+          ? await emailRelayService.createWorkspaceLink(options.agentId).catch(() => null)
+          : null;
+      const auditLink =
+        typeof options?.agentId === 'string' && options.agentId.trim().length > 0
+          ? await emailRelayService
+              .createAuditLink(options.agentId, sessionId, { workspaceUrl: workspaceLink })
+              .catch(() => null)
+          : null;
+      const result = await emailRelayService.postSessionMessage(sessionId, markdownMessage, {
+        attachments: options?.attachments,
+        auditLink,
+        agentName: resolvedAgentName || undefined,
+        examplePhrases: mergedExamplePhrases,
+        workspaceLink,
+      });
+      if (!result.sent && result.reason && result.reason !== 'no_target') {
+        console.warn(
+          `[SystemTools] Failed to post email relay message for session ${sessionId}: ${result.reason}${result.error ? ` (${result.error})` : ''}`
+        );
+      }
+    } catch (error) {
+      console.warn(`[SystemTools] Email relay post failed for session ${sessionId}:`, error);
+    }
+  }
+
+  private normalizeRespondToUserAttachments(
+    attachmentsInput: unknown,
+    context?: ToolExecutionContext
+  ): {
+    uiAttachments: SessionMessageAttachment[];
+    emailAttachments: EmailRelayAttachment[];
+    error?: string;
+  } {
+    if (typeof attachmentsInput === 'undefined') {
+      return { uiAttachments: [], emailAttachments: [] };
+    }
+    if (!Array.isArray(attachmentsInput)) {
+      return {
+        uiAttachments: [],
+        emailAttachments: [],
+        error:
+          'attachments must be an array of objects with either a local path or a URL when calling respond_to_user.',
+      };
+    }
+
+    const sessionId =
+      typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
+        ? context.sessionId.trim()
+        : null;
+    const agentId =
+      typeof context?.agentId === 'string' && context.agentId.trim().length > 0
+        ? context.agentId.trim()
+        : null;
+    const uiAttachments: SessionMessageAttachment[] = [];
+    const emailAttachments: EmailRelayAttachment[] = [];
+
+    const resolveAttachmentName = (attachment: RespondToUserAttachmentInput): string => {
+      const explicitName =
+        (typeof attachment.name === 'string' && attachment.name.trim()) ||
+        (typeof attachment.label === 'string' && attachment.label.trim());
+      if (explicitName) {
+        return explicitName;
+      }
+
+      if (typeof attachment.path === 'string' && attachment.path.trim()) {
+        return path.basename(attachment.path.trim());
+      }
+
+      if (typeof attachment.url === 'string' && attachment.url.trim()) {
+        try {
+          const parsed = new URL(attachment.url.trim());
+          const fileName = path.basename(parsed.pathname);
+          return fileName || parsed.hostname || 'link';
+        } catch {
+          return attachment.url.trim();
+        }
+      }
+
+      return 'attachment';
+    };
+
+    for (let index = 0; index < attachmentsInput.length; index += 1) {
+      const rawAttachment = attachmentsInput[index];
+      if (!rawAttachment || typeof rawAttachment !== 'object' || Array.isArray(rawAttachment)) {
+        return {
+          uiAttachments: [],
+          emailAttachments: [],
+          error: `Attachment ${index + 1} must be an object.`,
+        };
+      }
+
+      const attachment = rawAttachment as RespondToUserAttachmentInput;
+      const rawPath =
+        typeof attachment.path === 'string' && attachment.path.trim().length > 0
+          ? attachment.path.trim()
+          : '';
+      const rawUrl =
+        typeof attachment.url === 'string' && attachment.url.trim().length > 0
+          ? attachment.url.trim()
+          : '';
+      if (!rawPath && !rawUrl) {
+        return {
+          uiAttachments: [],
+          emailAttachments: [],
+          error: `Attachment ${index + 1} must include either path or url.`,
+        };
+      }
+
+      const name = resolveAttachmentName(attachment);
+      const mimeType =
+        typeof attachment.mimeType === 'string' && attachment.mimeType.trim().length > 0
+          ? attachment.mimeType.trim()
+          : undefined;
+
+      if (rawUrl) {
+        uiAttachments.push({ name, mimeType, url: rawUrl });
+        emailAttachments.push({ name, mimeType, url: rawUrl });
+        continue;
+      }
+
+      if (!sessionId || !agentId) {
+        return {
+          uiAttachments: [],
+          emailAttachments: [],
+          error: 'File attachments require an active agent session.',
+        };
+      }
+
+      const expandedPath = rawPath.startsWith('~')
+        ? path.join(process.env.HOME || '', rawPath.slice(1))
+        : rawPath;
+      const absolutePath = path.resolve(expandedPath);
+      if (!fs.existsSync(absolutePath)) {
+        return {
+          uiAttachments: [],
+          emailAttachments: [],
+          error: `Attachment file not found: ${rawPath}`,
+        };
+      }
+
+      const stats = fs.statSync(absolutePath);
+      if (!stats.isFile()) {
+        return {
+          uiAttachments: [],
+          emailAttachments: [],
+          error: `Attachment path is not a file: ${rawPath}`,
+        };
+      }
+
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId
+      );
+      const artifactsDir = path.join(sessionPath, 'artifacts');
+      fs.mkdirSync(artifactsDir, { recursive: true });
+      const parsedSource = path.parse(absolutePath);
+      const destinationName = `${parsedSource.name}-${Date.now().toString(36)}${parsedSource.ext}`;
+      const destinationPath = path.join(artifactsDir, destinationName);
+      fs.copyFileSync(absolutePath, destinationPath);
+
+      const relativePath = `artifacts/${destinationName}`;
+      const sessionAssetUri = buildSessionAssetUri(
+        `agents/${agentId}/sessions/${sessionId}/${relativePath}`
+      );
+      uiAttachments.push({
+        name,
+        mimeType,
+        size: stats.size,
+        relativePath,
+        sessionAssetUri,
+      });
+      emailAttachments.push({
+        name,
+        mimeType,
+        size: stats.size,
+        localPath: destinationPath,
+      });
+    }
+
+    return { uiAttachments, emailAttachments };
+  }
+
   private buildSlackClarificationMessage(summary: string, details: string): string {
     if (details && details !== summary) {
       return `## Need clarification\\n${summary}\\n\\n${details}`;
@@ -7289,6 +7582,10 @@ export class SystemToolsProvider {
     }
 
     await this.postSlackRelayMessage(
+      sessionId,
+      this.buildSlackClarificationMessage(summary, details)
+    );
+    await this.postEmailRelayMessage(
       sessionId,
       this.buildSlackClarificationMessage(summary, details)
     );

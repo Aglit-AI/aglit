@@ -28,11 +28,13 @@ import { TaskService } from '../../../../task/task-service';
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { TaskSlackSocketModeService } from '../../../../task/task-slack-socket-mode-service';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
+import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { container } from 'tsyringe';
 import {
   buildTaskWorkspaceSource,
+  getAgentWorkspaceId,
   getTaskWorkspaceId,
   resolveWorkspaceScope,
 } from './workspace-scope';
@@ -259,9 +261,18 @@ export class TaskTool extends BaseTool {
     try {
       const storageManager = container.resolve(FileStorageManager);
       const workspaceScope = await resolveWorkspaceScope(storageManager, inputArgs, context);
+      const inferredAgentWorkspaceId =
+        workspaceScope.workspaceId || !context?.agentId
+          ? undefined
+          : await this.resolveContextAgentWorkspaceId(
+              context.agentId,
+              workspaceScope.defaultWorkspaceId
+            );
       const scopedArgs: TaskToolArgs = {
         ...inputArgs,
-        ...(workspaceScope.workspaceId ? { workspaceId: workspaceScope.workspaceId } : {}),
+        ...(workspaceScope.workspaceId || inferredAgentWorkspaceId
+          ? { workspaceId: workspaceScope.workspaceId || inferredAgentWorkspaceId }
+          : {}),
         ...(workspaceScope.defaultWorkspaceId
           ? { _defaultWorkspaceId: workspaceScope.defaultWorkspaceId }
           : {}),
@@ -321,6 +332,26 @@ export class TaskTool extends BaseTool {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to execute task ${action}: ${message}`);
+    }
+  }
+
+  private async resolveContextAgentWorkspaceId(
+    agentId: string,
+    fallbackWorkspaceId?: string
+  ): Promise<string | undefined> {
+    const normalizedAgentId = parseOptionalNonEmptyString(agentId);
+    if (!normalizedAgentId) {
+      return fallbackWorkspaceId;
+    }
+
+    try {
+      const agentManagementService = container.resolve(AgentManagementService);
+      const agent = await agentManagementService.getAgent(normalizedAgentId, {
+        skipProviderHydration: true,
+      });
+      return getAgentWorkspaceId(agent, fallbackWorkspaceId);
+    } catch {
+      return fallbackWorkspaceId;
     }
   }
 
@@ -544,7 +575,7 @@ export class TaskTool extends BaseTool {
             metadata: {
               taskExecution: {
                 openWindowedChat: false,
-                autoApproveTools: true,
+                autoApproveTools: false,
               },
               taskLifecycle: {
                 ephemeral: true,
@@ -728,7 +759,7 @@ export class TaskTool extends BaseTool {
             metadata: {
               taskExecution: {
                 openWindowedChat: false,
-                autoApproveTools: true,
+                autoApproveTools: false,
               },
               taskLifecycle: {
                 ephemeral: true,
@@ -998,8 +1029,6 @@ export class TaskTool extends BaseTool {
 
   private async runTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const autoApproveTools =
       typeof (args as Record<string, unknown>).autoApproveTools === 'boolean'
         ? ((args as Record<string, unknown>).autoApproveTools as boolean)
@@ -1010,7 +1039,7 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspace(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1084,7 +1113,7 @@ export class TaskTool extends BaseTool {
     const hasRuntimeContext = Object.keys(runtime.toolExecutionContext).length > 0;
     const hasTaskExecutionOverride = typeof autoApproveTools === 'boolean';
 
-    const runResult = await scheduler.runTaskNow(taskId, {
+    const runResult = await scheduler.runTaskNow(task.id, {
       triggerSource,
       ...(args.eventPayload !== undefined || args.eventType !== undefined
         ? {
@@ -1108,7 +1137,7 @@ export class TaskTool extends BaseTool {
     return this.createSuccessResult({
       success: true,
       action: 'run',
-      taskId,
+      taskId: task.id,
       runId: runResult.runId,
       ...(runResult.sessionId ? { sessionId: runResult.sessionId } : {}),
     });

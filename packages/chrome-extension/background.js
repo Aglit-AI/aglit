@@ -1,5 +1,6 @@
 const state = {
   attachedTabIds: new Set(), // Per-tab debugger tracking (replaces single attachedTabId)
+  lastAttachedTabId: null,
   indicatorTabIds: new Set(), // Tabs currently showing the browser-action indicator
   recordingIndicatorTabIds: new Set(), // Tabs with persistent recording indicators
   networkLogs: [],
@@ -193,6 +194,16 @@ function getActiveTab() {
       resolve(tabs[0] || null);
     });
   });
+}
+
+function getMostRecentAttachedTabId() {
+  const attachedTabIds = Array.from(state.attachedTabIds.values()).filter(tabId =>
+    Number.isInteger(tabId)
+  );
+  if (attachedTabIds.length > 0) {
+    return attachedTabIds[attachedTabIds.length - 1];
+  }
+  return Number.isInteger(state.lastAttachedTabId) ? state.lastAttachedTabId : null;
 }
 
 function getTabById(tabId) {
@@ -758,6 +769,7 @@ async function executeScriptViaDebugger(tabId, expression, options = {}) {
     try {
       await attachDebugger(tabId);
       state.attachedTabIds.add(tabId);
+      state.lastAttachedTabId = tabId;
       attachedHere = true;
     } catch (error) {
       const message = error?.message || String(error);
@@ -811,6 +823,8 @@ async function executeScriptWithFallback(tabId, code) {
     const normalized = message.toLowerCase();
     return (
       normalized.includes('unsafe-eval') ||
+      normalized.includes('cannot access contents of the page') ||
+      normalized.includes('extension manifest must request permission') ||
       normalized.includes('trustedscript') ||
       normalized.includes('trusted type')
     );
@@ -1691,7 +1705,13 @@ async function handleStartActionRecording(message) {
   if (message?.tabId && Number.isInteger(message.tabId)) {
     targetTab = await getTabById(message.tabId).catch(() => null);
   } else {
-    targetTab = await getActiveTab().catch(() => null);
+    const attachedTabId = getMostRecentAttachedTabId();
+    if (Number.isInteger(attachedTabId)) {
+      targetTab = await getTabById(attachedTabId).catch(() => null);
+    }
+    if (!targetTab) {
+      targetTab = await getActiveTab().catch(() => null);
+    }
   }
 
   if (!targetTab || !targetTab.id) {
@@ -2921,6 +2941,7 @@ async function ensureDebugger(tabId) {
     // attached simultaneously, enabling concurrent automation across different tabs.
     await attachDebugger(tabId);
     state.attachedTabIds.add(tabId);
+    state.lastAttachedTabId = tabId;
     await sendDebuggerCommand(tabId, 'Runtime.enable');
     await sendDebuggerCommand(tabId, 'Network.enable');
   });
@@ -3378,10 +3399,40 @@ async function handleCaptureScreenshot(message) {
     return { ok: false, error: 'No active tab found.' };
   }
 
-  const activeOps = debuggerActiveOperationCounts.get(tab.id) || 0;
-  const tabBusy =
-    activeOps > 0 || debuggerActionLocks.has(tab.id) || fileInputOperationLocks.has(tab.id);
-  if (tabBusy) {
+  const screenshotWaitTimeoutMs =
+    typeof message?.timeoutMs === 'number' && Number.isFinite(message.timeoutMs)
+      ? Math.max(500, Math.min(Math.floor(message.timeoutMs), 10000))
+      : 4000;
+  const waitForTabDebuggerIdle = async (tabId, timeoutMs) => {
+    const deadlineMs = Date.now() + timeoutMs;
+    while (true) {
+      const activeOps = debuggerActiveOperationCounts.get(tabId) || 0;
+      const debuggerLock = debuggerActionLocks.get(tabId);
+      const fileLock = fileInputOperationLocks.get(tabId);
+      if (activeOps <= 0 && !debuggerLock && !fileLock) {
+        return true;
+      }
+
+      if (Date.now() >= deadlineMs) {
+        return false;
+      }
+
+      const pendingLocks = [debuggerLock, fileLock]
+        .filter(Boolean)
+        .map(lock => Promise.resolve(lock).catch(() => undefined));
+      if (pendingLocks.length > 0) {
+        await Promise.race([
+          Promise.allSettled(pendingLocks),
+          new Promise(resolve => setTimeout(resolve, 120)),
+        ]);
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 120));
+      }
+    }
+  };
+
+  const readyForCapture = await waitForTabDebuggerIdle(tab.id, screenshotWaitTimeoutMs);
+  if (!readyForCapture) {
     return {
       ok: false,
       error: 'Screenshot skipped because the target tab is busy with another debugger operation.',

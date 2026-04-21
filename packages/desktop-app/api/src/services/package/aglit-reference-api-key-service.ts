@@ -1,5 +1,6 @@
 import { ApiKeyService } from '../auth/api-key-service.js';
 import { FileStorageManager } from '../core/file-storage-manager.js';
+import { getManagedResourcesSnapshot } from './managed-aglit-pointer-service.js';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const PACKAGE_REFERENCE_KEY_PREFIX = 'reference:';
@@ -246,7 +247,18 @@ const listEnabledAglitReferences = async (
       single.enabled === false ||
       trimOptionalString(single.id) !== expectedReferenceId
     ) {
-      return [];
+      try {
+        const snapshot = await getManagedResourcesSnapshot(storageManager, { bustCache: true });
+        const matched = snapshot.references.find(
+          entry =>
+            typeof entry.id === 'string' &&
+            entry.id.trim() === expectedReferenceId &&
+            entry.enabled !== false
+        );
+        return matched ? [matched as PackageReferenceRecord] : [];
+      } catch {
+        return [];
+      }
     }
     return [single];
   }

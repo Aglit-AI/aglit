@@ -10,9 +10,35 @@
  */
 
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 
-const DESKTOP_APP_ROOT = '/Users/allen/Projects/aglit-ai/packages/desktop-app';
+function findDesktopAppRoot() {
+  let currentDir = path.dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 10; depth += 1) {
+    const packageJsonPath = path.join(currentDir, 'package.json');
+    if (existsSync(packageJsonPath)) {
+      try {
+        const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+        if (packageJson?.name === '@aglit-ai/desktop-app') {
+          return currentDir;
+        }
+      } catch {
+        // Ignore malformed package.json while walking upward.
+      }
+    }
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) {
+      break;
+    }
+    currentDir = parentDir;
+  }
+  return process.cwd();
+}
+
+const DESKTOP_APP_ROOT = findDesktopAppRoot();
 const APP_RUNTIME_ROOT = DESKTOP_APP_ROOT;
 const WEB_PORT = 5174;
 const API_PORT = 49117;

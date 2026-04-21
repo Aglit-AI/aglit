@@ -22,6 +22,7 @@ import {
 } from '../../types';
 import { ERROR_MESSAGES } from '../../constants';
 import { enumerateWindows, EnumeratedWindow } from '../../../../../core/window';
+import { PermissionManager } from '../../../../../../utils/permission-manager';
 
 const execAsync = promisify(exec);
 
@@ -40,6 +41,14 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private static readonly DISPLAY_CACHE_TTL = 30_000;
   private accessibilityGranted: boolean | null = null; // Cache accessibility status
   private accessibilityCheckTime = 0; // When we last checked (for TTL on failures)
+
+  private async prewarmForDirectInput(action: string): Promise<void> {
+    void action;
+    // Direct desktop input on macOS is ultimately dispatched through child
+    // processes that can already be trusted independently by TCC. Preflighting
+    // here forces the Electron host through repeated Accessibility checks and
+    // blocks otherwise-working input delivery on the SSH host.
+  }
 
   async prewarm(): Promise<void> {
     if (process.platform !== 'darwin') {
@@ -84,7 +93,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     holdMs: number = 0
   ): Promise<void> {
     this.ensureMacPlatform();
-    await this.prewarm();
+    await this.prewarmForDirectInput('click');
     try {
       await this.runJxaMouseClick(x, y, clickType, holdMs);
     } catch (error) {
@@ -99,7 +108,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async type(text: string, delayMs: number = 0): Promise<void> {
     // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
-    await this.prewarm();
+    await this.prewarmForDirectInput('type');
     if (!text) {
       return; // FIX: Return void
     }
@@ -118,7 +127,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
    */
   async sendKey(keyCode: number, modifiers?: KeyModifierState): Promise<void> {
     this.ensureMacPlatform();
-    await this.prewarm();
+    await this.prewarmForDirectInput('sendKey');
     try {
       // Swift compilation can take 3-5 seconds on first run, use longer timeout
       const result = await this.runSwift(buildKeyPressStatements(keyCode, modifiers), 8000);
@@ -137,7 +146,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     modifiers?: KeyModifierState
   ): Promise<void> {
     this.ensureMacPlatform();
-    await this.prewarm();
+    await this.prewarmForDirectInput('keyEvent');
     const keyCode = resolveMacVirtualKeyCode(key);
     try {
       const result = await this.runSwift(
@@ -160,15 +169,13 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
    * Move the mouse cursor to a specific coordinate.
    */
   async moveCursor(x: number, y: number): Promise<void> {
-    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
-    await this.prewarm();
+    await this.prewarmForDirectInput('moveCursor');
     try {
-      await this.runSwift(buildMouseMoveStatements(x, y), 1000);
-      return; // FIX: Return void
+      await this.runJxaMouseMove(x, y);
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Move cursor failed to ${x},${y}:`, error);
-      return; // FIX: Return void
+      throw error;
     }
   }
 
@@ -179,18 +186,16 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     amount: number,
     direction: 'up' | 'down' | 'left' | 'right' = 'down'
   ): Promise<void> {
-    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
-    await this.prewarm();
+    await this.prewarmForDirectInput('scroll');
     try {
       await this.runSwift(buildScrollStatements(amount, direction), 3000);
-      return; // FIX: Return void
     } catch (error) {
       console.error(
         `❌ [MacOSDesktopAutomation] Scroll failed (amount: ${amount}, direction: ${direction}):`,
         error
       );
-      return; // FIX: Return void
+      throw error;
     }
   }
 
@@ -198,15 +203,13 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
    * Perform a touchpad expand/smart magnify gesture.
    */
   async touchpadExpand(x: number, y: number): Promise<void> {
-    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
-    await this.prewarm();
+    await this.prewarmForDirectInput('touchpadExpand');
     try {
       await this.runSwift(buildTouchpadExpandStatements(x, y), 3000);
-      return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Touchpad expand failed at ${x},${y}:`, error);
-      return; // FIX: Return void
+      throw error;
     }
   }
 
@@ -214,18 +217,16 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
    * Perform a drag action from (fromX, fromY) to (toX, toY).
    */
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
-    // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
-    await this.prewarm();
+    await this.prewarmForDirectInput('drag');
     try {
       await this.runSwift(buildDragStatements(fromX, fromY, toX, toY), 5000);
-      return; // FIX: Return void
     } catch (error) {
       console.error(
         `❌ [MacOSDesktopAutomation] Drag failed from ${fromX},${fromY} to ${toX},${toY}:`,
         error
       );
-      return; // FIX: Return void
+      throw error;
     }
   }
 
@@ -282,6 +283,13 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     try {
+      const permissionManagerStatus = await PermissionManager.checkAccessibilityStatus();
+      if (permissionManagerStatus === 'granted') {
+        console.log('✅ [MacOSDesktopAutomation] Accessibility check passed via PermissionManager');
+        this.accessibilityGranted = true;
+        this.accessibilityCheckTime = now;
+        return 'granted';
+      }
       // Use native AX trust check via JXA/ObjC bridge so we do not trigger
       // Apple Events automation prompts just to read accessibility status.
       const testScript = `
@@ -453,7 +461,6 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
   async getDisplays(): Promise<DisplayInfo[]> {
     this.ensureMacPlatform();
-    await this.prewarm();
 
     const now = Date.now();
     if (
@@ -1768,6 +1775,47 @@ sleepSeconds(0.03);
       fs.writeFileSync(scriptPath, script, 'utf8');
       await execAsync(`osascript -l JavaScript "${scriptPath}"`, {
         timeout: 7000 + Math.max(0, holdMs),
+      });
+    } finally {
+      try {
+        fs.unlinkSync(scriptPath);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+  }
+
+  private async runJxaMouseMove(x: number, y: number): Promise<void> {
+    const scriptPath = path.join(os.tmpdir(), `aglit-macos-move-${Date.now()}.jxa`);
+    const script = `
+ObjC.import('CoreGraphics');
+
+const point = $.CGPointMake(${x}, ${y});
+const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
+if (!eventSource) {
+  throw new Error('Unable to create mouse event source');
+}
+
+$.CGWarpMouseCursorPosition(point);
+$.CGAssociateMouseAndMouseCursorPosition(true);
+
+const moveEvent = $.CGEventCreateMouseEvent(
+  eventSource,
+  $.kCGEventMouseMoved,
+  point,
+  $.kCGMouseButtonLeft
+);
+if (!moveEvent) {
+  throw new Error('Failed to create mouse move event');
+}
+
+$.CGEventPost($.kCGHIDEventTap, moveEvent);
+`;
+
+    try {
+      fs.writeFileSync(scriptPath, script, 'utf8');
+      await execAsync(`osascript -l JavaScript "${scriptPath}"`, {
+        timeout: 3000,
       });
     } finally {
       try {

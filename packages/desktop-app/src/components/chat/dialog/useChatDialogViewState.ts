@@ -17,6 +17,7 @@ import {
 type UseChatDialogViewStateParams = {
   autoLaunch: boolean;
   initialMessage?: string | null;
+  sessionId?: string | null;
   initialSession?: SessionConversation | null;
   forkSessionId?: string | null;
   sessionContext?: string | null;
@@ -45,6 +46,7 @@ const getApprovalNotificationCache = (): Set<string> => {
 export const useChatDialogViewState = ({
   autoLaunch,
   initialMessage,
+  sessionId: explicitSessionId,
   initialSession,
   forkSessionId,
   sessionContext,
@@ -73,7 +75,12 @@ export const useChatDialogViewState = ({
   }, []);
 
   const [sessionId, setSessionId] = useState<string | null>(() => {
-    return normalizeSessionId(initialSession?.id) ?? normalizeSessionId(forkSessionId) ?? null;
+    return (
+      normalizeSessionId(explicitSessionId) ??
+      normalizeSessionId(initialSession?.id) ??
+      normalizeSessionId(forkSessionId) ??
+      null
+    );
   });
   const sessionIdRef = useRef<string | null>(sessionId);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
@@ -370,6 +377,19 @@ export const useChatDialogViewState = ({
   );
   const handleApproveToolRef = useRef<any>(undefined);
   const handleStreamRef = useRef<any>(null);
+
+  useEffect(() => {
+    const targetSessionId = normalizeSessionId(explicitSessionId);
+    if (!targetSessionId) {
+      return;
+    }
+    if (sessionIdRef.current !== targetSessionId) {
+      sessionIdRef.current = targetSessionId;
+    }
+    if (sessionId !== targetSessionId) {
+      setSessionId(targetSessionId);
+    }
+  }, [explicitSessionId, normalizeSessionId, sessionId]);
 
   useEffect(() => {
     const targetInitialId = normalizeSessionId(initialSession?.id);
