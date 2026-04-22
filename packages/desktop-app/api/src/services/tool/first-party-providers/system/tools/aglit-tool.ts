@@ -398,9 +398,22 @@ export class AglitTool extends BaseTool {
       );
     }
 
-    const sourceRoot = repoRoot
-      ? path.join(repoRoot, 'packages', 'enterprise-workspace', 'src', 'workspaces', workspaceSlug)
-      : undefined;
+    const referenceSourceRoot = this.resolveWorkspaceSourceRootFromReference(
+      referenceDetails,
+      repoRoot
+    );
+    const sourceRoot =
+      referenceSourceRoot ||
+      (repoRoot
+        ? path.join(
+            repoRoot,
+            'packages',
+            'enterprise-workspace',
+            'src',
+            'workspaces',
+            workspaceSlug
+          )
+        : undefined);
     const sourceExists = Boolean(sourceRoot && existsSync(sourceRoot));
     const paths = sourceRoot
       ? {
@@ -443,10 +456,46 @@ export class AglitTool extends BaseTool {
             'Use the reference metadata plus these source paths before searching the broader repo.',
           ]
         : [
-            'Workspace source root was not found under packages/enterprise-workspace/src/workspaces/<workspaceSlug>.',
+            'Workspace source root was not found from the tracked package reference or enterprise workspace fallback path.',
             'Use the returned reference metadata to locate the runtime package or add workspaceSlug/companyId explicitly.',
           ],
     };
+  }
+
+  private resolveWorkspaceSourceRootFromReference(
+    reference: Record<string, unknown> | null,
+    repoRoot?: string
+  ): string | undefined {
+    if (!reference) {
+      return undefined;
+    }
+
+    const sourcePath =
+      trimToUndefined(reference.sourcePath) ||
+      trimToUndefined(reference.packagePath) ||
+      trimToUndefined(reference.packageRoot);
+
+    if (!sourcePath) {
+      return undefined;
+    }
+
+    const candidateRoots = [
+      sourcePath,
+      repoRoot ? path.join(repoRoot, sourcePath) : undefined,
+    ].filter((value): value is string => Boolean(value));
+
+    for (const candidateRoot of candidateRoots) {
+      const normalizedRoot = path.resolve(candidateRoot);
+      const directSrc = path.join(normalizedRoot, 'src');
+      if (existsSync(path.join(directSrc, 'manifest.ts'))) {
+        return directSrc;
+      }
+      if (existsSync(path.join(normalizedRoot, 'manifest.ts'))) {
+        return normalizedRoot;
+      }
+    }
+
+    return undefined;
   }
 
   private async resolveWorkspaceReferenceDetails(
@@ -501,6 +550,9 @@ export class AglitTool extends BaseTool {
     ].filter(Boolean) as string[];
 
     for (const candidate of candidates) {
+      if (candidate.includes('packages/anthropic-aglit-workspace/src')) {
+        return 'anthropic';
+      }
       const directWorkspaceMatch =
         candidate.match(/packages\/enterprise-workspace\/src\/workspaces\/([^/]+)/) ||
         candidate.match(/workspaces\/([^/]+)/) ||

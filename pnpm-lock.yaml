@@ -119,6 +119,22 @@ importers:
         specifier: ^5.0.0
         version: 5.9.3
 
+  packages/anthropic-aglit-workspace:
+    dependencies:
+      '@aglit-ai/default-workspace':
+        specifier: workspace:*
+        version: link:../default-workspace
+      '@aglit-ai/template-workspace':
+        specifier: workspace:*
+        version: link:../template-workspace
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: file:packages/types(zod@4.3.6)
+    devDependencies:
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+
   packages/chrome-extension: {}
 
   packages/crypto:

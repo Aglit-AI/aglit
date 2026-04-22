@@ -40,7 +40,7 @@ type WorkspaceTarget = {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns: string[];
   packagePath: string;
-  packageKind: 'enterprise' | 'aglit';
+  packageKind: 'enterprise' | 'standalone';
   aliases: string[];
 };
 
@@ -122,8 +122,12 @@ const loadEnterpriseTargets = (): WorkspaceTarget[] => {
     .filter((entry): entry is WorkspaceTarget => Boolean(entry));
 };
 
-const loadAglitTarget = (): WorkspaceTarget => {
-  const defaultsRoot = path.join(repoRoot, 'packages/aglit-workspace/dist/defaults');
+const loadStandaloneTarget = (
+  packageDirName: string,
+  fallbackSlug: string,
+  aliasHints: string[]
+): WorkspaceTarget => {
+  const defaultsRoot = path.join(repoRoot, 'packages', packageDirName, 'dist', 'defaults');
   const metadata = readJson<{
     slug?: string;
     displayName?: string;
@@ -132,9 +136,9 @@ const loadAglitTarget = (): WorkspaceTarget => {
     companyLogoUrl?: string;
     remoteAccessAllowedEmailPatterns?: string[];
   }>(path.join(defaultsRoot, 'metadata.json'));
-  const slug = toNonEmptyString(metadata.slug) ?? 'aglit-workspace';
-  const companyId = toNonEmptyString(metadata.companyId) ?? 'aglit.ai';
-  const companyName = toNonEmptyString(metadata.companyName) ?? 'Aglit AI';
+  const slug = toNonEmptyString(metadata.slug) ?? fallbackSlug;
+  const companyId = toNonEmptyString(metadata.companyId) ?? aliasHints[0] ?? fallbackSlug;
+  const companyName = toNonEmptyString(metadata.companyName) ?? fallbackSlug;
   const displayName = toNonEmptyString(metadata.displayName) ?? companyName;
 
   return {
@@ -145,11 +149,11 @@ const loadAglitTarget = (): WorkspaceTarget => {
     companyLogoUrl: toNonEmptyString(metadata.companyLogoUrl) ?? undefined,
     remoteAccessAllowedEmailPatterns: normalizeAllowedEmailPatterns(
       metadata.remoteAccessAllowedEmailPatterns,
-      companyId
-    ),
-    packagePath: defaultsRoot,
-    packageKind: 'aglit',
-    aliases: [slug, 'aglit', 'aglit-workspace', companyId, companyName.toLowerCase()],
+        companyId
+      ),
+      packagePath: defaultsRoot,
+    packageKind: 'standalone',
+    aliases: [slug, ...aliasHints, companyId, companyName.toLowerCase()],
   };
 };
 
@@ -282,7 +286,15 @@ async function run(): Promise<void> {
     return;
   }
 
-  const targets = [loadAglitTarget(), ...loadEnterpriseTargets()].filter(target =>
+  const targets = [
+    loadStandaloneTarget('aglit-workspace', 'aglit-workspace', ['aglit', 'aglit-workspace']),
+    loadStandaloneTarget('anthropic-aglit-workspace', 'anthropic-aglit', [
+      'anthropic',
+      'anthropic-aglit',
+      'anthropic-aglit-workspace',
+    ]),
+    ...loadEnterpriseTargets(),
+  ].filter(target =>
     matchesTargetFilter(target, args.slugs)
   );
 
