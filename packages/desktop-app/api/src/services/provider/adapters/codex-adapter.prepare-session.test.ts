@@ -67,7 +67,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('features.view_image_tool=false');
     expect(sanitized.cliArgs).toContain('tools.view_image=false');
     expect(sanitized.cliArgs).toContain('include_apply_patch_tool=false');
-    expect(sanitized.cliArgs).toContain('experimental_use_freeform_apply_patch=false');
+    expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=false');
     expect(sanitized.cliArgs).not.toContain('--aglit-disable-tools');
   });
 
@@ -76,7 +76,7 @@ describe('CodexAdapter prepareSession', () => {
     const sanitized = adapter.sanitizeArgs(['--aglit-enable-native-edit-tools'], 'hello');
 
     expect(sanitized.cliArgs).toContain('include_apply_patch_tool=true');
-    expect(sanitized.cliArgs).toContain('experimental_use_freeform_apply_patch=true');
+    expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=true');
     expect(sanitized.cliArgs).not.toContain('--aglit-enable-native-edit-tools');
   });
 
@@ -109,5 +109,68 @@ describe('CodexAdapter prepareSession', () => {
     expect(withoutFileTool).not.toContain('FILE READS:');
     expect(withoutFileTool).not.toContain('`p1_file` action="view"');
     expect(withoutFileTool).toContain('`view_image` tool');
+  });
+
+  it('omits desktop approvals from config when auto-approve env is enabled', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_AUTO_APPROVE_TOOLS: '1',
+      },
+    });
+
+    expect(config).not.toContain('"--use-desktop-approvals"');
+    expect(config).toContain('AGLIT_AUTO_APPROVE_TOOLS = "1"');
+  });
+
+  it('keeps desktop approvals in config by default', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {},
+    });
+
+    expect(config).toContain('"--use-desktop-approvals"');
+  });
+
+  it('returns the final direct assistant message on clean exit', () => {
+    const adapter = new CodexAdapter();
+    const logAssistantMessage = jest.fn();
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite: jest.fn(),
+      logAssistantMessage,
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    } as any;
+
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: {
+          item_type: 'assistant_message',
+          text: '2+2=4',
+        },
+      },
+      context
+    );
+
+    expect(adapter.handleProcessExit(context)).toEqual({ assistantResponse: '2+2=4' });
+    expect(logAssistantMessage).toHaveBeenCalledWith('2+2=4');
   });
 });

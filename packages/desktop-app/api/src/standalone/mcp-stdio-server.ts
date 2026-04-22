@@ -831,15 +831,16 @@ function setupMCPHandlers(server: Server) {
           : toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
         const requiresApprovalFlag = context?.requires_approval === true;
-        toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);
-        if (requiresApprovalFlag) {
+        const effectiveRequiresApproval = requiresApprovalFlag && useDesktopApprovals;
+        toolRequiresApprovalMap.set(sanitizedName, effectiveRequiresApproval);
+        if (effectiveRequiresApproval) {
           process.stderr.write(
             `🛡️  [MCP Stdio] Tool ${sanitizedName} requires manual approval before execution\n`
           );
         }
         const fallbackDescription =
           context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`;
-        const decoratedDescription = requiresApprovalFlag
+        const decoratedDescription = effectiveRequiresApproval
           ? `${fallbackDescription}\n\n⚠️ This tool requires manual approval before it will run.`
           : fallbackDescription;
 
@@ -877,7 +878,9 @@ function setupMCPHandlers(server: Server) {
               : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
                 ? defaultStringReason
                 : undefined,
-          requiredParams: ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request'],
+          requiredParams: useDesktopApprovals
+            ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request']
+            : ['x_aglit_ai_tool_reason'],
         });
         // Removed per-tool logging to reduce overhead
 
@@ -887,7 +890,7 @@ function setupMCPHandlers(server: Server) {
           inputSchema,
           metadata: {
             ...(toolMetadata?.metadata || {}),
-            requires_approval: requiresApprovalFlag,
+            requires_approval: effectiveRequiresApproval,
           },
         };
       });

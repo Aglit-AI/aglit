@@ -3296,6 +3296,11 @@ export class ChatOrchestratorService {
     const sessionConfig = readSessionConfig(sessionPath);
     const sessionContext =
       typeof sessionConfig?.context === 'string' ? sessionConfig.context : null;
+    const sessionAutoApproveOverride = getSessionAutoApproveTools(sessionId);
+    const autoApproveToolsEnabled =
+      sessionAutoApproveOverride === true ||
+      sessionConfig?.autoApproveTools === true ||
+      baseEnv.AGLIT_AUTO_APPROVE_TOOLS === '1';
 
     let rawSystemPrompt: string | undefined;
 
@@ -3367,6 +3372,7 @@ export class ChatOrchestratorService {
       this.hasWritableP1FileAccess(agentConfig, request.disableTools === true);
     let providerArgs = this.computeProviderArgs(provider, normalizedProviderArgs, {
       codexSandboxMode: codexFileWriteEnabled ? 'workspace-write' : 'read-only',
+      codexBypassApprovals: autoApproveToolsEnabled,
     });
     if (provider === 'codex') {
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
@@ -3641,6 +3647,9 @@ export class ChatOrchestratorService {
           break;
       }
     }
+    if (autoApproveToolsEnabled) {
+      configEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
+    }
 
     const configHomeDirs =
       provider === 'codex'
@@ -3896,7 +3905,14 @@ export class ChatOrchestratorService {
 
             // Load and format conversation history so the agent has context
             const history = loadConversationHistory({ agentId, sessionId, limit: 50 });
-            const historyText = formatConversationHistory(history);
+            const recoveryHistory = history.filter(entry => {
+              const messageType =
+                typeof entry.metadata?.messageType === 'string' ? entry.metadata.messageType : null;
+              return !(entry.role === 'assistant' && messageType === 'thought');
+            });
+            const historyText = formatConversationHistory(
+              recoveryHistory.length > 0 ? recoveryHistory : history
+            );
 
             // Build full prompt with history for providers that need it (like Gemini)
             // Claude handles this via --resume, but we include history for other providers
@@ -4183,7 +4199,10 @@ export class ChatOrchestratorService {
   private computeProviderArgs(
     provider: ProviderIdentifier,
     baseArgs: string[],
-    options?: { codexSandboxMode?: 'read-only' | 'workspace-write' }
+    options?: {
+      codexSandboxMode?: 'read-only' | 'workspace-write';
+      codexBypassApprovals?: boolean;
+    }
   ): string[] {
     const args = [...baseArgs];
     const enforceMcpOnly = true;
@@ -4226,6 +4245,12 @@ export class ChatOrchestratorService {
 
       const codexSandboxMode = options?.codexSandboxMode ?? 'read-only';
       ensureConfigOverride('sandbox_mode', `"${codexSandboxMode}"`);
+      if (options?.codexBypassApprovals === true) {
+        const bypassFlag = '--dangerously-bypass-approvals-and-sandbox';
+        if (!args.includes(bypassFlag)) {
+          args.push(bypassFlag);
+        }
+      }
 
       return args;
     }

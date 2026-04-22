@@ -135,6 +135,7 @@ export class CodexAdapter implements ProviderAdapter {
       typeof prompt === 'string' && prompt.includes('\u0000') ? stripNullBytes(prompt) : prompt;
     let disableAllTools = false;
     let enableNativeEditTools = false;
+    let bypassApprovals = false;
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
       sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
@@ -168,7 +169,7 @@ export class CodexAdapter implements ProviderAdapter {
         continue;
       }
       if (current === bypassFlag) {
-        console.warn('[CodexAdapter] Removing dangerous bypass flag from provider args');
+        bypassApprovals = true;
         continue;
       }
 
@@ -224,7 +225,6 @@ export class CodexAdapter implements ProviderAdapter {
       disableAllTools ? 'features.unified_exec=false' : 'features.unified_exec=true'
     );
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
-    sanitizedProviderArgs.push('-c', 'experimental_use_unified_exec_tool=false');
     sanitizedProviderArgs.push('-c', 'tools.command=false');
     sanitizedProviderArgs.push('-c', 'tools.exec=false');
     sanitizedProviderArgs.push('-c', 'tools.bash=false');
@@ -232,7 +232,7 @@ export class CodexAdapter implements ProviderAdapter {
     const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
     sanitizedProviderArgs.push(
       '-c',
-      `experimental_use_freeform_apply_patch=${enableProviderApplyPatch ? 'true' : 'false'}`
+      `features.apply_patch_freeform=${enableProviderApplyPatch ? 'true' : 'false'}`
     );
     sanitizedProviderArgs.push(
       '-c',
@@ -253,6 +253,9 @@ export class CodexAdapter implements ProviderAdapter {
         process.env.AGLIT_CODEX_REASONING_EFFORT
       );
       sanitizedProviderArgs.push('-c', `model_reasoning_effort="${defaultReasoningEffort}"`);
+    }
+    if (bypassApprovals) {
+      sanitizedProviderArgs.push(bypassFlag);
     }
 
     const sandboxBehavior: 'bypass' | 'sandbox' = 'bypass';
@@ -342,11 +345,10 @@ export class CodexAdapter implements ProviderAdapter {
       return `${summaryComment}trust_level = "trusted"
 model_reasoning_effort = "${defaultReasoningEffort}"
 experimental_use_exec_command_tool = false
-experimental_use_unified_exec_tool = false
-experimental_use_freeform_apply_patch = false
 include_apply_patch_tool = false
 
 [features]
+apply_patch_freeform = false
 shell_tool = false
 unified_exec = true
 view_image_tool = true
@@ -383,11 +385,10 @@ trust_level = "trusted"
     return `${summaryComment}trust_level = "trusted"
 model_reasoning_effort = "${defaultReasoningEffort}"
 experimental_use_exec_command_tool = false
-experimental_use_unified_exec_tool = false
-experimental_use_freeform_apply_patch = false
 include_apply_patch_tool = false
 
 [features]
+apply_patch_freeform = false
 shell_tool = false
 unified_exec = true
 view_image_tool = true
@@ -666,6 +667,7 @@ class CodexInvocationRuntime {
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
   private hasSpecificTurnFailureMessage = false;
+  private lastAssistantMessageText: string | null = null;
   private appendedOutputLength = 0;
   private reasoningSegments: Array<{ start: number; end: number }> = [];
 
@@ -677,6 +679,7 @@ class CodexInvocationRuntime {
 
     this.hasEmittedAssistantMessage = false;
     this.hasSpecificTurnFailureMessage = false;
+    this.lastAssistantMessageText = null;
     this.appendedOutputLength = 0;
     this.reasoningSegments = [];
 
@@ -1005,6 +1008,7 @@ class CodexInvocationRuntime {
         normalizedItemType === 'mcp_tool' ||
         typeof item.tool_name === 'string';
       const isAssistantMessage =
+        normalizedItemType === 'agent_message' ||
         normalizedItemType === 'assistant_message' ||
         normalizedItemType === 'message' ||
         (!isReasoning &&
@@ -1086,6 +1090,7 @@ class CodexInvocationRuntime {
           return { handled: true };
         }
         this.hasEmittedAssistantMessage = true;
+        this.lastAssistantMessageText = item.text;
         logAssistantMessage(item.text);
         this.appendStreamingOutput(item.text + '\n');
         safeWrite({
@@ -1120,8 +1125,13 @@ class CodexInvocationRuntime {
       this.codexPendingTool = null;
     }
 
-    if (this.hasEmittedAssistantMessage) {
+    if (this.hasSpecificTurnFailureMessage) {
       return undefined;
+    }
+
+    const lastAssistantMessage = this.lastAssistantMessageText?.trim();
+    if (lastAssistantMessage) {
+      return { assistantResponse: lastAssistantMessage };
     }
 
     const assistantOutput = this.context.getAssistantOutput();

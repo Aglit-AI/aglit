@@ -199,6 +199,57 @@ const ensureObjectSchema = (
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
+const appendSchemaDescription = (schema: ExtendedJSONSchema, note: string): ExtendedJSONSchema => {
+  const trimmed = note.trim();
+  if (!trimmed) {
+    return schema;
+  }
+  const existing = typeof schema.description === 'string' ? schema.description.trim() : '';
+  schema.description = existing ? `${existing} ${trimmed}` : trimmed;
+  return schema;
+};
+
+const sanitizeTopLevelFunctionSchema = (
+  schema?: ExtendedJSONSchema
+): ExtendedJSONSchema & { type: 'object' } => {
+  const normalized = ensureObjectSchema(schema);
+
+  const anyOfEntries = Array.isArray(normalized.anyOf) ? normalized.anyOf : [];
+  if (anyOfEntries.length > 0) {
+    const requiredAlternatives = anyOfEntries
+      .map(entry => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          return '';
+        }
+        const required = Array.isArray((entry as { required?: unknown }).required)
+          ? ((entry as { required?: unknown }).required as unknown[])
+              .filter(
+                (value): value is string => typeof value === 'string' && value.trim().length > 0
+              )
+              .map(value => value.trim())
+          : [];
+        return required.length > 0 ? required.join(' + ') : '';
+      })
+      .filter(Boolean);
+    if (requiredAlternatives.length > 0) {
+      appendSchemaDescription(
+        normalized,
+        `Provide at least one of these field sets: ${requiredAlternatives
+          .map(entry => `"${entry}"`)
+          .join(', ')}.`
+      );
+    }
+  }
+
+  delete normalized.anyOf;
+  delete normalized.oneOf;
+  delete normalized.allOf;
+  delete normalized.enum;
+  delete normalized.not;
+
+  return normalized as ExtendedJSONSchema & { type: 'object' };
+};
+
 const isCustomWebToolId = (toolId: string | undefined): boolean =>
   typeof toolId === 'string' && /^custom_web_/i.test(toolId.trim());
 
@@ -206,7 +257,7 @@ const ensureCustomWebActionRequiredSchema = (
   toolId: string | undefined,
   schema?: ExtendedJSONSchema
 ): ExtendedJSONSchema & { type: 'object' } => {
-  const normalized = ensureObjectSchema(schema);
+  const normalized = sanitizeTopLevelFunctionSchema(schema);
   if (!isCustomWebToolId(toolId)) {
     return normalized;
   }
