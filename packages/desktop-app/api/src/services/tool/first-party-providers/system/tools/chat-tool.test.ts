@@ -90,6 +90,7 @@ jest.mock('tsyringe', () => ({
 // Mock chat-history-service to break Electron chain
 jest.mock('../../../../chat/chat-history-service', () => ({
   updateSessionAgentMode: jest.fn().mockResolvedValue(undefined),
+  updateSessionPrewarmState: jest.fn().mockResolvedValue(undefined),
   updateSessionVoiceMode: jest.fn().mockResolvedValue(undefined),
   readSessionConfig: jest.fn().mockReturnValue(null),
   getSessionConfig: jest.fn().mockResolvedValue({}),
@@ -1082,6 +1083,40 @@ describe('ChatTool', () => {
       }
     });
 
+    it('should treat a visible assistant message as final once the provider is no longer active', async () => {
+      jest.useFakeTimers();
+      try {
+        const { getActiveProviderInvocations } =
+          await import('../../../../chat/chat-orchestrator-service');
+        const getActiveInvocationsMock = getActiveProviderInvocations as jest.Mock;
+        getActiveInvocationsMock.mockImplementation(() => []);
+
+        const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
+          sessionId: 'test-session-direct-message',
+          agentId: 'test-agent',
+          timeoutMs: 5_000,
+          start: async () => true,
+        });
+
+        emitGlobalSessionEvent('test-session-direct-message', 'test-agent', {
+          type: 'message_added',
+          message: {
+            role: 'assistant',
+            content: 'Canberra is the capital of Australia.',
+          },
+        });
+
+        await jest.advanceTimersByTimeAsync(300);
+        const result = await finalizationPromise;
+
+        expect(result.finalMessage).toBe('Canberra is the capital of Australia.');
+        expect(result.lastAssistantMessage).toBe('Canberra is the capital of Australia.');
+        expect(result.timedOut).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('should honor context timeout override for task sessions', () => {
       const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs('task-test-session', 240_000);
       expect(timeout).toBe(240_000);
@@ -1318,6 +1353,8 @@ describe('ChatTool', () => {
     });
 
     it('should prefer explicit agent_id over tool context for queue_message', async () => {
+      const { updateSessionPrewarmState } = await import('../../../../chat/chat-history-service');
+
       const result: CallToolResult = await chatTool.execute(
         {
           action: 'queue_message',
@@ -1329,10 +1366,15 @@ describe('ChatTool', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(mockAgentService.getAgent).toHaveBeenCalledWith('handshake-agent');
       expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
         'task-session-123',
         'Use gmail.com'
+      );
+      expect(updateSessionPrewarmState).toHaveBeenCalledWith(
+        expect.stringContaining(
+          path.join('agents', 'handshake-agent', 'sessions', 'task-session-123')
+        ),
+        expect.any(Object)
       );
     });
 

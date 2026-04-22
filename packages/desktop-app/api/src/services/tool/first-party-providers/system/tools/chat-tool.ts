@@ -806,6 +806,7 @@ export class ChatTool extends ChatInvocationTool {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
         agentId,
+        sessionPath,
         timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
         start: async () => {
           const success = await invokeSession({
@@ -1014,6 +1015,7 @@ export class ChatTool extends ChatInvocationTool {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
         agentId,
+        sessionPath,
         timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
         start: async () => {
           const success = await invokeSession({
@@ -1213,9 +1215,20 @@ export class ChatTool extends ChatInvocationTool {
     }
   }
 
+  private hasActiveProviderInvocation(sessionId: string): boolean {
+    try {
+      return getActiveProviderInvocations(true).some(
+        invocation => invocation.sessionId === sessionId && invocation.status === 'active'
+      );
+    } catch {
+      return isSessionActive(sessionId);
+    }
+  }
+
   private async awaitFinalizedMessage(options: {
     sessionId: string;
     agentId: string;
+    sessionPath?: string;
     timeoutMs: number;
     start: () => Promise<boolean> | boolean;
   }): Promise<{
@@ -1233,6 +1246,49 @@ export class ChatTool extends ChatInvocationTool {
     const finalPromise = new Promise<void>(resolve => {
       resolveFinal = resolve;
     });
+    let settleTimeoutId: NodeJS.Timeout | null = null;
+
+    const tryResolveFromAssistantMessage = () => {
+      if (finalMessage || !lastAssistantMessage) {
+        return false;
+      }
+      if (this.hasActiveProviderInvocation(options.sessionId)) {
+        return false;
+      }
+      finalMessage = lastAssistantMessage;
+      resolveFinal?.();
+      return true;
+    };
+
+    const tryResolveFromTimeline = () => {
+      if (finalMessage || !options.sessionPath) {
+        return false;
+      }
+      if (this.hasActiveProviderInvocation(options.sessionId)) {
+        return false;
+      }
+      const timelineAssistantMessage = this.getLatestAssistantMessage(options.sessionPath);
+      if (!timelineAssistantMessage) {
+        return false;
+      }
+      lastAssistantMessage = timelineAssistantMessage;
+      finalMessage = timelineAssistantMessage;
+      resolveFinal?.();
+      return true;
+    };
+
+    const scheduleAssistantMessageSettleCheck = () => {
+      if (settleTimeoutId) {
+        clearTimeout(settleTimeoutId);
+      }
+      settleTimeoutId = setTimeout(() => {
+        settleTimeoutId = null;
+        if (tryResolveFromAssistantMessage()) {
+          return;
+        }
+        tryResolveFromTimeline();
+      }, 250);
+    };
 
     const subscriber = (
       sessionId: string,
@@ -1276,6 +1332,7 @@ export class ChatTool extends ChatInvocationTool {
         const message = (event as { message?: { role?: string; content?: string } }).message;
         if (message?.role === 'assistant' && typeof message.content === 'string') {
           lastAssistantMessage = message.content;
+          scheduleAssistantMessageSettleCheck();
         }
       }
 
@@ -1303,6 +1360,12 @@ export class ChatTool extends ChatInvocationTool {
         // timing out the await_final_message flow.
         if (this.shouldDeferAwaitFinalTimeoutForPendingApproval(options.sessionId)) {
           armTimeout();
+          return;
+        }
+        if (tryResolveFromAssistantMessage()) {
+          return;
+        }
+        if (tryResolveFromTimeline()) {
           return;
         }
         timedOut = true;
@@ -1334,6 +1397,9 @@ export class ChatTool extends ChatInvocationTool {
 
     if (timeoutId) {
       clearTimeout(timeoutId);
+    }
+    if (settleTimeoutId) {
+      clearTimeout(settleTimeoutId);
     }
     unsubscribeFromGlobalSessionEvents(subscriber);
 
