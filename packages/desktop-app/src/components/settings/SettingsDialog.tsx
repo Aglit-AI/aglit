@@ -883,14 +883,12 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const canAccessGetBugsApi = useMemo(() => {
     if (!user?.email) return false;
-    return user.email.toLowerCase().endsWith('@aglit.ai');
+    return user.email.toLowerCase() === 'allen@aglit.ai';
   }, [user?.email]);
 
   const isAglitEmployee = useMemo(() => {
     const email = user?.email?.toLowerCase() || '';
-    return (
-      email.endsWith('@aglit.ai') || (spoofActorEmail || '').toLowerCase().endsWith('@aglit.ai')
-    );
+    return email === 'allen@aglit.ai' || (spoofActorEmail || '').toLowerCase() === 'allen@aglit.ai';
   }, [spoofActorEmail, user?.email]);
 
   const organizationList = useMemo(() => {

@@ -3,7 +3,11 @@ import { Hono, type Context, type Next } from 'hono';
 
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
-import { buildEphemeralImpersonationUser, isAglitEmail, type AuthenticatedScopeUser } from '../services/company-scope-access-service';
+import {
+  buildEphemeralImpersonationUser,
+  hasAglitInternalAdminAccess,
+  type AuthenticatedScopeUser,
+} from '../services/company-scope-access-service';
 import { createDefaultDenyAuthMiddleware } from './middleware/default-deny-auth-policy';
 import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
@@ -200,7 +204,10 @@ const requireAuth = async (c: WorkerContext, next: Next) => {
 
   const googleUserInfo = await authService.verifyGoogleToken(bearerToken);
   if (!googleUserInfo) {
-    return c.json({ error: 'Unauthorized', message: 'Invalid or expired Google access token' }, 401);
+    return c.json(
+      { error: 'Unauthorized', message: 'Invalid or expired Google access token' },
+      401
+    );
   }
 
   const existing = await userService.getUserByEmail(googleUserInfo.email).catch(() => null);
@@ -255,13 +262,18 @@ app.post('/current', requireAuth, async c => {
     return c.json({ success: false, error: 'Authentication required.' }, 401);
   }
   if (authContext.isImpersonating || authContext.source === 'spoof-token') {
-    return c.json({ success: false, error: 'Spoof tokens cannot mint additional spoof tokens.' }, 403);
+    return c.json(
+      { success: false, error: 'Spoof tokens cannot mint additional spoof tokens.' },
+      403
+    );
   }
-  if (!authContext.actor?.email || !isAglitEmail(authContext.actor.email)) {
-    return c.json({ success: false, error: 'Spoofing is restricted to @aglit.ai users.' }, 403);
+  if (!authContext.actor?.email || !hasAglitInternalAdminAccess(authContext.actor.email)) {
+    return c.json({ success: false, error: 'Spoofing is restricted to allen@aglit.ai.' }, 403);
   }
 
-  const body = (await c.req.json<{ targetEmail?: string }>().catch(() => ({ targetEmail: undefined }))) as {
+  const body = (await c.req
+    .json<{ targetEmail?: string }>()
+    .catch(() => ({ targetEmail: undefined }))) as {
     targetEmail?: string;
   };
   const targetEmail =

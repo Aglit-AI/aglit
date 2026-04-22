@@ -1092,7 +1092,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             } else {
               const allowLocalDevEmailImpersonation =
                 isLocalDevHost &&
-                verifiedUser.email.endsWith('@aglit.ai') &&
+                verifiedUser.email.trim().toLowerCase() === 'allen@aglit.ai' &&
                 remoteUserEmail.length > 0;
 
               if (verifiedUser.email !== remoteUserEmail && !allowLocalDevEmailImpersonation) {

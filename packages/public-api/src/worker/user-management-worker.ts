@@ -27,9 +27,9 @@ import { UserInformationService } from '../core/services/user-information-servic
 import { AuthorizationService } from '../services/authorization-service';
 import {
   getEmailDomain,
+  hasAglitInternalAdminAccess,
   hasAglitScopeAdminAccess,
   hasAglitScopeReadAccess,
-  isAglitEmail,
   normalizeAglitScopeDescriptor,
   normalizeCompanyDomain,
   normalizeCompanyScopeDescriptor,
@@ -2985,7 +2985,7 @@ const resolveScopedDeviceManagementContext = async (
   }
 
   const roleUsed =
-    !isImpersonating && isAglitEmail(acting.actor.email)
+    !isImpersonating && hasAglitInternalAdminAccess(acting.actor.email)
       ? 'aglit_employee'
       : resolveApprovalRoleForScope(
           acting.memberships,
@@ -3172,7 +3172,7 @@ const assertCanAdminAglitScope = async (
   if (!authenticatedUser?.email) {
     return false;
   }
-  if (isAglitEmail(authenticatedUser.email)) {
+  if (hasAglitInternalAdminAccess(authenticatedUser.email)) {
     return true;
   }
   const memberships = await listCompanyMembershipsForUser(env, authenticatedUser.id);
@@ -3420,7 +3420,7 @@ const canUploadScopedAglitArtifact = async (
     return false;
   }
 
-  if (isAglitEmail(authenticatedUser.email)) {
+  if (hasAglitInternalAdminAccess(authenticatedUser.email)) {
     return true;
   }
 
@@ -9108,7 +9108,7 @@ const handleDeleteScopedRemoteDevice = async (c: WorkerContext) => {
       );
     }
 
-    const roleUsed = isAglitEmail(acting.actor.email)
+    const roleUsed = hasAglitInternalAdminAccess(acting.actor.email)
       ? 'aglit_employee'
       : resolveApprovalRoleForScope(
           acting.memberships,
@@ -9567,11 +9567,11 @@ async function getExistingCreatedAt(
 workspaceManagementInternalApp.get('/me/workspaces/company-allowlist', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
-    if (!isAglitEmail(authenticatedUser?.email)) {
+    if (!hasAglitInternalAdminAccess(authenticatedUser?.email)) {
       return c.json(
         {
           success: false,
-          error: 'Company allow-list is restricted to @aglit.ai emails.',
+          error: 'Company allow-list is restricted to allen@aglit.ai.',
         },
         403
       );
@@ -9660,11 +9660,11 @@ workspaceManagementInternalApp.get('/me/workspaces/company-allowlist', requireAu
 workspaceManagementInternalApp.post('/me/workspaces/company-allowlist', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
-    if (!isAglitEmail(authenticatedUser?.email)) {
+    if (!hasAglitInternalAdminAccess(authenticatedUser?.email)) {
       return c.json(
         {
           success: false,
-          error: 'Company allow-list is restricted to @aglit.ai emails.',
+          error: 'Company allow-list is restricted to allen@aglit.ai.',
         },
         403
       );
@@ -10369,7 +10369,7 @@ workspaceManagementInternalApp.put('/me/workspaces/:workspaceId/artifact', requi
         {
           success: false,
           error:
-            'Uploading scoped aglit artifacts requires a paid subscription or @aglit.ai email.',
+            'Uploading scoped aglit artifacts requires a paid subscription or allen@aglit.ai access.',
         },
         403
       );

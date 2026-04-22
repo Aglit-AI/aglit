@@ -28,6 +28,7 @@ import { typedApi } from '../../api/desktop-api';
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
+import { makeScopeBadge } from '../../components/ScopeBadge';
 import { DocsExamples } from '../../components/docs/DocsExamples';
 import {
   ActionConfig,
@@ -38,7 +39,6 @@ import {
   SearchListLayout,
 } from '../../components/layouts';
 import { getApiBaseUrl } from '../../config/api';
-import { makeScopeBadge } from '../../components/ScopeBadge';
 import { useAuth } from '../../hooks/useAuth';
 
 interface SessionListItem extends BaseListItem {
@@ -416,7 +416,9 @@ const DeviceRegistrationOverviewTab: React.FC<{
               {registration.scopeType ? (
                 <InfoRow label="Scope type" value={registration.scopeType} />
               ) : null}
-              {registration.scopeId ? <InfoRow label="Scope ID" value={registration.scopeId} /> : null}
+              {registration.scopeId ? (
+                <InfoRow label="Scope ID" value={registration.scopeId} />
+              ) : null}
               {registration.companyId ? (
                 <InfoRow label="Company" value={registration.companyId} />
               ) : null}
@@ -477,7 +479,9 @@ const formatRegistrationScopeLabel = (registration: RemoteDeviceRegistrationReco
   return registration.companyId || registration.scopeId || 'Company scope';
 };
 
-const buildDeviceRegistrationDescription = (registration: RemoteDeviceRegistrationRecord): string => {
+const buildDeviceRegistrationDescription = (
+  registration: RemoteDeviceRegistrationRecord
+): string => {
   const statusLabel = registration.enabled ? 'Enabled' : 'Disabled';
   if (registration.registrationType === 'personal') {
     return `Personal device registration · ${statusLabel}`;
@@ -499,7 +503,12 @@ const buildDeviceRegistrationTags = (
   }
 
   if (registration.scopeType === 'team') {
-    return [{ id: 'scope-team', name: makeScopeBadge('team', registration.teamId || registration.scopeId || 'Team') }];
+    return [
+      {
+        id: 'scope-team',
+        name: makeScopeBadge('team', registration.teamId || registration.scopeId || 'Team'),
+      },
+    ];
   }
   if (registration.scopeType === 'organization') {
     return [
@@ -648,7 +657,7 @@ export function SecuritySessionsPage() {
 
   const normalizedUserEmail =
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  const isAglitEmployee = normalizedUserEmail.endsWith('@aglit.ai');
+  const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
 
   const refreshRemoteDeviceRegistrations = useCallback(async () => {
     const response = await typedApi.call<RemoteDevicesResponse>({
@@ -888,8 +897,7 @@ export function SecuritySessionsPage() {
   );
 
   const canRegisterCompanyScope = useMemo(
-    () =>
-      isAglitEmployee || selectedCompanyRoles.some(role => role.role === 'company_admin'),
+    () => isAglitEmployee || selectedCompanyRoles.some(role => role.role === 'company_admin'),
     [isAglitEmployee, selectedCompanyRoles]
   );
 
@@ -955,7 +963,12 @@ export function SecuritySessionsPage() {
     return Array.from(directTeams.values())
       .filter(team => !scopeOrganizationId || team.organizationId === scopeOrganizationId)
       .sort((left, right) => left.teamId.localeCompare(right.teamId));
-  }, [companyOverview?.joinOptions?.teams, isAglitEmployee, scopeOrganizationId, selectedCompanyRoles]);
+  }, [
+    companyOverview?.joinOptions?.teams,
+    isAglitEmployee,
+    scopeOrganizationId,
+    selectedCompanyRoles,
+  ]);
 
   const availableScopeTypes = useMemo(() => {
     if (isAglitEmployee) {
@@ -972,7 +985,12 @@ export function SecuritySessionsPage() {
       result.push('team');
     }
     return result;
-  }, [allowedOrganizationIds.length, allowedTeamOptions.length, canRegisterCompanyScope, isAglitEmployee]);
+  }, [
+    allowedOrganizationIds.length,
+    allowedTeamOptions.length,
+    canRegisterCompanyScope,
+    isAglitEmployee,
+  ]);
 
   useEffect(() => {
     if (availableScopeTypes.length === 0) {
@@ -984,7 +1002,12 @@ export function SecuritySessionsPage() {
   }, [availableScopeTypes, scopeType]);
 
   useEffect(() => {
-    if (!isAglitEmployee && scopeType === 'organization' && !scopeOrganizationId && allowedOrganizationIds.length > 0) {
+    if (
+      !isAglitEmployee &&
+      scopeType === 'organization' &&
+      !scopeOrganizationId &&
+      allowedOrganizationIds.length > 0
+    ) {
       setScopeOrganizationId(allowedOrganizationIds[0]);
     }
     if (!isAglitEmployee && scopeType === 'team' && !scopeTeamId && allowedTeamOptions.length > 0) {
@@ -1011,10 +1034,10 @@ export function SecuritySessionsPage() {
     [deviceRegistrations, remoteUserAccessStatus?.deviceId]
   );
 
-  const allItems = useMemo<SecurityListItem[]>(() => [...sessions, ...currentDeviceShares], [
-    currentDeviceShares,
-    sessions,
-  ]);
+  const allItems = useMemo<SecurityListItem[]>(
+    () => [...sessions, ...currentDeviceShares],
+    [currentDeviceShares, sessions]
+  );
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -1439,8 +1462,7 @@ export function SecuritySessionsPage() {
         id: 'revoke-device-share',
         label: 'Revoke shared status',
         variant: 'secondary',
-        disabled:
-          revokingDeviceShareId !== null && revokingDeviceShareId !== selectedItem.id,
+        disabled: revokingDeviceShareId !== null && revokingDeviceShareId !== selectedItem.id,
         loading: revokingDeviceShareId === selectedItem.id,
         onClick: () => handleRevokeScopedDevice(selectedItem.registration),
       },
@@ -1562,7 +1584,8 @@ export function SecuritySessionsPage() {
           tabs={detailTabs}
           actions={detailActions}
           title={
-            selectedItem?.name ?? (activeFilter === 'devices' ? 'Device share' : t('security.sessions.session'))
+            selectedItem?.name ??
+            (activeFilter === 'devices' ? 'Device share' : t('security.sessions.session'))
           }
           titleIcon={sessionTitleIcon}
           subtitle={
@@ -1605,9 +1628,7 @@ export function SecuritySessionsPage() {
                 <InfoRow
                   label="Anywhere Access"
                   value={
-                    remoteUserAccessStatus?.tunnelUrl
-                      ? 'Enabled'
-                      : 'Enable Anywhere Access first'
+                    remoteUserAccessStatus?.tunnelUrl ? 'Enabled' : 'Enable Anywhere Access first'
                   }
                 />
               </div>

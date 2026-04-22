@@ -2540,7 +2540,7 @@ describe('User management auth routes', () => {
     expect(teamUpload.status).toBe(201);
   });
 
-  it('rejects scoped aglit artifact uploads for free non-employees and allows @aglit.ai employees', async () => {
+  it('rejects scoped aglit artifact uploads for free non-employees and allows allen@aglit.ai', async () => {
     const env = createEnv();
     await env.USER_REGISTRY.put(
       'aglit-company:meridian.ai',
@@ -2603,13 +2603,13 @@ describe('User management auth routes', () => {
 
     authState.bearerUser = {
       id: 'google-314',
-      email: 'employee@aglit.ai',
+      email: 'allen@aglit.ai',
       given_name: 'Employee',
       family_name: 'Aglit',
     };
     await putCompanyMembership(env, {
       userId: 'google_google-314',
-      userEmail: 'employee@aglit.ai',
+      userEmail: 'allen@aglit.ai',
       scopeType: 'company',
       scopeId: 'meridian.ai',
       companyId: 'meridian.ai',
@@ -3221,10 +3221,10 @@ describe('User management auth routes', () => {
     expect(effectivePayload.error).toContain('not authorized');
   });
 
-  it('allows company-scoped aglit reads for @aglit.ai users without scoped membership', async () => {
+  it('allows company-scoped aglit reads for allen@aglit.ai without scoped membership', async () => {
     authState.bearerUser = {
       id: 'google-302b',
-      email: 'staff@aglit.ai',
+      email: 'allen@aglit.ai',
       given_name: 'Staff',
       family_name: 'Aglit',
     };
@@ -3387,7 +3387,7 @@ describe('User management auth routes', () => {
   it('returns scoped aglit audit history with actor user id/email', async () => {
     authState.bearerUser = {
       id: 'google-304',
-      email: 'builder@aglit.ai',
+      email: 'allen@aglit.ai',
       given_name: 'Builder',
       family_name: 'Aglit',
     };
@@ -3468,15 +3468,15 @@ describe('User management auth routes', () => {
         entry =>
           typeof entry.actorUserId === 'string' &&
           entry.actorUserId.length > 0 &&
-          entry.actorEmail === 'builder@aglit.ai'
+          entry.actorEmail === 'allen@aglit.ai'
       )
     ).toBe(true);
   });
 
-  it('allows @aglit.ai employees to create company-scoped aglit references without scoped admin membership', async () => {
+  it('allows allen@aglit.ai to create company-scoped aglit references without scoped admin membership', async () => {
     authState.bearerUser = {
       id: 'google-304b',
-      email: 'support@aglit.ai',
+      email: 'allen@aglit.ai',
       given_name: 'Support',
       family_name: 'Aglit',
     };

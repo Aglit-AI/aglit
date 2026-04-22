@@ -31,7 +31,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     method: 'GET',
     path: '/members',
     authn: 'Bearer token via requireAuth.',
-    authz: 'Requires company access. `@aglit.ai` callers are allowed; non-members are denied.',
+    authz: 'Requires company access. `allen@aglit.ai` is allowlisted; non-members are denied.',
     coveredBy: ['company-management-worker.e2e.test.ts'],
   },
   {
@@ -57,7 +57,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/join-requests/pending',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Requires company access plus review entitlement. `company_admin` can review company-wide, `organization_admin` within their organization and descendant teams, `team_admin` within their exact team, `@aglit.ai` allowed.',
+      'Requires company access plus review entitlement. `company_admin` can review company-wide, `organization_admin` within their organization and descendant teams, `team_admin` within their exact team, `allen@aglit.ai` is allowlisted.',
     coveredBy: ['company-management-worker.e2e.test.ts'],
   },
   {
@@ -74,7 +74,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/join-requests/:requestId/approve',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Requires review entitlement for the target request. `company_admin` can approve company-wide, `organization_admin` within their organization and descendant teams, `team_admin` within their exact team, `@aglit.ai` allowed.',
+      'Requires review entitlement for the target request. `company_admin` can approve company-wide, `organization_admin` within their organization and descendant teams, `team_admin` within their exact team, `allen@aglit.ai` is allowlisted.',
     coveredBy: ['company-management-worker.e2e.test.ts'],
   },
   {
@@ -91,7 +91,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/memberships',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Membership writes are hierarchical: `company_admin` can manage within company, `organization_admin` can manage member/team_admin roles within their organization, `team_admin` can grant `member` within their exact team, `@aglit.ai` allowed.',
+      'Membership writes are hierarchical: `company_admin` can manage within company, `organization_admin` can manage member/team_admin roles within their organization, `team_admin` can grant `member` within their exact team, `allen@aglit.ai` is allowlisted.',
     coveredBy: ['company-management-worker.e2e.test.ts'],
   },
   {
@@ -149,7 +149,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/current',
     authn: 'Session cookie or Google bearer token via requireAuth.',
     authz:
-      'Only non-impersonating `@aglit.ai` employees may mint spoof tokens. Spoof-token callers are denied.',
+      'Only non-impersonating `allen@aglit.ai` may mint spoof tokens. Spoof-token callers are denied.',
     coveredBy: ['spoof-management-worker.e2e.test.ts'],
   },
   {
@@ -303,7 +303,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/devices/scoped',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+      'Requires scoped admin access for the resolved subject, with `allen@aglit.ai` bypass preserved via auth context.',
     coveredBy: ['remote-access.test.ts'],
   },
   {
@@ -312,7 +312,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/devices/scoped/scope',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+      'Requires scoped admin access for the resolved subject, with `allen@aglit.ai` bypass preserved via auth context.',
     coveredBy: ['remote-access.test.ts'],
   },
   {
@@ -321,7 +321,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/devices/scoped/scope/registrations',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+      'Requires scoped admin access for the resolved subject, with `allen@aglit.ai` bypass preserved via auth context.',
     coveredBy: ['remote-access.test.ts'],
   },
   {
@@ -330,7 +330,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/devices/scoped/scope',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+      'Requires scoped admin access for the resolved subject, with `allen@aglit.ai` bypass preserved via auth context.',
     coveredBy: ['remote-access.test.ts'],
   },
   {
@@ -339,7 +339,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/devices/scoped',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+      'Requires scoped admin access for the resolved subject, with `allen@aglit.ai` bypass preserved via auth context.',
     coveredBy: ['remote-access.test.ts'],
   },
   {
@@ -348,7 +348,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/devices/scoped/scope',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Requires scoped admin access for the resolved subject, with `@aglit.ai` actor bypass preserved via auth context.',
+      'Requires scoped admin access for the resolved subject, with `allen@aglit.ai` bypass preserved via auth context.',
     coveredBy: ['remote-access.test.ts'],
   },
   {
@@ -465,7 +465,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     method: 'GET',
     path: '/me/workspaces/company-allowlist',
     authn: 'Bearer token via requireAuth.',
-    authz: '`@aglit.ai` only.',
+    authz: '`allen@aglit.ai` only.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
@@ -473,7 +473,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     method: 'POST',
     path: '/me/workspaces/company-allowlist',
     authn: 'Bearer token via requireAuth.',
-    authz: '`@aglit.ai` only.',
+    authz: '`allen@aglit.ai` only.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
@@ -482,7 +482,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/workspaces',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Exact scoped read only. Company reads require exact company membership, organization reads exact organization membership, team reads exact team membership. `@aglit.ai` has read bypass.',
+      'Exact scoped read only. Company reads require exact company membership, organization reads exact organization membership, team reads exact team membership. `allen@aglit.ai` has read bypass.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
@@ -524,7 +524,8 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     method: 'GET',
     path: '/me/workspaces/:workspaceId/artifact',
     authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped read requirement as reference listing, with `@aglit.ai` read bypass.',
+    authz:
+      'Same exact scoped read requirement as reference listing, with `allen@aglit.ai` read bypass.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
@@ -532,7 +533,8 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     method: 'GET',
     path: '/me/workspaces/:workspaceId/history',
     authn: 'Bearer token via requireAuth.',
-    authz: 'Same exact scoped read requirement as reference listing, with `@aglit.ai` read bypass.',
+    authz:
+      'Same exact scoped read requirement as reference listing, with `allen@aglit.ai` read bypass.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
   {
@@ -549,7 +551,7 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/workspaces',
     authn: 'Bearer token via requireAuth.',
     authz:
-      'Effective reference resolution only for explicitly requested scopes the caller may read. Same exact scoped read rule as `/me/workspaces`, with `@aglit.ai` read bypass.',
+      'Effective reference resolution only for explicitly requested scopes the caller may read. Same exact scoped read rule as `/me/workspaces`, with `allen@aglit.ai` read bypass.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
   },
 ];

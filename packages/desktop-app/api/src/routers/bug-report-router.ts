@@ -20,6 +20,7 @@ export function createBugReportRouter(
   config?: BaseRouterConfig
 ) {
   const { bugReportService, storageManager } = deps;
+  const INTERNAL_BUG_REPORT_EMAIL = 'allen@aglit.ai';
 
   const baseRouter = new BaseRouter({
     ...config,
@@ -101,10 +102,10 @@ export function createBugReportRouter(
       }
 
       const userEmail = await resolveCurrentUserEmail();
-      if (!userEmail || !userEmail.toLowerCase().endsWith('@aglit.ai')) {
+      if (!userEmail || userEmail.toLowerCase() !== INTERNAL_BUG_REPORT_EMAIL) {
         return res.status(403).json({
           success: false,
-          error: 'Access restricted to @aglit.ai accounts.',
+          error: 'Access restricted to allen@aglit.ai.',
         });
       }
 

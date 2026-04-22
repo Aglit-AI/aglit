@@ -44,6 +44,10 @@ export type JoinRequestLike = {
   organizationId?: string;
 };
 
+export const AGLIT_INTERNAL_ADMIN_EMAILS = Object.freeze(['allen@aglit.ai'] as const);
+
+const AGLIT_INTERNAL_ADMIN_EMAIL_SET = new Set<string>(AGLIT_INTERNAL_ADMIN_EMAILS);
+
 const toHex = (bytes: ArrayBuffer): string =>
   Array.from(new Uint8Array(bytes))
     .map(byte => byte.toString(16).padStart(2, '0'))
@@ -54,6 +58,9 @@ export const isAglitEmail = (email: string | null | undefined): boolean =>
 
 export const normalizeEmail = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+export const hasAglitInternalAdminAccess = (email: string | null | undefined): boolean =>
+  AGLIT_INTERNAL_ADMIN_EMAIL_SET.has(normalizeEmail(email));
 
 export const getEmailDomain = (email: string | null | undefined): string | null => {
   if (typeof email !== 'string') {
@@ -247,7 +254,7 @@ export const canManageScopedMembership = (
     role: MemberRole;
   }
 ): boolean => {
-  if (isAglitEmail(actor.email)) {
+  if (hasAglitInternalAdminAccess(actor.email)) {
     return true;
   }
 
@@ -285,7 +292,7 @@ export const canReviewJoinRequest = (
   memberships: ScopeMembershipRecord[],
   request: JoinRequestLike
 ): boolean => {
-  if (isAglitEmail(actor.email)) {
+  if (hasAglitInternalAdminAccess(actor.email)) {
     return true;
   }
 
@@ -324,7 +331,7 @@ export const resolveJoinRequestApprovalRole = (
   memberships: ScopeMembershipRecord[],
   request: JoinRequestLike
 ): MemberRole | null => {
-  if (isAglitEmail(actor.email)) {
+  if (hasAglitInternalAdminAccess(actor.email)) {
     return 'company_admin';
   }
 
@@ -426,7 +433,7 @@ export const hasAglitScopeReadAccess = (
     return false;
   }
 
-  if (isAglitEmail(authenticatedUser.email)) {
+  if (hasAglitInternalAdminAccess(authenticatedUser.email)) {
     return true;
   }
 

@@ -1210,7 +1210,7 @@ export function WorkspacePage() {
     () => getEmailDomain(normalizedUserEmail),
     [normalizedUserEmail]
   );
-  const isAglitEmployee = normalizedUserEmail.endsWith('@aglit.ai');
+  const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
   const queryClient = useQueryClient();
   const toast = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -3039,7 +3039,7 @@ export function WorkspacePage() {
           <section className="space-y-2">
             <h3 className="text-base font-semibold text-white">Live vs Dev</h3>
             <p>
-              If the repository is cloned locally, Aglit employees and company, org, or team admins
+              If the repository is cloned locally, `allen@aglit.ai` and company, org, or team admins
               can switch the workspace between the published live version and the mapped dev clone.
             </p>
             <p>

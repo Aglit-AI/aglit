@@ -200,13 +200,15 @@ describe('company scope access service', () => {
       organizationId: 'org-meridian',
     };
 
-    expect(canReviewJoinRequest({ email: 'staff@aglit.ai' }, [], request)).toBe(true);
+    expect(canReviewJoinRequest({ email: 'allen@aglit.ai' }, [], request)).toBe(true);
+    expect(canReviewJoinRequest({ email: 'staff@aglit.ai' }, [], request)).toBe(false);
     expect(canReviewJoinRequest({ email: 'allen@aglit.ai' }, [orgAdmin], request)).toBe(true);
     expect(canReviewJoinRequest({ email: 'allen@aglit.ai' }, [teamMember], request)).toBe(false);
 
-    expect(resolveJoinRequestApprovalRole({ email: 'staff@aglit.ai' }, [], request)).toBe(
+    expect(resolveJoinRequestApprovalRole({ email: 'allen@aglit.ai' }, [], request)).toBe(
       'company_admin'
     );
+    expect(resolveJoinRequestApprovalRole({ email: 'staff@aglit.ai' }, [], request)).toBeNull();
     expect(resolveJoinRequestApprovalRole({ email: 'allen@aglit.ai' }, [orgAdmin], request)).toBe(
       'organization_admin'
     );
@@ -220,8 +222,11 @@ describe('company scope access service', () => {
     expect(resolveRequiredAglitAdminRole('organization')).toBe('organization_admin');
     expect(resolveRequiredAglitAdminRole('team')).toBe('team_admin');
 
-    expect(hasAglitScopeReadAccess({ email: 'staff@aglit.ai' }, [], 'team', 'team-alpha')).toBe(
+    expect(hasAglitScopeReadAccess({ email: 'allen@aglit.ai' }, [], 'team', 'team-alpha')).toBe(
       true
+    );
+    expect(hasAglitScopeReadAccess({ email: 'staff@aglit.ai' }, [], 'team', 'team-alpha')).toBe(
+      false
     );
 
     expect(

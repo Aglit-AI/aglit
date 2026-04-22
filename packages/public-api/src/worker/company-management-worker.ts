@@ -10,8 +10,8 @@ import {
   canManageScopedMembership,
   canReviewJoinRequest,
   getEmailDomain,
+  hasAglitInternalAdminAccess,
   hasCompanyScopeAccess,
-  isAglitEmail,
   normalizeCompanyDomain,
   normalizeCompanyScopeDescriptor,
   normalizeEmail,
@@ -357,7 +357,7 @@ const canAccessCompany = (
   if (!normalizedCompanyId) {
     return false;
   }
-  if (isAglitEmail(actor.email)) {
+  if (hasAglitInternalAdminAccess(actor.email)) {
     return true;
   }
 
@@ -867,7 +867,7 @@ app.get('/join-requests', requireAuth, async c => {
       )
       .sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt));
     const canReviewJoinRequests =
-      isAglitEmail(acting.subject.email) ||
+      hasAglitInternalAdminAccess(acting.subject.email) ||
       acting.memberships.some(
         membership =>
           normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId) &&
@@ -919,7 +919,7 @@ app.get('/join-requests/pending', requireAuth, async c => {
       return c.json({ success: false, error: 'Not authorized for this company.' }, 403);
     }
     const hasApprovalEntitlement =
-      isAglitEmail(acting.subject.email) ||
+      hasAglitInternalAdminAccess(acting.subject.email) ||
       acting.memberships.some(
         membership =>
           normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId) &&

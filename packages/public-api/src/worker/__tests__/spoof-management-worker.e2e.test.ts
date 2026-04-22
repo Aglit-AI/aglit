@@ -25,22 +25,20 @@ type MockGoogleUser = {
 const authState: {
   session: MockSession | null;
   bearerUser: MockGoogleUser | null;
-  spoofRecord:
-    | {
-        token: string;
-        record: {
-          actorUserId: string;
-          actorEmail: string;
-          actorSessionId?: string | null;
-          subjectUserId: string;
-          subjectEmail: string;
-          subjectFirstName?: string;
-          subjectLastName?: string;
-          subjectPicture?: string;
-          expiresAt: string;
-        };
-      }
-    | null;
+  spoofRecord: {
+    token: string;
+    record: {
+      actorUserId: string;
+      actorEmail: string;
+      actorSessionId?: string | null;
+      subjectUserId: string;
+      subjectEmail: string;
+      subjectFirstName?: string;
+      subjectLastName?: string;
+      subjectPicture?: string;
+      expiresAt: string;
+    };
+  } | null;
 } = {
   session: null,
   bearerUser: null,
@@ -199,11 +197,11 @@ describe('spoof-management-worker', () => {
     expect(mockAuthService.createSpoofToken).not.toHaveBeenCalled();
   });
 
-  it('allows spoof token minting only for @aglit.ai employees', async () => {
+  it('allows spoof token minting only for allen@aglit.ai', async () => {
     authState.session = {
       sessionId: 'session-123',
       userId: 'employee-123',
-      email: 'employee@aglit.ai',
+      email: 'allen@aglit.ai',
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
       isValid: true,
@@ -214,7 +212,7 @@ describe('spoof-management-worker', () => {
     await putUserRecord(env, {
       id: 'employee-123',
       userId: 'employee-public-123',
-      email: 'employee@aglit.ai',
+      email: 'allen@aglit.ai',
       firstName: 'Aglit',
       lastName: 'Employee',
     });
@@ -237,17 +235,17 @@ describe('spoof-management-worker', () => {
     expect(mockAuthService.createSpoofToken).toHaveBeenCalledWith(
       expect.objectContaining({
         actorUserId: 'employee-public-123',
-        actorEmail: 'employee@aglit.ai',
+        actorEmail: 'allen@aglit.ai',
         actorSessionId: 'session-123',
         subjectEmail: 'allen@aglit.ai',
       })
     );
   });
 
-  it('creates a bound actor session when an employee mints via bearer auth', async () => {
+  it('creates a bound actor session when allen@aglit.ai mints via bearer auth', async () => {
     authState.bearerUser = {
       id: 'google-employee',
-      email: 'employee@aglit.ai',
+      email: 'allen@aglit.ai',
       given_name: 'Aglit',
       family_name: 'Employee',
     };
@@ -256,7 +254,7 @@ describe('spoof-management-worker', () => {
     await putUserRecord(env, {
       id: 'employee-123',
       userId: 'employee-public-123',
-      email: 'employee@aglit.ai',
+      email: 'allen@aglit.ai',
     });
 
     const response = await app.request(
@@ -281,7 +279,7 @@ describe('spoof-management-worker', () => {
       token: 'aglit_spoof_existing',
       record: {
         actorUserId: 'employee-123',
-        actorEmail: 'employee@aglit.ai',
+        actorEmail: 'allen@aglit.ai',
         actorSessionId: 'session-123',
         subjectUserId: 'subject-123',
         subjectEmail: 'subject@example.com',
@@ -311,7 +309,7 @@ describe('spoof-management-worker', () => {
       token: 'aglit_spoof_existing',
       record: {
         actorUserId: 'employee-123',
-        actorEmail: 'employee@aglit.ai',
+        actorEmail: 'allen@aglit.ai',
         actorSessionId: 'session-123',
         subjectUserId: 'subject-123',
         subjectEmail: 'subject@example.com',

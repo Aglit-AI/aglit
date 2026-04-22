@@ -117,7 +117,7 @@ export const Sidebar = memo(function Sidebar({
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const normalizedUserEmail =
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  const isAglitEmployee = normalizedUserEmail.endsWith('@aglit.ai');
+  const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
   const [shouldMountRecentConversations, setShouldMountRecentConversations] = React.useState(
     () => !remoteScoped
   );

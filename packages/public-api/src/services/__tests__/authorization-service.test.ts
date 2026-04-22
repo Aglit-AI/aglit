@@ -57,7 +57,7 @@ describe('AuthorizationService', () => {
   it('invalidates spoof tokens when the actor session no longer exists', async () => {
     const { token } = await service.createSpoofToken({
       actorUserId: 'employee-1',
-      actorEmail: 'employee@aglit.ai',
+      actorEmail: 'allen@aglit.ai',
       actorSessionId: 'missing-session',
       subjectUserId: 'subject-1',
       subjectEmail: 'customer@example.com',
@@ -86,7 +86,7 @@ describe('AuthorizationService', () => {
       JSON.stringify({
         sessionId: 'session-employee',
         userId: 'employee-1',
-        email: 'employee@aglit.ai',
+        email: 'allen@aglit.ai',
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
         isValid: true,
@@ -96,14 +96,14 @@ describe('AuthorizationService', () => {
 
     const { token } = await service.createSpoofToken({
       actorUserId: 'employee-1',
-      actorEmail: 'employee@aglit.ai',
+      actorEmail: 'allen@aglit.ai',
       actorSessionId: 'session-employee',
       subjectUserId: 'subject-1',
       subjectEmail: 'customer@example.com',
     });
 
     const validated = await service.validateSpoofToken(token);
-    expect(validated?.actorEmail).toBe('employee@aglit.ai');
+    expect(validated?.actorEmail).toBe('allen@aglit.ai');
     expect(validated?.actorSessionId).toBe('session-employee');
   });
 

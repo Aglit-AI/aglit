@@ -153,10 +153,9 @@ export class DeviceRegistrationTool extends BaseTool {
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.createErrorResult(
-        `Device registration action "${action}" failed: ${message}`,
-        { windowId: 'system' }
-      );
+      return this.createErrorResult(`Device registration action "${action}" failed: ${message}`, {
+        windowId: 'system',
+      });
     }
   }
 
@@ -173,7 +172,7 @@ export class DeviceRegistrationTool extends BaseTool {
       (userResponse as { user?: { email?: string | null } } | null)?.user?.email ?? undefined
     );
     const normalizedUserEmail = userEmail?.toLowerCase();
-    const isAglitEmployee = normalizedUserEmail?.endsWith('@aglit.ai') === true;
+    const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
     const roles = Array.isArray((rolesResponse as { roles?: unknown[] })?.roles)
       ? ((rolesResponse as { roles: CompanyMembershipRow[] }).roles ?? [])
       : [];
@@ -209,12 +208,10 @@ export class DeviceRegistrationTool extends BaseTool {
         email: userEmail ?? null,
         isAglitEmployee,
       },
-      localDevice:
-        (localStatusResponse as { status?: unknown })?.status ??
-        null,
-      registrations:
-        ((registrationsResponse as { registrations?: RemoteDeviceRegistrationRecord[] })
-          ?.registrations ?? []) as RemoteDeviceRegistrationRecord[],
+      localDevice: (localStatusResponse as { status?: unknown })?.status ?? null,
+      registrations: ((
+        registrationsResponse as { registrations?: RemoteDeviceRegistrationRecord[] }
+      )?.registrations ?? []) as RemoteDeviceRegistrationRecord[],
       roles,
       manageableCompanyIds,
       companyOverviews,
@@ -234,15 +231,14 @@ export class DeviceRegistrationTool extends BaseTool {
       trimToUndefined(args.tunnelUrl)
         ? null
         : await this.requestJson('GET', '/system/remote-user-access');
-    const localStatus = (localStatusResponse as { status?: Record<string, unknown> } | null)?.status;
+    const localStatus = (localStatusResponse as { status?: Record<string, unknown> } | null)
+      ?.status;
     const deviceId = trimToUndefined(args.deviceId) || trimToUndefined(localStatus?.deviceId);
     const deviceName =
       trimToUndefined(args.deviceName) || trimToUndefined(localStatus?.deviceName) || 'This device';
     const tunnelUrl = trimToUndefined(args.tunnelUrl) || trimToUndefined(localStatus?.tunnelUrl);
     const enabled =
-      typeof args.enabled === 'boolean'
-        ? args.enabled
-        : localStatus?.enabled !== false;
+      typeof args.enabled === 'boolean' ? args.enabled : localStatus?.enabled !== false;
 
     if (!deviceId) {
       throw new Error('deviceId is required. Enable Anywhere Access locally or pass deviceId.');
@@ -281,7 +277,11 @@ export class DeviceRegistrationTool extends BaseTool {
     const teamId = trimToUndefined(args.teamId);
     const scopeId =
       trimToUndefined(args.scopeId) ||
-      (scopeType === 'company' ? companyId : scopeType === 'organization' ? organizationId : teamId);
+      (scopeType === 'company'
+        ? companyId
+        : scopeType === 'organization'
+          ? organizationId
+          : teamId);
 
     if (!companyId) {
       throw new Error('companyId is required for scoped device registration.');
@@ -473,7 +473,11 @@ export class DeviceRegistrationTool extends BaseTool {
             },
     });
 
-    if (payload && typeof payload === 'object' && (payload as { success?: boolean }).success === false) {
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      (payload as { success?: boolean }).success === false
+    ) {
       const message =
         (payload as { error?: string; message?: string }).error ||
         (payload as { error?: string; message?: string }).message ||

@@ -2058,10 +2058,10 @@ function MarketingHomePage() {
           <section className="mb-6 w-full max-w-2xl rounded-2xl border border-amber-300/35 bg-amber-400/12 p-4 text-left shadow-[0_20px_70px_rgba(120,53,15,0.18)]">
             <div className="flex flex-col gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-amber-100">Employee spoofing</h2>
+                <h2 className="text-sm font-semibold text-amber-100">Internal spoofing</h2>
                 <p className="mt-1 text-sm text-amber-50/80">
-                  Mint a spoof token for testing as another user. This is restricted to logged-in
-                  `@aglit.ai` employees.
+                  Mint a spoof token for testing as another user. This is restricted to
+                  `allen@aglit.ai`.
                 </p>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row">

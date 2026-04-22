@@ -5262,7 +5262,7 @@ function isAglitEmployeeEmail(email?: string): boolean {
   if (!normalized) {
     return false;
   }
-  return normalized.toLowerCase().endsWith(`@${AGLIT_COMPANY_DOMAIN}`);
+  return normalized.toLowerCase() === 'allen@aglit.ai';
 }
 
 function isDemoWorkspacePublisherEmail(email?: string): boolean {
@@ -7024,7 +7024,7 @@ export function createPackageResourcesRouter(
           const lower = message.toLowerCase();
           const status = lower.includes('sign in is required')
             ? 401
-            : lower.includes('restricted to @aglit.ai') ||
+            : lower.includes('restricted to allen@aglit.ai') ||
                 lower.includes('restricted to team-admin') ||
                 lower.includes('restricted to team admin')
               ? 403

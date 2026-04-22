@@ -515,7 +515,7 @@ function CompanyDevicesPageContent({
   const { user } = useAuth();
   const normalizedUserEmail =
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  const isAglitEmployee = normalizedUserEmail.endsWith('@aglit.ai');
+  const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
   const employeeOverrideEnabled = mode === 'admin-console' && isAglitEmployee;
 
   const [companyRoles, setCompanyRoles] = useState<CompanyMembershipRow[]>([]);

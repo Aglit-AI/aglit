@@ -6,6 +6,7 @@
 import type { User } from '@aglit-ai/types';
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { createHash, createHmac, randomBytes } from 'crypto';
+import { hasAglitInternalAdminAccess } from './company-scope-access-service';
 
 export interface AuthSession {
   sessionId: string;
@@ -1404,7 +1405,7 @@ export class AuthorizationService {
     try {
       const record = JSON.parse(data) as SpoofTokenRecord;
       const actorEmail = record.actorEmail.trim().toLowerCase();
-      if (!actorEmail.endsWith('@aglit.ai')) {
+      if (!hasAglitInternalAdminAccess(actorEmail)) {
         await this.invalidateSpoofToken(normalized);
         return null;
       }

@@ -852,7 +852,7 @@ export class UserOAuthRouter {
   }
 
   private isAglitEmployeeEmail(email: string | null | undefined): boolean {
-    return typeof email === 'string' && email.trim().toLowerCase().endsWith('@aglit.ai');
+    return typeof email === 'string' && email.trim().toLowerCase() === 'allen@aglit.ai';
   }
 
   private async getSpoofState(actorEmail?: string): Promise<SpoofState | null> {
@@ -2779,7 +2779,7 @@ export class UserOAuthRouter {
     if (!this.isAglitEmployeeEmail(session.user.email)) {
       return res
         .status(403)
-        .json({ success: false, error: 'Spoofing is restricted to @aglit.ai users.' });
+        .json({ success: false, error: 'Spoofing is restricted to allen@aglit.ai.' });
     }
 
     const targetEmail =
@@ -2842,7 +2842,7 @@ export class UserOAuthRouter {
       await this.setSpoofState(null);
       return res
         .status(403)
-        .json({ success: false, error: 'Spoofing is restricted to @aglit.ai users.' });
+        .json({ success: false, error: 'Spoofing is restricted to allen@aglit.ai.' });
     }
 
     const spoof = await this.getSpoofState(session.user.email);
