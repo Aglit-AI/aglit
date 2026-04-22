@@ -4,7 +4,10 @@ import { Hono } from 'hono';
 import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
 const SESSION_SYNC_PATH = `${REMOTE_ACCESS_PREFIXES.public}/session/sync`;
-import { applyRemoteChatRoutes } from '../remote-chat-proxy-worker';
+import {
+  applyRemoteChatRoutes,
+  materializeWorkspaceAccessPayloadForPublicRequest,
+} from '../remote-chat-proxy-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
 type MockSession = {
@@ -1365,6 +1368,71 @@ describe('Remote chat proxy session sync security', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('forwards apiKey when fetching workspace branding logos', async () => {
+    const env = createProdEnv();
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      expect(url).toContain(
+        '/remote-access/workspaces/api/system/package-resources/references/aglref_workspace123/icon'
+      );
+      expect(url).toContain('workspaceId=aglref_workspace123');
+      expect(url).toContain('deviceId=device-shared');
+      expect(url).toContain('apiKey=test-key-123');
+      const headers = new Headers(init?.headers ?? request?.headers ?? {});
+      expect(headers.get('x-api-key')).toBe('test-key-123');
+      return new Response('fake-image', {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://x.aglit.ai/api/workspace-branding/logo?workspaceId=aglref_workspace123&deviceId=device-shared&apiKey=test-key-123',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'image/png',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('image/png');
+      expect(await response.text()).toBe('fake-image');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('prefers builtin vanity branding logos over stale upstream workspace logo URLs', () => {
+    const payload = materializeWorkspaceAccessPayloadForPublicRequest(
+      {
+        workspaceId: 'aglref_workspace123',
+        companyId: 'x.ai',
+        companyName: 'xAI',
+        companyLogoUrl: 'https://www.x.ai/favicon.ico',
+      },
+      'aglref_workspace123',
+      'device-shared',
+      {
+        apiKey: 'test-key-123',
+        absoluteBrandingOrigin: 'https://app.aglit.ai',
+        vanitySubdomain: 'x',
+      }
+    );
+
+    expect(payload).toMatchObject({
+      workspaceId: 'aglref_workspace123',
+      companyId: 'x.ai',
+      companyName: 'xAI',
+      companyLogoUrl: 'https://x.ai/favicon.ico',
+    });
   });
 
   it('leaves workspace tool execution requests scoped by workspaceId and deviceId when the client omits agentId', async () => {

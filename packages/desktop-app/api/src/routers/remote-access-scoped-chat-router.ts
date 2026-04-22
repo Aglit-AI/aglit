@@ -110,6 +110,23 @@ const buildMainServerProxyHeaders = (
       headers[headerName] = value.trim();
     }
   }
+
+  const headerApiKey = req.get('x-api-key')?.trim();
+  if (headerApiKey) {
+    headers['x-api-key'] = headerApiKey;
+    return headers;
+  }
+
+  const query = req.query as Record<string, unknown> | undefined;
+  const queryApiKeyValue = Array.isArray(query?.apiKey)
+    ? query?.apiKey[0]
+    : Array.isArray(query?.api_key)
+      ? query?.api_key[0]
+      : (query?.apiKey ?? query?.api_key);
+  if (typeof queryApiKeyValue === 'string' && queryApiKeyValue.trim().length > 0) {
+    headers['x-api-key'] = queryApiKeyValue.trim();
+  }
+
   return headers;
 };
 
@@ -869,10 +886,7 @@ async function resolveSessionApiKey(
   const agentId = req.agentId!;
   let authMode: PublicChatAuthMode | null = null;
 
-  let apiKey: string | null =
-    typeof req.headers['x-api-key'] === 'string'
-      ? (req.headers['x-api-key'] as string).trim()
-      : null;
+  let apiKey: string | null = readRequestApiKey(req);
   let authenticatedEmail: string | null =
     typeof req.headers['x-aglit-user-email'] === 'string'
       ? (req.headers['x-aglit-user-email'] as string).trim().toLowerCase()
@@ -1015,9 +1029,10 @@ const resolvePublicEmailAccess = async (
   body?: unknown
 ): Promise<ResolvedPublicEmailAccess> => {
   const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
+  const requestedApiKey = readRequestApiKey(req, body);
   if (configuredAuthMode === 'email') {
     return {
-      authMode: 'email',
+      authMode: requestedApiKey ? 'api_key' : 'email',
       allowedEmailPatterns: normalizeAllowedEmailPatterns(chatConfig),
       referenceAccess: null,
     };
@@ -1049,7 +1064,7 @@ const resolvePublicEmailAccess = async (
   }
 
   return {
-    authMode: 'email',
+    authMode: requestedApiKey ? 'api_key' : 'email',
     allowedEmailPatterns,
     referenceAccess,
   };
@@ -1076,6 +1091,37 @@ const readTrimmedQueryString = (value: unknown): string | undefined => {
 
 const getTrimmedQueryParam = (req: RemoteAccessRequest, key: string): string | undefined =>
   readTrimmedQueryString(req.query?.[key]);
+
+const readRequestApiKey = (req: RemoteAccessRequest, body?: unknown): string | null => {
+  const headerApiKey =
+    typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
+  if (headerApiKey.length > 0) {
+    return headerApiKey;
+  }
+
+  const queryApiKey = getTrimmedQueryParam(req, 'apiKey') ?? getTrimmedQueryParam(req, 'api_key');
+  if (queryApiKey) {
+    req.headers['x-api-key'] = queryApiKey;
+    return queryApiKey;
+  }
+
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const bodyRecord = body as Record<string, unknown>;
+    const bodyApiKey =
+      (typeof bodyRecord.apiKey === 'string' && bodyRecord.apiKey.trim().length > 0
+        ? bodyRecord.apiKey.trim()
+        : '') ||
+      (typeof bodyRecord.api_key === 'string' && bodyRecord.api_key.trim().length > 0
+        ? bodyRecord.api_key.trim()
+        : '');
+    if (bodyApiKey.length > 0) {
+      req.headers['x-api-key'] = bodyApiKey;
+      return bodyApiKey;
+    }
+  }
+
+  return null;
+};
 
 const proxyPackageResourceBinary = async (
   req: Request,
@@ -1958,19 +2004,15 @@ export function createRemoteAccessScopedChatRouters(
         const cookieSessionId = getPublicChatSessionIdFromRequest(req);
 
         if (!cookieSessionId) {
-          const headerApiKey =
-            typeof req.headers['x-api-key'] === 'string' &&
-            req.headers['x-api-key'].trim().length > 0
-              ? req.headers['x-api-key'].trim()
-              : null;
-          if (headerApiKey) {
+          const requestApiKey = readRequestApiKey(req);
+          if (requestApiKey) {
             const validation = await validatePublicRuntimeApiKey(
               agentId,
-              headerApiKey,
+              requestApiKey,
               extractExpectedAglitReferenceId(req)
             );
             if (validation.isValid) {
-              const created = remoteAccessService.createPublicChatSession(agentId, headerApiKey, {
+              const created = remoteAccessService.createPublicChatSession(agentId, requestApiKey, {
                 cryptoEnabled: false,
                 aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
               });
@@ -1988,7 +2030,7 @@ export function createRemoteAccessScopedChatRouters(
                 },
                 {
                   authMode: 'api_key',
-                  apiKey: headerApiKey,
+                  apiKey: requestApiKey,
                   authenticatedEmail: null,
                   sessionId: created.sessionId,
                   keyHint: created.keyHint,

@@ -842,7 +842,22 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           .map(value => value.trim().toLowerCase())
           .filter(Boolean)
       : [];
-    const authMode = referenceAllowedPatterns.length > 0 ? 'email' : normalizeAuthMode(mapping);
+    const requestedApiKey =
+      (typeof req.headers['x-api-key'] === 'string' && req.headers['x-api-key'].trim()) ||
+      (typeof req.query?.apiKey === 'string' && req.query.apiKey.trim()) ||
+      (typeof req.query?.api_key === 'string' && req.query.api_key.trim()) ||
+      (Array.isArray(req.query?.apiKey) && typeof req.query.apiKey[0] === 'string'
+        ? req.query.apiKey[0].trim()
+        : '') ||
+      (Array.isArray(req.query?.api_key) && typeof req.query.api_key[0] === 'string'
+        ? req.query.api_key[0].trim()
+        : '');
+    const authMode =
+      requestedApiKey && requestedApiKey.length > 0
+        ? 'api_key'
+        : referenceAllowedPatterns.length > 0
+          ? 'email'
+          : normalizeAuthMode(mapping);
     const allowedPatterns =
       authMode === 'email'
         ? referenceAllowedPatterns.length > 0

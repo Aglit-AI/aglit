@@ -54,6 +54,12 @@ const mockRemoteAccessService = {
     sessionId: 'public-email-session-1',
     expiresAt: Date.parse('2099-01-01T00:00:00.000Z'),
   })),
+  createPublicChatSession: jest.fn(() => ({
+    sessionId: 'public-api-key-session-1',
+    expiresAt: Date.parse('2099-01-01T00:00:00.000Z'),
+    cryptoEnabled: false,
+    keyHint: 'hint-1',
+  })),
   createPublicChatSessionOwner: jest.fn(() => 'owner-token-1'),
   resolvePublicChatSessionAgentId: jest.fn(() => null),
   validatePublicChatSession: jest.fn(() => null),
@@ -116,7 +122,7 @@ jest.mock('./voice-subrouter.js', () => ({ addVoiceRoutes: jest.fn() }));
 jest.mock('./mimic-subrouter.js', () => ({ addMimicRoutes: jest.fn() }));
 
 jest.mock('../services/package/aglit-reference-api-key-service.js', () => ({
-  validateAgentOrAglitApiKey: jest.fn(async () => ({ isValid: true, aglitAccess: null })),
+  validateAgentOrAglitApiKey: jest.fn(async () => ({ valid: true, aglitAccess: null })),
   resolveAglitReferenceAccessByReferenceId: (...args: any[]) =>
     mockResolveAglitReferenceAccessByReferenceId(...args),
 }));
@@ -274,6 +280,40 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     expect(mockPublicApiInvoke).toHaveBeenNthCalledWith(1, '/auth/email/request-code', {
       email: 'person@anthropic.com',
     });
+  });
+
+  it('accepts a query apiKey for workspace auth even when workspace email patterns are configured', async () => {
+    mockLoadChatResources.mockResolvedValue({
+      chatConfig: {
+        authMode: 'api_key',
+        allowedEmailPatterns: [],
+      },
+      fullAgentConfig: null,
+    });
+    mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
+      workspaceId: 'ws_workspace_1',
+      slug: 'anthropic',
+      companyId: 'anthropic.com',
+      remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+    });
+
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    app.use('/api', apiRouter);
+
+    const authCheckResponse = await request(app).get(
+      '/api/chats/auth?workspaceId=ws_workspace_1&apiKey=sk_workspace_key'
+    );
+
+    expect(authCheckResponse.status).toBe(200);
+    expect(authCheckResponse.body).toEqual(
+      expect.objectContaining({
+        authenticated: true,
+        authMode: 'api_key',
+        sessionId: expect.any(String),
+      })
+    );
   });
 
   it('accepts publicChatSessionId from the query on workspace auth checks', async () => {

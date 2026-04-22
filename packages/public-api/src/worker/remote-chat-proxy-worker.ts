@@ -332,10 +332,13 @@ const BUILTIN_COMPANY_BY_SUBDOMAIN_TOKEN = (() => {
       lookup.set(token, entry);
     }
   }
-  lookup.set('xai', {
+  const xaiEntry = {
     companyId: 'x.ai',
     companyName: 'xAI',
-  });
+    companyLogoUrl: 'https://x.ai/favicon.ico',
+  };
+  lookup.set('xai', xaiEntry);
+  lookup.set('x', xaiEntry);
   return lookup;
 })();
 
@@ -792,22 +795,45 @@ const normalizeRemoteAccessAllowedEmailPatterns = (
 
   return Array.from(unique);
 };
-const buildDirectWorkspaceIconUrl = (workspaceId: string, deviceId: string): string => {
+const buildDirectWorkspaceIconUrl = (
+  workspaceId: string,
+  deviceId: string,
+  apiKey?: string | null
+): string => {
   const normalizedWorkspaceId = workspaceId.trim();
   const normalizedDeviceId = deviceId.trim();
   const search = new URLSearchParams({
     workspaceId: normalizedWorkspaceId,
     deviceId: normalizedDeviceId,
   });
+  const normalizedApiKey = trimOptionalString(apiKey);
+  if (normalizedApiKey) {
+    search.set('apiKey', normalizedApiKey);
+  }
   return `/remote-access/workspaces/api/system/package-resources/references/${encodeURIComponent(
     normalizedWorkspaceId
   )}/icon?${search.toString()}`;
+};
+
+const readApiKeyFromRequest = (request: Request | null | undefined): string | null => {
+  if (!request) {
+    return null;
+  }
+  const requestUrl = new URL(request.url);
+  return (
+    request.headers.get('x-api-key')?.trim() ||
+    requestUrl.searchParams.get('apiKey')?.trim() ||
+    requestUrl.searchParams.get('api_key')?.trim() ||
+    null
+  );
 };
 
 const buildRequestScopedWorkspaceAccessPayload = (params: {
   workspaceId: string;
   deviceId?: string | null;
   vanitySubdomain?: string | null;
+  apiKey?: string | null;
+  absoluteBrandingOrigin?: string | null;
 }): Record<string, unknown> | null => {
   const workspaceId = trimOptionalString(params.workspaceId);
   if (!workspaceId) {
@@ -838,35 +864,74 @@ const buildRequestScopedWorkspaceAccessPayload = (params: {
           ),
         }
       : {}),
-    ...(normalizedDeviceId
-      ? { companyLogoUrl: buildWorkspaceBrandingLogoUrl(workspaceId, normalizedDeviceId) }
-      : {}),
+    ...(builtinCompany?.companyLogoUrl
+      ? { companyLogoUrl: builtinCompany.companyLogoUrl }
+      : normalizedDeviceId
+        ? {
+            companyLogoUrl: buildWorkspaceBrandingLogoUrl(workspaceId, {
+              deviceId: normalizedDeviceId,
+              apiKey: params.apiKey,
+              absoluteOrigin: params.absoluteBrandingOrigin,
+            }),
+          }
+        : {}),
   };
 };
 
-const WORKSPACE_BRANDING_LOGO_PATH = '/remote-access/workspace-branding/logo';
+const WORKSPACE_BRANDING_LOGO_PATH = '/api/workspace-branding/logo';
+const LEGACY_WORKSPACE_BRANDING_LOGO_PATH = '/workspace-branding/logo';
+const LEGACY_REMOTE_ACCESS_WORKSPACE_BRANDING_LOGO_PATH = '/remote-access/workspace-branding/logo';
 const WORKSPACE_BRANDING_CACHE_CONTROL =
   'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800';
 const WORKSPACE_BOOTSTRAP_RETRY_DELAYS_MS = [400, 900, 1500];
 
-const buildWorkspaceBrandingLogoUrl = (workspaceId: string, deviceId?: string | null): string => {
+const buildWorkspaceBrandingLogoUrl = (
+  workspaceId: string,
+  params: {
+    deviceId?: string | null;
+    apiKey?: string | null;
+    absoluteOrigin?: string | null;
+  } = {}
+): string => {
   const search = new URLSearchParams({
     workspaceId: workspaceId.trim(),
   });
-  const normalizedDeviceId = trimOptionalString(deviceId);
+  const normalizedDeviceId = trimOptionalString(params.deviceId);
   if (normalizedDeviceId) {
     search.set('deviceId', normalizedDeviceId);
   }
-  return `${WORKSPACE_BRANDING_LOGO_PATH}?${search.toString()}`;
+  const normalizedApiKey = trimOptionalString(params.apiKey);
+  if (normalizedApiKey) {
+    search.set('apiKey', normalizedApiKey);
+  }
+  const relativePath = `${WORKSPACE_BRANDING_LOGO_PATH}?${search.toString()}`;
+  const absoluteOrigin = trimOptionalString(params.absoluteOrigin);
+  return absoluteOrigin ? `${absoluteOrigin.replace(/\/$/, '')}${relativePath}` : relativePath;
 };
 
-const materializeWorkspaceAccessPayloadForPublicRequest = (
+export const materializeWorkspaceAccessPayloadForPublicRequest = (
   payload: Record<string, unknown> | null,
   workspaceId: string | null,
-  deviceId?: string | null
+  deviceId?: string | null,
+  params: {
+    apiKey?: string | null;
+    absoluteBrandingOrigin?: string | null;
+    vanitySubdomain?: string | null;
+  } = {}
 ): Record<string, unknown> | null => {
   if (!payload || !workspaceId) {
     return payload;
+  }
+
+  const builtinCompany =
+    params.vanitySubdomain && params.vanitySubdomain !== 'app'
+      ? resolveBuiltinCompanyBySubdomain(params.vanitySubdomain)
+      : null;
+  if (builtinCompany?.companyLogoUrl) {
+    return {
+      ...payload,
+      companyLogoUrl: builtinCompany.companyLogoUrl,
+    };
   }
 
   const rawCompanyLogoUrl = trimOptionalString(payload.companyLogoUrl);
@@ -874,9 +939,17 @@ const materializeWorkspaceAccessPayloadForPublicRequest = (
     return payload;
   }
 
+  if (/^https?:\/\//i.test(rawCompanyLogoUrl)) {
+    return payload;
+  }
+
   return {
     ...payload,
-    companyLogoUrl: buildWorkspaceBrandingLogoUrl(workspaceId, deviceId),
+    companyLogoUrl: buildWorkspaceBrandingLogoUrl(workspaceId, {
+      deviceId,
+      apiKey: params.apiKey,
+      absoluteOrigin: params.absoluteBrandingOrigin,
+    }),
   };
 };
 
@@ -1418,6 +1491,11 @@ const mergeWorkspaceAccessPayload = (
     if (!hasMeaningfulValue && key in fallbackPayload) {
       merged[key] = fallbackPayload[key];
     }
+  }
+  const fallbackCompanyLogoUrl =
+    typeof fallbackPayload.companyLogoUrl === 'string' ? fallbackPayload.companyLogoUrl.trim() : '';
+  if (fallbackCompanyLogoUrl) {
+    merged.companyLogoUrl = fallbackCompanyLogoUrl;
   }
   return merged;
 };
@@ -4115,18 +4193,29 @@ const serveStaticChatPage = async (
     url.hostname.trim().toLowerCase().endsWith('.aglit.ai');
   const apiBaseUrl = isDev ? apiPath : url.origin.replace(/\/$/, '') + apiPath;
   const workspaceId = url.searchParams.get('workspaceId');
+  const requestApiKey = readApiKeyFromRequest(c.req.raw);
   const vanitySubdomain =
     scope === 'workspace' && isVanityWorkspaceHost ? url.hostname.trim().split('.')[0] : null;
+  const absoluteBrandingOrigin = isVanityWorkspaceHost
+    ? getAppBaseUrl(env).replace(/\/$/, '')
+    : null;
   let publishedWorkspaceAccessPayload = materializeWorkspaceAccessPayloadForPublicRequest(
     scope === 'workspace' && workspaceId
       ? buildRequestScopedWorkspaceAccessPayload({
           workspaceId,
           deviceId,
           vanitySubdomain,
+          apiKey: requestApiKey,
+          absoluteBrandingOrigin,
         })
       : null,
     workspaceId,
-    deviceId
+    deviceId,
+    {
+      apiKey: requestApiKey,
+      absoluteBrandingOrigin,
+      vanitySubdomain,
+    }
   );
   if (scope === 'workspace' && workspaceId) {
     const bootstrapResources = await loadWorkspaceBootstrapResourcesForPublicRequest(
@@ -4269,6 +4358,7 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
   const url = new URL(c.req.url);
   const workspaceId = url.searchParams.get('workspaceId')?.trim() || '';
   const deviceId = url.searchParams.get('deviceId')?.trim() || '';
+  const apiKey = readApiKeyFromRequest(c.req.raw);
   if (!workspaceId) {
     return c.json({ error: 'workspaceId is required' }, 400);
   }
@@ -4278,12 +4368,13 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
 
   let upstream: Response;
   const iconUrl = new URL(
-    `${getAppBaseUrl(env).replace(/\/$/, '')}${buildDirectWorkspaceIconUrl(workspaceId, deviceId)}`
+    `${getAppBaseUrl(env).replace(/\/$/, '')}${buildDirectWorkspaceIconUrl(workspaceId, deviceId, apiKey)}`
   );
   try {
     upstream = await fetch(iconUrl.toString(), {
       headers: {
         Accept: 'image/*,*/*;q=0.8',
+        ...(apiKey ? { 'x-api-key': apiKey } : {}),
       },
       cf: {
         cacheEverything: true,
@@ -4604,9 +4695,22 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         workspaceId: requestedWorkspaceId,
         deviceId: requestedDeviceId,
         vanitySubdomain,
+        apiKey: readApiKeyFromRequest(c.req.raw),
+        absoluteBrandingOrigin:
+          requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+            ? getAppBaseUrl(env).replace(/\/$/, '')
+            : null,
       }),
       requestedWorkspaceId,
-      requestedDeviceId
+      requestedDeviceId,
+      {
+        apiKey: readApiKeyFromRequest(c.req.raw),
+        absoluteBrandingOrigin:
+          requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+            ? getAppBaseUrl(env).replace(/\/$/, '')
+            : null,
+        vanitySubdomain,
+      }
     );
     const bootstrapResources = await loadWorkspaceBootstrapResourcesForPublicRequest(
       url,
@@ -6122,6 +6226,11 @@ export function applyRemoteChatRoutes(
   targetApp.options('/session-live-streams/*', handleRemoteAccessOptions as any);
 
   targetApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest as any);
+  targetApp.get(LEGACY_WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest as any);
+  targetApp.get(
+    LEGACY_REMOTE_ACCESS_WORKSPACE_BRANDING_LOGO_PATH,
+    handleWorkspaceBrandingLogoRequest as any
+  );
   targetApp.all('/remote-access', handleChatRequest as any);
   targetApp.all('/remote-access/*', handleChatRequest as any);
   targetApp.all('/chat', handleChatRequest as any);
