@@ -1986,6 +1986,19 @@ export class WindowRecordingService {
           );
         }
       } catch (retryError) {
+        if (process.platform === 'darwin') {
+          console.warn(
+            '[WindowRecordingService] ScreenCaptureKit window capture failed; falling back to desktopCapturer:',
+            retryError
+          );
+          return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
+            windowInfo,
+            format,
+            quality,
+            width,
+            height
+          );
+        }
         if (process.platform === 'win32') {
           console.warn(
             '[WindowRecordingService] Native window capture failed; using Windows bounds fallback:',
@@ -2119,8 +2132,22 @@ export class WindowRecordingService {
         '⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...'
       );
       if (process.platform === 'darwin') {
-        await this.restartScreenCaptureHelper();
-        return await captureDisplayViaScreenCaptureKit(20000, true);
+        try {
+          await this.restartScreenCaptureHelper();
+          return await captureDisplayViaScreenCaptureKit(20000, true);
+        } catch (retryError) {
+          console.warn(
+            '[WindowRecordingService] ScreenCaptureKit display capture failed; falling back to desktopCapturer:',
+            retryError
+          );
+          return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
+            displayId,
+            format,
+            quality,
+            width,
+            height
+          );
+        }
       }
       return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
         displayId,

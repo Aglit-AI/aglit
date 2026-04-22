@@ -66,6 +66,9 @@ export interface SCKListWindowsResult {
 
 type HelperResponse =
   | {
+      type: 'ready';
+    }
+  | {
       type: 'result';
       requestId: string;
       format: 'png';
@@ -91,9 +94,12 @@ type HelperResponse =
     };
 
 export class ScreenCaptureKitWorker {
+  private static readonly HELPER_READY_TIMEOUT_MS = 30000;
+
   private helperPath: string | null = null;
   private child: ChildProcessWithoutNullStreams | null = null;
   private rl: readline.Interface | null = null;
+  private stderrRl: readline.Interface | null = null;
   private pendingRequests = new Map<
     string,
     | {
@@ -121,6 +127,7 @@ export class ScreenCaptureKitWorker {
   private startPromise: Promise<void> | null = null;
   private helperStartMs: number | null = null;
   private helperReadyLogged = false;
+  private helperReady = false;
   private isDisposing = false;
   private captureQueue: Promise<void> = Promise.resolve();
   private restartPromise: Promise<void> | null = null;
@@ -398,10 +405,16 @@ export class ScreenCaptureKitWorker {
   async dispose(): Promise<void> {
     this.isDisposing = true;
     this.startPromise = null;
+    this.helperReady = false;
     if (this.rl) {
       this.rl.removeAllListeners();
       this.rl.close();
       this.rl = null;
+    }
+    if (this.stderrRl) {
+      this.stderrRl.removeAllListeners();
+      this.stderrRl.close();
+      this.stderrRl = null;
     }
     this.rejectAllPending(new Error('Screen capture helper disposed'));
 
@@ -442,7 +455,7 @@ export class ScreenCaptureKitWorker {
   }
 
   private async ensureProcess(): Promise<void> {
-    if (this.child && !this.child.killed) {
+    if (this.child && !this.child.killed && this.helperReady) {
       return;
     }
     if (this.isDisposing) {
@@ -484,6 +497,7 @@ export class ScreenCaptureKitWorker {
         this.child = child;
         this.helperStartMs = spawnStartMs;
         this.helperReadyLogged = false;
+        this.helperReady = false;
         debugLog('Helper spawned', { pid: child.pid });
         if (child.stdin?.setDefaultEncoding) {
           child.stdin.setDefaultEncoding('utf8');
@@ -498,11 +512,21 @@ export class ScreenCaptureKitWorker {
           this.handleHelperLine(line);
         });
 
-        child.stderr?.on('data', chunk => {
-          const text = chunk?.toString?.();
-          if (text && text.trim().length > 0) {
-            console.warn('[ScreenCaptureKitWorker] helper stderr:', text.trim());
+        const stderrRl = readline.createInterface({ input: child.stderr });
+        this.stderrRl = stderrRl;
+        stderrRl.on('line', line => {
+          const text = line?.trim();
+          if (!text) {
+            return;
           }
+          if (
+            text.includes('Warmup completed') ||
+            text.includes('Received capture request') ||
+            text.includes('Received list_windows request')
+          ) {
+            this.markHelperReady(text);
+          }
+          console.warn('[ScreenCaptureKitWorker] helper stderr:', text);
         });
 
         child.once('error', error => {
@@ -526,7 +550,36 @@ export class ScreenCaptureKitWorker {
           console.log(
             `⏱️ [ScreenCaptureKitWorker] Helper spawned in ${elapsedMs}ms (pid=${child.pid})`
           );
-          resolve();
+          const readyTimer = setTimeout(() => {
+            reject(
+              new Error(
+                `Screen capture helper failed to become ready within ${ScreenCaptureKitWorker.HELPER_READY_TIMEOUT_MS}ms`
+              )
+            );
+            void this.scheduleRestartAfterTimeout();
+          }, ScreenCaptureKitWorker.HELPER_READY_TIMEOUT_MS);
+          readyTimer.unref?.();
+
+          const waitUntilReady = async (): Promise<void> => {
+            try {
+              while (true) {
+                if (this.child !== child || child.killed) {
+                  throw new Error('Screen capture helper exited before becoming ready');
+                }
+                if (this.helperReady) {
+                  clearTimeout(readyTimer);
+                  resolve();
+                  return;
+                }
+                await new Promise<void>(resume => setTimeout(resume, 50));
+              }
+            } catch (error) {
+              clearTimeout(readyTimer);
+              reject(error instanceof Error ? error : new Error(String(error)));
+            }
+          };
+
+          void waitUntilReady();
         });
       } catch (error) {
         reject(error);
@@ -547,6 +600,11 @@ export class ScreenCaptureKitWorker {
       if (SCK_DEBUG) {
         debugLog('Unparsed helper output', line.slice(0, 400));
       }
+      return;
+    }
+
+    if (parsed.type === 'ready') {
+      this.markHelperReady('ready');
       return;
     }
 
@@ -743,8 +801,14 @@ export class ScreenCaptureKitWorker {
       this.rl.close();
       this.rl = null;
     }
+    if (this.stderrRl) {
+      this.stderrRl.removeAllListeners();
+      this.stderrRl.close();
+      this.stderrRl = null;
+    }
 
     this.startPromise = null;
+    this.helperReady = false;
     const error =
       processError ??
       new Error('Screen capture helper exited unexpectedly. Restarting helper on next capture.');
@@ -755,5 +819,13 @@ export class ScreenCaptureKitWorker {
       this.child = null;
     }
     debugLog('Helper process exited', processError ? processError.message : 'unknown');
+  }
+
+  private markHelperReady(source: string): void {
+    if (this.helperReady) {
+      return;
+    }
+    this.helperReady = true;
+    debugLog('Helper ready', source);
   }
 }

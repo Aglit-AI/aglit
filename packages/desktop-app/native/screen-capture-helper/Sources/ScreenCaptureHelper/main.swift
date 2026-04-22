@@ -85,6 +85,10 @@ struct AckResponse: Encodable {
     let requestId: String
 }
 
+struct ReadyResponse: Encodable {
+    let type: String = "ready"
+}
+
 struct ErrorResponse: Encodable {
     let type: String = "error"
     let requestId: String
@@ -589,6 +593,15 @@ final class ScreenCaptureHelper {
         }
     }
 
+    func writeReady() {
+        do {
+            try write(ReadyResponse())
+        } catch {
+            let stderrMessage = "[ScreenCaptureHelper] Failed to emit ready signal: \(error.localizedDescription)\n"
+            FileHandle.standardError.write(Data(stderrMessage.utf8))
+        }
+    }
+
     private func handle(line: String) async {
         guard let data = line.data(using: .utf8) else {
             writeError(message: "Invalid UTF-8 input", requestId: "unknown")
@@ -994,13 +1007,13 @@ struct ScreenCaptureHelperMain {
             }
             parentSource.resume()
 
-            // Pre-warm content cache SYNCHRONOUSLY before accepting commands
-            // This ensures SCShareableContent.current completes before Node sends requests,
-            // preventing the first capture from timing out due to slow enumeration
-            let warmupStart = CFAbsoluteTimeGetCurrent()
-            await helper.warmup()
-            let warmupDuration = CFAbsoluteTimeGetCurrent() - warmupStart
-            FileHandle.standardError.write("[ScreenCaptureHelper] Warmup completed in \(String(format: "%.2f", warmupDuration))s\n".data(using: .utf8)!)
+            helper.writeReady()
+            Task(priority: .utility) {
+                let warmupStart = CFAbsoluteTimeGetCurrent()
+                await helper.warmup()
+                let warmupDuration = CFAbsoluteTimeGetCurrent() - warmupStart
+                FileHandle.standardError.write("[ScreenCaptureHelper] Warmup completed in \(String(format: "%.2f", warmupDuration))s\n".data(using: .utf8)!)
+            }
             await helper.run()
         } else {
             let errorMessage = "ScreenCaptureKit requires macOS 13 or newer."
