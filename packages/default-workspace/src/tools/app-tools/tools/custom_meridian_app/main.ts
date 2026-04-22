@@ -133,6 +133,37 @@ type ListedBrowserSession = {
   runtime?: string;
 };
 
+type MeridianBrowserSessionMatch = ListedBrowserSession & {
+  tabId?: number;
+};
+
+const extractBrowserSessionId = (value: unknown): string | undefined => {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  const metaSessionId =
+    record._meta && typeof record._meta === 'object'
+      ? parseString((record._meta as Record<string, unknown>).sessionId)
+      : undefined;
+  if (metaSessionId) {
+    return metaSessionId;
+  }
+  const directSessionId = parseString(record.sessionId);
+  if (directSessionId) {
+    return directSessionId;
+  }
+  const content = Array.isArray(record.content) ? record.content : [];
+  for (const item of content) {
+    if (!item || typeof item !== 'object') continue;
+    const text = parseString((item as Record<string, unknown>).text);
+    if (!text) continue;
+    const match = text.match(/"sessionId"\s*:\s*"([^"]+)"/);
+    if (match?.[1]) {
+      return match[1];
+    }
+  }
+  return undefined;
+};
+
 type MeridianComposerTarget = {
   frameUrlIncludes: string;
   textareaSelector: string;
@@ -1692,9 +1723,60 @@ const resolveMeridianDebuggerTab = (
   };
 };
 
+const resolveExistingMeridianBrowserTabId = async (
+  sessionId: string,
+  windowId: string
+): Promise<number | undefined> => {
+  try {
+    const tabsResult = await runBrowserTool(
+      {
+        action: 'list_tabs',
+        windowId,
+        includeAllWindows: false,
+      },
+      'Resolve the active Meridian debugger tab for the attached browser session',
+      sessionId
+    );
+    const tabs = extractBrowserTabs(tabsResult);
+    return resolveMeridianDebuggerTab(tabs).tabId;
+  } catch {
+    return undefined;
+  }
+};
+
+const attachMeridianBrowserSession = async (
+  windowId: string
+): Promise<MeridianBrowserSessionMatch | undefined> => {
+  try {
+    const attachResult = await runBrowserTool(
+      {
+        action: 'attach_debugger',
+        runtime: 'electron-automation',
+        windowId,
+      },
+      'Attach a debugger-backed browser session to the Meridian Electron window',
+      undefined,
+      true
+    );
+    const sessionId = extractBrowserSessionId(attachResult);
+    if (!sessionId) {
+      return undefined;
+    }
+    const tabId = await resolveExistingMeridianBrowserTabId(sessionId, windowId);
+    return {
+      sessionId,
+      windowId,
+      runtime: 'electron-automation',
+      tabId,
+    };
+  } catch {
+    return undefined;
+  }
+};
+
 const findExistingMeridianBrowserSession = async (
   windowId: string
-): Promise<ListedBrowserSession | undefined> => {
+): Promise<MeridianBrowserSessionMatch | undefined> => {
   try {
     const listResult = await runBrowserTool(
       { action: 'list' },
@@ -1711,7 +1793,13 @@ const findExistingMeridianBrowserSession = async (
       console.error(
         `[custom_meridian_app] Reusing Meridian electron automation session ${exactMatch.sessionId} for window ${windowId}`
       );
-      return exactMatch;
+      const tabId = exactMatch.sessionId
+        ? await resolveExistingMeridianBrowserTabId(exactMatch.sessionId, windowId)
+        : undefined;
+      return {
+        ...exactMatch,
+        tabId,
+      };
     }
     const ignoredMeridianBrowserSessions = sessions.filter(session => {
       const normalizedTitle = String(session.title || '').toLowerCase();
@@ -1751,13 +1839,16 @@ const resolveMeridianBrowserSession = async (
   console.warn(
     `[custom_meridian_app] resolveMeridianBrowserSession direct-electron path: input=${parseString(input.windowId) || 'none'} open=${parseString(openResult.windowId) || 'none'} resolved=${requestedWindowId}`
   );
-  await focusMeridianWindow(requestedWindowId).catch(() => undefined);
-  const existingSession = await findExistingMeridianBrowserSession(requestedWindowId).catch(
-    () => undefined
-  );
+  // Prefer attaching directly to the known Meridian window first. Listing existing browser
+  // sessions is a slower path and has been a source of live-task hangs on SSH when the browser
+  // lane is already contended.
+  const attachedSession =
+    (await attachMeridianBrowserSession(requestedWindowId).catch(() => undefined)) ||
+    (await findExistingMeridianBrowserSession(requestedWindowId).catch(() => undefined));
   return {
     windowId: requestedWindowId,
-    browserSessionId: existingSession?.sessionId,
+    browserSessionId: attachedSession?.sessionId,
+    tabId: attachedSession?.tabId,
     browserTargetWindowId: requestedWindowId,
   };
 };
