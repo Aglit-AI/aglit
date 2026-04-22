@@ -1247,6 +1247,7 @@ export class ChatTool extends ChatInvocationTool {
       resolveFinal = resolve;
     });
     let settleTimeoutId: NodeJS.Timeout | null = null;
+    let deferredStopMessage: string | undefined;
 
     const tryResolveFromAssistantMessage = () => {
       if (finalMessage || !lastAssistantMessage) {
@@ -1277,7 +1278,7 @@ export class ChatTool extends ChatInvocationTool {
       return true;
     };
 
-    const scheduleAssistantMessageSettleCheck = () => {
+    const scheduleAssistantMessageSettleCheck = (delayMs: number = 250) => {
       if (settleTimeoutId) {
         clearTimeout(settleTimeoutId);
       }
@@ -1286,8 +1287,14 @@ export class ChatTool extends ChatInvocationTool {
         if (tryResolveFromAssistantMessage()) {
           return;
         }
-        tryResolveFromTimeline();
-      }, 250);
+        if (tryResolveFromTimeline()) {
+          return;
+        }
+        if (!finalMessage && !lastAssistantMessage && deferredStopMessage) {
+          lastAssistantMessage = deferredStopMessage;
+          resolveFinal?.();
+        }
+      }, delayMs);
     };
 
     const subscriber = (
@@ -1322,9 +1329,16 @@ export class ChatTool extends ChatInvocationTool {
                 ? (event as { reason?: string }).reason
                 : undefined;
         if (!finalMessage && !lastAssistantMessage && eventMessage) {
-          lastAssistantMessage = eventMessage;
+          deferredStopMessage = eventMessage;
         }
-        resolveFinal?.();
+        if (finalMessage || lastAssistantMessage) {
+          resolveFinal?.();
+          return;
+        }
+        // Some providers emit session_stop just before the final assistant message is
+        // persisted. Give the timeline a short grace period before falling back to the
+        // stop/error text.
+        scheduleAssistantMessageSettleCheck(1_000);
         return;
       }
 

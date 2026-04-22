@@ -1043,6 +1043,50 @@ describe('ChatTool', () => {
       expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
     });
 
+    it('should wait briefly for an assistant message that arrives after session_stop', async () => {
+      jest.useFakeTimers();
+      try {
+        jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-stop-race');
+        const resultPromise = chatTool.execute(
+          {
+            action: 'send_message',
+            message: 'Hello',
+            agent_id: 'test-agent',
+            await_final_message: true,
+          } as any,
+          { agentId: 'root-agent' }
+        );
+
+        setTimeout(() => {
+          emitGlobalSessionEvent('test-session-stop-race', 'test-agent', {
+            type: 'session_stop',
+            success: true,
+          });
+        }, 0);
+
+        setTimeout(() => {
+          emitGlobalSessionEvent('test-session-stop-race', 'test-agent', {
+            type: 'message_added',
+            message: {
+              role: 'assistant',
+              content: '4',
+            },
+          });
+        }, 100);
+
+        await jest.advanceTimersByTimeAsync(500);
+
+        const result: CallToolResult = await resultPromise;
+
+        expect(result.isError).toBe(false);
+        expect(result.content).toEqual([{ type: 'text', text: '4' }]);
+        expect(result._meta?.finalMessage).toBe('4');
+        expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('should defer timeout while pending tool approval is active', async () => {
       jest.useFakeTimers();
       try {
