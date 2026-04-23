@@ -221,6 +221,8 @@ module.exports = async function beforePack(context) {
   startTimer('copy required runtime packages');
   log('📦 Ensuring required runtime packages are local...');
   const requiredRuntimePackages = [
+    { name: 'sharp', required: true },
+    { name: '@img/colour', required: true },
     { name: '@google/gemini-cli', required: true },
     { name: '@google/gemini-cli-core', required: true },
     { name: '@ffmpeg-installer', required: true },
@@ -556,6 +558,8 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
   ];
 
   const requiredPaths = [
+    path.join(packageNodeModules, 'sharp', 'package.json'),
+    path.join(packageNodeModules, '@img', 'colour', 'package.json'),
     path.join(packageNodeModules, '@google', 'gemini-cli-core', 'package.json'),
     path.join(packageNodeModules, '@ffmpeg-installer', 'ffmpeg', 'package.json'),
     path.join(packageRoot, 'dist-electron', 'desktop-app', 'scripts', 'install-ffmpeg.js'),
@@ -619,6 +623,105 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
     throw new Error(
       `Critical bundled dependency missing: Codex platform binary not found at ${hostCodexBinary}\n` +
         'Ensure @openai/codex optional platform package is installed before packaging.'
+    );
+  }
+
+  const sharpHostRuntimeByPlatformArch = {
+    darwin: {
+      arm64: {
+        nodeBinary: path.join(
+          packageNodeModules,
+          '@img',
+          'sharp-darwin-arm64',
+          'lib',
+          'sharp-darwin-arm64.node'
+        ),
+        libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-darwin-arm64', 'lib'),
+        libPattern: /\.dylib$/i,
+      },
+      x64: {
+        nodeBinary: path.join(
+          packageNodeModules,
+          '@img',
+          'sharp-darwin-x64',
+          'lib',
+          'sharp-darwin-x64.node'
+        ),
+        libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-darwin-x64', 'lib'),
+        libPattern: /\.dylib$/i,
+      },
+    },
+    linux: {
+      arm64: {
+        nodeBinary: path.join(
+          packageNodeModules,
+          '@img',
+          'sharp-linux-arm64',
+          'lib',
+          'sharp-linux-arm64.node'
+        ),
+        libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-linux-arm64', 'lib'),
+        libPattern: /\.so(\.|$)/i,
+      },
+      x64: {
+        nodeBinary: path.join(
+          packageNodeModules,
+          '@img',
+          'sharp-linux-x64',
+          'lib',
+          'sharp-linux-x64.node'
+        ),
+        libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-linux-x64', 'lib'),
+        libPattern: /\.so(\.|$)/i,
+      },
+    },
+    win32: {
+      arm64: {
+        nodeBinary: path.join(
+          packageNodeModules,
+          '@img',
+          'sharp-win32-arm64',
+          'lib',
+          'sharp-win32-arm64.node'
+        ),
+        libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-win32-arm64', 'lib'),
+        libPattern: /\.dll$/i,
+      },
+      x64: {
+        nodeBinary: path.join(
+          packageNodeModules,
+          '@img',
+          'sharp-win32-x64',
+          'lib',
+          'sharp-win32-x64.node'
+        ),
+        libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-win32-x64', 'lib'),
+        libPattern: /\.dll$/i,
+      },
+    },
+  };
+
+  const hostSharpRuntime = sharpHostRuntimeByPlatformArch[process.platform]?.[process.arch] || null;
+  const missingSharpRuntimePaths = [];
+  if (hostSharpRuntime) {
+    if (!fs.existsSync(hostSharpRuntime.nodeBinary)) {
+      missingSharpRuntimePaths.push(hostSharpRuntime.nodeBinary);
+    }
+
+    const libDirEntries = fs.existsSync(hostSharpRuntime.libDir)
+      ? fs.readdirSync(hostSharpRuntime.libDir)
+      : [];
+    const hasMatchingRuntimeLib = libDirEntries.some(entry =>
+      hostSharpRuntime.libPattern.test(entry)
+    );
+    if (!hasMatchingRuntimeLib) {
+      missingSharpRuntimePaths.push(`${hostSharpRuntime.libDir} (${hostSharpRuntime.libPattern})`);
+    }
+  }
+  if (missingSharpRuntimePaths.length > 0) {
+    throw new Error(
+      `Critical bundled Sharp runtime files are missing:\n${missingSharpRuntimePaths.join('\n')}\n` +
+        'Ensure sharp and its platform packages are installed and copied before packaging.'
     );
   }
 }

@@ -23,6 +23,7 @@ const EXTERNAL_RUNTIME_BROWSER_PACKAGES = [
   'playwright-core',
   'playwright-extra',
 ];
+const NATIVE_IMAGE_RUNTIME_UNPACK_PATTERNS = ['node_modules/sharp/**', 'node_modules/@img/**'];
 const EXTERNAL_RUNTIME_TOOL_PACKAGES = [
   ...EXTERNAL_RUNTIME_PROVIDER_PACKAGES,
   ...EXTERNAL_RUNTIME_VISION_PACKAGES,
@@ -58,7 +59,11 @@ if (shouldBundleRuntimeTools) {
     const browserUnpackPatterns = EXTERNAL_RUNTIME_BROWSER_PACKAGES.map(
       packageName => `node_modules/${packageName}/**`
     );
-    const requiredUnpackPatterns = [...providerUnpackPatterns, ...browserUnpackPatterns];
+    const requiredUnpackPatterns = [
+      ...providerUnpackPatterns,
+      ...browserUnpackPatterns,
+      ...NATIVE_IMAGE_RUNTIME_UNPACK_PATTERNS,
+    ];
 
     if (!Array.isArray(config.asarUnpack)) {
       config.asarUnpack = [];
