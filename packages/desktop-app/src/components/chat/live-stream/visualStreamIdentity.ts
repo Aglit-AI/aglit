@@ -114,9 +114,11 @@ export const resolveBrowserStreamTarget = ({
         ? tabId.trim()
         : '';
   const browserTabId =
-    extractNumericId(normalizedTabId || null) ??
-    extractNumericId(normalizedWindowId || null) ??
-    extractNumericId(normalizedStreamId || null);
+    streamType === 'browser'
+      ? (extractNumericId(normalizedTabId || null) ??
+        extractNumericId(normalizedWindowId || null) ??
+        extractNumericId(normalizedStreamId || null))
+      : null;
   const isExtensionBrowserStream =
     streamType === 'browser' && (browserTabId != null || appId === 'browser');
 

@@ -146,6 +146,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(
     lastVisibleFramePath ?? null
   );
+  const [hasRenderableVideo, setHasRenderableVideo] = useState(false);
 
   useEffect(() => {
     setStableLastVisibleFramePath(lastVisibleFramePath ?? null);
@@ -157,18 +158,33 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
   }, [lastVisibleFramePath]);
 
+  useEffect(() => {
+    setHasRenderableVideo(false);
+  }, [stream.sessionId, stream.streamId]);
+
   const handleVideoMeasurement = useCallback(() => {
     onLoadedMetadata();
     const video = webRtcVideoRef.current;
     if (!video) {
       return;
     }
+    const renderable =
+      video.videoWidth > 0 &&
+      video.videoHeight > 0 &&
+      video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    setHasRenderableVideo(renderable);
     if (typeof video.play === 'function' && video.paused) {
       void video.play().catch(() => {
         // Ignore autoplay races; the next user gesture will recover.
       });
     }
   }, [onLoadedMetadata, webRtcVideoRef]);
+
+  useEffect(() => {
+    if (!webRtcConnected || !webRtcRemoteStream) {
+      setHasRenderableVideo(false);
+    }
+  }, [webRtcConnected, webRtcRemoteStream]);
 
   useEffect(() => {
     if (!webRtcConnected || !webRtcRemoteStream) {
@@ -252,9 +268,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     ? resolveSessionAssetSrc([displayFallbackFramePath], { hostFileContext })
     : undefined;
   const showFallbackFrame =
-    allowFrameFallback && Boolean(lastVisibleFrameSrc) && !(webRtcConnected && webRtcRemoteStream);
+    allowFrameFallback &&
+    Boolean(lastVisibleFrameSrc) &&
+    !(webRtcConnected && webRtcRemoteStream && hasRenderableVideo);
   const showStatusOverlay =
-    !isPreview && !(showFallbackFrame || (webRtcConnected && webRtcRemoteStream));
+    !isPreview &&
+    !(showFallbackFrame || (webRtcConnected && webRtcRemoteStream && hasRenderableVideo));
 
   return (
     <div
@@ -377,7 +396,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 ref={webRtcVideoRef}
                 data-testid="webrtc-live-stream-video"
                 className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
-                style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
+                style={{
+                  ...(zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}),
+                  ...(hasRenderableVideo ? null : { opacity: 0 }),
+                }}
                 muted
                 playsInline
                 autoPlay

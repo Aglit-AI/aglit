@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import apiClient from '../../api/api-client';
-import { getRemoteUserAuthHeaders } from '../../config/api';
 import {
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
@@ -674,8 +673,6 @@ export function RemoteDesktopWebRtcHostProvider({
           peer.addTrack(track, displayStream);
         }
 
-        const sharedHeaders: Record<string, string> = getRemoteUserAuthHeaders();
-
         peer.onicecandidate = event => {
           if (!event.candidate) {
             console.log('[RemoteDesktopWebRtcHost] Finished emitting host ICE candidates', {
@@ -712,7 +709,6 @@ export function RemoteDesktopWebRtcHostProvider({
               path: `/chats/${encodeURIComponent(
                 currentSessionId
               )}/remote-desktop/webrtc/sessions/${encodeURIComponent(request.webrtcSessionId)}/ice`,
-              headers: sharedHeaders,
               body: {
                 from: 'host',
                 candidate: event.candidate.toJSON(),
@@ -742,7 +738,7 @@ export function RemoteDesktopWebRtcHostProvider({
                     )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
                       request.webrtcSessionId
                     )}/events?role=host&since=${sinceRef.current}`,
-                    headers: buildNoCacheHeaders(getRemoteUserAuthHeaders()),
+                    headers: buildNoCacheHeaders(),
                     skipCache: true,
                   });
             if (
@@ -794,7 +790,6 @@ export function RemoteDesktopWebRtcHostProvider({
                     )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
                       request.webrtcSessionId
                     )}/answer`,
-                    headers: sharedHeaders,
                     body: {
                       from: 'host',
                       sdp: localAnswer?.sdp ?? answer.sdp,
@@ -888,7 +883,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }>({
               method: 'GET',
               path: `/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`,
-              headers: buildNoCacheHeaders(getRemoteUserAuthHeaders()),
+              headers: buildNoCacheHeaders(),
               skipCache: true,
             });
       if (

@@ -8,6 +8,7 @@ import { apiClient } from '../../../api/api-client';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import { getWorkspaceScopedPublicAuthHeaders } from '../live-stream/useWebRtcLiveStreamViewerHelpers';
 import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
@@ -122,6 +123,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
     }
     try {
+      const workspaceScopedPublicAuthHeaders = getWorkspaceScopedPublicAuthHeaders();
       const result = await apiClient.call<{
         success?: boolean;
         error?: string;
@@ -129,9 +131,10 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       }>({
         method: 'POST',
         path: `/chats/${encodeURIComponent(sessionId)}/live-streams/desktop/start`,
+        ...(workspaceScopedPublicAuthHeaders ? { headers: workspaceScopedPublicAuthHeaders } : {}),
         body: {
           displayId: 1,
-          streamTransport: 'webrtc',
+          streamTransport: isPublicLayout ? 'frames' : 'webrtc',
           reason: 'UI: Start desktop stream (dialog)',
           ...(!isPublicLayout && agentId ? { agentId } : {}),
         },

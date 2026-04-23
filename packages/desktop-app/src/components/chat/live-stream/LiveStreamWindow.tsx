@@ -17,7 +17,6 @@ import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import type { LiveStreamWindowBaseProps, StartFrameSpec } from './live-stream-props';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import { shouldUseDedicatedWebRtcVisualStream } from './visualStreamIdentity';
-import { isScopedRemoteChat } from './webRtcLiveStreamShared';
 import {
   getWebRtcLiveStreamKey,
   isWebRtcDisabledForStream,
@@ -196,11 +195,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     [eligibleForDedicatedWebRtcViewer, onChangeStartFrame, webRtcStreamKey]
   );
 
-  const forceScopedDesktopWebRtcViewer =
-    appId === WELL_KNOWN_APP_IDS.DESKTOP && variant === 'full' && isScopedRemoteChat();
   const shouldRenderDedicatedWebRtcViewer =
-    forceScopedDesktopWebRtcViewer ||
-    (eligibleForDedicatedWebRtcViewer && webRtcRequested && selectedStartFrame == null);
+    eligibleForDedicatedWebRtcViewer && webRtcRequested && selectedStartFrame == null;
 
   // Discriminate by appId
   switch (appId) {

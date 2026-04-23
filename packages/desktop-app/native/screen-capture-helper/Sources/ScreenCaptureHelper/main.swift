@@ -468,10 +468,30 @@ final class ScreenCaptureHelper {
     private let backgroundRefreshInterval: TimeInterval = 30.0 // Refresh every 30 seconds
     private var backgroundRefreshTask: Task<Void, Never>?
     private var appIconCache: [String: String] = [:] // bundleId -> base64 PNG icon
+    private var didRequestScreenCaptureAccess = false
+
+    /// ScreenCaptureKit may fail with "declined TCCs" without re-prompting when
+    /// the host app has permission but this standalone helper does not.
+    private func ensureScreenCaptureAccess() throws {
+        if CGPreflightScreenCaptureAccess() {
+            return
+        }
+
+        if !didRequestScreenCaptureAccess {
+            didRequestScreenCaptureAccess = true
+            sckLog("Requesting Screen Recording access for helper", force: true)
+            if CGRequestScreenCaptureAccess() {
+                return
+            }
+        }
+
+        throw HelperError.captureFailed("Screen Recording permission denied for screen-capture-helper")
+    }
 
     /// Get shareable content with caching to avoid repeated slow enumeration
     /// Uses excludingDesktopWindows for faster enumeration by skipping desktop wallpaper windows
     private func getShareableContent(forceRefresh: Bool = false) async throws -> SCShareableContent {
+        try ensureScreenCaptureAccess()
         if !forceRefresh,
            let cached = cachedContent,
            let cacheTime = contentCacheTime,
@@ -554,6 +574,7 @@ final class ScreenCaptureHelper {
                 try? await Task.sleep(nanoseconds: UInt64(backgroundRefreshInterval * 1_000_000_000))
                 if Task.isCancelled { break }
                 do {
+                    try ensureScreenCaptureAccess()
                     // Use same optimized query as getShareableContent()
                     let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
                     cachedContent = content

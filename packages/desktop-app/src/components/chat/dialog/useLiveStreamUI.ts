@@ -17,7 +17,7 @@ import {
 } from 'react';
 
 import { WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getPublicRuntimeApiKey, getRuntimeAPI } from '../../../api/runtime-api';
 import { apiClient } from '../../../api/api-client';
 import { useTypedTranslation } from '../../../i18n';
 import {
@@ -126,6 +126,19 @@ export function useLiveStreamUI({
   showInfo,
   forceHydrateLiveStreams,
 }: UseLiveStreamUIOptions): UseLiveStreamUIResult {
+  const isUsablePublicPreferredStream = useCallback(
+    (stream: LiveStream | null | undefined): stream is LiveStream => {
+      if (!stream || !isFreshPublicVisualStream(stream)) {
+        return false;
+      }
+      if (isDesktopStream(stream)) {
+        return isStreamRunning(stream);
+      }
+      return getVisualFrames(stream).length > 0;
+    },
+    [isFreshPublicVisualStream]
+  );
+
   const normalizePublicStateStream = useCallback(
     (
       snapshot: Record<string, unknown>,
@@ -457,16 +470,15 @@ export function useLiveStreamUI({
     resetKey: streamSelectionSessionId,
   });
   const effectivePreferredPublicVisualStream = useMemo(() => {
-    if (
-      publicStatePreferredVisualStream &&
-      !isDesktopStream(publicStatePreferredVisualStream) &&
-      getVisualFrames(publicStatePreferredVisualStream).length > 0 &&
-      isFreshPublicVisualStream(publicStatePreferredVisualStream)
-    ) {
+    if (isUsablePublicPreferredStream(publicStatePreferredVisualStream)) {
       return publicStatePreferredVisualStream;
     }
     return preferredPublicVisualStream;
-  }, [preferredPublicVisualStream, publicStatePreferredVisualStream]);
+  }, [
+    isUsablePublicPreferredStream,
+    preferredPublicVisualStream,
+    publicStatePreferredVisualStream,
+  ]);
 
   useEffect(() => {
     if (!isPublicLayout) {
@@ -479,12 +491,7 @@ export function useLiveStreamUI({
     if (!targetSessionId || !targetAgentId) {
       return;
     }
-    if (
-      effectivePreferredPublicVisualStream &&
-      !isDesktopStream(effectivePreferredPublicVisualStream) &&
-      getVisualFrames(effectivePreferredPublicVisualStream).length > 0 &&
-      isFreshPublicVisualStream(effectivePreferredPublicVisualStream)
-    ) {
+    if (isUsablePublicPreferredStream(effectivePreferredPublicVisualStream)) {
       return;
     }
 
@@ -495,7 +502,7 @@ export function useLiveStreamUI({
         if (cancelled || !state || typeof state !== 'object') {
           return;
         }
-        const preferred = Object.values(state)
+        const candidateStreams = Object.values(state)
           .map(entry =>
             entry && typeof entry === 'object'
               ? normalizePublicStateStream(
@@ -507,13 +514,19 @@ export function useLiveStreamUI({
           )
           .filter((entry): entry is LiveStream => Boolean(entry))
           .filter(entry => !isTerminalStream(entry) && !isFileStream(entry))
-          .sort((a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a))
-          .find(
+          .sort((a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a));
+        const preferred =
+          candidateStreams.find(
             entry =>
               !isDesktopStream(entry) &&
               getVisualFrames(entry).length > 0 &&
               isFreshPublicVisualStream(entry)
-          );
+          ) ??
+          candidateStreams.find(
+            entry =>
+              isDesktopStream(entry) && isStreamRunning(entry) && isFreshPublicVisualStream(entry)
+          ) ??
+          null;
         if (!cancelled) {
           console.log('[useLiveStreamUI] Public state preferred stream', {
             sessionId: targetSessionId,
@@ -548,6 +561,7 @@ export function useLiveStreamUI({
     timelineSessionId,
     urlAgentId,
     isFreshPublicVisualStream,
+    isUsablePublicPreferredStream,
   ]);
 
   const publicSelectedVisualStream = useMemo(() => {
@@ -1090,10 +1104,12 @@ export function useLiveStreamUI({
       if (isPublicLayout) {
         setStartingPublicDesktopStream(true);
         setPublicDesktopStreamError(null);
-        try {
-          await getRuntimeAPI().checkAuth(targetSessionId);
-        } catch (error) {
-          console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
+        if (!getPublicRuntimeApiKey()) {
+          try {
+            await getRuntimeAPI().checkAuth(targetSessionId);
+          } catch (error) {
+            console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
+          }
         }
         requestWebRtcRetryForStream(
           getWebRtcLiveStreamKey(targetSessionId, desktopStream?.streamId ?? 'display-1')

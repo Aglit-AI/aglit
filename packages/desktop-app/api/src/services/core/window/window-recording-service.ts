@@ -1957,7 +1957,7 @@ export class WindowRecordingService {
     };
 
     try {
-      if (!this.getScreenCaptureKitWorker()) {
+      if (process.platform !== 'darwin' && !this.getScreenCaptureKitWorker()) {
         return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
           windowInfo,
           format,
@@ -1976,7 +1976,7 @@ export class WindowRecordingService {
         if (this.getScreenCaptureKitWorker()) {
           await this.restartScreenCaptureHelper();
           return await attemptCaptureViaScreenCaptureKit(15000);
-        } else {
+        } else if (process.platform !== 'darwin') {
           return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
             windowInfo,
             format,
@@ -1985,19 +1985,14 @@ export class WindowRecordingService {
             height
           );
         }
+        throw new Error('ScreenCaptureKit helper not available');
       } catch (retryError) {
         if (process.platform === 'darwin') {
           console.warn(
-            '[WindowRecordingService] ScreenCaptureKit window capture failed; falling back to desktopCapturer:',
+            '[WindowRecordingService] ScreenCaptureKit window capture failed; refusing desktopCapturer fallback on macOS:',
             retryError
           );
-          return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
-            windowInfo,
-            format,
-            quality,
-            width,
-            height
-          );
+          throw retryError;
         }
         if (process.platform === 'win32') {
           console.warn(
@@ -2137,16 +2132,10 @@ export class WindowRecordingService {
           return await captureDisplayViaScreenCaptureKit(20000, true);
         } catch (retryError) {
           console.warn(
-            '[WindowRecordingService] ScreenCaptureKit display capture failed; falling back to desktopCapturer:',
+            '[WindowRecordingService] ScreenCaptureKit display capture failed; refusing desktopCapturer fallback on macOS:',
             retryError
           );
-          return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
-            displayId,
-            format,
-            quality,
-            width,
-            height
-          );
+          throw retryError;
         }
       }
       return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
