@@ -66,18 +66,55 @@ const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const DESKTOP_APP_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
-const DEPLOY_LOCK_DIR = path.join(REPO_ROOT, '.deploy-locks');
-const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `desktop-app-deploy-${process.platform}.lock`);
-const DEPLOY_STATE_DIR = path.join(REPO_ROOT, '.deploy-state');
-const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
 
+function canWriteWithinDir(baseDir) {
+  const probeDir = path.join(
+    baseDir,
+    `.deploy-write-probe-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  );
+  try {
+    fs.mkdirSync(probeDir, { recursive: true });
+    fs.rmSync(probeDir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveDeployWorkspaceDir() {
+  const override = normalizeOptionalString(process.env.AGLIT_DEPLOY_WORK_DIR);
+  if (override) {
+    const resolvedOverride = path.isAbsolute(override)
+      ? override
+      : path.resolve(REPO_ROOT, override);
+    if (!canWriteWithinDir(resolvedOverride)) {
+      throw new Error(
+        `AGLIT_DEPLOY_WORK_DIR is not writable: ${resolvedOverride}. Set it to a writable path.`
+      );
+    }
+    return resolvedOverride;
+  }
+
+  if (canWriteWithinDir(REPO_ROOT)) {
+    return REPO_ROOT;
+  }
+
+  return DESKTOP_APP_DIR;
+}
+
+const DEPLOY_WORKSPACE_DIR = resolveDeployWorkspaceDir();
+const DEPLOY_LOCK_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-locks');
+const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `desktop-app-deploy-${process.platform}.lock`);
+const DEPLOY_STATE_DIR = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-state');
+const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
+
 function resolveDeployLogDir() {
   const override = (process.env.AGLIT_DEPLOY_LOG_DIR || '').trim();
   if (override) {
-    return path.isAbsolute(override) ? override : path.resolve(REPO_ROOT, override);
+    return path.isAbsolute(override) ? override : path.resolve(DEPLOY_WORKSPACE_DIR, override);
   }
 
   return process.platform === 'win32'
@@ -98,7 +135,7 @@ let DESKTOP_PACKAGE_JSON_CACHE = null;
 
 function setFallbackDeployLogDir(reason) {
   // Keep it deterministic and inside the repo so it's writable in restricted environments.
-  const fallbackDir = path.join(REPO_ROOT, '.deploy-logs');
+  const fallbackDir = path.join(DEPLOY_WORKSPACE_DIR, '.deploy-logs');
   if (DEPLOY_LOG_DIR === fallbackDir) {
     return;
   }
@@ -122,9 +159,9 @@ let ACTIVE_RELEASE_DIR = null;
 function resolveReleaseDir() {
   const override = (process.env.AGLIT_RELEASE_DIR || '').trim();
   if (!override) {
-    return path.join(REPO_ROOT, 'release');
+    return path.join(DEPLOY_WORKSPACE_DIR, 'release');
   }
-  return path.isAbsolute(override) ? override : path.resolve(REPO_ROOT, override);
+  return path.isAbsolute(override) ? override : path.resolve(DEPLOY_WORKSPACE_DIR, override);
 }
 
 function getReleaseDir() {

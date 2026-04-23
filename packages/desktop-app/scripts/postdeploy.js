@@ -13,7 +13,44 @@ const path = require('path');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
 const REPO_ROOT = path.join(PROJECT_ROOT, '..', '..');
-const SKIP_POSTDEPLOY_MARKER_PATH = path.join(REPO_ROOT, '.deploy-state', 'skip-postdeploy.json');
+
+function canWriteWithinDir(baseDir) {
+  const probeDir = path.join(
+    baseDir,
+    `.deploy-write-probe-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  );
+  try {
+    fs.mkdirSync(probeDir, { recursive: true });
+    fs.rmSync(probeDir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveDeployWorkspaceDir() {
+  const override = (process.env.AGLIT_DEPLOY_WORK_DIR || '').trim();
+  if (override) {
+    const resolvedOverride = path.isAbsolute(override)
+      ? override
+      : path.resolve(REPO_ROOT, override);
+    if (!canWriteWithinDir(resolvedOverride)) {
+      throw new Error(
+        `AGLIT_DEPLOY_WORK_DIR is not writable: ${resolvedOverride}. Set it to a writable path.`
+      );
+    }
+    return resolvedOverride;
+  }
+
+  return canWriteWithinDir(REPO_ROOT) ? REPO_ROOT : PROJECT_ROOT;
+}
+
+const DEPLOY_WORKSPACE_DIR = resolveDeployWorkspaceDir();
+const SKIP_POSTDEPLOY_MARKER_PATH = path.join(
+  DEPLOY_WORKSPACE_DIR,
+  '.deploy-state',
+  'skip-postdeploy.json'
+);
 
 function shouldSkipPostdeploy() {
   if ((process.env.AGLIT_SKIP_POSTDEPLOY || '').trim() === '1') {
