@@ -19,6 +19,8 @@ type SeoHeadProps = {
   twitterCard?: string;
   twitterSite?: string;
   structuredData?: JsonLdValue;
+  iconHref?: string;
+  appleTouchIconHref?: string;
 };
 
 const STRUCTURED_DATA_SCRIPT_ID = 'aglit-seo-structured-data';
@@ -77,6 +79,25 @@ const upsertCanonicalLink = (href?: string) => {
   if (!link) {
     link = document.createElement('link');
     link.setAttribute('rel', 'canonical');
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', href);
+};
+
+const upsertLinkByRel = (rel: string, href?: string) => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+
+  let link = document.head.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+  if (!href) {
+    link?.remove();
+    return;
+  }
+
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', rel);
     document.head.appendChild(link);
   }
   link.setAttribute('href', href);
@@ -181,6 +202,8 @@ export function SeoHead({
   twitterCard = 'summary_large_image',
   twitterSite = '@aglitai',
   structuredData,
+  iconHref,
+  appleTouchIconHref,
 }: SeoHeadProps): null {
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -212,13 +235,18 @@ export function SeoHead({
 
     upsertHtmlLang(locale);
     upsertCanonicalLink(canonicalUrl);
+    upsertLinkByRel('icon', iconHref);
+    upsertLinkByRel('shortcut icon', iconHref);
+    upsertLinkByRel('apple-touch-icon', appleTouchIconHref ?? iconHref);
     upsertAlternateLinks(alternateLinks);
     upsertOgAlternateLocales(ogAlternateLocales);
     upsertStructuredData(structuredData);
   }, [
     alternateLinks,
+    appleTouchIconHref,
     canonicalUrl,
     description,
+    iconHref,
     keywords,
     locale,
     ogAlternateLocales,

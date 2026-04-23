@@ -1370,19 +1370,17 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
-  it('forwards apiKey when fetching workspace branding logos', async () => {
+  it('serves builtin vanity workspace logos without routing through the workspace icon proxy', async () => {
     const env = createProdEnv();
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const request = typeof input === 'string' ? null : (input as Request);
       const url = typeof input === 'string' ? input : (request?.url ?? '');
-      expect(url).toContain(
-        '/remote-access/workspaces/api/system/package-resources/references/aglref_workspace123/icon'
-      );
-      expect(url).toContain('workspaceId=aglref_workspace123');
-      expect(url).toContain('deviceId=device-shared');
-      expect(url).toContain('apiKey=test-key-123');
+      expect(url.endsWith('/xai-logo.png')).toBe(true);
+      expect(
+        url.includes('/remote-access/workspaces/api/system/package-resources/references/')
+      ).toBe(false);
       const headers = new Headers(init?.headers ?? request?.headers ?? {});
-      expect(headers.get('x-api-key')).toBe('test-key-123');
+      expect(headers.get('x-api-key')).toBeNull();
       return new Response('fake-image', {
         status: 200,
         headers: { 'Content-Type': 'image/png' },
@@ -1410,13 +1408,13 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
-  it('prefers builtin vanity branding logos over stale upstream workspace logo URLs', () => {
+  it('does not clobber a workspace-provided vanity logo with the generic company fallback', () => {
     const payload = materializeWorkspaceAccessPayloadForPublicRequest(
       {
         workspaceId: 'aglref_workspace123',
         companyId: 'x.ai',
         companyName: 'xAI',
-        companyLogoUrl: 'https://www.x.ai/favicon.ico',
+        companyLogoUrl: 'https://x.aglit.ai/xai-logo.png',
       },
       'aglref_workspace123',
       'device-shared',
@@ -1431,7 +1429,7 @@ describe('Remote chat proxy session sync security', () => {
       workspaceId: 'aglref_workspace123',
       companyId: 'x.ai',
       companyName: 'xAI',
-      companyLogoUrl: 'https://x.ai/favicon.ico',
+      companyLogoUrl: 'https://x.aglit.ai/xai-logo.png',
     });
   });
 
@@ -2199,5 +2197,43 @@ describe('Remote chat proxy session sync security', () => {
     expect(authRoutedToWinTunnel).toBe(true);
     expect(forwardedRemoteSessionHeader).toBeNull();
     fetchSpy.mockRestore();
+  });
+});
+
+describe('Remote chat proxy workspace entry bootstrap', () => {
+  beforeEach(() => {
+    authState.session = null;
+    authState.csrfValid = true;
+    jest.clearAllMocks();
+  });
+
+  it('serves the workspace shell before tunnel resolution for workspace entry requests', async () => {
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>workspace-shell</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://xai.aglit.ai/remote-access/workspaces?mode=chat',
+      {
+        method: 'GET',
+      },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/html');
+    const body = await response.text();
+    expect(body).toContain('workspace-shell');
+    expect(body).toContain('"workspace"');
   });
 });

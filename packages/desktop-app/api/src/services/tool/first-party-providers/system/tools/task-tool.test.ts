@@ -153,4 +153,66 @@ describe('TaskTool', () => {
       })
     );
   });
+
+  it('defaults task runs to autopilot when autoApproveTools is omitted', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+
+    const scheduler = {
+      runTaskNow: jest.fn().mockResolvedValue({
+        runId: 'run-123',
+        sessionId: 'session-123',
+      }),
+    };
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'TaskSchedulerService') {
+        return scheduler;
+      }
+      if (token?.name === 'AgentManagementService') {
+        return { getAgent: jest.fn() };
+      }
+      return scheduler;
+    });
+
+    const taskService = {
+      getTask: jest.fn().mockResolvedValue({
+        id: 'task-autopilot-default',
+        name: 'Autopilot Task',
+        sequence: {
+          tool: {
+            config: {},
+          },
+        },
+      }),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'run',
+        taskId: 'task-autopilot-default',
+      },
+      {
+        agentId: 'root-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(scheduler.runTaskNow).toHaveBeenCalledWith(
+      'task-autopilot-default',
+      expect.objectContaining({
+        runtime: expect.objectContaining({
+          taskExecution: {
+            autoApproveTools: true,
+          },
+        }),
+      })
+    );
+  });
 });

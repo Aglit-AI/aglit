@@ -12,6 +12,7 @@
  *     packages/desktop-app/api/src/services/tool/first-party-providers/system/tools/chat-tool.test.ts --runInBand
  */
 
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -53,6 +54,9 @@ const mockPendingUserMessageService = {
   consume: jest.fn(),
   peek: jest.fn(),
 };
+const mockSessionTodoService = {
+  checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
+};
 const mockSystemSettingsService = {
   getSettings: jest.fn().mockResolvedValue({}),
 };
@@ -66,6 +70,9 @@ jest.mock('tsyringe', () => ({
       }
       if (token?.name === 'SystemSettingsService' || token === 'SystemSettingsService') {
         return mockSystemSettingsService;
+      }
+      if (token?.name === 'SessionTodoService' || token === 'SessionTodoService') {
+        return mockSessionTodoService;
       }
       if (
         token?.name === 'LiveStreamControllerService' ||
@@ -158,6 +165,8 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSessionHidden: (...args: unknown[]) => mockInvokeSessionHidden(...args),
   invokeSession: jest.fn().mockResolvedValue(true),
   getActiveProviderInvocations: jest.fn().mockReturnValue([]),
+  wasSessionFinalized: jest.fn().mockReturnValue(false),
+  wasSessionClarificationRequested: jest.fn().mockReturnValue(false),
   wasSessionUserCancelled: jest.fn().mockReturnValue(false),
   subscribeToGlobalSessionEvents: (subscriber: any) => globalSessionSubscribers.add(subscriber),
   unsubscribeFromGlobalSessionEvents: (subscriber: any) =>
@@ -328,6 +337,11 @@ describe('ChatTool', () => {
     mockHasSessionTimelineEntries.mockReset();
     mockHasSessionTimelineEntries.mockReturnValue(false);
     mockSystemSettingsService.getSettings.mockResolvedValue({});
+    mockSessionTodoService.checkCanFinalize.mockResolvedValue({ canFinalize: true });
+    const chatOrchestratorModule = await import('../../../../chat/chat-orchestrator-service');
+    (chatOrchestratorModule.wasSessionFinalized as jest.Mock).mockReturnValue(false);
+    (chatOrchestratorModule.wasSessionClarificationRequested as jest.Mock).mockReturnValue(false);
+    (chatOrchestratorModule.wasSessionUserCancelled as jest.Mock).mockReturnValue(false);
 
     // Mock AgentManagementService
     mockAgentService = {
@@ -1044,28 +1058,63 @@ describe('ChatTool', () => {
     });
 
     it('should wait briefly for an assistant message that arrives after session_stop', async () => {
+      mockSessionTodoService.checkCanFinalize.mockResolvedValue({ canFinalize: true });
+      jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-stop-race');
+      const resultPromise = chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Hello',
+          agent_id: 'test-agent',
+          await_final_message: true,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('test-session-stop-race', 'test-agent', {
+          type: 'session_stop',
+          success: true,
+        });
+      }, 0);
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('test-session-stop-race', 'test-agent', {
+          type: 'message_added',
+          message: {
+            role: 'assistant',
+            content: '4',
+          },
+        });
+      }, 100);
+
+      const result: CallToolResult = await resultPromise;
+
+      expect(result.isError).toBe(false);
+      expect(result.content).toEqual([{ type: 'text', text: '4' }]);
+      expect(result._meta?.finalMessage).toBe('4');
+      expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
+    });
+
+    it('should wait briefly for an assistant message that arrives after session_finalized without a finalMessage payload', async () => {
       jest.useFakeTimers();
       try {
-        jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-stop-race');
-        const resultPromise = chatTool.execute(
-          {
-            action: 'send_message',
-            message: 'Hello',
-            agent_id: 'test-agent',
-            await_final_message: true,
-          } as any,
-          { agentId: 'root-agent' }
-        );
+        const { wasSessionFinalized } = await import('../../../../chat/chat-orchestrator-service');
+        (wasSessionFinalized as jest.Mock).mockReturnValue(true);
+        const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
+          sessionId: 'test-session-finalized-race',
+          agentId: 'test-agent',
+          timeoutMs: 5_000,
+          start: async () => true,
+        });
 
         setTimeout(() => {
-          emitGlobalSessionEvent('test-session-stop-race', 'test-agent', {
-            type: 'session_stop',
-            success: true,
+          emitGlobalSessionEvent('test-session-finalized-race', 'test-agent', {
+            type: 'session_finalized',
           });
         }, 0);
 
         setTimeout(() => {
-          emitGlobalSessionEvent('test-session-stop-race', 'test-agent', {
+          emitGlobalSessionEvent('test-session-finalized-race', 'test-agent', {
             type: 'message_added',
             message: {
               role: 'assistant',
@@ -1076,12 +1125,67 @@ describe('ChatTool', () => {
 
         await jest.advanceTimersByTimeAsync(500);
 
-        const result: CallToolResult = await resultPromise;
+        const result = await finalizationPromise;
 
-        expect(result.isError).toBe(false);
-        expect(result.content).toEqual([{ type: 'text', text: '4' }]);
-        expect(result._meta?.finalMessage).toBe('4');
-        expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
+        expect(result.finalMessage).toBe('4');
+        expect(result.lastAssistantMessage).toBe('4');
+        expect(result.timedOut).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('should not resolve from a visible assistant status message when unresolved todos remain', async () => {
+      jest.useFakeTimers();
+      try {
+        const sessionId = 'task-test-session-unresolved-todos';
+        const sessionPath = path.join(TEST_SESSIONS_PATH, sessionId);
+        fs.mkdirSync(sessionPath, { recursive: true });
+        fs.writeFileSync(
+          path.join(sessionPath, 'todo-list.json'),
+          JSON.stringify({
+            items: [
+              {
+                id: 'todo-1',
+                content: 'Finish the workbook run',
+                status: 'pending',
+              },
+            ],
+          })
+        );
+
+        const finalizationPromise = (chatTool as any).awaitFinalizedMessage({
+          sessionId,
+          agentId: 'test-agent',
+          sessionPath,
+          timeoutMs: 500,
+          start: async () => true,
+        });
+
+        setTimeout(() => {
+          emitGlobalSessionEvent(sessionId, 'test-agent', {
+            type: 'message_added',
+            message: {
+              role: 'assistant',
+              content: 'I copied the workbook tabs and am continuing.',
+            },
+          });
+        }, 0);
+
+        setTimeout(() => {
+          emitGlobalSessionEvent(sessionId, 'test-agent', {
+            type: 'session_stop',
+            success: false,
+            reason: 'Exited with unresolved todos',
+          });
+        }, 10);
+
+        await jest.advanceTimersByTimeAsync(1_500);
+
+        const result = await finalizationPromise;
+
+        expect(result.finalMessage).toBeUndefined();
+        expect(result.timedOut).toBe(true);
       } finally {
         jest.useRealTimers();
       }

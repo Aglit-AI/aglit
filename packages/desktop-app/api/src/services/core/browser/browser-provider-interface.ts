@@ -74,6 +74,12 @@ export interface BrowserProviderJavaScriptResult {
   consoleLogs?: Array<{ type: string; text: string }>;
 }
 
+export interface BrowserProviderJavaScriptOptions {
+  tabId?: number;
+  frameUrlIncludes?: string;
+  timeoutMs?: number;
+}
+
 /**
  * Page information
  */

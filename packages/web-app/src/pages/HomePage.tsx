@@ -3,9 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
-import aglitSplashScreenVideo from '../assets/aglit-splash-screen.mp4';
 import productAppUsageScreenshot from '../assets/product-app-usage.png';
 import productBrowserUsageScreenshot from '../assets/product-browser-usage.png';
+import productDashboardScreenshot from '../assets/product-dashboard.png';
 import productMemoryAgentCreationScreenshot from '../assets/product-memory-agent-creation.png';
 import productMobileUsageScreenshot from '../assets/product-mobile-usage.png';
 import productSecurityScreenshot from '../assets/product-security.png';
@@ -586,16 +586,6 @@ type ShowcaseImageSlide = {
   imagePosition: string;
 };
 
-type ShowcaseVideoSlide = {
-  id: string;
-  titleKey: TranslationKey;
-  shortTitleKey: TranslationKey;
-  video: string;
-  videoAltKey: TranslationKey;
-  videoFit: 'cover' | 'contain';
-  videoPosition: string;
-};
-
 type ShowcaseTextSlide = {
   id: string;
   titleKey: TranslationKey;
@@ -604,14 +594,10 @@ type ShowcaseTextSlide = {
   kind: 'text';
 };
 
-type ShowcaseSlide = ShowcaseImageSlide | ShowcaseVideoSlide | ShowcaseTextSlide;
+type ShowcaseSlide = ShowcaseImageSlide | ShowcaseTextSlide;
 
 const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
   return 'image' in slide;
-};
-
-const isVideoSlide = (slide: ShowcaseSlide): slide is ShowcaseVideoSlide => {
-  return 'video' in slide;
 };
 
 const SHOWCASE_SLIDES: ShowcaseSlide[] = [
@@ -619,10 +605,10 @@ const SHOWCASE_SLIDES: ShowcaseSlide[] = [
     id: 'voice-mode',
     titleKey: 'webApp.marketing.showcase.voiceMode.title',
     shortTitleKey: 'webApp.marketing.showcase.voiceMode.shortTitle',
-    video: aglitSplashScreenVideo,
-    videoAltKey: 'webApp.marketing.showcase.voiceMode.imageAlt',
-    videoFit: 'cover',
-    videoPosition: 'center center',
+    image: productDashboardScreenshot,
+    imageAltKey: 'webApp.marketing.showcase.voiceMode.imageAlt',
+    imageFit: 'contain',
+    imagePosition: 'center center',
   },
   {
     id: 'control-terminal',
@@ -2105,35 +2091,6 @@ function MarketingHomePage() {
             </div>
           </section>
         ) : null}
-        <section
-          id="upgrade-plan"
-          className="mb-6 w-full max-w-2xl rounded-2xl border border-cyan-300/20 bg-slate-900/75 p-4 shadow-[0_20px_70px_rgba(8,47,73,0.35)] backdrop-blur"
-        >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-left">
-              <h2 className="text-sm font-semibold text-cyan-100">Upgrade Plan</h2>
-              <p className="mt-1 text-sm leading-relaxed text-slate-300">
-                Move from the shared demo experience to company-grade security, private deployments,
-                and enterprise support.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (isMobileApp) {
-                  openLoginDialog('marketing_nav');
-                  return;
-                }
-                openTryDemoModal();
-              }}
-              data-analytics-skip="true"
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
-            >
-              <Sparkles className="h-4 w-4" />
-              Upgrade Plan
-            </button>
-          </div>
-        </section>
         {/* ── Hero ── */}
         <section
           className="animate-fade-in-up w-full max-w-4xl text-center"
@@ -2306,23 +2263,6 @@ function MarketingHomePage() {
                     height={1000}
                     loading="eager"
                   />
-                ) : isVideoSlide(activeSlide) ? (
-                  <video
-                    key={activeSlide.id}
-                    className="h-full w-full transition-opacity duration-500"
-                    style={{
-                      objectFit: activeSlide.videoFit,
-                      objectPosition: activeSlide.videoPosition,
-                    }}
-                    aria-label={t(activeSlide.videoAltKey)}
-                    autoPlay
-                    loop
-                    muted
-                    playsInline
-                    preload={activeSlideIndex === 0 ? 'auto' : 'metadata'}
-                  >
-                    <source src={activeSlide.video} type="video/mp4" />
-                  </video>
                 ) : (
                   <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(56,189,248,0.15),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(14,165,233,0.12),transparent_50%),linear-gradient(135deg,rgba(15,23,42,0.98),rgba(2,6,23,0.99))] p-8 text-center">
                     <p className="text-2xl font-bold text-cyan-100">{t(activeSlide.textKey)}</p>
@@ -2449,6 +2389,37 @@ function MarketingHomePage() {
                 {t('webApp.marketing.securityResources.cards.enterpriseGovernance.description')}
               </p>
             </Link>
+          </div>
+        </section>
+
+        <section
+          id="upgrade-plan"
+          className="mt-16 w-full max-w-5xl rounded-2xl border border-cyan-300/20 bg-slate-900/75 p-6 shadow-[0_20px_70px_rgba(8,47,73,0.35)] backdrop-blur sm:p-8"
+          data-analytics-section="upgrade_plan"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-left">
+              <h2 className="text-sm font-semibold text-cyan-100">Upgrade Plan</h2>
+              <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-300">
+                Move from the shared demo experience to company-grade security, private deployments,
+                and enterprise support.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (isMobileApp) {
+                  openLoginDialog('marketing_nav');
+                  return;
+                }
+                openTryDemoModal();
+              }}
+              data-analytics-skip="true"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
+            >
+              <Sparkles className="h-4 w-4" />
+              Upgrade Plan
+            </button>
           </div>
         </section>
       </main>

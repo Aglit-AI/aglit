@@ -5,7 +5,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
+import { buildWorkspaceReferenceAssetPath } from '@aglit-ai/types';
 import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 
 interface WorkspaceSelectorProps {
@@ -143,9 +143,7 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
   ) {
     return rawLogo;
   }
-  return getDesktopLocalPackageResourceUrl(
-    buildWorkspaceReferenceIconPath(workspaceId, { logo: rawLogo })
-  );
+  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceAssetPath(workspaceId, rawLogo));
 };
 
 const DefaultWorkspaceIcon = ({ className }: { className: string }) => (

@@ -127,6 +127,20 @@ const getScopedWorkspaceId = (args: TaskToolArgs): string | undefined =>
 const getDefaultWorkspaceId = (args: TaskToolArgs): string | undefined =>
   parseOptionalNonEmptyString(args._defaultWorkspaceId);
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+const resolveTaskAutoApproveDefault = (task: Task): boolean => {
+  const sequence = isRecord(task.sequence) ? task.sequence : null;
+  const toolNode = isRecord(sequence?.tool) ? sequence.tool : null;
+  const config = isRecord(toolNode?.config) ? toolNode.config : null;
+  const metadata = isRecord(config?.metadata) ? config.metadata : null;
+  const taskExecution = isRecord(metadata?.taskExecution) ? metadata.taskExecution : null;
+  return typeof taskExecution?.autoApproveTools === 'boolean'
+    ? taskExecution.autoApproveTools
+    : true;
+};
+
 const isTaskAccessibleForWorkspace = (
   task: Task,
   scopedWorkspaceId: string | undefined,
@@ -575,7 +589,7 @@ export class TaskTool extends BaseTool {
             metadata: {
               taskExecution: {
                 openWindowedChat: false,
-                autoApproveTools: false,
+                autoApproveTools: true,
               },
               taskLifecycle: {
                 ephemeral: true,
@@ -759,7 +773,7 @@ export class TaskTool extends BaseTool {
             metadata: {
               taskExecution: {
                 openWindowedChat: false,
-                autoApproveTools: false,
+                autoApproveTools: true,
               },
               taskLifecycle: {
                 ephemeral: true,
@@ -1029,7 +1043,7 @@ export class TaskTool extends BaseTool {
 
   private async runTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;
-    const autoApproveTools =
+    const requestedAutoApproveTools =
       typeof (args as Record<string, unknown>).autoApproveTools === 'boolean'
         ? ((args as Record<string, unknown>).autoApproveTools as boolean)
         : undefined;
@@ -1042,6 +1056,11 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
+
+    const autoApproveTools =
+      typeof requestedAutoApproveTools === 'boolean'
+        ? requestedAutoApproveTools
+        : resolveTaskAutoApproveDefault(task);
 
     const scheduler = container.resolve(TaskSchedulerService);
     const triggerSource = args.triggerSource === 'scenario' ? 'scenario' : 'manual';
@@ -1081,13 +1100,9 @@ export class TaskTool extends BaseTool {
     const runtime = {
       ...(runtimeParameters ? { parameters: runtimeParameters } : {}),
       ...(toolArguments ? { toolArguments } : {}),
-      ...(typeof autoApproveTools === 'boolean'
-        ? {
-            taskExecution: {
-              autoApproveTools,
-            },
-          }
-        : {}),
+      taskExecution: {
+        autoApproveTools,
+      },
       toolExecutionContext: {
         ...(typeof executionContext?.agentId === 'string'
           ? { agentId: executionContext.agentId }
@@ -1111,7 +1126,7 @@ export class TaskTool extends BaseTool {
 
     const hasToolArguments = Object.keys(toolArguments).length > 0;
     const hasRuntimeContext = Object.keys(runtime.toolExecutionContext).length > 0;
-    const hasTaskExecutionOverride = typeof autoApproveTools === 'boolean';
+    const hasTaskExecutionOverride = true;
 
     const runResult = await scheduler.runTaskNow(task.id, {
       triggerSource,

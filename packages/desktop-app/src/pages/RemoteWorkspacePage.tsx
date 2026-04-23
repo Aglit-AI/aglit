@@ -10,6 +10,7 @@ import App from '../App';
 import analyticsService from '../analytics';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
+import { RemoteDesktopDownloadActions } from '../components/remote/RemoteDesktopDownloadActions';
 import {
   clearPublicRuntimeApiKey,
   getPublicChatAuthSessionId,
@@ -46,6 +47,7 @@ interface WorkspaceAccessPayload {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  documentIconUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId?: string;
@@ -73,6 +75,8 @@ const isLocalDevRemoteAuthHost = (): boolean => {
 
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
+const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit AI';
+const REMOTE_WORKSPACE_DEFAULT_ICON_PATH = '/favicon.png';
 
 const resolveWorkspaceRuntimeBaseUrl = (remoteRuntimeApiBasePath: string): string => {
   if (typeof window === 'undefined') {
@@ -82,6 +86,56 @@ const resolveWorkspaceRuntimeBaseUrl = (remoteRuntimeApiBasePath: string): strin
     return remoteRuntimeApiBasePath;
   }
   return `${window.location.origin}${remoteRuntimeApiBasePath}`;
+};
+
+const firstMeaningfulLabel = (...values: Array<string | null | undefined>): string | null => {
+  for (const value of values) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+const upsertDocumentLinkHref = (rel: string, href: string): void => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  let link = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', rel);
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', href);
+};
+
+const applyRemoteWorkspaceDocumentBranding = (
+  access: Partial<WorkspaceAccessPayload> | null | undefined
+): void => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+
+  const label = firstMeaningfulLabel(
+    access?.displayName,
+    access?.companyName,
+    access?.organizationName,
+    access?.teamName,
+    access?.slug
+  );
+  document.title = label ? `${label} Workspace` : REMOTE_WORKSPACE_DEFAULT_TITLE;
+
+  const iconHref =
+    firstMeaningfulLabel(access?.documentIconUrl, access?.companyLogoUrl) ||
+    REMOTE_WORKSPACE_DEFAULT_ICON_PATH;
+  upsertDocumentLinkHref('icon', iconHref);
+  upsertDocumentLinkHref('shortcut icon', iconHref);
+  upsertDocumentLinkHref('apple-touch-icon', iconHref);
 };
 
 const detectMobileEmbed = (): boolean => {
@@ -216,6 +270,18 @@ const getSessionIdFromUrl = (): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const getLoginTokenFromUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const raw = new URLSearchParams(window.location.search).get('loginToken');
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 const getPublicApiKeyFromUrl = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -310,15 +376,18 @@ const getCookieValue = (name: string): string | null => {
 export function RemoteWorkspacePage() {
   const { t } = useTypedTranslation();
   const location = useLocation();
+  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
   const shouldShowMobileAppHint = useMemo(() => detectMobileBrowser(), []);
   const queryRemoteUserAuth = useMemo(() => getQueryRemoteUserAuthFromUrl(), []);
+  const initialUrlWorkspaceReferenceId =
+    typeof window !== 'undefined' ? getWorkspaceReferenceIdFromUrl() : null;
   const initialHasFastPublicAuthHint =
     typeof window !== 'undefined' &&
     Boolean(
-      getWorkspaceReferenceIdFromUrl() && (getPublicRuntimeApiKey() || getPublicChatAuthSessionId())
+      initialUrlWorkspaceReferenceId && (getPublicRuntimeApiKey() || getPublicChatAuthSessionId())
     );
 
   const [isInitializing, setIsInitializing] = useState(() => !initialHasFastPublicAuthHint);
@@ -326,7 +395,12 @@ export function RemoteWorkspacePage() {
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
   const [error, setError] = useState<string | null>(null);
-  const workspaceReferenceId = useMemo(() => getWorkspaceReferenceIdFromUrl(), []);
+  const workspaceReferenceIdFromUrl = useMemo(
+    () => getWorkspaceReferenceIdFromUrl(),
+    [location.search]
+  );
+  const workspaceReferenceId =
+    workspaceReferenceIdFromUrl || activeWorkspaceAccess?.workspaceId?.trim() || null;
   const deviceId = useMemo(() => getRemoteDeviceId(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
@@ -348,6 +422,10 @@ export function RemoteWorkspacePage() {
     const value = params.get('auditToken');
     return value && value.trim().length > 0 ? value.trim() : null;
   }, [location.search]);
+  const loginToken = useMemo(() => getLoginTokenFromUrl(), [location.search]);
+  // Remote workspace pages now surface download actions inside the shared banner.
+  // Keeping the fixed top-right overlay here causes it to intercept banner clicks.
+  const showStandaloneDownloadActions = false;
   const routeScope = useMemo<'public' | 'workspace'>(() => {
     if (typeof window === 'undefined') {
       return workspaceReferenceId ? 'workspace' : 'public';
@@ -524,6 +602,7 @@ export function RemoteWorkspacePage() {
         organizationName: payload.organizationName,
         teamName: payload.teamName,
         companyLogoUrl: payload.companyLogoUrl,
+        documentIconUrl: payload.documentIconUrl,
         remoteAccessAllowedEmailPatterns: payload.remoteAccessAllowedEmailPatterns,
         websiteBranding: payload.websiteBranding,
         primaryAssistantAgentId: payload.primaryAssistantAgentId,
@@ -539,13 +618,26 @@ export function RemoteWorkspacePage() {
     [clearActiveWorkspaceAccess, setActiveWorkspaceAccess, setSelectedWorkspaceId]
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const injectedAccess = ((window as any).__AGLIT_ACCESS__ ??
+      null) as Partial<WorkspaceAccessPayload> | null;
+    applyWorkspaceAccess(injectedAccess);
+    applyRemoteWorkspaceDocumentBranding(injectedAccess);
+  }, [applyWorkspaceAccess]);
+
+  useEffect(() => {
+    applyRemoteWorkspaceDocumentBranding(activeWorkspaceAccess);
+  }, [activeWorkspaceAccess]);
+
   const runAuthCheck = useCallback(async () => {
     if (!workspaceReferenceId) {
       setError('Missing workspace reference ID in URL');
       setIsAuthenticated(false);
       setShowLoginDialog(false);
       setIsInitializing(false);
-      clearActiveWorkspaceAccess();
       return;
     }
 
@@ -604,6 +696,7 @@ export function RemoteWorkspacePage() {
             workspaceId: workspaceReferenceId,
             deviceId,
             sessionId: requestedSessionId,
+            loginToken,
             publicChatSessionId: currentPublicChatSessionId,
             sessionOwnerToken: currentSessionOwnerToken,
             auditToken: currentAuditToken,
@@ -714,6 +807,7 @@ export function RemoteWorkspacePage() {
           workspaceId: workspaceReferenceId,
           deviceId,
           sessionId: requestedSessionId,
+          loginToken,
           publicChatSessionId: currentPublicChatSessionId,
           sessionOwnerToken: currentSessionOwnerToken,
           auditToken: currentAuditToken,
@@ -809,6 +903,7 @@ export function RemoteWorkspacePage() {
     t,
     publicChatSessionId,
     auditToken,
+    loginToken,
   ]);
 
   useEffect(() => {
@@ -843,6 +938,9 @@ export function RemoteWorkspacePage() {
   if (error && !showLoginDialog) {
     return (
       <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-slate-950 px-6 text-slate-100">
+        {!shouldShowMobileAppHint && showStandaloneDownloadActions ? (
+          <RemoteDesktopDownloadActions surface="remote_workspace_page" />
+        ) : null}
         {shouldShowMobileAppHint ? (
           <MobileAppDownloadHint
             bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
@@ -862,6 +960,9 @@ export function RemoteWorkspacePage() {
 
   return (
     <div className="safe-area-container flex h-screen min-h-screen w-full flex-col bg-slate-950">
+      {!shouldShowMobileAppHint && showStandaloneDownloadActions ? (
+        <RemoteDesktopDownloadActions surface="remote_workspace_page" />
+      ) : null}
       {shouldShowMobileAppHint && !showLoginDialog ? (
         <MobileAppDownloadHint
           bestExperienceLabel={t('home.anywhereAccess.bestExperience')}

@@ -5,6 +5,7 @@ import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
+import { webPublicApiClient } from './lib/publicApiClient';
 import { HomePage } from './pages/HomePage';
 import { initAnalytics, trackPageView } from './utils/analytics';
 import {
@@ -46,6 +47,320 @@ const BLOG_CANONICAL_BASE_URL = 'https://aglit.ai/blog';
 const INDEX_ROBOTS = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 const APP_NOINDEX_ROBOTS =
   'noindex, nofollow, noarchive, nosnippet, noimageindex, max-image-preview:none, max-snippet:0, max-video-preview:0';
+const XAI_PUBLIC_WORKSPACE_IDS = new Set(['aglref_46fb942c6f30c888a746928b04a33b7a']);
+const XAI_PUBLIC_ICON_PATH = '/xai-logo.ico';
+const XAI_PUBLIC_OG_IMAGE_PATH = '/xai-logo.png';
+const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
+
+type CompanyMembershipRow = {
+  scopeType?: 'company' | 'organization' | 'team';
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+};
+
+type ScopedDeviceRecord = {
+  deviceId?: string;
+  enabled?: boolean;
+};
+
+type EffectiveAglitsPayload = {
+  effectiveReferences?: Array<{
+    id?: string;
+    slug?: string;
+    source?: string;
+    displayName?: string;
+    metadata?: Record<string, unknown>;
+  }>;
+  deviceId?: string;
+};
+
+type RemoteWorkspaceReferencesPayload = {
+  references?: Array<{
+    id?: string;
+    slug?: string;
+    source?: string;
+  }>;
+};
+
+type WorkspaceBrandingConfig = {
+  brandName: string;
+  title: string;
+  description: string;
+  siteName: string;
+  iconPath: string;
+  ogImagePath: string;
+};
+
+type CanonicalWorkspaceRoute = {
+  deviceId: string | null;
+  workspaceId: string | null;
+};
+
+const XAI_BRANDING: WorkspaceBrandingConfig = {
+  brandName: 'xAI',
+  title: 'xAI Workspace | Secure Computer Agent Workspace',
+  description:
+    'Access the xAI workspace in Aglit AI with secure computer-agent workflows, scoped permissions, and local-first control.',
+  siteName: 'xAI Workspace',
+  iconPath: XAI_PUBLIC_ICON_PATH,
+  ogImagePath: XAI_PUBLIC_OG_IMAGE_PATH,
+};
+
+const normalizeLookupToken = (value: string | null | undefined): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+};
+
+const decodePathSegment = (value: string | undefined): string | null => {
+  if (!value) {
+    return null;
+  }
+  try {
+    const decoded = decodeURIComponent(value).trim();
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+};
+
+const getCanonicalWorkspaceRouteFromPath = (pathname: string): CanonicalWorkspaceRoute | null => {
+  const match = pathname.match(/^\/devices\/([^/]+)\/workspaces\/([^/]+)(?:\/.*)?$/);
+  if (!match) {
+    return null;
+  }
+  return {
+    deviceId: decodePathSegment(match[1]),
+    workspaceId: decodePathSegment(match[2]),
+  };
+};
+
+const buildCanonicalWorkspacePath = (deviceId: string, workspaceId: string): string =>
+  `/devices/${encodeURIComponent(deviceId)}/workspaces/${encodeURIComponent(workspaceId)}`;
+
+const getHostnameCompanyToken = (hostname: string): string => {
+  const normalizedHostname = hostname.trim().toLowerCase();
+  const firstLabel = normalizedHostname.split('.')[0] ?? '';
+  return normalizeLookupToken(firstLabel);
+};
+
+const getCompanyIdMatchTokens = (companyId: string | null | undefined): string[] => {
+  if (typeof companyId !== 'string' || companyId.trim().length === 0) {
+    return [];
+  }
+  const trimmed = companyId.trim().toLowerCase();
+  const firstLabel = trimmed.split('.')[0] ?? '';
+  return Array.from(
+    new Set([normalizeLookupToken(trimmed), normalizeLookupToken(firstLabel)])
+  ).filter(Boolean);
+};
+
+const selectPreferredWorkspaceReference = (
+  references: EffectiveAglitsPayload['effectiveReferences']
+): { id?: string; slug?: string; source?: string } | null => {
+  if (!Array.isArray(references) || references.length === 0) {
+    return null;
+  }
+
+  const normalized = references.filter(
+    reference => typeof reference?.id === 'string' && reference.id.trim().length > 0
+  );
+  if (normalized.length === 0) {
+    return null;
+  }
+
+  const preferredNonDefaultWorkspace = normalized.find(reference => {
+    const source =
+      typeof reference.source === 'string' ? reference.source.trim().toLowerCase() : '';
+    return source !== 'package:@aglit-ai/aglit-workspace';
+  });
+
+  return preferredNonDefaultWorkspace ?? normalized[0] ?? null;
+};
+
+const resolvePreferredScopedDeviceId = async (
+  preferredRole: CompanyMembershipRow | null
+): Promise<string> => {
+  if (!preferredRole) {
+    return '';
+  }
+
+  const scopeId =
+    preferredRole.teamId?.trim() ||
+    preferredRole.organizationId?.trim() ||
+    preferredRole.companyId?.trim() ||
+    '';
+  if (!scopeId) {
+    return '';
+  }
+
+  const payload = (await webPublicApiClient.invoke('/users/me/devices/scoped/scope', {
+    scopeType:
+      preferredRole.scopeType === 'company' ||
+      preferredRole.scopeType === 'organization' ||
+      preferredRole.scopeType === 'team'
+        ? preferredRole.scopeType
+        : preferredRole.teamId?.trim()
+          ? 'team'
+          : preferredRole.organizationId?.trim()
+            ? 'organization'
+            : 'company',
+    ...(preferredRole.companyId?.trim() ? { companyId: preferredRole.companyId.trim() } : {}),
+    ...(preferredRole.organizationId?.trim()
+      ? { organizationId: preferredRole.organizationId.trim() }
+      : {}),
+    ...(preferredRole.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
+    scopeId,
+  })) as { devices?: ScopedDeviceRecord[] };
+
+  const devices = Array.isArray(payload.devices) ? payload.devices : [];
+  const enabledDevices = devices.filter(device => device.enabled !== false);
+  if (enabledDevices.length !== 1) {
+    return '';
+  }
+  return typeof enabledDevices[0]?.deviceId === 'string' ? enabledDevices[0].deviceId.trim() : '';
+};
+
+const loadRemoteWorkspaceReferences = async (
+  deviceId: string,
+  companyId?: string | null
+): Promise<EffectiveAglitsPayload['effectiveReferences']> => {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return [];
+  }
+
+  const url = new URL(
+    '/remote-access/workspaces/api/system/package-resources/references',
+    window.location.origin
+  );
+  if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+    url.searchParams.set('deviceId', normalizedDeviceId);
+  }
+  url.searchParams.set('includeInternal', '1');
+  const normalizedCompanyId = companyId?.trim().toLowerCase() || '';
+  if (normalizedCompanyId) {
+    url.searchParams.set('companyId', normalizedCompanyId);
+  }
+
+  const response = await fetch(url.toString(), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    return [];
+  }
+
+  const payload = (await response.json()) as RemoteWorkspaceReferencesPayload;
+  return Array.isArray(payload.references) ? payload.references : [];
+};
+
+const selectPreferredRoleForVanityHost = (
+  roles: CompanyMembershipRow[],
+  hostname: string
+): CompanyMembershipRow | null => {
+  const vanityToken = getHostnameCompanyToken(hostname);
+  if (!vanityToken) {
+    return null;
+  }
+
+  const matchedRoles = roles.filter(role =>
+    getCompanyIdMatchTokens(role.companyId).includes(vanityToken)
+  );
+  if (matchedRoles.length === 0) {
+    return null;
+  }
+
+  return (
+    matchedRoles.find(role => typeof role.teamId === 'string' && role.teamId.trim().length > 0) ??
+    matchedRoles.find(
+      role => typeof role.organizationId === 'string' && role.organizationId.trim().length > 0
+    ) ??
+    matchedRoles.find(
+      role => typeof role.companyId === 'string' && role.companyId.trim().length > 0
+    ) ??
+    null
+  );
+};
+
+const resolveVanityWorkspaceTarget = async (locationLike: {
+  pathname: string;
+  search: string;
+}): Promise<string | null> => {
+  if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
+    return null;
+  }
+
+  const params = new URLSearchParams(locationLike.search);
+  if (params.get('workspaceId')?.trim() && params.get('deviceId')?.trim()) {
+    return null;
+  }
+
+  let rolesPayload: { roles?: CompanyMembershipRow[] };
+  try {
+    rolesPayload = (await webPublicApiClient.invoke('/companies/me/roles', {})) as {
+      roles?: CompanyMembershipRow[];
+    };
+  } catch {
+    return null;
+  }
+
+  const roles = Array.isArray(rolesPayload.roles) ? rolesPayload.roles : [];
+  const preferredRole = selectPreferredRoleForVanityHost(roles, window.location.hostname);
+  if (!preferredRole) {
+    return null;
+  }
+
+  let effectivePayload: EffectiveAglitsPayload = {};
+  try {
+    effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
+      ...(preferredRole.companyId?.trim() ? { companyId: preferredRole.companyId.trim() } : {}),
+      ...(preferredRole.organizationId?.trim()
+        ? { organizationId: preferredRole.organizationId.trim() }
+        : {}),
+      ...(preferredRole.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
+    })) as EffectiveAglitsPayload;
+  } catch {
+    return null;
+  }
+
+  const deviceId =
+    (typeof effectivePayload.deviceId === 'string' ? effectivePayload.deviceId.trim() : '') ||
+    (await resolvePreferredScopedDeviceId(preferredRole));
+  if (!deviceId) {
+    return null;
+  }
+
+  const references = effectivePayload.effectiveReferences?.length
+    ? effectivePayload.effectiveReferences
+    : await loadRemoteWorkspaceReferences(deviceId, preferredRole.companyId?.trim() || null);
+  const workspaceId = selectPreferredWorkspaceReference(references)?.id?.trim() || '';
+  if (!workspaceId) {
+    return null;
+  }
+
+  const targetUrl = new URL(
+    buildCanonicalWorkspacePath(deviceId, workspaceId),
+    window.location.origin
+  );
+  const nextParams = new URLSearchParams(locationLike.search);
+  nextParams.delete('workspaceId');
+  nextParams.delete('deviceId');
+  targetUrl.search = nextParams.toString();
+  const currentUrl = `${window.location.origin}${locationLike.pathname}${locationLike.search}`;
+  return targetUrl.toString() === currentUrl ? null : targetUrl.toString();
+};
 
 const HOME_STRUCTURED_DATA = {
   '@context': 'https://schema.org',
@@ -160,14 +475,70 @@ const isAppHost = (): boolean => {
   return (hostname === 'localhost' || hostname === '127.0.0.1') && port === '6173';
 };
 
+const isWorkspaceVanityHost = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const { hostname } = window.location;
+  const normalizedHostname = hostname.trim().toLowerCase();
+  if (!normalizedHostname) {
+    return false;
+  }
+  if (normalizedHostname.endsWith('.localhost')) {
+    return true;
+  }
+  if (
+    normalizedHostname === 'aglit.ai' ||
+    normalizedHostname === 'www.aglit.ai' ||
+    normalizedHostname === 'app.aglit.ai' ||
+    normalizedHostname.startsWith('app.')
+  ) {
+    return false;
+  }
+  return normalizedHostname.endsWith('.aglit.ai');
+};
+
 const resolveWorkspaceRuntimeBridgeOrigin = (): string => {
   if (typeof window === 'undefined') {
     return APP_CANONICAL_BASE_URL;
   }
-  if (isAppHost()) {
+  if (isAppHost() || isWorkspaceVanityHost()) {
     return window.location.origin;
   }
   return APP_CANONICAL_BASE_URL;
+};
+
+const resolveCurrentOrigin = (): string =>
+  typeof window !== 'undefined' ? window.location.origin : APP_CANONICAL_BASE_URL;
+
+const resolveWorkspaceBrandAssetUrl = (path: string): string => `${resolveCurrentOrigin()}${path}`;
+
+const resolveWorkspaceScopedBranding = (): WorkspaceBrandingConfig | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  if (hostname === 'xai.aglit.ai' || hostname === 'xai.localhost') {
+    return XAI_BRANDING;
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const workspaceId = params.get('workspaceId')?.trim();
+    if (workspaceId && XAI_PUBLIC_WORKSPACE_IDS.has(workspaceId)) {
+      return XAI_BRANDING;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+};
+
+const resolveCurrentCanonicalUrl = (pathname: string, search: string): string => {
+  const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  return `${resolveCurrentOrigin()}${normalizedPath}${search || ''}`;
 };
 
 function AnalyticsListener() {
@@ -191,6 +562,7 @@ function WorkspaceRuntimeBridge() {
       return;
     }
 
+    const canonicalRoute = getCanonicalWorkspaceRouteFromPath(location.pathname);
     const match = location.pathname.match(/^\/workspaces\/([^/?#]+)/);
     const params = new URLSearchParams(location.search);
     let workspaceIdFromPath: string | null = null;
@@ -202,15 +574,39 @@ function WorkspaceRuntimeBridge() {
       }
     }
     const workspaceId =
-      params.get('workspaceId')?.trim() || workspaceIdFromPath?.trim() || undefined;
+      params.get('workspaceId')?.trim() ||
+      canonicalRoute?.workspaceId?.trim() ||
+      workspaceIdFromPath?.trim() ||
+      undefined;
+    const deviceId =
+      params.get('deviceId')?.trim() || canonicalRoute?.deviceId?.trim() || undefined;
 
     if (workspaceId) {
       params.set('workspaceId', workspaceId);
     }
+    if (deviceId) {
+      params.set('deviceId', deviceId);
+    }
 
-    const targetPath = location.pathname.startsWith('/remote-access/workspaces')
-      ? location.pathname
-      : '/remote-access/workspaces';
+    if ((!workspaceId || !deviceId) && isWorkspaceVanityHost()) {
+      void resolveVanityWorkspaceTarget(location).then(targetUrl => {
+        if (targetUrl) {
+          window.location.replace(targetUrl);
+        }
+      });
+      return;
+    }
+
+    const targetPath =
+      workspaceId && deviceId
+        ? buildCanonicalWorkspacePath(deviceId, workspaceId)
+        : location.pathname.startsWith('/workspaces')
+          ? location.pathname
+          : '/workspaces';
+    if (workspaceId && deviceId) {
+      params.delete('workspaceId');
+      params.delete('deviceId');
+    }
     const query = params.toString();
     const targetOrigin = resolveWorkspaceRuntimeBridgeOrigin();
     const targetUrl = `${targetOrigin}${targetPath}${query ? `?${query}` : ''}`;
@@ -223,10 +619,57 @@ function WorkspaceRuntimeBridge() {
   return <div className="min-h-screen app-background" aria-hidden="true" />;
 }
 
+function VanityWorkspaceBootstrap() {
+  const location = useLocation();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (!isWorkspaceVanityHost()) {
+      return;
+    }
+
+    void resolveVanityWorkspaceTarget(location).then(targetUrl => {
+      if (targetUrl) {
+        window.location.replace(targetUrl);
+        return;
+      }
+      const fallbackUrl = new URL('/workspaces', window.location.origin);
+      if (location.search) {
+        fallbackUrl.search = location.search.replace(/^\?/, '');
+      }
+      const currentUrl = `${window.location.origin}${location.pathname}${location.search}`;
+      if (fallbackUrl.toString() !== currentUrl) {
+        window.location.replace(fallbackUrl.toString());
+      }
+    });
+  }, [location]);
+
+  return <div className="min-h-screen app-background" aria-hidden="true" />;
+}
+
 function SeoListener() {
   const { t } = useTypedTranslation();
   const location = useLocation();
   const path = location.pathname || '/';
+  const workspaceBranding = resolveWorkspaceScopedBranding();
+
+  if (workspaceBranding && (isAppHost() || isWorkspaceVanityHost())) {
+    return (
+      <LocalizedSeoHead
+        title={workspaceBranding.title}
+        description={workspaceBranding.description}
+        canonicalUrl={resolveCurrentCanonicalUrl(path, location.search)}
+        robots={APP_NOINDEX_ROBOTS}
+        siteName={workspaceBranding.siteName}
+        ogImage={resolveWorkspaceBrandAssetUrl(workspaceBranding.ogImagePath)}
+        ogImageAlt={`${workspaceBranding.brandName} logo`}
+        iconHref={resolveWorkspaceBrandAssetUrl(workspaceBranding.iconPath)}
+        appleTouchIconHref={resolveWorkspaceBrandAssetUrl(workspaceBranding.iconPath)}
+      />
+    );
+  }
 
   if (isAppHost()) {
     return (
@@ -479,9 +922,20 @@ function App() {
         <Suspense fallback={APP_ROUTE_FALLBACK}>
           <Routes>
             {/* Landing page routes (aglit.ai) */}
-            <Route path="/" element={<HomePage />} />
+            <Route
+              path="/"
+              element={isWorkspaceVanityHost() ? <VanityWorkspaceBootstrap /> : <HomePage />}
+            />
             <Route path="/workspaces" element={<WorkspaceRuntimeBridge />} />
             <Route path="/workspaces/*" element={<WorkspaceRuntimeBridge />} />
+            <Route
+              path="/devices/:deviceId/workspaces/:workspaceId"
+              element={<WorkspaceRuntimeBridge />}
+            />
+            <Route
+              path="/devices/:deviceId/workspaces/:workspaceId/*"
+              element={<WorkspaceRuntimeBridge />}
+            />
             <Route path="/remote-access/workspaces" element={<WorkspaceRuntimeBridge />} />
             <Route path="/remote-access/workspaces/*" element={<WorkspaceRuntimeBridge />} />
             <Route path="/security" element={<SecurityOverviewPage />} />

@@ -14,6 +14,7 @@ export interface ActiveWorkspaceAccess {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  documentIconUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId?: string;

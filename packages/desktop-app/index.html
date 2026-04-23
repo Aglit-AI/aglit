@@ -20,6 +20,11 @@
         var workspaceReference = params.get('workspaceId');
         var hasWorkspaceReference =
           typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
+        var host = (window.location.hostname || '').trim().toLowerCase();
+        var isXaiWorkspace =
+          host === 'xai.aglit.ai' ||
+          host === 'xai.localhost' ||
+          workspaceReference === 'aglref_46fb942c6f30c888a746928b04a33b7a';
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
         var isRemoteWorkspace = hasWorkspaceReference || workspaceSurface === 'home';
         var isMobileEmbedded =
@@ -31,6 +36,32 @@
         }
         if (isRemoteWorkspace) {
           document.documentElement.classList.add('remote-workspace-mode');
+        }
+        if (isXaiWorkspace) {
+          document.documentElement.classList.add('xai-workspace-mode');
+          document.title = 'xAI Workspace';
+          var iconHref = window.location.origin + '/xai-logo.ico';
+          var appleIconHref = window.location.origin + '/xai-logo.png';
+          var ensureLink = function(rel) {
+            var link = document.querySelector('link[rel="' + rel + '"]');
+            if (!link) {
+              link = document.createElement('link');
+              link.setAttribute('rel', rel);
+              document.head.appendChild(link);
+            }
+            return link;
+          };
+          var iconLink = ensureLink('icon');
+          iconLink.setAttribute('href', iconHref);
+          iconLink.setAttribute('type', 'image/x-icon');
+          iconLink.removeAttribute('sizes');
+          var shortcutIcon = ensureLink('shortcut icon');
+          shortcutIcon.setAttribute('href', iconHref);
+          shortcutIcon.setAttribute('type', 'image/x-icon');
+          shortcutIcon.removeAttribute('sizes');
+          var appleTouchIcon = ensureLink('apple-touch-icon');
+          appleTouchIcon.setAttribute('href', appleIconHref);
+          appleTouchIcon.setAttribute('type', 'image/png');
         }
         if (isMobileEmbedded) {
           document.documentElement.classList.add('mobile-embedded-mode');
@@ -218,6 +249,30 @@
       .startup-screen .startup-logo img {
         display: none;
       }
+      html.xai-workspace-mode .startup-screen {
+        background: #06080d !important;
+        color: #d7dee8;
+      }
+      html.xai-workspace-mode .startup-screen .startup-video-shell {
+        display: none !important;
+      }
+      html.xai-workspace-mode .startup-screen .startup-logo,
+      html.xai-workspace-mode .startup-screen .startup-logo img {
+        display: block !important;
+      }
+      html.xai-workspace-mode .startup-screen .startup-logo {
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+      }
+      html.xai-workspace-mode .startup-screen .startup-logo img {
+        width: 64px;
+        height: 64px;
+        filter: none;
+      }
+      html.xai-workspace-mode .startup-screen #initial-startup-status {
+        display: none !important;
+      }
       .startup-screen p {
         margin: 0;
         font-size: 0.95rem;
@@ -381,6 +436,13 @@
     <div id="root"></div>
     <script>
       (function() {
+        if (document.documentElement.classList.contains('xai-workspace-mode')) {
+          var startupLogo = document.querySelector('.startup-logo img');
+          if (startupLogo) {
+            startupLogo.setAttribute('src', '/xai-logo.png');
+            startupLogo.setAttribute('alt', 'xAI logo');
+          }
+        }
         var splashReadyToHide = false;
         var splashVideoCompleted = false;
         var startupFrameSyncHandle = null;

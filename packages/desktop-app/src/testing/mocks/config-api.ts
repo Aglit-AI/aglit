@@ -131,7 +131,9 @@ export const getRemoteSessionClientId = (): string => {
 };
 
 export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
-  pathname.includes('/remote-access/workspaces');
+  pathname.includes('/remote-access/workspaces') ||
+  pathname.startsWith('/workspaces') ||
+  /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/.*)?$/.test(pathname);
 
 export const isRemotePublicChatPagePath = (pathname: string): boolean =>
   pathname.includes('/remote-access/chats');
@@ -140,7 +142,12 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  return new URLSearchParams(window.location.search).get('workspaceId');
+  const fromQuery = new URLSearchParams(window.location.search).get('workspaceId');
+  if (fromQuery) {
+    return fromQuery;
+  }
+  const match = window.location.pathname.match(/^\/devices\/[^/]+\/workspaces\/([^/]+)(?:\/.*)?$/);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
 };
 
 export const isRemoteUserChat = (): boolean => false;

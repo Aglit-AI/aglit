@@ -1113,7 +1113,9 @@ export function useLiveStreamUI({
             : {}),
           body: {
             displayId: 1,
-            streamTransport: 'webrtc',
+            // Public remote chats need durable frame snapshots so the desktop pane
+            // can render immediately and still recover when WebRTC signaling lags.
+            streamTransport: isPublicLayout ? 'frames' : 'webrtc',
             reason,
             ...(!isPublicLayout && agentId ? { agentId } : {}),
           },

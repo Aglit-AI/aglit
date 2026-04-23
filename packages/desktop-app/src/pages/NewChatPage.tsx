@@ -52,7 +52,7 @@ import type {
 } from '@aglit-ai/types';
 import {
   HOME_PERSONALIZATION_SESSION_ID,
-  buildWorkspaceReferenceIconPath,
+  buildWorkspaceReferenceAssetPath,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
@@ -192,27 +192,7 @@ const isDefaultWorkspaceOnlyAgent = (
   if (!isReferenceWorkspace) {
     return false;
   }
-  const normalizedName = agent.name?.trim().toLowerCase() || '';
-  return agent.id === ROOT_AGENT_ID || normalizedName === 'lucas';
-};
-
-const appendOptimisticRemoteUserMessage = (sessionId: string, content: string): string | null => {
-  const trimmed = content.trim();
-  if (!sessionId || !trimmed) {
-    return null;
-  }
-  const clientMessageId = `remote-new-chat-${sessionId}-${Date.now().toString(36)}`;
-  useSessionConversationStore.getState().appendMessage(sessionId, {
-    role: 'user',
-    content: trimmed,
-    timestamp: new Date(),
-    clientMessageId,
-    status: 'queued',
-    metadata: {
-      source: 'remote_new_chat_submit',
-    },
-  });
-  return clientMessageId;
+  return agent.id === ROOT_AGENT_ID;
 };
 
 const markOptimisticRemoteUserMessageSent = (sessionId: string, clientMessageId: string | null) => {
@@ -725,7 +705,7 @@ const resolveWorkspaceTaskIconUrl = (
   ) {
     return rawLogo;
   }
-  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
+  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceAssetPath(workspaceId, rawLogo));
 };
 
 const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType: string): File => {
@@ -1998,9 +1978,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
       autoApproveTools?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
     }): Promise<string> => {
-      if (isRemoteScopedLocation()) {
+      const isRemoteScoped = isRemoteScopedLocation();
+      if (isRemoteScoped) {
         await runtimeAPI.checkAuth();
       }
+      const resolvedAutoApproveTools =
+        typeof options?.autoApproveTools === 'boolean'
+          ? options.autoApproveTools
+          : isRemoteScoped
+            ? false
+            : undefined;
       console.log('[NewChatPage] initSession:start', {
         agentId,
         workspaceId:
@@ -2016,8 +2003,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
           forcedReferenceId ||
           (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
         userInitiated: true,
-        ...(typeof options?.autoApproveTools === 'boolean'
-          ? { autoApproveTools: options.autoApproveTools }
+        ...(typeof resolvedAutoApproveTools === 'boolean'
+          ? { autoApproveTools: resolvedAutoApproveTools }
           : {}),
         ...(options?.provider ? { provider: options.provider } : {}),
       });
@@ -2046,9 +2033,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
         provider?: 'codex' | 'claude' | 'gemini';
       }
     ): Promise<string> => {
-      if (isRemoteScopedLocation()) {
+      const isRemoteScoped = isRemoteScopedLocation();
+      if (isRemoteScoped) {
         await runtimeAPI.checkAuth();
       }
+      const resolvedAutoApproveTools =
+        typeof options?.autoApproveTools === 'boolean'
+          ? options.autoApproveTools
+          : isRemoteScoped
+            ? false
+            : undefined;
       console.log('[NewChatPage] initSessionForAgent:start', {
         targetAgentId,
         workspaceId:
@@ -2064,8 +2058,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
           forcedReferenceId ||
           (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
         userInitiated: true,
-        ...(typeof options?.autoApproveTools === 'boolean'
-          ? { autoApproveTools: options.autoApproveTools }
+        ...(typeof resolvedAutoApproveTools === 'boolean'
+          ? { autoApproveTools: resolvedAutoApproveTools }
           : {}),
         ...(options?.provider ? { provider: options.provider } : {}),
       });
@@ -2377,10 +2371,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     ...(shouldEnableAutopilot ? { autoApproveTools: true } : {}),
                     ...(providerOverride ? { provider: providerOverride } : {}),
                   });
-            const optimisticClientMessageId = appendOptimisticRemoteUserMessage(
-              launchSessionId,
-              trimmedPhrase
-            );
+            const optimisticClientMessageId = null;
             markOptimisticRemoteSessionActive(
               launchSessionId,
               targetAgentId,
@@ -2541,10 +2532,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           sessionId: resolvedSessionId,
           mode: 'text',
         });
-        const optimisticClientMessageId = appendOptimisticRemoteUserMessage(
-          resolvedSessionId,
-          trimmedDraft
-        );
+        const optimisticClientMessageId = null;
         markOptimisticRemoteSessionActive(resolvedSessionId, agentId, agentDisplayName);
         setDraft('');
         setQueuedMessages([]);

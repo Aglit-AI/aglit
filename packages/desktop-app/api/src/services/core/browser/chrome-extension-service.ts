@@ -158,6 +158,7 @@ export class ChromeExtensionService {
   private readonly nativeMessageRetryBaseBackoffMs = 250;
   private lastChromeWindowBootstrapAttemptMs = 0;
   private readonly chromeWindowBootstrapCooldownMs = 60000;
+  private readonly serializedTabOperations = new Map<string, Promise<void>>();
   private static readonly BOOTSTRAP_WINDOW_URL = 'https://www.google.com/';
 
   constructor() {
@@ -738,12 +739,52 @@ export class ChromeExtensionService {
     };
   }
 
+  private getSerializedTabOperationKey(tabId?: number): string {
+    return typeof tabId === 'number' && Number.isFinite(tabId) ? `tab:${tabId}` : 'active-tab';
+  }
+
+  private async runSerializedTabOperation<T>(
+    tabId: number | undefined,
+    operation: string,
+    work: () => Promise<T>
+  ): Promise<T> {
+    const key = this.getSerializedTabOperationKey(tabId);
+    const previous = this.serializedTabOperations.get(key) ?? Promise.resolve();
+    let releaseCurrent!: () => void;
+    const current = new Promise<void>(resolve => {
+      releaseCurrent = resolve;
+    });
+    const lane = previous.catch(() => undefined).then(() => current);
+    this.serializedTabOperations.set(key, lane);
+
+    try {
+      await previous.catch(() => undefined);
+      return await work();
+    } catch (error) {
+      console.warn('⚠️ [ChromeExtensionService] Serialized tab operation failed:', {
+        operation,
+        tabId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    } finally {
+      releaseCurrent();
+      if (this.serializedTabOperations.get(key) === lane) {
+        this.serializedTabOperations.delete(key);
+      }
+    }
+  }
+
   /**
    * Execute JavaScript in the active Chrome tab via the extension
    */
   async executeJavaScript(
     code: string,
-    options?: { tabId?: number } & ExtensionAvailabilityOptions & ExtensionControllerMetadataOptions
+    options?: {
+      tabId?: number;
+      timeoutMs?: number;
+    } & ExtensionAvailabilityOptions &
+      ExtensionControllerMetadataOptions
   ): Promise<ExtensionExecuteResult> {
     try {
       // Check if extension is available first
@@ -757,7 +798,10 @@ export class ChromeExtensionService {
 
       // Send execution request via native messaging
       const controllerMetadata = this.buildControllerMetadata(options);
-      const timeoutMs = 45000;
+      const timeoutMs =
+        typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
+          ? Math.min(Math.max(Math.trunc(options.timeoutMs), 1000), 60000)
+          : 45000;
       const executeMessage = {
         type: 'executeScript',
         code,
@@ -765,7 +809,11 @@ export class ChromeExtensionService {
         ...(typeof options?.tabId === 'number' ? { tabId: options.tabId } : {}),
         timeoutMs,
       };
-      const response = await this.sendNativeMessage(executeMessage, timeoutMs);
+      const response = await this.runSerializedTabOperation(
+        options?.tabId,
+        'executeJavaScript',
+        () => this.sendNativeMessage(executeMessage, timeoutMs)
+      );
 
       if (response.ok) {
         const result = response.result;
@@ -2672,14 +2720,19 @@ export class ChromeExtensionService {
       }
 
       const controllerMetadata = this.buildControllerMetadata(options);
-      const response = await this.sendNativeMessage(
-        {
-          type: 'captureScreenshot',
-          ...controllerMetadata,
-          tabId: options?.tabId,
-          allowFocus: options?.allowFocus === true,
-        },
-        5000
+      const response = await this.runSerializedTabOperation(
+        options?.tabId,
+        'captureScreenshot',
+        () =>
+          this.sendNativeMessage(
+            {
+              type: 'captureScreenshot',
+              ...controllerMetadata,
+              tabId: options?.tabId,
+              allowFocus: options?.allowFocus === true,
+            },
+            5000
+          )
       );
       if (response.ok && response.dataUrl) {
         return {
@@ -2724,17 +2777,22 @@ export class ChromeExtensionService {
       }
 
       const controllerMetadata = this.buildControllerMetadata(options);
-      const response = await this.sendNativeMessage(
-        {
-          type: 'dispatchMouseClick',
-          ...controllerMetadata,
-          tabId: options.tabId,
-          x: options.x,
-          y: options.y,
-          button: options.button,
-          clickCount: options.clickCount,
-        },
-        10000
+      const response = await this.runSerializedTabOperation(
+        options.tabId,
+        'dispatchMouseClick',
+        () =>
+          this.sendNativeMessage(
+            {
+              type: 'dispatchMouseClick',
+              ...controllerMetadata,
+              tabId: options.tabId,
+              x: options.x,
+              y: options.y,
+              button: options.button,
+              clickCount: options.clickCount,
+            },
+            10000
+          )
       );
 
       if (response.ok) {
@@ -2777,17 +2835,22 @@ export class ChromeExtensionService {
       }
 
       const controllerMetadata = this.buildControllerMetadata(options);
-      const response = await this.sendNativeMessage(
-        {
-          type: 'dispatchMouseWheel',
-          ...controllerMetadata,
-          tabId: options.tabId,
-          x: options.x,
-          y: options.y,
-          deltaX: options.deltaX,
-          deltaY: options.deltaY,
-        },
-        10000
+      const response = await this.runSerializedTabOperation(
+        options.tabId,
+        'dispatchMouseWheel',
+        () =>
+          this.sendNativeMessage(
+            {
+              type: 'dispatchMouseWheel',
+              ...controllerMetadata,
+              tabId: options.tabId,
+              x: options.x,
+              y: options.y,
+              deltaX: options.deltaX,
+              deltaY: options.deltaY,
+            },
+            10000
+          )
       );
 
       if (response.ok) {
@@ -2828,14 +2891,16 @@ export class ChromeExtensionService {
       }
 
       const controllerMetadata = this.buildControllerMetadata(options);
-      const response = await this.sendNativeMessage(
-        {
-          type: 'insertText',
-          ...controllerMetadata,
-          tabId: options.tabId,
-          text: options.text,
-        },
-        10000
+      const response = await this.runSerializedTabOperation(options.tabId, 'insertText', () =>
+        this.sendNativeMessage(
+          {
+            type: 'insertText',
+            ...controllerMetadata,
+            tabId: options.tabId,
+            text: options.text,
+          },
+          10000
+        )
       );
 
       if (response.ok) {
@@ -2847,13 +2912,16 @@ export class ChromeExtensionService {
       const responseError = typeof response.error === 'string' ? response.error : '';
       if (/unknown message type:\s*inserttext/i.test(responseError)) {
         // Backward compatibility: older extension builds may not support insertText yet.
-        const fallback = await this.sendDebuggerCommand({
-          ...controllerMetadata,
-          tabId: options.tabId,
-          method: 'Input.insertText',
-          params: { text: options.text },
-          skipAvailabilityCheck: true,
-        });
+        const fallback = await this.sendDebuggerCommandInternal(
+          {
+            ...controllerMetadata,
+            tabId: options.tabId,
+            method: 'Input.insertText',
+            params: { text: options.text },
+            skipAvailabilityCheck: true,
+          },
+          { serialize: false }
+        );
         if (fallback.success) {
           return {
             success: true,
@@ -2901,20 +2969,22 @@ export class ChromeExtensionService {
 
       const keyEventType = options.type || 'keyDown';
       const controllerMetadata = this.buildControllerMetadata(options);
-      const response = await this.sendNativeMessage(
-        {
-          type: 'dispatchKeyEvent',
-          ...controllerMetadata,
-          tabId: options.tabId,
-          keyEventType,
-          key: options.key,
-          code: options.code,
-          text: options.text,
-          windowsVirtualKeyCode: options.windowsVirtualKeyCode,
-          nativeVirtualKeyCode: options.nativeVirtualKeyCode,
-          modifiers: options.modifiers,
-        },
-        10000
+      const response = await this.runSerializedTabOperation(options.tabId, 'dispatchKeyEvent', () =>
+        this.sendNativeMessage(
+          {
+            type: 'dispatchKeyEvent',
+            ...controllerMetadata,
+            tabId: options.tabId,
+            keyEventType,
+            key: options.key,
+            code: options.code,
+            text: options.text,
+            windowsVirtualKeyCode: options.windowsVirtualKeyCode,
+            nativeVirtualKeyCode: options.nativeVirtualKeyCode,
+            modifiers: options.modifiers,
+          },
+          10000
+        )
       );
 
       if (response.ok) {
@@ -2946,6 +3016,24 @@ export class ChromeExtensionService {
     agentDisplayName?: string;
     controllerName?: string;
   }): Promise<{ success: boolean; result?: unknown; error?: string; tabId?: number }> {
+    return this.sendDebuggerCommandInternal(options, { serialize: true });
+  }
+
+  private async sendDebuggerCommandInternal(
+    options: {
+      tabId?: number;
+      method: string;
+      params?: Record<string, unknown>;
+      skipAvailabilityCheck?: boolean;
+      agentId?: string;
+      agentName?: string;
+      agentDisplayName?: string;
+      controllerName?: string;
+    },
+    control?: {
+      serialize?: boolean;
+    }
+  ): Promise<{ success: boolean; result?: unknown; error?: string; tabId?: number }> {
     try {
       if (!(typeof options.tabId === 'number' && Number.isFinite(options.tabId))) {
         return { success: false, error: 'sendDebuggerCommand requires tabId' };
@@ -2956,16 +3044,25 @@ export class ChromeExtensionService {
       }
 
       const controllerMetadata = this.buildControllerMetadata(options);
-      const response = await this.sendNativeMessage(
-        {
-          type: 'sendDebuggerCommand',
-          ...controllerMetadata,
-          tabId: options.tabId,
-          method: options.method,
-          params: options.params || {},
-        },
-        10000
-      );
+      const sendMessage = () =>
+        this.sendNativeMessage(
+          {
+            type: 'sendDebuggerCommand',
+            ...controllerMetadata,
+            tabId: options.tabId,
+            method: options.method,
+            params: options.params || {},
+          },
+          10000
+        );
+      const response =
+        control?.serialize === false
+          ? await sendMessage()
+          : await this.runSerializedTabOperation(
+              options.tabId,
+              `sendDebuggerCommand:${options.method}`,
+              sendMessage
+            );
 
       if (response.ok) {
         return {

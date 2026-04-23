@@ -303,6 +303,15 @@ interface PublicChatEmailChallenge {
   attempts: number;
 }
 
+interface PublicChatLoginLink {
+  token: string;
+  agentId: string;
+  sessionId: string;
+  authenticatedEmail: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export interface AgentRemoteStatus {
   agentId: string;
   isOnline: boolean;
@@ -383,6 +392,7 @@ interface SharedRemoteAccessRuntimeState {
   publicChatSessions: Map<string, Map<string, PublicChatSession>>;
   publicChatSessionOwners: Map<string, Map<string, PublicChatSessionOwner>>;
   publicChatEmailChallenges: Map<string, Map<string, PublicChatEmailChallenge>>;
+  publicChatLoginLinks: Map<string, Map<string, PublicChatLoginLink>>;
 }
 
 const SHARED_REMOTE_ACCESS_RUNTIME_STATE_KEY = '__aglitRemoteAccessRuntimeState';
@@ -397,6 +407,7 @@ const getSharedRemoteAccessRuntimeState = (): SharedRemoteAccessRuntimeState => 
       publicChatSessions: new Map<string, Map<string, PublicChatSession>>(),
       publicChatSessionOwners: new Map<string, Map<string, PublicChatSessionOwner>>(),
       publicChatEmailChallenges: new Map<string, Map<string, PublicChatEmailChallenge>>(),
+      publicChatLoginLinks: new Map<string, Map<string, PublicChatLoginLink>>(),
     };
   }
 
@@ -1078,6 +1089,7 @@ export class RemoteAccessService extends EventEmitter {
   private publicChatSessions = this.sharedRuntimeState.publicChatSessions;
   private publicChatSessionOwners = this.sharedRuntimeState.publicChatSessionOwners;
   private publicChatEmailChallenges = this.sharedRuntimeState.publicChatEmailChallenges;
+  private publicChatLoginLinks = this.sharedRuntimeState.publicChatLoginLinks;
   private publicChatEmailCodeSecret = crypto.randomBytes(32).toString('hex');
   private ensuringUserRemoteAccess: Promise<void> | null = null;
 
@@ -1445,6 +1457,83 @@ export class RemoteAccessService extends EventEmitter {
     });
 
     return { sessionId, expiresAt };
+  }
+
+  createPublicChatLoginLink(
+    agentId: string,
+    sessionId: string,
+    authenticatedEmail: string,
+    options?: { ttlMs?: number }
+  ): { token: string; expiresAt: number } {
+    const trimmedAgentId = agentId?.trim();
+    const trimmedSessionId = sessionId?.trim();
+    const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
+
+    if (!trimmedAgentId || !trimmedSessionId) {
+      throw new Error('Agent ID and session ID are required to create a public chat login link');
+    }
+    if (!normalizedEmail) {
+      throw new Error('Email is required to create a public chat login link');
+    }
+
+    this.pruneExpiredPublicChatLoginLinks(trimmedAgentId);
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const now = Date.now();
+    const ttlMs =
+      typeof options?.ttlMs === 'number' && Number.isFinite(options.ttlMs) && options.ttlMs > 0
+        ? options.ttlMs
+        : PUBLIC_CHAT_SESSION_TTL_MS;
+    const expiresAt = now + ttlMs;
+    const linkMap = this.getOrCreatePublicChatLoginLinkMap(trimmedAgentId);
+
+    linkMap.set(token, {
+      token,
+      agentId: trimmedAgentId,
+      sessionId: trimmedSessionId,
+      authenticatedEmail: normalizedEmail,
+      createdAt: now,
+      expiresAt,
+    });
+
+    return { token, expiresAt };
+  }
+
+  consumePublicChatLoginLink(
+    agentId: string,
+    token: string,
+    requestedSessionId?: string | null
+  ): { sessionId: string; authenticatedEmail: string; expiresAt: number } | null {
+    const trimmedAgentId = agentId?.trim();
+    const trimmedToken = token?.trim();
+    const trimmedRequestedSessionId = requestedSessionId?.trim() || null;
+
+    if (!trimmedAgentId || !trimmedToken) {
+      return null;
+    }
+
+    this.pruneExpiredPublicChatLoginLinks(trimmedAgentId);
+    const linkMap = this.publicChatLoginLinks.get(trimmedAgentId);
+    const link = linkMap?.get(trimmedToken);
+    if (!link) {
+      return null;
+    }
+
+    linkMap?.delete(trimmedToken);
+
+    if (link.expiresAt <= Date.now()) {
+      return null;
+    }
+
+    if (trimmedRequestedSessionId && link.sessionId !== trimmedRequestedSessionId) {
+      return null;
+    }
+
+    return {
+      sessionId: link.sessionId,
+      authenticatedEmail: link.authenticatedEmail,
+      expiresAt: link.expiresAt,
+    };
   }
 
   createPublicChatEmailChallenge(
@@ -1933,6 +2022,15 @@ export class RemoteAccessService extends EventEmitter {
     return challengeMap;
   }
 
+  private getOrCreatePublicChatLoginLinkMap(agentId: string): Map<string, PublicChatLoginLink> {
+    let linkMap = this.publicChatLoginLinks.get(agentId);
+    if (!linkMap) {
+      linkMap = new Map();
+      this.publicChatLoginLinks.set(agentId, linkMap);
+    }
+    return linkMap;
+  }
+
   private hashPublicChatEmailCode(agentId: string, email: string, code: string): string {
     return crypto
       .createHmac('sha256', this.publicChatEmailCodeSecret)
@@ -1993,6 +2091,20 @@ export class RemoteAccessService extends EventEmitter {
     for (const [email, challenge] of challengeMap.entries()) {
       if (challenge.expiresAt <= now) {
         challengeMap.delete(email);
+      }
+    }
+  }
+
+  private pruneExpiredPublicChatLoginLinks(agentId: string): void {
+    const linkMap = this.publicChatLoginLinks.get(agentId);
+    if (!linkMap) {
+      return;
+    }
+
+    const now = Date.now();
+    for (const [token, link] of linkMap.entries()) {
+      if (link.expiresAt <= now) {
+        linkMap.delete(token);
       }
     }
   }

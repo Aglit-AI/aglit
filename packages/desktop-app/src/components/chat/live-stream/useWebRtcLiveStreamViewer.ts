@@ -82,7 +82,7 @@ export const useWebRtcLiveStreamViewer = ({
     ((options?: { terminateRemoteSession?: boolean; reason?: string }) => void) | null
   >(null);
   const viewerTargetKeyRef = useRef<string | null>(null);
-  const preferStableFrameFallback = allowFrameFallback && hasVisualFrames && !isScopedRemoteChat();
+  const preferStableFrameFallback = allowFrameFallback && hasVisualFrames;
   const appendScopedAgentId = useCallback(
     (path: string): string => {
       if (!isScopedRemoteChat()) {

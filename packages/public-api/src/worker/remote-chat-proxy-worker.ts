@@ -17,6 +17,15 @@ import {
 } from './builtin-company-allowlist';
 
 type HonoRequestContext = Context;
+type PublicWorkspaceResourceSummary = {
+  id: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  examplePhrases?: string[];
+  readOnly: true;
+  selected?: boolean;
+};
 
 /**
  * Single device registration for multi-device support.
@@ -94,23 +103,22 @@ const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration 
     return null;
   }
   const sorted = [...devices].sort((a, b) => {
-    const aTime = Date.parse(a.lastUpdated || a.registeredAt || '') || 0;
-    const bTime = Date.parse(b.lastUpdated || b.registeredAt || '') || 0;
+    const aTime = Date.parse(a.lastUpdated || a.lastSeen || a.registeredAt || '') || 0;
+    const bTime = Date.parse(b.lastUpdated || b.lastSeen || b.registeredAt || '') || 0;
     return bTime - aTime;
   });
   return sorted[0];
 };
 
 const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistration[] => {
-  const primary = selectPrimaryDevice(devices);
-  if (!primary) {
-    return [];
-  }
-  const rest = devices.filter(device => device.deviceId !== primary.deviceId);
-  return [primary, ...rest];
+  return [...devices].sort((a, b) => {
+    const aTime = Date.parse(a.lastUpdated || a.lastSeen || a.registeredAt || '') || 0;
+    const bTime = Date.parse(b.lastUpdated || b.lastSeen || b.registeredAt || '') || 0;
+    return bTime - aTime;
+  });
 };
 
-const TRANSIENT_TUNNEL_STATUS_CODES = new Set([502, 503, 504, 530]);
+const TRANSIENT_TUNNEL_STATUS_CODES = new Set([502, 503, 504, 524, 530]);
 const AUTH_PROXY_RETRY_DELAYS_MS = [500, 1000, 1500, 2000];
 
 const delay = async (ms: number): Promise<void> => {
@@ -211,7 +219,10 @@ const findDeviceById = (
   deviceId: string
 ): DeviceRegistration | undefined => {
   if (record.devices) {
-    return record.devices.find(d => d.deviceId === deviceId && d.enabled);
+    return (
+      selectPrimaryDevice(record.devices.filter(d => d.deviceId === deviceId && d.enabled)) ??
+      undefined
+    );
   }
   return undefined;
 };
@@ -341,6 +352,202 @@ const BUILTIN_COMPANY_BY_SUBDOMAIN_TOKEN = (() => {
   lookup.set('x', xaiEntry);
   return lookup;
 })();
+
+type BuiltinPublicWorkspaceBootstrap = {
+  workspaceId: string;
+  vanitySubdomains: string[];
+  slug: string;
+  displayName: string;
+  companyId: string;
+  companyName: string;
+  companyLogoPath: string;
+  documentIconPath: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
+  websiteBranding?: Record<string, unknown>;
+  bootstrapResources?: Record<string, unknown>;
+  remoteAccessAllowedEmailPatterns?: string[];
+  isDemoComputer?: boolean;
+};
+
+const toTrimmedString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const firstMeaningfulLabel = (...values: Array<string | null | undefined>): string | null => {
+  for (const value of values) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+const XAI_PUBLIC_BOOTSTRAP_RESOURCES: Record<string, unknown> = {
+  agents: [
+    {
+      id: 'xai-lucas-agent',
+      name: 'Lucas',
+      description: "xAI's general computer agent.",
+      readOnly: true,
+      selected: true,
+      examplePhrases: [
+        'Run a SOTA basic eval for xAI, fully log into each model account, and upload an executive-ready Google Sheet.',
+        'Create and ship an RL environment for a core xAI workflow.',
+        'Get the latest user feedback on Reddit about xAI and organize it into an executive-ready Google Sheet with categories and a chart.',
+      ],
+    },
+    {
+      id: 'xai-aglit-gizmo-agent',
+      name: 'Forge',
+      description: "xAI's software engineering agent.",
+      readOnly: true,
+      selected: true,
+      examplePhrases: [
+        'Reproduce this xAI bug, fix it, and attach E2E proof.',
+        'Implement this xAI ticket and open a PR with validation artifacts.',
+        'Analyze xAI production errors and ship a verified fix.',
+      ],
+    },
+    {
+      id: 'xai-aglit-myra-agent',
+      name: 'Muse',
+      description: "xAI's artistic agent.",
+      readOnly: true,
+      selected: true,
+      examplePhrases: [
+        'Create 3 xAI campaign visuals and 1 matching track.',
+        'Generate a brand-safe launch media pack for xAI.',
+        "Draft social publish suggestions for today's xAI creative outputs.",
+      ],
+    },
+  ] satisfies PublicWorkspaceResourceSummary[],
+  tasks: [
+    {
+      id: 'xai-sample-benchmark-on-demand',
+      name: 'SOTA Basic Eval',
+      description:
+        'Benchmark the available frontier-model tools, capture proof, and upload the results to Google Sheets.',
+      readOnly: true,
+      selected: true,
+    },
+    {
+      id: 'xai-create-rl-environment-on-demand',
+      name: 'Create RL Environment',
+      description:
+        'Explore a target workflow, write the RL-environment PRD, implement the environment, and return the delivery links.',
+      readOnly: true,
+      selected: true,
+    },
+    {
+      id: 'xai-latest-reddit-feedback-on-demand',
+      name: 'Get Latest Reddit Feedback',
+      description:
+        'Collect the latest user feedback about xAI from Reddit, categorize it in Google Sheets, and summarize the main themes with links.',
+      readOnly: true,
+      selected: true,
+    },
+  ] satisfies PublicWorkspaceResourceSummary[],
+  customTools: [],
+  skills: [],
+  widgets: [],
+  browserProfiles: [],
+  containerProfiles: [],
+  desktopAppProfiles: [],
+};
+
+const BUILTIN_PUBLIC_WORKSPACE_BOOTSTRAPS: BuiltinPublicWorkspaceBootstrap[] = [
+  {
+    workspaceId: 'aglref_46fb942c6f30c888a746928b04a33b7a',
+    vanitySubdomains: ['xai', 'x'],
+    slug: 'xai',
+    displayName: 'xAI',
+    companyId: 'x.ai',
+    companyName: 'xAI',
+    companyLogoPath: '/xai-logo.png',
+    documentIconPath: '/xai-logo.ico',
+    primaryAssistantAgentId: 'xai-lucas-agent',
+    primaryAssistantName: 'Lucas',
+    primaryAssistantShortDescription: "xAI's general computer agent.",
+    primaryAssistantExamplePhrases: [
+      'Run a SOTA basic eval for xAI, fully log into each model account, and upload an executive-ready Google Sheet.',
+      'Create and ship an RL environment for a core xAI workflow.',
+      'Get the latest user feedback on Reddit about xAI and organize it into an executive-ready Google Sheet with categories and a chart.',
+    ],
+    websiteBranding: {
+      capturedAt: '2026-03-22T00:00:00.000Z',
+      sourcePageUrl: 'https://x.ai',
+      background: {
+        path: 'assets/branding/backgrounds/website-hero.svg',
+        sourceUrl: 'https://x.ai',
+      },
+      fonts: [],
+    },
+    bootstrapResources: XAI_PUBLIC_BOOTSTRAP_RESOURCES,
+    remoteAccessAllowedEmailPatterns: ['*@x.ai'],
+    isDemoComputer: true,
+  },
+];
+
+const resolveBuiltinPublicWorkspaceBootstrap = (params: {
+  workspaceId?: string | null;
+  vanitySubdomain?: string | null;
+  requestOrigin?: string | null;
+}): {
+  accessPatch: Record<string, unknown> | null;
+  isDemoComputer: boolean;
+} => {
+  const workspaceId = toTrimmedString(params.workspaceId);
+  const vanityToken = normalizeCompanyLookupToken(params.vanitySubdomain);
+  const match =
+    BUILTIN_PUBLIC_WORKSPACE_BOOTSTRAPS.find(entry => {
+      if (workspaceId && entry.workspaceId === workspaceId) {
+        return true;
+      }
+      return vanityToken ? entry.vanitySubdomains.includes(vanityToken) : false;
+    }) ?? null;
+
+  if (!match) {
+    return { accessPatch: null, isDemoComputer: false };
+  }
+
+  const origin = toTrimmedString(params.requestOrigin)?.replace(/\/$/, '') || null;
+  const companyLogoUrl = origin ? `${origin}${match.companyLogoPath}` : match.companyLogoPath;
+  const documentIconUrl = origin ? `${origin}${match.documentIconPath}` : match.documentIconPath;
+
+  return {
+    accessPatch: {
+      workspaceId: match.workspaceId,
+      slug: match.slug,
+      displayName: match.displayName,
+      companyId: match.companyId,
+      companyName: match.companyName,
+      companyLogoUrl,
+      documentIconUrl,
+      ...(match.primaryAssistantAgentId
+        ? { primaryAssistantAgentId: match.primaryAssistantAgentId }
+        : {}),
+      ...(match.primaryAssistantName ? { primaryAssistantName: match.primaryAssistantName } : {}),
+      ...(match.primaryAssistantShortDescription
+        ? { primaryAssistantShortDescription: match.primaryAssistantShortDescription }
+        : {}),
+      ...(match.primaryAssistantExamplePhrases
+        ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
+        : {}),
+      ...(match.websiteBranding ? { websiteBranding: match.websiteBranding } : {}),
+      ...(match.bootstrapResources ? { bootstrapResources: match.bootstrapResources } : {}),
+      ...(match.remoteAccessAllowedEmailPatterns
+        ? { remoteAccessAllowedEmailPatterns: match.remoteAccessAllowedEmailPatterns }
+        : {}),
+    },
+    isDemoComputer: match.isDemoComputer === true,
+  };
+};
 
 const resolveBuiltinCompanyBySubdomain = (
   subdomain: string | null | undefined
@@ -834,6 +1041,7 @@ const buildRequestScopedWorkspaceAccessPayload = (params: {
   vanitySubdomain?: string | null;
   apiKey?: string | null;
   absoluteBrandingOrigin?: string | null;
+  requestOrigin?: string | null;
 }): Record<string, unknown> | null => {
   const workspaceId = trimOptionalString(params.workspaceId);
   if (!workspaceId) {
@@ -841,40 +1049,72 @@ const buildRequestScopedWorkspaceAccessPayload = (params: {
   }
 
   const normalizedDeviceId = trimOptionalString(params.deviceId);
+  const builtinWorkspace = resolveBuiltinPublicWorkspaceBootstrap({
+    workspaceId,
+    vanitySubdomain: params.vanitySubdomain,
+    requestOrigin: params.requestOrigin,
+  }).accessPatch;
   const builtinCompany =
     params.vanitySubdomain && params.vanitySubdomain !== 'app'
       ? resolveBuiltinCompanyBySubdomain(params.vanitySubdomain)
       : null;
   const slug =
+    trimOptionalString((builtinWorkspace as Record<string, unknown> | null)?.slug) ||
     trimOptionalString(params.vanitySubdomain) ||
     (builtinCompany?.companyId ? builtinCompany.companyId.replace(/\./g, '-') : workspaceId);
   const displayName = trimOptionalString(builtinCompany?.companyName) || slug;
   const companyId = normalizeCompanyDomain(builtinCompany?.companyId);
+  const builtinDisplayName =
+    trimOptionalString((builtinWorkspace as Record<string, unknown> | null)?.displayName) || null;
+  const builtinCompanyId = normalizeCompanyDomain(
+    trimOptionalString((builtinWorkspace as Record<string, unknown> | null)?.companyId)
+  );
+  const builtinCompanyName = trimOptionalString(
+    (builtinWorkspace as Record<string, unknown> | null)?.companyName
+  );
+  const builtinCompanyLogoUrl = trimOptionalString(
+    (builtinWorkspace as Record<string, unknown> | null)?.companyLogoUrl
+  );
 
   return {
     workspaceId,
     slug,
-    ...(displayName ? { displayName } : {}),
-    ...(companyId ? { companyId, companyName: builtinCompany?.companyName } : {}),
-    ...(companyId
+    ...(builtinDisplayName || displayName
+      ? { displayName: builtinDisplayName || displayName }
+      : {}),
+    ...(builtinCompanyId || companyId
+      ? {
+          companyId: builtinCompanyId || companyId,
+          companyName: builtinCompanyName || builtinCompany?.companyName,
+        }
+      : {}),
+    ...(builtinCompanyId || companyId
       ? {
           remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-            [],
-            companyId
+            Array.isArray(
+              (builtinWorkspace as Record<string, unknown> | null)?.remoteAccessAllowedEmailPatterns
+            )
+              ? ((builtinWorkspace as Record<string, unknown>)
+                  .remoteAccessAllowedEmailPatterns as string[])
+              : [],
+            builtinCompanyId || companyId
           ),
         }
       : {}),
-    ...(builtinCompany?.companyLogoUrl
-      ? { companyLogoUrl: builtinCompany.companyLogoUrl }
-      : normalizedDeviceId
-        ? {
-            companyLogoUrl: buildWorkspaceBrandingLogoUrl(workspaceId, {
-              deviceId: normalizedDeviceId,
-              apiKey: params.apiKey,
-              absoluteOrigin: params.absoluteBrandingOrigin,
-            }),
-          }
-        : {}),
+    ...(builtinCompanyLogoUrl
+      ? { companyLogoUrl: builtinCompanyLogoUrl }
+      : builtinCompany?.companyLogoUrl
+        ? { companyLogoUrl: builtinCompany.companyLogoUrl }
+        : normalizedDeviceId
+          ? {
+              companyLogoUrl: buildWorkspaceBrandingLogoUrl(workspaceId, {
+                deviceId: normalizedDeviceId,
+                apiKey: params.apiKey,
+                absoluteOrigin: params.absoluteBrandingOrigin,
+              }),
+            }
+          : {}),
+    ...(builtinWorkspace ?? {}),
   };
 };
 
@@ -923,18 +1163,17 @@ export const materializeWorkspaceAccessPayloadForPublicRequest = (
     return payload;
   }
 
+  const rawCompanyLogoUrl = trimOptionalString(payload.companyLogoUrl);
   const builtinCompany =
     params.vanitySubdomain && params.vanitySubdomain !== 'app'
       ? resolveBuiltinCompanyBySubdomain(params.vanitySubdomain)
       : null;
-  if (builtinCompany?.companyLogoUrl) {
+  if (!rawCompanyLogoUrl && builtinCompany?.companyLogoUrl) {
     return {
       ...payload,
       companyLogoUrl: builtinCompany.companyLogoUrl,
     };
   }
-
-  const rawCompanyLogoUrl = trimOptionalString(payload.companyLogoUrl);
   if (!rawCompanyLogoUrl) {
     return payload;
   }
@@ -1496,6 +1735,13 @@ const mergeWorkspaceAccessPayload = (
     typeof fallbackPayload.companyLogoUrl === 'string' ? fallbackPayload.companyLogoUrl.trim() : '';
   if (fallbackCompanyLogoUrl) {
     merged.companyLogoUrl = fallbackCompanyLogoUrl;
+  }
+  const fallbackDocumentIconUrl =
+    typeof fallbackPayload.documentIconUrl === 'string'
+      ? fallbackPayload.documentIconUrl.trim()
+      : '';
+  if (fallbackDocumentIconUrl) {
+    merged.documentIconUrl = fallbackDocumentIconUrl;
   }
   return merged;
 };
@@ -2453,6 +2699,123 @@ const escapeHtml = (value: string): string =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 
+const applyWorkspaceVanityHtmlPresentation = (
+  html: string,
+  options: {
+    title?: string | null;
+    iconHref?: string | null;
+    isDemoComputer?: boolean;
+    workspaceId?: string | null;
+    companyId?: string | null;
+    nonce?: string | null;
+  }
+): string => {
+  let output = html;
+  const title = toTrimmedString(options.title);
+  const iconHref = toTrimmedString(options.iconHref);
+  const iconType = iconHref?.toLowerCase().endsWith('.ico') ? 'image/x-icon' : null;
+  const appleIconHref =
+    iconHref?.toLowerCase().endsWith('/xai-logo.ico') === true
+      ? iconHref.replace(/\/xai-logo\.ico$/i, '/xai-logo.png')
+      : iconHref;
+  const workspaceId = toTrimmedString(options.workspaceId);
+  const companyId = toTrimmedString(options.companyId);
+
+  if (title) {
+    if (/<title>.*?<\/title>/is.test(output)) {
+      output = output.replace(/<title>.*?<\/title>/is, `<title>${escapeHtml(title)}</title>`);
+    } else if (/<head[^>]*>/i.test(output)) {
+      output = output.replace(
+        /<head[^>]*>/i,
+        match => `${match}\n<title>${escapeHtml(title)}</title>`
+      );
+    }
+  }
+
+  if (iconHref) {
+    const iconTag = `<link rel="icon"${iconType ? ` type="${iconType}"` : ''} href="${escapeHtml(iconHref)}" />`;
+    const shortcutTag = `<link rel="shortcut icon"${iconType ? ` type="${iconType}"` : ''} href="${escapeHtml(iconHref)}" />`;
+    const appleTag = `<link rel="apple-touch-icon" href="${escapeHtml(appleIconHref ?? iconHref)}" />`;
+
+    output = /<link rel="icon"[^>]*>/i.test(output)
+      ? output.replace(/<link rel="icon"[^>]*>/i, iconTag)
+      : output.replace(/<\/head>/i, `${iconTag}\n</head>`);
+    output = /<link rel="shortcut icon"[^>]*>/i.test(output)
+      ? output.replace(/<link rel="shortcut icon"[^>]*>/i, shortcutTag)
+      : output.replace(/<\/head>/i, `${shortcutTag}\n</head>`);
+    output = /<link rel="apple-touch-icon"[^>]*>/i.test(output)
+      ? output.replace(/<link rel="apple-touch-icon"[^>]*>/i, appleTag)
+      : output.replace(/<\/head>/i, `${appleTag}\n</head>`);
+  }
+
+  const needsDemoStyle = options.isDemoComputer === true;
+  const needsPresentationScript = Boolean(title || iconHref);
+  const needsXaiTheme =
+    workspaceId === 'aglref_46fb942c6f30c888a746928b04a33b7a' || companyId === 'x.ai';
+
+  if (needsDemoStyle || needsPresentationScript || needsXaiTheme) {
+    const nonceAttr = options.nonce ? ` nonce="${escapeHtml(options.nonce)}"` : '';
+    const injected = [
+      needsDemoStyle
+        ? `<style id="aglit-vanity-demo-overrides">.pointer-events-none.fixed.right-4.top-4.z-40.hidden.justify-end.sm\\:flex{display:none!important;pointer-events:none!important;}</style>`
+        : '',
+      needsXaiTheme
+        ? `<style id="aglit-xai-theme-overrides">:root{--aglit-theme-primary-rgb:196 203 212;--aglit-theme-secondary-rgb:126 134 146;--aglit-theme-app-bg:#06080d;--aglit-theme-bg-start:#11151c;--aglit-theme-bg-end:#05070b;--aglit-theme-sidebar-start:rgba(37,42,51,.9);--aglit-theme-sidebar-end:rgba(10,12,16,.72);--aglit-theme-text-gradient-start:#f3f6fb;--aglit-theme-text-gradient-end:#c3ccd8;}</style>`
+        : '',
+      needsPresentationScript
+        ? `<script${nonceAttr}>(${(() => {
+            const ensureLink = (rel: string) => {
+              let link = document.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement | null;
+              if (!link) {
+                link = document.createElement('link');
+                link.setAttribute('rel', rel);
+                document.head.appendChild(link);
+              }
+              return link;
+            };
+
+            return (
+              titleValue: string | null,
+              iconValue: string | null,
+              iconMimeType: string | null,
+              appleIconValue: string | null
+            ) => {
+              const apply = () => {
+                if (titleValue) {
+                  document.title = titleValue;
+                }
+                if (iconValue) {
+                  const iconLink = ensureLink('icon');
+                  iconLink.setAttribute('href', iconValue);
+                  if (iconMimeType) {
+                    iconLink.setAttribute('type', iconMimeType);
+                  }
+                  const shortcutLink = ensureLink('shortcut icon');
+                  shortcutLink.setAttribute('href', iconValue);
+                  if (iconMimeType) {
+                    shortcutLink.setAttribute('type', iconMimeType);
+                  }
+                  ensureLink('apple-touch-icon').setAttribute('href', appleIconValue || iconValue);
+                }
+              };
+
+              apply();
+              window.addEventListener('load', apply, { once: true });
+              window.setTimeout(apply, 1500);
+            };
+          }).toString()})(${safeJson(title)}, ${safeJson(iconHref)}, ${safeJson(iconType)}, ${safeJson(appleIconHref)});</script>`
+        : '',
+      '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    output = output.replace(/<\/head>/i, `${injected}\n</head>`);
+  }
+
+  return output;
+};
+
 type ErrorPageAction = {
   label: string;
   href?: string;
@@ -2635,7 +2998,8 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
   // API endpoints are under /remote-access/{scope}/api/ paths
   const isApiEndpoint =
     url.pathname.startsWith(CHAT_SCOPE_API_PREFIXES.user) ||
-    url.pathname.startsWith(CHAT_SCOPE_API_PREFIXES.public);
+    url.pathname.startsWith(CHAT_SCOPE_API_PREFIXES.public) ||
+    url.pathname.startsWith(CHAT_SCOPE_API_PREFIXES.workspace);
   const wantsJson = acceptHeader.includes('application/json') || isApiEndpoint;
   const payload = {
     error: content.code,
@@ -3448,9 +3812,9 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     ? normalizeTunnelOrigin(sharedDeviceTunnelUrl, getRemoteEnv(c)).origin
     : null;
 
-  // For published workspaces, the scoped/shared device row is the explicit source of truth
-  // for which tunnel should back the workspace link. Prefer it over an owner's USER_TUNNELS
-  // record when both exist so stale owner records cannot override a fresh scoped device mapping.
+  // Published workspaces can have duplicate candidates for the same device: a scoped/shared
+  // mapping plus the owner's current USER_TUNNELS record. Keep both, but order them by
+  // freshness so an old shared tunnel cannot pin the workspace to a dead trycloudflare URL.
   if (effectiveSharedDevice && sharedDeviceTunnelUrl && normalizedScopedTunnelOrigin) {
     const scopedDeviceRegistration: DeviceRegistration = {
       deviceId: effectiveRequestedDeviceId,
@@ -3503,7 +3867,7 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
       tunnelInfo: {
         userId: ownerUserId || 'scoped-shared-device',
         enabled: true,
-        devices: candidateDevices,
+        devices: orderDevicesForFallback(candidateDevices),
       },
       ownerUserId: ownerUserId || null,
       sharedDevice: effectiveSharedDevice,
@@ -4196,6 +4560,14 @@ const serveStaticChatPage = async (
   const requestApiKey = readApiKeyFromRequest(c.req.raw);
   const vanitySubdomain =
     scope === 'workspace' && isVanityWorkspaceHost ? url.hostname.trim().split('.')[0] : null;
+  const builtinWorkspaceBootstrap =
+    scope === 'workspace' && workspaceId
+      ? resolveBuiltinPublicWorkspaceBootstrap({
+          workspaceId,
+          vanitySubdomain,
+          requestOrigin: url.origin,
+        })
+      : { accessPatch: null, isDemoComputer: false };
   const absoluteBrandingOrigin = isVanityWorkspaceHost
     ? getAppBaseUrl(env).replace(/\/$/, '')
     : null;
@@ -4207,6 +4579,7 @@ const serveStaticChatPage = async (
           vanitySubdomain,
           apiKey: requestApiKey,
           absoluteBrandingOrigin,
+          requestOrigin: url.origin,
         })
       : null,
     workspaceId,
@@ -4236,6 +4609,23 @@ const serveStaticChatPage = async (
       };
     }
   }
+  const workspaceBrandLabel =
+    trimOptionalString(publishedWorkspaceAccessPayload?.displayName) ||
+    trimOptionalString(publishedWorkspaceAccessPayload?.companyName) ||
+    trimOptionalString(publishedWorkspaceAccessPayload?.organizationName) ||
+    trimOptionalString(publishedWorkspaceAccessPayload?.teamName) ||
+    trimOptionalString(publishedWorkspaceAccessPayload?.slug);
+  const workspaceDocumentTitle = workspaceBrandLabel
+    ? `${workspaceBrandLabel} Workspace`
+    : 'Aglit AI';
+  const isXaiWorkspace =
+    trimOptionalString(publishedWorkspaceAccessPayload?.companyId)?.toLowerCase() === 'x.ai' ||
+    trimOptionalString(publishedWorkspaceAccessPayload?.companyName)?.toLowerCase() === 'xai' ||
+    trimOptionalString(publishedWorkspaceAccessPayload?.displayName)?.toLowerCase() === 'xai';
+  const workspaceIconHref = isXaiWorkspace
+    ? trimOptionalString(publishedWorkspaceAccessPayload?.documentIconUrl) ||
+      `${url.origin.replace(/\/$/, '')}/xai-logo.ico`
+    : trimOptionalString(publishedWorkspaceAccessPayload?.companyLogoUrl) || null;
 
   // Don't prefetch agent metadata - let the frontend fetch with proper signing
   const agentData: any = null;
@@ -4283,6 +4673,57 @@ const serveStaticChatPage = async (
       window.__API_BASE_URL__ = ${safeJson(apiBaseUrl)};
       window.__AGENT_CONFIG__ = ${safeJson(agentData)};
       window.__PUBLIC_CHAT_CONFIG__ = ${safeJson(chatConfig)};
+      window.__AGLIT_DEMO_COMPUTER__ = ${safeJson(builtinWorkspaceBootstrap.isDemoComputer === true)};
+      (function() {
+        var title = ${safeJson(workspaceDocumentTitle)};
+        var iconHref = ${safeJson(workspaceIconHref)};
+        var applyBranding = function() {
+          try {
+            if (title) {
+              document.title = title;
+            }
+            if (!iconHref) {
+              return;
+            }
+            var normalizedIconHref =
+              typeof iconHref === 'string' ? iconHref.split('?')[0].toLowerCase() : '';
+            var appleIconHref =
+              normalizedIconHref.endsWith('/xai-logo.ico')
+                ? iconHref.slice(0, iconHref.length - '/xai-logo.ico'.length) + '/xai-logo.png'
+                : iconHref;
+            var iconMimeType =
+              normalizedIconHref.endsWith('.ico')
+                ? 'image/x-icon'
+                : null;
+            var ensureLink = function(rel) {
+              var link = document.querySelector('link[rel="' + rel + '"]');
+              if (!link) {
+                link = document.createElement('link');
+                link.setAttribute('rel', rel);
+                document.head.appendChild(link);
+              }
+              return link;
+            };
+            var iconLink = ensureLink('icon');
+            iconLink.setAttribute('href', iconHref);
+            if (iconMimeType) {
+              iconLink.setAttribute('type', iconMimeType);
+            }
+            var shortcutIcon = ensureLink('shortcut icon');
+            shortcutIcon.setAttribute('href', iconHref);
+            if (iconMimeType) {
+              shortcutIcon.setAttribute('type', iconMimeType);
+            }
+            ensureLink('apple-touch-icon').setAttribute('href', appleIconHref);
+          } catch (_error) {
+            // Ignore branding application failures.
+          }
+        };
+        applyBranding();
+        window.setTimeout(applyBranding, 0);
+        window.setTimeout(applyBranding, 500);
+        window.setTimeout(applyBranding, 2000);
+      })();
       (function() {
         if (window.__REMOTE_CHAT_SCOPE__ !== 'workspace' || !window.__AGLIT_REMOTE_DEVICE_ID__) {
           return;
@@ -4331,6 +4772,37 @@ const serveStaticChatPage = async (
   html = rewriteAssetUrls(html, agentId, basePath);
   html = rewriteInternalApiUrls(html, basePath, apiPath, agentId);
   html = rewriteApiBaseBootstrap(html, apiBaseUrl, apiPath);
+  html = html.replace(
+    /<title>[^<]*<\/title>/i,
+    `<title>${escapeHtml(workspaceDocumentTitle)}</title>`
+  );
+  if (workspaceIconHref) {
+    const workspaceIconType = workspaceIconHref.toLowerCase().endsWith('.ico')
+      ? 'image/x-icon'
+      : 'image/png';
+    const workspaceAppleIconHref = workspaceIconHref.toLowerCase().endsWith('/xai-logo.ico')
+      ? workspaceIconHref.replace(/\/xai-logo\.ico$/i, '/xai-logo.png')
+      : workspaceIconHref;
+    html = html.replace(
+      /<link rel="icon"[^>]*href="[^"]*"[^>]*>/i,
+      `<link rel="icon" type="${workspaceIconType}" href="${escapeHtml(workspaceIconHref)}" />`
+    );
+    if (/<link rel="shortcut icon"[^>]*href="[^"]*"[^>]*>/i.test(html)) {
+      html = html.replace(
+        /<link rel="shortcut icon"[^>]*href="[^"]*"[^>]*>/i,
+        `<link rel="shortcut icon" type="${workspaceIconType}" href="${escapeHtml(workspaceIconHref)}" />`
+      );
+    } else {
+      html = html.replace(
+        /<link rel="icon"[^>]*href="[^"]*"[^>]*>/i,
+        `<link rel="icon" type="${workspaceIconType}" href="${escapeHtml(workspaceIconHref)}" />\n<link rel="shortcut icon" type="${workspaceIconType}" href="${escapeHtml(workspaceIconHref)}" />`
+      );
+    }
+    html = html.replace(
+      /<link rel="apple-touch-icon"[^>]*href="[^"]*"[^>]*>/i,
+      `<link rel="apple-touch-icon" href="${escapeHtml(workspaceAppleIconHref)}" />`
+    );
+  }
   const headInjection = `${agentMetaTag}\n${deviceMetaTag}\n${bootstrapStyle}\n${bootstrapScript}`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/(<head[^>]*>)/i, `$1${headInjection}`);
@@ -4359,9 +4831,64 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
   const workspaceId = url.searchParams.get('workspaceId')?.trim() || '';
   const deviceId = url.searchParams.get('deviceId')?.trim() || '';
   const apiKey = readApiKeyFromRequest(c.req.raw);
+  const requestHostname = url.hostname.trim().toLowerCase();
+  const vanitySubdomain =
+    requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+      ? requestHostname.split('.')[0] || null
+      : null;
   if (!workspaceId) {
     return c.json({ error: 'workspaceId is required' }, 400);
   }
+
+  const builtinWorkspace = resolveBuiltinPublicWorkspaceBootstrap({
+    workspaceId,
+    vanitySubdomain,
+    requestOrigin: url.origin,
+  }).accessPatch;
+  const builtinLogoUrl = trimOptionalString(builtinWorkspace?.companyLogoUrl);
+  if (builtinLogoUrl) {
+    const logoFetchUrl = (() => {
+      try {
+        const parsed = new URL(builtinLogoUrl);
+        if (parsed.origin === url.origin) {
+          return `${getAppBaseUrl(env).replace(/\/$/, '')}${parsed.pathname}${parsed.search}`;
+        }
+      } catch {
+        // Fall through to the original URL.
+      }
+      return builtinLogoUrl;
+    })();
+    try {
+      const builtinResponse = await fetch(logoFetchUrl, {
+        headers: {
+          Accept: 'image/*,*/*;q=0.8',
+        },
+        cf: {
+          cacheEverything: true,
+          cacheTtl: 60 * 60 * 24,
+        },
+      });
+      const contentType = (builtinResponse.headers.get('content-type') || '').toLowerCase();
+      if (builtinResponse.ok && contentType.startsWith('image/')) {
+        const headers = new Headers();
+        headers.set('Content-Type', builtinResponse.headers.get('content-type') || 'image/png');
+        headers.set('Cache-Control', WORKSPACE_BRANDING_CACHE_CONTROL);
+        headers.set('X-Robots-Tag', 'noindex');
+        return new Response(builtinResponse.body, {
+          status: 200,
+          headers,
+        });
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Failed to fetch builtin workspace logo asset', {
+        workspaceId,
+        builtinLogoUrl,
+        logoFetchUrl,
+        error,
+      });
+    }
+  }
+
   if (!deviceId) {
     return c.json({ error: 'deviceId is required' }, 400);
   }
@@ -4700,6 +5227,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
             ? getAppBaseUrl(env).replace(/\/$/, '')
             : null,
+        requestOrigin: url.origin,
       }),
       requestedWorkspaceId,
       requestedDeviceId,
@@ -4731,6 +5259,195 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           }
         : scopedPayload;
     return publishedWorkspaceAccessPayload;
+  };
+  const buildWorkspaceTunnelFallbackResponse = async (
+    forwardedPath: string,
+    status: number
+  ): Promise<Response | null> => {
+    if (scopeInfo?.scope !== 'workspace') {
+      return null;
+    }
+
+    const publishedWorkspaceAccess = asRecord(await loadPublishedWorkspaceAccessPayload());
+    if (!publishedWorkspaceAccess) {
+      return null;
+    }
+
+    const normalizedForwardedPath = forwardedPath.split('?')[0] ?? forwardedPath;
+    const fallbackWorkspaceId =
+      trimOptionalString(publishedWorkspaceAccess.workspaceId) ?? requestedWorkspaceId;
+    const fallbackSlug =
+      trimOptionalString(publishedWorkspaceAccess.slug) ?? fallbackWorkspaceId ?? 'workspace';
+    const fallbackDisplayName =
+      trimOptionalString(publishedWorkspaceAccess.displayName) ||
+      trimOptionalString(publishedWorkspaceAccess.companyName) ||
+      trimOptionalString(publishedWorkspaceAccess.organizationName) ||
+      trimOptionalString(publishedWorkspaceAccess.teamName) ||
+      fallbackSlug;
+    const fallbackScopeType =
+      publishedWorkspaceAccess.scopeType === 'company' ||
+      publishedWorkspaceAccess.scopeType === 'organization' ||
+      publishedWorkspaceAccess.scopeType === 'team'
+        ? publishedWorkspaceAccess.scopeType
+        : undefined;
+    const fallbackBootstrapResources = asRecord(publishedWorkspaceAccess.bootstrapResources);
+    const fallbackReference =
+      fallbackWorkspaceId && fallbackSlug
+        ? {
+            id: fallbackWorkspaceId,
+            slug: fallbackSlug,
+            displayName: fallbackDisplayName,
+            ...(fallbackScopeType ? { scopeType: fallbackScopeType } : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.scopeId)
+              ? { scopeId: trimOptionalString(publishedWorkspaceAccess.scopeId) }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.companyId)
+              ? { companyId: trimOptionalString(publishedWorkspaceAccess.companyId) }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.organizationId)
+              ? { organizationId: trimOptionalString(publishedWorkspaceAccess.organizationId) }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.teamId)
+              ? { teamId: trimOptionalString(publishedWorkspaceAccess.teamId) }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.companyName)
+              ? { companyName: trimOptionalString(publishedWorkspaceAccess.companyName) }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.organizationName)
+              ? { organizationName: trimOptionalString(publishedWorkspaceAccess.organizationName) }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.teamName)
+              ? { teamName: trimOptionalString(publishedWorkspaceAccess.teamName) }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.companyLogoUrl)
+              ? { companyLogoUrl: trimOptionalString(publishedWorkspaceAccess.companyLogoUrl) }
+              : {}),
+            ...(Array.isArray(publishedWorkspaceAccess.remoteAccessAllowedEmailPatterns)
+              ? {
+                  remoteAccessAllowedEmailPatterns:
+                    publishedWorkspaceAccess.remoteAccessAllowedEmailPatterns,
+                }
+              : {}),
+            ...(asRecord(publishedWorkspaceAccess.websiteBranding)
+              ? { websiteBranding: publishedWorkspaceAccess.websiteBranding }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.primaryAssistantAgentId)
+              ? {
+                  primaryAssistantAgentId: trimOptionalString(
+                    publishedWorkspaceAccess.primaryAssistantAgentId
+                  ),
+                }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.primaryAssistantName)
+              ? {
+                  primaryAssistantName: trimOptionalString(
+                    publishedWorkspaceAccess.primaryAssistantName
+                  ),
+                }
+              : {}),
+            ...(trimOptionalString(publishedWorkspaceAccess.primaryAssistantShortDescription)
+              ? {
+                  primaryAssistantShortDescription: trimOptionalString(
+                    publishedWorkspaceAccess.primaryAssistantShortDescription
+                  ),
+                }
+              : {}),
+            ...(Array.isArray(publishedWorkspaceAccess.primaryAssistantExamplePhrases)
+              ? {
+                  primaryAssistantExamplePhrases:
+                    publishedWorkspaceAccess.primaryAssistantExamplePhrases,
+                }
+              : {}),
+          }
+        : null;
+
+    const attachFallbackHeaders = (response: Response): Response => {
+      applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
+      applyCorsHeaders(response.headers, requestOrigin, env);
+      return response;
+    };
+
+    if (normalizedForwardedPath === '/remote-access/workspaces/api/chats/auth') {
+      const hasApiKey = Boolean(readApiKeyFromRequest(c.req.raw));
+      const isSignedInUser = Boolean(proxiedAuthenticatedUser?.email || authenticatedUser?.email);
+      const authenticated = hasApiKey || isSignedInUser;
+      return attachFallbackHeaders(
+        c.json(
+          {
+            authenticated,
+            requiresApiKey: !authenticated,
+            authMode: hasApiKey ? 'api_key' : isSignedInUser ? 'user' : 'api_key',
+            aglitAccess: publishedWorkspaceAccess,
+            tunnelState: 'starting',
+            retryable: true,
+            fallback: 'workspace_bootstrap',
+            tunnelStatus: status,
+          },
+          authenticated ? 200 : 503
+        )
+      );
+    }
+
+    if (normalizedForwardedPath === '/remote-access/workspaces/api/chats') {
+      return attachFallbackHeaders(
+        c.json(
+          {
+            success: true,
+            summaries: [],
+            totalCount: 0,
+            hasMore: false,
+            lastScanTime: null,
+            tunnelState: 'starting',
+            retryable: true,
+            fallback: 'workspace_bootstrap',
+            tunnelStatus: status,
+          },
+          200
+        )
+      );
+    }
+
+    if (
+      normalizedForwardedPath ===
+      '/remote-access/workspaces/api/system/package-resources/references'
+    ) {
+      return attachFallbackHeaders(
+        c.json(
+          {
+            success: true,
+            references: fallbackReference ? [fallbackReference] : [],
+            tunnelState: 'starting',
+            retryable: true,
+            fallback: 'workspace_bootstrap',
+            tunnelStatus: status,
+          },
+          200
+        )
+      );
+    }
+
+    if (
+      normalizedForwardedPath.startsWith(
+        '/remote-access/workspaces/api/system/package-resources/references/'
+      ) &&
+      normalizedForwardedPath.endsWith('/resources')
+    ) {
+      return attachFallbackHeaders(
+        c.json(
+          {
+            success: true,
+            resources: fallbackBootstrapResources ?? {},
+            tunnelState: 'starting',
+            retryable: true,
+            fallback: 'workspace_bootstrap',
+            tunnelStatus: status,
+          },
+          200
+        )
+      );
+    }
+
+    return null;
   };
   const forwardedSearchParams = new URLSearchParams(url.searchParams);
   const forwardedSearchSuffix = forwardedSearchParams.toString();
@@ -4883,7 +5600,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
 
       let enriched = isRecord(parsed) ? attachDeviceInfoToAuthPayload(parsed, device) : parsed;
-      if (isRecord(enriched) && scopeInfo?.scope === 'workspace' && !user) {
+      if (isRecord(enriched) && scopeInfo?.scope === 'workspace') {
         const publishedWorkspaceAccess = await loadPublishedWorkspaceAccessPayload();
         if (publishedWorkspaceAccess) {
           enriched = {
@@ -5167,6 +5884,33 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     requestedDeviceId,
     scope: scopeInfo?.scope ?? DEFAULT_CHAT_SCOPE,
   });
+
+  if (isWorkspaceEntryRequest) {
+    try {
+      return await serveStaticChatPage(c, {
+        scope: scopeInfo?.scope ?? DEFAULT_CHAT_SCOPE,
+        agentId,
+        deviceId: requestedDeviceId,
+        authenticatedUser,
+        nonce,
+        url,
+      });
+    } catch (error) {
+      console.error('[RemoteChatProxy] Failed to serve workspace entry page:', error);
+      return respondWithError(
+        c,
+        {
+          status: 502,
+          code: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.code,
+          title: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.title,
+          message: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.message,
+          hint: REMOTE_ACCESS_ERRORS.CHAT_INITIALIZATION_FAILED.hint,
+          actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+        },
+        nonce
+      );
+    }
+  }
 
   const agentBaseOrResponse =
     scopeInfo?.scope === 'workspace'
@@ -5843,6 +6587,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             (!isAgentNotFound && normalizedBody.includes('not found')) ||
             normalizedBody.includes('error 1016');
           if (tunnelDown) {
+            const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
+              forwardedPath,
+              response.status
+            );
+            if (workspaceTunnelFallback) {
+              return workspaceTunnelFallback;
+            }
             if (allowTunnelRefreshRetry) {
               throw new TunnelRefreshRequiredError('Remote tunnel returned 404 while syncing.');
             }
@@ -5881,6 +6632,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
 
         if (isTransientTunnelStatus(response.status)) {
+          const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
+            forwardedPath,
+            response.status
+          );
+          if (workspaceTunnelFallback) {
+            return workspaceTunnelFallback;
+          }
           if (allowTunnelRefreshRetry) {
             throw new TunnelRefreshRequiredError(
               `Remote tunnel returned status ${response.status}`
@@ -5996,6 +6754,33 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         // Use relative path in dev mode, absolute URL in production
         const proxiedApiBase = isDevForHtml ? apiPrefix : `${url.origin}${apiPrefix}`;
         rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase, apiPrefix);
+        const isVanityWorkspaceHtml =
+          scopeInfo?.scope === 'workspace' &&
+          url.hostname.trim().toLowerCase() !== 'app.aglit.ai' &&
+          url.hostname.trim().toLowerCase().endsWith('.aglit.ai');
+        const isDemoWorkspaceHtml =
+          trimOptionalString(publishedWorkspaceAccessPayload?.workspaceId) ===
+            'aglref_46fb942c6f30c888a746928b04a33b7a' ||
+          trimOptionalString(publishedWorkspaceAccessPayload?.companyId) === 'x.ai';
+        if (isVanityWorkspaceHtml) {
+          const vanityTitle = firstMeaningfulLabel(
+            trimOptionalString(publishedWorkspaceAccessPayload?.displayName),
+            trimOptionalString(publishedWorkspaceAccessPayload?.companyName),
+            trimOptionalString(publishedWorkspaceAccessPayload?.organizationName),
+            trimOptionalString(publishedWorkspaceAccessPayload?.teamName),
+            trimOptionalString(publishedWorkspaceAccessPayload?.slug)
+          );
+          rewrittenHtml = applyWorkspaceVanityHtmlPresentation(rewrittenHtml, {
+            title: vanityTitle ? `${vanityTitle} Workspace` : null,
+            iconHref:
+              trimOptionalString(publishedWorkspaceAccessPayload?.documentIconUrl) ??
+              trimOptionalString(publishedWorkspaceAccessPayload?.companyLogoUrl),
+            isDemoComputer: isDemoWorkspaceHtml,
+            workspaceId: trimOptionalString(publishedWorkspaceAccessPayload?.workspaceId),
+            companyId: trimOptionalString(publishedWorkspaceAccessPayload?.companyId),
+            nonce,
+          });
+        }
         const finalizedHtml = authenticatedUser?.accessToken
           ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
           : addNonceToInlineScripts(rewrittenHtml, nonce);

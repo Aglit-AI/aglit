@@ -77,6 +77,7 @@ type RemoteRuntimeApiBase = {
 export type RemoteAccessScope = 'public' | 'workspace' | 'user' | null;
 
 export const REMOTE_WORKSPACES_PATH_PREFIX = '/workspaces';
+export const REMOTE_WORKSPACE_DEVICES_PATH_PREFIX = '/devices';
 export const REMOTE_PUBLIC_CHATS_PATH_PREFIX = '/chats';
 export const REMOTE_DESKTOP_PATH_PREFIX = '/remote-access/user/desktop';
 
@@ -105,6 +106,7 @@ const getInjectedRemoteWorkspaceId = (): string | null => {
 export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
   pathname === REMOTE_WORKSPACES_PATH_PREFIX ||
   pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`) ||
+  Boolean(extractRemoteWorkspaceRouteParams(pathname)) ||
   (() => {
     if (typeof window === 'undefined') {
       return false;
@@ -142,6 +144,10 @@ const isRemoteRuntimeSurfacePath = (pathname: string): boolean =>
   /^\/agents\/[^/]+\/chats/.test(pathname);
 
 const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null => {
+  const scopedRoute = extractRemoteWorkspaceRouteParams(pathname);
+  if (scopedRoute?.workspaceId) {
+    return scopedRoute.workspaceId;
+  }
   if (
     pathname !== REMOTE_WORKSPACES_PATH_PREFIX &&
     !pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`)
@@ -154,6 +160,43 @@ const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null =
   }
   const workspaceId = suffix.split('/')[0]?.trim() || '';
   return workspaceId.length > 0 ? decodeURIComponent(workspaceId) : null;
+};
+
+const extractRemoteWorkspaceRouteParams = (
+  pathname: string
+): {
+  deviceId: string | null;
+  workspaceId: string | null;
+} | null => {
+  if (
+    pathname !== REMOTE_WORKSPACE_DEVICES_PATH_PREFIX &&
+    !pathname.startsWith(`${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/`)
+  ) {
+    return null;
+  }
+
+  const match = pathname.match(/^\/devices\/([^/]+)\/workspaces\/([^/]+)(?:\/.*)?$/);
+  if (!match) {
+    return null;
+  }
+
+  const decodeSegment = (value: string | undefined): string | null => {
+    if (!value) {
+      return null;
+    }
+    try {
+      const decoded = decodeURIComponent(value).trim();
+      return decoded.length > 0 ? decoded : null;
+    } catch {
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+  };
+
+  return {
+    deviceId: decodeSegment(match[1]),
+    workspaceId: decodeSegment(match[2]),
+  };
 };
 
 export const getRemoteWorkspaceIdFromLocation = (): string | null => {
@@ -322,6 +365,11 @@ export const getRemoteDeviceId = (): string | null => {
     }
   } catch {
     /* ignore */
+  }
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  const pathDeviceId = extractRemoteWorkspaceRouteParams(pathname)?.deviceId;
+  if (pathDeviceId) {
+    return pathDeviceId;
   }
   return (
     normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__) ||

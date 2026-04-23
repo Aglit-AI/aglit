@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { runtimeAPI } from '../api/runtime-api';
+import { isRemoteWorkspacePagePath } from '../config/api';
 import { executeTool } from './useToolsAPI';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
@@ -125,7 +126,7 @@ const isPublicWorkspaceLaunchContext = (): boolean => {
     return true;
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  return pathname.startsWith('/remote-access/workspaces');
+  return isRemoteWorkspacePagePath(pathname) || pathname.startsWith('/remote-access/workspaces');
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -440,7 +441,16 @@ export function useRunTask() {
       });
 
       if (launchContext.sessionId && isPublicWorkspaceLaunchContext()) {
-        await runtimeAPI.checkAuth(launchContext.sessionId);
+        try {
+          await runtimeAPI.checkAuth(launchContext.sessionId);
+        } catch (error) {
+          console.warn('[useRunTask] Non-fatal auth preflight failed for launched task session:', {
+            taskId,
+            runId,
+            sessionId: launchContext.sessionId,
+            error,
+          });
+        }
       }
 
       return {

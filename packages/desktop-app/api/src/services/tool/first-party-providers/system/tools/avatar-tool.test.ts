@@ -14,7 +14,20 @@
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
-import { AvatarTool } from './avatar-tool';
+import { ReadableStream } from 'stream/web';
+import { MessageChannel, MessagePort } from 'worker_threads';
+
+if (!(globalThis as any).ReadableStream) {
+  (globalThis as any).ReadableStream = ReadableStream;
+}
+if (!(globalThis as any).MessagePort) {
+  (globalThis as any).MessagePort = MessagePort;
+}
+if (!(globalThis as any).MessageChannel) {
+  (globalThis as any).MessageChannel = MessageChannel;
+}
+
+const { AvatarTool } = require('./avatar-tool');
 
 // Mock dependencies
 jest.mock('tsyringe', () => ({
@@ -348,6 +361,46 @@ describe('AvatarTool', () => {
   });
 
   describe('speak action motion params', () => {
+    it('recovers when file TTS times out after writing audio', async () => {
+      const {
+        generateSpeechWithSentenceSplitting,
+      } = require('../../../../voice/voice-tts-service');
+      const timeoutPath = path.join(os.tmpdir(), `avatar-speak-timeout-${Date.now()}.wav`);
+      fs.writeFileSync(timeoutPath, Buffer.from('fake-wav-data'));
+      generateSpeechWithSentenceSplitting.mockImplementation(() => new Promise(() => {}));
+
+      const previousTimeout = process.env.AGLIT_AVATAR_FILE_TTS_TIMEOUT_MS;
+      process.env.AGLIT_AVATAR_FILE_TTS_TIMEOUT_MS = '5';
+
+      try {
+        const result = await tool.execute(
+          {
+            action: 'speak',
+            text: 'Recover from a stuck TTS promise.',
+            speak_action: 'wave',
+            force_file: true,
+            output_path: timeoutPath,
+          },
+          { sessionId: 'test-session', agentId: 'test-agent' }
+        );
+
+        expect(result.isError).toBe(false);
+        const meta = (result as any)._meta;
+        expect(meta?.result?.ttsRecoveredFromTimeout).toBe(true);
+        expect(meta?.result?.ttsTimeoutMs).toBe(5);
+        expect(meta?.result?.audioPath).toBe(timeoutPath);
+      } finally {
+        process.env.AGLIT_AVATAR_FILE_TTS_TIMEOUT_MS = previousTimeout;
+        generateSpeechWithSentenceSplitting.mockReset();
+        generateSpeechWithSentenceSplitting.mockResolvedValue({});
+        try {
+          fs.unlinkSync(timeoutPath);
+        } catch {
+          // ignore cleanup errors in test
+        }
+      }
+    });
+
     it('defaults speak_action when motion metadata is omitted', async () => {
       const result = await tool.execute(
         {

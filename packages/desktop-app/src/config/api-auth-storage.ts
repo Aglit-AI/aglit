@@ -10,7 +10,39 @@ const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
 const SPOOF_TARGET_EMAIL_COOKIE = 'aglit_spoof_target_email';
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REMOTE_WORKSPACES_PATH_PREFIX = '/workspaces';
+const REMOTE_WORKSPACE_DEVICES_PATH_PREFIX = '/devices';
 const REMOTE_PUBLIC_CHATS_PATH_PREFIX = '/chats';
+
+const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null => {
+  const scopedMatch = pathname.match(/^\/devices\/[^/]+\/workspaces\/([^/]+)(?:\/.*)?$/);
+  if (scopedMatch?.[1]) {
+    try {
+      const decoded = decodeURIComponent(scopedMatch[1]).trim();
+      if (decoded.length > 0) {
+        return decoded;
+      }
+    } catch {
+      const trimmed = scopedMatch[1].trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+
+  if (
+    pathname !== REMOTE_WORKSPACES_PATH_PREFIX &&
+    !pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`)
+  ) {
+    return null;
+  }
+
+  const suffix = pathname.slice(REMOTE_WORKSPACES_PATH_PREFIX.length).replace(/^\/+/, '');
+  if (!suffix) {
+    return null;
+  }
+  const workspaceId = suffix.split('/')[0]?.trim() || '';
+  return workspaceId.length > 0 ? decodeURIComponent(workspaceId) : null;
+};
 
 const sanitizeToken = (token: unknown): string | null => {
   if (typeof token !== 'string') {
@@ -45,6 +77,8 @@ const readCookieValue = (name: string): string | null => {
 const isRemoteWorkspacePagePath = (pathname: string): boolean =>
   pathname === REMOTE_WORKSPACES_PATH_PREFIX ||
   pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`) ||
+  pathname === REMOTE_WORKSPACE_DEVICES_PATH_PREFIX ||
+  pathname.startsWith(`${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/`) ||
   (() => {
     if (typeof window === 'undefined') {
       return false;
@@ -96,6 +130,10 @@ const getPublicChatStorageScope = (): string | null => {
     const workspaceId = sanitizeToken(params.get('workspaceId'));
     if (workspaceId) {
       return `workspace:${workspaceId}`;
+    }
+    const pathWorkspaceId = extractRemoteWorkspaceIdFromPathname(window.location.pathname || '');
+    if (pathWorkspaceId) {
+      return `workspace:${pathWorkspaceId}`;
     }
     const agentId =
       sanitizeToken(params.get('agentId')) ??

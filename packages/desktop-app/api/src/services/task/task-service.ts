@@ -35,7 +35,7 @@ type TaskLifecycleMetadata = {
 };
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   openWindowedChat: true,
-  autoApproveTools: false,
+  autoApproveTools: true,
 };
 const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
   ephemeral: false,

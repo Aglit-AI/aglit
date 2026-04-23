@@ -516,19 +516,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialAutopilotEnabled = false,
   } = props;
   const isPublicLayout = layout === 'public';
-  const requestedPublicSurface = useMemo(() => {
-    if (!isPublicLayout || typeof window === 'undefined') {
-      return null;
-    }
-    try {
-      const normalized = new URLSearchParams(window.location.search).get('surface')?.trim();
-      return normalized ? normalized.toLowerCase() : null;
-    } catch {
-      return null;
-    }
-  }, [isPublicLayout]);
-  const disablePublicDesktopAutostart = isPublicLayout && requestedPublicSurface === 'chat';
-  const isSplitLayoutEnabled = (isPublicLayout && !disablePublicDesktopAutostart) || windowed;
+  const isSplitLayoutEnabled = isPublicLayout || windowed;
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
       ? true
@@ -4290,7 +4278,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
     isPublicLayout,
-    enablePublicDesktopAutostart: !disablePublicDesktopAutostart,
+    enablePublicDesktopAutostart: true,
     lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,
     allowSessionActions,
@@ -4374,7 +4362,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, []);
 
   useEffect(() => {
-    if (!isPublicLayout || !shouldUseDesktopSplitLayout || disablePublicDesktopAutostart) {
+    if (!isPublicLayout || !shouldUseDesktopSplitLayout) {
       if (publicSplitPaneAutostartTimeoutRef.current) {
         clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
         publicSplitPaneAutostartTimeoutRef.current = null;
@@ -4426,7 +4414,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     forceHydrateLiveStreams,
     handleOpenComputerWithSplitReveal,
     isPublicLayout,
-    disablePublicDesktopAutostart,
     publicPaneStream,
     sessionForTimeline.id,
     sessionId,

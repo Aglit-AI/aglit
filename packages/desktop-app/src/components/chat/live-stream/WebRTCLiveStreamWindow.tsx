@@ -171,7 +171,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     typeof onChangeStartFrame === 'function' &&
     (visualFrames.length > 0 || !framesVisible);
   const showTimeline = canToggleFramesVisible && framesVisible;
-  const allowFrameFallback = status !== 'ended' && !isScopedRemoteChat();
+  const allowFrameFallback = status !== 'ended' && visualFrames.length > 0;
   const {
     fallbackToFrames,
     restartNonce,

@@ -387,14 +387,33 @@ function canonicalizeManagedResourceId(raw: string | undefined, fallback: string
 }
 
 function scopeReferencePrimaryAssistantAgentId(
-  _workspaceId: string,
+  workspaceId: string,
   agentId: string | undefined
 ): string | undefined {
   const trimmedAgentId = firstNonEmptyString(agentId);
   if (!trimmedAgentId) {
     return undefined;
   }
-  return canonicalizeManagedResourceId(trimmedAgentId, 'agent');
+  return buildWorkspaceScopedResourceId(
+    workspaceId,
+    canonicalizeManagedResourceId(trimmedAgentId, 'agent'),
+    'agent'
+  );
+}
+
+function scopeManagedAgentReference(
+  workspaceId: string,
+  agentId: string | undefined,
+  localAgentIds: Set<string>
+): string | undefined {
+  const canonicalAgentId = canonicalizeManagedResourceId(agentId, 'agent');
+  if (!canonicalAgentId) {
+    return undefined;
+  }
+  if (!localAgentIds.has(canonicalAgentId)) {
+    return canonicalAgentId;
+  }
+  return buildWorkspaceScopedResourceId(workspaceId, canonicalAgentId, 'agent');
 }
 
 function normalizeReferenceResourceSelection(
@@ -1313,6 +1332,7 @@ function toManagedTaskResource(
   rawTask: Record<string, unknown>,
   source: ManagedSourceDescriptor,
   managedCustomToolIds: Set<string>,
+  managedLocalAgentIds: Set<string>,
   fallbackIndex: number
 ): ManagedTaskResource {
   const originalId = normalizeResourceId(
@@ -1330,7 +1350,7 @@ function toManagedTaskResource(
   taskRecord.id = scopedId;
   taskRecord.categories = uniqueStrings([...toStringArray(taskRecord.categories), 'Managed']);
   taskRecord.sequence = prefixManagedToolReferences(taskRecord.sequence, managedCustomToolIds);
-  canonicalizeTaskAgentReferences(taskRecord);
+  canonicalizeTaskAgentReferences(taskRecord, source.workspaceId, managedLocalAgentIds);
 
   const sourceUrl = buildManagedSourceUrl(source, 'task', scopedId);
   (taskRecord as Record<string, unknown>).managedSource = buildManagedSourceMetadata(
@@ -1366,10 +1386,14 @@ function toManagedTaskResource(
   };
 }
 
-function canonicalizeTaskAgentReferences(value: unknown): unknown {
+function canonicalizeTaskAgentReferences(
+  value: unknown,
+  workspaceId: string,
+  localAgentIds: Set<string>
+): unknown {
   if (Array.isArray(value)) {
     for (const entry of value) {
-      canonicalizeTaskAgentReferences(entry);
+      canonicalizeTaskAgentReferences(entry, workspaceId, localAgentIds);
     }
     return value;
   }
@@ -1381,10 +1405,10 @@ function canonicalizeTaskAgentReferences(value: unknown): unknown {
   const record = value as Record<string, unknown>;
   for (const [key, entry] of Object.entries(record)) {
     if ((key === 'agent_id' || key === 'agentId') && typeof entry === 'string') {
-      record[key] = canonicalizeManagedResourceId(entry, 'agent');
+      record[key] = scopeManagedAgentReference(workspaceId, entry, localAgentIds);
       continue;
     }
-    canonicalizeTaskAgentReferences(entry);
+    canonicalizeTaskAgentReferences(entry, workspaceId, localAgentIds);
   }
 
   return value;
@@ -1727,6 +1751,17 @@ export async function getManagedResourcesSnapshot(
       referenceCustomTools.push(managedTool);
     });
 
+    const managedLocalAgentIds = new Set<string>();
+    context.manifest.resources.agents.forEach(rawAgent => {
+      const originalAgentId = normalizeResourceId(
+        typeof rawAgent.id === 'string' ? rawAgent.id : undefined,
+        'agent'
+      );
+      if (originalAgentId) {
+        managedLocalAgentIds.add(originalAgentId);
+      }
+    });
+
     context.manifest.resources.agents.forEach((rawAgent, index) => {
       const managedAgent = toManagedAgentResource(
         rawAgent,
@@ -1776,6 +1811,7 @@ export async function getManagedResourcesSnapshot(
         rawTask,
         source,
         managedCustomToolOriginalIds,
+        managedLocalAgentIds,
         index
       );
       if (selectedTasks && !selectedTasks.has(managedTask.id)) {
@@ -1958,6 +1994,9 @@ export async function isManagedAgentId(
   storageManager: FileStorageManager,
   agentId: string
 ): Promise<boolean> {
+  if (process.env.AGLIT_ALLOW_MANAGED_AGENT_MUTATION === '1') {
+    return false;
+  }
   if (!agentId) {
     return false;
   }

@@ -398,7 +398,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
         type: 'executeScript',
         tabId: 123,
       }),
-      10000
+      45000
     );
   });
 
@@ -447,6 +447,184 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
         tabId: 777,
       }),
       expect.any(Number)
+    );
+  });
+
+  it('serializes debugger-backed operations on the same tab', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(true);
+    let resolveFirst!: (value: unknown) => void;
+    const firstResponse = new Promise(resolve => {
+      resolveFirst = resolve;
+    });
+    const sendNativeMessageSpy = jest
+      .spyOn(service, 'sendNativeMessage')
+      .mockImplementationOnce(() => firstResponse)
+      .mockResolvedValueOnce({ ok: true, dataUrl: 'data:image/png;base64,abc123' });
+
+    const firstPromise = service.executeJavaScript('1 + 1', { tabId: 42 });
+    const secondPromise = service.captureScreenshot({ tabId: 42 });
+
+    await new Promise(resolve => setImmediate(resolve));
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(1);
+
+    resolveFirst({ ok: true, result: 2, tabId: 42 });
+
+    const [firstResult, secondResult] = await Promise.all([firstPromise, secondPromise]);
+
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(2);
+    expect(sendNativeMessageSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        type: 'captureScreenshot',
+        tabId: 42,
+      }),
+      5000
+    );
+    expect(firstResult).toEqual(
+      expect.objectContaining({
+        success: true,
+        result: 2,
+        tabId: 42,
+      })
+    );
+    expect(secondResult).toEqual(
+      expect.objectContaining({
+        success: true,
+        dataUrl: 'data:image/png;base64,abc123',
+      })
+    );
+  });
+
+  it('allows debugger-backed operations on different tabs to proceed independently', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(true);
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    const firstResponse = new Promise(resolve => {
+      resolveFirst = resolve;
+    });
+    const secondResponse = new Promise(resolve => {
+      resolveSecond = resolve;
+    });
+    const sendNativeMessageSpy = jest
+      .spyOn(service, 'sendNativeMessage')
+      .mockImplementationOnce(() => firstResponse)
+      .mockImplementationOnce(() => secondResponse);
+
+    const firstPromise = service.executeJavaScript('1 + 1', { tabId: 101 });
+    const secondPromise = service.captureScreenshot({ tabId: 202 });
+
+    await new Promise(resolve => setImmediate(resolve));
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(2);
+
+    resolveFirst({ ok: true, result: 2, tabId: 101 });
+    resolveSecond({ ok: true, dataUrl: 'data:image/png;base64,def456' });
+
+    const [firstResult, secondResult] = await Promise.all([firstPromise, secondPromise]);
+
+    expect(firstResult).toEqual(
+      expect.objectContaining({
+        success: true,
+        result: 2,
+        tabId: 101,
+      })
+    );
+    expect(secondResult).toEqual(
+      expect.objectContaining({
+        success: true,
+        dataUrl: 'data:image/png;base64,def456',
+      })
+    );
+  });
+
+  it('releases the same-tab queue after a failed debugger-backed operation', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(true);
+    let resolveFirst!: (value: unknown) => void;
+    const firstResponse = new Promise(resolve => {
+      resolveFirst = resolve;
+    });
+    const sendNativeMessageSpy = jest
+      .spyOn(service, 'sendNativeMessage')
+      .mockImplementationOnce(() => firstResponse)
+      .mockResolvedValueOnce({ ok: true, dataUrl: 'data:image/png;base64,after-failure' });
+
+    const firstPromise = service.executeJavaScript('1 + 1', { tabId: 77 });
+    const secondPromise = service.captureScreenshot({ tabId: 77 });
+
+    await new Promise(resolve => setImmediate(resolve));
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(1);
+
+    resolveFirst({ ok: false, error: 'Native message "executeScript" timed out' });
+
+    const [firstResult, secondResult] = await Promise.all([firstPromise, secondPromise]);
+
+    expect(firstResult).toEqual(
+      expect.objectContaining({
+        success: false,
+        error: 'Native message "executeScript" timed out',
+      })
+    );
+    expect(secondResult).toEqual(
+      expect.objectContaining({
+        success: true,
+        dataUrl: 'data:image/png;base64,after-failure',
+      })
+    );
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(2);
+    expect(sendNativeMessageSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        type: 'captureScreenshot',
+        tabId: 77,
+      }),
+      5000
+    );
+  });
+
+  it('allows insertText to use the debugger fallback without deadlocking the same tab', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(true);
+    const sendNativeMessageSpy = jest
+      .spyOn(service, 'sendNativeMessage')
+      .mockResolvedValueOnce({ ok: false, error: 'Unknown message type: insertText' })
+      .mockResolvedValueOnce({ ok: true, result: null, tabId: 88 });
+
+    const result = await service.insertText({
+      tabId: 88,
+      text: 'hello world',
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        success: true,
+        tabId: 88,
+      })
+    );
+    expect(sendNativeMessageSpy).toHaveBeenCalledTimes(2);
+    expect(sendNativeMessageSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        type: 'insertText',
+        tabId: 88,
+        text: 'hello world',
+      }),
+      10000
+    );
+    expect(sendNativeMessageSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        type: 'sendDebuggerCommand',
+        tabId: 88,
+        method: 'Input.insertText',
+        params: { text: 'hello world' },
+      }),
+      10000
     );
   });
 });

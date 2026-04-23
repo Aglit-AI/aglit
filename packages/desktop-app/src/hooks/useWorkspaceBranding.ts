@@ -15,6 +15,21 @@ import { useEffect, useMemo, useState } from 'react';
 const DEFAULT_FONT_STACK = '"Sora", "Manrope", "Inter Tight", "Segoe UI", sans-serif';
 const FONT_FACE_PREFIX = 'AglitWorkspaceFont';
 const extractedPaletteCache = new Map<string, WorkspacePalette | null>();
+const XAI_WORKSPACE_PALETTE: WorkspacePalette = {
+  primaryRgb: '196 203 212',
+  secondaryRgb: '126 134 146',
+  appBg: '#06080d',
+  bgStart: '#11151c',
+  bgEnd: '#05070b',
+  sidebarStart: 'rgba(37, 42, 51, 0.9)',
+  sidebarEnd: 'rgba(10, 12, 16, 0.72)',
+  textGradientStart: '#f3f6fb',
+  textGradientEnd: '#c3ccd8',
+};
+
+const KNOWN_WORKSPACE_PALETTES = new Map<string, WorkspacePalette>([
+  ['xai-logo', XAI_WORKSPACE_PALETTE],
+]);
 
 const normalizeReferenceAssetRelativePath = (value: string | undefined): string | undefined => {
   if (typeof value !== 'string') {
@@ -68,12 +83,57 @@ const resolveWorkspaceCompanyLogoUrl = (
     return undefined;
   }
 
-  // Always derive from the same-origin icon proxy endpoint to avoid CORS-tainted canvases.
-  const path = buildWorkspaceReferenceIconPath(workspaceId);
+  if (/^https?:\/\//i.test(logoValue)) {
+    return logoValue;
+  }
+
+  const path =
+    !logoValue.startsWith('./') && !logoValue.startsWith('../')
+      ? buildWorkspaceReferenceAssetPath(workspaceId, logoValue.replace(/^\/+/, ''))
+      : buildWorkspaceReferenceIconPath(workspaceId);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
   return isRemoteSurfacePath(pathname)
     ? getScopedPackageResourceUrl(path, workspaceId)
     : getDesktopLocalPackageResourceUrl(path);
+};
+
+const lookupKnownWorkspacePalette = (
+  workspace: Pick<AglitWorkspace, 'workspaceId' | 'companyId' | 'companyName' | 'slug'>,
+  logoUrl: string | undefined
+): WorkspacePalette | null => {
+  const workspaceTokens = [
+    workspace.companyId,
+    workspace.companyName,
+    workspace.slug,
+    workspace.workspaceId,
+  ]
+    .filter((value): value is string => typeof value === 'string')
+    .map(value => value.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (
+    workspaceTokens.some(
+      token =>
+        token === 'x.ai' ||
+        token === 'xai' ||
+        token.includes('xai') ||
+        token.includes('x.ai') ||
+        token === 'aglref_46fb942c6f30c888a746928b04a33b7a'
+    )
+  ) {
+    return XAI_WORKSPACE_PALETTE;
+  }
+
+  if (!logoUrl) {
+    return null;
+  }
+  const normalized = logoUrl.trim().toLowerCase();
+  for (const [token, palette] of KNOWN_WORKSPACE_PALETTES.entries()) {
+    if (normalized.includes(token)) {
+      return palette;
+    }
+  }
+  return null;
 };
 
 type ResolvedWorkspaceFont = {
@@ -405,6 +465,13 @@ export const useWorkspaceThemeStyle = (
       return;
     }
 
+    const knownPalette = lookupKnownWorkspacePalette(workspace, logoPaletteUrl);
+    if (knownPalette) {
+      extractedPaletteCache.set(logoPaletteUrl, knownPalette);
+      setPalette(knownPalette);
+      return;
+    }
+
     const cachedPalette = extractedPaletteCache.get(logoPaletteUrl);
     if (cachedPalette !== undefined) {
       setPalette(cachedPalette ?? null);
@@ -573,6 +640,13 @@ export const useWorkspaceBranding = (
 
     if (!logoPaletteUrl) {
       clearPalette();
+      return;
+    }
+
+    const knownPalette = lookupKnownWorkspacePalette(workspace, logoPaletteUrl);
+    if (knownPalette) {
+      extractedPaletteCache.set(logoPaletteUrl, knownPalette);
+      applyPalette(knownPalette);
       return;
     }
 

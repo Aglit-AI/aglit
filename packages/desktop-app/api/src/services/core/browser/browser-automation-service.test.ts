@@ -36,6 +36,7 @@ const createService = (): PrivateBrowserAutomationService => {
   service.extensionLastCaptureAt = new Map();
   service.playwrightCaptureInFlight = new Map();
   service.playwrightLastCaptureAt = new Map();
+  service.extensionTabOperationSequenceLocks = new Map();
   service.extensionTabTypingSequenceLocks = new Map();
   service.getSessionByWindowIdentifier = jest.fn().mockReturnValue(null);
   service.storageManagerRef = {
@@ -1679,5 +1680,105 @@ describe('BrowserAutomationService browser profile session modes', () => {
     const [tab42Result, tab43Result] = await Promise.all([tab42, tab43]);
     expect(tab42Result.success).toBe(true);
     expect(tab43Result.success).toBe(true);
+  });
+
+  it('serializes extension live frame capture behind in-flight same-tab javascript execution', async () => {
+    const service = createService();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-live-stream-lock-'));
+    service.storageManagerRef = {
+      getFullFilePath: jest.fn().mockImplementation((parts: string[]) => {
+        const resolved = path.join(tempDir, ...parts);
+        fs.mkdirSync(resolved, { recursive: true });
+        return resolved;
+      }),
+      get: jest.fn().mockResolvedValue({}),
+    };
+    service.windowManagementServiceRef = {
+      getAppIconBase64: jest.fn().mockResolvedValue('data:image/png;base64,chrome-icon'),
+    };
+    service.extensionSessions.set('session-1', {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      windowId: '42',
+      browserType: 'chrome',
+      tabId: 42,
+      browserWindowId: 7,
+    });
+    service.extensionSessionsByTabId.set('42', 'session-1');
+    service.getExtensionSession = jest
+      .fn()
+      .mockImplementation((sessionId: string) => service.extensionSessions.get(sessionId) ?? null);
+    service.isExtensionAutomationSession = jest.fn().mockReturnValue(true);
+    service.buildExtensionControllerMetadata = jest.fn().mockResolvedValue({});
+    service.toSessionAssetUri = jest
+      .fn()
+      .mockImplementation((hostPath: string) => `/session-assets/${path.basename(hostPath)}`);
+    service.resolveStandardBrowserSiteMetadata = jest.fn().mockResolvedValue({
+      siteName: 'ChatGPT',
+      faviconUrl: 'https://chatgpt.com/favicon.ico',
+    });
+    service.resolveBrowserStreamPresentation = jest.fn().mockResolvedValue({
+      appId: 'chatgpt',
+      appName: 'ChatGPT',
+      appIcon: 'https://chatgpt.com/favicon.ico',
+      tabName: 'ChatGPT',
+      windowName: 'ChatGPT',
+    });
+    service.getPageInfo = jest.fn().mockResolvedValue({
+      title: 'ChatGPT',
+      url: 'https://chatgpt.com/c/example',
+    });
+
+    let releaseForeground: (() => void) | null = null;
+    const foregroundGate = new Promise<void>(resolve => {
+      releaseForeground = resolve;
+    });
+    const operationOrder: string[] = [];
+    const executeJavaScript = jest
+      .fn()
+      .mockImplementationOnce(async () => {
+        operationOrder.push('foreground:start');
+        await foregroundGate;
+        operationOrder.push('foreground:end');
+        return { success: true, tabId: 42, result: 'ok' };
+      })
+      .mockResolvedValue({ success: true, tabId: 42, result: 'ok' });
+    const captureScreenshot = jest.fn().mockImplementation(async () => {
+      operationOrder.push('capture:start');
+      operationOrder.push('capture:end');
+      return { success: true, dataUrl: 'data:image/png;base64,AA==' };
+    });
+    service.chromeExtensionService = {
+      executeJavaScript,
+      captureScreenshot,
+    };
+
+    const publishEvent = jest.fn().mockResolvedValue(undefined);
+    const persistStreamSnapshot = jest.fn().mockResolvedValue(undefined);
+    jest.spyOn(container, 'resolve').mockReturnValue({
+      publishEvent,
+      persistStreamSnapshot,
+    } as any);
+
+    const foreground = service.tryExecuteViaExtension('42', '1 + 1', 42);
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    service.triggerBackgroundCapture('session-1', undefined, 'view', 'agent-1', '42');
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    expect(operationOrder).toEqual(['foreground:start']);
+    expect(captureScreenshot).not.toHaveBeenCalled();
+
+    releaseForeground?.();
+    await foreground;
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    expect(operationOrder).toEqual([
+      'foreground:start',
+      'foreground:end',
+      'capture:start',
+      'capture:end',
+    ]);
+    expect(captureScreenshot).toHaveBeenCalledTimes(1);
   });
 });

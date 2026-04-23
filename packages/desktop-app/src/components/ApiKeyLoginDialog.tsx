@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from '
 
 import {
   RuntimeApiEndpoint,
+  buildWorkspaceReferenceAssetPath,
   buildWorkspaceReferenceIconPath,
   requestRuntimeApi,
 } from '@aglit-ai/types';
@@ -277,9 +278,15 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       return null;
     }
     const trimmedRaw = raw.trim();
-    if (trimmedRaw.startsWith('assets/') && normalizedWorkspaceId) {
+    if (
+      normalizedWorkspaceId &&
+      !/^https?:\/\//i.test(trimmedRaw) &&
+      !trimmedRaw.startsWith('/') &&
+      !trimmedRaw.startsWith('./') &&
+      !trimmedRaw.startsWith('../')
+    ) {
       return getScopedPackageResourceUrl(
-        buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
+        buildWorkspaceReferenceAssetPath(normalizedWorkspaceId, trimmedRaw),
         normalizedWorkspaceId
       );
     }

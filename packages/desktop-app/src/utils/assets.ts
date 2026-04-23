@@ -1,3 +1,5 @@
+import { isRemoteWorkspacePagePath } from '../config/api';
+
 /**
  * Get the remote chat mode scope prefix.
  * Returns the prefix for remote-access paths, or null if not in remote mode.
@@ -9,7 +11,7 @@ function getRemoteScopePrefix(): string | null {
   if (pathname.startsWith('/chats')) {
     return '/chats';
   }
-  if (pathname.startsWith('/workspaces')) {
+  if (isRemoteWorkspacePagePath(pathname)) {
     return '/workspaces';
   }
   if (pathname.startsWith('/remote-access/user')) {

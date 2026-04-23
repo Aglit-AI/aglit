@@ -119,8 +119,7 @@ const isDefaultWorkspaceOnlyAgent = (
   if (!isReferenceWorkspace) {
     return false;
   }
-  const normalizedName = agent.name?.trim().toLowerCase() || '';
-  return agent.id === ROOT_AGENT_ID || normalizedName === 'lucas';
+  return agent.id === ROOT_AGENT_ID;
 };
 
 const isPageActiveForPolling = (): boolean => {

@@ -2,6 +2,7 @@ export interface RemoteWorkspaceAuthQueryOptions {
   workspaceId?: string | null;
   deviceId?: string | null;
   sessionId?: string | null;
+  loginToken?: string | null;
   publicChatSessionId?: string | null;
   sessionOwnerToken?: string | null;
   auditToken?: string | null;
@@ -11,6 +12,7 @@ export const buildRemoteWorkspaceAuthQuery = ({
   workspaceId,
   deviceId,
   sessionId,
+  loginToken,
   publicChatSessionId,
   sessionOwnerToken,
   auditToken,
@@ -25,6 +27,9 @@ export const buildRemoteWorkspaceAuthQuery = ({
   }
   if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
     query.sessionId = sessionId.trim();
+  }
+  if (typeof loginToken === 'string' && loginToken.trim().length > 0) {
+    query.loginToken = loginToken.trim();
   }
   if (typeof publicChatSessionId === 'string' && publicChatSessionId.trim().length > 0) {
     query.publicChatSessionId = publicChatSessionId.trim();

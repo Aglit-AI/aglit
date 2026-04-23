@@ -26,6 +26,7 @@ import analyticsService from '../analytics';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
+import { RemoteDesktopDownloadActions } from '../components/remote/RemoteDesktopDownloadActions';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
@@ -1755,6 +1756,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         workspaceId: getRemoteWorkspaceIdFromLocation(),
         deviceId: getRemoteDeviceId(),
         sessionId: params.get('sessionId')?.trim() || null,
+        loginToken: params.get('loginToken')?.trim() || null,
         publicChatSessionId:
           params.get('publicChatSessionId')?.trim() ||
           params.get('public_chat_session_id')?.trim() ||
@@ -4735,6 +4737,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
   return (
     <div className={rootContainerClassName} style={remoteWorkspaceSurfaceStyle}>
+      {!embedded && !isMobileEmbed ? (
+        <RemoteDesktopDownloadActions surface="remote_device_page" />
+      ) : null}
       <ApiKeyLoginDialog
         isOpen={showLoginDialog}
         onSuccess={handleLoginSuccess}

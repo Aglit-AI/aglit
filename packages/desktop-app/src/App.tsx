@@ -9,6 +9,7 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
   type TranslationKey,
+  buildWorkspaceReferenceAssetPath,
   buildWorkspaceReferenceIconPath,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
@@ -25,6 +26,7 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { preloadVRM } from './components/chat/voice';
+import { RemoteDesktopDownloadActions } from './components/remote/RemoteDesktopDownloadActions';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
@@ -191,8 +193,15 @@ const getDependencyLabel = (dependencyId: string | null | undefined, t: TypedTFu
   return normalized.replace(/[-_]+/g, ' ');
 };
 
-const resolveWorkspaceLogoSrc = (workspaceId?: string, companyLogoUrl?: string): string | null => {
-  const rawLogo = typeof companyLogoUrl === 'string' ? companyLogoUrl.trim() : '';
+const resolveWorkspaceLogoSrc = (
+  workspaceId?: string,
+  companyLogoUrl?: string,
+  documentIconUrl?: string
+): string | null => {
+  const rawLogo =
+    (typeof documentIconUrl === 'string' && documentIconUrl.trim()) ||
+    (typeof companyLogoUrl === 'string' && companyLogoUrl.trim()) ||
+    '';
   if (!rawLogo) {
     return null;
   }
@@ -207,6 +216,11 @@ const resolveWorkspaceLogoSrc = (workspaceId?: string, companyLogoUrl?: string):
   const normalizedReferenceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
   if (!normalizedReferenceId) {
     return null;
+  }
+  if (!rawLogo.startsWith('./') && !rawLogo.startsWith('../')) {
+    return getDesktopLocalPackageResourceUrl(
+      buildWorkspaceReferenceAssetPath(normalizedReferenceId, rawLogo.replace(/^\/+/, ''))
+    );
   }
   return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(normalizedReferenceId));
 };
@@ -2527,12 +2541,24 @@ export default function App({
     () =>
       resolveWorkspaceLogoSrc(
         activeWorkspaceAccess?.workspaceId,
-        activeWorkspaceAccess?.companyLogoUrl
+        activeWorkspaceAccess?.companyLogoUrl,
+        activeWorkspaceAccess?.documentIconUrl
       ),
-    [activeWorkspaceAccess?.companyLogoUrl, activeWorkspaceAccess?.workspaceId]
+    [
+      activeWorkspaceAccess?.companyLogoUrl,
+      activeWorkspaceAccess?.documentIconUrl,
+      activeWorkspaceAccess?.workspaceId,
+    ]
   );
+  const activeWorkspaceBannerTitle = useMemo(() => {
+    const label = activeWorkspaceBannerText?.trim();
+    if (!label) {
+      return null;
+    }
+    return isDemoComputer ? `${label} Demo Workspace` : `${label} Workspace`;
+  }, [activeWorkspaceBannerText, isDemoComputer]);
   const showWorkspaceBanner =
-    Boolean(activeWorkspaceAccess && activeWorkspaceBannerText) &&
+    Boolean(activeWorkspaceAccess && activeWorkspaceBannerTitle) &&
     !hideRemoteWorkspaceBanner &&
     (currentView === 'new-chat' || currentView === 'home');
   const currentWorkspacePlan = useMemo(() => toPlanCardId(subscription.plan), [subscription.plan]);
@@ -2714,55 +2740,84 @@ export default function App({
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
                     {showWorkspaceBanner ? (
-                      <div
-                        className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 border-b px-5 py-2"
-                        style={{
-                          borderBottomColor:
-                            'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35)',
-                          background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12)',
-                        }}
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          {activeWorkspaceLogoSrc ? (
-                            <SecureImage
-                              src={activeWorkspaceLogoSrc}
-                              alt={activeWorkspaceBannerText ?? undefined}
-                              className="h-6 w-6 rounded border bg-slate-950 object-cover"
-                              style={{
-                                borderColor:
-                                  'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.42)',
-                              }}
+                      <>
+                        {isDemoComputer ? (
+                          <div className="absolute top-2 right-4 z-30">
+                            <RemoteDesktopDownloadActions
+                              layout="inline"
+                              surface="demo_workspace_banner"
+                              className="justify-end"
                             />
-                          ) : null}
-                          <div className="truncate text-xs font-semibold uppercase tracking-wide text-cyan-100">
-                            {activeWorkspaceBannerText ?? ''}
                           </div>
-                        </div>
-                        {isDemoComputer || showWorkspacePlanUpgradeHint ? (
-                          <div className="flex flex-shrink-0 items-center justify-end gap-2 text-right">
-                            {isDemoComputer ? (
-                              <div className="max-w-[42rem] text-right text-[11px] font-medium leading-relaxed text-amber-50/95">
-                                You are on a shared demo computer. Do not enter sensitive info on
-                                the demo computer. Other companies may be able to see your actions.
-                                If you want this agent to process docs, share them with{' '}
-                                allen@aglit.ai. Anyone at your company can also email{' '}
-                                allen@aglit.ai to test this workspace&apos;s capabilities.
-                                Upgrade your plan and download the app locally for isolation,
-                                security, and custom workspaces.
-                              </div>
+                        ) : null}
+                        <div
+                          className="absolute inset-x-0 top-0 z-20 border-b px-4 py-2 pr-[21rem]"
+                          style={{
+                            borderBottomColor:
+                              'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35)',
+                            background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12)',
+                          }}
+                        >
+                          <div className="flex min-w-0 max-w-full items-center gap-2">
+                            {activeWorkspaceLogoSrc ? (
+                              <SecureImage
+                                src={activeWorkspaceLogoSrc}
+                                alt={activeWorkspaceBannerTitle ?? undefined}
+                                className="h-5 w-5 flex-shrink-0 object-contain"
+                              />
                             ) : null}
-                            {showWorkspacePlanUpgradeHint ? (
+                            <div className="max-w-[13rem] truncate text-sm font-semibold tracking-[0.01em] text-slate-50">
+                              {activeWorkspaceBannerTitle ?? ''}
+                            </div>
+                            {isDemoComputer ? (
+                              <details className="relative flex-shrink-0">
+                                <summary
+                                  aria-label="Show shared demo workspace details"
+                                  className="flex h-5 w-5 cursor-pointer list-none items-center justify-center rounded-full border border-white/14 bg-white/6 text-[11px] font-semibold text-slate-100/88 transition hover:border-white/22 hover:bg-white/10 hover:text-white [&::-webkit-details-marker]:hidden"
+                                >
+                                  ?
+                                </summary>
+                                <div className="absolute left-1/2 top-[calc(100%+0.5rem)] z-40 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-white/12 bg-slate-950/96 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] backdrop-blur-xl">
+                                  <p>
+                                    You are on a shared demo computer. Do not enter sensitive info
+                                    on the demo computer.
+                                  </p>
+                                  <p className="mt-1.5">
+                                    You can also share docs or email{' '}
+                                    <a
+                                      href="mailto:lucas@aglit.ai"
+                                      className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                                    >
+                                      lucas@aglit.ai
+                                    </a>{' '}
+                                    if you have attachments.
+                                  </p>
+                                  <p className="mt-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowWorkspacePlanUpgradeDialog(true)}
+                                      className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                                    >
+                                      Upgrade your company plan
+                                    </button>{' '}
+                                    and download the app locally for isolation, security, and custom
+                                    workspaces.
+                                  </p>
+                                </div>
+                              </details>
+                            ) : null}
+                            {showWorkspacePlanUpgradeHint && !isDemoComputer ? (
                               <button
                                 type="button"
                                 onClick={() => setShowWorkspacePlanUpgradeDialog(true)}
-                                className="flex-shrink-0 rounded-md border border-cyan-300/65 bg-cyan-400/25 px-2.5 py-1 text-[11px] font-semibold text-cyan-50 shadow-[0_0_18px_rgb(34_211_238_/_0.22)] transition hover:bg-cyan-400/35"
+                                className="ml-1 inline border-0 bg-transparent p-0 text-xs font-semibold text-cyan-100 underline underline-offset-2 hover:text-white"
                               >
-                                Upgrade to Company Plan
+                                Upgrade
                               </button>
                             ) : null}
                           </div>
-                        ) : null}
-                      </div>
+                        </div>
+                      </>
                     ) : null}
                     {currentView === 'new-chat' && (
                       <div

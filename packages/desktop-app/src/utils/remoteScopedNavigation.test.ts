@@ -4,11 +4,7 @@ import { navigateToRemoteScopedChatSession } from './remoteScopedNavigation';
 
 describe('navigateToRemoteScopedChatSession', () => {
   beforeEach(() => {
-    window.history.replaceState(
-      {},
-      '',
-      '/remote-access/workspaces?workspaceId=ws_demo&deviceId=device_demo&surface=new-chat'
-    );
+    window.history.replaceState({}, '', '/devices/device_demo/workspaces/ws_demo?surface=new-chat');
   });
 
   it('preserves a real workspace assistant agent id in the chat URL', () => {

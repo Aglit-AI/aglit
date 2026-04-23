@@ -1,45 +1,4 @@
-const ENTERPRISE_AGENT_DISPLAY_NAMES_BY_ID: Record<string, string> = {
-  'a16z-lucas-agent': 'Andre',
-  'adobe-lucas-agent': 'Addy',
-  'airbnb-lucas-agent': 'Abby',
-  'amazon-lucas-agent': 'Amaz',
-  'anthropic-lucas-agent': 'Anthy',
-  'apple-lucas-agent': 'Appy',
-  'capital-one-lucas-agent': 'Cappy',
-  'cartesia-lucas-agent': 'Carty',
-  'coinbase-lucas-agent': 'Coiny',
-  'decagon-lucas-agent': 'Deca',
-  'datadog-lucas-agent': 'Datty',
-  'distill-lucas-agent': 'Disti',
-  'figma-lucas-agent': 'Figgy',
-  'github-lucas-agent': 'Gitty',
-  'google-lucas-agent': 'Googy',
-  'handshake-lucas-agent': 'Handy',
-  'hubspot-lucas-agent': 'Hubsy',
-  'intuitive-lucas-agent': 'Intui',
-  'linear-lucas-agent': 'Liney',
-  'linkedin-lucas-agent': 'Linky',
-  'lucas-meridian-agent': 'Merdy',
-  'meridian-lucas': 'Merdy',
-  'meridian-lucas-agent': 'Merdy',
-  'meshy-ai-lucas-agent': 'Meshy',
-  'meta-lucas-agent': 'Meti',
-  'microsoft-lucas-agent': 'Softy',
-  'netic-lucas-agent': 'Netty',
-  'netflix-lucas-agent': 'Flix',
-  'nvidia-lucas-agent': 'Nivi',
-  'notion-lucas-agent': 'Notey',
-  'openai-lucas-agent': 'Opy',
-  'pragma-lucas-agent': 'Praggy',
-  'reddit-lucas-agent': 'Reddy',
-  'salesforce-lucas-agent': 'Forcey',
-  'scale-ai-lucas-agent': 'Scally',
-  'slack-lucas-agent': 'Slacky',
-  'stripe-lucas-agent': 'Stripy',
-  'sutter-hill-ventures-lucas-agent': 'Sutter',
-  'uber-lucas-agent': 'Uby',
-  'yelp-lucas-agent': 'Yelly',
-};
+const ENTERPRISE_LUCAS_AGENT_PATTERNS = [/-lucas-agent$/, /-lucas$/, /^lucas-.+-agent$/] as const;
 
 const IMPORTED_AGENT_ID_REGEX = /^import[^_]+_(.+)$/;
 
@@ -72,9 +31,8 @@ export function resolveEnterpriseAgentDisplayName(
   }
 
   for (const candidate of buildLookupCandidates(agentId)) {
-    const displayName = ENTERPRISE_AGENT_DISPLAY_NAMES_BY_ID[candidate];
-    if (displayName) {
-      return displayName;
+    if (ENTERPRISE_LUCAS_AGENT_PATTERNS.some(pattern => pattern.test(candidate))) {
+      return 'Lucas';
     }
   }
 

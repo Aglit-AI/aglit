@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 /* eslint-disable max-lines */
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -1097,9 +1098,11 @@ const resolveReferenceIconSrc = (reference: TrackedReference): string | null => 
     ''
   ).trim();
   const suffix = cacheKey ? `?v=${encodeURIComponent(cacheKey)}` : '';
-  return getDesktopLocalPackageResourceUrl(
-    `/system/package-resources/references/${encodeURIComponent(reference.id)}/icon${suffix}`
-  );
+  const path =
+    !rawLogo.startsWith('./') && !rawLogo.startsWith('../')
+      ? buildWorkspaceReferenceAssetPath(reference.id, rawLogo.replace(/^\/+/, ''))
+      : buildWorkspaceReferenceIconPath(reference.id);
+  return getDesktopLocalPackageResourceUrl(`${path}${suffix}`);
 };
 
 const DEMO_ACCOUNT_HASH_LENGTH = 12;

@@ -205,13 +205,13 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
         .then(result => {
           const response = (result ?? null) as ReferenceResourcesResponse | null;
           if (!response?.success) {
-            return EMPTY_RESOURCES;
+            return bootstrapResources !== EMPTY_RESOURCES ? bootstrapResources : EMPTY_RESOURCES;
           }
           return normalizeResources(response.resources);
         })
         .catch(error => {
           console.warn('[useWorkspaceReferenceResources] Failed to load resources:', error);
-          return EMPTY_RESOURCES;
+          return bootstrapResources !== EMPTY_RESOURCES ? bootstrapResources : EMPTY_RESOURCES;
         })
         .finally(() => {
           if (cacheKey) {

@@ -31,7 +31,7 @@ const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
 const EMAIL_AUDIT_SECRET_FILENAME = 'email-audit-secret.bin';
 const GMAIL_POLL_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.modify'];
 const GMAIL_SEND_REQUIRED_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
-const AUDIT_LINK_QUERY_PARAM = 'auditToken';
+const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const APP_BASE_URL = 'https://app.aglit.ai';
 const UPGRADE_PLAN_URL = 'https://aglit.ai/#upgrade-plan';
 const EMAIL_EXAMPLE_PHRASE_LIMIT = 4;
@@ -115,7 +115,7 @@ export interface EmailAuditLink {
   recipientEmail: string;
   sessionId: string;
   agentId: string;
-  refreshToken: string;
+  loginToken: string;
 }
 
 export interface EmailPostOptions {
@@ -177,6 +177,47 @@ function normalizeEmailAddress(value: unknown): string | null {
   }
   const normalized = value.trim().toLowerCase();
   return normalized && EMAIL_ADDRESS_PATTERN.test(normalized) ? normalized : null;
+}
+
+function getEmailDomain(value: unknown): string | null {
+  const normalizedEmail = normalizeEmailAddress(value);
+  if (!normalizedEmail) {
+    return null;
+  }
+  const [, domain] = normalizedEmail.split('@');
+  return domain || null;
+}
+
+function resolveEmailShareRecipient(
+  inbound: Pick<EmailInboundMessage, 'fromEmail' | 'replyToEmail'>
+): string | null {
+  return normalizeEmailAddress(inbound.replyToEmail) ?? normalizeEmailAddress(inbound.fromEmail);
+}
+
+function matchesCompanyDomain(emailDomain: string, companyId: string): boolean {
+  const normalizedEmailDomain = emailDomain.trim().toLowerCase();
+  const normalizedCompanyId = companyId.trim().toLowerCase();
+  if (!normalizedEmailDomain || !normalizedCompanyId) {
+    return false;
+  }
+  return (
+    normalizedEmailDomain === normalizedCompanyId ||
+    normalizedEmailDomain.endsWith(`.${normalizedCompanyId}`)
+  );
+}
+
+function buildEmailHeaderBrandImage(agentLabel: string): string {
+  const normalizedAgentLabel = agentLabel.trim().toLowerCase();
+  if (normalizedAgentLabel === 'lucas') {
+    return '<img src="https://app.aglit.ai/models/aglit-extract/image_07_current.png" alt="Lucas" width="40" height="40" style="display:block;border-radius:999px;object-fit:cover;" />';
+  }
+
+  return [
+    '<span class="email-logo-wrap" style="display:inline-block;line-height:0;">',
+    '<img src="https://app.aglit.ai/logo-icon.png" alt="Aglit" width="32" height="32" class="email-logo email-logo-light" style="display:block;border-radius:8px;" />',
+    '<img src="https://app.aglit.ai/logo-icon-white.png" alt="Aglit" width="32" height="32" class="email-logo email-logo-dark" style="display:none;border-radius:8px;" />',
+    '</span>',
+  ].join('');
 }
 
 function normalizeEmailPatternList(value: unknown): string[] {
@@ -291,6 +332,10 @@ function shouldRetryWithoutThreadId(
     return false;
   }
   return /invalid thread[_\s-]?id value|invalid_argument/i.test(responseBody);
+}
+
+function isSyntheticSessionRelayThreadId(threadId: string | undefined): boolean {
+  return typeof threadId === 'string' && threadId.startsWith('session:');
 }
 
 function markdownToEmailText(markdown: string): string {
@@ -641,15 +686,13 @@ function markdownToEmailHtml(
           '<td style="padding-top:0;">',
           cardInnerOpen,
           '<div style="font-size:13px;line-height:18px;font-weight:600;color:#475569;margin-bottom:12px;">Try asking next</div>',
-          '<div style="display:block;width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:0 0 4px;-webkit-overflow-scrolling:touch;">',
-          '<div style="display:inline-block;white-space:nowrap;padding-right:8px;">',
+          '<div style="display:block;">',
           examplePhrases
             .map(
               phrase =>
-                `<a href="${escapeHtml(buildMailtoHref(target.replyMailboxEmail ?? target.toEmail, formatReplySubject(target.subject, true), phrase))}" style="display:inline-block;vertical-align:top;white-space:nowrap;margin:0 8px 0 0;background:#f8fafc;color:#0f172a;text-decoration:none;font-size:13px;line-height:18px;font-weight:500;padding:10px 14px;border-radius:999px;border:1px solid #cbd5e1;">&quot;${escapeHtml(phrase)}&quot;</a>`
+                `<a href="${escapeHtml(buildMailtoHref(target.replyMailboxEmail ?? target.toEmail, formatReplySubject(target.subject, true), phrase))}" style="display:block;margin:0 0 8px;background:#f8fafc;color:#0f172a;text-decoration:none;font-size:13px;line-height:18px;font-weight:500;padding:10px 14px;border-radius:12px;border:1px solid #cbd5e1;">&quot;${escapeHtml(phrase)}&quot;</a>`
             )
             .join(''),
-          '</div>',
           '</div>',
           cardInnerClose,
           '</td>',
@@ -684,7 +727,8 @@ function markdownToEmailHtml(
     '  .email-content table, .email-content th, .email-content td { border-color: #334155 !important; }',
     '  .email-content th { background: #0f172a !important; }',
     '  .email-content blockquote { border-left-color: #334155 !important; color: #94a3b8 !important; }',
-    '  .email-logo { filter: invert(1) !important; }',
+    '  .email-logo-light { display: none !important; }',
+    '  .email-logo-dark { display: block !important; }',
     '}',
     '[data-ogsc] .email-bg { background: #0f172a !important; }',
     '[data-ogsc] .email-card { background: #111827 !important; border-color: #1e293b !important; }',
@@ -694,7 +738,10 @@ function markdownToEmailHtml(
     '[data-ogsc] .email-content table, [data-ogsc] .email-content th, [data-ogsc] .email-content td { border-color: #334155 !important; }',
     '[data-ogsc] .email-content th { background: #0f172a !important; }',
     '[data-ogsc] .email-content blockquote { border-left-color: #334155 !important; color: #94a3b8 !important; }',
-    '[data-ogsc] .email-logo { filter: invert(1) !important; }',
+    '[data-ogsc] .email-logo-light { display: none !important; }',
+    '[data-ogsc] .email-logo-dark { display: block !important; }',
+    '.email-logo-light { display: block; }',
+    '.email-logo-dark { display: none; }',
     '.email-content p{margin:0 0 16px;line-height:1.6;}',
     '.email-content h1,.email-content h2,.email-content h3,.email-content h4,.email-content h5,.email-content h6{margin:0 0 16px;color:#0f172a;line-height:1.3;}',
     '.email-content ul,.email-content ol{margin:0 0 16px 24px;padding:0;}',
@@ -718,7 +765,7 @@ function markdownToEmailHtml(
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;">`,
     '<tr>',
     '<td align="center" style="padding-bottom:16px;">',
-    '<img src="https://app.aglit.ai/logo-icon.png" alt="Aglit" width="32" height="32" class="email-logo" style="display:block;border-radius:8px;" />',
+    buildEmailHeaderBrandImage(agentLabel),
     '</td>',
     '</tr>',
     '<tr>',
@@ -1299,6 +1346,13 @@ export class TaskEmailRelayService {
       return derived;
     }
 
+    const configDerived = this.deriveRelayTargetFromSessionConfig(trimmedSessionId);
+    if (configDerived) {
+      this.sessionTargets.set(trimmedSessionId, configDerived);
+      this.threadToSession.set(configDerived.threadId, trimmedSessionId);
+      return configDerived;
+    }
+
     return null;
   }
 
@@ -1317,11 +1371,56 @@ export class TaskEmailRelayService {
     this.setSessionRelayTarget(targetSessionId, target);
   }
 
+  public async resolvePreferredAgentIdForInbound(
+    inbound: Pick<EmailInboundMessage, 'fromEmail'>,
+    fallbackAgentId?: string | null
+  ): Promise<string | null> {
+    const normalizedFromEmail = normalizeEmailAddress(inbound.fromEmail);
+    const normalizedFromDomain = getEmailDomain(inbound.fromEmail);
+    const trimmedFallbackAgentId = toNonEmptyString(fallbackAgentId) ?? null;
+    if (!normalizedFromEmail || !normalizedFromDomain) {
+      return trimmedFallbackAgentId;
+    }
+
+    try {
+      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+
+      for (const reference of snapshot.references) {
+        const primaryAssistantAgentId = toNonEmptyString(reference.primaryAssistantAgentId);
+        if (!primaryAssistantAgentId) {
+          continue;
+        }
+        const allowedPatterns = normalizeEmailPatternList(
+          reference.remoteAccessAllowedEmailPatterns
+        );
+        if (allowedPatterns.some(pattern => matchesEmailPattern(normalizedFromEmail, pattern))) {
+          return primaryAssistantAgentId;
+        }
+      }
+
+      for (const reference of snapshot.references) {
+        const primaryAssistantAgentId = toNonEmptyString(reference.primaryAssistantAgentId);
+        const companyId = toNonEmptyString(reference.companyId);
+        if (!primaryAssistantAgentId || !companyId) {
+          continue;
+        }
+        if (matchesCompanyDomain(normalizedFromDomain, companyId)) {
+          return primaryAssistantAgentId;
+        }
+      }
+    } catch {
+      return trimmedFallbackAgentId;
+    }
+
+    return trimmedFallbackAgentId;
+  }
+
   public buildChatPromptForInbound(
     inbound: EmailInboundMessage,
     taskPrompt?: string | null
   ): string {
     const trimmedBody = inbound.text.trim();
+    const effectiveShareRecipient = resolveEmailShareRecipient(inbound) ?? inbound.fromEmail;
     const attachmentLines =
       inbound.attachments.length > 0
         ? inbound.attachments.map(attachment => {
@@ -1338,6 +1437,7 @@ export class TaskEmailRelayService {
       'This request came from email.',
       `Email thread: ${inbound.threadId}`,
       `From: ${inbound.fromEmail}`,
+      ...(inbound.replyToEmail ? [`Reply-To: ${inbound.replyToEmail}`] : []),
       `Subject: ${inbound.subject}`,
       '',
       'Email message:',
@@ -1360,7 +1460,8 @@ export class TaskEmailRelayService {
       '- If you generate an image or diagram, prefer a browser-readable format. SVG is excellent for diagrams and illustrations, and PNG is a good fallback for broad email compatibility.',
       '- The audit session link, demo-account notice, and upgrade footer are added automatically by the email system. Do not search the Aglit codebase just to add or verify those footer sections.',
       '- Unless the user explicitly asks for code or debugging help, do not inspect, modify, or reverse engineer Aglit AI itself. Focus on completing the user-facing request and replying over email.',
-      `- Before you include a Google Doc, Sheet, or Drive file in respond_to_user attachments or links, share it with ${inbound.fromEmail}.`,
+      `- Before you include a Google Doc, Sheet, or Drive file in respond_to_user attachments or links, share it with ${effectiveShareRecipient}.`,
+      '- If Reply-To differs from From, treat Reply-To as the authoritative delivery and sharing target for generated Google files and other browser-openable assets.',
       '- Put deliverables in p1_system action=respond_to_user attachments so they show up in the UI and outbound email.',
       '- Do not tell the user to open a local file path, file:// URL, localhost URL, or other machine-local artifact. If a file matters, include it in respond_to_user attachments instead.',
       '- If an image should be part of the answer, render it inline in the response when possible and also attach it when the user may need the file itself.',
@@ -1407,11 +1508,18 @@ export class TaskEmailRelayService {
     );
     const senderEmail = await this.getActiveGoogleSenderEmail();
     const senderDisplayName = toNonEmptyString(options?.agentName);
+    const replyToEmail = toNonEmptyString(target.replyMailboxEmail);
     const fromHeader =
       senderEmail && senderDisplayName
-        ? `${quoteMimeDisplayName(`${senderDisplayName} (${senderEmail})`)} <${sanitizeMimeHeaderValue(senderEmail)}>`
+        ? `${quoteMimeDisplayName(senderDisplayName)} <${sanitizeMimeHeaderValue(senderEmail)}>`
         : senderEmail
           ? sanitizeMimeHeaderValue(senderEmail)
+          : null;
+    const replyToHeader =
+      replyToEmail && senderDisplayName
+        ? `${quoteMimeDisplayName(senderDisplayName)} <${sanitizeMimeHeaderValue(replyToEmail)}>`
+        : replyToEmail
+          ? sanitizeMimeHeaderValue(replyToEmail)
           : null;
     const text = markdownToEmailText(
       appendOutboundEmailTextSections(normalizedMarkdown, target, options)
@@ -1425,12 +1533,16 @@ export class TaskEmailRelayService {
         ...(target.internetMessageId ? [target.internetMessageId] : []),
       ])
     );
+    const gmailThreadId = isSyntheticSessionRelayThreadId(target.threadId)
+      ? undefined
+      : target.threadId;
     const mimeLines = [
       ...(fromHeader ? [`From: ${fromHeader}`] : []),
+      ...(replyToHeader ? [`Reply-To: ${replyToHeader}`] : []),
       `To: ${target.toEmail}`,
       `Subject: ${formatReplySubject(
         target.subject,
-        Boolean(target.threadId || target.internetMessageId || target.references.length > 0)
+        Boolean(gmailThreadId || target.internetMessageId || target.references.length > 0)
       )}`,
       'MIME-Version: 1.0',
       `Content-Type: ${fileAttachments.length > 0 ? 'multipart/mixed' : 'multipart/alternative'}; boundary="${boundary}"`,
@@ -1509,7 +1621,7 @@ export class TaskEmailRelayService {
 
     const requestBody: GmailSendRequestBody = {
       raw: toBase64Url(mimeLines.join('\r\n')),
-      ...(target.threadId ? { threadId: target.threadId } : {}),
+      ...(gmailThreadId ? { threadId: gmailThreadId } : {}),
     };
 
     let response: Response;
@@ -1609,32 +1721,18 @@ export class TaskEmailRelayService {
     const fallbackPublicChatUrl = `${APP_BASE_URL}/agents/${encodeURIComponent(trimmedAgentId)}/chats/${encodeURIComponent(trimmedSessionId)}`;
     const effectivePublicChatUrl = workspaceUrl || publicChatUrl || fallbackPublicChatUrl;
 
-    const expiresAtMs = Date.now() + PUBLIC_CHAT_SESSION_TTL_MS;
-    const publicChatSession = remoteAccessService.createPublicChatEmailSession(
-      trimmedAgentId,
-      target.toEmail,
-      { ttlMs: PUBLIC_CHAT_SESSION_TTL_MS }
-    );
-    const sessionOwnerToken = remoteAccessService.createPublicChatSessionOwner(
-      trimmedAgentId,
-      trimmedSessionId
-    );
-    const refreshToken = this.createAuditRefreshToken({
-      agentId: trimmedAgentId,
-      sessionId: trimmedSessionId,
-      recipientEmail: target.toEmail,
-      expiresAt: expiresAtMs,
-    });
-    if (!refreshToken) {
-      return null;
-    }
+    const { token: loginToken, expiresAt: expiresAtMs } =
+      remoteAccessService.createPublicChatLoginLink(
+        trimmedAgentId,
+        trimmedSessionId,
+        target.toEmail,
+        { ttlMs: PUBLIC_CHAT_SESSION_TTL_MS }
+      );
 
     const url = new URL(effectivePublicChatUrl);
     url.searchParams.set('sessionId', trimmedSessionId);
-    url.searchParams.set('publicChatSessionId', publicChatSession.sessionId);
-    url.searchParams.set('sessionOwnerToken', sessionOwnerToken);
     url.searchParams.set('audit', '1');
-    url.searchParams.set(AUDIT_LINK_QUERY_PARAM, refreshToken);
+    url.searchParams.set(LOGIN_LINK_QUERY_PARAM, loginToken);
 
     return {
       url: url.toString(),
@@ -1642,7 +1740,7 @@ export class TaskEmailRelayService {
       recipientEmail: target.toEmail,
       sessionId: trimmedSessionId,
       agentId: trimmedAgentId,
-      refreshToken,
+      loginToken,
     };
   }
 
@@ -2075,6 +2173,46 @@ export class TaskEmailRelayService {
 
       return {
         threadId,
+        toEmail,
+        replyMailboxEmail: undefined,
+        subject,
+        references: [],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private deriveRelayTargetFromSessionConfig(sessionId: string): EmailSessionRelayTarget | null {
+    const sessionDir = this.findSessionDirectory(sessionId, false);
+    if (!sessionDir) {
+      return null;
+    }
+
+    const sessionConfigPath = path.join(sessionDir, 'session-config.json');
+    if (!fs.existsSync(sessionConfigPath)) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(fs.readFileSync(sessionConfigPath, 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      const remoteAuth =
+        parsed.remoteAuth && typeof parsed.remoteAuth === 'object'
+          ? (parsed.remoteAuth as Record<string, unknown>)
+          : null;
+      const toEmail = normalizeEmailAddress(remoteAuth?.userEmail);
+      if (!toEmail) {
+        return null;
+      }
+
+      const title = toNonEmptyString(parsed.title);
+      const subject = title ? `Update from Lucas: ${title}` : 'Update from Lucas';
+
+      return {
+        threadId: `session:${sessionId}`,
         toEmail,
         replyMailboxEmail: undefined,
         subject,

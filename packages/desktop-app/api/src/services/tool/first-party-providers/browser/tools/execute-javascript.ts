@@ -220,6 +220,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       return await this.browserService.executeJavaScript(windowId, transformed.initScript, {
         tabId,
         frameUrlIncludes,
+        timeoutMs: maxWaitMs,
       });
     }
 
@@ -230,6 +231,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       {
         tabId,
         frameUrlIncludes,
+        timeoutMs: maxWaitMs,
       }
     );
     if (!initResult.success) {
@@ -245,7 +247,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       const pollResult = await this.browserService.executeJavaScript(
         windowId,
         transformed.pollScript,
-        { tabId, frameUrlIncludes }
+        { tabId, frameUrlIncludes, timeoutMs: maxWaitMs }
       );
 
       if (pollResult.success && pollResult.returnValue) {

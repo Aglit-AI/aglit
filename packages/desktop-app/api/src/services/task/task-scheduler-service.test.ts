@@ -43,6 +43,10 @@ type PrivateTaskSchedulerService = TaskSchedulerService & {
   emailRelayService: {
     parseInboundMessage: jest.Mock<any, [any]>;
     resolveSessionForInbound: jest.Mock<string | null, [any]>;
+    resolvePreferredAgentIdForInbound: jest.Mock<
+      Promise<string | null>,
+      [any, (string | null | undefined)?]
+    >;
     bindInboundToSession: jest.Mock<void, [any, string]>;
     transferSessionRelayTarget: jest.Mock<void, [string, string]>;
     buildChatPromptForInbound: jest.Mock<string, [any, string | null | undefined]>;
@@ -79,6 +83,7 @@ const createService = (): PrivateTaskSchedulerService => {
   service.emailRelayService = {
     parseInboundMessage: jest.fn(() => null),
     resolveSessionForInbound: jest.fn(() => null),
+    resolvePreferredAgentIdForInbound: jest.fn(async (_inbound, fallback) => fallback ?? null),
     bindInboundToSession: jest.fn(),
     transferSessionRelayTarget: jest.fn(),
     buildChatPromptForInbound: jest.fn(
@@ -172,6 +177,96 @@ describe('TaskSchedulerService chat task session routing', () => {
       }),
       expect.objectContaining({
         sessionId: 'created-chat-session',
+      })
+    );
+  });
+
+  it('routes email-triggered chat sends to the preferred enterprise Lucas agent', async () => {
+    const service = createService();
+    service.emailRelayService.parseInboundMessage.mockReturnValue({
+      eventType: 'email.received',
+      text: 'Please help with xAI planning.',
+      threadId: 'thread-xai-1',
+      messageId: 'message-xai-1',
+      fromEmail: 'allen@aglit.ai',
+      toEmails: ['lucas@aglit.ai'],
+      ccEmails: [],
+      subject: 'Need help',
+    });
+    service.emailRelayService.resolvePreferredAgentIdForInbound.mockResolvedValue(
+      'xai-lucas-agent'
+    );
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        _meta: {
+          sessionId: 'xai-chat-session',
+          agentId: 'xai-lucas-agent',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'task-email-xai',
+      name: 'Email Task',
+      trigger: [],
+    } as any;
+
+    const node = {
+      id: 'node-email-xai-1',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          agent_id: 'root-agent',
+          message: 'Handle the inbound email request fully.',
+        },
+      },
+    } as any;
+
+    const context = {
+      taskId: 'task-email-xai',
+      taskName: 'Email Task',
+      runId: 'run-email-xai-1',
+      sessionId: 'task-task-email-xai-run-email-xai-1',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'webhook',
+      event: {
+        eventType: 'email.received',
+        payload: {},
+        headers: {},
+        receivedAt: new Date().toISOString(),
+      },
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(service.emailRelayService.resolvePreferredAgentIdForInbound).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fromEmail: 'allen@aglit.ai',
+      }),
+      'root-agent'
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      1,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agent_id: 'xai-lucas-agent',
+        agentId: 'xai-lucas-agent',
+        create_session_id: 'task-task-email-xai-run-email-xai-1',
+      }),
+      expect.objectContaining({
+        agentId: 'xai-lucas-agent',
+        sessionId: 'hidden',
       })
     );
   });

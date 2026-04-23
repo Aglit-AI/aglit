@@ -111,6 +111,8 @@ import {
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
   setSessionAutoApproveTools,
+  wasSessionClarificationRequested,
+  wasSessionFinalized,
 } from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
@@ -124,6 +126,7 @@ import {
 } from '../../../../chat/chat-history-service';
 import { writeSessionConfigFile } from '../../../../chat/session-config-utils';
 import { SystemSettingsService } from '../../../../system-settings-service';
+import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import {
@@ -822,9 +825,14 @@ export class ChatTool extends ChatInvocationTool {
         },
       });
 
+      const persistedAssistantMessage =
+        finalization.finalMessage || finalization.lastAssistantMessage
+          ? null
+          : await this.waitForPersistedAssistantMessage(sessionPath);
       const summaryText =
         finalization.finalMessage ||
         finalization.lastAssistantMessage ||
+        persistedAssistantMessage ||
         'Timed out waiting for final response.';
 
       return {
@@ -1032,9 +1040,14 @@ export class ChatTool extends ChatInvocationTool {
         },
       });
 
+      const persistedAssistantMessage =
+        finalization.finalMessage || finalization.lastAssistantMessage
+          ? null
+          : await this.waitForPersistedAssistantMessage(sessionPath);
       const summaryText =
         finalization.finalMessage ||
         finalization.lastAssistantMessage ||
+        persistedAssistantMessage ||
         'Timed out waiting for final response.';
 
       return {
@@ -1249,11 +1262,52 @@ export class ChatTool extends ChatInvocationTool {
     let settleTimeoutId: NodeJS.Timeout | null = null;
     let deferredStopMessage: string | undefined;
 
-    const tryResolveFromAssistantMessage = () => {
+    const canResolveVisibleAssistantMessage = async () => {
+      if (wasSessionClarificationRequested(options.sessionId)) {
+        return true;
+      }
+      if (wasSessionFinalized(options.sessionId)) {
+        return true;
+      }
+      if (options.sessionId.startsWith('task-')) {
+        return false;
+      }
+      if (options.sessionPath) {
+        try {
+          const todoPath = path.join(options.sessionPath, 'todo-list.json');
+          if (fs.existsSync(todoPath)) {
+            const parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as {
+              items?: Array<{ status?: string }>;
+            };
+            const unresolvedTodos = (parsed.items ?? []).filter(item => {
+              const status = typeof item?.status === 'string' ? item.status.toLowerCase() : '';
+              return status !== 'done' && status !== 'completed' && status !== 'cancelled';
+            });
+            if (unresolvedTodos.length > 0) {
+              return false;
+            }
+          }
+        } catch {
+          // Fall back to the session todo service below if local file inspection fails.
+        }
+      }
+      try {
+        const todoService = container.resolve(SessionTodoService);
+        const todoCheck = await todoService.checkCanFinalize(options.agentId, options.sessionId);
+        return todoCheck.canFinalize;
+      } catch {
+        return false;
+      }
+    };
+
+    const tryResolveFromAssistantMessage = async () => {
       if (finalMessage || !lastAssistantMessage) {
         return false;
       }
       if (this.hasActiveProviderInvocation(options.sessionId)) {
+        return false;
+      }
+      if (!(await canResolveVisibleAssistantMessage())) {
         return false;
       }
       finalMessage = lastAssistantMessage;
@@ -1261,7 +1315,7 @@ export class ChatTool extends ChatInvocationTool {
       return true;
     };
 
-    const tryResolveFromTimeline = () => {
+    const tryResolveFromTimeline = async () => {
       if (finalMessage || !options.sessionPath) {
         return false;
       }
@@ -1270,6 +1324,9 @@ export class ChatTool extends ChatInvocationTool {
       }
       const timelineAssistantMessage = this.getLatestAssistantMessage(options.sessionPath);
       if (!timelineAssistantMessage) {
+        return false;
+      }
+      if (!(await canResolveVisibleAssistantMessage())) {
         return false;
       }
       lastAssistantMessage = timelineAssistantMessage;
@@ -1282,12 +1339,12 @@ export class ChatTool extends ChatInvocationTool {
       if (settleTimeoutId) {
         clearTimeout(settleTimeoutId);
       }
-      settleTimeoutId = setTimeout(() => {
+      settleTimeoutId = setTimeout(async () => {
         settleTimeoutId = null;
-        if (tryResolveFromAssistantMessage()) {
+        if (await tryResolveFromAssistantMessage()) {
           return;
         }
-        if (tryResolveFromTimeline()) {
+        if (await tryResolveFromTimeline()) {
           return;
         }
         if (!finalMessage && !lastAssistantMessage && deferredStopMessage) {
@@ -1311,7 +1368,24 @@ export class ChatTool extends ChatInvocationTool {
           typeof (event as { finalMessage?: string }).finalMessage === 'string'
             ? (event as { finalMessage?: string }).finalMessage
             : undefined;
-        resolveFinal?.();
+        if (finalMessage) {
+          resolveFinal?.();
+          return;
+        }
+        if (lastAssistantMessage) {
+          void (async () => {
+            if (await canResolveVisibleAssistantMessage()) {
+              resolveFinal?.();
+              return;
+            }
+            scheduleAssistantMessageSettleCheck(1_000);
+          })();
+          return;
+        }
+        // Some providers now auto-finalize direct responses before the visible
+        // assistant message has propagated through the session event stream or
+        // landed on disk. Give those message surfaces a short grace period.
+        scheduleAssistantMessageSettleCheck(1_000);
         return;
       }
 
@@ -1331,8 +1405,18 @@ export class ChatTool extends ChatInvocationTool {
         if (!finalMessage && !lastAssistantMessage && eventMessage) {
           deferredStopMessage = eventMessage;
         }
-        if (finalMessage || lastAssistantMessage) {
+        if (finalMessage) {
           resolveFinal?.();
+          return;
+        }
+        if (lastAssistantMessage) {
+          void (async () => {
+            if (await canResolveVisibleAssistantMessage()) {
+              resolveFinal?.();
+              return;
+            }
+            scheduleAssistantMessageSettleCheck(1_000);
+          })();
           return;
         }
         // Some providers emit session_stop just before the final assistant message is
@@ -1369,18 +1453,22 @@ export class ChatTool extends ChatInvocationTool {
 
     let timeoutId: NodeJS.Timeout | null = null;
     const armTimeout = () => {
-      timeoutId = setTimeout(() => {
+      timeoutId = setTimeout(async () => {
         // When a run is paused waiting on tool approval, keep waiting instead of
         // timing out the await_final_message flow.
         if (this.shouldDeferAwaitFinalTimeoutForPendingApproval(options.sessionId)) {
           armTimeout();
           return;
         }
-        if (tryResolveFromAssistantMessage()) {
+        if (await tryResolveFromAssistantMessage()) {
           return;
         }
-        if (tryResolveFromTimeline()) {
+        if (await tryResolveFromTimeline()) {
           return;
+        }
+        if (!(await canResolveVisibleAssistantMessage())) {
+          lastAssistantMessage = undefined;
+          deferredStopMessage = undefined;
         }
         timedOut = true;
         resolveFinal?.();
@@ -2020,6 +2108,21 @@ export class ChatTool extends ChatInvocationTool {
       }
     }
     return null;
+  }
+
+  private async waitForPersistedAssistantMessage(
+    sessionPath: string,
+    timeoutMs: number = 20_000
+  ): Promise<string | null> {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < timeoutMs) {
+      const message = this.getLatestAssistantMessage(sessionPath);
+      if (message) {
+        return message;
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    return this.getLatestAssistantMessage(sessionPath);
   }
 
   private async streamPcmToWebSocket(

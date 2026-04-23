@@ -97,12 +97,38 @@
     <script>
       (function () {
         var host = window.location.hostname || '';
+        var search = window.location.search || '';
+        var params = new URLSearchParams(search);
+        var workspaceId = (params.get('workspaceId') || '').trim();
+        var useXaiBranding =
+          host === 'xai.aglit.ai' ||
+          host === 'xai.localhost' ||
+          workspaceId === 'aglref_46fb942c6f30c888a746928b04a33b7a';
         var shouldShowSplash =
           host === 'localhost' ||
           host === '127.0.0.1' ||
           host === 'app.aglit.ai' ||
           host.endsWith('.trycloudflare.com') ||
           host.startsWith('app.');
+        if (useXaiBranding) {
+          document.title = 'xAI Workspace | Secure Computer Agent Workspace';
+          var iconHref = window.location.origin + '/xai-logo.ico';
+          var iconLink = document.querySelector('link[rel="icon"]');
+          if (iconLink) {
+            iconLink.setAttribute('href', iconHref);
+          }
+          var shortcutIcon = document.querySelector('link[rel="shortcut icon"]');
+          if (!shortcutIcon) {
+            shortcutIcon = document.createElement('link');
+            shortcutIcon.setAttribute('rel', 'shortcut icon');
+            document.head.appendChild(shortcutIcon);
+          }
+          shortcutIcon.setAttribute('href', iconHref);
+          var appleTouchIcon = document.querySelector('link[rel="apple-touch-icon"]');
+          if (appleTouchIcon) {
+            appleTouchIcon.setAttribute('href', iconHref);
+          }
+        }
         if (shouldShowSplash) {
           document.documentElement.dataset.startupSplash = '1';
         }

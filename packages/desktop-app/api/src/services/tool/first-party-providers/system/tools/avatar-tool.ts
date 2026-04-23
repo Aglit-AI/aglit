@@ -237,6 +237,24 @@ function estimateSpeechDurationSeconds(text: string): number {
   return Math.max(1.5, Math.min(12, estimated));
 }
 
+const DEFAULT_AVATAR_FILE_TTS_TIMEOUT_MS = 20_000;
+
+function getAvatarFileTtsTimeoutMs(): number {
+  const raw = Number.parseInt(process.env.AGLIT_AVATAR_FILE_TTS_TIMEOUT_MS || '', 10);
+  if (Number.isFinite(raw) && raw > 0) {
+    return raw;
+  }
+  return DEFAULT_AVATAR_FILE_TTS_TIMEOUT_MS;
+}
+
+function hasReadyAudioFile(filePath: string): boolean {
+  try {
+    return fs.existsSync(filePath) && fs.statSync(filePath).size > 0;
+  } catch {
+    return false;
+  }
+}
+
 function addLeadingSpeakAnimation(
   animations: TTSAnimation[],
   speakAnimation: AvatarAnimation | undefined,
@@ -1195,6 +1213,8 @@ export class AvatarTool extends BaseTool {
           }
 
           // Fall back to Kokoro TTS if custom endpoint not used or failed
+          let ttsDegradedReason: string | null = null;
+          let ttsRecoveredFromTimeout = false;
           if (!ttsResult) {
             console.log('[AvatarTool] 🎤 Generating TTS with Kokoro:', {
               voice: ttsVoice,
@@ -1248,22 +1268,24 @@ export class AvatarTool extends BaseTool {
               }
 
               // Use sentence-splitting TTS for pipelined generation (reduces total time)
-              const splitResult = await generateSpeechWithSentenceSplitting(
-                processedText,
-                outputPath,
-                {
+              const fileTtsTimeoutMs = getAvatarFileTtsTimeoutMs();
+              const splitOutcome = (await Promise.race([
+                generateSpeechWithSentenceSplitting(processedText, outputPath, {
                   voice: ttsVoice || 'am_adam:0.5+af_nicole:0.5',
                   speed: ttsSpeed || 1.2,
                   lang: ttsLang || 'en-us',
-                }
-              );
+                }).then(result => ({ kind: 'resolved' as const, result })),
+                new Promise<{ kind: 'timeout' }>(resolve =>
+                  setTimeout(() => resolve({ kind: 'timeout' }), fileTtsTimeoutMs)
+                ),
+              ])) as
+                | {
+                    kind: 'resolved';
+                    result: Awaited<ReturnType<typeof generateSpeechWithSentenceSplitting>>;
+                  }
+                | { kind: 'timeout' };
 
-              if (splitResult.error) {
-                console.error('[AvatarTool] ❌ Sentence-split TTS error:', splitResult.error);
-                return this.createErrorResult(splitResult.error, { windowId: 'system' });
-              }
-
-              // Parse animations from original text
+              // Parse animations from original text even when TTS degrades so the UI remains consistent.
               const animations = addLeadingSpeakAnimation(
                 parseActionMarkers(processedText),
                 speakAnimation,
@@ -1275,13 +1297,50 @@ export class AvatarTool extends BaseTool {
                 animations,
                 animationsLength: animations.length,
               });
-              ttsResult = {
-                path: outputPath,
-                animations: animations.length > 0 ? animations : undefined,
-                emotions: speakEmotion
-                  ? [{ name: speakEmotion, position: 0, intensity: 1 }]
-                  : undefined,
-              };
+
+              if (splitOutcome.kind === 'timeout') {
+                if (hasReadyAudioFile(outputPath)) {
+                  console.warn(
+                    `[AvatarTool] ⏱️ File TTS timed out after ${fileTtsTimeoutMs}ms, but audio file exists. Recovering with generated audio.`
+                  );
+                  ttsRecoveredFromTimeout = true;
+                  ttsResult = {
+                    path: outputPath,
+                    animations: animations.length > 0 ? animations : undefined,
+                    emotions: speakEmotion
+                      ? [{ name: speakEmotion, position: 0, intensity: 1 }]
+                      : undefined,
+                  };
+                } else {
+                  ttsDegradedReason = `File TTS timed out after ${fileTtsTimeoutMs}ms`;
+                  console.warn(
+                    `[AvatarTool] ⏱️ ${ttsDegradedReason}. Proceeding without audio to avoid blocking the session.`
+                  );
+                  ttsResult = {
+                    path: 'degraded-no-audio',
+                    animations: animations.length > 0 ? animations : undefined,
+                    emotions: speakEmotion
+                      ? [{ name: speakEmotion, position: 0, intensity: 1 }]
+                      : undefined,
+                  };
+                }
+              } else {
+                if (splitOutcome.result.error) {
+                  console.error(
+                    '[AvatarTool] ❌ Sentence-split TTS error:',
+                    splitOutcome.result.error
+                  );
+                  return this.createErrorResult(splitOutcome.result.error, { windowId: 'system' });
+                }
+
+                ttsResult = {
+                  path: outputPath,
+                  animations: animations.length > 0 ? animations : undefined,
+                  emotions: speakEmotion
+                    ? [{ name: speakEmotion, position: 0, intensity: 1 }]
+                    : undefined,
+                };
+              }
             }
           }
 
@@ -1307,21 +1366,30 @@ export class AvatarTool extends BaseTool {
           if (speakEmotion) {
             resultData.speak_emotion = speakEmotion;
           }
+          if (ttsRecoveredFromTimeout) {
+            resultData.ttsRecoveredFromTimeout = true;
+            resultData.ttsTimeoutMs = getAvatarFileTtsTimeoutMs();
+          }
+          if (ttsDegradedReason) {
+            resultData.ttsDegraded = true;
+            resultData.ttsError = ttsDegradedReason;
+            resultData.ttsTimeoutMs = getAvatarFileTtsTimeoutMs();
+          }
           if (!streamed) {
-            resultData.audioPath = audioPath;
+            if (!ttsDegradedReason) {
+              resultData.audioPath = audioPath;
+            }
             // Emit speak event with audioPath for non-streaming TTS so client can play it
             // This is important for smart summons where voice WebSocket isn't connected yet
             // Skip when force_file is set - the UI caller handles audio directly from the result
-            if (sessionId && audioPath && !force_file) {
-              console.log(
-                '[AvatarTool] 📢 Emitting speak event with audioPath for non-streaming TTS'
-              );
+            if (sessionId && !force_file) {
+              console.log('[AvatarTool] 📢 Emitting speak event for non-streaming TTS');
               emitEventToSession(sessionId, {
                 type: 'avatar_action' as const,
                 payload: {
                   action: 'speak',
                   text: displayText,
-                  audioPath,
+                  ...(ttsDegradedReason ? {} : { audioPath }),
                   animations: ttsResult?.animations,
                   emotions: ttsResult?.emotions,
                   phonemes: ttsResult?.phonemes,
@@ -1374,7 +1442,7 @@ export class AvatarTool extends BaseTool {
               context.sessionId
             );
             void updateSessionDialogContent(sessionPath, displayText, {
-              audioPath: streamed ? null : audioPath,
+              audioPath: streamed || ttsDegradedReason ? null : audioPath,
               kind: 'spoken',
               updatedAt: Date.now(),
             });

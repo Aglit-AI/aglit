@@ -176,14 +176,13 @@ describe('Subdomain proxy worker', () => {
     expect(response.status).toBe(200);
   });
 
-  it('routes workspace vanity page requests to the app host instead of the public api worker', async () => {
+  it('routes workspace vanity page requests through the public api worker', async () => {
     const env = createEnv();
-
-    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+    (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
       new Response('ok', {
         status: 200,
         headers: { 'content-type': 'text/html' },
-      })
+      }) as never
     );
 
     const response = await app.request(
@@ -194,12 +193,11 @@ describe('Subdomain proxy worker', () => {
       env
     );
 
-    expect((env.PUBLIC_API.fetch as jest.Mock).mock.calls).toHaveLength(0);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((env.PUBLIC_API.fetch as jest.Mock).mock.calls).toHaveLength(1);
+    const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(request).toBeInstanceOf(Request);
     expect((request as Request).url).toBe(
-      'https://app.aglit.ai/workspaces/aglref_workspace_123?workspaceId=aglref_workspace_123&sessionId=session_123'
+      'https://meridian.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace_123&sessionId=session_123'
     );
     expect((request as Request).headers.get('x-forwarded-host')).toBe('meridian.aglit.ai');
     expect(response.status).toBe(200);
@@ -328,7 +326,7 @@ describe('Subdomain proxy worker', () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe(
-      'https://anthropic.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace123&deviceId=device123'
+      'https://anthropic.aglit.ai/workspaces?workspaceId=aglref_workspace123&deviceId=device123'
     );
   });
 
@@ -416,6 +414,116 @@ describe('Subdomain proxy worker', () => {
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect(request).toBeInstanceOf(Request);
     expect((request as Request).url).toBe('http://localhost:8787/api/companies/me/roles');
+  });
+
+  it('routes workspace vanity entry requests through the public api worker in production', async () => {
+    const env = createEnv();
+    const publicApiFetch = env.PUBLIC_API.fetch as jest.Mock;
+    publicApiFetch.mockResolvedValue(
+      new Response('<!DOCTYPE html><title>workspace</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }) as never
+    );
+
+    const response = await app.request(
+      'https://xai.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace123&deviceId=device123',
+      {
+        method: 'GET',
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(publicApiFetch).toHaveBeenCalledTimes(1);
+    const [request] = publicApiFetch.mock.calls[0] ?? [];
+    expect(request).toBeInstanceOf(Request);
+    expect((request as Request).url).toBe(
+      'https://xai.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace123&deviceId=device123'
+    );
+    expect((request as Request).headers.get('x-forwarded-host')).toBe('xai.aglit.ai');
+    expect((request as Request).headers.get('x-original-host')).toBe('xai.aglit.ai');
+  });
+
+  it('normalizes /workspaces/:id vanity URLs onto the workspace runtime entry path', async () => {
+    const env = createEnv();
+    const publicApiFetch = env.PUBLIC_API.fetch as jest.Mock;
+    publicApiFetch.mockResolvedValue(
+      new Response('<!DOCTYPE html><title>workspace</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }) as never
+    );
+
+    const response = await app.request(
+      'https://xai.aglit.ai/workspaces/aglref_workspace123?deviceId=device123',
+      {
+        method: 'GET',
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(publicApiFetch).toHaveBeenCalledTimes(1);
+    const [request] = publicApiFetch.mock.calls[0] ?? [];
+    expect(request).toBeInstanceOf(Request);
+    expect((request as Request).url).toBe(
+      'https://xai.aglit.ai/remote-access/workspaces?deviceId=device123&workspaceId=aglref_workspace123'
+    );
+  });
+
+  it('normalizes canonical /devices/:deviceId/workspaces/:workspaceId vanity URLs onto the workspace runtime entry path', async () => {
+    const env = createEnv();
+    const publicApiFetch = env.PUBLIC_API.fetch as jest.Mock;
+    publicApiFetch.mockResolvedValue(
+      new Response('<!DOCTYPE html><title>workspace</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      }) as never
+    );
+
+    const response = await app.request(
+      'https://xai.aglit.ai/devices/device123/workspaces/aglref_workspace123?surface=new-chat',
+      {
+        method: 'GET',
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(publicApiFetch).toHaveBeenCalledTimes(1);
+    const [request] = publicApiFetch.mock.calls[0] ?? [];
+    expect(request).toBeInstanceOf(Request);
+    expect((request as Request).url).toBe(
+      'https://xai.aglit.ai/remote-access/workspaces?surface=new-chat&workspaceId=aglref_workspace123&deviceId=device123'
+    );
+  });
+
+  it('proxies vanity root helper assets to the app host in production', async () => {
+    const env = createEnv();
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('bridge-ok', {
+        status: 200,
+        headers: { 'content-type': 'application/javascript' },
+      })
+    );
+
+    const response = await app.request(
+      'https://xai.aglit.ai/oauth-callback-bridge.js',
+      {
+        method: 'GET',
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect(request).toBeInstanceOf(Request);
+    expect((request as Request).url).toBe('https://app.aglit.ai/oauth-callback-bridge.js');
+    expect((request as Request).headers.get('x-forwarded-host')).toBe('xai.aglit.ai');
+    expect((request as Request).headers.get('x-original-host')).toBe('xai.aglit.ai');
   });
 
   it('proxies workspace vanity shell assets directly to the app host in production', async () => {

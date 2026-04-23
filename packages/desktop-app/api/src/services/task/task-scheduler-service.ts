@@ -100,7 +100,7 @@ type TaskExecutionMetadata = {
 };
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   openWindowedChat: true,
-  autoApproveTools: false,
+  autoApproveTools: true,
 };
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
@@ -1416,6 +1416,18 @@ export class TaskSchedulerService {
     if (isChatSendMessage && !hasExplicitSessionId && mappedEmailSessionId) {
       toolArgs.sessionId = mappedEmailSessionId;
       hasExplicitSessionId = true;
+    }
+    if (isChatSendMessage && emailInbound) {
+      const currentAgentId =
+        coerceOptionalString(toolArgs.agentId) ?? coerceOptionalString(toolArgs.agent_id) ?? null;
+      const preferredEmailAgentId = await this.emailRelayService.resolvePreferredAgentIdForInbound(
+        emailInbound,
+        currentAgentId
+      );
+      if (preferredEmailAgentId) {
+        toolArgs.agentId = preferredEmailAgentId;
+        toolArgs.agent_id = preferredEmailAgentId;
+      }
     }
     const implicitCreateSessionId =
       isChatSendMessage && !hasExplicitSessionId ? context.sessionId : null;
