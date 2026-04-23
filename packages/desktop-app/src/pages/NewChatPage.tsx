@@ -1983,11 +1983,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         await runtimeAPI.checkAuth();
       }
       const resolvedAutoApproveTools =
-        typeof options?.autoApproveTools === 'boolean'
-          ? options.autoApproveTools
-          : isRemoteScoped
-            ? false
-            : undefined;
+        typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : undefined;
       console.log('[NewChatPage] initSession:start', {
         agentId,
         workspaceId:
@@ -2038,11 +2034,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         await runtimeAPI.checkAuth();
       }
       const resolvedAutoApproveTools =
-        typeof options?.autoApproveTools === 'boolean'
-          ? options.autoApproveTools
-          : isRemoteScoped
-            ? false
-            : undefined;
+        typeof options?.autoApproveTools === 'boolean' ? options.autoApproveTools : undefined;
       console.log('[NewChatPage] initSessionForAgent:start', {
         targetAgentId,
         workspaceId:
