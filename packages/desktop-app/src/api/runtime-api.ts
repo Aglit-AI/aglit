@@ -671,6 +671,48 @@ const isPublicAuthPath = (path: string): boolean => {
   );
 };
 
+const appendQueryParamIfMissing = (path: string, key: string, value: string): string => {
+  try {
+    const parsed = new URL(
+      path,
+      typeof window !== 'undefined' ? window.location.origin : undefined
+    );
+    if (!parsed.searchParams.has(key)) {
+      parsed.searchParams.set(key, value);
+    }
+    if (/^https?:\/\//i.test(path)) {
+      return parsed.toString();
+    }
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    const [pathname = path, rawSearch = ''] = path.split('?');
+    const params = new URLSearchParams(rawSearch);
+    if (!params.has(key)) {
+      params.set(key, value);
+    }
+    const search = params.toString();
+    return search ? `${pathname}?${search}` : pathname;
+  }
+};
+
+const PUBLIC_AUTH_CACHE_TTL_MS = 10_000;
+
+const publicAuthCheckCache = new Map<string, { expiresAt: number; response: AuthCheckResponse }>();
+const publicAuthCheckInflight = new Map<string, Promise<AuthCheckResponse>>();
+const publicAuthRefreshInflight = new Map<string, Promise<boolean>>();
+
+const getPublicAuthCacheKey = (path: string): string => {
+  try {
+    const parsed = new URL(
+      path,
+      typeof window !== 'undefined' ? window.location.origin : undefined
+    );
+    return `${parsed.pathname}?${parsed.searchParams.toString()}`;
+  } catch {
+    return path;
+  }
+};
+
 const PUBLIC_REMOTE_AUTH_RECOVERY_REASONS = new Set([
   'signature_required',
   'invalid_signature',
@@ -823,65 +865,84 @@ const refreshPublicAuthSession = async (
     typeof requestedOwnerSessionId === 'string' && requestedOwnerSessionId.trim().length > 0
       ? requestedOwnerSessionId.trim()
       : null;
-  const authUrl = buildScopedPublicAuthUrl(undefined, requestedSessionId);
-  const authHeaders: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'x-api-key': apiKey,
-    ...getRemoteUserAuthHeaders(),
-  };
-
-  let response: Response;
-  try {
-    response = await fetch(authUrl, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ apiKey, cryptoEnabled: false }),
-      credentials: 'include',
-    });
-  } catch (error) {
-    console.warn('[RuntimeAPI] Failed to refresh public chat auth session:', error);
-    return false;
+  const authUrl = appendQueryParamIfMissing(
+    buildScopedPublicAuthUrl(undefined, requestedSessionId),
+    'lightweight',
+    '1'
+  );
+  const cacheKey = getPublicAuthCacheKey(authUrl);
+  const existingRefresh = publicAuthRefreshInflight.get(cacheKey);
+  if (existingRefresh) {
+    return existingRefresh;
   }
 
-  let payload: any = null;
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
+  const refreshPromise = (async () => {
+    const authHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      ...getRemoteUserAuthHeaders(),
+    };
 
-  if (!response.ok) {
-    return false;
-  }
-
-  const sessionId =
-    payload && typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
-      ? payload.sessionId.trim()
-      : null;
-  if (!sessionId) {
-    return false;
-  }
-
-  setPublicChatAuthSessionId(sessionId);
-  if (payload?.cryptoEnabled === true) {
+    let response: Response;
     try {
-      await storeApiKey(sessionId, apiKey);
+      response = await fetch(authUrl, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ apiKey, cryptoEnabled: false }),
+        credentials: 'include',
+      });
     } catch (error) {
-      console.warn('[RuntimeAPI] Failed to store refreshed public chat API key:', error);
+      console.warn('[RuntimeAPI] Failed to refresh public chat auth session:', error);
+      return false;
     }
-  }
 
-  if (
-    payload &&
-    typeof payload.sessionOwnerSessionId === 'string' &&
-    payload.sessionOwnerSessionId.trim().length > 0 &&
-    typeof payload.sessionOwnerToken === 'string' &&
-    payload.sessionOwnerToken.trim().length > 0
-  ) {
-    setPublicChatSessionOwnerToken(payload.sessionOwnerSessionId, payload.sessionOwnerToken);
-  }
+    let payload: any = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
 
-  return true;
+    if (!response.ok) {
+      return false;
+    }
+
+    const sessionId =
+      payload && typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
+        ? payload.sessionId.trim()
+        : null;
+    if (!sessionId) {
+      return false;
+    }
+
+    setPublicChatAuthSessionId(sessionId);
+    if (payload?.cryptoEnabled === true) {
+      try {
+        await storeApiKey(sessionId, apiKey);
+      } catch (error) {
+        console.warn('[RuntimeAPI] Failed to store refreshed public chat API key:', error);
+      }
+    }
+
+    if (
+      payload &&
+      typeof payload.sessionOwnerSessionId === 'string' &&
+      payload.sessionOwnerSessionId.trim().length > 0 &&
+      typeof payload.sessionOwnerToken === 'string' &&
+      payload.sessionOwnerToken.trim().length > 0
+    ) {
+      setPublicChatSessionOwnerToken(payload.sessionOwnerSessionId, payload.sessionOwnerToken);
+    }
+
+    return true;
+  })();
+
+  publicAuthRefreshInflight.set(cacheKey, refreshPromise);
+  try {
+    return await refreshPromise;
+  } finally {
+    publicAuthRefreshInflight.delete(cacheKey);
+  }
 };
 
 const attemptPublicAuthRecovery = async (
@@ -1885,8 +1946,41 @@ export class RuntimeAPI {
       const query = params.toString();
       return query ? `${pathname}?${query}` : pathname;
     })();
+    let registeredAuthInflightKey: string | null = null;
     try {
-      const response = await makeRequest<AuthCheckResponse>(this.context, 'GET', pathWithSession);
+      const authPath =
+        this.context === 'public-remote'
+          ? appendQueryParamIfMissing(pathWithSession, 'lightweight', '1')
+          : pathWithSession;
+      const authCacheKey =
+        this.context === 'public-remote' ? getPublicAuthCacheKey(authPath) : null;
+      if (authCacheKey) {
+        const cached = publicAuthCheckCache.get(authCacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          return cached.response;
+        }
+        if (cached) {
+          publicAuthCheckCache.delete(authCacheKey);
+        }
+        const inflight = publicAuthCheckInflight.get(authCacheKey);
+        if (inflight) {
+          return await inflight;
+        }
+      }
+
+      const requestPromise = makeRequest<AuthCheckResponse>(this.context, 'GET', authPath);
+      if (authCacheKey) {
+        publicAuthCheckInflight.set(authCacheKey, requestPromise);
+        registeredAuthInflightKey = authCacheKey;
+      }
+
+      const response = await requestPromise;
+      if (authCacheKey && response.authenticated !== false) {
+        publicAuthCheckCache.set(authCacheKey, {
+          expiresAt: Date.now() + PUBLIC_AUTH_CACHE_TTL_MS,
+          response,
+        });
+      }
       if (this.context === 'public-remote' && response.sessionId) {
         setPublicChatAuthSessionId(response.sessionId);
         if (response.cryptoEnabled) {
@@ -1915,6 +2009,10 @@ export class RuntimeAPI {
         return { authenticated: false, requiresApiKey: true };
       }
       throw err;
+    } finally {
+      if (registeredAuthInflightKey) {
+        publicAuthCheckInflight.delete(registeredAuthInflightKey);
+      }
     }
   }
 

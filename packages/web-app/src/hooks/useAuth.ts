@@ -233,7 +233,7 @@ export const redirectToLogin = () => {
     return;
   }
 
-  const { hostname, origin, pathname } = window.location;
+  const { hostname, origin, pathname, search, hash } = window.location;
   if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0') {
     if (pathname === '/') {
       return;
@@ -242,7 +242,11 @@ export const redirectToLogin = () => {
     return;
   }
   if (hostname === 'app.aglit.ai') {
-    window.location.href = 'https://aglit.ai';
+    const currentUrl = new URL(`${pathname}${search}${hash}`, origin);
+    const loginUrl = new URL('/', origin);
+    loginUrl.searchParams.set('redirectTo', currentUrl.toString());
+    loginUrl.searchParams.set('login', '1');
+    window.location.href = loginUrl.toString();
   }
 };
 

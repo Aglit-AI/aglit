@@ -1,0 +1,183 @@
+/// <reference types="jest" />
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+const streamWeb = require('node:stream/web') as {
+  ReadableStream?: typeof globalThis.ReadableStream;
+  WritableStream?: typeof globalThis.WritableStream;
+  TransformStream?: typeof globalThis.TransformStream;
+};
+const workerThreads = require('node:worker_threads') as {
+  MessagePort?: typeof globalThis.MessagePort;
+  MessageChannel?: typeof globalThis.MessageChannel;
+};
+if (typeof globalThis.ReadableStream === 'undefined' && streamWeb.ReadableStream) {
+  (globalThis as any).ReadableStream = streamWeb.ReadableStream;
+}
+if (typeof globalThis.WritableStream === 'undefined' && streamWeb.WritableStream) {
+  (globalThis as any).WritableStream = streamWeb.WritableStream;
+}
+if (typeof globalThis.TransformStream === 'undefined' && streamWeb.TransformStream) {
+  (globalThis as any).TransformStream = streamWeb.TransformStream;
+}
+if (typeof globalThis.MessagePort === 'undefined' && workerThreads.MessagePort) {
+  (globalThis as any).MessagePort = workerThreads.MessagePort;
+}
+if (typeof globalThis.MessageChannel === 'undefined' && workerThreads.MessageChannel) {
+  (globalThis as any).MessageChannel = workerThreads.MessageChannel;
+}
+
+const mockTaskService = {
+  getTask: jest.fn(async (taskId: string) => ({
+    id: taskId,
+    name: 'SOTA Basic Eval',
+    source: 'workspace:aglref_46fb942c6f30c888a746928b04a33b7a',
+    status: 'active',
+    trigger: [],
+    sequence: {},
+  })),
+  listTasks: jest.fn(async () => [
+    {
+      id: 'xai-sample-benchmark-on-demand',
+      name: 'SOTA Basic Eval',
+      source: 'workspace:aglref_46fb942c6f30c888a746928b04a33b7a',
+      status: 'active',
+      trigger: [],
+      sequence: {},
+    },
+  ]),
+  getTaskRunList: jest.fn(async () => ({
+    success: true,
+    taskId: 'xai-sample-benchmark-on-demand',
+    runs: [{ id: 'run-1', taskId: 'xai-sample-benchmark-on-demand', status: 'running' }],
+  })),
+  getTaskRunDetail: jest.fn(async () => ({
+    success: true,
+    taskId: 'xai-sample-benchmark-on-demand',
+    run: {
+      id: 'run-1',
+      taskId: 'xai-sample-benchmark-on-demand',
+      status: 'running',
+      logs: [],
+    },
+  })),
+};
+
+const mockTaskSchedulerService = {
+  runTaskNow: jest.fn(async () => ({
+    runId: 'run-1',
+    sessionId: 'task-session-1',
+  })),
+};
+
+jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
+  remoteChatSecurity: jest.fn(),
+}));
+jest.mock('../config/remote-config.js', () => ({
+  getRemoteInfraConfig: () => ({
+    managementApiUrl: 'https://app.aglit.ai/api',
+    features: { publicChatEnabled: true },
+  }),
+}));
+jest.mock('../services/core/datadog-metrics.js', () => ({
+  getDatadogMetricsClient: () => ({ enabled: false, send: jest.fn() }),
+}));
+jest.mock('./remote-camera-subrouter.js', () => ({ addRemoteCameraRoutes: jest.fn() }));
+jest.mock('./remote-desktop-webrtc-subrouter.js', () => ({
+  addRemoteDesktopWebRtcRoutes: jest.fn(),
+}));
+jest.mock('./voice-subrouter.js', () => ({ addVoiceRoutes: jest.fn() }));
+jest.mock('./mimic-subrouter.js', () => ({ addMimicRoutes: jest.fn() }));
+jest.mock('./remote-access-chat-page-service', () => ({
+  RemoteAccessChatPageService: {
+    loadChatResources: jest.fn(),
+    setPublicChatSessionCookie: jest.fn(),
+    clearPublicChatSessionCookie: jest.fn(),
+    renderChatPage: jest.fn(),
+  },
+}));
+jest.mock('../services/package/aglit-reference-api-key-service.js', () => ({
+  validateAgentOrAglitApiKey: jest.fn(),
+  resolveAglitReferenceAccessByReferenceId: jest.fn(),
+}));
+jest.mock('../utils/public-api-client.js', () => ({
+  createDesktopPublicApiClient: () => ({ invoke: jest.fn(async () => ({ ok: true })) }),
+}));
+
+jest.mock('tsyringe', () => ({
+  container: {
+    resolve: jest.fn((token: any) => {
+      if (token?.name === 'TaskService' || token === 'TaskService') {
+        return mockTaskService;
+      }
+      if (token?.name === 'TaskSchedulerService' || token === 'TaskSchedulerService') {
+        return mockTaskSchedulerService;
+      }
+      return {};
+    }),
+    isRegistered: jest.fn(() => false),
+    register: jest.fn(),
+    registerSingleton: jest.fn(),
+    resolveAll: jest.fn(() => []),
+  },
+  injectable: () => (target: any) => target,
+  singleton: () => (target: any) => target,
+  inject: () => () => {},
+  delay: (factory: any) => factory,
+}));
+
+import { __testOnly__ } from './remote-access-scoped-chat-router';
+
+describe('remote-access-scoped-chat-router task fast path', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('returns a direct JSON-RPC success payload for workspace task runs', async () => {
+    const payload = {
+      jsonrpc: '2.0',
+      id: 'tool:test',
+      params: {
+        name: 'p1_task',
+        arguments: {
+          action: 'run',
+          taskId: 'xai-sample-benchmark-on-demand',
+          workspaceId: 'aglref_46fb942c6f30c888a746928b04a33b7a',
+          defaultWorkspaceId: 'aglref_46fb942c6f30c888a746928b04a33b7a',
+        },
+      },
+    };
+
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as any;
+
+    const handled = await __testOnly__.tryHandleDirectWorkspaceTaskToolExecution(
+      payload as any,
+      'aglref_46fb942c6f30c888a746928b04a33b7a',
+      response
+    );
+
+    expect(handled).toBe(true);
+    expect(mockTaskSchedulerService.runTaskNow).toHaveBeenCalledTimes(1);
+    expect(response.status).toHaveBeenCalledWith(200);
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jsonrpc: '2.0',
+        id: 'tool:test',
+        result: expect.objectContaining({
+          isError: false,
+          _meta: expect.objectContaining({
+            result: expect.objectContaining({
+              success: true,
+              action: 'run',
+              taskId: 'xai-sample-benchmark-on-demand',
+              runId: 'run-1',
+              sessionId: 'task-session-1',
+            }),
+          }),
+        }),
+      })
+    );
+  });
+});

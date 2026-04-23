@@ -1769,6 +1769,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         auditToken: params.get('auditToken')?.trim() || null,
       })
     );
+    authQuery.set('lightweight', '1');
     const queryString = authQuery.toString();
     return `${remoteRuntimeApiBasePath}/chats/auth${queryString ? `?${queryString}` : ''}`;
   }, [remoteRuntimeApiBasePath]);

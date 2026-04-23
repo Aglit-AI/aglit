@@ -1512,6 +1512,364 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('does not forward agentId on workspace tool execution even when the client URL includes it', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_TUNNELS.put(
+      'google_owner_3',
+      JSON.stringify({
+        userId: 'google_owner_3',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const url = request.url;
+      if (url.includes('/remote-access/workspaces/api/tools/execute?')) {
+        expect(url).toContain('https://owner-tunnel.example.com');
+        expect(url).toContain('workspaceId=aglref_workspace123');
+        expect(url).not.toContain('agentId=');
+        return new Response(JSON.stringify({ sessionId: 'task-session-2' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        '/remote-access/workspaces/api/tools/execute?deviceId=device-shared&workspaceId=aglref_workspace123&agentId=xai-lucas-agent',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+          body: JSON.stringify({
+            toolName: 'p1_task',
+            args: {
+              action: 'run',
+              taskId: 'ws_aglref_workspace123-demo-task',
+            },
+          }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ sessionId: 'task-session-2' });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('passes through upstream workspace API 403 responses so the client sees the real error', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_TUNNELS.put(
+      'google_owner_3',
+      JSON.stringify({
+        userId: 'google_owner_3',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url.includes('/remote-access/workspaces/api/tools/execute?')) {
+        return new Response(
+          JSON.stringify({
+            error: 'tool_forbidden',
+            message: 'Agent xai-lucas-agent cannot execute p1_task.',
+          }),
+          {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        '/remote-access/workspaces/api/tools/execute?deviceId=device-shared&workspaceId=aglref_workspace123',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+          body: JSON.stringify({
+            toolName: 'p1_task',
+            args: {
+              action: 'run',
+              taskId: 'ws_aglref_workspace123-demo-task',
+            },
+          }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        error: 'tool_forbidden',
+        message: 'Agent xai-lucas-agent cannot execute p1_task.',
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('retries xAI workspace tool execution with root-agent after a stale xai-lucas-agent 403', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_TUNNELS.put(
+      'google_owner_3',
+      JSON.stringify({
+        userId: 'google_owner_3',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const seenAgentIds: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url.includes('/remote-access/workspaces/api/tools/execute?')) {
+        const agentId = new URL(request.url).searchParams.get('agentId') ?? '';
+        seenAgentIds.push(agentId);
+        if (agentId === 'root-agent') {
+          return new Response(JSON.stringify({ sessionId: 'task-session-root-fallback' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            error: 'tool_forbidden',
+            message: 'Agent xai-lucas-agent cannot execute p1_task.',
+          }),
+          {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const taskResponse = await app.request(
+        'https://xai.aglit.ai/remote-access/workspaces/api/tools/execute?deviceId=device-shared&workspaceId=aglref_46fb942c6f30c888a746928b04a33b7a',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+          body: JSON.stringify({
+            toolName: 'p1_task',
+            args: {
+              action: 'run',
+              taskId: 'xai-sample-benchmark-on-demand',
+            },
+          }),
+        },
+        env
+      );
+
+      expect(taskResponse.status).toBe(200);
+      await expect(taskResponse.json()).resolves.toEqual({
+        sessionId: 'task-session-root-fallback',
+      });
+
+      const agentResponse = await app.request(
+        'https://xai.aglit.ai/remote-access/workspaces/api/tools/execute?deviceId=device-shared&workspaceId=aglref_46fb942c6f30c888a746928b04a33b7a',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+          body: JSON.stringify({
+            toolName: 'p1_agent',
+            args: {
+              action: 'get',
+              agentId: 'xai-lucas-agent',
+            },
+          }),
+        },
+        env
+      );
+
+      expect(agentResponse.status).toBe(200);
+      await expect(agentResponse.json()).resolves.toEqual({
+        sessionId: 'task-session-root-fallback',
+      });
+      expect(seenAgentIds).toEqual(['', 'root-agent', '', 'root-agent']);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('proxies xAI workspace WebRTC requests upstream instead of force-failing them', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_TUNNELS.put(
+      'google_owner_3',
+      JSON.stringify({
+        userId: 'google_owner_3',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url.includes('/remote-desktop/webrtc/sessions')) {
+        expect(request.url).toContain('https://owner-tunnel.example.com');
+        return new Response(JSON.stringify({ success: true, sessionId: 'rdw-test-session' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://xai.aglit.ai/remote-access/workspaces/api/chats/task-session/remote-desktop/webrtc/sessions?deviceId=device-shared&workspaceId=aglref_46fb942c6f30c888a746928b04a33b7a',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+          body: JSON.stringify({
+            streamId: 'display-1',
+            streamType: 'desktop',
+            displayId: 1,
+          }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        success: true,
+        sessionId: 'rdw-test-session',
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('forwards x-api-key from same-origin workspace referer for workspace asset requests', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const url = request.url;
+      if (
+        url.includes(
+          '/remote-access/workspaces/api/system/package-resources/references/aglref_workspace123/assets/'
+        )
+      ) {
+        expect(url).toContain('https://owner-tunnel.example.com');
+        expect(request.headers.get('x-api-key')).toBe('test-key-123');
+        return new Response('<svg></svg>', {
+          status: 200,
+          headers: { 'Content-Type': 'image/svg+xml' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://xai.aglit.ai/remote-access/workspaces/api/system/package-resources/references/aglref_workspace123/assets/branding%2Fbackgrounds%2Fwebsite-hero.svg?workspaceId=aglref_workspace123&deviceId=device-shared',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'image/svg+xml',
+            Referer:
+              'https://xai.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace123&deviceId=device-shared&apiKey=test-key-123&surface=new-chat&mode=chat',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('image/svg+xml');
+      expect(await response.text()).toBe('<svg></svg>');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('routes auth verify POST by challenge mapping when body has nested challenge shape', async () => {
     const env = createEnv();
     await env.USER_REGISTRY.put(

@@ -130,6 +130,63 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
+const parseRequestedToolNameFromExecuteBody = (
+  bodyBuffer: ArrayBuffer | null,
+  targetUrl: URL
+): string | null => {
+  if (!bodyBuffer || !/\/tools\/execute$/.test(targetUrl.pathname)) {
+    return null;
+  }
+
+  try {
+    const decoded = new TextDecoder().decode(bodyBuffer);
+    if (!decoded.trim()) {
+      return null;
+    }
+
+    const parsed = JSON.parse(decoded) as unknown;
+    const payload = asRecord(parsed);
+    if (!payload) {
+      return null;
+    }
+
+    if (asRecord(payload.params)) {
+      const params = asRecord(payload.params);
+      const name = typeof params?.name === 'string' ? params.name.trim() : '';
+      return name || null;
+    }
+
+    const toolName = typeof payload.toolName === 'string' ? payload.toolName.trim() : '';
+    return toolName || null;
+  } catch {
+    return null;
+  }
+};
+
+const shouldForceRootAgentForXaiWorkspaceToolExecution = (
+  requestUrl: URL,
+  targetUrl: URL,
+  toolName: string | null
+): boolean => {
+  if (toolName !== 'p1_task' && toolName !== 'p1_agent') {
+    return false;
+  }
+  if (!/\/remote-access\/workspaces\/api\/tools\/execute$/.test(targetUrl.pathname)) {
+    return false;
+  }
+
+  const workspaceId =
+    targetUrl.searchParams.get('workspaceId')?.trim() ||
+    requestUrl.searchParams.get('workspaceId')?.trim() ||
+    '';
+  const hostname = requestUrl.hostname.trim().toLowerCase();
+
+  return (
+    workspaceId === 'aglref_46fb942c6f30c888a746928b04a33b7a' ||
+    hostname === 'xai.aglit.ai' ||
+    hostname === 'x.aglit.ai'
+  );
+};
 const normalizeLegacyToolExecuteBodyBuffer = (
   bodyBuffer: ArrayBuffer | null,
   targetUrl: URL
@@ -1027,12 +1084,37 @@ const readApiKeyFromRequest = (request: Request | null | undefined): string | nu
     return null;
   }
   const requestUrl = new URL(request.url);
-  return (
+  const directApiKey =
     request.headers.get('x-api-key')?.trim() ||
     requestUrl.searchParams.get('apiKey')?.trim() ||
-    requestUrl.searchParams.get('api_key')?.trim() ||
-    null
-  );
+    requestUrl.searchParams.get('api_key')?.trim();
+  if (directApiKey) {
+    return directApiKey;
+  }
+
+  const referer = request.headers.get('referer')?.trim() || request.headers.get('referrer')?.trim();
+  if (!referer) {
+    return null;
+  }
+
+  try {
+    const refererUrl = new URL(referer);
+    const isSameOrigin = refererUrl.origin === requestUrl.origin;
+    const isWorkspaceScopedReferer =
+      refererUrl.pathname.startsWith('/remote-access/workspaces') ||
+      refererUrl.pathname.startsWith('/workspaces') ||
+      refererUrl.pathname.startsWith('/devices/');
+    if (!isSameOrigin || !isWorkspaceScopedReferer) {
+      return null;
+    }
+    return (
+      refererUrl.searchParams.get('apiKey')?.trim() ||
+      refererUrl.searchParams.get('api_key')?.trim() ||
+      null
+    );
+  } catch {
+    return null;
+  }
 };
 
 const buildRequestScopedWorkspaceAccessPayload = (params: {
@@ -1124,6 +1206,16 @@ const LEGACY_REMOTE_ACCESS_WORKSPACE_BRANDING_LOGO_PATH = '/remote-access/worksp
 const WORKSPACE_BRANDING_CACHE_CONTROL =
   'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800';
 const WORKSPACE_BOOTSTRAP_RETRY_DELAYS_MS = [400, 900, 1500];
+
+const stripBootstrapResources = (
+  payload: Record<string, unknown> | null | undefined
+): Record<string, unknown> | null => {
+  if (!payload) {
+    return null;
+  }
+  const { bootstrapResources: _bootstrapResources, ...rest } = payload;
+  return rest;
+};
 
 const buildWorkspaceBrandingLogoUrl = (
   workspaceId: string,
@@ -1244,11 +1336,7 @@ const buildWorkspaceBootstrapHeaders = (request: Request): Headers => {
     Accept: 'application/json',
     'x-aglit-bootstrap-fetch': '1',
   });
-  const requestUrl = new URL(request.url);
-  const apiKey =
-    request.headers.get('x-api-key')?.trim() ||
-    requestUrl.searchParams.get('apiKey')?.trim() ||
-    requestUrl.searchParams.get('api_key')?.trim();
+  const apiKey = readApiKeyFromRequest(request);
   if (apiKey) {
     headers.set('x-api-key', apiKey);
   }
@@ -4355,6 +4443,11 @@ const createProxiedRequest = async (
   headers.delete('x-aglit-remote-session');
   headers.delete('X-Aglit-Remote-Session');
 
+  const requestScopedApiKey = readApiKeyFromRequest(original);
+  if (requestScopedApiKey && !headers.get('x-api-key')) {
+    headers.set('x-api-key', requestScopedApiKey);
+  }
+
   const safeCookies = filterSafeCookies(originalCookieHeader);
   let forwardedCookies =
     stripRemoteSessionHeader || remoteSessionOverride
@@ -4609,6 +4702,12 @@ const serveStaticChatPage = async (
       };
     }
   }
+  const workspacePrimaryAssistantAgentId =
+    trimOptionalString(publishedWorkspaceAccessPayload?.primaryAssistantAgentId) || null;
+  const bootstrapAgentId =
+    trimOptionalString(agentId) ||
+    (scope === 'workspace' ? workspacePrimaryAssistantAgentId : null) ||
+    null;
   const workspaceBrandLabel =
     trimOptionalString(publishedWorkspaceAccessPayload?.displayName) ||
     trimOptionalString(publishedWorkspaceAccessPayload?.companyName) ||
@@ -4655,7 +4754,7 @@ const serveStaticChatPage = async (
     <script nonce="${nonce}">
       window.__CHAT_MODE__ = ${JSON.stringify(chatModeForBootstrap)};
       window.__REMOTE_CHAT_SCOPE__ = ${JSON.stringify(scope)};
-      window.__AGENT_ID__ = ${safeJson(agentId)};
+      window.__AGENT_ID__ = ${safeJson(bootstrapAgentId)};
       window.__AGLIT_REMOTE_DEVICE_ID__ = ${safeJson(deviceId)};
       window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, ${safeJson(
         scope === 'workspace' && workspaceId
@@ -4948,6 +5047,9 @@ const shouldAutoAppendAgentIdToProxyTarget = (forwardedPath: string, target: URL
   }
 
   const normalizedPath = forwardedPath.trim();
+  if (normalizedPath.startsWith('/remote-access/workspaces/')) {
+    return false;
+  }
   const workspaceChatSessionPath = /^\/remote-access\/workspaces\/api\/chats\/[^/]+$/;
   const publicChatSessionPath = /^\/remote-access\/public\/api\/chats\/[^/]+$/;
   const userChatSessionPath = /^\/remote-access\/user\/api\/chats\/[^/]+$/;
@@ -5108,6 +5210,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const env = getRemoteEnv(c);
   const requestOrigin = c.req.header('Origin');
 
+  if (url.pathname.startsWith('/remote-access/workspaces/')) {
+    url.searchParams.delete('agentId');
+  }
+
   if (scopeInfo?.prefix) {
     const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
     const earlyAssetResponse = await tryServeScopedAssetRequest(
@@ -5203,6 +5309,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const proxiedAuthenticatedUser: AuthenticatedUser | null = authenticatedUser;
   const requestedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || null;
+  const isLightweightWorkspaceAuthRequest =
+    (url.pathname === '/remote-access/user/api/chats/auth' ||
+      url.pathname === '/remote-access/workspaces/api/chats/auth') &&
+    (url.searchParams.get('lightweight') === '1' ||
+      url.searchParams.get('lightweight') === 'true' ||
+      c.req.header('x-aglit-auth-lightweight') === '1');
   let publishedWorkspaceAccessPayload: Record<string, unknown> | null | undefined;
   const loadPublishedWorkspaceAccessPayload = async (): Promise<Record<string, unknown> | null> => {
     if (typeof publishedWorkspaceAccessPayload !== 'undefined') {
@@ -5240,6 +5352,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         vanitySubdomain,
       }
     );
+    if (isLightweightWorkspaceAuthRequest) {
+      publishedWorkspaceAccessPayload = stripBootstrapResources(scopedPayload);
+      return publishedWorkspaceAccessPayload;
+    }
     const bootstrapResources = await loadWorkspaceBootstrapResourcesForPublicRequest(
       url,
       c.req.raw,
@@ -6398,11 +6514,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${forwardedSearch}`);
-    if (agentIdForDesktop && !target.searchParams.has('agentId')) {
+    const requestedToolName = parseRequestedToolNameFromExecuteBody(bodyBuffer, target);
+    if (agentIdForDesktop && shouldAutoAppendAgentIdToProxyTarget(forwardedPath, target)) {
       // Use original agentId (without device suffix) when proxying to desktop
       target.searchParams.set('agentId', agentIdForDesktop);
     }
     const targetUrl = target.toString();
+    const shouldRetryXaiToolOnRootAgent =
+      shouldForceRootAgentForXaiWorkspaceToolExecution(url, target, requestedToolName) &&
+      target.searchParams.get('agentId')?.trim().toLowerCase() !== 'root-agent';
     infoLog('[RemoteChatProxy] Forwarding to agent URL', {
       targetUrl: urlForLog(targetUrl),
       forwardedPath,
@@ -6432,8 +6552,22 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           }
         );
 
-      const executeFetch = async (): Promise<Response> => {
-        const request = await buildRequest();
+      const executeFetch = async (overrideTargetUrl?: string): Promise<Response> => {
+        const request =
+          overrideTargetUrl && overrideTargetUrl !== targetUrl
+            ? await createProxiedRequest(
+                env,
+                c.req.raw,
+                overrideTargetUrl,
+                proxiedAuthenticatedUser,
+                agentId,
+                bodyBuffer,
+                {
+                  stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
+                  remoteSessionOverride: remoteSessionHeaderOverride,
+                }
+              )
+            : await buildRequest();
         const acceptHeader = request.headers.get('accept') ?? '';
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
         const fetchOptions = isEventStream
@@ -6480,6 +6614,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           response = await executeFetch();
         }
       }
+
+      if (response.status === 403 && shouldRetryXaiToolOnRootAgent) {
+        const fallbackTargetUrl = new URL(targetUrl);
+        fallbackTargetUrl.searchParams.set('agentId', 'root-agent');
+        console.warn('[RemoteChatProxy] Retrying xAI workspace tool execution with root-agent', {
+          requestPath: url.pathname,
+          toolName: requestedToolName,
+          workspaceId: fallbackTargetUrl.searchParams.get('workspaceId'),
+        });
+        await response.body?.cancel();
+        response = await executeFetch(fallbackTargetUrl.toString());
+      }
+
       // Handle 304 Not Modified - pass through directly without body
       // HTTP 304 responses must not have a body per the spec
       if (response.status === 304) {
@@ -6507,8 +6654,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
         if (
           isApiProxyRequest &&
-          response.status === 401 &&
-          !forwardedPath.endsWith('/sessions/auth')
+          (response.status === 403 ||
+            (response.status === 401 && !forwardedPath.endsWith('/sessions/auth')))
         ) {
           const passthroughHeaders = new Headers(response.headers);
           if (currentAgentBaseUrl) {

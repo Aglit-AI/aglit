@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import { Request, Response, Router, NextFunction, type RequestHandler } from 'express';
 import * as path from 'path';
 import { container } from 'tsyringe';
+import type { Task } from '@aglit-ai/types';
 import {
   RemoteAccessRequest,
   remoteChatSecurity,
@@ -28,6 +29,7 @@ import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
+import { getEffectiveScopedToolExecutionAgentId } from './remote-access-scoped-tool-execution.js';
 import { BaseRouter } from '../utils/base-router.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme.js';
@@ -44,6 +46,9 @@ import {
   serializeRecentConversationSummaries,
 } from '../services/chat/recent-conversation-summary.js';
 import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service.js';
+import { TaskService } from '../services/task/task-service.js';
+import { TaskSchedulerService } from '../services/task/task-scheduler-service.js';
+import { getTaskWorkspaceId } from '../services/tool/first-party-providers/system/tools/workspace-scope.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
@@ -600,6 +605,365 @@ const isTaskToolExecutionRequest = (body: unknown): boolean => {
   }
 
   return typeof payload.toolName === 'string' && payload.toolName.trim() === 'p1_task';
+};
+
+const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const createDirectToolSuccessResult = (
+  data: Record<string, unknown>,
+  message: string
+): Record<string, unknown> => ({
+  content: [{ type: 'text', text: message }],
+  isError: false,
+  _meta: {
+    windowId: 'system',
+    result: data,
+  },
+});
+
+const createDirectToolErrorResult = (
+  error: string,
+  meta?: Record<string, unknown>
+): Record<string, unknown> => ({
+  content: [{ type: 'text', text: error }],
+  isError: true,
+  _meta: {
+    windowId: 'system',
+    error,
+    ...(meta ?? {}),
+  },
+});
+
+const isWorkspaceTaskAccessible = (
+  task: Task,
+  scopedWorkspaceId: string | undefined,
+  defaultWorkspaceId: string | undefined
+): boolean =>
+  !scopedWorkspaceId || getTaskWorkspaceId(task, defaultWorkspaceId) === scopedWorkspaceId;
+
+const buildDirectJsonRpcResponse = (
+  requestBody: unknown,
+  result: Record<string, unknown>
+): Record<string, unknown> => ({
+  jsonrpc: '2.0',
+  id: asRecord(requestBody)?.id ?? null,
+  result,
+});
+
+const writeWorkspaceTaskFastPathTrace = (event: string, payload?: Record<string, unknown>) => {
+  try {
+    fs.appendFileSync(
+      '/tmp/aglit-workspace-task-fast-path.log',
+      `${new Date().toISOString()} ${event}${payload ? ` ${JSON.stringify(payload)}` : ''}\n`
+    );
+  } catch {}
+};
+
+const tryHandleDirectWorkspaceTaskToolExecution = async (
+  requestBody: Record<string, unknown>,
+  scopedReferenceId: string | undefined,
+  res: Response
+): Promise<boolean> => {
+  const paramsRecord = asRecord(requestBody.params);
+  if (!paramsRecord || paramsRecord.name !== 'p1_task') {
+    return false;
+  }
+
+  writeWorkspaceTaskFastPathTrace('inspect_request', { scopedReferenceId });
+  console.error('🧪 [WorkspaceTaskFastPath] Inspecting p1_task request', {
+    scopedReferenceId,
+  });
+
+  const args = asRecord(paramsRecord.arguments);
+  const action = parseOptionalNonEmptyString(args?.action);
+  if (!args || !action) {
+    res
+      .status(200)
+      .json(
+        buildDirectJsonRpcResponse(
+          requestBody,
+          createDirectToolErrorResult('Task action is required for p1_task execution')
+        )
+      );
+    return true;
+  }
+
+  const taskService = container.resolve(TaskService);
+  const scheduler = container.resolve(TaskSchedulerService);
+  const defaultWorkspaceId =
+    parseOptionalNonEmptyString(args._defaultWorkspaceId) ??
+    parseOptionalNonEmptyString(args.defaultWorkspaceId) ??
+    scopedReferenceId;
+
+  const resolveTask = async (): Promise<Task | null> => {
+    const taskId = parseOptionalNonEmptyString(args.taskId);
+    if (!taskId) {
+      return null;
+    }
+    const task = await taskService.getTask(taskId);
+    if (!task || !isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)) {
+      return null;
+    }
+    return task;
+  };
+
+  switch (action) {
+    case 'list': {
+      writeWorkspaceTaskFastPathTrace('handle_list');
+      console.error('🧪 [WorkspaceTaskFastPath] Handling list action');
+      const tasks = (await taskService.listTasks()).filter(task =>
+        isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)
+      );
+      res.status(200).json(
+        buildDirectJsonRpcResponse(
+          requestBody,
+          createDirectToolSuccessResult(
+            {
+              success: true,
+              action: 'list',
+              tasks,
+            },
+            'Listed tasks'
+          )
+        )
+      );
+      return true;
+    }
+    case 'run': {
+      writeWorkspaceTaskFastPathTrace('handle_run', {
+        taskId: typeof args.taskId === 'string' ? args.taskId : null,
+        defaultWorkspaceId,
+      });
+      console.error('🧪 [WorkspaceTaskFastPath] Handling run action', {
+        taskId: args.taskId,
+        defaultWorkspaceId,
+      });
+      const task = await resolveTask();
+      if (!task) {
+        writeWorkspaceTaskFastPathTrace('task_missing', {
+          taskId: typeof args.taskId === 'string' ? args.taskId : null,
+          scopedReferenceId,
+          defaultWorkspaceId,
+        });
+        console.error('🧪 [WorkspaceTaskFastPath] Task not found or inaccessible', {
+          taskId: args.taskId,
+          scopedReferenceId,
+          defaultWorkspaceId,
+        });
+        res
+          .status(200)
+          .json(
+            buildDirectJsonRpcResponse(
+              requestBody,
+              createDirectToolErrorResult(`Task not found: ${String(args.taskId ?? '')}`)
+            )
+          );
+        return true;
+      }
+
+      const triggerSource = args.triggerSource === 'scenario' ? 'scenario' : 'manual';
+      const topLevelAgentId = parseOptionalNonEmptyString(args.agentId);
+      const topLevelSessionId = parseOptionalNonEmptyString(args.sessionId);
+      const topLevelProvider = parseOptionalNonEmptyString(args.provider);
+      const requestedAutoApproveTools =
+        typeof args.autoApproveTools === 'boolean' ? args.autoApproveTools : false;
+
+      const runtimeParameters =
+        args.parameters && typeof args.parameters === 'object' && !Array.isArray(args.parameters)
+          ? (args.parameters as Record<string, unknown>)
+          : undefined;
+      const baseToolArguments =
+        args.arguments && typeof args.arguments === 'object' && !Array.isArray(args.arguments)
+          ? (args.arguments as Record<string, unknown>)
+          : undefined;
+      const executionContext =
+        args.executionContext &&
+        typeof args.executionContext === 'object' &&
+        !Array.isArray(args.executionContext)
+          ? (args.executionContext as Record<string, unknown>)
+          : undefined;
+      const toolArguments = {
+        ...(baseToolArguments ?? {}),
+        ...(topLevelProvider ? { provider: topLevelProvider } : {}),
+      };
+      const runtime = {
+        ...(runtimeParameters ? { parameters: runtimeParameters } : {}),
+        ...(Object.keys(toolArguments).length > 0 ? { toolArguments } : {}),
+        taskExecution: {
+          autoApproveTools: requestedAutoApproveTools,
+        },
+        toolExecutionContext: {
+          ...(typeof executionContext?.agentId === 'string'
+            ? { agentId: executionContext.agentId }
+            : {}),
+          ...(typeof executionContext?.sessionId === 'string'
+            ? { sessionId: executionContext.sessionId }
+            : {}),
+          ...(typeof executionContext?.userHidden === 'boolean'
+            ? { userHidden: executionContext.userHidden }
+            : {}),
+          ...(typeof executionContext?.hiddenFromConversation === 'boolean'
+            ? { hiddenFromConversation: executionContext.hiddenFromConversation }
+            : {}),
+          ...(typeof executionContext?.suppressDesktopFocus === 'boolean'
+            ? { suppressDesktopFocus: executionContext.suppressDesktopFocus }
+            : {}),
+          ...(topLevelAgentId ? { agentId: topLevelAgentId } : {}),
+          ...(topLevelSessionId ? { sessionId: topLevelSessionId } : {}),
+        },
+      };
+
+      writeWorkspaceTaskFastPathTrace('scheduler_start', {
+        taskId: task.id,
+        triggerSource,
+      });
+      console.error('🧪 [WorkspaceTaskFastPath] Invoking scheduler.runTaskNow', {
+        taskId: task.id,
+        triggerSource,
+      });
+      const runResult = await scheduler.runTaskNow(task.id, {
+        triggerSource,
+        ...(args.eventPayload !== undefined || args.eventType !== undefined
+          ? {
+              triggerEvent: {
+                eventType: typeof args.eventType === 'string' ? args.eventType : undefined,
+                payload: args.eventPayload,
+              },
+            }
+          : {}),
+        runtime,
+      });
+
+      writeWorkspaceTaskFastPathTrace('scheduler_return', {
+        taskId: task.id,
+        runId: runResult.runId,
+        sessionId: runResult.sessionId ?? null,
+      });
+      console.error('🧪 [WorkspaceTaskFastPath] Scheduler returned', {
+        taskId: task.id,
+        runId: runResult.runId,
+        sessionId: runResult.sessionId ?? null,
+      });
+
+      res.status(200).json(
+        buildDirectJsonRpcResponse(
+          requestBody,
+          createDirectToolSuccessResult(
+            {
+              success: true,
+              action: 'run',
+              taskId: task.id,
+              runId: runResult.runId,
+              ...(runResult.sessionId ? { sessionId: runResult.sessionId } : {}),
+            },
+            'Started task'
+          )
+        )
+      );
+      writeWorkspaceTaskFastPathTrace('response_sent', {
+        taskId: task.id,
+      });
+      console.error('🧪 [WorkspaceTaskFastPath] Response sent for run action', {
+        taskId: task.id,
+      });
+      return true;
+    }
+    case 'list_runs': {
+      const task = await resolveTask();
+      if (!task) {
+        res
+          .status(200)
+          .json(
+            buildDirectJsonRpcResponse(
+              requestBody,
+              createDirectToolErrorResult(`Task not found: ${String(args.taskId ?? '')}`)
+            )
+          );
+        return true;
+      }
+      const runs = await taskService.getTaskRunList(task.id);
+      res.status(200).json(
+        buildDirectJsonRpcResponse(
+          requestBody,
+          createDirectToolSuccessResult(
+            {
+              success: true,
+              action: 'list_runs',
+              taskId: task.id,
+              runs: runs.runs ?? [],
+            },
+            'Listed task runs'
+          )
+        )
+      );
+      return true;
+    }
+    case 'get_run': {
+      const task = await resolveTask();
+      const runId = parseOptionalNonEmptyString(args.runId);
+      if (!task) {
+        res
+          .status(200)
+          .json(
+            buildDirectJsonRpcResponse(
+              requestBody,
+              createDirectToolErrorResult(`Task not found: ${String(args.taskId ?? '')}`)
+            )
+          );
+        return true;
+      }
+      if (!runId) {
+        res
+          .status(200)
+          .json(
+            buildDirectJsonRpcResponse(
+              requestBody,
+              createDirectToolErrorResult('runId is required for get_run action')
+            )
+          );
+        return true;
+      }
+      const run = await taskService.getTaskRunDetail(task.id, runId);
+      if (!run) {
+        res
+          .status(200)
+          .json(
+            buildDirectJsonRpcResponse(
+              requestBody,
+              createDirectToolErrorResult(`Task run not found: ${task.id}/${runId}`)
+            )
+          );
+        return true;
+      }
+      res.status(200).json(
+        buildDirectJsonRpcResponse(
+          requestBody,
+          createDirectToolSuccessResult(
+            {
+              success: true,
+              action: 'get_run',
+              taskId: task.id,
+              run,
+            },
+            'Loaded task run'
+          )
+        )
+      );
+      return true;
+    }
+    default:
+      return false;
+  }
+};
+
+export const __testOnly__ = {
+  tryHandleDirectWorkspaceTaskToolExecution,
 };
 
 const getSessionOwnerToken = (req: RemoteAccessRequest): string | null => {
@@ -1266,6 +1630,31 @@ const ensurePublicRouteAuth = async (
 ): Promise<PublicRouteAuthResult | null> => {
   const agentId = req.agentId!;
   const host = req.get('Host') ?? undefined;
+  const requestApiKey = readRequestApiKey(req);
+  if (requestApiKey) {
+    const validation = await validatePublicRuntimeApiKey(
+      agentId,
+      requestApiKey,
+      extractExpectedAglitReferenceId(req)
+    );
+    if (!validation.isValid) {
+      res.status(401).json({
+        success: false,
+        error: 'Invalid API key',
+        requiresApiKey: true,
+        authMode: 'api_key',
+      });
+      return null;
+    }
+    return {
+      authMode: 'api_key',
+      apiKey: requestApiKey,
+      authenticatedEmail: null,
+      sessionId: getPublicChatSessionIdFromRequest(req),
+      aglitAccess: validation.aglitAccess ?? null,
+    };
+  }
+
   const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
     req,
     chatConfig
@@ -2406,7 +2795,10 @@ export function createRemoteAccessScopedChatRouters(
           });
         }
 
-        const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+        const requestHasApiKey = Boolean(readRequestApiKey(req));
+        const chatConfig = requestHasApiKey
+          ? null
+          : (await RemoteAccessChatPageService.loadChatResources(agentId)).chatConfig;
         const expectedReferenceId = extractExpectedAglitReferenceId(req, req.body);
         const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
         if (!authResult) {
@@ -3581,12 +3973,19 @@ export function createRemoteAccessScopedChatRouters(
         }
 
         const requestBody = withRemoteTaskRunFocusSuppressed(req.body);
-        const executionAgentId = agentId;
+        const executionAgentId =
+          getEffectiveScopedToolExecutionAgentId(agentId, requestBody) ?? agentId;
+        const requestBodyRecord =
+          requestBody && typeof requestBody === 'object'
+            ? (requestBody as Record<string, unknown>)
+            : null;
         const paramsRecord =
           requestBody && typeof requestBody === 'object'
             ? asRecord((requestBody as Record<string, unknown>).params)
             : null;
         const existingArgs = asRecord(paramsRecord?.arguments);
+        const topLevelContext = requestBodyRecord ? asRecord(requestBodyRecord.context) : null;
+        const paramsContext = asRecord(paramsRecord?.context);
         const expectedReferenceId = extractExpectedAglitReferenceId(req, requestBody);
         const requestedReferenceId =
           getTrimmedQueryParam(req, 'workspaceId') ||
@@ -3649,11 +4048,54 @@ export function createRemoteAccessScopedChatRouters(
           };
         }
 
+        if (requestBodyRecord) {
+          requestBodyRecord.context = {
+            ...(topLevelContext ?? {}),
+            agentId: executionAgentId,
+          };
+        }
+        if (paramsRecord) {
+          paramsRecord.context = {
+            ...(paramsContext ?? {}),
+            agentId: executionAgentId,
+          };
+        }
+
         req.params = {
           ...(req.params ?? {}),
           agentId: executionAgentId,
         };
+        req.agentId = executionAgentId;
         req.body = requestBody;
+
+        if (pageScope === 'workspace') {
+          writeWorkspaceTaskFastPathTrace('route_evaluate', {
+            pageScope,
+            scopedReferenceId,
+            toolName:
+              requestBodyRecord && typeof requestBodyRecord === 'object'
+                ? (asRecord(requestBodyRecord.params)?.name ?? null)
+                : null,
+          });
+          console.error('🧪 [WorkspaceTaskFastPath] Route evaluating request', {
+            pageScope,
+            scopedReferenceId,
+            toolName:
+              requestBodyRecord && typeof requestBodyRecord === 'object'
+                ? asRecord(requestBodyRecord.params)?.name
+                : null,
+          });
+          const handledDirectTaskExecution = await tryHandleDirectWorkspaceTaskToolExecution(
+            requestBodyRecord ?? requestBody,
+            scopedReferenceId,
+            res
+          );
+          if (handledDirectTaskExecution) {
+            writeWorkspaceTaskFastPathTrace('route_return_direct');
+            console.error('🧪 [WorkspaceTaskFastPath] Route returned after direct handling');
+            return;
+          }
+        }
 
         const originalJson = res.json.bind(res);
         res.json = ((body: any) => {
@@ -3740,7 +4182,10 @@ export function createRemoteAccessScopedChatRouters(
         });
       }
 
-      const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+      const requestHasApiKey = Boolean(readRequestApiKey(req));
+      const chatConfig = requestHasApiKey
+        ? null
+        : (await RemoteAccessChatPageService.loadChatResources(agentId)).chatConfig;
       const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
       if (!authResult) {
         return;

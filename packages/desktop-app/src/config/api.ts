@@ -104,6 +104,8 @@ const getInjectedRemoteWorkspaceId = (): string | null => {
 };
 
 export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
+  pathname === '/remote-access/workspaces' ||
+  pathname.startsWith('/remote-access/workspaces/') ||
   pathname === REMOTE_WORKSPACES_PATH_PREFIX ||
   pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`) ||
   Boolean(extractRemoteWorkspaceRouteParams(pathname)) ||

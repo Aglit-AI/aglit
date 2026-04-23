@@ -951,11 +951,14 @@ function MarketingHomePage() {
   ]);
 
   useEffect(() => {
+    const shouldForceLoginDialog =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('login') === '1';
     if (
       authLoading ||
       user ||
       isCompletingPostLoginRedirect ||
-      !pendingPostLoginRedirect ||
+      (!pendingPostLoginRedirect && !shouldForceLoginDialog) ||
       typeof window === 'undefined' ||
       hasOAuthCallbackParams(window.location.search)
     ) {

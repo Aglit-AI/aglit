@@ -2,7 +2,7 @@ import { typedApi } from '@/api/desktop-api';
 import { getRemoteDeviceId } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { buildWorkspaceReferenceResourcesPath } from '@aglit-ai/types';
 
 export type WorkspaceReferenceResource = {
@@ -111,14 +111,17 @@ const normalizeResources = (
 export const useWorkspaceReferenceResources = (workspaceId: string | null | undefined) => {
   const normalizedWorkspaceId = workspaceId?.trim() || null;
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
-  const bootstrapResources =
-    normalizedWorkspaceId &&
-    activeAccess?.workspaceId?.trim() === normalizedWorkspaceId &&
-    activeAccess?.bootstrapResources
-      ? normalizeResources(
-          activeAccess.bootstrapResources as Partial<WorkspaceReferenceResources> | undefined
-        )
-      : EMPTY_RESOURCES;
+  const bootstrapResources = useMemo(
+    () =>
+      normalizedWorkspaceId &&
+      activeAccess?.workspaceId?.trim() === normalizedWorkspaceId &&
+      activeAccess?.bootstrapResources
+        ? normalizeResources(
+            activeAccess.bootstrapResources as Partial<WorkspaceReferenceResources> | undefined
+          )
+        : EMPTY_RESOURCES,
+    [activeAccess?.bootstrapResources, activeAccess?.workspaceId, normalizedWorkspaceId]
+  );
   const shouldApplyScopeFilters = getRemoteRuntime().enabled;
   const accessActivationToken =
     shouldApplyScopeFilters && typeof activeAccess?.activatedAt === 'number'

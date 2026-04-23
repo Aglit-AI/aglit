@@ -15,6 +15,7 @@ import { getRuntimeAPI } from '../api/runtime-api';
 import { typedApi } from '../api/desktop-api';
 import { isRemotePublicChatPagePath, isRemoteWorkspacePagePath } from '../config/api';
 import { maybeRecoverMacOSPermissionFromToolError } from '../utils/desktopPermissionRecovery';
+import { shouldUseRootAgentForRemoteUiBootstrap } from './useToolsApiRemoteBootstrap';
 
 // =============================================================================
 // Tool Execution Types
@@ -45,9 +46,6 @@ const isRecoverableUiTaskCollision = (
   toolName === 'p1_task' &&
   reason === 'UI: Run task now' &&
   RECOVERABLE_TASK_ALREADY_RUNNING_PATTERN.test(errorText);
-
-const shouldUseRootAgentForRemoteUiBootstrap = (toolName: TypedToolId): boolean =>
-  toolName === 'p1_task' || toolName === 'p1_chat';
 
 export const isDeferredToolExecutionResult = (result: {
   error?: string;
@@ -231,8 +229,21 @@ export async function executeTool<
       return hasRemoteModeHint && (hasRemoteRoute || hasRemoteBaseHint);
     })();
   const resolvedAgentId =
-    typeof window !== 'undefined' && typeof (window as any).__AGENT_ID__ === 'string'
-      ? ((window as any).__AGENT_ID__ as string).trim()
+    typeof window !== 'undefined'
+      ? (() => {
+          const explicitAgentId =
+            typeof (window as any).__AGENT_ID__ === 'string'
+              ? ((window as any).__AGENT_ID__ as string).trim()
+              : '';
+          if (explicitAgentId) {
+            return explicitAgentId;
+          }
+          const workspacePrimaryAssistantAgentId =
+            typeof (window as any).__AGLIT_ACCESS__?.primaryAssistantAgentId === 'string'
+              ? ((window as any).__AGLIT_ACCESS__.primaryAssistantAgentId as string).trim()
+              : '';
+          return workspacePrimaryAssistantAgentId || null;
+        })()
       : null;
 
   // For remote chat: ALWAYS use server-resolved agent ID (prevents injection attacks)

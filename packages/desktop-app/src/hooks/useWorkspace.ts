@@ -547,10 +547,16 @@ const shouldApplyAccessibleRoleFiltering = (): boolean => {
 
   const runtime = getRemoteRuntime();
   if (runtime.enabled) {
+    if (runtime.scope === 'workspace' || runtime.scope === 'public') {
+      return Object.keys(getRemoteUserAuthHeaders()).length > 0;
+    }
     return true;
   }
 
   const chatMode = (window as any).__CHAT_MODE__;
+  if (chatMode === 'workspace' || chatMode === 'public') {
+    return Object.keys(getRemoteUserAuthHeaders()).length > 0;
+  }
   if (chatMode === 'public' || chatMode === 'user' || chatMode === 'two-factor') {
     return true;
   }

@@ -68,7 +68,7 @@ import {
   Terminal,
 } from 'lucide-react';
 
-import { runtimeAPI } from '../api/runtime-api';
+import { getPublicRuntimeApiKey, runtimeAPI } from '../api/runtime-api';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
@@ -1979,7 +1979,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       provider?: 'codex' | 'claude' | 'gemini';
     }): Promise<string> => {
       const isRemoteScoped = isRemoteScopedLocation();
-      if (isRemoteScoped) {
+      if (isRemoteScoped && !getPublicRuntimeApiKey()) {
         await runtimeAPI.checkAuth();
       }
       const resolvedAutoApproveTools =
@@ -2034,7 +2034,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
     ): Promise<string> => {
       const isRemoteScoped = isRemoteScopedLocation();
-      if (isRemoteScoped) {
+      if (isRemoteScoped && !getPublicRuntimeApiKey()) {
         await runtimeAPI.checkAuth();
       }
       const resolvedAutoApproveTools =
@@ -2384,12 +2384,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
             void (async () => {
               try {
                 const launchRuntimeApi = runtimeAPI.instance;
-                console.log('[NewChatPage] handleExamplePhraseClick:sendMessage:authPreflight', {
-                  sessionId: launchSessionId,
-                  agentId: targetAgentId,
-                  chatContext: launchRuntimeApi.getContext(),
-                });
-                await launchRuntimeApi.checkAuth(launchSessionId);
+                if (!getPublicRuntimeApiKey()) {
+                  console.log('[NewChatPage] handleExamplePhraseClick:sendMessage:authPreflight', {
+                    sessionId: launchSessionId,
+                    agentId: targetAgentId,
+                    chatContext: launchRuntimeApi.getContext(),
+                  });
+                  await launchRuntimeApi.checkAuth(launchSessionId);
+                }
                 const sendResult = await launchRuntimeApi.sendMessage(
                   trimmedPhrase,
                   targetAgentId,
@@ -2549,12 +2551,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 attachmentCount: initialAttachments?.length ?? 0,
                 chatContext: launchRuntimeApi.getContext(),
               });
-              console.log('[NewChatPage] handleSubmit:sendMessage:authPreflight', {
-                sessionId: resolvedSessionId,
-                agentId,
-                chatContext: launchRuntimeApi.getContext(),
-              });
-              await launchRuntimeApi.checkAuth(resolvedSessionId);
+              if (!getPublicRuntimeApiKey()) {
+                console.log('[NewChatPage] handleSubmit:sendMessage:authPreflight', {
+                  sessionId: resolvedSessionId,
+                  agentId,
+                  chatContext: launchRuntimeApi.getContext(),
+                });
+                await launchRuntimeApi.checkAuth(resolvedSessionId);
+              }
               const sendResult = await launchRuntimeApi.sendMessage(
                 trimmedDraft,
                 agentId,

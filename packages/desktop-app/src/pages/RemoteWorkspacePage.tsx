@@ -634,6 +634,10 @@ export function RemoteWorkspacePage() {
 
   const runAuthCheck = useCallback(async () => {
     if (!workspaceReferenceId) {
+      if (routeScope === 'workspace' && typeof window !== 'undefined') {
+        window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
+        return;
+      }
       setError('Missing workspace reference ID in URL');
       setIsAuthenticated(false);
       setShowLoginDialog(false);

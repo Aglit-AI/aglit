@@ -18,6 +18,7 @@ export const buildRemoteWorkspaceLoginUrl = (
     : (options?.productionAppOrigin ?? 'https://app.aglit.ai');
   const loginUrl = new URL('/', loginOrigin);
   loginUrl.searchParams.set('redirectTo', workspaceUrl.toString());
+  loginUrl.searchParams.set('login', '1');
   return loginUrl.toString();
 };
 
