@@ -75,15 +75,21 @@ export const PastedContentInput = memo(function PastedContentInput({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    if (value === lastValueRef.current) return;
+    const domValue = container.textContent ?? '';
+    if (value === lastValueRef.current && value === domValue) return;
     lastValueRef.current = value;
-    container.textContent = value;
+    if (domValue !== value) {
+      container.textContent = value;
+    }
   }, [containerRef, value]);
 
   const emitChange = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
     const text = container.textContent ?? '';
+    if (text === lastValueRef.current && text === value) {
+      return;
+    }
     const startedAt =
       typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()
@@ -96,7 +102,7 @@ export const PastedContentInput = memo(function PastedContentInput({
         onInputLatencySample({ latencyMs, textLength: text.length });
       });
     }
-  }, [containerRef, onChange, onInputLatencySample]);
+  }, [containerRef, onChange, onInputLatencySample, value]);
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
@@ -207,7 +213,9 @@ export const PastedContentInput = memo(function PastedContentInput({
         className={`pasted-content-input ${placeholderMaxLines && placeholderMaxLines > 1 ? 'pasted-content-input--clamped ' : ''}${className || ''}`}
         style={{
           ...(placeholderMaxLines && placeholderMaxLines > 1
-            ? ({ ['--pasted-placeholder-lines' as string]: String(placeholderMaxLines) } as CSSProperties)
+            ? ({
+                ['--pasted-placeholder-lines' as string]: String(placeholderMaxLines),
+              } as CSSProperties)
             : {}),
           whiteSpace: 'pre-wrap',
           wordBreak: 'break-word',

@@ -2742,7 +2742,7 @@ export default function App({
                     {showWorkspaceBanner ? (
                       <>
                         {isDemoComputer ? (
-                          <div className="absolute top-2 right-4 z-30">
+                          <div className="absolute top-1 right-4 z-30">
                             <RemoteDesktopDownloadActions
                               layout="inline"
                               surface="demo_workspace_banner"
