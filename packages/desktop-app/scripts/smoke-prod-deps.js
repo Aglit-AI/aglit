@@ -546,16 +546,13 @@ async function main() {
     fail(`bundled node runtime missing at ${nodePath}`);
   }
 
-  const geminiCli = path.join(
-    runtimeRoot,
-    'node_modules',
-    '@google',
-    'gemini-cli',
-    'dist',
-    'index.js'
-  );
+  const geminiCliCandidates = [
+    path.join(runtimeRoot, 'node_modules', '@google', 'gemini-cli', 'dist', 'index.js'),
+    path.join(runtimeRoot, 'node_modules', '@google', 'gemini-cli', 'bundle', 'gemini.js'),
+  ];
+  const geminiCli = geminiCliCandidates.find(candidate => fileExists(candidate));
   if (!fileExists(geminiCli)) {
-    fail(`gemini cli missing at ${geminiCli}`);
+    fail(`gemini cli missing at ${geminiCliCandidates.join(' or ')}`);
   }
 
   const version = runNode({ nodePath, args: [geminiCli, '--version'], cwd: runtimeRoot }).trim();

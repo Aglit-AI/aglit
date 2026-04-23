@@ -22,6 +22,7 @@ import {
   DEFAULT_HOME_PERSONALIZATION_SCOPE_ID,
   HOME_PERSONALIZATION_REFERENCE_SCOPE_PREFIX,
 } from '../utils/home-personalization-scope.js';
+import { isInternalAdminEmail } from '../utils/internal-admin.js';
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
@@ -1092,7 +1093,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             } else {
               const allowLocalDevEmailImpersonation =
                 isLocalDevHost &&
-                verifiedUser.email.trim().toLowerCase() === 'allen@aglit.ai' &&
+                isInternalAdminEmail(verifiedUser.email) &&
                 remoteUserEmail.length > 0;
 
               if (verifiedUser.email !== remoteUserEmail && !allowLocalDevEmailImpersonation) {

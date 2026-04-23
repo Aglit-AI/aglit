@@ -21,6 +21,7 @@ import {
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
 
 // Cache for validated access tokens to avoid repeated Google API calls
 // TTL: 60 seconds (tokens are validated once per minute max)
@@ -852,7 +853,7 @@ export class UserOAuthRouter {
   }
 
   private isAglitEmployeeEmail(email: string | null | undefined): boolean {
-    return typeof email === 'string' && email.trim().toLowerCase() === 'allen@aglit.ai';
+    return isInternalAdminEmail(email);
   }
 
   private async getSpoofState(actorEmail?: string): Promise<SpoofState | null> {
@@ -2779,7 +2780,7 @@ export class UserOAuthRouter {
     if (!this.isAglitEmployeeEmail(session.user.email)) {
       return res
         .status(403)
-        .json({ success: false, error: 'Spoofing is restricted to allen@aglit.ai.' });
+        .json({ success: false, error: `Spoofing is restricted to ${getInternalAdminEmail()}.` });
     }
 
     const targetEmail =
@@ -2842,7 +2843,7 @@ export class UserOAuthRouter {
       await this.setSpoofState(null);
       return res
         .status(403)
-        .json({ success: false, error: 'Spoofing is restricted to allen@aglit.ai.' });
+        .json({ success: false, error: `Spoofing is restricted to ${getInternalAdminEmail()}.` });
     }
 
     const spoof = await this.getSpoofState(session.user.email);

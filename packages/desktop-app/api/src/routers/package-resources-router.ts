@@ -25,6 +25,7 @@ import {
 import { LocalToolsProviderService } from '../services/tool/local-tools-provider-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
+import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { UserOAuthRouter } from './user-oauth-router';
 
@@ -5258,11 +5259,7 @@ const ADMIN_ROLE_SET = new Set<NonNullable<CompanyRolePayload['role']>>([
 const DEMO_WORKSPACE_PUBLISHER_EMAIL = 'allen@aglit.ai';
 
 function isAglitEmployeeEmail(email?: string): boolean {
-  const normalized = toOptionalTrimmedString(email);
-  if (!normalized) {
-    return false;
-  }
-  return normalized.toLowerCase() === 'allen@aglit.ai';
+  return isInternalAdminEmail(email);
 }
 
 function isDemoWorkspacePublisherEmail(email?: string): boolean {
@@ -7024,7 +7021,7 @@ export function createPackageResourcesRouter(
           const lower = message.toLowerCase();
           const status = lower.includes('sign in is required')
             ? 401
-            : lower.includes('restricted to allen@aglit.ai') ||
+            : lower.includes(`restricted to ${getInternalAdminEmail()}`) ||
                 lower.includes('restricted to team-admin') ||
                 lower.includes('restricted to team admin')
               ? 403

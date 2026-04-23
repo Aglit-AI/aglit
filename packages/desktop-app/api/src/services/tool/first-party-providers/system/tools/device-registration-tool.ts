@@ -3,6 +3,7 @@ import type { CallToolResult } from '@aglit-ai/types';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { isInternalAdminEmail } from '../../../../../utils/internal-admin';
 
 type DeviceRegistrationAction = 'get_device_registration_context' | 'register_device';
 type RemoteDeviceScopeType = 'company' | 'organization' | 'team';
@@ -172,7 +173,7 @@ export class DeviceRegistrationTool extends BaseTool {
       (userResponse as { user?: { email?: string | null } } | null)?.user?.email ?? undefined
     );
     const normalizedUserEmail = userEmail?.toLowerCase();
-    const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
+    const isAglitEmployee = isInternalAdminEmail(normalizedUserEmail);
     const roles = Array.isArray((rolesResponse as { roles?: unknown[] })?.roles)
       ? ((rolesResponse as { roles: CompanyMembershipRow[] }).roles ?? [])
       : [];

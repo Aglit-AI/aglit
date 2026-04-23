@@ -45,6 +45,7 @@ import {
   type WorkspaceSourceMode,
   useSelectedWorkspaceStore,
 } from '../../stores/selectedWorkspaceStore';
+import { getInternalAdminEmail, isInternalAdminEmail } from '../../utils/internalAdmin';
 import { ApiKeyGenerator } from '../agent/components/shared/ApiKeyGenerator';
 
 type UpdatePreference = 'manual' | 'latest';
@@ -1213,7 +1214,7 @@ export function WorkspacePage() {
     () => getEmailDomain(normalizedUserEmail),
     [normalizedUserEmail]
   );
-  const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
+  const isAglitEmployee = isInternalAdminEmail(normalizedUserEmail);
   const queryClient = useQueryClient();
   const toast = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -3042,8 +3043,9 @@ export function WorkspacePage() {
           <section className="space-y-2">
             <h3 className="text-base font-semibold text-white">Live vs Dev</h3>
             <p>
-              If the repository is cloned locally, `allen@aglit.ai` and company, org, or team admins
-              can switch the workspace between the published live version and the mapped dev clone.
+              If the repository is cloned locally, `{getInternalAdminEmail()}` and company, org, or
+              team admins can switch the workspace between the published live version and the mapped
+              dev clone.
             </p>
             <p>
               When the local clone differs from the published snapshot, the page surfaces a diff you

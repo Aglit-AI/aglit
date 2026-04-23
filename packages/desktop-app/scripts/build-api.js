@@ -22,6 +22,7 @@ function shouldPrunePackagedApiFile(entryPath) {
     normalizedPath.includes('/__tests__/') ||
     normalizedPath.includes('/src/testing/') ||
     normalizedPath.includes('/src/services/tool/first-party-providers/browser/fixtures/') ||
+    /\.(d\.ts|d\.ts\.map|js\.map)$/.test(normalizedPath) ||
     /\.(test|spec)\.(js|d\.ts|js\.map|d\.ts\.map)$/.test(normalizedPath) ||
     /\.e2e(\.test)?\.(js|d\.ts|js\.map|d\.ts\.map)$/.test(normalizedPath)
   );
@@ -77,7 +78,7 @@ const swcConfig = {
     lazy: false,
     noInterop: false,
   },
-  sourceMaps: true,
+  sourceMaps: false,
 };
 
 const swcConfigPath = path.join(apiDir, '.swcrc');

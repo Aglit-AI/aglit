@@ -53,6 +53,7 @@ import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { findManagedAgentByIdentity } from '../utils/aglitWorkspace';
 import { openExternalUrl } from '../utils/externalLinks';
+import { isInternalAdminEmail } from '../utils/internalAdmin';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import { toPlanCardId } from '../utils/subscriptionPlans';
@@ -117,7 +118,7 @@ export const Sidebar = memo(function Sidebar({
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const normalizedUserEmail =
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
+  const isAglitEmployee = isInternalAdminEmail(normalizedUserEmail);
   const [shouldMountRecentConversations, setShouldMountRecentConversations] = React.useState(
     () => !remoteScoped
   );

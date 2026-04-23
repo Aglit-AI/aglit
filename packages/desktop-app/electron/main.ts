@@ -466,6 +466,7 @@ const ORPHAN_PROCESS_PATTERNS = [
   'standalone/mcp-stdio-server.js',
   'node_modules/.bin/gemini',
   '@google/gemini-cli/dist/index.js',
+  '@google/gemini-cli/bundle/gemini.js',
   'node_modules/.bin/codex',
   '@openai/codex/bin/codex.js',
   'screen-capture-helper',

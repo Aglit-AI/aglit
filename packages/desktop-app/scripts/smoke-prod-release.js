@@ -45,6 +45,24 @@ function runStep(label, scriptPath, env) {
   ok(`${label} passed`);
 }
 
+function resolvePackagedAppExecPath(resourcesRoot) {
+  if (process.platform !== 'darwin') {
+    return '';
+  }
+  const resolvedResourcesRoot = path.resolve(resourcesRoot);
+  const resourcesSuffix = path.join('Contents', 'Resources');
+  if (!resolvedResourcesRoot.endsWith(resourcesSuffix)) {
+    return '';
+  }
+
+  const appBundlePath = resolvedResourcesRoot
+    .slice(0, -resourcesSuffix.length)
+    .replace(/[\\/]+$/, '');
+  const appName = path.basename(appBundlePath, '.app') || 'Aglit AI';
+  const execPath = path.join(appBundlePath, 'Contents', 'MacOS', appName);
+  return fs.existsSync(execPath) ? execPath : '';
+}
+
 function main() {
   const allowSkipProdCanary = (process.env.AGLIT_ALLOW_PROD_SMOKE_CANARY_SKIP || '').trim() === '1';
   const scriptsDir = __dirname;
@@ -64,6 +82,13 @@ function main() {
     : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-canary-userdata-'));
   ensureDir(smokeUserData);
   ok(`using smoke userData: ${smokeUserData}`);
+
+  const appExecPath =
+    (process.env.AGLIT_SMOKE_APP_EXEC_PATH || '').trim() ||
+    resolvePackagedAppExecPath(resourcesRoot);
+  if (appExecPath) {
+    ok(`using packaged app executable: ${appExecPath}`);
+  }
 
   const env = {
     ...process.env,
@@ -108,6 +133,7 @@ function main() {
     AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: (
       process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
     ).trim(),
+    ...(appExecPath ? { AGLIT_SMOKE_APP_EXEC_PATH: appExecPath } : {}),
   };
   const skipProdCanary = (process.env.AGLIT_SMOKE_SKIP_PROD_CANARY || '').trim() === '1';
   if (skipProdCanary && !allowSkipProdCanary) {

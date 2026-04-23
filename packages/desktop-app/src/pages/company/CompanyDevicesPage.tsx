@@ -16,6 +16,7 @@ import {
 } from '../../components/layouts';
 import { useAuth } from '../../hooks/useAuth';
 import { type TypedTFunction, useTypedTranslation } from '../../i18n';
+import { isInternalAdminEmail } from '../../utils/internalAdmin';
 
 type RemoteDeviceScopeType = 'company' | 'organization' | 'team';
 type CompanyRole = 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
@@ -515,7 +516,7 @@ function CompanyDevicesPageContent({
   const { user } = useAuth();
   const normalizedUserEmail =
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
+  const isAglitEmployee = isInternalAdminEmail(normalizedUserEmail);
   const employeeOverrideEnabled = mode === 'admin-console' && isAglitEmployee;
 
   const [companyRoles, setCompanyRoles] = useState<CompanyMembershipRow[]>([]);

@@ -61,6 +61,7 @@ import {
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
+import { isInternalAdminEmail } from '../../utils/internalAdmin';
 import { getUserTierFromPlan, toPlanCardId } from '../../utils/subscriptionPlans';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { AnchoredDialog } from '../AnchoredDialog';
@@ -883,12 +884,12 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const canAccessGetBugsApi = useMemo(() => {
     if (!user?.email) return false;
-    return user.email.toLowerCase() === 'allen@aglit.ai';
+    return isInternalAdminEmail(user.email);
   }, [user?.email]);
 
   const isAglitEmployee = useMemo(() => {
     const email = user?.email?.toLowerCase() || '';
-    return email === 'allen@aglit.ai' || (spoofActorEmail || '').toLowerCase() === 'allen@aglit.ai';
+    return isInternalAdminEmail(email) || isInternalAdminEmail(spoofActorEmail);
   }, [spoofActorEmail, user?.email]);
 
   const organizationList = useMemo(() => {

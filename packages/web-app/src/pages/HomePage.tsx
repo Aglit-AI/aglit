@@ -30,6 +30,7 @@ import { type TranslationKey, useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
 import {
   type WebSpoofState,
+  getInternalAdminEmail,
   getStoredWebSpoofState,
   getWebSpoofToken,
   isAglitEmployeeEmail,
@@ -2049,8 +2050,8 @@ function MarketingHomePage() {
               <div>
                 <h2 className="text-sm font-semibold text-amber-100">Internal spoofing</h2>
                 <p className="mt-1 text-sm text-amber-50/80">
-                  Mint a spoof token for testing as another user. This is restricted to
-                  `allen@aglit.ai`.
+                  Mint a spoof token for testing as another user. This is restricted to `
+                  {getInternalAdminEmail()}`.
                 </p>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row">

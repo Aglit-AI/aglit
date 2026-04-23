@@ -40,6 +40,7 @@ import {
 } from '../../components/layouts';
 import { getApiBaseUrl } from '../../config/api';
 import { useAuth } from '../../hooks/useAuth';
+import { isInternalAdminEmail } from '../../utils/internalAdmin';
 
 interface SessionListItem extends BaseListItem {
   kind: 'session';
@@ -657,7 +658,7 @@ export function SecuritySessionsPage() {
 
   const normalizedUserEmail =
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  const isAglitEmployee = normalizedUserEmail === 'allen@aglit.ai';
+  const isAglitEmployee = isInternalAdminEmail(normalizedUserEmail);
 
   const refreshRemoteDeviceRegistrations = useCallback(async () => {
     const response = await typedApi.call<RemoteDevicesResponse>({

@@ -576,7 +576,11 @@ function listGeminiCliProcesses() {
         return { pid, args };
       })
       .filter(Boolean)
-      .filter(entry => entry.args.includes('@google/gemini-cli/dist/index.js'))
+      .filter(
+        entry =>
+          entry.args.includes('@google/gemini-cli/dist/index.js') ||
+          entry.args.includes('@google/gemini-cli/bundle/gemini.js')
+      )
       .filter(entry => !hintPath || entry.args.includes(hintPath));
   } catch {
     return [];

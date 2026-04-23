@@ -9,6 +9,7 @@ import {
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
+import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
 
 interface BugReportRouterDependencies {
   bugReportService: BugReportService;
@@ -20,7 +21,7 @@ export function createBugReportRouter(
   config?: BaseRouterConfig
 ) {
   const { bugReportService, storageManager } = deps;
-  const INTERNAL_BUG_REPORT_EMAIL = 'allen@aglit.ai';
+  const INTERNAL_BUG_REPORT_EMAIL = getInternalAdminEmail();
 
   const baseRouter = new BaseRouter({
     ...config,
@@ -102,10 +103,10 @@ export function createBugReportRouter(
       }
 
       const userEmail = await resolveCurrentUserEmail();
-      if (!userEmail || userEmail.toLowerCase() !== INTERNAL_BUG_REPORT_EMAIL) {
+      if (!isInternalAdminEmail(userEmail)) {
         return res.status(403).json({
           success: false,
-          error: 'Access restricted to allen@aglit.ai.',
+          error: `Access restricted to ${INTERNAL_BUG_REPORT_EMAIL}.`,
         });
       }
 

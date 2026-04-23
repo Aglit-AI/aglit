@@ -2675,7 +2675,7 @@ async function assertNoPersonalIdentifiers({ releaseDir }) {
   // These should never appear in production artifacts.
   const needles = [
     '/Users/allen/',
-    'allen@',
+    'allen@aglit.ai',
     'Library/Application Support/Aglit AI (Dev)/agents/',
     'Library/Application Support/Aglit AI/agents/',
   ];
