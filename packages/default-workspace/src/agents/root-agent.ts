@@ -574,6 +574,7 @@ const ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS: readonly ToolId[] = [
   'custom_web_google_search_console',
   'custom_web_google_sheets',
   'custom_web_google_slides',
+  'custom_web_yahoo',
 ];
 const ROOT_AGENT_DEFAULT_CUSTOM_WEB_AI_TOOL_IDS: readonly ToolId[] = [
   'custom_web_chatgpt',
@@ -650,7 +651,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 131, // Bump to trigger packaged prompt/tool refresh
+  version: 132, // Bump to trigger packaged prompt/tool refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

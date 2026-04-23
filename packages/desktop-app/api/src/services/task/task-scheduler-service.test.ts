@@ -100,6 +100,59 @@ const createService = (): PrivateTaskSchedulerService => {
   return service;
 };
 
+const createConstructedService = (): TaskSchedulerService =>
+  new TaskSchedulerService(
+    {
+      listTasks: jest.fn(async () => []),
+      getTask: jest.fn(async () => null),
+      updateTask: jest.fn(async (_taskId, updates) => updates),
+      recordTaskRun: jest.fn(async (_taskId, run) => run),
+    } as any,
+    { executeTool: jest.fn() } as any,
+    {} as any,
+    {
+      hasWaiter: jest.fn(() => false),
+      queue: jest.fn(),
+    } as any,
+    {
+      parseInboundMessage: jest.fn(() => null),
+      resolveSessionForInbound: jest.fn(() => null),
+      bindInboundToSession: jest.fn(),
+      buildChatPromptForInbound: jest.fn(),
+    } as any,
+    {
+      parseInboundMessage: jest.fn(() => null),
+      resolveSessionForInbound: jest.fn(() => null),
+      resolvePreferredAgentIdForInbound: jest.fn(async () => null),
+      bindInboundToSession: jest.fn(),
+      transferSessionRelayTarget: jest.fn(),
+      buildChatPromptForInbound: jest.fn(),
+      listInboundMessages: jest.fn(async () => []),
+      toWebhookEvent: jest.fn(),
+    } as any
+  );
+
+describe('TaskSchedulerService polling interval', () => {
+  const originalIntervalOverride = process.env.AGLIT_TASK_POLL_INTERVAL_MS;
+
+  afterEach(() => {
+    if (originalIntervalOverride === undefined) {
+      delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;
+    } else {
+      process.env.AGLIT_TASK_POLL_INTERVAL_MS = originalIntervalOverride;
+    }
+    jest.restoreAllMocks();
+  });
+
+  it('polls every 5 seconds by default for email and chat triggers', () => {
+    delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;
+
+    const service = createConstructedService();
+
+    expect((service as any).intervalMs).toBe(5_000);
+  });
+});
+
 describe('TaskSchedulerService chat task session routing', () => {
   afterEach(() => {
     jest.restoreAllMocks();

@@ -84,6 +84,7 @@ import {
 import { DefaultAgentService } from './default-agent-service';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
+import { getEffectiveScopedToolExecutionAgentId } from '../../routers/remote-access-scoped-tool-execution.js';
 import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
 import {
   buildApprovalRejectionFollowUpMessage,
@@ -4391,7 +4392,8 @@ try {
         ) => void)
       | null = null;
     let baseMetadataForNonStreaming: Record<string, unknown> | null = null;
-    const agentId = req.params.agentId;
+    const agentId =
+      getEffectiveScopedToolExecutionAgentId(req.params?.agentId, req.body) ?? req.params?.agentId;
     let toolName!: string;
     let args: Record<string, any> = {};
     let requestSessionId: string | undefined;

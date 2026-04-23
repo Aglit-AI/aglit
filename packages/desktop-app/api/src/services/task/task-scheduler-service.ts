@@ -798,7 +798,7 @@ export class TaskSchedulerService {
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
     this.intervalMs =
-      Number.isFinite(intervalOverride) && intervalOverride > 5_000 ? intervalOverride : 60_000;
+      Number.isFinite(intervalOverride) && intervalOverride >= 5_000 ? intervalOverride : 5_000;
   }
 
   start(): void {

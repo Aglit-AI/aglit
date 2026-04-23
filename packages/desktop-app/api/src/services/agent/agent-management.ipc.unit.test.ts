@@ -1,3 +1,6 @@
+import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
 jest.mock('../tool/third-party-mcp-tools-provider-service', () => ({
   ThirdPartyMcpToolsProviderService: class {
     async getProviderDescriptors() {
@@ -40,14 +43,29 @@ jest.mock('../tool/first-party-tools-provider-service', () => ({
   },
 }));
 
+(globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
+(globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+(globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
+
 import type { ToolId } from '@aglit-ai/types';
-import { AgentManagementService } from './agent-management-service';
-import { PausedToolService } from './paused-tool-service';
 import type { ProviderTool } from '../tool/tool-provider-types';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
-import { InMemoryStorageManager } from '../../testing/in-memory-storage-manager';
-import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
-import * as managedPointerService from '../package/managed-aglit-pointer-service';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { AgentManagementService } =
+  require('./agent-management-service') as typeof import('./agent-management-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { PausedToolService } =
+  require('./paused-tool-service') as typeof import('./paused-tool-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { InMemoryStorageManager } =
+  require('../../testing/in-memory-storage-manager') as typeof import('../../testing/in-memory-storage-manager');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { createDesktopAppTestHarness } =
+  require('../../testing/ipc-test-harness') as typeof import('../../testing/ipc-test-harness');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const managedPointerService =
+  require('../package/managed-aglit-pointer-service') as typeof import('../package/managed-aglit-pointer-service');
 jest.setTimeout(20000);
 
 describe('Desktop IPC Harness - Agent Management', () => {
@@ -99,15 +117,23 @@ describe('Desktop IPC Harness - Agent Management', () => {
     expect(finalLookup).toBeNull();
   });
 
-  it('only hydrates first-party tools for the root agent', async () => {
+  it('hydrates root with first-party tools and default custom web tools', async () => {
     const harness = await createDesktopAppTestHarness();
     const rootAgent = await harness.agentManagementService.getAgent('root-agent');
 
     expect(rootAgent).toBeDefined();
-    // Root agent should only have first-party tools (p1_ prefix)
     expect(rootAgent?.toolIds.length).toBeGreaterThan(0);
-    expect(rootAgent?.toolIds.every(id => id.startsWith('p1_'))).toBe(true);
-    // Should not have local or third-party tools
+    expect(rootAgent?.toolIds).toEqual(
+      expect.arrayContaining([
+        'custom_web_google',
+        'custom_web_google_docs',
+        'custom_web_google_sheets',
+        'custom_web_yahoo',
+      ])
+    );
+    expect(
+      rootAgent?.toolIds.every(id => id.startsWith('p1_') || id.startsWith('custom_web_'))
+    ).toBe(true);
     expect(rootAgent?.toolIds.some(id => id.startsWith('local_'))).toBe(false);
     expect(rootAgent?.toolIds.some(id => id.startsWith('p3_'))).toBe(false);
   });
@@ -157,6 +183,28 @@ describe('Desktop IPC Harness - Agent Management', () => {
     expect(resolvedOverride?.systemPrompt).not.toContain('Base system prompt content.');
   });
 
+  it('inherits root-agent default tools when a child declares its own tools', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const childAgent = await harness.agentManagementService.createAgent({
+      name: 'Enterprise Root Child',
+      shortDescription: 'Child agent inheriting root tools',
+      baseAgentId: 'root-agent',
+      toolIds: ['p1_approvals'],
+      categories: ['Test'],
+    });
+
+    const resolvedChild = await harness.agentManagementService.getAgent(childAgent.id);
+
+    expect(resolvedChild?.toolIds).toEqual(
+      expect.arrayContaining([
+        'custom_web_google_docs',
+        'custom_web_google_sheets',
+        'custom_web_yahoo',
+        'p1_approvals',
+      ])
+    );
+  });
+
   it('enforces one-level base-agent inheritance', async () => {
     const harness = await createDesktopAppTestHarness();
     const toolId = harness.manifest.toolIds[0] as ToolId;
@@ -201,23 +249,23 @@ describe('Desktop IPC Harness - Agent Management', () => {
         references: [],
         agents: [
           {
-            id: 'ws_aglref_1234567890abcdef-meridian-lucas',
+            id: 'ws_aglref_1234567890abcdef-fixture-meridian-agent',
             agent: {
-              id: 'ws_aglref_1234567890abcdef-meridian-lucas',
+              id: 'ws_aglref_1234567890abcdef-fixture-meridian-agent',
               name: 'Meridian Lucas',
               shortDescription: 'Managed Meridian agent',
               systemPrompt: 'Test managed prompt',
               toolIds: [toolId],
               categories: ['Managed'],
               importSource: {
-                agentId: 'meridian-lucas',
-                externalAgentId: 'meridian-lucas',
+                agentId: 'fixture-meridian-agent',
+                externalAgentId: 'fixture-meridian-agent',
                 importedAt: new Date().toISOString(),
                 sourceUrl: 'package:meridian-ai-aglit',
               },
               managedSource: {
                 slug: 'meridian-ai-aglit',
-                resourceId: 'ws_aglref_1234567890abcdef-meridian-lucas',
+                resourceId: 'ws_aglref_1234567890abcdef-fixture-meridian-agent',
               },
             } as any,
             source: {
@@ -236,7 +284,7 @@ describe('Desktop IPC Harness - Agent Management', () => {
       });
 
     try {
-      const resolved = await harness.agentManagementService.getAgent('meridian-lucas');
+      const resolved = await harness.agentManagementService.getAgent('fixture-meridian-agent');
       expect(resolved).toBeDefined();
       expect(resolved?.name).toBe('Meridian Lucas');
       expect(resolved?.toolIds).toContain(toolId);

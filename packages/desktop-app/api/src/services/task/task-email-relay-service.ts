@@ -9,6 +9,7 @@ import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { AgentManagementService } from '../agent/agent-management-service';
+import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
 import { getManagedResourcesSnapshot } from '../package/managed-aglit-pointer-service';
 import {
   PUBLIC_CHAT_SESSION_TTL_MS,
@@ -207,7 +208,7 @@ function matchesCompanyDomain(emailDomain: string, companyId: string): boolean {
 }
 
 function buildEmailHeaderBrandImage(agentLabel: string): string {
-  const normalizedAgentLabel = agentLabel.trim().toLowerCase();
+  const normalizedAgentLabel = normalizeEmailAgentLabel(agentLabel).trim().toLowerCase();
   if (normalizedAgentLabel === 'lucas') {
     return '<img src="https://app.aglit.ai/models/aglit-extract/image_07_current.png" alt="Lucas" width="40" height="40" style="display:block;border-radius:999px;object-fit:cover;" />';
   }
@@ -218,6 +219,26 @@ function buildEmailHeaderBrandImage(agentLabel: string): string {
     '<img src="https://app.aglit.ai/logo-icon-white.png" alt="Aglit" width="32" height="32" class="email-logo email-logo-dark" style="display:none;border-radius:8px;" />',
     '</span>',
   ].join('');
+}
+
+function normalizeEmailAgentLabel(value: unknown): string {
+  const direct = toNonEmptyString(value);
+  const normalizedDirect = direct?.trim().toLowerCase() ?? '';
+  if (
+    !normalizedDirect ||
+    normalizedDirect === 'agle' ||
+    normalizedDirect === 'aglit' ||
+    normalizedDirect === 'aglit ai'
+  ) {
+    return 'Lucas';
+  }
+
+  const enterpriseDisplayName = resolveEnterpriseAgentDisplayName(direct);
+  if (enterpriseDisplayName) {
+    return enterpriseDisplayName;
+  }
+
+  return direct!;
 }
 
 function normalizeEmailPatternList(value: unknown): string[] {
@@ -641,7 +662,7 @@ function markdownToEmailHtml(
   const body = renderMarkdownBlocks(markdown);
   const auditUrl = toNonEmptyString(options?.auditLink?.url);
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
-  const agentLabel = toNonEmptyString(options?.agentName) ?? 'Aglit';
+  const agentLabel = normalizeEmailAgentLabel(options?.agentName);
   const cardRailOpen = `<div class="email-card-rail" style="width:100%;max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;margin:0 auto;">`;
   const cardRailClose = '</div>';
   const cardInnerOpen = `<div class="email-card-inner" style="width:100%;max-width:${DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX}px;margin:0 auto;text-align:left;">`;
@@ -661,7 +682,7 @@ function markdownToEmailHtml(
           '<tr>',
           '<td style="padding-top:24px;padding-bottom:8px;">',
           cardInnerOpen,
-          '<div style="white-space:nowrap;">',
+          '<div style="font-size:0;line-height:0;">',
           ...(auditUrl
             ? [
                 `<a href="${escapeHtml(auditUrl)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">Interact with Computer</a>`,
@@ -686,11 +707,11 @@ function markdownToEmailHtml(
           '<td style="padding-top:0;">',
           cardInnerOpen,
           '<div style="font-size:13px;line-height:18px;font-weight:600;color:#475569;margin-bottom:12px;">Try asking next</div>',
-          '<div style="display:block;">',
+          '<div style="font-size:0;line-height:0;">',
           examplePhrases
             .map(
               phrase =>
-                `<a href="${escapeHtml(buildMailtoHref(target.replyMailboxEmail ?? target.toEmail, formatReplySubject(target.subject, true), phrase))}" style="display:block;margin:0 0 8px;background:#f8fafc;color:#0f172a;text-decoration:none;font-size:13px;line-height:18px;font-weight:500;padding:10px 14px;border-radius:12px;border:1px solid #cbd5e1;">&quot;${escapeHtml(phrase)}&quot;</a>`
+                `<a href="${escapeHtml(buildMailtoHref(target.replyMailboxEmail ?? target.toEmail, formatReplySubject(target.subject, true), phrase))}" style="display:inline-block;vertical-align:top;margin:0 8px 8px 0;background:#f8fafc;color:#0f172a;text-decoration:none;font-size:13px;line-height:18px;font-weight:500;padding:10px 14px;border-radius:12px;border:1px solid #cbd5e1;">&quot;${escapeHtml(phrase)}&quot;</a>`
             )
             .join(''),
           '</div>',
@@ -1507,7 +1528,7 @@ export class TaskEmailRelayService {
       attachment => typeof attachment.localPath === 'string'
     );
     const senderEmail = await this.getActiveGoogleSenderEmail();
-    const senderDisplayName = toNonEmptyString(options?.agentName);
+    const senderDisplayName = normalizeEmailAgentLabel(options?.agentName);
     const replyToEmail = toNonEmptyString(target.replyMailboxEmail);
     const fromHeader =
       senderEmail && senderDisplayName
