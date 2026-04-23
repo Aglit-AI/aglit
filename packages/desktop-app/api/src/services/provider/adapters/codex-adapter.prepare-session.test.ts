@@ -45,18 +45,43 @@ describe('CodexAdapter prepareSession', () => {
     adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     const sessionAuthPath = path.join(workingDirectory, '.codex-home', '.codex', 'auth.json');
-    const sessionXdgConfigPath = path.join(
-      workingDirectory,
-      '.codex-home',
-      '.config',
-      'codex',
-      'config.toml'
-    );
-
     expect(fs.existsSync(sessionAuthPath)).toBe(true);
     expect(JSON.parse(fs.readFileSync(sessionAuthPath, 'utf8'))).toEqual({ source: 'app' });
-    expect(fs.existsSync(sessionXdgConfigPath)).toBe(true);
-    expect(fs.readFileSync(sessionXdgConfigPath, 'utf8')).toContain('app-xdg');
+  });
+
+  it('does not inherit stale config.toml into the session-scoped Codex home', () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+
+    fs.mkdirSync(appCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
+
+    fs.writeFileSync(
+      path.join(appCodexDir, 'config.toml'),
+      'experimental_use_exec_command_tool = false\n',
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(appXdgCodexDir, 'config.toml'),
+      '[tools]\nweb_search = false\n',
+      'utf8'
+    );
+
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+
+    const adapter = new CodexAdapter();
+    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+
+    expect(fs.existsSync(path.join(workingDirectory, '.codex-home', '.codex', 'config.toml'))).toBe(
+      false
+    );
+    expect(
+      fs.existsSync(path.join(workingDirectory, '.codex-home', '.config', 'codex', 'config.toml'))
+    ).toBe(false);
   });
 
   it('forces unified_exec and view_image off when --aglit-disable-tools is set', () => {
@@ -64,10 +89,12 @@ describe('CodexAdapter prepareSession', () => {
     const sanitized = adapter.sanitizeArgs(['--aglit-disable-tools'], 'hello');
 
     expect(sanitized.cliArgs).toContain('features.unified_exec=false');
-    expect(sanitized.cliArgs).toContain('features.view_image_tool=false');
-    expect(sanitized.cliArgs).toContain('tools.view_image=false');
+    expect(sanitized.cliArgs).toContain('web_search="disabled"');
+    expect(sanitized.cliArgs).toContain('tools_view_image=false');
     expect(sanitized.cliArgs).toContain('include_apply_patch_tool=false');
     expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=false');
+    expect(sanitized.cliArgs).not.toContain('tools.command=false');
+    expect(sanitized.cliArgs).not.toContain('exec_command.enabled=false');
     expect(sanitized.cliArgs).not.toContain('--aglit-disable-tools');
   });
 
@@ -140,6 +167,27 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain('"--use-desktop-approvals"');
+  });
+
+  it('uses canonical codex config keys for disabling native built-ins', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {},
+    });
+
+    expect(config).toContain('web_search = "disabled"');
+    expect(config).toContain('tools_view_image = true');
+    expect(config).toContain('shell_tool = false');
+    expect(config).toContain('unified_exec = true');
+    expect(config).not.toContain('experimental_use_exec_command_tool = false');
+    expect(config).not.toContain('[tools]');
+    expect(config).not.toContain('[exec_command]');
+    expect(config).not.toContain('[shell]');
   });
 
   it('returns the final direct assistant message on clean exit', () => {

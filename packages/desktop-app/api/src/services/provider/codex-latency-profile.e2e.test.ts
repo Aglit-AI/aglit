@@ -38,8 +38,8 @@ async function profileConfigFileWrite() {
 
   // Simulate config content (similar to what CodexAdapter generates)
   const configContent = `trust_level = "trusted"
-experimental_use_exec_command_tool = false
-experimental_use_unified_exec_tool = false
+web_search = "disabled"
+tools_view_image = true
 
 [features]
 shell_tool = false
@@ -50,11 +50,6 @@ command = "/usr/local/bin/node"
 args = ["/path/to/mcp-server.js", "--agent-id", "test-agent", "--session-id", "test-session"]
 tool_timeout_sec = 3153600000
 
-[tools]
-command = false
-exec = false
-bash = false
-web_search = false
 `;
 
   // Time mkdir

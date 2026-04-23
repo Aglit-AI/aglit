@@ -4690,6 +4690,8 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   providerProducedVisibleAssistantMessage &&
                   !wasSessionFinalized(actualSessionId);
                 if (shouldAutoFinalizeDirectResponse) {
+                  const directFinalMessage =
+                    trimmedAssistantResponse?.trim() || assistantOutputBuffer.trim() || undefined;
                   markSessionAsFinalized(actualSessionId);
                   emitEventToSession(actualSessionId, {
                     type: 'session_finalized',
@@ -4697,6 +4699,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     agentId,
                     provider: effectiveProviderForAgent,
                     model: effectiveModelForAgent ?? undefined,
+                    finalMessage: directFinalMessage,
                     timestamp: new Date().toISOString(),
                     source: 'provider_direct_response',
                   });

@@ -4233,13 +4233,9 @@ export class ChatOrchestratorService {
       };
 
       if (enforceMcpOnly) {
-        ensureConfigOverride('experimental_use_exec_command_tool', 'false');
-        ensureConfigOverride('experimental_use_unified_exec_tool', 'false');
-        ensureConfigOverride('tools.command.enabled', 'false');
-        ensureConfigOverride('tools.exec.enabled', 'false');
-        ensureConfigOverride('tools.bash.enabled', 'false');
-        ensureConfigOverride('exec_command.enabled', 'false');
-        ensureConfigOverride('shell.enabled', 'false');
+        ensureConfigOverride('features.shell_tool', 'false');
+        ensureConfigOverride('web_search', '"disabled"');
+        ensureConfigOverride('tools_view_image', 'true');
         ensureConfigOverride('shell_environment_policy.inherit', '"none"');
       }
 
