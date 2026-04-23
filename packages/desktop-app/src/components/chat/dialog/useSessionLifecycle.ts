@@ -190,7 +190,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         normalizeProviderInput(
           conversationForState.sessionContext?.providerSettings?.chatProvider ?? undefined
         ) ?? undefined;
-      if (hasPendingApproval || hasExecutingTool || options?.fromServer) {
+      if (hasPendingApproval || hasExecutingTool) {
         markSessionActive(normalized.id, {
           agentId: conversationForState.agentId,
           agentName: conversationForState.agentName,

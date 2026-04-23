@@ -1904,13 +1904,29 @@ export function getSessionPauseState(sessionId: string): {
  * Sessions that end without being finalized may be auto-continued.
  */
 export function markSessionFinalized(sessionId: string): boolean {
+  let updated = false;
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
       entry.finalized = true;
-      return true;
+      entry.status = 'stopped';
+      entry.pausedByUser = false;
+      entry.pauseReason = undefined;
+      entry.pausedAt = undefined;
+      entry.lastActivity = Date.now();
+      updated = true;
     }
   }
-  return false;
+
+  if (updated) {
+    for (const [streamId, entry] of activeProviderInvocations.entries()) {
+      if (entry.sessionId === sessionId) {
+        persistActiveInvocationRecord(streamId, entry);
+      }
+    }
+    notifyActiveSessionsChanged('session-end');
+  }
+
+  return updated;
 }
 
 /**

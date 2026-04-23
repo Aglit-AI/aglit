@@ -3924,7 +3924,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               }
 
               let assistantOutputBuffer = '';
-              let providerProducedVisibleAssistantMessage = false;
               let followUpLatencyMark: { deliveredAt: number; messageChars?: number } | null = null;
               let followUpFirstTextLogged = false;
               const invocationIdleTimeoutMs = Math.max(
@@ -4037,9 +4036,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     typeof metadata.messageType === 'string'
                       ? metadata.messageType.trim().toLowerCase()
                       : '';
-                  if (normalizedMessageType === 'message') {
-                    providerProducedVisibleAssistantMessage = true;
-                  }
                   if (wasSessionFinalized(actualSessionId) && normalizedMessageType !== 'message') {
                     return;
                   }
@@ -4681,28 +4677,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                       });
                     }
                   }
-                }
-
-                const shouldAutoFinalizeDirectResponse =
-                  success &&
-                  !hidden &&
-                  !providerEventPayload &&
-                  providerProducedVisibleAssistantMessage &&
-                  !wasSessionFinalized(actualSessionId);
-                if (shouldAutoFinalizeDirectResponse) {
-                  const directFinalMessage =
-                    trimmedAssistantResponse?.trim() || assistantOutputBuffer.trim() || undefined;
-                  markSessionAsFinalized(actualSessionId);
-                  emitEventToSession(actualSessionId, {
-                    type: 'session_finalized',
-                    sessionId: actualSessionId,
-                    agentId,
-                    provider: effectiveProviderForAgent,
-                    model: effectiveModelForAgent ?? undefined,
-                    finalMessage: directFinalMessage,
-                    timestamp: new Date().toISOString(),
-                    source: 'provider_direct_response',
-                  });
                 }
 
                 // NOTE: We no longer emit session_stop here. The p1_system respond_to_user tool

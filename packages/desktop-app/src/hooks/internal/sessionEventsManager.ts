@@ -1391,7 +1391,13 @@ class SessionEventsManager {
       this.notifyListeners(sessionId);
     }
 
-    if (normalizedType === 'session_end' || normalizedType === 'ended') {
+    if (
+      normalizedType === 'session_end' ||
+      normalizedType === 'ended' ||
+      normalizedType === 'session_finalized' ||
+      normalizedType === 'session_stop' ||
+      normalizedType === 'stopped'
+    ) {
       this.triggerRecentHistoryRefresh();
     }
   }

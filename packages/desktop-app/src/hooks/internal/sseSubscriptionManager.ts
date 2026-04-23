@@ -1538,9 +1538,18 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'session_finalized') {
+      let changed = false;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
-        this.notifyListeners();
+        changed = true;
+      }
+      if (session.status !== 'stopped') {
+        session.status = 'stopped';
+        session.recentStopAt = undefined;
+        changed = true;
+      }
+      if (changed) {
+        this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'stopped' || lastEvent.type === 'session_stop') {
       // Session stopped - keep session available for follow-up updates

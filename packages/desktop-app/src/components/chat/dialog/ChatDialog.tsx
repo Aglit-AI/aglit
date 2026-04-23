@@ -1522,10 +1522,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return execution.metadata?.isExecuting === true || metadataStatus === 'executing';
       }
     );
-    const shouldRecover =
-      isConnectionDegraded ||
-      hasPendingApprovalFromConversation ||
-      hasExecutingToolFromConversation;
+    const shouldRecover = hasPendingApprovalFromConversation || hasExecutingToolFromConversation;
     if (!shouldRecover) {
       return;
     }
