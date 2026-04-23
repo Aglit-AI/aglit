@@ -86,6 +86,16 @@ export const toTabId = (value: unknown): string | number | undefined => {
   return text;
 };
 
+const urlHost = (value: unknown): string | undefined => {
+  const text = toNonEmptyString(value);
+  if (!text) return undefined;
+  try {
+    return new URL(text).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+};
+
 export const readString = (input: Record<string, unknown>, keys: string[]): string | undefined => {
   for (const key of keys) {
     const value = toNonEmptyString(input[key]);
@@ -311,6 +321,94 @@ export const readPageInfo = async (
     url: toNonEmptyString(payload?.url),
     title: toNonEmptyString(payload?.title),
   };
+};
+
+const listTabs = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string
+): Promise<Array<Record<string, unknown>>> => {
+  const result = await browserCall(
+    runtime,
+    'list_tabs',
+    {
+      ...toTargetArgs(target),
+      includeAllWindows: true,
+    },
+    `${reasonPrefix}: list tabs`,
+    15_000
+  ).catch(() => ({}));
+  const payload = parsePayload(result);
+  return Array.isArray(payload?.tabs)
+    ? payload.tabs.filter((entry: unknown): entry is Record<string, unknown> =>
+        Boolean(entry && typeof entry === 'object')
+      )
+    : [];
+};
+
+const pickPreferredTab = (
+  tabs: Array<Record<string, unknown>>,
+  target: Target,
+  preferredUrl?: string
+): Target => {
+  const preferredHost = urlHost(preferredUrl);
+  const exact = tabs.find(entry => {
+    const entryTabId = toTabId(entry.tabId ?? entry.targetTabId ?? entry.id);
+    return (
+      target.tabId !== undefined &&
+      entryTabId !== undefined &&
+      String(entryTabId) === String(target.tabId)
+    );
+  });
+  const activePreferred = tabs.find(
+    entry =>
+      (entry.active === true || entry.isActive === true) &&
+      preferredHost &&
+      urlHost(entry.url) === preferredHost
+  );
+  const anyPreferred = tabs.find(entry => preferredHost && urlHost(entry.url) === preferredHost);
+  const chosen = exact ?? activePreferred ?? anyPreferred;
+  if (!chosen) return target;
+  return extractTarget(chosen, target);
+};
+
+export const waitForPageReady = async (
+  runtime: RuntimeFns,
+  target: Target,
+  reasonPrefix: string,
+  preferredUrl?: string,
+  timeoutMs = 20_000
+): Promise<{ target: Target; page: { url?: string; title?: string } }> => {
+  const startedAt = Date.now();
+  let currentTarget = target;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const tabs = await listTabs(runtime, currentTarget, reasonPrefix);
+    currentTarget = pickPreferredTab(tabs, currentTarget, preferredUrl);
+    const tabRecord =
+      currentTarget.tabId !== undefined
+        ? tabs.find(entry => {
+            const entryTabId = toTabId(entry.tabId ?? entry.targetTabId ?? entry.id);
+            return entryTabId !== undefined && String(entryTabId) === String(currentTarget.tabId);
+          })
+        : undefined;
+    const tabUrl = toNonEmptyString(tabRecord?.url);
+    const tabTitle = toNonEmptyString(tabRecord?.title);
+    if (tabUrl || tabTitle) {
+      return { target: currentTarget, page: { url: tabUrl, title: tabTitle } };
+    }
+
+    const page = await readPageInfo(runtime, currentTarget, reasonPrefix).catch(
+      (): { url?: string; title?: string } => ({})
+    );
+    if (page.url || page.title) {
+      return { target: currentTarget, page };
+    }
+
+    await runtime.sleep(750);
+  }
+
+  return { target: currentTarget, page: {} };
 };
 
 export const executeScript = async (
@@ -630,14 +728,17 @@ export const runSimpleNavigation = async (
   data?: Record<string, unknown>
 ): Promise<{ target: Target; result: GoogleWorkspaceActionResult }> => {
   const navigation = await navigateInBackground(runtime, target, url, reasonPrefix, overrides);
-  const nextTarget: Target = {
+  let nextTarget: Target = {
     tabId: navigation.tabId,
     appId: navigation.appId,
   };
   await maybeSleep(runtime, waitMs);
-  const page = await readPageInfo(runtime, nextTarget, reasonPrefix).catch(
-    (): { url?: string; title?: string } => ({})
-  );
+  const ready = await waitForPageReady(runtime, nextTarget, reasonPrefix, url, 20_000);
+  nextTarget = {
+    tabId: ready.target.tabId,
+    appId: ready.target.appId || nextTarget.appId,
+  };
+  const page = ready.page;
 
   return {
     target: nextTarget,

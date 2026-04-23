@@ -171,4 +171,77 @@ describe('google-workspace-api', () => {
       },
     });
   });
+
+  it('accepts top-level query params when query is omitted', async () => {
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce(asResponse(200, { scope: '' }))
+      .mockResolvedValueOnce(
+        asResponse(200, {
+          spreadsheetId: 'sheet123',
+          valueRanges: [{ range: 'Prompts!A1:B2', values: [['a', 'b']] }],
+        })
+      ) as typeof fetch;
+
+    const catalog: GoogleWorkspaceMethodCatalog = {
+      toolId: 'custom_web_google_sheets',
+      appId: 'google_sheets',
+      serviceName: 'sheets',
+      serviceVersion: 'v4',
+      discoveryUrl: 'https://sheets.googleapis.com/$discovery/rest?version=v4',
+      rootUrl: 'https://sheets.googleapis.com/',
+      servicePath: 'v4/',
+      generatedAt: new Date().toISOString(),
+      methods: {
+        'sheets.spreadsheets.values.batchGet': {
+          action: 'sheets.spreadsheets.values.batchGet',
+          httpMethod: 'GET',
+          pathTemplate: 'spreadsheets/{spreadsheetId}/values:batchGet',
+          scopes: [],
+          parameters: {
+            path: {
+              properties: {
+                spreadsheetId: { type: 'string' },
+              },
+              required: ['spreadsheetId'],
+            },
+            query: {
+              properties: {
+                ranges: { type: 'array' },
+              },
+              required: ['ranges'],
+            },
+          },
+        },
+      },
+    };
+
+    const result = await executeGoogleWorkspaceApiAction({
+      context: {
+        toolId: 'custom_web_google_sheets',
+        action: 'sheets.spreadsheets.values.batchGet',
+        input: {
+          accessToken: 'fake-token',
+          pathParams: { spreadsheetId: 'sheet123' },
+          ranges: ['Prompts!A1:B2'],
+        },
+      },
+      appId: 'google_sheets',
+      methodCatalog: catalog,
+    });
+
+    expect(result.success).toBe(true);
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      'https://sheets.googleapis.com/v4/spreadsheets/sheet123/values:batchGet?ranges=Prompts%21A1%3AB2',
+      expect.objectContaining({
+        method: 'GET',
+      })
+    );
+    expect(result.data).toMatchObject({
+      response: {
+        spreadsheetId: 'sheet123',
+        valueRanges: [{ range: 'Prompts!A1:B2', values: [['a', 'b']] }],
+      },
+    });
+  });
 });

@@ -9,6 +9,7 @@ import {
   runSimpleNavigation,
   toNonEmptyString,
   toTabId,
+  waitForPageReady,
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import {
@@ -23,6 +24,10 @@ const APP_ID = 'google_sheets';
 const SHEETS_HOME_URL = 'https://docs.google.com/spreadsheets/u/0/';
 const METHOD_CATALOG = GOOGLE_WORKSPACE_API_SPEC as unknown as GoogleWorkspaceMethodCatalog;
 const OAUTH_RECOVERY_REASONS = new Set(['google_oauth_required', 'google_scope_missing']);
+const INLINE_READ_ACTIONS = new Set([
+  'sheets.spreadsheets.values.get',
+  'sheets.spreadsheets.values.batchGet',
+]);
 const DEFAULT_OAUTH_RECOVERY_WAIT_MS = 120_000;
 const DEFAULT_OAUTH_RECOVERY_POLL_MS = 3_000;
 const MAX_OAUTH_RECOVERY_WAIT_MS = 600_000;
@@ -39,6 +44,23 @@ const toDataRecord = (value: unknown): Record<string, unknown> | undefined => {
 
 const hasRecordEntries = (value: Record<string, unknown> | undefined): boolean =>
   Boolean(value) && Object.keys(value!).length > 0;
+
+const extractInlineReadPayload = (apiData: unknown): Record<string, unknown> => {
+  const payload = toDataRecord(apiData) || {};
+  const response = toDataRecord(payload.response) || {};
+  const extracted: Record<string, unknown> = {};
+
+  for (const key of ['spreadsheetId', 'range', 'majorDimension', 'values', 'valueRanges']) {
+    if (response[key] !== undefined) {
+      extracted[key] = response[key];
+    }
+  }
+
+  return {
+    ...extracted,
+    api: payload,
+  };
+};
 
 const readBoundedMs = (
   input: Record<string, unknown>,
@@ -330,27 +352,23 @@ const openSpreadsheetView = async (params: {
     45_000
   );
 
-  const nextTarget = {
+  let nextTarget = {
     tabId: toTabId(navigationResult?.tabId) ?? params.target.tabId,
     appId: toNonEmptyString(navigationResult?.appId) || params.target.appId || params.appId,
   };
   await maybeSleep(params.runtime, params.waitMs);
-  const page = await browserCall(
+  const ready = await waitForPageReady(
     params.runtime,
-    'execute_javascript',
-    {
-      ...(nextTarget.tabId !== undefined ? { tabId: nextTarget.tabId } : {}),
-      code: `(() => ({ url: String(location.href || ''), title: String(document.title || '') }))()`,
-      timeout: 8000,
-    },
-    `${params.reasonPrefix}: read page info`,
+    nextTarget,
+    params.reasonPrefix,
+    params.url,
     20_000
-  ).catch(() => ({}));
-  const parsedPage = isObjectRecord(page)
-    ? page
-    : isObjectRecord(page?.result)
-      ? (page.result as Record<string, unknown>)
-      : {};
+  );
+  nextTarget = {
+    tabId: ready.target.tabId,
+    appId: ready.target.appId || nextTarget.appId,
+  };
+  const parsedPage = ready.page;
   const pageUrl =
     toNonEmptyString(parsedPage?.url) || toNonEmptyString(navigationResult?.url) || params.url;
   const pageTitle =
@@ -442,6 +460,25 @@ export const runToolAction = async (
   const spreadsheetId = resolveSpreadsheetId(context.input, apiResult.data);
   const viewUrl = spreadsheetId ? toSpreadsheetUrl(spreadsheetId) : SHEETS_HOME_URL;
 
+  if (INLINE_READ_ACTIONS.has(context.action)) {
+    return buildSuccessResult(context, APP_ID, target, {
+      ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
+      url: viewUrl,
+      data: {
+        openedVia: 'google_workspace_api',
+        liveViewUrl: viewUrl,
+        ...extractInlineReadPayload(apiResult.data),
+        spreadsheetId: spreadsheetId || null,
+        browserResult: {
+          tabId: target.tabId !== undefined ? String(target.tabId) : '',
+          title: null,
+          url: viewUrl,
+          screenshotPath: null,
+        },
+      },
+    });
+  }
+
   try {
     const step =
       context.action === SHEET_CREATE_ACTION
@@ -522,7 +559,6 @@ export const runToolAction = async (
   } catch (error) {
     return buildSuccessResult(context, APP_ID, target, {
       ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
-      needsUserAction: true,
       reason: 'sheets_live_view_failed',
       debugHint:
         error instanceof Error
@@ -532,6 +568,12 @@ export const runToolAction = async (
         api: apiResult.data,
         liveViewUrl: viewUrl,
         spreadsheetId: spreadsheetId || null,
+        browserResult: {
+          tabId: target.tabId !== undefined ? String(target.tabId) : '',
+          title: null,
+          url: viewUrl,
+          screenshotPath: null,
+        },
       },
     });
   }

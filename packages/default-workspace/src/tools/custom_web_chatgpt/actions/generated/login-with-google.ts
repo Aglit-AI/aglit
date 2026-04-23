@@ -4,6 +4,7 @@ import {
   clickVisibleGoogleSignInControl,
   resolveGooglePassword,
   resolvePreferredGoogleEmail,
+  waitForScriptableTargetPage,
 } from '../../../shared/google-login-auto';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
@@ -15,6 +16,11 @@ const COMPOSER_SELECTORS = [
   'div[contenteditable="true"][role="textbox"]',
   'form textarea',
   'main form [contenteditable="true"][role="textbox"]',
+];
+const LOGGED_OUT_HINT_PATTERNS = [
+  /by messaging chatgpt, an ai chatbot, you agree to our terms/i,
+  /\byou(?:'|’)ll need to be logged in to chatgpt\b/i,
+  /\b(log in|sign up)\b/i,
 ];
 
 type Target = { tabId?: string | number; windowId?: string };
@@ -35,6 +41,12 @@ const toTabId = (value: unknown): string | number | undefined => {
 const toWindowId = (value: unknown): string | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
   return toNonEmptyString(value);
+};
+
+const normalizeContinueUrl = (value: unknown): string => {
+  const text = toNonEmptyString(value);
+  if (text && /^https?:\/\//i.test(text)) return text;
+  return BASE_URL;
 };
 
 const toTargetArgs = (target: Target): Record<string, unknown> => {
@@ -114,6 +126,77 @@ const hasVisibleComposerViaDomQuery = async (
   return false;
 };
 
+const isChatGptAppHost = (value: unknown): boolean => {
+  const text = toNonEmptyString(value);
+  if (!text) return false;
+  try {
+    const host = new URL(text).hostname.toLowerCase();
+    return host.includes('chatgpt.com') || host.includes('chat.openai.com');
+  } catch {
+    return false;
+  }
+};
+
+const readCurrentUrl = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<string | undefined> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: 'window.location.href',
+      timeout: 6_000,
+    },
+    `${reasonPrefix}: read current url`,
+    12_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return (
+    toNonEmptyString(result.url) ||
+    toNonEmptyString(result.currentUrl) ||
+    toNonEmptyString(result.href) ||
+    (typeof payload.returnValue === 'string' ? toNonEmptyString(payload.returnValue) : undefined) ||
+    (typeof payload.result === 'string' ? toNonEmptyString(payload.result) : undefined)
+  );
+};
+
+const isReadyForChatGptLoginFlow = async (
+  target: Target,
+  reasonPrefix: string
+): Promise<boolean> => {
+  const currentUrl = (await readCurrentUrl(target, reasonPrefix)) || '';
+  return isChatGptAppHost(currentUrl);
+};
+
+const pageShowsLoggedOutWall = async (target: Target, reasonPrefix: string): Promise<boolean> => {
+  const payload = await browserCall(
+    'execute_javascript',
+    {
+      ...toTargetArgs(target),
+      code: String.raw`(() => {
+        const text = String(document.body?.innerText || document.body?.textContent || '').slice(0, 4000);
+        return {
+          loginWallVisible:
+            /by messaging chatgpt, an ai chatbot, you agree to our terms/i.test(text) ||
+            /\byou(?:'|’)ll need to be logged in to chatgpt\b/i.test(text)
+        };
+      })()`,
+      timeout: 6_000,
+    },
+    `${reasonPrefix}: detect logged out wall`,
+    12_000
+  ).catch(() => ({}) as Record<string, unknown>);
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  return result.loginWallVisible === true;
+};
+
 const isLoggedIn = async (target: Target, reasonPrefix: string): Promise<boolean> => {
   const payload = await browserCall(
     'execute_javascript',
@@ -121,6 +204,7 @@ const isLoggedIn = async (target: Target, reasonPrefix: string): Promise<boolean
       ...toTargetArgs(target),
       code: String.raw`(() => {
         const selectors = ${JSON.stringify(COMPOSER_SELECTORS)};
+        const loggedOutHints = ${JSON.stringify(LOGGED_OUT_HINT_PATTERNS.map(pattern => pattern.source))};
         const isVisible = (el) => {
           try {
             const rect = el.getBoundingClientRect();
@@ -130,13 +214,42 @@ const isLoggedIn = async (target: Target, reasonPrefix: string): Promise<boolean
             return true;
           }
         };
+        const bodyText = String(document.body?.innerText || document.body?.textContent || '').slice(0, 4000);
+        const loginWallVisible =
+          loggedOutHints.some((source) => {
+            try {
+              return new RegExp(source, 'i').test(bodyText);
+            } catch {
+              return false;
+            }
+          }) ||
+          Array.from(document.querySelectorAll('a, button')).some((node) => {
+            if (!(node instanceof HTMLElement) || !isVisible(node)) return false;
+            const label = String(
+              node.getAttribute('aria-label') ||
+                node.getAttribute('title') ||
+                node.textContent ||
+                ''
+            ).trim();
+            return /^(log in|sign up)$/i.test(label);
+          });
+        const accountMenuVisible = Array.from(
+          document.querySelectorAll(
+            '[aria-label*="account" i], [aria-label*="profile" i], [data-testid*="user-menu" i], [data-testid*="account" i]'
+          )
+        ).some((node) => node instanceof HTMLElement && isVisible(node));
         for (const selector of selectors) {
           const nodes = Array.from(document.querySelectorAll(selector));
           if (nodes.some((node) => node instanceof HTMLElement && isVisible(node))) {
-            return { loggedIn: true };
+            return {
+              loggedIn: !loginWallVisible || accountMenuVisible,
+              loginWallVisible,
+              accountMenuVisible,
+              bodyText,
+            };
           }
         }
-        return { loggedIn: false };
+        return { loggedIn: false, loginWallVisible, accountMenuVisible, bodyText };
       })()`,
       timeout: 6_000,
     },
@@ -148,10 +261,16 @@ const isLoggedIn = async (target: Target, reasonPrefix: string): Promise<boolean
     (payload.returnValue as Record<string, unknown>) ||
     (payload.result as Record<string, unknown>) ||
     payload;
-  if (result.loggedIn === true) {
+  if (result.loggedIn === true && result.loginWallVisible !== true) {
     return true;
   }
-  return hasVisibleComposerViaDomQuery(target, reasonPrefix);
+  if (result.loginWallVisible === true) {
+    return false;
+  }
+  if (!(await hasVisibleComposerViaDomQuery(target, reasonPrefix))) {
+    return false;
+  }
+  return !(await pageShowsLoggedOutWall(target, reasonPrefix));
 };
 
 const targetToResult = (
@@ -168,6 +287,7 @@ export const runLoginWithGoogleAction = async (
   const reasonPrefix = `${context.toolId}:${context.action}`;
   const preferredEmail = resolvePreferredGoogleEmail(context.input.googleEmail, 'CHATGPT');
   const googlePassword = resolveGooglePassword(context.input.googlePassword, 'CHATGPT');
+  const continueUrl = normalizeContinueUrl(context.input.continueUrl);
   const loginTimeoutMs =
     typeof context.input.loginTimeoutMs === 'number' &&
     Number.isFinite(context.input.loginTimeoutMs)
@@ -181,24 +301,23 @@ export const runLoginWithGoogleAction = async (
   if (target.tabId === undefined) target.windowId = undefined;
 
   target = await ensureTab(target, BASE_URL, reasonPrefix);
+  target = await waitForScriptableTargetPage(
+    browserCall,
+    target,
+    toTargetArgs,
+    reasonPrefix,
+    20_000,
+    BASE_URL
+  );
   await sleep(700);
-  const loggedIn = await isLoggedIn(target, reasonPrefix);
-
-  if (loggedIn) {
-    return {
-      response: `ChatGPT login is ready (account ${preferredEmail}).`,
-      attachments: [],
-      ...targetToResult(target),
-    };
-  }
 
   const autoLogin = await autoCompleteGoogleSignIn({
     browserCall,
     target,
     toTargetArgs,
     reasonPrefix,
-    continueUrl: BASE_URL,
-    isReady: isLoggedIn,
+    continueUrl,
+    isReady: isReadyForChatGptLoginFlow,
     clickGoogleSignIn: (currentTarget, currentReasonPrefix) =>
       clickVisibleGoogleSignInControl(
         browserCall,
@@ -206,6 +325,7 @@ export const runLoginWithGoogleAction = async (
         toTargetArgs,
         currentReasonPrefix
       ),
+    preferDirectAccountChooser: false,
     login: {
       preferredEmail,
       password: googlePassword,
@@ -213,8 +333,18 @@ export const runLoginWithGoogleAction = async (
     },
   });
   target = autoLogin.target;
+  target = await ensureTab(target, continueUrl, `${reasonPrefix}: resume after google login`);
+  target = await waitForScriptableTargetPage(
+    browserCall,
+    target,
+    toTargetArgs,
+    `${reasonPrefix}: resume after google login`,
+    20_000,
+    continueUrl
+  );
+  await sleep(900);
 
-  if (autoLogin.ready) {
+  if (await isReadyForChatGptLoginFlow(target, reasonPrefix)) {
     const accountSuffix = autoLogin.selectedEmail ? ` (account ${autoLogin.selectedEmail})` : '';
     return {
       response: `ChatGPT login is ready${accountSuffix}.`,
@@ -247,8 +377,8 @@ export const runLoginWithGoogleAction = async (
 
   return {
     response:
-      autoLogin.loginHostSeen || autoLogin.reason === 'google_login_timeout'
-        ? `ChatGPT Google login is in progress for ${preferredEmail}. Complete any remaining sign-in step in that tab, then retry.`
+      autoLogin.loginHostSeen || autoLogin.reason === 'google_login_timeout' || autoLogin.ready
+        ? `ChatGPT Google login did not land on a fully authenticated app session for ${preferredEmail}. Continue any remaining sign-in/account-selection step in that tab, then retry.`
         : `Open ChatGPT sign-in and continue with Google using ${preferredEmail}, then retry.`,
     attachments: [],
     error: 'not_logged_in',

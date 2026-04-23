@@ -3,6 +3,16 @@ type Target = {
   windowId?: string;
 };
 
+type BrowserTabLike = {
+  tabId?: unknown;
+  id?: unknown;
+  url?: unknown;
+  windowId?: unknown;
+  window?: unknown;
+  isActive?: unknown;
+  active?: unknown;
+};
+
 type BrowserCall = (
   action: string,
   args: Record<string, unknown>,
@@ -22,6 +32,7 @@ type AuthProbe = {
   hasEmailInput: boolean;
   hasPasswordInput: boolean;
   challengeDetected: boolean;
+  authSuccessDetected: boolean;
 };
 
 type AutoLoginOptions = {
@@ -48,6 +59,7 @@ export const DEFAULT_DEMO_GOOGLE_EMAIL = 'allen@aglit.ai';
 
 const GOOGLE_ACCOUNT_CHOOSER_BASE = 'https://accounts.google.com/AccountChooser';
 const POLL_INTERVAL_MS = 1000;
+const SCRIPTABLE_PAGE_PROTOCOL_RE = /^https?:\/\//i;
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -68,6 +80,89 @@ const parseScriptPayload = (payload: Record<string, unknown>): Record<string, un
   ((payload.returnValue as Record<string, unknown>) ||
     (payload.result as Record<string, unknown>) ||
     payload) as Record<string, unknown>;
+
+const normalizeUrl = (value: unknown): string | undefined => {
+  const text = toNonEmptyString(value);
+  return text ? text.trim() : undefined;
+};
+
+const urlHost = (value: unknown): string | undefined => {
+  const normalized = normalizeUrl(value);
+  if (!normalized) return undefined;
+  try {
+    return new URL(normalized).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+};
+
+const isScriptablePageUrl = (value: unknown): boolean => {
+  const url = normalizeUrl(value);
+  return Boolean(url && SCRIPTABLE_PAGE_PROTOCOL_RE.test(url));
+};
+
+const tabWindowId = (value: BrowserTabLike): string | undefined =>
+  toNonEmptyString(value.windowId) ?? toNonEmptyString(value.window);
+
+const tabIdentifier = (value: BrowserTabLike): string | number | undefined =>
+  toTabId(value.tabId ?? value.id);
+
+const tabIsActive = (value: BrowserTabLike): boolean =>
+  value.isActive === true || value.active === true;
+
+const hostMatches = (tab: BrowserTabLike, preferredHost?: string): boolean => {
+  if (!preferredHost) return false;
+  const host = urlHost(tab.url);
+  if (!host) return false;
+  return host === preferredHost || host.endsWith(`.${preferredHost}`);
+};
+
+export const pickScriptableTab = (
+  tabs: BrowserTabLike[],
+  currentTarget: Target,
+  preferredUrl?: string
+): Target => {
+  const preferredHost = urlHost(preferredUrl);
+  const currentWindowId = currentTarget.windowId;
+  const exactTab =
+    currentTarget.tabId !== undefined
+      ? tabs.find(entry => {
+          const entryTabId = tabIdentifier(entry);
+          return entryTabId !== undefined && String(entryTabId) === String(currentTarget.tabId);
+        })
+      : undefined;
+
+  const matchingHostTabs = tabs.filter(
+    entry => isScriptablePageUrl(entry.url) && hostMatches(entry, preferredHost)
+  );
+  const matchingWindowTabs = tabs.filter(
+    entry =>
+      isScriptablePageUrl(entry.url) && currentWindowId && tabWindowId(entry) === currentWindowId
+  );
+  const activeScriptableTab = tabs.find(
+    entry => isScriptablePageUrl(entry.url) && tabIsActive(entry)
+  );
+  const fallbackScriptableTab = tabs.find(entry => isScriptablePageUrl(entry.url));
+
+  const chosenTab =
+    exactTab ??
+    matchingHostTabs.find(tabIsActive) ??
+    matchingHostTabs[0] ??
+    matchingWindowTabs.find(tabIsActive) ??
+    matchingWindowTabs[0] ??
+    (currentTarget.tabId === undefined ? activeScriptableTab : undefined) ??
+    (currentTarget.tabId === undefined ? fallbackScriptableTab : undefined);
+
+  if (!chosenTab) {
+    return currentTarget;
+  }
+
+  const chosenTabId = tabIdentifier(chosenTab);
+  return {
+    tabId: chosenTabId ?? currentTarget.tabId,
+    windowId: tabWindowId(chosenTab) ?? currentTarget.windowId,
+  };
+};
 
 export const resolvePreferredGoogleEmail = (
   inputValue: unknown,
@@ -142,6 +237,49 @@ export const clickVisibleGoogleSignInControl = async (
   return parseScriptPayload(payload).clicked === true;
 };
 
+export const waitForScriptableTargetPage = async (
+  browserCall: BrowserCall,
+  target: Target,
+  toTargetArgs: (target: Target) => Record<string, unknown>,
+  reasonPrefix: string,
+  timeoutMs = 20_000,
+  preferredUrl?: string
+): Promise<Target> => {
+  const startedAt = Date.now();
+  let currentTarget = target;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const payload = await browserCall(
+      'list_tabs',
+      {
+        ...toTargetArgs(currentTarget),
+        includeAllWindows: true,
+      },
+      `${reasonPrefix}: wait for scriptable tab`,
+      Math.min(timeoutMs, 20_000)
+    ).catch(() => ({}) as Record<string, unknown>);
+
+    const parsed = parseScriptPayload(payload);
+    const tabs = Array.isArray(parsed.tabs) ? (parsed.tabs as BrowserTabLike[]) : [];
+    currentTarget = pickScriptableTab(tabs, currentTarget, preferredUrl);
+    const chosenTab =
+      currentTarget.tabId !== undefined
+        ? tabs.find(entry => {
+            const entryTabId = tabIdentifier(entry);
+            return entryTabId !== undefined && String(entryTabId) === String(currentTarget.tabId);
+          })
+        : undefined;
+
+    if (isScriptablePageUrl(chosenTab?.url)) {
+      return currentTarget;
+    }
+
+    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+  }
+
+  return currentTarget;
+};
+
 const openGoogleAccountChooser = async (
   browserCall: BrowserCall,
   target: Target,
@@ -161,6 +299,37 @@ const openGoogleAccountChooser = async (
     },
     `${reasonPrefix}: open google chooser`,
     35000
+  );
+
+  const parsed = parseScriptPayload(payload);
+  return {
+    tabId: toTabId(parsed.targetTabId ?? parsed.tabId ?? parsed.tab) ?? target.tabId,
+    windowId:
+      toNonEmptyString(parsed.targetWindowId) ||
+      toNonEmptyString(parsed.windowId) ||
+      toNonEmptyString(parsed.window) ||
+      target.windowId,
+  };
+};
+
+const navigateTarget = async (
+  browserCall: BrowserCall,
+  target: Target,
+  toTargetArgs: (target: Target) => Record<string, unknown>,
+  url: string,
+  reasonPrefix: string
+): Promise<Target> => {
+  const payload = await browserCall(
+    'navigate',
+    {
+      ...toTargetArgs(target),
+      url,
+      openInBackground: true,
+      background: true,
+      active: false,
+    },
+    `${reasonPrefix}: navigate target`,
+    35_000
   );
 
   const parsed = parseScriptPayload(payload);
@@ -227,7 +396,7 @@ const readAuthProbe = async (
         );
         const challengePatterns = [
           'verify it',
-          'verify it\\'s you',
+          "verify it's you",
           '2-step verification',
           'two-step verification',
           'confirm your recovery email',
@@ -236,6 +405,13 @@ const readAuthProbe = async (
           'try another way'
         ];
         const challengeDetected = challengePatterns.some((pattern) => bodyText.includes(pattern));
+        const title = normalize(document.title || '');
+        const authSuccessDetected =
+          title.includes('authentication successful') ||
+          bodyText.includes('authentication successful') ||
+          bodyText.includes('complete authentication in the desktop app') ||
+          bodyText.includes('close this window and return to the app') ||
+          Boolean(window.localStorage?.getItem?.('oauth_success'));
         const hasChooserOptions = chooserEmails.length > 0 || chooserNodes.length > 0;
         return {
           host,
@@ -244,7 +420,8 @@ const readAuthProbe = async (
           chooserEmails,
           hasEmailInput,
           hasPasswordInput,
-          challengeDetected
+          challengeDetected,
+          authSuccessDetected
         };
       })()`,
       timeout: 10000,
@@ -268,6 +445,7 @@ const readAuthProbe = async (
     hasEmailInput: parsed.hasEmailInput === true,
     hasPasswordInput: parsed.hasPasswordInput === true,
     challengeDetected: parsed.challengeDetected === true,
+    authSuccessDetected: parsed.authSuccessDetected === true,
   };
 };
 
@@ -510,6 +688,7 @@ export const autoCompleteGoogleSignIn = async (options: {
   continueUrl: string;
   isReady: ReadyCheck;
   clickGoogleSignIn?: ClickGoogleSignIn;
+  preferDirectAccountChooser?: boolean;
   login: AutoLoginOptions;
 }): Promise<AutoGoogleLoginOutcome> => {
   const {
@@ -519,6 +698,7 @@ export const autoCompleteGoogleSignIn = async (options: {
     continueUrl,
     isReady,
     clickGoogleSignIn,
+    preferDirectAccountChooser = false,
     login,
   } = options;
   let target = options.target;
@@ -527,7 +707,25 @@ export const autoCompleteGoogleSignIn = async (options: {
   let loginHostSeen = false;
   const startedAt = Date.now();
 
-  if (clickGoogleSignIn) {
+  if (preferDirectAccountChooser) {
+    target = await openGoogleAccountChooser(
+      browserCall,
+      target,
+      toTargetArgs,
+      continueUrl,
+      reasonPrefix
+    );
+    target = await waitForScriptableTargetPage(
+      browserCall,
+      target,
+      toTargetArgs,
+      reasonPrefix,
+      20_000,
+      continueUrl
+    );
+    openedChooser = true;
+    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+  } else if (clickGoogleSignIn) {
     await clickGoogleSignIn(target, reasonPrefix).catch(() => false);
   }
 
@@ -545,6 +743,20 @@ export const autoCompleteGoogleSignIn = async (options: {
     const onGoogleHost = probe.host.includes('accounts.google.com');
     if (onGoogleHost) loginHostSeen = true;
 
+    if (probe.authSuccessDetected) {
+      target = await navigateTarget(browserCall, target, toTargetArgs, continueUrl, reasonPrefix);
+      target = await waitForScriptableTargetPage(
+        browserCall,
+        target,
+        toTargetArgs,
+        reasonPrefix,
+        20_000,
+        continueUrl
+      );
+      await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+      continue;
+    }
+
     if (
       !onGoogleHost &&
       !probe.hasEmailInput &&
@@ -558,6 +770,14 @@ export const autoCompleteGoogleSignIn = async (options: {
         toTargetArgs,
         continueUrl,
         reasonPrefix
+      );
+      target = await waitForScriptableTargetPage(
+        browserCall,
+        target,
+        toTargetArgs,
+        reasonPrefix,
+        20_000,
+        continueUrl
       );
       openedChooser = true;
       await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));

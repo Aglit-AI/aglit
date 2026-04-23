@@ -21,6 +21,7 @@ import { resolveGoogleAccessToken } from '../shared/google-workspace-api';
 const TOOL_ID = 'custom_web_google_sheets';
 const APP_ID = 'google_sheets';
 const CUSTOM_INSERT_IMAGE_ACTION = 'custom_web_google_sheets.insert_image';
+const CUSTOM_SHARE_SHEET_ACTION = 'custom_web_google_sheets.share_sheet';
 const ACTION_ALIASES: Record<string, string> = {
   create_sheet: 'sheets.spreadsheets.create',
   update_sheet: 'sheets.spreadsheets.batchUpdate',
@@ -43,6 +44,11 @@ const ACTION_ALIASES: Record<string, string> = {
   update_values: 'sheets.spreadsheets.values.update',
   insert_image: CUSTOM_INSERT_IMAGE_ACTION,
   insert_image_in_cell: CUSTOM_INSERT_IMAGE_ACTION,
+  share_sheet: CUSTOM_SHARE_SHEET_ACTION,
+  share_spreadsheet: CUSTOM_SHARE_SHEET_ACTION,
+  set_sharing: CUSTOM_SHARE_SHEET_ACTION,
+  set_permissions: CUSTOM_SHARE_SHEET_ACTION,
+  make_public: CUSTOM_SHARE_SHEET_ACTION,
   sheet_batch_update: 'sheets.spreadsheets.batchUpdate',
   sheet_create: 'sheets.spreadsheets.create',
   'spreadsheets.batchUpdate': 'sheets.spreadsheets.batchUpdate',
@@ -68,9 +74,11 @@ const ACTION_ALIASES: Record<string, string> = {
   sheet_insert_image: CUSTOM_INSERT_IMAGE_ACTION,
   sheet_insert_image_in_cell: CUSTOM_INSERT_IMAGE_ACTION,
   insert_evidence_image: CUSTOM_INSERT_IMAGE_ACTION,
+  spreadsheet_share: CUSTOM_SHARE_SHEET_ACTION,
 };
 
 const DRIVE_UPLOAD_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
+const DRIVE_PERMISSION_SCOPES = ['https://www.googleapis.com/auth/drive'];
 const SHEETS_WRITE_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'];
 const SHEETS_VERIFY_SCOPES = ['https://www.googleapis.com/auth/spreadsheets.readonly'];
 const DEFAULT_IMAGE_COLUMN_WIDTH_PX = 340;
@@ -110,6 +118,11 @@ const resolveSpreadsheetId = (input: Record<string, unknown>): string => {
   return match?.[1] ?? '';
 };
 
+const resolveSpreadsheetUrl = (input: Record<string, unknown>): string => {
+  const body = resolveNestedBody(input);
+  return pickString(input.url, body.url);
+};
+
 const resolveRange = (input: Record<string, unknown>): string => {
   const pathParams = resolveNestedPathParams(input);
   const body = resolveNestedBody(input);
@@ -135,6 +148,97 @@ const resolveImageName = (input: Record<string, unknown>, fallbackPath: string):
   const basename = fallbackPath ? path.basename(fallbackPath) : '';
   if (basename) return basename;
   return `sheet-image-${Date.now()}.png`;
+};
+
+const normalizeDrivePermissionRole = (value: unknown): 'reader' | 'commenter' | 'writer' => {
+  const normalized = toNonEmptyString(value).toLowerCase();
+  if (normalized === 'writer' || normalized === 'editor') return 'writer';
+  if (normalized === 'commenter' || normalized === 'comment') return 'commenter';
+  return 'reader';
+};
+
+const normalizeDrivePermissionType = (value: unknown): 'anyone' | 'user' | 'group' | 'domain' => {
+  const normalized = toNonEmptyString(value).toLowerCase();
+  if (normalized === 'user') return 'user';
+  if (normalized === 'group') return 'group';
+  if (normalized === 'domain') return 'domain';
+  return 'anyone';
+};
+
+const resolveBooleanInput = (...values: unknown[]): boolean | undefined => {
+  for (const value of values) {
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+      if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+    }
+  }
+  return undefined;
+};
+
+const createSpreadsheetPermission = async (params: {
+  accessToken: string;
+  spreadsheetId: string;
+  role: 'reader' | 'commenter' | 'writer';
+  type: 'anyone' | 'user' | 'group' | 'domain';
+  allowFileDiscovery: boolean;
+  emailAddress?: string;
+  domain?: string;
+  sendNotificationEmail?: boolean;
+  emailMessage?: string;
+}): Promise<Record<string, unknown>> => {
+  const query = new URLSearchParams({ supportsAllDrives: 'true' });
+  if (
+    typeof params.sendNotificationEmail === 'boolean' &&
+    (params.type === 'user' || params.type === 'group')
+  ) {
+    query.set('sendNotificationEmail', String(params.sendNotificationEmail));
+  }
+  if (toNonEmptyString(params.emailMessage)) {
+    query.set('emailMessage', toNonEmptyString(params.emailMessage));
+  }
+
+  const payload: Record<string, unknown> = {
+    role: params.role,
+    type: params.type,
+  };
+  if (params.type === 'anyone' || params.type === 'domain') {
+    payload.allowFileDiscovery = params.allowFileDiscovery;
+  }
+  if (params.type === 'user' || params.type === 'group') {
+    if (!toNonEmptyString(params.emailAddress)) {
+      throw new Error(`share_sheet requires emailAddress when type is ${params.type}.`);
+    }
+    payload.emailAddress = toNonEmptyString(params.emailAddress);
+  }
+  if (params.type === 'domain') {
+    if (!toNonEmptyString(params.domain)) {
+      throw new Error('share_sheet requires domain when type is domain.');
+    }
+    payload.domain = toNonEmptyString(params.domain);
+  }
+
+  const response = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(params.spreadsheetId)}/permissions?${query.toString()}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+
+  const responsePayload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new Error(
+      `Google Drive spreadsheet sharing failed (${response.status}): ${JSON.stringify(responsePayload).slice(0, 500)}`
+    );
+  }
+
+  return responsePayload;
 };
 
 const detectMimeType = (filePath: string): string => {
@@ -857,6 +961,89 @@ const handleInsertImageAction = async (
   };
 };
 
+const handleShareSheetAction = async (
+  rawInput: Record<string, unknown>
+): Promise<Record<string, unknown>> => {
+  const spreadsheetId = resolveSpreadsheetId(rawInput);
+  if (!spreadsheetId) {
+    throw new Error('share_sheet requires spreadsheetId (or a Google Sheets URL).');
+  }
+
+  const body = resolveNestedBody(rawInput);
+  const role = normalizeDrivePermissionRole(rawInput.role ?? body.role);
+  const type = normalizeDrivePermissionType(rawInput.type ?? body.type);
+  const allowFileDiscovery =
+    resolveBooleanInput(
+      rawInput.allowFileDiscovery,
+      body.allowFileDiscovery,
+      rawInput.discoverable,
+      body.discoverable
+    ) ?? false;
+  const emailAddress = pickString(rawInput.emailAddress, body.emailAddress);
+  const domain = pickString(rawInput.domain, body.domain);
+  const sendNotificationEmail = resolveBooleanInput(
+    rawInput.sendNotificationEmail,
+    body.sendNotificationEmail
+  );
+  const emailMessage = pickString(rawInput.emailMessage, body.emailMessage);
+
+  const token = await resolveGoogleAccessToken({
+    input: rawInput,
+    requiredScopes: DRIVE_PERMISSION_SCOPES,
+  });
+  if (!token.ok) {
+    throw new Error(token.message);
+  }
+
+  const permission = await createSpreadsheetPermission({
+    accessToken: token.accessToken,
+    spreadsheetId,
+    role,
+    type,
+    allowFileDiscovery,
+    emailAddress,
+    domain,
+    sendNotificationEmail,
+    emailMessage,
+  });
+
+  const getHandler = GENERATED_ACTION_HANDLERS['sheets.spreadsheets.get'];
+  const getResult = await getHandler({
+    toolId: TOOL_ID,
+    action: 'sheets.spreadsheets.get',
+    input: {
+      action: 'sheets.spreadsheets.get',
+      pathParams: { spreadsheetId },
+    },
+  });
+  const getData = isObjectRecord((getResult as Record<string, unknown>).data)
+    ? ((getResult as Record<string, unknown>).data as Record<string, unknown>)
+    : {};
+  const browserResult = isObjectRecord(getData.browserResult)
+    ? (getData.browserResult as Record<string, unknown>)
+    : {};
+
+  return {
+    success: true,
+    action: CUSTOM_SHARE_SHEET_ACTION,
+    status: 200,
+    appId: APP_ID,
+    data: {
+      spreadsheetId,
+      spreadsheetUrl: pickString(resolveSpreadsheetUrl(rawInput), browserResult.url),
+      permissionId: pickString(permission.id),
+      permissionType: type,
+      permissionRole: role,
+      allowFileDiscovery,
+      emailAddress,
+      domain,
+      accountEmail: token.accountEmail,
+      browserResult,
+      permission,
+    },
+  };
+};
+
 const parseAction = (input: Record<string, unknown>): string => {
   const value = input.action;
   return typeof value === 'string' ? value.trim() : '';
@@ -877,6 +1064,15 @@ const main = async () => {
     canonicalAction = ACTION_ALIASES[action] ?? action;
     if (canonicalAction === CUSTOM_INSERT_IMAGE_ACTION) {
       const output = await handleInsertImageAction(rawInput);
+      emitAndExit({
+        ...(output as Record<string, unknown>),
+        action,
+        canonicalAction,
+      });
+      return;
+    }
+    if (canonicalAction === CUSTOM_SHARE_SHEET_ACTION) {
+      const output = await handleShareSheetAction(rawInput);
       emitAndExit({
         ...(output as Record<string, unknown>),
         action,

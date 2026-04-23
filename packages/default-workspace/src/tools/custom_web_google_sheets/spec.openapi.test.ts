@@ -34,6 +34,7 @@ describe('custom_web_google_sheets spec', () => {
         'batch_update_values',
         'update_values',
         'insert_image',
+        'share_sheet',
       ])
     );
     expect(spec?.['x-aglit-action-contract-source']).toBe('google-discovery');
@@ -51,6 +52,7 @@ describe('custom_web_google_sheets spec', () => {
     expect(actionPresentation?.batch_update_values?.actionLabel).toBe('Update Values');
     expect(actionPresentation?.update_values?.actionLabel).toBe('Update Values');
     expect(actionPresentation?.insert_image?.actionLabel).toBe('Insert Image');
+    expect(actionPresentation?.share_sheet?.actionLabel).toBe('Share Sheet');
     expect(actionPresentation?.search_sheet_metadata?.actionLabel).toBe('Search Sheet Metadata');
     expect(
       spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
@@ -62,6 +64,11 @@ describe('custom_web_google_sheets spec', () => {
         'x_aglit_ai_action_aliases'
       ]?.insert_image
     ).toBe('custom_web_google_sheets.insert_image');
+    expect(
+      spec?.components?.schemas?.GoogleSheetsWorkspaceApiInput?.properties?.action?.[
+        'x_aglit_ai_action_aliases'
+      ]?.share_sheet
+    ).toBe('custom_web_google_sheets.share_sheet');
   });
 
   it('exposes verbatim per-action path/body schema from discovery', () => {
@@ -75,6 +82,9 @@ describe('custom_web_google_sheets spec', () => {
     expect(updateInput?.properties?.body).toBeTruthy();
     expect(
       actionSchemas?.inputSchemasByAction?.['custom_web_google_sheets.insert_image']
+    ).toBeTruthy();
+    expect(
+      actionSchemas?.inputSchemasByAction?.['custom_web_google_sheets.share_sheet']
     ).toBeTruthy();
   });
 

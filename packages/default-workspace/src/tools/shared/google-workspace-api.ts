@@ -685,6 +685,30 @@ const appendQueryParams = (
   return { ok: true };
 };
 
+const extractInputQueryParams = (
+  input: Record<string, unknown>,
+  querySpec?: {
+    properties?: Record<string, unknown>;
+  }
+): Record<string, unknown> => {
+  const explicitQuery = isObjectRecord(input.query)
+    ? { ...(input.query as Record<string, unknown>) }
+    : {};
+
+  const allowedTopLevelKeys = Object.keys(querySpec?.properties || {});
+  if (allowedTopLevelKeys.length === 0) {
+    return explicitQuery;
+  }
+
+  for (const key of allowedTopLevelKeys) {
+    if (typeof explicitQuery[key] !== 'undefined') continue;
+    if (typeof input[key] === 'undefined') continue;
+    explicitQuery[key] = input[key];
+  }
+
+  return explicitQuery;
+};
+
 const readJsonResponse = async (response: Response): Promise<{ parsed: unknown; raw: string }> => {
   const raw = await response.text();
   const parsed = parseJsonMaybe(raw);
@@ -850,9 +874,7 @@ export const executeGoogleWorkspaceApiAction = async (params: {
   const inputPathParams = isObjectRecord(context.input.pathParams)
     ? context.input.pathParams
     : ({} as Record<string, unknown>);
-  const inputQueryParams = isObjectRecord(context.input.query)
-    ? context.input.query
-    : ({} as Record<string, unknown>);
+  const inputQueryParams = extractInputQueryParams(context.input, methodSpec.parameters?.query);
 
   const pathInterpolation = interpolatePathTemplate(
     toNonEmptyString(methodSpec.pathTemplate),

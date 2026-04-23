@@ -20,9 +20,11 @@ describe('custom_web_google_sheets spec', () => {
     expect(spec).toContain('"batch_update_values"');
     expect(spec).toContain('"update_values"');
     expect(spec).toContain('"insert_image"');
+    expect(spec).toContain('"share_sheet"');
     expect(spec).toContain('"create_sheet": "sheets.spreadsheets.create"');
     expect(spec).toContain('"update_values": "sheets.spreadsheets.values.update"');
     expect(spec).toContain('"insert_image": "custom_web_google_sheets.insert_image"');
+    expect(spec).toContain('"share_sheet": "custom_web_google_sheets.share_sheet"');
     expect(spec).not.toContain('"spreadsheets.values.update"');
   });
 
@@ -35,6 +37,8 @@ describe('custom_web_google_sheets spec', () => {
     expect(actionSchemas).toMatch(/"sheets\.spreadsheets\.values\.update"[\s\S]*?"body"/);
     expect(actionSchemas).toContain('"custom_web_google_sheets.insert_image"');
     expect(actionSchemas).toContain('"imagePath"');
+    expect(actionSchemas).toContain('"custom_web_google_sheets.share_sheet"');
+    expect(actionSchemas).toContain('"allowFileDiscovery"');
   });
 
   it('uses API-first implementation with live-view navigation output', () => {
@@ -42,6 +46,7 @@ describe('custom_web_google_sheets spec', () => {
 
     expect(source).toContain('executeGoogleWorkspaceApiAction');
     expect(source).toContain('liveViewUrl');
+    expect(source).not.toContain("needsUserAction: true,\n      reason: 'sheets_live_view_failed'");
   });
 
   it('does not include legacy row/chart actions in the entrypoint', () => {

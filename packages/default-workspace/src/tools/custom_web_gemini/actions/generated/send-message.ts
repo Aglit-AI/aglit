@@ -259,12 +259,14 @@ const readGeminiPageState = async (
 
   if (stateLooksIndeterminate) {
     const urlPayload = await browserCall(
-      'get_current_url',
+      'execute_javascript',
       {
         ...toTargetArgs(target),
+        code: 'window.location.href',
+        timeout: 6_000,
       },
       `${reasonPrefix}: current url fallback`,
-      8_000
+      12_000
     ).catch(() => ({}) as Record<string, unknown>);
     const urlResult =
       (urlPayload.returnValue as Record<string, unknown>) ||
@@ -274,6 +276,10 @@ const readGeminiPageState = async (
       toNonEmptyString(urlResult.url) ||
       toNonEmptyString(urlResult.currentUrl) ||
       toNonEmptyString(urlResult.href) ||
+      (typeof urlPayload.returnValue === 'string'
+        ? toNonEmptyString(urlPayload.returnValue)
+        : undefined) ||
+      (typeof urlPayload.result === 'string' ? toNonEmptyString(urlPayload.result) : undefined) ||
       '';
     if (fallbackUrl) {
       currentUrl = fallbackUrl;

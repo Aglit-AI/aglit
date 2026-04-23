@@ -4,6 +4,7 @@ import {
   clickVisibleGoogleSignInControl,
   resolveGooglePassword,
   resolvePreferredGoogleEmail,
+  waitForScriptableTargetPage,
 } from '../../../shared/google-login-auto';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
@@ -39,6 +40,12 @@ const toTabId = (value: unknown): string | number | undefined => {
 const toWindowId = (value: unknown): string | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
   return toNonEmptyString(value);
+};
+
+const normalizeContinueUrl = (value: unknown): string => {
+  const text = toNonEmptyString(value);
+  if (text && /^https?:\/\//i.test(text)) return text;
+  return BASE_URL;
 };
 
 const toTargetArgs = (target: Target): Record<string, unknown> => {
@@ -433,6 +440,7 @@ export const runLoginWithGoogleAction = async (
   const reasonPrefix = `${context.toolId}:${context.action}`;
   const preferredEmail = resolvePreferredGoogleEmail(context.input.googleEmail, 'GEMINI');
   const googlePassword = resolveGooglePassword(context.input.googlePassword, 'GEMINI');
+  const continueUrl = normalizeContinueUrl(context.input.continueUrl);
   const loginTimeoutMs =
     typeof context.input.loginTimeoutMs === 'number' &&
     Number.isFinite(context.input.loginTimeoutMs)
@@ -445,6 +453,14 @@ export const runLoginWithGoogleAction = async (
   if (target.tabId === undefined) target.windowId = undefined;
 
   target = await ensureTab(target, BASE_URL, reasonPrefix);
+  target = await waitForScriptableTargetPage(
+    browserCall,
+    target,
+    toTargetArgs,
+    reasonPrefix,
+    20_000,
+    BASE_URL
+  );
   await sleep(700);
   let state = await readGeminiPageState(target, reasonPrefix);
   if (state.hasRetryError) {
@@ -495,7 +511,7 @@ export const runLoginWithGoogleAction = async (
     target,
     toTargetArgs,
     reasonPrefix,
-    continueUrl: BASE_URL,
+    continueUrl,
     isReady: composerVisible,
     clickGoogleSignIn: (currentTarget, currentReasonPrefix) =>
       clickVisibleGoogleSignInControl(
@@ -504,6 +520,7 @@ export const runLoginWithGoogleAction = async (
         toTargetArgs,
         currentReasonPrefix
       ),
+    preferDirectAccountChooser: false,
     login: {
       preferredEmail,
       password: googlePassword,
@@ -512,6 +529,15 @@ export const runLoginWithGoogleAction = async (
   });
   target = autoLogin.target;
 
+  target = await ensureTab(target, continueUrl, `${reasonPrefix}: resume after google login`);
+  target = await waitForScriptableTargetPage(
+    browserCall,
+    target,
+    toTargetArgs,
+    `${reasonPrefix}: resume after google login`,
+    20_000,
+    continueUrl
+  );
   await sleep(900);
   state = await readGeminiPageState(target, reasonPrefix);
   if (state.hasRetryError || state.hasReadyCta) {

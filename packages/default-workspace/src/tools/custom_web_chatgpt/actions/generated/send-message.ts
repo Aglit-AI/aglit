@@ -32,6 +32,11 @@ const DEFAULT_RESULT_WAIT_MS = 180_000;
 const DEFAULT_SETTLE_WAIT_MS = 20_000;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 45_000;
 const DOWNLOAD_POLL_INTERVAL_MS = 1_000;
+const CHATGPT_LOGGED_OUT_PATTERNS = [
+  /\byou(?:'|’)ll need to be logged in to chatgpt\b/i,
+  /\byou need to be logged in to chatgpt\b/i,
+  /by messaging chatgpt, an ai chatbot, you agree to our terms/i,
+];
 
 type Target = { tabId?: string | number; windowId?: string };
 type ImageCandidate = {
@@ -93,6 +98,17 @@ const toTargetArgs = (target: Target): Record<string, unknown> => {
   return {};
 };
 
+const matchesChatGptHost = (value: unknown): boolean => {
+  const text = toNonEmptyString(value);
+  if (!text) return false;
+  try {
+    const host = new URL(text).hostname.toLowerCase();
+    return host.includes('chatgpt.com') || host.includes('chat.openai.com');
+  } catch {
+    return false;
+  }
+};
+
 const browserCall = async (
   action: string,
   args: Record<string, unknown>,
@@ -120,6 +136,31 @@ const extractTarget = (payload: Record<string, unknown>, fallback: Target): Targ
   return { tabId, windowId };
 };
 
+export const pickChatGptTabId = (
+  tabs: Array<Record<string, unknown>>,
+  fallback?: string | number
+): string | number | undefined => {
+  const exact = tabs.find(entry => {
+    const entryTabId = toTabId(entry.tabId ?? entry.id);
+    return (
+      fallback !== undefined && entryTabId !== undefined && String(entryTabId) === String(fallback)
+    );
+  });
+  if (exact && matchesChatGptHost(exact.url)) {
+    return toTabId(exact.tabId ?? exact.id);
+  }
+
+  const activeHostMatch = tabs.find(
+    entry => (entry.active === true || entry.isActive === true) && matchesChatGptHost(entry.url)
+  );
+  if (activeHostMatch) {
+    return toTabId(activeHostMatch.tabId ?? activeHostMatch.id);
+  }
+
+  const firstHostMatch = tabs.find(entry => matchesChatGptHost(entry.url));
+  return firstHostMatch ? toTabId(firstHostMatch.tabId ?? firstHostMatch.id) : undefined;
+};
+
 const ensureTab = async (target: Target, url: string, reasonPrefix: string): Promise<Target> => {
   const opened = await browserCall(
     'navigate',
@@ -135,8 +176,45 @@ const ensureTab = async (target: Target, url: string, reasonPrefix: string): Pro
   return extractTarget(opened, target);
 };
 
+const recoverChatGptTarget = async (target: Target, reasonPrefix: string): Promise<Target> => {
+  const payload = await browserCall(
+    'list_tabs',
+    {
+      ...toTargetArgs(target),
+      includeAllWindows: true,
+    },
+    `${reasonPrefix}: recover chatgpt tab`,
+    15_000
+  ).catch(() => ({}) as Record<string, unknown>);
+
+  const result =
+    (payload.returnValue as Record<string, unknown>) ||
+    (payload.result as Record<string, unknown>) ||
+    payload;
+  const tabs = Array.isArray(result.tabs)
+    ? result.tabs.filter((entry): entry is Record<string, unknown> =>
+        Boolean(entry && typeof entry === 'object')
+      )
+    : [];
+  const recoveredTabId = pickChatGptTabId(tabs, target.tabId);
+  if (recoveredTabId === undefined) {
+    return target;
+  }
+  const recoveredTab = tabs.find(entry => {
+    const entryTabId = toTabId(entry.tabId ?? entry.id);
+    return entryTabId !== undefined && String(entryTabId) === String(recoveredTabId);
+  });
+  return {
+    tabId: recoveredTabId,
+    windowId: toWindowId(recoveredTab?.windowId ?? recoveredTab?.window) ?? target.windowId,
+  };
+};
+
 const parsePrompt = (input: Record<string, unknown>): string =>
   toNonEmptyString(input.prompt) || toNonEmptyString(input.message) || '';
+
+const assistantTextShowsAuthBlock = (value: string): boolean =>
+  CHATGPT_LOGGED_OUT_PATTERNS.some(pattern => pattern.test(value));
 
 const getAttachmentCandidate = (entry: unknown): unknown => {
   if (!entry || typeof entry !== 'object') return entry;
@@ -187,12 +265,14 @@ const resolveChatGptHostState = async (
   reasonPrefix: string
 ): Promise<Pick<ComposerVisibilityState, 'requiresLogin' | 'indeterminate'>> => {
   const payload = await browserCall(
-    'get_current_url',
+    'execute_javascript',
     {
       ...toTargetArgs(target),
+      code: 'window.location.href',
+      timeout: 6_000,
     },
     `${reasonPrefix}: composer url fallback`,
-    8_000
+    12_000
   ).catch(() => ({}) as Record<string, unknown>);
   const result =
     (payload.returnValue as Record<string, unknown>) ||
@@ -202,6 +282,8 @@ const resolveChatGptHostState = async (
     toNonEmptyString(result.url) ||
     toNonEmptyString(result.currentUrl) ||
     toNonEmptyString(result.href) ||
+    (typeof payload.returnValue === 'string' ? toNonEmptyString(payload.returnValue) : undefined) ||
+    (typeof payload.result === 'string' ? toNonEmptyString(payload.result) : undefined) ||
     '';
   if (!currentUrl) {
     return { requiresLogin: false, indeterminate: true };
@@ -235,6 +317,7 @@ const composerVisible = async (
         if (host.includes('accounts.google.com') || host.includes('auth.openai.com') || !isChatHost) {
           return { ok: false, host, reason: 'not_on_chatgpt_app' };
         }
+        const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
         const selectors = ${JSON.stringify(COMPOSER_SELECTORS)};
         const visible = (el) => {
           try {
@@ -245,6 +328,23 @@ const composerVisible = async (
             return true;
           }
         };
+        const authControls = Array.from(
+          document.querySelectorAll('button, a[role="button"], [role="button"], a')
+        );
+        for (const node of authControls) {
+          if (!(node instanceof HTMLElement) || !visible(node)) continue;
+          const label = normalize(
+            String(node.getAttribute('aria-label') || '') +
+              ' ' +
+              String(node.getAttribute('title') || '') +
+              ' ' +
+              String(node.textContent || '')
+          );
+          if (!label) continue;
+          if (/\b(log in|login|sign in|continue with google|continue with email|get started|sign up)\b/.test(label)) {
+            return { ok: false, host, reason: 'login_gate_visible', loginLabel: label };
+          }
+        }
         for (const selector of selectors) {
           const nodes = Array.from(document.querySelectorAll(selector));
           if (nodes.some((node) => node instanceof HTMLElement && visible(node))) {
@@ -270,6 +370,9 @@ const composerVisible = async (
     if (host.includes('accounts.google.com') || host.includes('auth.openai.com')) {
       return { ready: false, requiresLogin: true, indeterminate: false };
     }
+  }
+  if (result.reason === 'login_gate_visible') {
+    return { ready: false, requiresLogin: true, indeterminate: false };
   }
   if (Object.keys(result).length === 0) {
     const fallback = await resolveChatGptHostState(target, reasonPrefix);
@@ -1319,10 +1422,18 @@ export const runSendMessageAction = async (
   if (target.tabId === undefined) target.windowId = undefined;
 
   target = await ensureTab(target, BASE_URL, reasonPrefix);
+  target = await recoverChatGptTarget(target, reasonPrefix);
 
   const prompt = parsePrompt(context.input);
   const filePaths = parseFileAssetPaths(context.input);
-  const composerState = await composerVisible(target, reasonPrefix);
+  let composerState = await composerVisible(target, reasonPrefix);
+  if (!composerState.ready && !composerState.requiresLogin) {
+    const recoveredTarget = await recoverChatGptTarget(target, reasonPrefix);
+    if (String(recoveredTarget.tabId ?? '') !== String(target.tabId ?? '')) {
+      target = recoveredTarget;
+      composerState = await composerVisible(target, reasonPrefix);
+    }
+  }
   if (!composerState.ready) {
     return {
       success: false,
@@ -1442,6 +1553,20 @@ export const runSendMessageAction = async (
   }
 
   if (expectedMedia && attachments.length === 0) {
+    if (assistantTextShowsAuthBlock(extracted.response)) {
+      return {
+        success: false,
+        prompt,
+        response:
+          (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
+          'ChatGPT still appears signed out for this request.',
+        ...toAssetFields([]),
+        error: 'not_logged_in',
+        needsUserAction: true,
+        assistantText: extracted.response,
+        ...targetToResult(target),
+      };
+    }
     const pending =
       generationActive ||
       assistantPending ||
