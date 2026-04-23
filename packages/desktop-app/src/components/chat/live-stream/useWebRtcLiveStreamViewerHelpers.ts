@@ -1,4 +1,8 @@
-import { getPublicRuntimeApiKey, getRemoteWorkspaceIdFromLocation } from '../../../config/api';
+import {
+  getPublicChatAuthSessionId,
+  getPublicRuntimeApiKey,
+  getRemoteWorkspaceIdFromLocation,
+} from '../../../config/api';
 
 export type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
@@ -51,12 +55,15 @@ export const appendScopedAgentIdToPath = (path: string, scopedAgentId: string): 
 export const getWorkspaceScopedPublicAuthHeaders = (): Record<string, string> | undefined => {
   const apiKey = getPublicRuntimeApiKey();
   const workspaceId = getRemoteWorkspaceIdFromLocation();
-  if (!apiKey || !workspaceId) {
+  const publicChatSessionId = getPublicChatAuthSessionId();
+  const effectiveSessionHeader =
+    publicChatSessionId || (workspaceId ? `workspace:${workspaceId}` : null);
+  if (!apiKey || !effectiveSessionHeader) {
     return undefined;
   }
   return {
     'x-api-key': apiKey,
-    'x-aglit-public-chat-session': `workspace:${workspaceId}`,
+    'x-aglit-public-chat-session': effectiveSessionHeader,
   };
 };
 

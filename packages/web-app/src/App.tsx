@@ -592,6 +592,11 @@ function WorkspaceRuntimeBridge() {
       void resolveVanityWorkspaceTarget(location).then(targetUrl => {
         if (targetUrl) {
           window.location.replace(targetUrl);
+          return;
+        }
+        const loginUrl = buildVanityWorkspaceLoginRedirectUrl(location);
+        if (loginUrl) {
+          window.location.replace(loginUrl);
         }
       });
       return;
@@ -635,18 +640,32 @@ function VanityWorkspaceBootstrap() {
         window.location.replace(targetUrl);
         return;
       }
-      const fallbackUrl = new URL('/workspaces', window.location.origin);
-      if (location.search) {
-        fallbackUrl.search = location.search.replace(/^\?/, '');
-      }
-      const currentUrl = `${window.location.origin}${location.pathname}${location.search}`;
-      if (fallbackUrl.toString() !== currentUrl) {
-        window.location.replace(fallbackUrl.toString());
+      const loginUrl = buildVanityWorkspaceLoginRedirectUrl(location);
+      if (loginUrl) {
+        window.location.replace(loginUrl);
       }
     });
   }, [location]);
 
   return <div className="min-h-screen app-background" aria-hidden="true" />;
+}
+
+function buildVanityWorkspaceLoginRedirectUrl(location: {
+  pathname: string;
+  search: string;
+  hash?: string;
+}): string | null {
+  if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
+    return null;
+  }
+
+  const currentUrl = new URL(
+    `${location.pathname}${location.search}${location.hash ?? ''}`,
+    window.location.origin
+  );
+  const loginUrl = new URL('/', APP_CANONICAL_BASE_URL);
+  loginUrl.searchParams.set('redirectTo', currentUrl.toString());
+  return loginUrl.toString();
 }
 
 function SeoListener() {

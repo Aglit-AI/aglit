@@ -1021,7 +1021,7 @@ const buildHeaders = async (
       _path,
       _method
     );
-    const authSessionId = stableWorkspaceSessionId ?? getPublicChatAuthSessionId();
+    const authSessionId = getPublicChatAuthSessionId() ?? stableWorkspaceSessionId;
     const hasSymmetricKey = authSessionId ? await hasCryptoKey(authSessionId) : false;
     const shouldAttachApiKey =
       stableWorkspaceSessionId !== null || !hasSymmetricKey || isAuthPath || !ownerToken;

@@ -407,7 +407,7 @@ describe('RuntimeAPI.getChat', () => {
     );
   });
 
-  test('public-remote: workspace chat polling uses stable workspace session header', async () => {
+  test('public-remote: workspace chat polling prefers authenticated public session header', async () => {
     window.history.replaceState(
       {},
       '',
@@ -427,11 +427,11 @@ describe('RuntimeAPI.getChat', () => {
     await api.getChat('session-123');
 
     const [, options] = (global.fetch as jest.Mock).mock.calls.at(-1) ?? [];
-    expect(options?.headers?.['x-aglit-public-chat-session']).toBe('workspace:ws_demo_123');
+    expect(options?.headers?.['x-aglit-public-chat-session']).toBe('public-session-rotating');
     expect(options?.headers?.['x-aglit-session-owner']).toBeUndefined();
   });
 
-  test('public-remote: workspace desktop start uses stable workspace auth contract', async () => {
+  test('public-remote: workspace desktop start prefers authenticated public session header', async () => {
     window.history.replaceState(
       {},
       '',
@@ -450,11 +450,31 @@ describe('RuntimeAPI.getChat', () => {
       }
     );
 
-    expect(headers['x-aglit-public-chat-session']).toBe('workspace:ws_demo_123');
+    expect(headers['x-aglit-public-chat-session']).toBe('public-session-rotating');
     expect(headers['x-api-key']).toBe('sk_test_public');
     expect(headers['x-aglit-session-owner']).toBeUndefined();
     expect(getSigningHeaders).not.toHaveBeenCalled();
     expect(encryptBody).not.toHaveBeenCalled();
+  });
+
+  test('public-remote: workspace routes fall back to stable workspace header before auth bootstrap', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123'
+    );
+    (getPublicChatAuthSessionId as jest.Mock).mockReturnValue(null);
+    (hasCryptoKey as jest.Mock).mockResolvedValue(false);
+    (isEncryptedPayload as jest.Mock).mockReturnValue(false);
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'workspace-agent-1' });
+    const headers = await api.getRequestHeaders('GET', undefined, {
+      sessionId: 'session-123',
+      path: '/chats/session-123',
+    });
+
+    expect(headers['x-aglit-public-chat-session']).toBe('workspace:ws_demo_123');
+    expect(headers['x-api-key']).toBe('sk_test_public');
   });
 });
 

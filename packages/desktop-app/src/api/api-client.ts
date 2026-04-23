@@ -569,7 +569,7 @@ class ApiClient {
       const stableWorkspacePublicSessionHeader =
         this.getStableWorkspaceScopedPublicSessionHeader(normalizedResolvedPath);
       const effectivePublicChatSessionId =
-        stableWorkspacePublicSessionHeader ?? publicChatSessionId ?? null;
+        publicChatSessionId ?? stableWorkspacePublicSessionHeader ?? null;
       const hasPublicSymmetricKey =
         isApiKeyRemoteMode && effectivePublicChatSessionId && !stableWorkspacePublicSessionHeader
           ? await hasCryptoKey(effectivePublicChatSessionId)
