@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "5.0.60",
+  "version": "5.0.62",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -99,7 +99,9 @@
     "deploy:help": "node scripts/deploy.js --help",
     "deploy:test": "node scripts/deploy.js --dry-run",
     "deploy:local": "node scripts/deploy-local.js",
-    "deploy:local:reuse": "node scripts/deploy-local-reuse.js"
+    "deploy:local:reuse": "node scripts/deploy-local-reuse.js",
+    "enterprise:vanity:check": "node scripts/validate-enterprise-vanity-workspaces.mjs",
+    "enterprise:share-links": "node scripts/generate-enterprise-share-links.mjs"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",
