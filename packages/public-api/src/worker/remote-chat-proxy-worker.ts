@@ -5379,7 +5379,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       ? targetDeviceIdFromAgent.trim()
       : null;
   const requestedDeviceIdFromQuery = url.searchParams.get('deviceId')?.trim() || null;
-  if (requestedDeviceIdFromQuery) {
+  if (requestedDeviceIdFromQuery && !url.pathname.startsWith('/remote-access/workspaces/')) {
     url.searchParams.delete('deviceId');
   }
   // Device routing precedence:
@@ -6073,11 +6073,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     const buildAuthTargetUrl = (base: string) => {
       const target = new URL(base);
-      // Preserve all query params except deviceId (handled by proxy routing).
+      // Workspace-backed runtimes use deviceId to resolve the backing computer identity.
+      // Stripping it causes guest auth to fall back to an Unauthorized challenge instead
+      // of accepting a valid API key for the selected device.
       for (const [key, value] of url.searchParams.entries()) {
-        if (key === 'deviceId') {
-          continue;
-        }
         if (isWorkspaceChatAuthRoute && (key === 'agentId' || key === 'agent')) {
           continue;
         }
