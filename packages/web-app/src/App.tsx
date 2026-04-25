@@ -73,6 +73,26 @@ type EffectiveAglitsPayload = {
     metadata?: Record<string, unknown>;
   }>;
   deviceId?: string;
+  routingTarget?: WorkspaceRoutingTargetPayload;
+};
+
+type WorkspaceRoutingTargetPayload = {
+  targetType: 'physical_device';
+  deviceId?: string | null;
+  backingType?: 'host_machine' | 'persistent_vm' | null;
+  scopeType?: 'company' | 'organization' | 'team' | null;
+  scopeId?: string | null;
+  workspaceId?: string | null;
+  hostId?: string | null;
+  vmExternalId?: string | null;
+  state?: string | null;
+  connectionInfo?: {
+    protocol?: string | null;
+    url?: string | null;
+    token?: string | null;
+    expiresAt?: string | null;
+    agentApiBaseUrl?: string | null;
+  } | null;
 };
 
 type RemoteWorkspaceReferencesPayload = {
@@ -82,6 +102,11 @@ type RemoteWorkspaceReferencesPayload = {
     source?: string;
   }>;
 };
+
+const isPersistentVmBackedDeviceTarget = (
+  target: WorkspaceRoutingTargetPayload | null | undefined
+): target is WorkspaceRoutingTargetPayload =>
+  target?.targetType === 'physical_device' && target?.backingType === 'persistent_vm';
 
 type WorkspaceBrandingConfig = {
   brandName: string;
@@ -322,6 +347,9 @@ const resolveVanityWorkspaceTarget = async (locationLike: {
     return null;
   }
 
+  const requestedWorkspaceId =
+    new URLSearchParams(locationLike.search).get('workspaceId')?.trim() || '';
+
   let effectivePayload: EffectiveAglitsPayload = {};
   try {
     effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
@@ -330,9 +358,67 @@ const resolveVanityWorkspaceTarget = async (locationLike: {
         ? { organizationId: preferredRole.organizationId.trim() }
         : {}),
       ...(preferredRole.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
+      ...(requestedWorkspaceId ? { workspaceId: requestedWorkspaceId } : {}),
     })) as EffectiveAglitsPayload;
   } catch {
     return null;
+  }
+
+  const preferredWorkspaceId =
+    requestedWorkspaceId ||
+    selectPreferredWorkspaceReference(effectivePayload.effectiveReferences || [])?.id?.trim() ||
+    '';
+
+  if (
+    preferredWorkspaceId &&
+    !requestedWorkspaceId &&
+    !isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget)
+  ) {
+    try {
+      effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
+        ...(preferredRole.companyId?.trim() ? { companyId: preferredRole.companyId.trim() } : {}),
+        ...(preferredRole.organizationId?.trim()
+          ? { organizationId: preferredRole.organizationId.trim() }
+          : {}),
+        ...(preferredRole.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
+        workspaceId: preferredWorkspaceId,
+      })) as EffectiveAglitsPayload;
+    } catch {
+      return null;
+    }
+  }
+
+  if (isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget)) {
+    const companyId = preferredRole.companyId?.trim();
+    if (!companyId) {
+      return null;
+    }
+    try {
+      const ensurePayload = (await webPublicApiClient.invoke(
+        '/users/me/workspaces/persistent-device/ensure' as never,
+        {
+          scopeType: 'company',
+          scopeId: companyId,
+          ...(preferredWorkspaceId ? { workspaceId: preferredWorkspaceId } : {}),
+        } as never
+      )) as {
+        workspace?: { workspaceId?: string };
+        routingTarget?: WorkspaceRoutingTargetPayload;
+      };
+      const effectiveRoutingTarget = isPersistentVmBackedDeviceTarget(ensurePayload.routingTarget)
+        ? ensurePayload.routingTarget
+        : null;
+      const deviceId = effectiveRoutingTarget?.deviceId?.trim() || '';
+      if (!deviceId || !preferredWorkspaceId) {
+        return null;
+      }
+      return new URL(
+        buildCanonicalWorkspacePath(deviceId, preferredWorkspaceId),
+        window.location.origin
+      ).toString();
+    } catch {
+      return null;
+    }
   }
 
   const deviceId =
@@ -345,7 +431,8 @@ const resolveVanityWorkspaceTarget = async (locationLike: {
   const references = effectivePayload.effectiveReferences?.length
     ? effectivePayload.effectiveReferences
     : await loadRemoteWorkspaceReferences(deviceId, preferredRole.companyId?.trim() || null);
-  const workspaceId = selectPreferredWorkspaceReference(references)?.id?.trim() || '';
+  const workspaceId =
+    preferredWorkspaceId || selectPreferredWorkspaceReference(references)?.id?.trim() || '';
   if (!workspaceId) {
     return null;
   }

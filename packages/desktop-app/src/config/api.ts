@@ -1,6 +1,10 @@
 import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
-import { readMetaContent } from './api-auth-storage';
+import {
+  getPublicChatAuthSessionId,
+  readMetaContent,
+  shouldIgnoreLocationPublicChatSessionId,
+} from './api-auth-storage';
 
 export * from './api-auth-storage';
 
@@ -205,18 +209,18 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   try {
     const fromQuery = normalizeAgentId(
       new URLSearchParams(window.location.search).get('workspaceId')
     );
-    if (fromQuery && isRemoteRuntimeSurfacePath(pathname)) {
+    if (fromQuery) {
       return fromQuery;
     }
   } catch {
     // Ignore malformed query strings.
   }
 
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   return extractRemoteWorkspaceIdFromPathname(pathname) || getInjectedRemoteWorkspaceId();
 };
 
@@ -388,15 +392,23 @@ const getPublicChatSessionIdFromLocation = (): string | null => {
     return null;
   }
   try {
+    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+    const storedSessionId = getPublicChatAuthSessionId();
+    if (isRemoteWorkspacePagePath(pathname) && storedSessionId) {
+      return storedSessionId;
+    }
+    if (shouldIgnoreLocationPublicChatSessionId()) {
+      return getPublicChatAuthSessionId();
+    }
     const params = new URLSearchParams(window.location.search);
     const value = params.get('publicChatSessionId') ?? params.get('public_chat_session_id');
     if (typeof value !== 'string') {
-      return null;
+      return getPublicChatAuthSessionId();
     }
     const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    return trimmed.length > 0 ? trimmed : getPublicChatAuthSessionId();
   } catch {
-    return null;
+    return getPublicChatAuthSessionId();
   }
 };
 

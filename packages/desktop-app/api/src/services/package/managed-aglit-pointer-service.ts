@@ -99,14 +99,26 @@ function buildEffectiveReference(
 ): PackageReferenceRecord {
   const effectiveWorkspaceId =
     resolvePinnedWorkspaceIdFromManifest(context.manifest) || reference.id;
+  const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    context.manifest.remoteAccessAllowedEmailPatterns || reference.remoteAccessAllowedEmailPatterns,
+    context.manifest.companyId || reference.companyId
+  );
   return {
     ...reference,
     id: effectiveWorkspaceId,
     slug: context.manifest.slug,
     displayName: context.manifest.displayName ?? reference.displayName,
     version: context.manifest.version ?? reference.version,
+    companyId: context.manifest.companyId ?? reference.companyId,
+    companyName: context.manifest.companyName ?? reference.companyName,
+    organizationId: context.manifest.organizationId ?? reference.organizationId,
+    organizationName: context.manifest.organizationName ?? reference.organizationName,
+    teamId: context.manifest.teamId ?? reference.teamId,
+    teamName: context.manifest.teamName ?? reference.teamName,
+    companyLogoUrl: context.manifest.companyLogoUrl ?? reference.companyLogoUrl,
     source: context.source,
     counts: buildReferenceCounts(context),
+    remoteAccessAllowedEmailPatterns,
     primaryAssistantAgentId: firstNonEmptyString(
       scopeReferencePrimaryAssistantAgentId(
         effectiveWorkspaceId,
@@ -117,6 +129,25 @@ function buildEffectiveReference(
       ),
       reference.primaryAssistantAgentId
     ),
+    primaryAssistantName: firstNonEmptyString(
+      context.manifest.primaryAssistantName,
+      reference.primaryAssistantName
+    ),
+    primaryAssistantShortDescription: firstNonEmptyString(
+      context.manifest.primaryAssistantShortDescription,
+      reference.primaryAssistantShortDescription
+    ),
+    primaryAssistantExamplePhrases:
+      Array.isArray(context.manifest.primaryAssistantExamplePhrases) &&
+      context.manifest.primaryAssistantExamplePhrases.length > 0
+        ? context.manifest.primaryAssistantExamplePhrases
+        : Array.isArray(reference.primaryAssistantExamplePhrases)
+          ? reference.primaryAssistantExamplePhrases
+          : undefined,
+    websiteBranding:
+      context.manifest.websiteBranding && typeof context.manifest.websiteBranding === 'object'
+        ? context.manifest.websiteBranding
+        : reference.websiteBranding,
   };
 }
 
@@ -239,6 +270,10 @@ export interface PackageReferenceRecord {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
+  websiteBranding?: Record<string, unknown>;
   resourceSelection?: ReferenceResourceSelection;
 }
 

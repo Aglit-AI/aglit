@@ -6,6 +6,7 @@ import * as crypto from 'crypto';
 import EventEmitter from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
+import * as path from 'path';
 import { promises as fsPromises } from 'fs';
 import type { Server } from 'http';
 import { inject, singleton } from 'tsyringe';
@@ -225,6 +226,10 @@ const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
 const PUBLIC_CHAT_EMAIL_CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const PUBLIC_CHAT_EMAIL_CHALLENGE_MAX_ATTEMPTS = 3;
 const PUBLIC_CHAT_EMAIL_CODE_RE = /^\d{6}$/;
+const PUBLIC_CHAT_SESSIONS_PERSISTENCE_RELATIVE_PATH = path.join(
+  'remote-access',
+  'public-chat-sessions.json'
+);
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
@@ -1092,6 +1097,7 @@ export class RemoteAccessService extends EventEmitter {
   private publicChatLoginLinks = this.sharedRuntimeState.publicChatLoginLinks;
   private publicChatEmailCodeSecret = crypto.randomBytes(32).toString('hex');
   private ensuringUserRemoteAccess: Promise<void> | null = null;
+  private readonly publicChatSessionsPersistencePath: string;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     super();
@@ -1111,6 +1117,10 @@ export class RemoteAccessService extends EventEmitter {
     // Initialize domain verification configuration using the API subdomain
     this.managementServiceUrl = this.remoteInfraConfig.managementApiUrl;
     this.tunnelProvider = this.createTunnelProvider();
+    this.publicChatSessionsPersistencePath = path.join(
+      this.storageManager.userDataPath,
+      PUBLIC_CHAT_SESSIONS_PERSISTENCE_RELATIVE_PATH
+    );
 
     verboseLog(`🚀 [RemoteAccess] Initializing RemoteAccessService...`);
     verboseLog(`🔧 [RemoteAccess] Management service base URL: ${this.managementServiceUrl}`);
@@ -1126,6 +1136,7 @@ export class RemoteAccessService extends EventEmitter {
         this.remoteInfraConfig.features.remoteAccessEnabled
       }, publicChat: ${this.remoteInfraConfig.features.publicChatEnabled}, remoteMcp: ${this.remoteInfraConfig.features.remoteMcpEnabled}`
     );
+    this.loadPersistedPublicChatSessionsFromDisk();
     void this.loadMappingsFromDisk();
     this.initializeTunnelEventHandlers();
     void this.refreshWorkerModeFromSettings()
@@ -1402,6 +1413,7 @@ export class RemoteAccessService extends EventEmitter {
       keyHint,
       aglitAccess: options?.aglitAccess ?? null,
     });
+    this.persistPublicChatSessionsToDisk();
 
     return { sessionId, expiresAt, keyHint, cryptoEnabled };
   }
@@ -1455,6 +1467,7 @@ export class RemoteAccessService extends EventEmitter {
       workspaceId: options?.aglitAccess?.workspaceId ?? null,
       authenticatedEmail: normalizedEmail,
     });
+    this.persistPublicChatSessionsToDisk();
 
     return { sessionId, expiresAt };
   }
@@ -1634,18 +1647,20 @@ export class RemoteAccessService extends EventEmitter {
       return null;
     }
 
-    const sessionMap = this.publicChatSessions.get(trimmedAgentId);
-    if (!sessionMap) {
-      return null;
+    let sessionMap = this.publicChatSessions.get(trimmedAgentId);
+    let session = sessionMap?.get(trimmedSessionId);
+    if (!session) {
+      this.loadPersistedPublicChatSessionsFromDisk();
+      sessionMap = this.publicChatSessions.get(trimmedAgentId);
+      session = sessionMap?.get(trimmedSessionId);
     }
-
-    const session = sessionMap.get(trimmedSessionId);
     if (!session) {
       return null;
     }
 
     if (session.expiresAt <= Date.now()) {
-      sessionMap.delete(trimmedSessionId);
+      sessionMap?.delete(trimmedSessionId);
+      this.persistPublicChatSessionsToDisk();
       return null;
     }
 
@@ -1654,6 +1669,7 @@ export class RemoteAccessService extends EventEmitter {
     if (session.authMode !== 'email') {
       session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
     }
+    this.persistPublicChatSessionsToDisk();
     return {
       authMode: session.authMode,
       apiKey: session.apiKey ?? null,
@@ -1685,34 +1701,50 @@ export class RemoteAccessService extends EventEmitter {
       return null;
     }
 
-    for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
-      const session = sessionMap.get(trimmedSessionId);
-      if (!session) {
-        continue;
-      }
-      if (session.aglitAccess?.workspaceId !== trimmedWorkspaceId) {
-        continue;
-      }
-      if (session.expiresAt <= Date.now()) {
-        sessionMap.delete(trimmedSessionId);
-        return null;
-      }
+    const resolveFromMaps = () => {
+      for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+        const session = sessionMap.get(trimmedSessionId);
+        if (!session) {
+          continue;
+        }
+        if (session.aglitAccess?.workspaceId !== trimmedWorkspaceId) {
+          continue;
+        }
+        if (session.expiresAt <= Date.now()) {
+          sessionMap.delete(trimmedSessionId);
+          this.persistPublicChatSessionsToDisk();
+          return null;
+        }
 
-      const now = Date.now();
-      session.lastUsedAt = now;
-      if (session.authMode !== 'email') {
-        session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
+        const now = Date.now();
+        session.lastUsedAt = now;
+        if (session.authMode !== 'email') {
+          session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
+        }
+        this.persistPublicChatSessionsToDisk();
+        return {
+          agentId,
+          authMode: session.authMode,
+          apiKey: session.apiKey ?? null,
+          authenticatedEmail: session.authenticatedEmail ?? null,
+          expiresAt: session.expiresAt,
+          cryptoEnabled: session.cryptoEnabled,
+          keyHint: session.keyHint,
+          aglitAccess: session.aglitAccess ?? null,
+        };
       }
-      return {
-        agentId,
-        authMode: session.authMode,
-        apiKey: session.apiKey ?? null,
-        authenticatedEmail: session.authenticatedEmail ?? null,
-        expiresAt: session.expiresAt,
-        cryptoEnabled: session.cryptoEnabled,
-        keyHint: session.keyHint,
-        aglitAccess: session.aglitAccess ?? null,
-      };
+      return null;
+    };
+
+    const inMemory = resolveFromMaps();
+    if (inMemory) {
+      return inMemory;
+    }
+
+    this.loadPersistedPublicChatSessionsFromDisk();
+    const persisted = resolveFromMaps();
+    if (persisted) {
+      return persisted;
     }
 
     console.warn('[RemoteAccessService] Workspace session lookup missed', {
@@ -1973,6 +2005,7 @@ export class RemoteAccessService extends EventEmitter {
       remainingSessionCount: sessionMap.size,
     });
     this.revokePublicChatSessionOwner(trimmedAgentId, trimmedSessionId);
+    this.persistPublicChatSessionsToDisk();
     return removed;
   }
 
@@ -1985,6 +2018,7 @@ export class RemoteAccessService extends EventEmitter {
     this.publicChatSessions.delete(trimmedAgentId);
     this.publicChatSessionOwners.delete(trimmedAgentId);
     this.publicChatEmailChallenges.delete(trimmedAgentId);
+    this.persistPublicChatSessionsToDisk();
   }
 
   private getOrCreatePublicChatSessionMap(agentId: string): Map<string, PublicChatSession> {
@@ -2049,6 +2083,65 @@ export class RemoteAccessService extends EventEmitter {
       if (session.expiresAt <= now) {
         sessionMap.delete(sessionId);
       }
+    }
+    this.persistPublicChatSessionsToDisk();
+  }
+
+  private loadPersistedPublicChatSessionsFromDisk(): void {
+    try {
+      if (!fs.existsSync(this.publicChatSessionsPersistencePath)) {
+        return;
+      }
+      const raw = fs.readFileSync(this.publicChatSessionsPersistencePath, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, PublicChatSession[] | undefined>;
+      const now = Date.now();
+      this.publicChatSessions.clear();
+      for (const [agentId, sessions] of Object.entries(parsed)) {
+        if (!agentId.trim() || !Array.isArray(sessions)) {
+          continue;
+        }
+        const sessionMap = new Map<string, PublicChatSession>();
+        for (const session of sessions) {
+          if (
+            !session ||
+            typeof session !== 'object' ||
+            typeof session.sessionId !== 'string' ||
+            typeof session.expiresAt !== 'number' ||
+            session.expiresAt <= now
+          ) {
+            continue;
+          }
+          sessionMap.set(session.sessionId, session);
+        }
+        if (sessionMap.size > 0) {
+          this.publicChatSessions.set(agentId, sessionMap);
+        }
+      }
+    } catch (error) {
+      console.warn('[RemoteAccessService] Failed to load persisted public chat sessions:', error);
+    }
+  }
+
+  private persistPublicChatSessionsToDisk(): void {
+    try {
+      const now = Date.now();
+      const serialized: Record<string, PublicChatSession[]> = {};
+      for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+        const sessions = Array.from(sessionMap.values()).filter(
+          session => typeof session.expiresAt === 'number' && session.expiresAt > now
+        );
+        if (sessions.length > 0) {
+          serialized[agentId] = sessions;
+        }
+      }
+      fs.mkdirSync(path.dirname(this.publicChatSessionsPersistencePath), { recursive: true });
+      fs.writeFileSync(
+        this.publicChatSessionsPersistencePath,
+        JSON.stringify(serialized, null, 2),
+        'utf8'
+      );
+    } catch (error) {
+      console.warn('[RemoteAccessService] Failed to persist public chat sessions:', error);
     }
   }
 

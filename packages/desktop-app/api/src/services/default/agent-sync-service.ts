@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { delay, inject, singleton } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { getAgentStoreBaseUrl } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
@@ -31,7 +31,7 @@ import {
   type AgentArchive,
 } from '@aglit-ai/default-workspace';
 
-import { AgentManagementService } from '../agent/agent-management-service';
+import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
@@ -113,7 +113,7 @@ export class AgentSyncService {
   }
 
   constructor(
-    @inject(delay(() => AgentManagementService))
+    @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,
     @inject(BrowserProfileService) private readonly browserProfileService: BrowserProfileService,
     @inject(TerminalProfileService) private readonly terminalProfileService: TerminalProfileService,

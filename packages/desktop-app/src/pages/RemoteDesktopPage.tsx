@@ -11,6 +11,11 @@ import { getRemoteUserAuthHeaders, setDesktopDirectUrl } from '../config/api';
 import type { View } from '../stores/pageStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
+import {
+  buildRemoteAuthenticatedAccountState,
+  fetchRemoteAuthenticatedAccountEmail,
+} from '../utils/remoteAuthenticatedAccount';
 
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
@@ -135,6 +140,11 @@ export function RemoteDesktopPage() {
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const [isInitializing, setIsInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
+  const [authenticatedAccountSecondaryLabel, setAuthenticatedAccountSecondaryLabel] = useState<
+    string | null
+  >(null);
+  const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -173,11 +183,25 @@ export function RemoteDesktopPage() {
       }
 
       if (response.ok && payload?.authenticated === true) {
+        const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail();
+        const accountState = buildRemoteAuthenticatedAccountState({
+          authMode: payload?.authMode,
+          authenticatedEmail: payload?.authenticatedEmail,
+          fetchedUserEmail,
+          apiKeyName: payload?.aglitAccess?.apiKeyName,
+          apiKeyId: payload?.aglitAccess?.apiKeyId,
+        });
+        setAuthenticatedAccountLabel(accountState.label);
+        setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
+        setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
         setError(null);
         setIsAuthenticated(true);
         return;
       }
 
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setError(
         typeof payload?.message === 'string'
@@ -186,6 +210,9 @@ export function RemoteDesktopPage() {
       );
     } catch (authError) {
       console.error('[RemoteDesktopPage] Auth check failed:', authError);
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setError(t('dialogs.apiKeyLogin.connectionError'));
     } finally {
@@ -210,6 +237,16 @@ export function RemoteDesktopPage() {
       asset_type: 'mobile_app',
     });
   }, []);
+
+  const handleAccountLogout = useCallback(async () => {
+    await logoutRemoteAuthSession({ includeUserOauth: authenticatedAccountUsesUserOauth });
+    setAuthenticatedAccountLabel(null);
+    setAuthenticatedAccountSecondaryLabel(null);
+    setAuthenticatedAccountUsesUserOauth(false);
+    setIsAuthenticated(false);
+    setError(null);
+    void runAuthCheck();
+  }, [authenticatedAccountUsesUserOauth, runAuthCheck]);
 
   if (error) {
     return (
@@ -250,7 +287,14 @@ export function RemoteDesktopPage() {
           </div>
         </div>
       ) : isAuthenticated ? (
-        <App remoteScoped={true} initialView={initialView} hideRemoteWorkspaceBanner={true} />
+        <App
+          remoteScoped={true}
+          initialView={initialView}
+          hideRemoteWorkspaceBanner={true}
+          remoteAccountLabel={authenticatedAccountLabel}
+          remoteAccountSecondaryLabel={authenticatedAccountSecondaryLabel}
+          onRemoteAccountLogout={handleAccountLogout}
+        />
       ) : null}
     </div>
   );

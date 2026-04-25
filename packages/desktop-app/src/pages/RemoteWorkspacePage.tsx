@@ -8,7 +8,7 @@ import { Loader2, Smartphone } from 'lucide-react';
 
 import App from '../App';
 import analyticsService from '../analytics';
-import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
+import { ApiKeyLoginDialog, type AuthSuccessPayload } from '../components/ApiKeyLoginDialog';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import { RemoteDesktopDownloadActions } from '../components/remote/RemoteDesktopDownloadActions';
 import {
@@ -25,10 +25,16 @@ import {
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
   setPublicRuntimeApiKey,
+  shouldIgnoreLocationPublicChatSessionId,
 } from '../config/api';
 import type { View } from '../stores/pageStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
+import {
+  buildRemoteAuthenticatedAccountState,
+  fetchRemoteAuthenticatedAccountEmail,
+} from '../utils/remoteAuthenticatedAccount';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import {
   buildRemoteWorkspaceLoginUrl,
@@ -177,6 +183,14 @@ const detectMobileBrowser = (): boolean => {
   return isMobileUserAgent || (hasCoarsePointer && window.innerWidth <= 1024);
 };
 
+const isVanityWorkspaceHostname = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  return hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai';
+};
+
 interface MobileAppDownloadHintProps {
   bestExperienceLabel: string;
   downloadAppLabel: string;
@@ -304,6 +318,9 @@ const getPublicChatSessionIdFromUrl = (): string | null => {
     return null;
   }
   try {
+    if (shouldIgnoreLocationPublicChatSessionId()) {
+      return null;
+    }
     const params = new URLSearchParams(window.location.search);
     const value =
       params.get('publicChatSessionId')?.trim() || params.get('public_chat_session_id')?.trim();
@@ -394,6 +411,11 @@ export function RemoteWorkspacePage() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => initialHasFastPublicAuthHint);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
+  const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
+  const [authenticatedAccountSecondaryLabel, setAuthenticatedAccountSecondaryLabel] = useState<
+    string | null
+  >(null);
+  const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const workspaceReferenceIdFromUrl = useMemo(
     () => getWorkspaceReferenceIdFromUrl(),
@@ -404,10 +426,7 @@ export function RemoteWorkspacePage() {
   const deviceId = useMemo(() => getRemoteDeviceId(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
-  const publicChatSessionId = useMemo(
-    () => getPublicChatSessionIdFromUrl() || getPublicChatAuthSessionId(),
-    [location.search]
-  );
+  const publicChatSessionId = useMemo(() => getPublicChatAuthSessionId(), []);
   const requestedSessionOwnerToken = useMemo(() => {
     if (!requestedSessionId) {
       return null;
@@ -441,6 +460,9 @@ export function RemoteWorkspacePage() {
     if (typeof window === 'undefined') {
       return false;
     }
+    if (routeScope === 'workspace') {
+      return true;
+    }
     const params = new URLSearchParams(window.location.search);
     if (params.get('apiKey')?.trim() || params.get('api_key')?.trim()) {
       return true;
@@ -463,8 +485,32 @@ export function RemoteWorkspacePage() {
     if (publicChatSessionId) {
       return true;
     }
+    if (isVanityWorkspaceHostname()) {
+      return true;
+    }
     return false;
-  }, [publicChatSessionId, workspaceReferenceId]);
+  }, [publicChatSessionId, routeScope, workspaceReferenceId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || initialView !== 'new-chat') {
+      return;
+    }
+    try {
+      const url = new URL(window.location.href);
+      let mutated = false;
+      for (const key of ['publicChatSessionId', 'public_chat_session_id']) {
+        if (url.searchParams.has(key)) {
+          url.searchParams.delete(key);
+          mutated = true;
+        }
+      }
+      if (mutated) {
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Best effort only.
+    }
+  }, [initialView]);
 
   useEffect(() => {
     if (!queryRemoteUserAuth || typeof window === 'undefined') {
@@ -840,6 +886,7 @@ export function RemoteWorkspacePage() {
           payload,
           isPublicChatMode,
           routeScope,
+          currentUrl: typeof window !== 'undefined' ? window.location.href : null,
         })
       ) {
         window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
@@ -847,6 +894,17 @@ export function RemoteWorkspacePage() {
       }
 
       if (response.ok && payload?.authenticated === true) {
+        const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail();
+        const accountState = buildRemoteAuthenticatedAccountState({
+          authMode: payload?.authMode,
+          authenticatedEmail: payload?.authenticatedEmail,
+          fetchedUserEmail,
+          apiKeyName: payload?.aglitAccess?.apiKeyName,
+          apiKeyId: payload?.aglitAccess?.apiKeyId,
+        });
+        setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
+        setAuthenticatedAccountLabel(accountState.label);
+        setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
         setError(null);
         setShowLoginDialog(false);
         setIsAuthenticated(true);
@@ -858,6 +916,9 @@ export function RemoteWorkspacePage() {
 
       if (payload?.requiresEmail === true) {
         clearPublicRuntimeApiKey();
+        setAuthenticatedAccountLabel(null);
+        setAuthenticatedAccountSecondaryLabel(null);
+        setAuthenticatedAccountUsesUserOauth(false);
         setError(null);
         setPublicAuthMode('email');
         setShowLoginDialog(true);
@@ -872,6 +933,9 @@ export function RemoteWorkspacePage() {
             return;
           }
         }
+        setAuthenticatedAccountLabel(null);
+        setAuthenticatedAccountSecondaryLabel(null);
+        setAuthenticatedAccountUsesUserOauth(false);
         setError(null);
         setPublicAuthMode(payloadAuthMode ?? 'api_key');
         setShowLoginDialog(true);
@@ -879,6 +943,9 @@ export function RemoteWorkspacePage() {
         return;
       }
 
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setShowLoginDialog(false);
       setError(
@@ -888,6 +955,9 @@ export function RemoteWorkspacePage() {
       );
     } catch (authError) {
       console.error('[RemoteWorkspacePage] Auth check failed:', authError);
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setShowLoginDialog(false);
       setError(t('dialogs.apiKeyLogin.connectionError'));
@@ -926,10 +996,47 @@ export function RemoteWorkspacePage() {
     }
   }, [workspaceReferenceId, isAuthenticated, setSelectedWorkspaceId]);
 
-  const handleLoginSuccess = useCallback(() => {
-    setShowLoginDialog(false);
-    void runAuthCheck();
-  }, [runAuthCheck]);
+  const handleLoginSuccess = useCallback(
+    (payload?: AuthSuccessPayload) => {
+      if (payload?.authenticated === true) {
+        if (payload.aglitAccess) {
+          applyWorkspaceAccess(payload.aglitAccess);
+          applyRemoteWorkspaceDocumentBranding(payload.aglitAccess);
+        }
+        const accountState = buildRemoteAuthenticatedAccountState({
+          authMode: payload.authMode,
+          authenticatedEmail: payload.authenticatedEmail,
+          fetchedUserEmail: null,
+          apiKeyName: payload.aglitAccess?.apiKeyName,
+          apiKeyId: payload.aglitAccess?.apiKeyId,
+        });
+        setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
+        setAuthenticatedAccountLabel(accountState.label);
+        setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
+        setError(null);
+        setShowLoginDialog(false);
+        setIsAuthenticated(true);
+        return;
+      }
+
+      setShowLoginDialog(false);
+      void runAuthCheck();
+    },
+    [applyWorkspaceAccess, runAuthCheck]
+  );
+
+  const handleAccountLogout = useCallback(async () => {
+    await logoutRemoteAuthSession({
+      sessionId: getPublicChatAuthSessionId() || publicChatSessionId || requestedSessionId,
+      includeUserOauth: authenticatedAccountUsesUserOauth,
+    });
+    setAuthenticatedAccountLabel(null);
+    setAuthenticatedAccountSecondaryLabel(null);
+    setAuthenticatedAccountUsesUserOauth(false);
+    setIsAuthenticated(false);
+    setError(null);
+    setShowLoginDialog(true);
+  }, [authenticatedAccountUsesUserOauth, publicChatSessionId, requestedSessionId]);
 
   const handleMobileAppDownloadClick = useCallback((platform: 'ios' | 'android') => {
     analyticsService.trackEvent('download_click', {
@@ -989,7 +1096,13 @@ export function RemoteWorkspacePage() {
           </div>
         </div>
       ) : isAuthenticated ? (
-        <App remoteScoped={true} initialView={initialView} />
+        <App
+          remoteScoped={true}
+          initialView={initialView}
+          remoteAccountLabel={authenticatedAccountLabel}
+          remoteAccountSecondaryLabel={authenticatedAccountSecondaryLabel}
+          onRemoteAccountLogout={handleAccountLogout}
+        />
       ) : null}
     </div>
   );

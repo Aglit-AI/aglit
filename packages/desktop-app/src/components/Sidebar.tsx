@@ -76,6 +76,9 @@ interface SidebarProps {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   remoteScoped?: boolean;
+  remoteAccountLabel?: string | null;
+  remoteAccountSecondaryLabel?: string | null;
+  onRemoteAccountLogout?: (() => void | Promise<void>) | null;
   canAccessWorkspacePage?: boolean;
   canAccessCompanyDevicesPage?: boolean;
   canAccessRemoteSessionsPage?: boolean;
@@ -88,6 +91,9 @@ export const Sidebar = memo(function Sidebar({
   collapsed = false,
   onToggleCollapse,
   remoteScoped = false,
+  remoteAccountLabel = null,
+  remoteAccountSecondaryLabel = null,
+  onRemoteAccountLogout = null,
   canAccessWorkspacePage = false,
   canAccessCompanyDevicesPage = false,
   canAccessRemoteSessionsPage = false,
@@ -118,6 +124,12 @@ export const Sidebar = memo(function Sidebar({
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const normalizedUserEmail =
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const normalizedRemoteAccountLabel =
+    typeof remoteAccountLabel === 'string' ? remoteAccountLabel.trim() : '';
+  const hasRemoteSidebarAccount =
+    remoteScoped &&
+    normalizedRemoteAccountLabel.length > 0 &&
+    typeof onRemoteAccountLogout === 'function';
   const isAglitEmployee = isInternalAdminEmail(normalizedUserEmail);
   const [shouldMountRecentConversations, setShouldMountRecentConversations] = React.useState(
     () => !remoteScoped
@@ -689,12 +701,16 @@ export const Sidebar = memo(function Sidebar({
   );
   const handleSettingsLauncherLogout = React.useCallback(async () => {
     closeSettings();
+    if (hasRemoteSidebarAccount && onRemoteAccountLogout) {
+      await onRemoteAccountLogout();
+      return;
+    }
     try {
       await signOut();
     } catch (error) {
       console.error('Sign-out failed:', error);
     }
-  }, [closeSettings, signOut]);
+  }, [closeSettings, hasRemoteSidebarAccount, onRemoteAccountLogout, signOut]);
   const openSettingsExternalLink = React.useCallback(
     (url: string) => {
       closeSettings();
@@ -767,12 +783,16 @@ export const Sidebar = memo(function Sidebar({
   }, [checkAuth, showSettingsLoginDialog]);
 
   const handleSettingsButtonClick = React.useCallback(() => {
+    if (hasRemoteSidebarAccount) {
+      openSettings('menu');
+      return;
+    }
     if (!user) {
       setShowSettingsLoginDialog(true);
       return;
     }
     openSettings();
-  }, [openSettings, user]);
+  }, [hasRemoteSidebarAccount, openSettings, user]);
 
   const toolsCategoryItems: Array<{
     view: View;
@@ -1133,7 +1153,7 @@ export const Sidebar = memo(function Sidebar({
             ) : null}
           </div>
 
-          {!remoteScoped ? (
+          {!remoteScoped || hasRemoteSidebarAccount ? (
             <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'} relative z-20`}>
               <button
                 ref={settingsButtonRef}
@@ -1154,17 +1174,25 @@ export const Sidebar = memo(function Sidebar({
                   <>
                     <div className="min-w-0 flex-1 text-left">
                       <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                        {user
-                          ? `${user.firstName} ${user.lastName}`.trim() || user.email
-                          : t('common.auth.signIn')}
+                        {hasRemoteSidebarAccount
+                          ? normalizedRemoteAccountLabel
+                          : user
+                            ? `${user.firstName} ${user.lastName}`.trim() || user.email
+                            : t('common.auth.signIn')}
                       </div>
-                      {user ? (
+                      {hasRemoteSidebarAccount ? (
+                        remoteAccountSecondaryLabel ? (
+                          <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
+                            {remoteAccountSecondaryLabel}
+                          </div>
+                        ) : null
+                      ) : user ? (
                         <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
                           {subscriptionPlanLabel}
                         </div>
                       ) : null}
                     </div>
-                    {user ? (
+                    {hasRemoteSidebarAccount || user ? (
                       <Settings size={12} className="text-slate-400 dark:text-slate-300" />
                     ) : null}
                   </>
@@ -1187,66 +1215,89 @@ export const Sidebar = memo(function Sidebar({
             <LauncherMenuItem
               icon={<settingsAccountItem.Icon className="h-[11px] w-[11px]" />}
               label={settingsAccountItem.label}
-              subtitle={user?.email ?? undefined}
-              onClick={() => openSettingsDetail(settingsAccountItem.tab)}
+              subtitle={
+                hasRemoteSidebarAccount
+                  ? (remoteAccountSecondaryLabel ?? undefined)
+                  : (user?.email ?? undefined)
+              }
+              onClick={
+                hasRemoteSidebarAccount
+                  ? closeSettings
+                  : () => openSettingsDetail(settingsAccountItem.tab)
+              }
             />
           </div>
 
-          <LauncherMenuDivider />
+          {hasRemoteSidebarAccount ? (
+            <>
+              <LauncherMenuDivider />
+              <div className="px-1">
+                <LauncherMenuItem
+                  icon={<LogOut className="h-[11px] w-[11px]" />}
+                  label={t('common.auth.signOut')}
+                  onClick={() => void handleSettingsLauncherLogout()}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <LauncherMenuDivider />
 
-          <div className="px-1">
-            {settingsPreferenceItems.map(item => (
-              <LauncherMenuItem
-                key={item.key}
-                icon={<item.Icon className="h-[11px] w-[11px]" />}
-                label={item.label}
-                onClick={() => openSettingsDetail(item.tab)}
-              />
-            ))}
-          </div>
+              <div className="px-1">
+                {settingsPreferenceItems.map(item => (
+                  <LauncherMenuItem
+                    key={item.key}
+                    icon={<item.Icon className="h-[11px] w-[11px]" />}
+                    label={item.label}
+                    onClick={() => openSettingsDetail(item.tab)}
+                  />
+                ))}
+              </div>
 
-          <LauncherMenuDivider />
+              <LauncherMenuDivider />
 
-          <div className="px-1">
-            {settingsSystemItems.map(item => (
-              <LauncherMenuItem
-                key={item.key}
-                icon={<item.Icon className="h-[11px] w-[11px]" />}
-                label={item.label}
-                onClick={() => openSettingsDetail(item.tab)}
-              />
-            ))}
-            <LauncherMenuItem
-              icon={<Wrench className="h-[11px] w-[11px]" />}
-              label="Developer"
-              onClick={() => openSettingsDetail('developer')}
-            />
-            <LauncherMenuItem
-              icon={<LogOut className="h-[11px] w-[11px]" />}
-              label={t('common.auth.signOut')}
-              onClick={() => void handleSettingsLauncherLogout()}
-            />
-          </div>
+              <div className="px-1">
+                {settingsSystemItems.map(item => (
+                  <LauncherMenuItem
+                    key={item.key}
+                    icon={<item.Icon className="h-[11px] w-[11px]" />}
+                    label={item.label}
+                    onClick={() => openSettingsDetail(item.tab)}
+                  />
+                ))}
+                <LauncherMenuItem
+                  icon={<Wrench className="h-[11px] w-[11px]" />}
+                  label="Developer"
+                  onClick={() => openSettingsDetail('developer')}
+                />
+                <LauncherMenuItem
+                  icon={<LogOut className="h-[11px] w-[11px]" />}
+                  label={t('common.auth.signOut')}
+                  onClick={() => void handleSettingsLauncherLogout()}
+                />
+              </div>
 
-          <div className="mt-1 border-t border-slate-700/70 px-3 pt-1.5">
-            <div className="flex items-center gap-1 text-[9px] font-medium text-slate-400">
-              <button
-                type="button"
-                onClick={() => openSettingsExternalLink('https://aglit.ai/privacy')}
-                className="bg-transparent px-0 py-1 transition hover:text-slate-100"
-              >
-                Privacy Policy
-              </button>
-              <span className="text-slate-500">•</span>
-              <button
-                type="button"
-                onClick={() => openSettingsExternalLink('https://aglit.ai/terms')}
-                className="bg-transparent px-0 py-1 transition hover:text-slate-100"
-              >
-                Terms of Service
-              </button>
-            </div>
-          </div>
+              <div className="mt-1 border-t border-slate-700/70 px-3 pt-1.5">
+                <div className="flex items-center gap-1 text-[9px] font-medium text-slate-400">
+                  <button
+                    type="button"
+                    onClick={() => openSettingsExternalLink('https://aglit.ai/privacy')}
+                    className="bg-transparent px-0 py-1 transition hover:text-slate-100"
+                  >
+                    Privacy Policy
+                  </button>
+                  <span className="text-slate-500">•</span>
+                  <button
+                    type="button"
+                    onClick={() => openSettingsExternalLink('https://aglit.ai/terms')}
+                    className="bg-transparent px-0 py-1 transition hover:text-slate-100"
+                  >
+                    Terms of Service
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </AnchoredLauncherMenu>
 

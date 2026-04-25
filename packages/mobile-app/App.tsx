@@ -1865,7 +1865,9 @@ function AppContent(): React.JSX.Element {
           currentComputerName={currentComputerName}
           isRestoringSession={isRestoringSession}
           onOpenNav={openNavDrawer}
-          onOpenWorkspacePicker={() => openWorkspaceComputerPicker('computers')}
+          onOpenWorkspacePicker={() =>
+            openWorkspaceComputerPicker(activeRemoteDeviceId ? 'workspaces' : 'computers')
+          }
           onOpenAccount={openAccountDrawer}
           accountAccessibilityLabel={t('webApp.appPortal.openAccountSettings')}
           authError={authError}

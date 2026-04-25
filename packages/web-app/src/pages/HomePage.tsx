@@ -101,6 +101,26 @@ type EffectiveAglitsPayload = {
     metadata?: Record<string, unknown>;
   }>;
   deviceId?: string;
+  routingTarget?: WorkspaceRoutingTargetPayload;
+};
+
+type WorkspaceRoutingTargetPayload = {
+  targetType: 'physical_device';
+  deviceId?: string | null;
+  backingType?: 'host_machine' | 'persistent_vm' | null;
+  scopeType?: 'company' | 'organization' | 'team' | null;
+  scopeId?: string | null;
+  workspaceId?: string | null;
+  hostId?: string | null;
+  vmExternalId?: string | null;
+  state?: string | null;
+  connectionInfo?: {
+    protocol?: string | null;
+    url?: string | null;
+    token?: string | null;
+    expiresAt?: string | null;
+    agentApiBaseUrl?: string | null;
+  } | null;
 };
 
 type RemoteWorkspaceReferencesPayload = {
@@ -130,6 +150,30 @@ type SessionTransferPayload = {
   spoofTargetEmail?: string | null;
   spoofActorEmail?: string | null;
 };
+
+const isPersistentVmBackedDeviceTarget = (
+  target: WorkspaceRoutingTargetPayload | null | undefined
+): target is WorkspaceRoutingTargetPayload =>
+  target?.targetType === 'physical_device' && target?.backingType === 'persistent_vm';
+
+const ensurePersistentWorkspaceRoute = async (
+  companyId: string,
+  workspaceId?: string | null
+): Promise<{
+  workspace?: { workspaceId?: string; state?: string };
+  routingTarget?: WorkspaceRoutingTargetPayload;
+}> =>
+  (await webPublicApiClient.invoke(
+    '/users/me/workspaces/persistent-device/ensure' as never,
+    {
+      scopeType: 'company',
+      scopeId: companyId,
+      ...(workspaceId?.trim() ? { workspaceId: workspaceId.trim() } : {}),
+    } as never
+  )) as {
+    workspace?: { workspaceId?: string; state?: string };
+    routingTarget?: WorkspaceRoutingTargetPayload;
+  };
 
 const readStoredPostLoginRedirect = (): string | null => {
   if (typeof window === 'undefined') {
@@ -1354,6 +1398,7 @@ function MarketingHomePage() {
             } satisfies CompanyMembershipRow)
           : null);
       let effectivePayload: EffectiveAglitsPayload = {};
+      let preferredWorkspaceId = '';
       try {
         const payload = await webPublicApiClient.invoke('/users/me/workspaces', {
           ...(preferredRole?.companyId?.trim()
@@ -1365,10 +1410,76 @@ function MarketingHomePage() {
           ...(preferredRole?.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
         });
         effectivePayload = payload as EffectiveAglitsPayload;
+        preferredWorkspaceId =
+          selectPreferredWorkspaceReference(
+            effectivePayload.effectiveReferences || []
+          )?.id?.trim() || '';
+        if (
+          preferredWorkspaceId &&
+          !isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget)
+        ) {
+          effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
+            ...(preferredRole?.companyId?.trim()
+              ? { companyId: preferredRole.companyId.trim() }
+              : {}),
+            ...(preferredRole?.organizationId?.trim()
+              ? { organizationId: preferredRole.organizationId.trim() }
+              : {}),
+            ...(preferredRole?.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
+            workspaceId: preferredWorkspaceId,
+          })) as EffectiveAglitsPayload;
+        }
       } catch (error) {
         if (!isPublicApiClientError(error) || error.status !== 403) {
           throw error;
         }
+      }
+      if (
+        isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget) &&
+        preferredRole?.companyId?.trim()
+      ) {
+        const ensurePayload = await ensurePersistentWorkspaceRoute(
+          preferredRole.companyId.trim(),
+          preferredWorkspaceId
+        );
+        const effectiveRoutingTarget = isPersistentVmBackedDeviceTarget(ensurePayload.routingTarget)
+          ? ensurePayload.routingTarget
+          : null;
+        const deviceId = effectiveRoutingTarget?.deviceId?.trim() || '';
+        if (!deviceId || !preferredWorkspaceId) {
+          return;
+        }
+        const targetUrl = new URL(
+          `/workspaces/${encodeURIComponent(preferredWorkspaceId)}`,
+          getPreferredDemoOrigin(deviceId, activeSpoofState)
+        );
+        if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+          targetUrl.searchParams.set('deviceId', deviceId);
+        }
+
+        const effectiveSessionTransfer =
+          sessionTransfer ?? (await getCurrentSessionTransferPayload());
+        if (effectiveSessionTransfer?.sessionId) {
+          if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+            submitSessionSyncRedirectForm(
+              targetUrl.origin,
+              effectiveSessionTransfer,
+              targetUrl.toString(),
+              { spoofState: activeSpoofState }
+            );
+            return;
+          }
+          try {
+            await syncSessionToRemoteOrigin(targetUrl.origin, effectiveSessionTransfer, {
+              spoofState: activeSpoofState,
+            });
+          } catch (syncError) {
+            console.warn('Failed to sync session to persistent workspace origin:', syncError);
+          }
+        }
+
+        window.location.assign(targetUrl.toString());
+        return;
       }
       const workspaceDeviceId =
         typeof effectivePayload.deviceId === 'string' ? effectivePayload.deviceId.trim() : '';
@@ -1437,15 +1548,68 @@ function MarketingHomePage() {
       }
 
       let effectivePayload: EffectiveAglitsPayload = {};
+      let preferredWorkspaceId = '';
       try {
         effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
           companyId,
         })) as EffectiveAglitsPayload;
+        preferredWorkspaceId =
+          selectPreferredWorkspaceReference(
+            effectivePayload.effectiveReferences || []
+          )?.id?.trim() || '';
+        if (
+          preferredWorkspaceId &&
+          !isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget)
+        ) {
+          effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
+            companyId,
+            workspaceId: preferredWorkspaceId,
+          })) as EffectiveAglitsPayload;
+        }
       } catch (error) {
         if (!isPublicApiClientError(error) || error.status !== 403) {
           throw error;
         }
         return false;
+      }
+
+      if (isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget)) {
+        const ensurePayload = await ensurePersistentWorkspaceRoute(companyId, preferredWorkspaceId);
+        const effectiveRoutingTarget = isPersistentVmBackedDeviceTarget(ensurePayload.routingTarget)
+          ? ensurePayload.routingTarget
+          : null;
+        const deviceId = effectiveRoutingTarget?.deviceId?.trim() || '';
+        if (!deviceId || !preferredWorkspaceId) {
+          return false;
+        }
+        const targetUrl = new URL(
+          `/workspaces/${encodeURIComponent(preferredWorkspaceId)}`,
+          getPreferredDemoOrigin(deviceId, spoofState)
+        );
+        if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+          targetUrl.searchParams.set('deviceId', deviceId);
+        }
+
+        const sessionTransfer = await getCurrentSessionTransferPayload();
+        if (sessionTransfer?.sessionId && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+          submitSessionSyncRedirectForm(targetUrl.origin, sessionTransfer, targetUrl.toString(), {
+            spoofState,
+          });
+          return true;
+        }
+
+        if (sessionTransfer?.sessionId) {
+          try {
+            await syncSessionToRemoteOrigin(targetUrl.origin, sessionTransfer, {
+              spoofState,
+            });
+          } catch (syncError) {
+            console.warn('Failed to sync spoof session to persistent workspace origin:', syncError);
+          }
+        }
+
+        window.location.assign(targetUrl.toString());
+        return true;
       }
 
       const demoDeviceId =

@@ -447,35 +447,50 @@ const mergeReferenceWithActiveAccess = (
   access: ActiveWorkspaceAccess
 ): AglitReferenceSummary => {
   const scope = resolveScopeFromActiveAccess(access);
+  const accessDisplayName = toTrimmedString(access.displayName);
+  const accessCompanyId = toTrimmedString(access.companyId);
+  const accessOrganizationId = toTrimmedString(access.organizationId);
+  const accessTeamId = toTrimmedString(access.teamId);
+  const accessCompanyName = toTrimmedString(access.companyName) || accessDisplayName;
+  const accessOrganizationName = toTrimmedString(access.organizationName);
+  const accessTeamName = toTrimmedString(access.teamName);
+  const accessCompanyLogoUrl = toTrimmedString(access.companyLogoUrl);
+  const accessPrimaryAssistantAgentId = toTrimmedString(access.primaryAssistantAgentId);
+  const accessPrimaryAssistantName = toTrimmedString(access.primaryAssistantName);
+  const accessPrimaryAssistantShortDescription = toTrimmedString(
+    access.primaryAssistantShortDescription
+  );
+  const accessPrimaryAssistantExamplePhrases = normalizePhraseList(
+    access.primaryAssistantExamplePhrases
+  );
+  const accessRemoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    access.remoteAccessAllowedEmailPatterns
+  );
   return {
     ...reference,
     scopeType: reference.scopeType ?? scope.scopeType,
     scopeId: reference.scopeId ?? scope.scopeId,
-    displayName: reference.displayName || toTrimmedString(access.displayName),
-    companyId: reference.companyId || toTrimmedString(access.companyId),
-    organizationId: reference.organizationId || toTrimmedString(access.organizationId),
-    teamId: reference.teamId || toTrimmedString(access.teamId),
-    companyName:
-      reference.companyName ||
-      toTrimmedString(access.companyName) ||
-      toTrimmedString(access.displayName),
-    organizationName: reference.organizationName || toTrimmedString(access.organizationName),
-    teamName: reference.teamName || toTrimmedString(access.teamName),
-    companyLogoUrl: reference.companyLogoUrl || toTrimmedString(access.companyLogoUrl),
-    remoteAccessAllowedEmailPatterns: reference.remoteAccessAllowedEmailPatterns?.length
-      ? reference.remoteAccessAllowedEmailPatterns
-      : normalizeRemoteAccessAllowedEmailPatterns(access.remoteAccessAllowedEmailPatterns),
-    websiteBranding: reference.websiteBranding ?? access.websiteBranding,
-    primaryAssistantAgentId:
-      reference.primaryAssistantAgentId || toTrimmedString(access.primaryAssistantAgentId),
-    primaryAssistantName:
-      reference.primaryAssistantName || toTrimmedString(access.primaryAssistantName),
+    displayName: accessDisplayName || reference.displayName,
+    companyId: accessCompanyId || reference.companyId,
+    organizationId: accessOrganizationId || reference.organizationId,
+    teamId: accessTeamId || reference.teamId,
+    companyName: accessCompanyName || reference.companyName,
+    organizationName: accessOrganizationName || reference.organizationName,
+    teamName: accessTeamName || reference.teamName,
+    companyLogoUrl: accessCompanyLogoUrl || reference.companyLogoUrl,
+    remoteAccessAllowedEmailPatterns:
+      accessRemoteAccessAllowedEmailPatterns.length > 0
+        ? accessRemoteAccessAllowedEmailPatterns
+        : reference.remoteAccessAllowedEmailPatterns,
+    websiteBranding: access.websiteBranding ?? reference.websiteBranding,
+    primaryAssistantAgentId: accessPrimaryAssistantAgentId || reference.primaryAssistantAgentId,
+    primaryAssistantName: accessPrimaryAssistantName || reference.primaryAssistantName,
     primaryAssistantShortDescription:
-      reference.primaryAssistantShortDescription ||
-      toTrimmedString(access.primaryAssistantShortDescription),
-    primaryAssistantExamplePhrases: reference.primaryAssistantExamplePhrases?.length
-      ? reference.primaryAssistantExamplePhrases
-      : normalizePhraseList(access.primaryAssistantExamplePhrases),
+      accessPrimaryAssistantShortDescription || reference.primaryAssistantShortDescription,
+    primaryAssistantExamplePhrases:
+      accessPrimaryAssistantExamplePhrases.length > 0
+        ? accessPrimaryAssistantExamplePhrases
+        : reference.primaryAssistantExamplePhrases,
   };
 };
 
@@ -862,6 +877,7 @@ const loadDirectRemoteCompanyRoles = async (): Promise<CompanyRoleRecord[] | nul
 
 export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const queryClient = useQueryClient();
+  const remoteRuntime = getRemoteRuntime();
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
@@ -878,7 +894,15 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const [hasLoadedReferences, setHasLoadedReferences] = useState(
     () => lastLoadedWorkspaceReferencesCache !== null
   );
+  const shouldUseBootstrapOnlyReferences =
+    remoteRuntime.enabled &&
+    (remoteRuntime.scope === 'workspace' || remoteRuntime.scope === 'public') &&
+    Boolean(activeAccess?.workspaceId?.trim());
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
+    if (shouldUseBootstrapOnlyReferences) {
+      const bootstrapReferences = includeActiveAccessReference([], activeAccess);
+      return dedupeReferencesByIdForSourceMode(bootstrapReferences, sourceMode);
+    }
     const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
     const applyAccessibleRoleFiltering = shouldApplyAccessibleRoleFiltering();
     const scopeFilters = applyScopeFilters
@@ -909,9 +933,16 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     );
 
     return dedupeReferencesByIdForSourceMode(normalized, sourceMode);
-  }, [activeAccess, sourceMode]);
+  }, [activeAccess, shouldUseBootstrapOnlyReferences, sourceMode]);
 
   const refreshWorkspaces = useCallback(async () => {
+    if (shouldUseBootstrapOnlyReferences) {
+      const bootstrapReferences = includeActiveAccessReference([], activeAccess);
+      lastLoadedWorkspaceReferencesCache = bootstrapReferences;
+      setReferences(bootstrapReferences);
+      setHasLoadedReferences(true);
+      return;
+    }
     setRefreshing(true);
 
     try {
@@ -986,7 +1017,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     } finally {
       setRefreshing(false);
     }
-  }, [activeAccess, loadReferences, queryClient, refreshAgents]);
+  }, [activeAccess, loadReferences, queryClient, refreshAgents, shouldUseBootstrapOnlyReferences]);
 
   useEffect(() => {
     let cancelled = false;

@@ -181,6 +181,7 @@ export default defineConfig(({ mode }) => ({
     },
   },
   resolve: {
+    extensions: ['.ts', '.tsx', '.mjs', '.js', '.mts', '.jsx', '.json'],
     alias: {
       '@': '/src',
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),

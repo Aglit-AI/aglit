@@ -161,6 +161,18 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             });
             updateAwaitingUserMessageState(trackedSessionId);
             setLoading(false);
+            setSlowTextFillerPending(false);
+            setSlowTextFillerText('');
+            setStreamingOutput('');
+            streamingOutputRef.current = '';
+            syntheticFillerTextRef.current = null;
+            if (isRequestClarification) {
+              markSessionActive(trackedSessionId, {
+                lastActivity: Date.now(),
+                isStreaming: false,
+                hasPendingApproval: false,
+              });
+            }
           }
         } else if (isPendingApproval) {
           setLoading(false);
@@ -275,7 +287,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         if (normalizedEventType === 'tool_complete' && isTodoMutationAction) {
           void refreshQueuedMessages(trackedSessionId, { force: true });
         }
-        if (isWaitForMessage || isRequestClarification) {
+        if (isWaitForMessage) {
           awaitingUserMessageRef.current[trackedSessionId] = false;
           updateLocalSessionContext(trackedSessionId, {
             awaitingUserMessage: false,
@@ -289,6 +301,26 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           });
           sessionEndedRef.current = false;
           updateAwaitingUserMessageState(trackedSessionId);
+        } else if (isRequestClarification) {
+          awaitingUserMessageRef.current[trackedSessionId] = true;
+          updateLocalSessionContext(trackedSessionId, {
+            awaitingUserMessage: true,
+            hiddenUntilUserMessage: false,
+            prewarmGreeting: null,
+            prewarmExamplePhrases: [],
+          });
+          updateAwaitingUserMessageState(trackedSessionId);
+          markSessionActive(trackedSessionId, {
+            lastActivity: Date.now(),
+            isStreaming: false,
+            hasPendingApproval: false,
+          });
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
+          setLoading(false);
+          setStreamingOutput('');
+          streamingOutputRef.current = '';
+          syntheticFillerTextRef.current = null;
         } else if (isRespondToUser) {
           awaitingUserMessageRef.current[trackedSessionId] = true;
           updateLocalSessionContext(trackedSessionId, {

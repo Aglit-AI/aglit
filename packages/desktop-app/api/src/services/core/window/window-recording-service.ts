@@ -1958,6 +1958,15 @@ export class WindowRecordingService {
 
     try {
       if (process.platform !== 'darwin' && !this.getScreenCaptureKitWorker()) {
+        if (process.platform === 'linux') {
+          return await this.captureWindowScreenshotViaLinuxBoundsFallbackToBuffer(
+            windowInfo,
+            format,
+            quality,
+            width,
+            height
+          );
+        }
         return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
           windowInfo,
           format,
@@ -1977,6 +1986,15 @@ export class WindowRecordingService {
           await this.restartScreenCaptureHelper();
           return await attemptCaptureViaScreenCaptureKit(15000);
         } else if (process.platform !== 'darwin') {
+          if (process.platform === 'linux') {
+            return await this.captureWindowScreenshotViaLinuxBoundsFallbackToBuffer(
+              windowInfo,
+              format,
+              quality,
+              width,
+              height
+            );
+          }
           return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
             windowInfo,
             format,
@@ -2000,6 +2018,19 @@ export class WindowRecordingService {
             retryError
           );
           return await this.captureWindowScreenshotViaWindowsBoundsFallbackToBuffer(
+            windowInfo,
+            format,
+            quality,
+            width,
+            height
+          );
+        }
+        if (process.platform === 'linux') {
+          console.warn(
+            '[WindowRecordingService] Native window capture failed; using Linux bounds fallback:',
+            retryError
+          );
+          return await this.captureWindowScreenshotViaLinuxBoundsFallbackToBuffer(
             windowInfo,
             format,
             quality,
@@ -2112,6 +2143,14 @@ export class WindowRecordingService {
 
     try {
       if (process.platform !== 'darwin' && !this.getScreenCaptureKitWorker()) {
+        if (process.platform === 'linux') {
+          return await this.captureDisplayScreenshotViaLinuxFallbackToBuffer(
+            format,
+            quality,
+            width,
+            height
+          );
+        }
         return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
           displayId,
           format,
@@ -2137,6 +2176,14 @@ export class WindowRecordingService {
           );
           throw retryError;
         }
+      }
+      if (process.platform === 'linux') {
+        return await this.captureDisplayScreenshotViaLinuxFallbackToBuffer(
+          format,
+          quality,
+          width,
+          height
+        );
       }
       return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
         displayId,
@@ -2333,6 +2380,176 @@ export class WindowRecordingService {
     } finally {
       await fs.unlink(tempPngPath).catch(() => undefined);
     }
+  }
+
+  private async isBinaryAvailable(command: string): Promise<boolean> {
+    try {
+      await execFileAsync('bash', ['-lc', `command -v ${command} >/dev/null 2>&1`], {
+        timeout: 1500,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async captureLinuxRootScreenshotToPngBuffer(): Promise<Buffer> {
+    const tempPngPath = path.join(
+      os.tmpdir(),
+      `aglit-linux-display-capture-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.png`
+    );
+
+    try {
+      if (await this.isBinaryAvailable('gnome-screenshot')) {
+        await execFileAsync('gnome-screenshot', ['-f', tempPngPath], { timeout: 10000 });
+      } else if (await this.isBinaryAvailable('scrot')) {
+        await execFileAsync('scrot', ['-z', tempPngPath], { timeout: 10000 });
+      } else if (await this.isBinaryAvailable('import')) {
+        await execFileAsync('import', ['-window', 'root', tempPngPath], { timeout: 10000 });
+      } else {
+        throw new Error(
+          'No Linux screenshot backend available. Install one of: gnome-screenshot, scrot, imagemagick.'
+        );
+      }
+
+      return await fs.readFile(tempPngPath);
+    } finally {
+      await fs.unlink(tempPngPath).catch(() => undefined);
+    }
+  }
+
+  private async convertImageBufferToTargetFormat(
+    inputBuffer: Buffer,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    options?: {
+      width?: number;
+      height?: number;
+      extract?: { left: number; top: number; width: number; height: number };
+    }
+  ): Promise<Buffer> {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const sharpLib = require('sharp');
+    let image = sharpLib(inputBuffer);
+
+    if (options?.extract) {
+      image = image.extract(options.extract);
+    }
+
+    if (
+      typeof options?.width === 'number' &&
+      options.width > 0 &&
+      typeof options?.height === 'number' &&
+      options.height > 0
+    ) {
+      image = image.resize(options.width, options.height, {
+        fit: 'fill',
+        kernel: sharpLib.kernel.lanczos3,
+      });
+    }
+
+    if (format === 'jpeg') {
+      return await image.jpeg({ quality: Math.max(1, Math.min(quality, 100)) }).toBuffer();
+    }
+
+    if (format === 'webp') {
+      return await image.webp({ quality: Math.max(1, Math.min(quality, 100)) }).toBuffer();
+    }
+
+    return await image.png({ compressionLevel: 9 }).toBuffer();
+  }
+
+  private async captureDisplayScreenshotViaLinuxFallbackToBuffer(
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    width?: number,
+    height?: number
+  ): Promise<Buffer> {
+    const pngBuffer = await this.captureLinuxRootScreenshotToPngBuffer();
+    return await this.convertImageBufferToTargetFormat(pngBuffer, format, quality, {
+      width,
+      height,
+    });
+  }
+
+  private async captureWindowScreenshotViaLinuxBoundsFallbackToBuffer(
+    windowInfo: WindowCaptureRequest,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    width: number,
+    height: number
+  ): Promise<Buffer> {
+    if (process.platform !== 'linux') {
+      throw new Error('Linux bounds fallback is only available on Linux');
+    }
+
+    let bounds = windowInfo.bounds;
+    if (
+      !bounds ||
+      !Number.isFinite(bounds.x) ||
+      !Number.isFinite(bounds.y) ||
+      !Number.isFinite(bounds.width) ||
+      !Number.isFinite(bounds.height) ||
+      bounds.width <= 0 ||
+      bounds.height <= 0
+    ) {
+      const windows = await enumerateWindows({ includeOffScreen: true });
+      const desiredId = String(windowInfo.id ?? windowInfo.numericId ?? '')
+        .trim()
+        .toLowerCase();
+      const desiredTitle = String(windowInfo.title ?? windowInfo.name ?? '')
+        .trim()
+        .toLowerCase();
+      const desiredApp = String(windowInfo.appName ?? windowInfo.appId ?? '')
+        .trim()
+        .toLowerCase();
+      const match = windows.find(window => {
+        const windowId = String(window.id ?? '')
+          .trim()
+          .toLowerCase();
+        const windowTitle = String(window.title ?? '')
+          .trim()
+          .toLowerCase();
+        const windowApp = String(window.appName ?? window.appId ?? '')
+          .trim()
+          .toLowerCase();
+        if (desiredId && windowId === desiredId) {
+          return true;
+        }
+        if (desiredTitle && windowTitle.includes(desiredTitle)) {
+          return true;
+        }
+        if (desiredApp && windowApp.includes(desiredApp)) {
+          return true;
+        }
+        return false;
+      });
+      bounds = match?.bounds;
+    }
+
+    if (
+      !bounds ||
+      !Number.isFinite(bounds.x) ||
+      !Number.isFinite(bounds.y) ||
+      !Number.isFinite(bounds.width) ||
+      !Number.isFinite(bounds.height) ||
+      bounds.width <= 0 ||
+      bounds.height <= 0
+    ) {
+      throw new Error('Window bounds unavailable for Linux fallback capture');
+    }
+
+    const pngBuffer = await this.captureLinuxRootScreenshotToPngBuffer();
+    return await this.convertImageBufferToTargetFormat(pngBuffer, format, quality, {
+      width,
+      height,
+      extract: {
+        left: Math.max(0, Math.round(bounds.x ?? 0)),
+        top: Math.max(0, Math.round(bounds.y ?? 0)),
+        width: Math.max(1, Math.round(bounds.width)),
+        height: Math.max(1, Math.round(bounds.height)),
+      },
+    });
   }
 
   private async captureDisplayScreenshotViaDesktopCapturerToBuffer(
@@ -2548,7 +2765,6 @@ export class WindowRecordingService {
         /screen capture helper timed out|capture timed out/i.test(message)) ||
       helperTccDenied
     ) {
-      void this.requestScreenRecordingPermission({ forceOpenSettings: helperTccDenied });
       throw new Error(
         helperTccDenied
           ? `ScreenCaptureKit helper was denied screen recording access while capturing ${context}. ` +
@@ -2573,9 +2789,6 @@ export class WindowRecordingService {
           `⚠️ [WindowRecordingService] Screen recording permission is "${status}". Desktop captures will fail until it is granted in System Settings.`
         );
         this.screenPermissionWarningLogged = true;
-
-        // Automatically request permission when capture fails due to permission issues
-        void this.requestScreenRecordingPermission();
       }
 
       const hint =

@@ -57,7 +57,7 @@ import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
-import { AgentLearningService } from './agent-learning-service';
+import type { AgentLearningService } from './agent-learning-service';
 import { LegacyScenarioTaskMigrationService } from './legacy-scenario-task-migration-service';
 import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
 
@@ -75,7 +75,7 @@ import type {
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
-import { SystemSettingsService } from '../system-settings-service';
+import type { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
 import {
   ApprovalIntentClassifier,
@@ -1271,11 +1271,11 @@ export class AgentManagementService {
     @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
     @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
-    @inject(delay(() => SystemSettingsService))
+    @inject('SystemSettingsService')
     private systemSettingsService?: SystemSettingsService,
     @inject(delay(() => LegacyScenarioTaskMigrationService))
     private legacyScenarioTaskMigrationService?: LegacyScenarioTaskMigrationService,
-    @inject(delay(() => AgentLearningService))
+    @inject('AgentLearningService')
     private agentLearningService?: AgentLearningService
   ) {
     // Initialize background execution manager

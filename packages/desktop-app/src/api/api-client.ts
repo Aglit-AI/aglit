@@ -12,6 +12,7 @@ import {
   isRemotePublicChatPagePath,
   isRemoteUserChat,
   isRemoteWorkspacePagePath,
+  shouldIgnoreLocationPublicChatSessionId,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { getSigningHeaders } from '../utils/requestSigning';
@@ -54,11 +55,17 @@ const getPublicAuthQueryParamsFromWindow = (): {
   }
   try {
     const params = new URLSearchParams(window.location.search);
+    const ignoreLocationPublicChatSessionId = shouldIgnoreLocationPublicChatSessionId();
+    const workspaceId = getRemoteWorkspaceIdFromLocation();
+    const workspaceSessionId = workspaceId ? `workspace:${workspaceId}` : null;
     return {
-      publicChatSessionId:
-        params.get('publicChatSessionId')?.trim() ||
-        params.get('public_chat_session_id')?.trim() ||
-        getPublicChatAuthSessionId(),
+      publicChatSessionId: workspaceSessionId
+        ? workspaceSessionId
+        : ignoreLocationPublicChatSessionId
+          ? getPublicChatAuthSessionId()
+          : params.get('publicChatSessionId')?.trim() ||
+            params.get('public_chat_session_id')?.trim() ||
+            getPublicChatAuthSessionId(),
       sessionOwnerToken:
         params.get('sessionOwnerToken')?.trim() ||
         (params.get('sessionId')?.trim()

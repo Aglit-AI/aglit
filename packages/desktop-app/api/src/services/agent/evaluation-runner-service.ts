@@ -9,7 +9,7 @@ import {
   SystemFinalizeArguments,
 } from '@aglit-ai/types';
 import { PromptSetStorageService } from './prompt-set-storage-service';
-import { AgentManagementService } from './agent-management-service';
+import type { AgentManagementService } from './agent-management-service';
 import { SessionManager } from '../core/session-manager';
 import { wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { readAllSessionTimelineEntries } from '../chat/session-timeline-log';
@@ -25,7 +25,7 @@ import { ToolsProviderService } from '../tool/tools-provider-service';
 export class EvaluationRunnerService {
   constructor(
     @inject(PromptSetStorageService) private storageService: PromptSetStorageService,
-    @inject(AgentManagementService) private agentService: AgentManagementService,
+    @inject('AgentManagementService') private agentService: AgentManagementService,
     @inject(SessionManager) private sessionManager: SessionManager,
     @inject(SessionTodoService) private sessionTodoService: SessionTodoService,
     @inject(LiveStreamControllerService) private liveStreamService: LiveStreamControllerService,

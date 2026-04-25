@@ -1,14 +1,14 @@
 import { ROOT_AGENT_ID, type AgentConfig, type CallToolResult } from '@aglit-ai/types';
 import { delay, inject, singleton } from 'tsyringe';
 
-import { AgentManagementService } from '../agent/agent-management-service';
+import type { AgentManagementService } from '../agent/agent-management-service';
 import {
   readSuggestedPhrases,
   writeSuggestedPhrases,
 } from '../agent/agent-suggested-phrases-storage';
 import { ToolExecutionContext } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { SystemSettingsService } from '../system-settings-service';
+import type { SystemSettingsService } from '../system-settings-service';
 import { ChatHistoryService } from './chat-history-service';
 
 const DEFAULT_LIMIT = 6;
@@ -264,9 +264,9 @@ export class ProactiveExamplePhrasesService {
   constructor(
     @inject(delay(() => ToolsProviderService))
     private readonly toolsProviderService: ToolsProviderService,
-    @inject(delay(() => SystemSettingsService))
+    @inject('SystemSettingsService')
     private readonly systemSettingsService: SystemSettingsService,
-    @inject(delay(() => AgentManagementService))
+    @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,
     @inject(delay(() => ChatHistoryService))
     private readonly chatHistoryService: ChatHistoryService

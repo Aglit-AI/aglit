@@ -36,7 +36,7 @@ import { SecureImage } from './shared/SecureMedia';
 
 interface ApiKeyLoginDialogProps {
   isOpen: boolean;
-  onSuccess: () => void;
+  onSuccess: (payload?: AuthSuccessPayload) => void;
   authMode?: 'api_key' | 'email';
 }
 
@@ -61,6 +61,7 @@ interface WorkspaceAccessPayload {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  documentIconUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId?: string;
@@ -69,6 +70,7 @@ interface WorkspaceAccessPayload {
   primaryAssistantExamplePhrases?: string[];
   apiKeyId?: string;
   apiKeyName?: string;
+  bootstrapResources?: unknown;
 }
 
 interface GeneratedReferenceApiKey {
@@ -85,6 +87,14 @@ interface ReferenceApiKeySummary {
   keyPreview: string;
   createdAt: string;
   lastUsed?: string;
+}
+
+export interface AuthSuccessPayload {
+  authenticated?: boolean;
+  authMode?: 'api_key' | 'email';
+  authenticatedEmail?: string;
+  sessionId?: string;
+  aglitAccess?: WorkspaceAccessPayload | null;
 }
 
 export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
@@ -464,6 +474,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               organizationName: aglitAccess.organizationName,
               teamName: aglitAccess.teamName,
               companyLogoUrl: aglitAccess.companyLogoUrl,
+              documentIconUrl: aglitAccess.documentIconUrl,
               remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
               websiteBranding: aglitAccess.websiteBranding,
               primaryAssistantAgentId: aglitAccess.primaryAssistantAgentId,
@@ -472,6 +483,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               primaryAssistantExamplePhrases: aglitAccess.primaryAssistantExamplePhrases,
               apiKeyId: aglitAccess.apiKeyId,
               apiKeyName: aglitAccess.apiKeyName,
+              bootstrapResources: aglitAccess.bootstrapResources,
             });
           } else {
             clearActiveWorkspaceAccess();
@@ -479,7 +491,17 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           setPublicRuntimeApiKey(trimmedKey);
           setApiKey('');
           trackEvent('remote_chat_api_key_login_success', { is_auto: isAuto ? 1 : 0 });
-          onSuccess();
+          onSuccess({
+            authenticated: responseBody?.authenticated === true,
+            authMode: responseBody?.authMode === 'email' ? 'email' : 'api_key',
+            authenticatedEmail:
+              typeof responseBody?.authenticatedEmail === 'string'
+                ? responseBody.authenticatedEmail
+                : undefined,
+            sessionId:
+              typeof responseBody?.sessionId === 'string' ? responseBody.sessionId : undefined,
+            aglitAccess,
+          });
           return;
         }
 
@@ -651,6 +673,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           organizationName: aglitAccess.organizationName,
           teamName: aglitAccess.teamName,
           companyLogoUrl: aglitAccess.companyLogoUrl,
+          documentIconUrl: aglitAccess.documentIconUrl,
           remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
           websiteBranding: aglitAccess.websiteBranding,
           primaryAssistantAgentId: aglitAccess.primaryAssistantAgentId,
@@ -659,12 +682,20 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           primaryAssistantExamplePhrases: aglitAccess.primaryAssistantExamplePhrases,
           apiKeyId: aglitAccess.apiKeyId,
           apiKeyName: aglitAccess.apiKeyName,
+          bootstrapResources: aglitAccess.bootstrapResources,
         });
       } else {
         clearActiveWorkspaceAccess();
       }
       setVerificationCode('');
-      onSuccess();
+      onSuccess({
+        authenticated: payload?.authenticated === true,
+        authMode: payload?.authMode === 'email' ? 'email' : 'api_key',
+        authenticatedEmail:
+          typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail : undefined,
+        sessionId: typeof payload?.sessionId === 'string' ? payload.sessionId : undefined,
+        aglitAccess,
+      });
     } catch (verifyError) {
       setError(verifyError instanceof Error ? verifyError.message : 'Unable to verify code.');
     } finally {

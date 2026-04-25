@@ -24,7 +24,7 @@ import { ExternalLink, Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import { getRuntimeAPI } from '../api/runtime-api';
-import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
+import { ApiKeyLoginDialog, type AuthSuccessPayload } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { RemoteDesktopDownloadActions } from '../components/remote/RemoteDesktopDownloadActions';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
@@ -589,6 +589,19 @@ const extractChatRouteParams = (
   }
 
   return { agentId: null, sessionId: null };
+};
+
+const resolveRemoteChatSurface = (
+  search: string | null | undefined
+): 'chat' | 'home' | 'new-chat' | null => {
+  if (typeof search !== 'string') {
+    return null;
+  }
+  const surface = new URLSearchParams(search).get('surface')?.trim().toLowerCase();
+  if (surface === 'chat' || surface === 'home' || surface === 'new-chat') {
+    return surface;
+  }
+  return null;
 };
 
 const normalizeExamplePhrases = (input: unknown): ApiAgent['examplePhrases'] => {
@@ -1793,6 +1806,30 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     }
 
     const params = new URLSearchParams(window.location.search);
+    const workspaceId = getRemoteWorkspaceIdFromLocation();
+    const isWorkspaceScopedRoute =
+      isRemoteWorkspacePagePath(window.location.pathname) ||
+      (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace';
+    if (isWorkspaceScopedRoute) {
+      let didRewriteWorkspaceQuery = false;
+      if (workspaceId && !params.get('workspaceId')?.trim()) {
+        params.set('workspaceId', workspaceId);
+        didRewriteWorkspaceQuery = true;
+      }
+      if (params.has('agentId') || params.has('agent')) {
+        params.delete('agentId');
+        params.delete('agent');
+        didRewriteWorkspaceQuery = true;
+      }
+      if (didRewriteWorkspaceQuery) {
+        const nextQuery = params.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash || ''}`
+        );
+      }
+    }
     if (resolveChatMode() === 'public') {
       const canonicalApiKey = params.get('apiKey')?.trim() || null;
       const legacyApiKey = params.get('api_key')?.trim() || null;
@@ -1893,10 +1930,12 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
     const params = new URLSearchParams(window.location.search);
     const pathParams = extractChatRouteParams(window.location.pathname);
+    const requestedSurface = resolveRemoteChatSurface(window.location.search);
     const queryAgentId = params.get('agent')?.trim() || params.get('agentId')?.trim() || null;
     const querySessionId = params.get('sessionId')?.trim() || null;
     const requestedAgentId = queryAgentId || pathParams.agentId;
     const requestedSessionId = querySessionId || pathParams.sessionId;
+    const shouldForceFreshSession = requestedSurface === 'new-chat' && !requestedSessionId;
     const keys = Array.from(
       new Set([
         buildRemoteChatCacheKey(cacheScope, requestedAgentId, requestedSessionId),
@@ -1905,6 +1944,12 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         buildRemoteChatCacheKey(cacheScope, null, null),
       ])
     );
+
+    if (shouldForceFreshSession) {
+      cacheHydratedRef.current = true;
+      console.log('[RemoteChatPage] Skipping cached chat restore for new-chat surface');
+      return;
+    }
 
     let restored = false;
     for (const key of keys) {
@@ -4387,7 +4432,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     return unsubscribe;
   }, [sessionIdParam]);
 
-  const handleLoginSuccess = () => {
+  const handleLoginSuccess = (_payload?: AuthSuccessPayload) => {
     setShowLoginDialog(false);
     setIsAuthenticated(true);
   };

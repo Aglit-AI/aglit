@@ -1,30 +1,30 @@
 jest.mock('../../../config/api', () => ({
-  getPublicChatAuthSessionId: jest.fn(() => null),
   getPublicRuntimeApiKey: jest.fn(() => 'sk_test_public'),
+  getRemoteWorkspaceIdFromLocation: jest.fn(() => null),
 }));
 
 import {
   getWorkspaceScopedPublicAuthHeaders,
   startFrameFallbackForStream,
 } from './useWebRtcLiveStreamViewerHelpers';
-import { getPublicChatAuthSessionId, getPublicRuntimeApiKey } from '../../../config/api';
+import { getPublicRuntimeApiKey, getRemoteWorkspaceIdFromLocation } from '../../../config/api';
 
 describe('getWorkspaceScopedPublicAuthHeaders', () => {
   beforeEach(() => {
     (getPublicRuntimeApiKey as jest.Mock).mockReturnValue('sk_test_public');
-    (getPublicChatAuthSessionId as jest.Mock).mockReturnValue(null);
+    (getRemoteWorkspaceIdFromLocation as jest.Mock).mockReturnValue(null);
   });
 
-  it('requires a real authenticated public chat session id', () => {
+  it('requires a workspace-scoped public route context', () => {
     expect(getWorkspaceScopedPublicAuthHeaders()).toBeUndefined();
   });
 
   it('returns same-origin workspace auth headers after auth bootstrap', () => {
-    (getPublicChatAuthSessionId as jest.Mock).mockReturnValue('public-session-123');
+    (getRemoteWorkspaceIdFromLocation as jest.Mock).mockReturnValue('ws_demo_123');
 
     expect(getWorkspaceScopedPublicAuthHeaders()).toEqual({
       'x-api-key': 'sk_test_public',
-      'x-aglit-public-chat-session': 'public-session-123',
+      'x-aglit-public-chat-session': 'workspace:ws_demo_123',
     });
   });
 });

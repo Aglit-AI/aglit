@@ -421,8 +421,6 @@ export function RemoteDesktopWebRtcHostProvider({
         };
         let captureTrack: MediaStreamTrack | null = null;
         const emitCanvasFrame = () => {
-          // Force a tiny pixel delta on every frame so Chromium treats the canvas as updated
-          // even when CanvasCaptureMediaStreamTrack.requestFrame() is exposed but ineffective.
           frameSentinelPhase = !frameSentinelPhase;
           captureContext.fillStyle = frameSentinelPhase ? '#000000' : '#000001';
           captureContext.fillRect(captureCanvas.width - 1, captureCanvas.height - 1, 1, 1);
@@ -482,8 +480,6 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         };
 
-        // Keep one deterministic canvas-backed sender path here. The generator
-        // branch adds extra startup failure modes without improving the public stream.
         const displayStream = captureCanvas.captureStream(15);
         captureTrack = displayStream.getVideoTracks()[0] ?? null;
         mediaCleanupRef.current = stopCapturePump;

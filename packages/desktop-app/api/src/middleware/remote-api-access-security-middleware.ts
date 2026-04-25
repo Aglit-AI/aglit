@@ -863,6 +863,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           Boolean(resolvedWorkspaceAgentId) &&
           (explicitQueryAgentId === resolvedWorkspaceAgentId ||
             explicitParamAgentId === resolvedWorkspaceAgentId);
+        const resolvedWorkspaceScopedAgent =
+          Boolean(requestedWorkspaceId) &&
+          Boolean(resolvedWorkspaceAgentId) &&
+          agentId === resolvedWorkspaceAgentId;
         const isWorkspaceScopedRootAgentOverride =
           Boolean(requestedWorkspaceId) &&
           isWorkspaceBootstrapRoute &&
@@ -871,7 +875,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const allowWorkspaceScopedPublicChatBypass =
           requiredType === 'public-chat' &&
           Boolean(requestedWorkspaceId) &&
-          ((!explicitQueryAgentId && !explicitParamAgentId) ||
+          (resolvedWorkspaceScopedAgent ||
+            (!explicitQueryAgentId && !explicitParamAgentId) ||
             explicitWorkspaceAgentOverride ||
             isWorkspaceScopedRootAgentOverride);
         let hasUserChat = false;
@@ -922,7 +927,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
         if (!isAuthorized) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, demoFallback=${allowDemoPublicChatBypass}, workspaceScopedFallback=${allowWorkspaceScopedPublicChatBypass}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
+            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, demoFallback=${allowDemoPublicChatBypass}, workspaceScopedResolved=${resolvedWorkspaceScopedAgent}, workspaceScopedFallback=${allowWorkspaceScopedPublicChatBypass}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
           );
           return res.status(403).json({
             error: 'Forbidden',
@@ -937,11 +942,16 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         (req.headers?.['x-aglit-remote-session'] as string | undefined)?.trim() ||
         ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
       const publicChatSessionId = mode === 'remote-chat' ? extractPublicChatSessionId(req) : null;
+      const publicChatSessionAgentId =
+        mode === 'remote-chat'
+          ? agentId ||
+            (requestedWorkspaceId && resolvedWorkspaceAgentId ? resolvedWorkspaceAgentId : null)
+          : null;
       const publicChatSession =
-        mode === 'remote-chat' && agentId && publicChatSessionId
+        mode === 'remote-chat' && publicChatSessionAgentId && publicChatSessionId
           ? container
               .resolve(RemoteAccessService)
-              .validatePublicChatSession(agentId, publicChatSessionId)
+              .validatePublicChatSession(publicChatSessionAgentId, publicChatSessionId)
           : null;
       const sigInfo = getSignatureInfo(req);
 

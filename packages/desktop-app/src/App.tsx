@@ -289,6 +289,9 @@ interface AppProps {
   remoteScoped?: boolean;
   initialView?: View;
   hideRemoteWorkspaceBanner?: boolean;
+  remoteAccountLabel?: string | null;
+  remoteAccountSecondaryLabel?: string | null;
+  onRemoteAccountLogout?: (() => void | Promise<void>) | null;
 }
 
 // Window typings are declared in src/electron.d.ts
@@ -297,6 +300,9 @@ export default function App({
   remoteScoped = false,
   initialView,
   hideRemoteWorkspaceBanner = false,
+  remoteAccountLabel = null,
+  remoteAccountSecondaryLabel = null,
+  onRemoteAccountLogout = null,
 }: AppProps = {}) {
   const { t } = useTypedTranslation();
   const currentView = usePageStore(state => state.currentView);
@@ -2558,12 +2564,14 @@ export default function App({
     return isDemoComputer ? `${label} Demo Workspace` : `${label} Workspace`;
   }, [activeWorkspaceBannerText, isDemoComputer]);
   const showWorkspaceBanner =
+    !remoteScoped &&
     Boolean(activeWorkspaceAccess && activeWorkspaceBannerTitle) &&
     !hideRemoteWorkspaceBanner &&
     (currentView === 'new-chat' || currentView === 'home');
   const currentWorkspacePlan = useMemo(() => toPlanCardId(subscription.plan), [subscription.plan]);
   const showWorkspacePlanUpgradeHint =
     remoteScoped && isPublicRemoteContext && !isCompanyPlan(currentWorkspacePlan);
+  const showWorkspaceInfoTooltip = remoteScoped && isPublicRemoteContext;
   const appShellStyle = useMemo<React.CSSProperties>(
     () => ({
       WebkitAppRegion: remoteScoped ? 'no-drag' : 'drag',
@@ -2673,6 +2681,9 @@ export default function App({
             collapsed={sidebarCollapsed}
             onToggleCollapse={handleToggleSidebarCollapse}
             remoteScoped={remoteScoped}
+            remoteAccountLabel={remoteAccountLabel}
+            remoteAccountSecondaryLabel={remoteAccountSecondaryLabel}
+            onRemoteAccountLogout={onRemoteAccountLogout}
             canAccessWorkspacePage={canAccessWorkspacePage}
             canAccessCompanyDevicesPage={hasCompanyDevicesPage}
             canAccessRemoteSessionsPage={hasRemoteSessionsPage}
@@ -2769,51 +2780,86 @@ export default function App({
                             <div className="max-w-[13rem] truncate text-sm font-semibold tracking-[0.01em] text-slate-50">
                               {activeWorkspaceBannerTitle ?? ''}
                             </div>
-                            {isDemoComputer ? (
+                            {showWorkspaceInfoTooltip ? (
                               <details className="relative flex-shrink-0">
                                 <summary
-                                  aria-label="Show shared demo workspace details"
+                                  aria-label={
+                                    isDemoComputer
+                                      ? 'Show shared demo workspace details'
+                                      : 'Show workspace details'
+                                  }
                                   className="flex h-5 w-5 cursor-pointer list-none items-center justify-center rounded-full border border-white/14 bg-white/6 text-[11px] font-semibold text-slate-100/88 transition hover:border-white/22 hover:bg-white/10 hover:text-white [&::-webkit-details-marker]:hidden"
                                 >
                                   ?
                                 </summary>
-                                <div className="absolute left-1/2 top-[calc(100%+0.5rem)] z-40 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-white/12 bg-slate-950/96 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] backdrop-blur-xl">
-                                  <p>
-                                    You are on a shared demo computer. Do not enter sensitive info
-                                    on the demo computer.
-                                  </p>
-                                  <p className="mt-1.5">
-                                    You can also share docs or email{' '}
-                                    <a
-                                      href="mailto:lucas@aglit.ai"
-                                      className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                                    >
-                                      lucas@aglit.ai
-                                    </a>{' '}
-                                    if you have attachments.
-                                  </p>
-                                  <p className="mt-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setShowWorkspacePlanUpgradeDialog(true)}
-                                      className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                                    >
-                                      Upgrade your company plan
-                                    </button>{' '}
-                                    and download the app locally for isolation, security, and custom
-                                    workspaces.
-                                  </p>
+                                <div className="absolute left-1/2 top-[calc(100%+0.5rem)] z-40 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-slate-800/90 bg-slate-950/96 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] backdrop-blur-xl">
+                                  {isDemoComputer ? (
+                                    <>
+                                      <p>
+                                        You are on a shared demo computer. Do not enter sensitive
+                                        info on the demo computer.
+                                      </p>
+                                      <p className="mt-1.5">
+                                        You can also share docs or email{' '}
+                                        <a
+                                          href="mailto:lucas@aglit.ai"
+                                          className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                                        >
+                                          lucas@aglit.ai
+                                        </a>{' '}
+                                        if you have attachments.
+                                      </p>
+                                      <p className="mt-1.5">
+                                        <a
+                                          href="/pricing"
+                                          onClick={event => {
+                                            event.preventDefault();
+                                            setShowWorkspacePlanUpgradeDialog(true);
+                                          }}
+                                          className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                                        >
+                                          Upgrade your company plan
+                                        </a>{' '}
+                                        and download the app locally for isolation, security, and
+                                        custom workspaces.
+                                      </p>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <p>
+                                        This workspace is company-branded and access is gated by
+                                        your signed-in account.
+                                      </p>
+                                      <p className="mt-1.5">
+                                        You can also share docs or email{' '}
+                                        <a
+                                          href="mailto:lucas@aglit.ai"
+                                          className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                                        >
+                                          lucas@aglit.ai
+                                        </a>{' '}
+                                        if you have attachments or need to share resources.
+                                      </p>
+                                      {showWorkspacePlanUpgradeHint ? (
+                                        <p className="mt-1.5">
+                                          <a
+                                            href="/pricing"
+                                            onClick={event => {
+                                              event.preventDefault();
+                                              setShowWorkspacePlanUpgradeDialog(true);
+                                            }}
+                                            className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                                          >
+                                            Upgrade your company plan
+                                          </a>{' '}
+                                          to unlock local installs, isolated workspaces, and
+                                          additional enterprise controls.
+                                        </p>
+                                      ) : null}
+                                    </>
+                                  )}
                                 </div>
                               </details>
-                            ) : null}
-                            {showWorkspacePlanUpgradeHint && !isDemoComputer ? (
-                              <button
-                                type="button"
-                                onClick={() => setShowWorkspacePlanUpgradeDialog(true)}
-                                className="ml-1 inline border-0 bg-transparent p-0 text-xs font-semibold text-cyan-100 underline underline-offset-2 hover:text-white"
-                              >
-                                Upgrade
-                              </button>
                             ) : null}
                           </div>
                         </div>

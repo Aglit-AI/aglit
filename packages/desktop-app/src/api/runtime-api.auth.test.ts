@@ -73,7 +73,7 @@ describe('RuntimeAPI.checkAuth', () => {
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
   });
 
-  test('public-remote: maps 401 to requiresApiKey=true', async () => {
+  test('public-remote: maps api key 401 to requiresApiKey=true', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse({
         status: 401,
@@ -86,6 +86,30 @@ describe('RuntimeAPI.checkAuth', () => {
     await expect(api.checkAuth()).resolves.toEqual({
       authenticated: false,
       requiresApiKey: true,
+    });
+  });
+
+  test('public-remote: preserves email auth payload on 401', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 401,
+        statusText: 'Unauthorized',
+        body: {
+          authenticated: false,
+          authMode: 'email',
+          requiresApiKey: false,
+          requiresEmail: true,
+          allowedEmailPatterns: ['*@meridian.ai'],
+        },
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'agent-123' });
+    await expect(api.checkAuth()).resolves.toEqual({
+      authenticated: false,
+      authMode: 'email',
+      requiresEmail: true,
+      allowedEmailPatterns: ['*@meridian.ai'],
     });
   });
 

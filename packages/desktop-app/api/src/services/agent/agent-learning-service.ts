@@ -18,14 +18,14 @@ import { ChatHistoryService } from '../chat/chat-history-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { normalizeSampleUtterances } from '../tool/sample-utterance-matching-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { AgentManagementService } from './agent-management-service';
+import type { AgentManagementService } from './agent-management-service';
 import {
   applyAgentGlobalMemoryUpdates,
   readAgentMemories,
   writeAgentMemories,
 } from './agent-memory-storage';
 import { readSuggestedPhrases, writeSuggestedPhrases } from './agent-suggested-phrases-storage';
-import { SystemSettingsService } from '../system-settings-service';
+import type { SystemSettingsService } from '../system-settings-service';
 import { EvaluationStorageService } from './evaluation-storage-service';
 import { buildIntroPhraseFromMemory } from './memory-intro-phrase';
 import {
@@ -158,13 +158,13 @@ export class AgentLearningService {
   private immediateProcessingScheduled = false;
 
   constructor(
-    @inject(delay(() => AgentManagementService)) private agentService: AgentManagementService,
+    @inject('AgentManagementService') private agentService: AgentManagementService,
     @inject(delay(() => ChatHistoryService)) private chatHistoryService: ChatHistoryService,
     @inject(delay(() => ToolsProviderService)) private toolsProvider: ToolsProviderService,
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject(delay(() => EvaluationStorageService))
     private evaluationService?: EvaluationStorageService,
-    @inject(delay(() => SystemSettingsService))
+    @inject('SystemSettingsService')
     private systemSettingsService?: SystemSettingsService
   ) {}
 

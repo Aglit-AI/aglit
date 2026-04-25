@@ -63,6 +63,7 @@ export default defineConfig(({ mode }) => ({
     // In production, both frontend and API are on store.aglit.ai (same origin)
   },
   resolve: {
+    extensions: ['.ts', '.tsx', '.mjs', '.js', '.mts', '.jsx', '.json'],
     alias: {
       '@': '/src',
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),

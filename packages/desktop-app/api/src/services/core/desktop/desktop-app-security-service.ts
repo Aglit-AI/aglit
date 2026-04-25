@@ -2,7 +2,7 @@ import { inject, singleton } from 'tsyringe';
 
 import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 
-import { AgentManagementService } from '../../agent/agent-management-service';
+import type { AgentManagementService } from '../../agent/agent-management-service';
 import { DesktopAppProfileService } from '../../profile/desktop-app-profile-service';
 
 @singleton()

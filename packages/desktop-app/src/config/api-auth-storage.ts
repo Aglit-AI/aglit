@@ -3,6 +3,7 @@ const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
 const PUBLIC_CHAT_STORAGE_KEY_PREFIX = 'aglit.publicChat.apiKey.';
 const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
 const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
+const PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX = 'aglit.publicChat.authSessionId.';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
@@ -104,6 +105,29 @@ const isRemotePublicChatPagePath = (pathname: string): boolean =>
   pathname === REMOTE_PUBLIC_CHATS_PATH_PREFIX ||
   pathname.startsWith(`${REMOTE_PUBLIC_CHATS_PATH_PREFIX}/`);
 
+export const shouldIgnoreLocationPublicChatSessionId = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  try {
+    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+    if (!isRemoteWorkspacePagePath(pathname)) {
+      return false;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const sessionId = sanitizeToken(params.get('sessionId'));
+    if (sessionId) {
+      return false;
+    }
+
+    return params.get('surface')?.trim().toLowerCase() === 'new-chat';
+  } catch {
+    return false;
+  }
+};
+
 export const readMetaContent = (name: string): string | null => {
   if (typeof document === 'undefined') {
     return null;
@@ -126,6 +150,10 @@ const getPublicChatStorageScope = (): string | null => {
   }
 
   try {
+    const injectedWorkspaceId = sanitizeToken((window as any).__AGLIT_ACCESS__?.workspaceId);
+    if (injectedWorkspaceId) {
+      return `workspace:${injectedWorkspaceId}`;
+    }
     const params = new URLSearchParams(window.location.search);
     const workspaceId = sanitizeToken(params.get('workspaceId'));
     if (workspaceId) {
@@ -158,6 +186,17 @@ const getScopedPublicChatStorageKey = (scope?: string | null): string | null => 
     return null;
   }
   return `${PUBLIC_CHAT_STORAGE_KEY_PREFIX}${normalizedScope}`;
+};
+
+const getScopedPublicChatAuthSessionStorageKey = (scope?: string | null): string | null => {
+  const normalizedScope =
+    typeof scope === 'string' && scope.trim().length > 0
+      ? scope.trim()
+      : getPublicChatStorageScope();
+  if (!normalizedScope) {
+    return null;
+  }
+  return `${PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX}${normalizedScope}`;
 };
 
 const getPublicRuntimeApiKeyMap = (): Record<string, string> => {
@@ -291,9 +330,22 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
 
   if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
     const trimmed = sessionId.trim();
-    (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = trimmed;
+    const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
+    if (scopedStorageKey) {
+      const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
+        string,
+        string
+      >;
+      sessionMap[scopedStorageKey] = trimmed;
+    } else {
+      (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = trimmed;
+    }
     try {
-      window.localStorage.setItem(PUBLIC_CHAT_AUTH_SESSION_KEY, trimmed);
+      if (scopedStorageKey) {
+        window.localStorage.setItem(scopedStorageKey, trimmed);
+      } else {
+        window.localStorage.setItem(PUBLIC_CHAT_AUTH_SESSION_KEY, trimmed);
+      }
     } catch (error) {
       console.warn('⚠️ Failed to persist public chat auth session ID:', error);
     }
@@ -308,22 +360,50 @@ export const getPublicChatAuthSessionId = (): string | null => {
     return null;
   }
 
-  const cached = sanitizeToken((window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__);
-  if (cached) {
-    return cached;
+  const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
+  if (scopedStorageKey) {
+    const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
+      string,
+      string
+    >;
+    const cachedScoped = sanitizeToken(sessionMap[scopedStorageKey]);
+    if (cachedScoped) {
+      return cachedScoped;
+    }
+  } else {
+    const cached = sanitizeToken((window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__);
+    if (cached) {
+      return cached;
+    }
   }
 
   try {
-    const stored = window.localStorage.getItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
-    if (stored && stored.trim()) {
-      (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = stored.trim();
-      return stored.trim();
+    if (scopedStorageKey) {
+      const storedScoped = window.localStorage.getItem(scopedStorageKey);
+      if (storedScoped && storedScoped.trim()) {
+        const trimmed = storedScoped.trim();
+        const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
+          string,
+          string
+        >;
+        sessionMap[scopedStorageKey] = trimmed;
+        return trimmed;
+      }
+    } else {
+      const stored = window.localStorage.getItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+      if (stored && stored.trim()) {
+        (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = stored.trim();
+        return stored.trim();
+      }
     }
   } catch (error) {
     console.warn('⚠️ Failed to read public chat auth session ID from storage:', error);
   }
 
   try {
+    if (shouldIgnoreLocationPublicChatSessionId()) {
+      return null;
+    }
     const params = new URLSearchParams(window.location.search);
     const querySessionId =
       sanitizeToken(params.get('publicChatSessionId')) ??
@@ -344,9 +424,22 @@ export const clearPublicChatAuthSessionId = (): void => {
     return;
   }
 
-  delete (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__;
+  const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
+  if (scopedStorageKey) {
+    const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
+      string,
+      string
+    >;
+    delete sessionMap[scopedStorageKey];
+  } else {
+    delete (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__;
+  }
   try {
-    window.localStorage.removeItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+    if (scopedStorageKey) {
+      window.localStorage.removeItem(scopedStorageKey);
+    } else {
+      window.localStorage.removeItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+    }
   } catch (error) {
     console.warn('⚠️ Failed to clear public chat auth session ID:', error);
   }

@@ -110,6 +110,7 @@ const normalizeResources = (
 
 export const useWorkspaceReferenceResources = (workspaceId: string | null | undefined) => {
   const normalizedWorkspaceId = workspaceId?.trim() || null;
+  const remoteRuntime = getRemoteRuntime();
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const bootstrapResources = useMemo(
     () =>
@@ -123,6 +124,9 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     [activeAccess?.bootstrapResources, activeAccess?.workspaceId, normalizedWorkspaceId]
   );
   const shouldApplyScopeFilters = getRemoteRuntime().enabled;
+  const shouldUseBootstrapOnly =
+    remoteRuntime.enabled &&
+    (remoteRuntime.scope === 'workspace' || remoteRuntime.scope === 'public');
   const accessActivationToken =
     shouldApplyScopeFilters && typeof activeAccess?.activatedAt === 'number'
       ? String(activeAccess.activatedAt)
@@ -159,6 +163,13 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
 
     if (!normalizedWorkspaceId) {
       setResources(EMPTY_RESOURCES);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (shouldUseBootstrapOnly) {
+      setResources(bootstrapResources);
       return () => {
         cancelled = true;
       };
@@ -247,6 +258,7 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     hasResolvedRemoteWorkspaceAccess,
     normalizedWorkspaceId,
     organizationId,
+    shouldUseBootstrapOnly,
     teamId,
   ]);
 

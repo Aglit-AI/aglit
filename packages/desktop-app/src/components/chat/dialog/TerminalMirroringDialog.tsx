@@ -49,6 +49,12 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     setResolvedSessionId(targetSessionId);
   }, [targetSessionId]);
 
+  useEffect(() => {
+    terminalSessionRef.current = null;
+    setTerminalLaunchKey(prev => prev + 1);
+    setTerminalStatus(null);
+  }, [targetSessionId]);
+
   const dialogTitle = useMemo(() => {
     return t('chat.terminalMirroring.terminal');
   }, [t]);

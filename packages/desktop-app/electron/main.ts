@@ -5205,6 +5205,8 @@ protectConsoleFromEPIPE();
 let mcpRouter: any = null;
 let expressApp: any = null;
 let httpServer: any = null;
+let remoteAccessHttpServer: any = null;
+let remoteWebhookHttpServer: any = null;
 let electronBridgeServer: any = null;
 let sessionAssetProtocolRegistered = false;
 
@@ -7842,7 +7844,10 @@ async function initializeServices() {
         {
           const start = Date.now();
           appendStartupProfile('remoteAccessServer_start', { port: remoteAccessPort });
-          await startRemoteAccessServer({ port: remoteAccessPort });
+          const remoteAccessServerResult = await startRemoteAccessServer({
+            port: remoteAccessPort,
+          });
+          remoteAccessHttpServer = remoteAccessServerResult?.server ?? remoteAccessServerResult;
           appendStartupProfile('remoteAccessServer_end', {
             port: remoteAccessPort,
             durationMs: Date.now() - start,
@@ -7861,7 +7866,10 @@ async function initializeServices() {
         {
           const start = Date.now();
           appendStartupProfile('remoteWebhookServer_start', { port: remoteWebhookPort });
-          await startRemoteWebhookServer({ port: remoteWebhookPort });
+          const remoteWebhookServerResult = await startRemoteWebhookServer({
+            port: remoteWebhookPort,
+          });
+          remoteWebhookHttpServer = remoteWebhookServerResult?.server ?? remoteWebhookServerResult;
           appendStartupProfile('remoteWebhookServer_end', {
             port: remoteWebhookPort,
             durationMs: Date.now() - start,
@@ -9624,6 +9632,14 @@ if (shouldStartElectronApp) {
         // Close the HTTP server
         httpServer.close();
         httpServer = null;
+      }
+      if (remoteAccessHttpServer) {
+        remoteAccessHttpServer.close();
+        remoteAccessHttpServer = null;
+      }
+      if (remoteWebhookHttpServer) {
+        remoteWebhookHttpServer.close();
+        remoteWebhookHttpServer = null;
       }
       stopSdkXpcBroker();
       stopSdkConsentServer();

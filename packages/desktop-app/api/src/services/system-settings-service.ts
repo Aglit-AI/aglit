@@ -8,7 +8,6 @@ import {
   TTSProvider,
   STTProvider,
 } from '@aglit-ai/types';
-import { AgentManagementService } from './agent/agent-management-service';
 
 export interface VmExecutionConfig {
   selectedVmId?: string | null;
@@ -150,11 +149,7 @@ export interface SystemSettings {
  */
 @singleton()
 export class SystemSettingsService {
-  constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject(delay(() => AgentManagementService))
-    private agentManagementService?: AgentManagementService
-  ) {}
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
   /**
    * Get all system settings - always reads fresh from disk

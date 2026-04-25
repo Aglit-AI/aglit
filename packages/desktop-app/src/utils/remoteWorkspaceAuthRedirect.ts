@@ -5,6 +5,11 @@ const isLocalDevHostname = (hostname: string): boolean => {
   return LOCAL_DEV_HOSTNAMES.has(normalized) || normalized.endsWith('.localhost');
 };
 
+const isVanityWorkspaceHostname = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return normalized.endsWith('.aglit.ai') && normalized !== 'app.aglit.ai';
+};
+
 export const buildRemoteWorkspaceLoginUrl = (
   currentUrl: string,
   options?: {
@@ -27,9 +32,21 @@ export const shouldRedirectRemoteWorkspaceAuthToApp = (options: {
   payload: unknown;
   isPublicChatMode: boolean;
   routeScope: 'public' | 'workspace';
+  currentUrl?: string | null;
 }): boolean => {
   if (options.routeScope !== 'workspace' || options.status !== 401) {
     return false;
+  }
+
+  if (typeof options.currentUrl === 'string' && options.currentUrl.trim().length > 0) {
+    try {
+      const currentHostname = new URL(options.currentUrl).hostname;
+      if (isVanityWorkspaceHostname(currentHostname)) {
+        return false;
+      }
+    } catch {
+      // Ignore malformed URL values and fall through to payload checks.
+    }
   }
 
   const payload =
