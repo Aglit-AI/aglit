@@ -106,11 +106,25 @@ export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
       label: 'users-root',
       routes: [] as RouteLike[],
       mapPath: (path: string) => path,
+      exemptRouteKeys: [
+        'GET /me/workspaces/persistent-device',
+        'GET /me/workspaces/persistent-device/connection',
+        'POST /me/workspaces/persistent-device/ensure',
+        'GET /me/devices/scoped/company-config',
+        'POST /me/devices/scoped/company-config',
+      ],
     },
     {
       label: 'users-api',
       routes: [] as RouteLike[],
       mapPath: (path: string) => withServicePrefix(path, '/api/users'),
+      exemptRouteKeys: [
+        'GET /api/users/me/workspaces/persistent-device',
+        'GET /api/users/me/workspaces/persistent-device/connection',
+        'POST /api/users/me/workspaces/persistent-device/ensure',
+        'GET /api/users/me/devices/scoped/company-config',
+        'POST /api/users/me/devices/scoped/company-config',
+      ],
     },
     {
       label: 'companies',

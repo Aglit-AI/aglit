@@ -193,9 +193,62 @@ export * from './computer-metrics-types';
 export * from './aglit-widget-types';
 export * from './home-personalization';
 export * from './personalization-inspirations';
+export * from './workspace-orchestration-types';
 
 // i18n exports (translations, language utilities)
-export * from './i18n';
+export {
+  SUPPORTED_LANGUAGE_CODES,
+  PRIMARY_LANGUAGE_CODES,
+  DEFAULT_LANGUAGE,
+  normalizeLanguageCode,
+  isSupportedLanguage,
+  isPrimaryLanguage,
+  asLanguageCode,
+  type SupportedLanguageCode,
+  type PrimaryLanguageCode,
+  type BrandedLanguageCode,
+} from './i18n/language-codes';
+export {
+  LANGUAGE_METADATA,
+  getLanguageOptions,
+  getAllLanguageOptions,
+  type LanguageMetadata,
+  type PrimaryLanguageOption,
+} from './i18n/language-metadata';
+export {
+  translations,
+  type TranslationKeys,
+  type TranslationKey,
+  type TranslationValue,
+  en,
+  enUS,
+  enGB,
+  zh,
+  ja,
+  ko,
+  hi,
+  es,
+  fr,
+  de,
+  it,
+  pt,
+  ru,
+  pl,
+  nl,
+  yue,
+} from './i18n/translations';
+export {
+  getLocalizedString,
+  getLocalizedEntity,
+  createLocalizedString,
+} from './i18n/localization-utils';
+export {
+  LANGUAGE_PREFERENCE_KEY,
+  SYSTEM_LANGUAGE,
+  parseLanguagePreference,
+  getEffectiveLanguage,
+  type LanguagePreference,
+} from './i18n/language-preference';
 
 // Tool execution types from tool-types.ts
 export type {
@@ -354,4 +407,3 @@ export type {
 } from './user-settings-types';
 
 // Internationalization (i18n) - centralized translations and language utilities
-export * from './i18n';

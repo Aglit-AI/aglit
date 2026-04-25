@@ -8,6 +8,11 @@
 import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
+  type PhysicalDeviceWorkspaceRoutingTarget,
+  type WorkspaceGuestImage,
+  type WorkspaceHostRegistration,
+  type WorkspaceRecord,
+  type WorkspaceResourceSpec,
   EnterpriseSeatRecord,
   PublishableAgentInfo,
   PushNotificationPayload,
@@ -24,6 +29,10 @@ import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { SubscriptionService } from '../core/services/subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
+import { FetchWorkspaceHostAgentClient } from '../core/services/host-agent-client';
+import { KvWorkspaceOrchestratorStore } from '../core/services/kv-workspace-orchestrator-store';
+import { WorkspaceHostRegistryService } from '../core/services/workspace-host-registry-service';
+import { WorkspaceOrchestratorService } from '../core/services/workspace-orchestrator-service';
 import { AuthorizationService } from '../services/authorization-service';
 import {
   getEmailDomain,
@@ -169,6 +178,16 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   FCM_TOKEN_URI?: string;
   ALLOWED_TUNNEL_HOST_SUFFIXES?: string;
   DEBUG?: string;
+  AGLIT_MANAGED_DEVICE_HOST_URL?: string;
+  AGLIT_MANAGED_DEVICE_HOST_ID?: string;
+  AGLIT_MANAGED_DEVICE_HOST_TOKEN?: string;
+  AGLIT_MANAGED_DEVICE_COMPANIES?: string;
+  AGLIT_MANAGED_DEVICE_TUNNEL_URL?: string;
+  AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_HOST_URL?: string;
+  AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_HOST_ID?: string;
+  AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_HOST_TOKEN?: string;
+  AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_COMPANIES?: string;
+  AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_TUNNEL_URL?: string;
 }
 
 // Create Hono app with type safety
@@ -235,7 +254,39 @@ type RemoteDeviceRegistrationListRow = {
   registeredByRole?: 'company_admin' | 'organization_admin' | 'team_admin' | 'aglit_employee';
 };
 
+type CompanyDynamicWorkspaceDeviceConfig = {
+  companyId: string;
+  enabled: boolean;
+  deviceMode: 'static_device' | 'dynamic_vm';
+  hostId?: string;
+  guestImage?: WorkspaceGuestImage;
+  defaultResources?: Partial<WorkspaceResourceSpec>;
+  autoCreateOnFirstAccess?: boolean;
+  tunnelBaseUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type WorkspaceDynamicWorkspaceDeviceConfig = {
+  workspaceId: string;
+  companyId?: string;
+  enabled: boolean;
+  deviceMode: 'static_device' | 'dynamic_vm';
+  hostId?: string;
+  guestImage?: WorkspaceGuestImage;
+  defaultResources?: Partial<WorkspaceResourceSpec>;
+  autoCreateOnFirstAccess?: boolean;
+  tunnelBaseUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 const DEMO_ACCOUNT_HASH_LENGTH = 12;
+const EXPERIMENTAL_PERSISTENT_WORKSPACE_COMPANIES = Object.freeze([
+  'aglit-test',
+  'aglit-test.ai',
+  'aglit-test.local',
+] as const);
 
 const buildDemoAccountHash = (seed: string): string => {
   const normalized = seed.trim().toLowerCase();
@@ -568,9 +619,25 @@ const normalizeScopedRemoteDeviceListRow = (
 };
 
 const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
+const COMPANY_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:company:';
+const WORKSPACE_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:workspace:';
+const LEGACY_COMPANY_DYNAMIC_WORKSPACE_DEVICE_CONFIG_PREFIX = 'workspace-device-config:company:';
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(deviceId.trim())}`;
+
+const companyDynamicWorkspaceDeviceConfigKey = (companyId: string): string =>
+  `${COMPANY_DEVICE_ALLOCATION_CONFIG_PREFIX}${encodeURIComponent(
+    normalizeCompanyDomain(companyId) || companyId.trim()
+  )}`;
+
+const workspaceDynamicWorkspaceDeviceConfigKey = (workspaceId: string): string =>
+  `${WORKSPACE_DEVICE_ALLOCATION_CONFIG_PREFIX}${encodeURIComponent(workspaceId.trim())}`;
+
+const legacyCompanyDynamicWorkspaceDeviceConfigKey = (companyId: string): string =>
+  `${LEGACY_COMPANY_DYNAMIC_WORKSPACE_DEVICE_CONFIG_PREFIX}${encodeURIComponent(
+    normalizeCompanyDomain(companyId) || companyId.trim()
+  )}`;
 
 const upsertGlobalRemoteDevice = async (
   env: Env,
@@ -1976,6 +2043,607 @@ const normalizeCompanyName = (value: string | null | undefined): string | null =
   }
   const normalized = value.trim().replace(/\s+/g, ' ');
   return normalized.length > 0 ? normalized : null;
+};
+
+const getManagedDeviceCompanies = (env: Env): ReadonlySet<string> => {
+  const configured = (
+    env.AGLIT_MANAGED_DEVICE_COMPANIES ||
+    env.AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_COMPANIES ||
+    ''
+  )
+    .split(',')
+    .map(value => normalizeCompanyDomain(value))
+    .filter((value): value is string => Boolean(value));
+  return new Set(
+    configured.length > 0 ? configured : Array.from(EXPERIMENTAL_PERSISTENT_WORKSPACE_COMPANIES)
+  );
+};
+
+const normalizeCompanyDynamicWorkspaceDeviceConfig = (
+  value: unknown
+): CompanyDynamicWorkspaceDeviceConfig | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  const companyId = normalizeCompanyDomain(
+    typeof record.companyId === 'string' ? record.companyId : null
+  );
+  if (!companyId) {
+    return null;
+  }
+
+  const deviceMode =
+    record.deviceMode === 'dynamic_vm' || record.deviceMode === 'static_device'
+      ? record.deviceMode
+      : null;
+  if (!deviceMode) {
+    return null;
+  }
+
+  return {
+    companyId,
+    enabled: record.enabled !== false,
+    deviceMode,
+    ...(typeof record.hostId === 'string' && record.hostId.trim().length > 0
+      ? { hostId: record.hostId.trim() }
+      : {}),
+    ...(record.guestImage === 'ubuntu-desktop-stable' ? { guestImage: record.guestImage } : {}),
+    ...(record.defaultResources && typeof record.defaultResources === 'object'
+      ? { defaultResources: record.defaultResources as Partial<WorkspaceResourceSpec> }
+      : {}),
+    ...(record.autoCreateOnFirstAccess === true || record.autoCreateOnFirstAccess === false
+      ? { autoCreateOnFirstAccess: record.autoCreateOnFirstAccess }
+      : {}),
+    ...(typeof record.tunnelBaseUrl === 'string' && record.tunnelBaseUrl.trim().length > 0
+      ? { tunnelBaseUrl: record.tunnelBaseUrl.trim() }
+      : {}),
+    createdAt:
+      typeof record.createdAt === 'string' && record.createdAt.trim().length > 0
+        ? record.createdAt
+        : new Date().toISOString(),
+    updatedAt:
+      typeof record.updatedAt === 'string' && record.updatedAt.trim().length > 0
+        ? record.updatedAt
+        : new Date().toISOString(),
+  };
+};
+
+const normalizeWorkspaceDynamicWorkspaceDeviceConfig = (
+  value: unknown
+): WorkspaceDynamicWorkspaceDeviceConfig | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  const workspaceId =
+    typeof record.workspaceId === 'string' && record.workspaceId.trim().length > 0
+      ? record.workspaceId.trim()
+      : null;
+  if (!workspaceId) {
+    return null;
+  }
+
+  const deviceMode =
+    record.deviceMode === 'dynamic_vm' || record.deviceMode === 'static_device'
+      ? record.deviceMode
+      : null;
+  if (!deviceMode) {
+    return null;
+  }
+
+  return {
+    workspaceId,
+    ...(typeof record.companyId === 'string' && normalizeCompanyDomain(record.companyId)
+      ? { companyId: normalizeCompanyDomain(record.companyId)! }
+      : {}),
+    enabled: record.enabled !== false,
+    deviceMode,
+    ...(typeof record.hostId === 'string' && record.hostId.trim().length > 0
+      ? { hostId: record.hostId.trim() }
+      : {}),
+    ...(record.guestImage === 'ubuntu-desktop-stable' ? { guestImage: record.guestImage } : {}),
+    ...(record.defaultResources && typeof record.defaultResources === 'object'
+      ? { defaultResources: record.defaultResources as Partial<WorkspaceResourceSpec> }
+      : {}),
+    ...(record.autoCreateOnFirstAccess === true || record.autoCreateOnFirstAccess === false
+      ? { autoCreateOnFirstAccess: record.autoCreateOnFirstAccess }
+      : {}),
+    ...(typeof record.tunnelBaseUrl === 'string' && record.tunnelBaseUrl.trim().length > 0
+      ? { tunnelBaseUrl: record.tunnelBaseUrl.trim() }
+      : {}),
+    createdAt:
+      typeof record.createdAt === 'string' && record.createdAt.trim().length > 0
+        ? record.createdAt
+        : new Date().toISOString(),
+    updatedAt:
+      typeof record.updatedAt === 'string' && record.updatedAt.trim().length > 0
+        ? record.updatedAt
+        : new Date().toISOString(),
+  };
+};
+
+const getCompanyDynamicWorkspaceDeviceConfig = async (
+  env: Env,
+  companyId: string
+): Promise<CompanyDynamicWorkspaceDeviceConfig | null> => {
+  const normalizedCompanyId = normalizeCompanyDomain(companyId);
+  if (!normalizedCompanyId || !env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+
+  const raw =
+    (await env.SCOPED_REMOTE_DEVICES.get(
+      companyDynamicWorkspaceDeviceConfigKey(normalizedCompanyId)
+    )) ||
+    (await env.SCOPED_REMOTE_DEVICES.get(
+      legacyCompanyDynamicWorkspaceDeviceConfigKey(normalizedCompanyId)
+    ));
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    return normalizeCompanyDynamicWorkspaceDeviceConfig(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+};
+
+const getWorkspaceDynamicWorkspaceDeviceConfig = async (
+  env: Env,
+  workspaceId: string
+): Promise<WorkspaceDynamicWorkspaceDeviceConfig | null> => {
+  const normalizedWorkspaceId = workspaceId.trim();
+  if (!normalizedWorkspaceId || !env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(
+    workspaceDynamicWorkspaceDeviceConfigKey(normalizedWorkspaceId)
+  );
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    return normalizeWorkspaceDynamicWorkspaceDeviceConfig(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+};
+
+const isCompanyDynamicWorkspaceEnabled = async (env: Env, companyId: string): Promise<boolean> => {
+  const config = await getCompanyDynamicWorkspaceDeviceConfig(env, companyId);
+  if (config) {
+    return config.enabled && config.deviceMode === 'dynamic_vm';
+  }
+  return getManagedDeviceCompanies(env).has(companyId);
+};
+
+const getEffectiveDynamicWorkspaceDeviceConfig = async (
+  env: Env,
+  params: {
+    companyId?: string | null;
+    workspaceId?: string | null;
+  }
+): Promise<
+  | {
+      scope: 'workspace';
+      config: WorkspaceDynamicWorkspaceDeviceConfig;
+    }
+  | {
+      scope: 'company';
+      config: CompanyDynamicWorkspaceDeviceConfig;
+    }
+  | null
+> => {
+  const normalizedWorkspaceId = params.workspaceId?.trim() || null;
+  if (normalizedWorkspaceId) {
+    const workspaceConfig = await getWorkspaceDynamicWorkspaceDeviceConfig(
+      env,
+      normalizedWorkspaceId
+    );
+    if (
+      workspaceConfig &&
+      workspaceConfig.enabled &&
+      workspaceConfig.deviceMode === 'dynamic_vm' &&
+      (!params.companyId ||
+        !workspaceConfig.companyId ||
+        workspaceConfig.companyId === normalizeCompanyDomain(params.companyId))
+    ) {
+      return {
+        scope: 'workspace',
+        config: workspaceConfig,
+      };
+    }
+  }
+
+  const normalizedCompanyId = normalizeCompanyDomain(params.companyId);
+  if (!normalizedCompanyId) {
+    return null;
+  }
+
+  const companyConfig = await getCompanyDynamicWorkspaceDeviceConfig(env, normalizedCompanyId);
+  if (companyConfig && companyConfig.enabled && companyConfig.deviceMode === 'dynamic_vm') {
+    return {
+      scope: 'company',
+      config: companyConfig,
+    };
+  }
+
+  if (getManagedDeviceCompanies(env).has(normalizedCompanyId)) {
+    return {
+      scope: 'company',
+      config: {
+        companyId: normalizedCompanyId,
+        enabled: true,
+        deviceMode: 'dynamic_vm',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  }
+
+  return null;
+};
+
+const resolveExperimentalPersistentWorkspaceScope = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser | undefined,
+  query: {
+    scopeType?: string | null;
+    scopeId?: string | null;
+    companyId?: string | null;
+    workspaceId?: string | null;
+  }
+): Promise<
+  | {
+      ok: true;
+      companyId: string;
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+    }
+> => {
+  const companyId = normalizeCompanyDomain(query.companyId || query.scopeId);
+  const workspaceId =
+    typeof query.workspaceId === 'string' && query.workspaceId.trim().length > 0
+      ? query.workspaceId.trim()
+      : null;
+  const scopeType = (query.scopeType || '').trim();
+  if (scopeType && scopeType !== 'company') {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Experimental persistent workspaces currently support company scope only.',
+    };
+  }
+  if (!companyId) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'scopeType=company and scopeId are required.',
+    };
+  }
+  if (!(await assertCanReadAglitScope(env, authenticatedUser, 'company', companyId))) {
+    return {
+      ok: false,
+      status: 403,
+      error: `You are not authorized to access company scoped workspaces for ${companyId}.`,
+    };
+  }
+  if (
+    !(await shouldRouteToPersistentVm(env, {
+      companyId,
+      workspaceId,
+    }))
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Persistent workspace allocation is not enabled for ${companyId}.`,
+    };
+  }
+  return {
+    ok: true,
+    companyId,
+  };
+};
+
+const createExperimentalWorkspaceHostRegistration = async (
+  env: Env,
+  companyId?: string | null
+): Promise<WorkspaceHostRegistration | null> => {
+  const baseUrl =
+    env.AGLIT_MANAGED_DEVICE_HOST_URL?.trim() ||
+    env.AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_HOST_URL?.trim();
+  if (!baseUrl) {
+    return null;
+  }
+  const companyConfig =
+    companyId && companyId.trim().length > 0
+      ? await getCompanyDynamicWorkspaceDeviceConfig(env, companyId)
+      : null;
+  const hostId =
+    companyConfig?.hostId?.trim() ||
+    env.AGLIT_MANAGED_DEVICE_HOST_ID?.trim() ||
+    env.AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_HOST_ID?.trim() ||
+    'experimental-host';
+  return {
+    hostId,
+    baseUrl,
+    zone: 'experimental',
+    displayName: 'Experimental Persistent Workspace Host',
+    capacity: {
+      cpuThreads: 20,
+      memoryMb: 32768,
+      diskGb: 1000,
+      maxRunningWorkspaces: 8,
+    },
+    usage: {
+      runningWorkspaces: 0,
+      cpuThreadsReserved: 0,
+      memoryMbReserved: 0,
+      diskGbReserved: 0,
+    },
+    supportsSnapshots: true,
+    supportedGuestImages: ['ubuntu-desktop-stable'],
+    lastHeartbeatAt: new Date().toISOString(),
+  };
+};
+
+const createExperimentalWorkspaceOrchestrator = async (
+  env: Env
+): {
+  orchestrator: WorkspaceOrchestratorService;
+  store: KvWorkspaceOrchestratorStore;
+} | null => {
+  const host = await createExperimentalWorkspaceHostRegistration(env);
+  if (!host) {
+    return null;
+  }
+  const hostRegistry = new WorkspaceHostRegistryService();
+  hostRegistry.registerHost(host);
+  const store = new KvWorkspaceOrchestratorStore(env.USER_REGISTRY);
+  const hostAuthToken =
+    env.AGLIT_MANAGED_DEVICE_HOST_TOKEN?.trim() ||
+    env.AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_HOST_TOKEN?.trim() ||
+    null;
+  return {
+    orchestrator: new WorkspaceOrchestratorService(
+      store,
+      hostRegistry,
+      new FetchWorkspaceHostAgentClient((input, init) => fetch(input, init), {
+        authToken: hostAuthToken,
+      })
+    ),
+    store,
+  };
+};
+
+const buildExperimentalPersistentWorkspaceId = (userId: string): string =>
+  `ws_${userId.replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '') || 'user'}`;
+
+const ensurePersistentWorkspaceForUser = async (params: {
+  env: Env;
+  authenticatedUser?: AuthenticatedContextUser;
+  userId: string;
+  companyId: string;
+}): Promise<{
+  workspace: WorkspaceRecord;
+  allocated: boolean;
+  started: boolean;
+}> => {
+  const wiring = await createExperimentalWorkspaceOrchestrator(params.env);
+  if (!wiring) {
+    throw new Error('Managed device host is not configured. Set AGLIT_MANAGED_DEVICE_HOST_URL.');
+  }
+
+  let existing = await wiring.store.getWorkspaceByAssignment(
+    params.userId,
+    'company',
+    params.companyId
+  );
+  let allocated = false;
+  let started = false;
+
+  if (!existing) {
+    const companyConfig = await getCompanyDynamicWorkspaceDeviceConfig(
+      params.env,
+      params.companyId
+    );
+    existing = await wiring.orchestrator.allocateWorkspace({
+      userId: params.userId,
+      workspaceId: buildExperimentalPersistentWorkspaceId(params.userId),
+      assignmentScopeType: 'company',
+      assignmentScopeId: params.companyId,
+      ...(companyConfig?.guestImage ? { guestImage: companyConfig.guestImage } : {}),
+      ...(companyConfig?.defaultResources ? { resources: companyConfig.defaultResources } : {}),
+    });
+    allocated = true;
+  }
+
+  let workspace = existing;
+  if (
+    workspace.state === 'allocated' ||
+    workspace.state === 'stopped' ||
+    workspace.state === 'suspended' ||
+    workspace.state === 'failed'
+  ) {
+    workspace = await wiring.orchestrator.startWorkspace(workspace.workspaceId);
+    started = true;
+  } else {
+    workspace = await wiring.orchestrator.refreshWorkspaceStatus(workspace.workspaceId);
+  }
+
+  if (params.authenticatedUser) {
+    await syncExperimentalPersistentWorkspaceDeviceRegistration({
+      env: params.env,
+      authenticatedUser: params.authenticatedUser,
+      companyId: params.companyId,
+      workspace,
+    });
+  }
+
+  return {
+    workspace,
+    allocated,
+    started,
+  };
+};
+
+const buildPhysicalDeviceRoutingTarget = (params: {
+  deviceId: string;
+  backingType?: 'host_machine' | 'persistent_vm';
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  workspaceId?: string | null;
+  hostId?: string | null;
+  vmExternalId?: string | null;
+  state?: WorkspaceRecord['state'] | null;
+  connectionInfo?: WorkspaceRecord['connectionInfo'] | null;
+}): PhysicalDeviceWorkspaceRoutingTarget => ({
+  targetType: 'physical_device',
+  deviceId: params.deviceId.trim() || null,
+  backingType: params.backingType ?? 'host_machine',
+  scopeType: params.scopeType ?? null,
+  scopeId: params.scopeId?.trim() || null,
+  workspaceId: params.workspaceId ?? null,
+  hostId: params.hostId ?? null,
+  vmExternalId: params.vmExternalId ?? null,
+  state: params.state ?? null,
+  connectionInfo: params.connectionInfo ?? null,
+});
+
+const buildExperimentalPersistentDeviceId = (companyId: string, userId: string): string =>
+  `vm-device:${normalizeCompanyDomain(companyId) || 'company'}:${userId.replace(/[^a-z0-9]+/gi, '_')}`;
+
+const buildPersistentVmRoutingTarget = (
+  companyId: string,
+  userId: string,
+  workspace: WorkspaceRecord | null
+): PhysicalDeviceWorkspaceRoutingTarget =>
+  buildPhysicalDeviceRoutingTarget({
+    deviceId: buildExperimentalPersistentDeviceId(companyId, userId),
+    backingType: 'persistent_vm',
+    scopeType: 'company',
+    scopeId: companyId,
+    workspaceId: workspace?.workspaceId ?? null,
+    hostId: workspace?.hostId ?? null,
+    vmExternalId: workspace?.vmExternalId ?? null,
+    state: workspace?.state ?? null,
+    connectionInfo: workspace?.connectionInfo ?? null,
+  });
+
+const shouldRouteToPersistentVm = async (
+  env: Env,
+  params: {
+    companyId?: string | null;
+    workspaceId?: string | null;
+  }
+): Promise<boolean> => {
+  const effectiveConfig = await getEffectiveDynamicWorkspaceDeviceConfig(env, params);
+  const normalizedCompanyId =
+    normalizeCompanyDomain(params.companyId) ||
+    (effectiveConfig?.scope === 'workspace' ? effectiveConfig.config.companyId || null : null);
+  if (!effectiveConfig || !normalizedCompanyId) {
+    return false;
+  }
+  return (
+    Boolean(await createExperimentalWorkspaceHostRegistration(env, normalizedCompanyId)) &&
+    effectiveConfig.config.enabled &&
+    effectiveConfig.config.deviceMode === 'dynamic_vm'
+  );
+};
+
+const syncExperimentalPersistentWorkspaceDeviceRegistration = async (params: {
+  env: Env;
+  authenticatedUser: AuthenticatedContextUser;
+  companyId: string;
+  workspace: WorkspaceRecord;
+}): Promise<void> => {
+  const tunnelUrl = await resolveExperimentalPersistentWorkspaceTunnelUrlFromConfig(
+    params.env,
+    params.companyId,
+    params.workspace
+  );
+  if (!tunnelUrl) {
+    return;
+  }
+
+  await upsertScopedRemoteDevice(params.env, {
+    actor: params.authenticatedUser,
+    subject: params.authenticatedUser,
+    scope: {
+      scopeType: 'company',
+      scopeId: params.companyId,
+      companyId: params.companyId,
+    },
+    device: {
+      deviceId: buildExperimentalPersistentDeviceId(params.companyId, params.authenticatedUser.id),
+      deviceName: `${params.companyId} persistent workspace`,
+      tunnelUrl,
+      enabled: true,
+      registeredAt: params.workspace.createdAt,
+      lastSeen: params.workspace.lastSeen ?? params.workspace.updatedAt,
+      lastUpdated: params.workspace.updatedAt,
+    },
+    roleUsed: 'aglit_employee',
+  });
+};
+
+const resolveExperimentalPersistentWorkspaceTunnelUrlFromConfig = async (
+  env: Env,
+  companyId: string,
+  workspace: WorkspaceRecord | null
+): Promise<string | null> => {
+  const companyConfig = await getCompanyDynamicWorkspaceDeviceConfig(env, companyId);
+  if (companyConfig?.tunnelBaseUrl?.trim()) {
+    return companyConfig.tunnelBaseUrl.trim();
+  }
+
+  const configuredTunnelUrl =
+    env.AGLIT_MANAGED_DEVICE_TUNNEL_URL?.trim() ||
+    env.AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_TUNNEL_URL?.trim();
+  if (configuredTunnelUrl) {
+    return configuredTunnelUrl;
+  }
+
+  const agentApiBaseUrl = workspace?.connectionInfo?.agentApiBaseUrl?.trim();
+  if (agentApiBaseUrl) {
+    try {
+      return new URL(agentApiBaseUrl).origin;
+    } catch {
+      // Fall through to the next best source.
+    }
+  }
+
+  const connectionUrl = workspace?.connectionInfo?.url?.trim();
+  if (connectionUrl) {
+    try {
+      return new URL(connectionUrl).origin;
+    } catch {
+      // Fall through to the next best source.
+    }
+  }
+
+  const hostUrl =
+    env.AGLIT_MANAGED_DEVICE_HOST_URL?.trim() ||
+    env.AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_HOST_URL?.trim();
+  if (hostUrl) {
+    try {
+      return new URL(hostUrl).origin;
+    } catch {
+      return hostUrl;
+    }
+  }
+
+  return null;
 };
 
 const getCompanyDirectoryKey = (companyDomain: string): string =>
@@ -8910,6 +9578,140 @@ app.get('/me/devices/scoped/scope', requireAuth, async c => {
   }
 });
 
+app.get('/me/devices/scoped/company-config', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (!authenticatedUser?.id) {
+      return c.json({ error: 'Unauthorized', message: 'Authentication required' }, 401);
+    }
+
+    const companyId = normalizeCompanyDomain(c.req.query('companyId'));
+    if (!companyId) {
+      return c.json({ error: 'Bad Request', message: 'companyId is required' }, 400);
+    }
+
+    if (!(await assertCanReadAglitScope(c.env, authenticatedUser, 'company', companyId))) {
+      return c.json(
+        { error: 'Forbidden', message: `You are not authorized to access company ${companyId}.` },
+        403
+      );
+    }
+
+    const config = await getCompanyDynamicWorkspaceDeviceConfig(c.env, companyId);
+    return c.json({
+      success: true,
+      companyId,
+      config,
+    });
+  } catch (error) {
+    console.error('Get scoped company device config error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
+app.post('/me/devices/scoped/company-config', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (!authenticatedUser?.id) {
+      return c.json({ error: 'Unauthorized', message: 'Authentication required' }, 401);
+    }
+
+    const body = await c.req.json<{
+      companyId?: string;
+      enabled?: boolean;
+      deviceMode?: 'static_device' | 'dynamic_vm';
+      hostId?: string;
+      guestImage?: WorkspaceGuestImage;
+      defaultResources?: Partial<WorkspaceResourceSpec>;
+      autoCreateOnFirstAccess?: boolean;
+      tunnelBaseUrl?: string;
+    }>();
+
+    const companyId = normalizeCompanyDomain(body.companyId);
+    if (!companyId) {
+      return c.json({ error: 'Bad Request', message: 'companyId is required' }, 400);
+    }
+
+    const management = await resolveScopedDeviceManagementContext(c, authenticatedUser, {
+      scopeType: 'company',
+      companyId,
+      scopeId: companyId,
+    });
+    if (!management.ok) {
+      return c.json({ error: management.error, message: management.message }, management.status);
+    }
+
+    const existing = await getCompanyDynamicWorkspaceDeviceConfig(c.env, companyId);
+    const nowIso = new Date().toISOString();
+    const config: CompanyDynamicWorkspaceDeviceConfig = {
+      companyId,
+      enabled: body.enabled ?? existing?.enabled ?? true,
+      deviceMode: body.deviceMode ?? existing?.deviceMode ?? 'dynamic_vm',
+      ...(typeof body.hostId === 'string' && body.hostId.trim().length > 0
+        ? { hostId: body.hostId.trim() }
+        : existing?.hostId
+          ? { hostId: existing.hostId }
+          : {}),
+      ...(body.guestImage === 'ubuntu-desktop-stable'
+        ? { guestImage: body.guestImage }
+        : existing?.guestImage
+          ? { guestImage: existing.guestImage }
+          : {}),
+      ...(body.defaultResources && typeof body.defaultResources === 'object'
+        ? { defaultResources: body.defaultResources }
+        : existing?.defaultResources
+          ? { defaultResources: existing.defaultResources }
+          : {}),
+      ...(body.autoCreateOnFirstAccess === true || body.autoCreateOnFirstAccess === false
+        ? { autoCreateOnFirstAccess: body.autoCreateOnFirstAccess }
+        : existing?.autoCreateOnFirstAccess === true || existing?.autoCreateOnFirstAccess === false
+          ? { autoCreateOnFirstAccess: existing.autoCreateOnFirstAccess }
+          : {}),
+      ...(typeof body.tunnelBaseUrl === 'string' && body.tunnelBaseUrl.trim().length > 0
+        ? { tunnelBaseUrl: body.tunnelBaseUrl.trim() }
+        : existing?.tunnelBaseUrl
+          ? { tunnelBaseUrl: existing.tunnelBaseUrl }
+          : {}),
+      createdAt: existing?.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (!c.env.SCOPED_REMOTE_DEVICES) {
+      return c.json({
+        success: true,
+        companyId,
+        config,
+      });
+    }
+
+    await c.env.SCOPED_REMOTE_DEVICES.put(
+      companyDynamicWorkspaceDeviceConfigKey(companyId),
+      JSON.stringify(config)
+    );
+
+    return c.json({
+      success: true,
+      companyId,
+      config,
+    });
+  } catch (error) {
+    console.error('Upsert scoped company device config error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      },
+      500
+    );
+  }
+});
+
 /**
  * GET /me/devices/scoped/scope/registrations
  * List all device registrations visible within an exact company / organization / team scope.
@@ -9830,6 +10632,162 @@ workspaceManagementInternalApp.get('/me/workspaces', requireAuth, async c => {
     );
   }
 });
+
+workspaceManagementInternalApp.get('/me/workspaces/persistent-device', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    const userId = authenticatedUser?.id;
+    if (!userId) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+
+    const scope = await resolveExperimentalPersistentWorkspaceScope(c.env, authenticatedUser, {
+      scopeType: c.req.query('scopeType'),
+      scopeId: c.req.query('scopeId'),
+      companyId: c.req.query('companyId'),
+      workspaceId: c.req.query('workspaceId'),
+    });
+    if (!scope.ok) {
+      return c.json({ success: false, error: scope.error }, scope.status as ContentfulStatusCode);
+    }
+
+    const wiring = await createExperimentalWorkspaceOrchestrator(c.env);
+    if (!wiring) {
+      return c.json(
+        {
+          success: false,
+          error:
+            'Experimental persistent workspace host is not configured. Set AGLIT_EXPERIMENTAL_PERSISTENT_WORKSPACE_HOST_URL.',
+        },
+        503
+      );
+    }
+
+    const workspace = await wiring.store.getWorkspaceByAssignment(
+      userId,
+      'company',
+      scope.companyId
+    );
+    return c.json({
+      success: true,
+      companyId: scope.companyId,
+      workspace,
+      routingTarget: buildPersistentVmRoutingTarget(scope.companyId, userId, workspace),
+    });
+  } catch (error) {
+    return c.json(
+      {
+        success: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Failed to retrieve experimental workspace state',
+      },
+      500
+    );
+  }
+});
+
+workspaceManagementInternalApp.post(
+  '/me/workspaces/persistent-device/ensure',
+  requireAuth,
+  async c => {
+    try {
+      const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+      const userId = authenticatedUser?.id;
+      if (!userId) {
+        return c.json({ success: false, error: 'Missing authentication data' }, 403);
+      }
+
+      const scope = await resolveExperimentalPersistentWorkspaceScope(c.env, authenticatedUser, {
+        scopeType: c.req.query('scopeType'),
+        scopeId: c.req.query('scopeId'),
+        companyId: c.req.query('companyId'),
+        workspaceId: c.req.query('workspaceId'),
+      });
+      if (!scope.ok) {
+        return c.json({ success: false, error: scope.error }, scope.status as ContentfulStatusCode);
+      }
+
+      const result = await ensurePersistentWorkspaceForUser({
+        env: c.env,
+        authenticatedUser,
+        userId,
+        companyId: scope.companyId,
+      });
+
+      return c.json({
+        success: true,
+        companyId: scope.companyId,
+        allocated: result.allocated,
+        started: result.started,
+        workspace: result.workspace,
+        routingTarget: buildPersistentVmRoutingTarget(scope.companyId, userId, result.workspace),
+      });
+    } catch (error) {
+      return c.json(
+        {
+          success: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Failed to ensure experimental persistent workspace',
+        },
+        500
+      );
+    }
+  }
+);
+
+workspaceManagementInternalApp.get(
+  '/me/workspaces/persistent-device/connection',
+  requireAuth,
+  async c => {
+    try {
+      const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+      const userId = authenticatedUser?.id;
+      if (!userId) {
+        return c.json({ success: false, error: 'Missing authentication data' }, 403);
+      }
+
+      const scope = await resolveExperimentalPersistentWorkspaceScope(c.env, authenticatedUser, {
+        scopeType: c.req.query('scopeType'),
+        scopeId: c.req.query('scopeId'),
+        companyId: c.req.query('companyId'),
+        workspaceId: c.req.query('workspaceId'),
+      });
+      if (!scope.ok) {
+        return c.json({ success: false, error: scope.error }, scope.status as ContentfulStatusCode);
+      }
+
+      const result = await ensurePersistentWorkspaceForUser({
+        env: c.env,
+        authenticatedUser,
+        userId,
+        companyId: scope.companyId,
+      });
+
+      return c.json({
+        success: true,
+        companyId: scope.companyId,
+        workspaceId: result.workspace.workspaceId,
+        connectionInfo: result.workspace.connectionInfo,
+        routingTarget: buildPersistentVmRoutingTarget(scope.companyId, userId, result.workspace),
+      });
+    } catch (error) {
+      return c.json(
+        {
+          success: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Failed to fetch experimental persistent workspace connection info',
+        },
+        500
+      );
+    }
+  }
+);
 
 /**
  * POST /me/workspaces
@@ -10790,7 +11748,7 @@ workspaceManagementInternalApp.delete('/me/workspaces/:workspaceId', requireAuth
 });
 
 /**
- * GET /me/workspaces?teamId=...&organizationId=...&companyId=...
+ * GET /me/workspaces?teamId=...&organizationId=...&companyId=...&workspaceId=...
  * Resolution order: team > organization > company.
  */
 const getEffectiveAglitsHandler = async (c: WorkerContext) => {
@@ -10803,6 +11761,7 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
     const teamId = (c.req.query('teamId') || '').trim();
     const organizationId = (c.req.query('organizationId') || '').trim();
     const companyId = (c.req.query('companyId') || '').trim();
+    const requestedWorkspaceId = (c.req.query('workspaceId') || '').trim();
     const demoDeviceId = await resolveDemoRoutingDeviceId(c.env, authenticatedUser, {
       companyId,
       organizationId,
@@ -10814,6 +11773,7 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
         success: true,
         effectiveReferences: [],
         deviceId: demoDeviceId,
+        routingTarget: buildPhysicalDeviceRoutingTarget({ deviceId: demoDeviceId }),
         sourceReferences: {
           team: [],
           organization: [],
@@ -10892,10 +11852,43 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
       }
     }
 
+    const normalizedCompanyId = normalizeCompanyDomain(companyId);
+    const shouldUsePersistentVm =
+      normalizedCompanyId &&
+      (await shouldRouteToPersistentVm(c.env, {
+        companyId: normalizedCompanyId,
+        workspaceId: requestedWorkspaceId || null,
+      }));
+    const persistentVmWorkspace =
+      shouldUsePersistentVm && normalizedCompanyId
+        ? await (
+            await createExperimentalWorkspaceOrchestrator(c.env)
+          )?.store.getWorkspaceByAssignment(authenticatedUser.id, 'company', normalizedCompanyId)
+        : null;
+    const routingTarget =
+      shouldUsePersistentVm && normalizedCompanyId
+        ? buildPersistentVmRoutingTarget(
+            normalizedCompanyId,
+            authenticatedUser.id,
+            persistentVmWorkspace
+          )
+        : buildPhysicalDeviceRoutingTarget({
+            deviceId: demoDeviceId,
+            scopeType: teamId
+              ? 'team'
+              : organizationId
+                ? 'organization'
+                : companyId
+                  ? 'company'
+                  : undefined,
+            scopeId: teamId || organizationId || companyId || undefined,
+          });
+
     return c.json({
       success: true,
       effectiveReferences: Array.from(effectiveMap.values()),
       deviceId: demoDeviceId,
+      routingTarget,
       sourceReferences: {
         team: filteredTeamReferences,
         organization: filteredOrganizationReferences,
@@ -10914,6 +11907,8 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
     );
   }
 };
+
+app.route('/', workspaceManagementInternalApp);
 
 // 404 handler
 app.notFound(c => {
@@ -10962,7 +11957,7 @@ export const createWorkspaceManagementWorkerDependencies =
       const url = new URL(c.req.url);
       url.pathname = workspacePath;
       const forwardedRequest = new Request(url.toString(), c.req.raw);
-      return workspaceManagementInternalApp.fetch(
+      return app.fetch(
         forwardedRequest,
         (c as WorkerContext).env,
         (c as WorkerContext).executionCtx

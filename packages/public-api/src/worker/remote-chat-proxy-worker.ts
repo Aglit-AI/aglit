@@ -15,17 +15,9 @@ import {
   BUILTIN_COMPANY_ALLOWLIST,
   type BuiltinCompanyAllowlistEntry,
 } from './builtin-company-allowlist';
+import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 
 type HonoRequestContext = Context;
-type PublicWorkspaceResourceSummary = {
-  id: string;
-  name: string;
-  description?: string;
-  icon?: string;
-  examplePhrases?: string[];
-  readOnly: true;
-  selected?: boolean;
-};
 
 /**
  * Single device registration for multi-device support.
@@ -367,6 +359,39 @@ const buildAglitReferenceByIdKey = (workspaceId: string): string =>
 
 const COMPANY_MEMBERSHIP_USER_PREFIX = 'company-membership-user:';
 const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
+type GeneratedEnterpriseWorkspaceBootstrap = {
+  workspaceKey: string;
+  workspaceId: string;
+  vanitySubdomains: string[];
+  slug: string;
+  displayName: string;
+  companyId: string;
+  companyName: string;
+  companyLogoUrl?: string;
+  documentIconUrl?: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
+  websiteBranding?: Record<string, unknown>;
+  bootstrapResources?: Record<string, unknown>;
+  remoteAccessAllowedEmailPatterns?: string[];
+  isDemoComputer?: boolean;
+};
+
+const GENERATED_ENTERPRISE_WORKSPACES =
+  (generatedEnterpriseWorkspaces.workspaces as
+    | GeneratedEnterpriseWorkspaceBootstrap[]
+    | undefined) ?? [];
+
+const GENERATED_ENTERPRISE_WORKSPACE_ID_BY_VANITY_TOKEN = new Map<string, string>(
+  Object.entries(
+    (generatedEnterpriseWorkspaces.workspaceIdByVanityToken as
+      | Record<string, string>
+      | undefined) ?? {}
+  )
+);
+
 const normalizeCompanyDomain = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -410,25 +435,6 @@ const BUILTIN_COMPANY_BY_SUBDOMAIN_TOKEN = (() => {
   return lookup;
 })();
 
-type BuiltinPublicWorkspaceBootstrap = {
-  workspaceId: string;
-  vanitySubdomains: string[];
-  slug: string;
-  displayName: string;
-  companyId: string;
-  companyName: string;
-  companyLogoPath: string;
-  documentIconPath: string;
-  primaryAssistantAgentId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-  primaryAssistantExamplePhrases?: string[];
-  websiteBranding?: Record<string, unknown>;
-  bootstrapResources?: Record<string, unknown>;
-  remoteAccessAllowedEmailPatterns?: string[];
-  isDemoComputer?: boolean;
-};
-
 const toTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
@@ -445,112 +451,6 @@ const firstMeaningfulLabel = (...values: Array<string | null | undefined>): stri
   return null;
 };
 
-const XAI_PUBLIC_BOOTSTRAP_RESOURCES: Record<string, unknown> = {
-  agents: [
-    {
-      id: 'xai-lucas-agent',
-      name: 'Lucas',
-      description: "xAI's general computer agent.",
-      readOnly: true,
-      selected: true,
-      examplePhrases: [
-        'Run a SOTA basic eval for xAI, fully log into each model account, and upload an executive-ready Google Sheet.',
-        'Create and ship an RL environment for a core xAI workflow.',
-        'Get the latest user feedback on Reddit about xAI and organize it into an executive-ready Google Sheet with categories and a chart.',
-      ],
-    },
-    {
-      id: 'xai-aglit-gizmo-agent',
-      name: 'Forge',
-      description: "xAI's software engineering agent.",
-      readOnly: true,
-      selected: true,
-      examplePhrases: [
-        'Reproduce this xAI bug, fix it, and attach E2E proof.',
-        'Implement this xAI ticket and open a PR with validation artifacts.',
-        'Analyze xAI production errors and ship a verified fix.',
-      ],
-    },
-    {
-      id: 'xai-aglit-myra-agent',
-      name: 'Muse',
-      description: "xAI's artistic agent.",
-      readOnly: true,
-      selected: true,
-      examplePhrases: [
-        'Create 3 xAI campaign visuals and 1 matching track.',
-        'Generate a brand-safe launch media pack for xAI.',
-        "Draft social publish suggestions for today's xAI creative outputs.",
-      ],
-    },
-  ] satisfies PublicWorkspaceResourceSummary[],
-  tasks: [
-    {
-      id: 'xai-sample-benchmark-on-demand',
-      name: 'SOTA Basic Eval',
-      description:
-        'Benchmark the available frontier-model tools, capture proof, and upload the results to Google Sheets.',
-      readOnly: true,
-      selected: true,
-    },
-    {
-      id: 'xai-create-rl-environment-on-demand',
-      name: 'Create RL Environment',
-      description:
-        'Explore a target workflow, write the RL-environment PRD, implement the environment, and return the delivery links.',
-      readOnly: true,
-      selected: true,
-    },
-    {
-      id: 'xai-latest-reddit-feedback-on-demand',
-      name: 'Get Latest Reddit Feedback',
-      description:
-        'Collect the latest user feedback about xAI from Reddit, categorize it in Google Sheets, and summarize the main themes with links.',
-      readOnly: true,
-      selected: true,
-    },
-  ] satisfies PublicWorkspaceResourceSummary[],
-  customTools: [],
-  skills: [],
-  widgets: [],
-  browserProfiles: [],
-  containerProfiles: [],
-  desktopAppProfiles: [],
-};
-
-const BUILTIN_PUBLIC_WORKSPACE_BOOTSTRAPS: BuiltinPublicWorkspaceBootstrap[] = [
-  {
-    workspaceId: 'aglref_46fb942c6f30c888a746928b04a33b7a',
-    vanitySubdomains: ['xai', 'x'],
-    slug: 'xai',
-    displayName: 'xAI',
-    companyId: 'x.ai',
-    companyName: 'xAI',
-    companyLogoPath: '/xai-logo.png',
-    documentIconPath: '/xai-logo.ico',
-    primaryAssistantAgentId: 'xai-lucas-agent',
-    primaryAssistantName: 'Lucas',
-    primaryAssistantShortDescription: "xAI's general computer agent.",
-    primaryAssistantExamplePhrases: [
-      'Run a SOTA basic eval for xAI, fully log into each model account, and upload an executive-ready Google Sheet.',
-      'Create and ship an RL environment for a core xAI workflow.',
-      'Get the latest user feedback on Reddit about xAI and organize it into an executive-ready Google Sheet with categories and a chart.',
-    ],
-    websiteBranding: {
-      capturedAt: '2026-03-22T00:00:00.000Z',
-      sourcePageUrl: 'https://x.ai',
-      background: {
-        path: 'assets/branding/backgrounds/website-hero.svg',
-        sourceUrl: 'https://x.ai',
-      },
-      fonts: [],
-    },
-    bootstrapResources: XAI_PUBLIC_BOOTSTRAP_RESOURCES,
-    remoteAccessAllowedEmailPatterns: ['*@x.ai'],
-    isDemoComputer: true,
-  },
-];
-
 const resolveBuiltinPublicWorkspaceBootstrap = (params: {
   workspaceId?: string | null;
   vanitySubdomain?: string | null;
@@ -562,7 +462,7 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
   const workspaceId = toTrimmedString(params.workspaceId);
   const vanityToken = normalizeCompanyLookupToken(params.vanitySubdomain);
   const match =
-    BUILTIN_PUBLIC_WORKSPACE_BOOTSTRAPS.find(entry => {
+    GENERATED_ENTERPRISE_WORKSPACES.find(entry => {
       if (workspaceId && entry.workspaceId === workspaceId) {
         return true;
       }
@@ -573,9 +473,19 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
     return { accessPatch: null, isDemoComputer: false };
   }
 
-  const origin = toTrimmedString(params.requestOrigin)?.replace(/\/$/, '') || null;
-  const companyLogoUrl = origin ? `${origin}${match.companyLogoPath}` : match.companyLogoPath;
-  const documentIconUrl = origin ? `${origin}${match.documentIconPath}` : match.documentIconPath;
+  const requestOrigin = toTrimmedString(params.requestOrigin)?.replace(/\/$/, '') || null;
+  const companyLogoUrl =
+    requestOrigin &&
+    typeof match.companyLogoUrl === 'string' &&
+    match.companyLogoUrl.startsWith('/')
+      ? `${requestOrigin}${match.companyLogoUrl}`
+      : match.companyLogoUrl;
+  const documentIconUrl =
+    requestOrigin &&
+    typeof match.documentIconUrl === 'string' &&
+    match.documentIconUrl.startsWith('/')
+      ? `${requestOrigin}${match.documentIconUrl}`
+      : match.documentIconUrl;
 
   return {
     accessPatch: {
@@ -584,8 +494,8 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
       displayName: match.displayName,
       companyId: match.companyId,
       companyName: match.companyName,
-      companyLogoUrl,
-      documentIconUrl,
+      ...(companyLogoUrl ? { companyLogoUrl } : {}),
+      ...(documentIconUrl ? { documentIconUrl } : {}),
       ...(match.primaryAssistantAgentId
         ? { primaryAssistantAgentId: match.primaryAssistantAgentId }
         : {}),
@@ -606,6 +516,32 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
   };
 };
 
+const resolveBuiltinWorkspaceAssistantBootstrap = (params: {
+  workspaceId?: string | null;
+  vanitySubdomain?: string | null;
+}): Record<string, unknown> | null => {
+  const match = resolveBuiltinPublicWorkspaceBootstrap(params).accessPatch;
+  if (!match) {
+    return null;
+  }
+  return {
+    ...(toTrimmedString(match.primaryAssistantAgentId)
+      ? { primaryAssistantAgentId: toTrimmedString(match.primaryAssistantAgentId) }
+      : {}),
+    ...(toTrimmedString(match.primaryAssistantName)
+      ? { primaryAssistantName: toTrimmedString(match.primaryAssistantName) }
+      : {}),
+    ...(toTrimmedString(match.primaryAssistantShortDescription)
+      ? {
+          primaryAssistantShortDescription: toTrimmedString(match.primaryAssistantShortDescription),
+        }
+      : {}),
+    ...(Array.isArray(match.primaryAssistantExamplePhrases)
+      ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
+      : {}),
+  };
+};
+
 const resolveBuiltinCompanyBySubdomain = (
   subdomain: string | null | undefined
 ): BuiltinCompanyAllowlistEntry | null => {
@@ -614,6 +550,16 @@ const resolveBuiltinCompanyBySubdomain = (
     return null;
   }
   return BUILTIN_COMPANY_BY_SUBDOMAIN_TOKEN.get(token) ?? null;
+};
+
+const resolveBuiltinWorkspaceIdByVanitySubdomain = (
+  subdomain: string | null | undefined
+): string | null => {
+  const token = normalizeCompanyLookupToken(subdomain);
+  if (!token) {
+    return null;
+  }
+  return GENERATED_ENTERPRISE_WORKSPACE_ID_BY_VANITY_TOKEN.get(token) ?? null;
 };
 
 const getEmailDomain = (email: string | null | undefined): string | null => {
@@ -977,6 +923,61 @@ const loadGlobalDeviceRegistrationByDeviceId = async (
   }
 };
 
+const isSyntheticLegacyDeviceId = (deviceId: string | null | undefined): boolean =>
+  typeof deviceId === 'string' && deviceId.trim().toLowerCase() === 'legacy';
+
+const loadPreferredGlobalSharedDevice = async (
+  env: RemoteChatEnv
+): Promise<ScopedRemoteDeviceRecord | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+
+  const listed = await env.SCOPED_REMOTE_DEVICES.list({
+    prefix: GLOBAL_REMOTE_DEVICE_KEY_PREFIX,
+    limit: 500,
+  });
+
+  let preferredNonLegacy: ScopedRemoteDeviceRecord | null = null;
+  let preferredNonLegacyTimestamp = 0;
+  let preferredAny: ScopedRemoteDeviceRecord | null = null;
+  let preferredAnyTimestamp = 0;
+  for (const entry of listed.keys) {
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
+      type: 'text',
+      cacheTtlBypass: true,
+    } as any);
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+      if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
+        continue;
+      }
+      const timestamp = Math.max(
+        Date.parse(parsed.lastUpdated ?? '') || 0,
+        Date.parse(parsed.lastSeen ?? '') || 0,
+        Date.parse(parsed.registeredAt ?? '') || 0
+      );
+      if (!preferredAny || timestamp >= preferredAnyTimestamp) {
+        preferredAny = parsed;
+        preferredAnyTimestamp = timestamp;
+      }
+      if (!isSyntheticLegacyDeviceId(parsed.deviceId)) {
+        if (!preferredNonLegacy || timestamp >= preferredNonLegacyTimestamp) {
+          preferredNonLegacy = parsed;
+          preferredNonLegacyTimestamp = timestamp;
+        }
+      }
+    } catch {
+      // Ignore malformed records and continue searching.
+    }
+  }
+
+  return preferredNonLegacy ?? preferredAny;
+};
+
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
@@ -1059,6 +1060,73 @@ const normalizeRemoteAccessAllowedEmailPatterns = (
 
   return Array.from(unique);
 };
+
+const isAllowedEmailForPatterns = (
+  email: string | null | undefined,
+  patterns: string[]
+): boolean => {
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!normalizedEmail || patterns.length === 0) {
+    return false;
+  }
+  for (const pattern of patterns) {
+    const normalizedPattern = pattern.trim().toLowerCase();
+    if (!normalizedPattern) {
+      continue;
+    }
+    if (normalizedPattern.startsWith('*@')) {
+      const domain = normalizedPattern.slice(2);
+      if (domain && normalizedEmail.endsWith(`@${domain}`)) {
+        return true;
+      }
+      continue;
+    }
+    if (normalizedEmail === normalizedPattern) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const buildWorkspaceBootstrapAuthFallback = (params: {
+  hasApiKey: boolean;
+  signedInEmail?: string | null;
+  remoteAccessAllowedEmailPatterns?: unknown;
+  companyId?: string | null;
+}): {
+  authenticated: boolean;
+  requiresApiKey: boolean;
+  requiresEmail: boolean;
+  authMode: 'api_key' | 'email' | 'user';
+  allowedEmailPatterns: string[];
+  authenticatedEmail: string | null;
+} => {
+  const signedInEmail = trimOptionalString(params.signedInEmail) ?? null;
+  const allowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    params.remoteAccessAllowedEmailPatterns,
+    params.companyId
+  );
+  const workspacePrefersEmail = allowedEmailPatterns.length > 0 && !params.hasApiKey;
+  const emailAuthenticated = isAllowedEmailForPatterns(signedInEmail, allowedEmailPatterns);
+  const authenticated =
+    params.hasApiKey || emailAuthenticated || (!workspacePrefersEmail && !!signedInEmail);
+
+  return {
+    authenticated,
+    requiresApiKey: !authenticated && !workspacePrefersEmail,
+    requiresEmail: workspacePrefersEmail && !authenticated,
+    authMode: params.hasApiKey
+      ? 'api_key'
+      : workspacePrefersEmail
+        ? 'email'
+        : signedInEmail
+          ? 'user'
+          : 'api_key',
+    allowedEmailPatterns,
+    authenticatedEmail: emailAuthenticated ? signedInEmail : null,
+  };
+};
+
 const buildDirectWorkspaceIconUrl = (
   workspaceId: string,
   deviceId: string,
@@ -1136,6 +1204,10 @@ const buildRequestScopedWorkspaceAccessPayload = (params: {
     vanitySubdomain: params.vanitySubdomain,
     requestOrigin: params.requestOrigin,
   }).accessPatch;
+  const builtinWorkspaceAssistant = resolveBuiltinWorkspaceAssistantBootstrap({
+    workspaceId,
+    vanitySubdomain: params.vanitySubdomain,
+  });
   const builtinCompany =
     params.vanitySubdomain && params.vanitySubdomain !== 'app'
       ? resolveBuiltinCompanyBySubdomain(params.vanitySubdomain)
@@ -1197,6 +1269,7 @@ const buildRequestScopedWorkspaceAccessPayload = (params: {
             }
           : {}),
     ...(builtinWorkspace ?? {}),
+    ...(builtinWorkspaceAssistant ?? {}),
   };
 };
 
@@ -1256,32 +1329,31 @@ export const materializeWorkspaceAccessPayloadForPublicRequest = (
   }
 
   const rawCompanyLogoUrl = trimOptionalString(payload.companyLogoUrl);
+  const rawDocumentIconUrl = trimOptionalString(payload.documentIconUrl);
   const builtinCompany =
     params.vanitySubdomain && params.vanitySubdomain !== 'app'
       ? resolveBuiltinCompanyBySubdomain(params.vanitySubdomain)
       : null;
+  const normalizedBrandingUrl = buildWorkspaceBrandingLogoUrl(workspaceId, {
+    deviceId,
+    apiKey: params.apiKey,
+    absoluteOrigin: params.absoluteBrandingOrigin,
+  });
+  const nextPayload = { ...payload };
+
   if (!rawCompanyLogoUrl && builtinCompany?.companyLogoUrl) {
-    return {
-      ...payload,
-      companyLogoUrl: builtinCompany.companyLogoUrl,
-    };
-  }
-  if (!rawCompanyLogoUrl) {
-    return payload;
+    nextPayload.companyLogoUrl = normalizedBrandingUrl;
+  } else if (rawCompanyLogoUrl) {
+    nextPayload.companyLogoUrl = normalizedBrandingUrl;
   }
 
-  if (/^https?:\/\//i.test(rawCompanyLogoUrl)) {
-    return payload;
+  if (rawDocumentIconUrl) {
+    nextPayload.documentIconUrl = normalizedBrandingUrl;
+  } else if (!rawDocumentIconUrl && typeof nextPayload.companyLogoUrl === 'string') {
+    nextPayload.documentIconUrl = nextPayload.companyLogoUrl;
   }
 
-  return {
-    ...payload,
-    companyLogoUrl: buildWorkspaceBrandingLogoUrl(workspaceId, {
-      deviceId,
-      apiKey: params.apiKey,
-      absoluteOrigin: params.absoluteBrandingOrigin,
-    }),
-  };
+  return nextPayload;
 };
 
 const buildWorkspaceResourcesUrlForPublicRequest = (
@@ -1340,7 +1412,7 @@ const buildWorkspaceBootstrapHeaders = (request: Request): Headers => {
   if (apiKey) {
     headers.set('x-api-key', apiKey);
   }
-  const publicChatSession = request.headers.get('x-aglit-public-chat-session')?.trim();
+  const publicChatSession = readPublicChatSessionIdFromRequest(request);
   if (publicChatSession) {
     headers.set('x-aglit-public-chat-session', publicChatSession);
   }
@@ -1850,6 +1922,34 @@ const filterSafeCookies = (cookieHeader: string | null | undefined): string | nu
     return null;
   }
   return filtered.join('; ');
+};
+
+const readPublicChatSessionIdFromRequest = (request: Request): string | null => {
+  const headerSession =
+    request.headers.get('x-aglit-public-chat-session')?.trim() ||
+    request.headers.get('X-Aglit-Public-Chat-Session')?.trim() ||
+    null;
+  if (headerSession) {
+    return headerSession;
+  }
+
+  try {
+    const url = new URL(request.url);
+    const querySession =
+      url.searchParams.get('publicChatSessionId')?.trim() ||
+      url.searchParams.get('public_chat_session_id')?.trim() ||
+      null;
+    if (querySession) {
+      return querySession;
+    }
+  } catch {
+    // Ignore invalid URLs and fall back to cookies.
+  }
+
+  return parseCookieValue(
+    request.headers.get('cookie') ?? request.headers.get('Cookie'),
+    'aglit_public_chat_session'
+  );
 };
 
 const removeCookiesByName = (
@@ -3651,6 +3751,13 @@ const setAgentContextCookie = (
   infoLog('[RemoteChatProxy] Setting agent context cookie', { agentId, isDev });
 };
 
+const clearAgentContextCookie = (headers: Headers, isDev: boolean = false) => {
+  const secureFlag = isDev ? '' : ' Secure;';
+  const cookieValue = `${AGENT_ID_COOKIE}=; Path=/remote-access; HttpOnly;${secureFlag} SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0`;
+  headers.append('Set-Cookie', cookieValue);
+  infoLog('[RemoteChatProxy] Clearing agent context cookie', { isDev });
+};
+
 const setDeviceContextCookie = (
   headers: Headers,
   deviceId: string | null,
@@ -3708,11 +3815,17 @@ const rewriteRemoteSessionSetCookie = (setCookieValue: string, requestUrl: strin
   return rewritten;
 };
 
+const splitSetCookieHeaderValue = (setCookieValue: string): string[] =>
+  setCookieValue
+    .split(/\r?\n/)
+    .map(value => value.trim())
+    .filter(Boolean);
+
 const normalizeRemoteSessionResponseCookies = (headers: Headers, requestUrl: string): void => {
   const setCookieHeaders: string[] = [];
   headers.forEach((value, key) => {
     if (key.toLowerCase() === 'set-cookie') {
-      setCookieHeaders.push(value);
+      setCookieHeaders.push(...splitSetCookieHeaderValue(value));
     }
   });
   if (setCookieHeaders.length === 0) {
@@ -3819,9 +3932,49 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     (await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId));
   const sharedOwnerUserId =
     typeof sharedDevice?.ownerUserId === 'string' ? sharedDevice.ownerUserId.trim() : '';
+  const sharedDeviceTunnelUrl =
+    sharedDevice && typeof sharedDevice.tunnelUrl === 'string' ? sharedDevice.tunnelUrl.trim() : '';
+  const normalizedSharedTunnelOrigin = sharedDeviceTunnelUrl
+    ? normalizeTunnelOrigin(sharedDeviceTunnelUrl, getRemoteEnv(c)).origin
+    : null;
+  const scopedSharedDeviceRegistration =
+    sharedDevice && sharedDeviceTunnelUrl && normalizedSharedTunnelOrigin && requestedDeviceId
+      ? {
+          deviceId: requestedDeviceId,
+          deviceName:
+            typeof sharedDevice.deviceName === 'string' && sharedDevice.deviceName.trim()
+              ? sharedDevice.deviceName.trim()
+              : 'Shared Desktop',
+          tunnelUrl: sharedDeviceTunnelUrl,
+          enabled: sharedDevice.enabled !== false,
+          registeredAt:
+            typeof sharedDevice.registeredAt === 'string' && sharedDevice.registeredAt.trim()
+              ? sharedDevice.registeredAt.trim()
+              : new Date().toISOString(),
+          lastUpdated:
+            typeof sharedDevice.lastUpdated === 'string' && sharedDevice.lastUpdated.trim()
+              ? sharedDevice.lastUpdated.trim()
+              : new Date().toISOString(),
+          ...(typeof sharedDevice.lastSeen === 'string' && sharedDevice.lastSeen.trim()
+            ? { lastSeen: sharedDevice.lastSeen.trim() }
+            : {}),
+        }
+      : null;
   if (!sharedOwnerUserId || sharedOwnerUserId === userId) {
     return {
-      tunnelInfo: directTunnelInfo,
+      tunnelInfo:
+        scopedSharedDeviceRegistration && requestedDeviceId
+          ? {
+              userId: sharedOwnerUserId || userId,
+              enabled: true,
+              devices: [
+                scopedSharedDeviceRegistration,
+                ...(directTunnelInfo?.devices?.filter(
+                  device => device.deviceId !== requestedDeviceId && device.enabled !== false
+                ) ?? []),
+              ],
+            }
+          : directTunnelInfo,
       ownerUserId: userId,
       sharedDevice,
     };
@@ -3862,6 +4015,7 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
 }> => {
   const effectiveRequestedDeviceId =
     requestedDeviceId?.trim() ||
+    (await loadPreferredGlobalSharedDevice(getRemoteEnv(c)))?.deviceId?.trim() ||
     (await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), workspaceId))?.deviceId?.trim() ||
     null;
 
@@ -4123,6 +4277,7 @@ const resolveAnonymousWorkspaceTunnelBaseUrl = async (
 ): Promise<string | Response> => {
   const inferredWorkspaceDeviceId =
     requestedDeviceId?.trim() ||
+    (await loadPreferredGlobalSharedDevice(getRemoteEnv(c)))?.deviceId?.trim() ||
     (await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), workspaceId))?.deviceId?.trim() ||
     null;
 
@@ -4415,10 +4570,10 @@ const createProxiedRequest = async (
 ): Promise<Request> => {
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
+  const originalUrl = new URL(original.url);
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
-  const explicitPublicChatSessionHeader =
-    headers.get('x-aglit-public-chat-session') ?? headers.get('X-Aglit-Public-Chat-Session');
+  const explicitPublicChatSessionHeader = readPublicChatSessionIdFromRequest(original);
   const remoteSessionCookie =
     parseCookieValue(originalCookieHeader, 'aglit_remote_session') ??
     parseCookieValue(originalCookieHeader, 'aglit_remote_session_token');
@@ -4447,12 +4602,18 @@ const createProxiedRequest = async (
   if (requestScopedApiKey && !headers.get('x-api-key')) {
     headers.set('x-api-key', requestScopedApiKey);
   }
+  if (explicitPublicChatSessionHeader && !headers.get('x-aglit-public-chat-session')) {
+    headers.set('x-aglit-public-chat-session', explicitPublicChatSessionHeader);
+  }
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
   let forwardedCookies =
     stripRemoteSessionHeader || remoteSessionOverride
       ? removeCookiesByName(safeCookies, REMOTE_SESSION_COOKIE_NAMES)
       : safeCookies;
+  if (originalUrl.pathname.startsWith('/remote-access/workspaces/')) {
+    forwardedCookies = removeCookiesByName(forwardedCookies, new Set([AGENT_ID_COOKIE]));
+  }
   if (explicitPublicChatSessionHeader?.trim()) {
     forwardedCookies = removeCookiesByName(forwardedCookies, PUBLIC_CHAT_SESSION_COOKIE_NAMES);
     forwardedCookies = removeCookiesByName(forwardedCookies, new Set([AGENT_ID_COOKIE]));
@@ -4502,7 +4663,6 @@ const createProxiedRequest = async (
     headers.set('connection', 'keep-alive');
     headers.set('cache-control', 'no-store, no-cache, must-revalidate');
   }
-  const originalUrl = new URL(original.url);
   const preservedForwardedHost =
     original.headers.get('x-original-host') ||
     original.headers.get('x-forwarded-host') ||
@@ -4645,14 +4805,15 @@ const serveStaticChatPage = async (
   // Use relative URL in dev mode, absolute URL in production
   const isVanityWorkspaceHost =
     scope === 'workspace' &&
-    !isDev &&
     url.hostname.trim().toLowerCase() !== 'app.aglit.ai' &&
     url.hostname.trim().toLowerCase().endsWith('.aglit.ai');
   const apiBaseUrl = isDev ? apiPath : url.origin.replace(/\/$/, '') + apiPath;
-  const workspaceId = url.searchParams.get('workspaceId');
-  const requestApiKey = readApiKeyFromRequest(c.req.raw);
   const vanitySubdomain =
     scope === 'workspace' && isVanityWorkspaceHost ? url.hostname.trim().split('.')[0] : null;
+  const workspaceId =
+    url.searchParams.get('workspaceId') ||
+    (scope === 'workspace' ? resolveBuiltinWorkspaceIdByVanitySubdomain(vanitySubdomain) : null);
+  const requestApiKey = readApiKeyFromRequest(c.req.raw);
   const builtinWorkspaceBootstrap =
     scope === 'workspace' && workspaceId
       ? resolveBuiltinPublicWorkspaceBootstrap({
@@ -4661,9 +4822,7 @@ const serveStaticChatPage = async (
           requestOrigin: url.origin,
         })
       : { accessPatch: null, isDemoComputer: false };
-  const absoluteBrandingOrigin = isVanityWorkspaceHost
-    ? getAppBaseUrl(env).replace(/\/$/, '')
-    : null;
+  const absoluteBrandingOrigin = isVanityWorkspaceHost ? url.origin.replace(/\/$/, '') : null;
   let publishedWorkspaceAccessPayload = materializeWorkspaceAccessPayloadForPublicRequest(
     scope === 'workspace' && workspaceId
       ? buildRequestScopedWorkspaceAccessPayload({
@@ -4918,7 +5077,11 @@ const serveStaticChatPage = async (
   headers.set('Expires', '0');
   const allowedOrigins = parseAllowedOrigins(env);
   applySecurityHeaders(headers, nonce, allowedOrigins);
-  setAgentContextCookie(headers, agentId, hasDevOrigins(allowedOrigins));
+  if (scope === 'workspace') {
+    clearAgentContextCookie(headers, hasDevOrigins(allowedOrigins));
+  } else {
+    setAgentContextCookie(headers, agentId, hasDevOrigins(allowedOrigins));
+  }
   setDeviceContextCookie(headers, deviceId, hasDevOrigins(allowedOrigins));
 
   return new Response(html, { status: 200, headers });
@@ -4928,27 +5091,38 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
   const env = getRemoteEnv(c);
   const url = new URL(c.req.url);
   const workspaceId = url.searchParams.get('workspaceId')?.trim() || '';
-  const deviceId = url.searchParams.get('deviceId')?.trim() || '';
+  const requestedDeviceId = url.searchParams.get('deviceId')?.trim() || '';
   const apiKey = readApiKeyFromRequest(c.req.raw);
   const requestHostname = url.hostname.trim().toLowerCase();
   const vanitySubdomain =
     requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
       ? requestHostname.split('.')[0] || null
       : null;
-  if (!workspaceId) {
+  const effectiveWorkspaceId =
+    workspaceId || resolveBuiltinWorkspaceIdByVanitySubdomain(vanitySubdomain);
+  if (!effectiveWorkspaceId) {
     return c.json({ error: 'workspaceId is required' }, 400);
   }
 
   const builtinWorkspace = resolveBuiltinPublicWorkspaceBootstrap({
-    workspaceId,
+    workspaceId: effectiveWorkspaceId,
     vanitySubdomain,
     requestOrigin: url.origin,
   }).accessPatch;
-  const builtinLogoUrl = trimOptionalString(builtinWorkspace?.companyLogoUrl);
+  const builtinCompany =
+    vanitySubdomain && vanitySubdomain !== 'app'
+      ? resolveBuiltinCompanyBySubdomain(vanitySubdomain)
+      : null;
+  const builtinLogoUrl =
+    trimOptionalString(builtinCompany?.companyLogoUrl) ??
+    trimOptionalString(builtinWorkspace?.companyLogoUrl);
   if (builtinLogoUrl) {
     const logoFetchUrl = (() => {
       try {
         const parsed = new URL(builtinLogoUrl);
+        if (parsed.pathname === WORKSPACE_BRANDING_LOGO_PATH) {
+          return null;
+        }
         if (parsed.origin === url.origin) {
           return `${getAppBaseUrl(env).replace(/\/$/, '')}${parsed.pathname}${parsed.search}`;
         }
@@ -4958,6 +5132,9 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
       return builtinLogoUrl;
     })();
     try {
+      if (!logoFetchUrl) {
+        throw new Error('skip_recursive_workspace_branding_logo_fetch');
+      }
       const builtinResponse = await fetch(logoFetchUrl, {
         headers: {
           Accept: 'image/*,*/*;q=0.8',
@@ -4988,13 +5165,23 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
     }
   }
 
-  if (!deviceId) {
+  const effectiveDeviceId =
+    requestedDeviceId ||
+    (await loadPreferredGlobalSharedDevice(env))?.deviceId?.trim() ||
+    (await loadPreferredScopedWorkspaceDevice(env, effectiveWorkspaceId))?.deviceId?.trim() ||
+    '';
+
+  if (!effectiveDeviceId) {
     return c.json({ error: 'deviceId is required' }, 400);
   }
 
   let upstream: Response;
   const iconUrl = new URL(
-    `${getAppBaseUrl(env).replace(/\/$/, '')}${buildDirectWorkspaceIconUrl(workspaceId, deviceId, apiKey)}`
+    `${getAppBaseUrl(env).replace(/\/$/, '')}${buildDirectWorkspaceIconUrl(
+      effectiveWorkspaceId,
+      effectiveDeviceId,
+      apiKey
+    )}`
   );
   try {
     upstream = await fetch(iconUrl.toString(), {
@@ -5009,8 +5196,8 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
     });
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to fetch workspace icon via device route', {
-      workspaceId,
-      deviceId,
+      workspaceId: effectiveWorkspaceId,
+      deviceId: effectiveDeviceId,
       iconUrl: iconUrl.toString(),
       error,
     });
@@ -5047,7 +5234,15 @@ const shouldAutoAppendAgentIdToProxyTarget = (forwardedPath: string, target: URL
   }
 
   const normalizedPath = forwardedPath.trim();
-  if (normalizedPath.startsWith('/remote-access/workspaces/')) {
+  if (
+    normalizedPath.startsWith('/remote-access/workspaces/') &&
+    !(
+      normalizedPath === '/remote-access/workspaces/api/chats' ||
+      normalizedPath === '/remote-access/workspaces/api/chats/init' ||
+      normalizedPath === '/remote-access/workspaces/api/chats/stream' ||
+      normalizedPath === '/remote-access/workspaces/api/tools/execute'
+    )
+  ) {
     return false;
   }
   const workspaceChatSessionPath = /^\/remote-access\/workspaces\/api\/chats\/[^/]+$/;
@@ -5151,6 +5346,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   const isAgentOptional = agentOptionalPaths.has(url.pathname);
   const shouldIgnoreAgentCookieForRouting =
+    isWorkspacePath ||
     isAgentOptional ||
     (isWorkspaceScopedSessionChatPath &&
       typeof explicitPublicChatSessionHeader === 'string' &&
@@ -5308,7 +5504,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   const proxiedAuthenticatedUser: AuthenticatedUser | null = authenticatedUser;
-  const requestedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || null;
+  const requestHostname = url.hostname.trim().toLowerCase();
+  const vanitySubdomain =
+    requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
+      ? requestHostname.split('.')[0] || null
+      : null;
+  const requestedWorkspaceId =
+    url.searchParams.get('workspaceId')?.trim() ||
+    resolveBuiltinWorkspaceIdByVanitySubdomain(vanitySubdomain) ||
+    null;
   const isLightweightWorkspaceAuthRequest =
     (url.pathname === '/remote-access/user/api/chats/auth' ||
       url.pathname === '/remote-access/workspaces/api/chats/auth') &&
@@ -5324,11 +5528,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       publishedWorkspaceAccessPayload = null;
       return null;
     }
-    const requestHostname = url.hostname.trim().toLowerCase();
-    const vanitySubdomain =
-      requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
-        ? requestHostname.split('.')[0] || null
-        : null;
     const scopedPayload = materializeWorkspaceAccessPayloadForPublicRequest(
       buildRequestScopedWorkspaceAccessPayload({
         workspaceId: requestedWorkspaceId,
@@ -5337,7 +5536,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         apiKey: readApiKeyFromRequest(c.req.raw),
         absoluteBrandingOrigin:
           requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
-            ? getAppBaseUrl(env).replace(/\/$/, '')
+            ? url.origin.replace(/\/$/, '')
             : null,
         requestOrigin: url.origin,
       }),
@@ -5347,7 +5546,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         apiKey: readApiKeyFromRequest(c.req.raw),
         absoluteBrandingOrigin:
           requestHostname !== 'app.aglit.ai' && requestHostname.endsWith('.aglit.ai')
-            ? getAppBaseUrl(env).replace(/\/$/, '')
+            ? url.origin.replace(/\/$/, '')
             : null,
         vanitySubdomain,
       }
@@ -5484,22 +5683,32 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     };
 
     if (normalizedForwardedPath === '/remote-access/workspaces/api/chats/auth') {
-      const hasApiKey = Boolean(readApiKeyFromRequest(c.req.raw));
-      const isSignedInUser = Boolean(proxiedAuthenticatedUser?.email || authenticatedUser?.email);
-      const authenticated = hasApiKey || isSignedInUser;
+      const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
+        hasApiKey: Boolean(readApiKeyFromRequest(c.req.raw)),
+        signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
+        remoteAccessAllowedEmailPatterns: publishedWorkspaceAccess.remoteAccessAllowedEmailPatterns,
+        companyId: trimOptionalString(publishedWorkspaceAccess.companyId),
+      });
       return attachFallbackHeaders(
         c.json(
           {
-            authenticated,
-            requiresApiKey: !authenticated,
-            authMode: hasApiKey ? 'api_key' : isSignedInUser ? 'user' : 'api_key',
+            authenticated: fallbackAuth.authenticated,
+            requiresApiKey: fallbackAuth.requiresApiKey,
+            requiresEmail: fallbackAuth.requiresEmail,
+            authMode: fallbackAuth.authMode,
+            ...(fallbackAuth.requiresEmail
+              ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
+              : {}),
+            ...(fallbackAuth.authenticatedEmail
+              ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
+              : {}),
             aglitAccess: publishedWorkspaceAccess,
             tunnelState: 'starting',
             retryable: true,
             fallback: 'workspace_bootstrap',
             tunnelStatus: status,
           },
-          authenticated ? 200 : 503
+          fallbackAuth.authenticated ? 200 : 401
         )
       );
     }
@@ -5565,6 +5774,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     return null;
   };
+  const workspacePrimaryAssistantAgentId =
+    scopeInfo?.scope === 'workspace'
+      ? trimOptionalString((await loadPublishedWorkspaceAccessPayload())?.primaryAssistantAgentId)
+      : null;
   const forwardedSearchParams = new URLSearchParams(url.searchParams);
   const forwardedSearchSuffix = forwardedSearchParams.toString();
   const forwardedSearch = forwardedSearchSuffix ? `?${forwardedSearchSuffix}` : '';
@@ -5787,11 +6000,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   };
 
-  if (
-    (url.pathname === '/remote-access/user/api/chats/auth' ||
-      url.pathname === '/remote-access/workspaces/api/chats/auth') &&
-    !agentId
-  ) {
+  const isWorkspaceChatAuthRoute = url.pathname === '/remote-access/workspaces/api/chats/auth';
+  const isUserChatAuthRoute = url.pathname === '/remote-access/user/api/chats/auth';
+  if ((isUserChatAuthRoute && !agentId) || isWorkspaceChatAuthRoute) {
     const authMethod = c.req.raw.method.toUpperCase();
     const authHasBody = !SAFE_HTTP_METHODS.has(authMethod);
     let authBodyBuffer: ArrayBuffer | null = null;
@@ -5865,6 +6076,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // Preserve all query params except deviceId (handled by proxy routing).
       for (const [key, value] of url.searchParams.entries()) {
         if (key === 'deviceId') {
+          continue;
+        }
+        if (isWorkspaceChatAuthRoute && (key === 'agentId' || key === 'agent')) {
           continue;
         }
         target.searchParams.append(key, value);
@@ -6170,9 +6384,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${forwardedSearch}`);
-    if (agentIdForDesktop && shouldAutoAppendAgentIdToProxyTarget(forwardedPath, target)) {
+    const effectiveAgentIdForDesktop = agentIdForDesktop || workspacePrimaryAssistantAgentId;
+    if (effectiveAgentIdForDesktop && shouldAutoAppendAgentIdToProxyTarget(forwardedPath, target)) {
       // Use original agentId (without device suffix) when proxying to desktop
-      target.searchParams.set('agentId', agentIdForDesktop);
+      target.searchParams.set('agentId', effectiveAgentIdForDesktop);
     }
     if (shouldStripCrossDeviceRemoteSession) {
       target.searchParams.delete('remoteSession');
@@ -6515,9 +6730,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${forwardedSearch}`);
     const requestedToolName = parseRequestedToolNameFromExecuteBody(bodyBuffer, target);
-    if (agentIdForDesktop && shouldAutoAppendAgentIdToProxyTarget(forwardedPath, target)) {
+    const effectiveAgentIdForDesktop = agentIdForDesktop || workspacePrimaryAssistantAgentId;
+    if (effectiveAgentIdForDesktop && shouldAutoAppendAgentIdToProxyTarget(forwardedPath, target)) {
       // Use original agentId (without device suffix) when proxying to desktop
-      target.searchParams.set('agentId', agentIdForDesktop);
+      target.searchParams.set('agentId', effectiveAgentIdForDesktop);
     }
     const targetUrl = target.toString();
     const shouldRetryXaiToolOnRootAgent =

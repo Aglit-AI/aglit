@@ -11,6 +11,15 @@ export const createWorkspaceManagementWorker = (deps: WorkspaceManagementWorkerD
   const app = new Hono();
   app.get('/me/workspaces', deps.requireAuth, c => deps.getEffectiveAglitsHandler(c));
   app.post('/me/workspaces', c => deps.forwardWorkspaceRequest(c, '/me/workspaces'));
+  app.get('/me/workspaces/persistent-device', c =>
+    deps.forwardWorkspaceRequest(c, '/me/workspaces/persistent-device')
+  );
+  app.post('/me/workspaces/persistent-device/ensure', c =>
+    deps.forwardWorkspaceRequest(c, '/me/workspaces/persistent-device/ensure')
+  );
+  app.get('/me/workspaces/persistent-device/connection', c =>
+    deps.forwardWorkspaceRequest(c, '/me/workspaces/persistent-device/connection')
+  );
   app.get('/me/workspaces/company-allowlist', c =>
     deps.forwardWorkspaceRequest(c, '/me/workspaces/company-allowlist')
   );
