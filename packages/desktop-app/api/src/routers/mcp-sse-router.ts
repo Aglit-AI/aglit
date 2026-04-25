@@ -26,7 +26,7 @@ import { container } from 'tsyringe';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { executeTool } from '@aglit-ai/sdk';
-import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext, ExtendedJSONSchema } from '@aglit-ai/types';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 import {
   applyAlwaysAllowedActionsForTool,
@@ -65,6 +65,35 @@ function registerToolAlias(originalName: string): string {
 
 function resolveOriginalToolName(aliasOrOriginal: string): string {
   return toolAliasToOriginal.get(aliasOrOriginal) || aliasOrOriginal;
+}
+
+function removeApprovalRequestFromSchema(
+  schema: ExtendedJSONSchema | undefined
+): ExtendedJSONSchema {
+  if (!schema || typeof schema !== 'object') {
+    return (schema ?? { type: 'object' }) as ExtendedJSONSchema;
+  }
+  const candidate = schema as ExtendedJSONSchema;
+  const properties =
+    candidate.properties && typeof candidate.properties === 'object'
+      ? { ...candidate.properties }
+      : null;
+  if (properties && 'x_aglit_ai_approval_request' in properties) {
+    delete properties.x_aglit_ai_approval_request;
+  }
+  const required = Array.isArray(candidate.required)
+    ? candidate.required.filter(
+        field => typeof field === 'string' && field !== 'x_aglit_ai_approval_request'
+      )
+    : undefined;
+  const nextSchema: ExtendedJSONSchema = {
+    ...candidate,
+    ...(properties ? { properties } : {}),
+  };
+  if (required !== undefined) {
+    nextSchema.required = required;
+  }
+  return nextSchema;
 }
 
 type ToolExecutionResponse = {
@@ -172,11 +201,12 @@ function setupMCPHandlers(
           : toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
         const requiresApprovalFlag = context?.requires_approval === true;
-        toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);
+        const effectiveRequiresApproval = requiresApprovalFlag;
+        toolRequiresApprovalMap.set(sanitizedName, effectiveRequiresApproval);
 
         const fallbackDescription =
           context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`;
-        const decoratedDescription = requiresApprovalFlag
+        const decoratedDescription = effectiveRequiresApproval
           ? `${fallbackDescription}\n\n⚠️ This tool requires manual approval before it will run.`
           : fallbackDescription;
 
@@ -214,7 +244,10 @@ function setupMCPHandlers(
               : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
                 ? defaultStringReason
                 : undefined,
-          requiredParams: ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request'],
+          includeApprovalRequest: effectiveRequiresApproval,
+          requiredParams: effectiveRequiresApproval
+            ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request']
+            : ['x_aglit_ai_tool_reason'],
         });
 
         return {

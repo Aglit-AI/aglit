@@ -9,7 +9,12 @@
  */
 
 import { executeTool } from '@aglit-ai/sdk';
-import { AgentToolContext, ALWAYS_ENABLED_TOOL_IDS, P1Agent_GetOutput } from '@aglit-ai/types';
+import {
+  AgentToolContext,
+  ALWAYS_ENABLED_TOOL_IDS,
+  ExtendedJSONSchema,
+  P1Agent_GetOutput,
+} from '@aglit-ai/types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { AnyObjectSchema } from '@modelcontextprotocol/sdk/server/zod-compat.js';
@@ -262,6 +267,35 @@ const resolveOriginalToolName = (aliasOrOriginal: string): string => {
     return aliasOrOriginal;
   }
   return originalToolByAlias.get(aliasOrOriginal) || aliasOrOriginal;
+};
+
+const removeApprovalRequestFromSchema = (
+  schema: ExtendedJSONSchema | undefined
+): ExtendedJSONSchema => {
+  if (!schema || typeof schema !== 'object') {
+    return (schema ?? { type: 'object' }) as ExtendedJSONSchema;
+  }
+  const candidate = schema as ExtendedJSONSchema;
+  const properties =
+    candidate.properties && typeof candidate.properties === 'object'
+      ? { ...candidate.properties }
+      : null;
+  if (properties && 'x_aglit_ai_approval_request' in properties) {
+    delete properties.x_aglit_ai_approval_request;
+  }
+  const required = Array.isArray(candidate.required)
+    ? candidate.required.filter(
+        field => typeof field === 'string' && field !== 'x_aglit_ai_approval_request'
+      )
+    : undefined;
+  const nextSchema: ExtendedJSONSchema = {
+    ...candidate,
+    ...(properties ? { properties } : {}),
+  };
+  if (required !== undefined) {
+    nextSchema.required = required;
+  }
+  return nextSchema;
 };
 
 type ToolExecutionResponse = {
@@ -878,7 +912,8 @@ function setupMCPHandlers(server: Server) {
               : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
                 ? defaultStringReason
                 : undefined,
-          requiredParams: useDesktopApprovals
+          includeApprovalRequest: effectiveRequiresApproval,
+          requiredParams: effectiveRequiresApproval
             ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request']
             : ['x_aglit_ai_tool_reason'],
         });

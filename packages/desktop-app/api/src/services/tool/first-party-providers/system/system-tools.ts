@@ -48,7 +48,7 @@ import {
   ensureSyntheticNonImageProofImage,
   ensureSyntheticPtyProofImage,
 } from '../terminal/terminal-proof-image-service';
-import { AgentLearningService } from '../../../agent/agent-learning-service';
+import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { ROOT_AGENT_ID } from '../../../agent/system/root-agent';
 import {
@@ -86,7 +86,6 @@ import {
   clearFinalizedFlag,
   emitEventToSession,
   isDesktopAppFocused,
-  killProcessBySessionId,
   markSessionAsClarificationRequested,
   pauseSessionById,
   sendDesktopSessionCompletedNotification,
@@ -121,7 +120,7 @@ import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { ApiKeyService } from '../../../auth/api-key-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
-import { SystemSettingsService } from '../../../system-settings-service';
+import type { SystemSettingsService } from '../../../system-settings-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import {
   TaskEmailRelayService,
@@ -451,10 +450,10 @@ export class SystemToolsProvider {
     @inject(ComputerMetricsService)
     private readonly computerMetricsService: ComputerMetricsService,
     @inject(PausedToolService) private readonly toolApprovalService: PausedToolService,
-    @inject(SystemSettingsService) private readonly systemSettingsService: SystemSettingsService,
+    @inject('SystemSettingsService') private readonly systemSettingsService: SystemSettingsService,
     @inject(PersonalizationService)
     private readonly personalizationService: PersonalizationService,
-    @inject(delay(() => AgentLearningService))
+    @inject('AgentLearningService')
     private readonly agentLearningService?: AgentLearningService
   ) {
     // System runtime tools
@@ -2495,7 +2494,6 @@ export class SystemToolsProvider {
             console.log(
               `âš ï¸ [SystemTools] respond_to_user ignored for prewarm session awaiting user message: ${sessionId}`
             );
-            killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: false });
             return {
               content: [
                 {
@@ -2510,7 +2508,6 @@ export class SystemToolsProvider {
         console.log(
           `âš ï¸ [SystemTools] respond_to_user ignored for already finalized message in session ${sessionId}`
         );
-        killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: false });
         return {
           content: [
             {
@@ -3556,24 +3553,6 @@ export class SystemToolsProvider {
             console.warn('[SystemTools] Failed to store pending learning payload:', error);
           }
         }
-      }
-
-      // Finalize immediately. Follow-ups should use p1_system wait_for_message.
-      if (context?.sessionId) {
-        const sessionId = context.sessionId;
-
-        // After respond_to_user, terminate the provider process so the UI stops streaming
-        // and any screen capture streams can be cleaned up.
-        setTimeout(() => {
-          try {
-            killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: false });
-          } catch (error) {
-            console.warn(
-              '⚠️ [SystemTools] Failed to terminate provider after respond_to_user:',
-              error
-            );
-          }
-        }, 250);
       }
 
       return {

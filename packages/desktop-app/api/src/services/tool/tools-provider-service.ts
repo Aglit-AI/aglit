@@ -17,7 +17,7 @@ import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from './tool-response-size';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
-import { AgentManagementService } from '../agent/agent-management-service';
+import type { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
@@ -172,7 +172,7 @@ export class ToolsProviderService {
     private readonly localProvider: LocalToolsProviderService,
     @inject(ThirdPartyMcpToolsProviderService)
     private readonly thirdPartyProvider: ThirdPartyMcpToolsProviderService,
-    @inject(delay(() => AgentManagementService))
+    @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,
     @inject(delay(() => ToolExecutionStreamingInterceptor))
     private readonly streamingInterceptor: ToolExecutionStreamingInterceptor,

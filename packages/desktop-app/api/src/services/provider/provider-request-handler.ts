@@ -2082,6 +2082,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let providerErrorWithSpecificMessageObserved = false;
       let providerErrorDetailHint: string | null = null;
       let stderrLineBuffer = '';
+      let plainProviderAnswerFinalizationInFlight = false;
 
       const recordProviderErrorDetailHint = (candidate: string | null) => {
         if (!candidate) {
@@ -2259,6 +2260,57 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         !aglitAttemptProducedAssistantOutput &&
         !wasSessionUserCancelled(actualSessionId);
 
+      const finalizePlainProviderAnswer = async (
+        assistantMessage: string | undefined,
+        options?: { success?: boolean; providerEventType?: string | null; timestamp?: string }
+      ): Promise<void> => {
+        const trimmedMessage = assistantMessage?.trim();
+        if (!trimmedMessage || plainProviderAnswerFinalizationInFlight) {
+          return;
+        }
+
+        plainProviderAnswerFinalizationInFlight = true;
+        try {
+          const shouldFinalize = shouldAutoFinalizeProviderExit({
+            success: options?.success ?? true,
+            assistantResponse: trimmedMessage,
+            providerEventType: options?.providerEventType ?? null,
+            alreadyFinalized: wasSessionFinalized(actualSessionId),
+            clarificationRequested: wasSessionClarificationRequested(actualSessionId),
+            hasUnresolvedTodos: false,
+          });
+
+          if (!shouldFinalize) {
+            return;
+          }
+
+          await updateSessionPrewarmState(sessionPath, {
+            awaitingUserMessage: true,
+            hiddenUntilUserMessage: false,
+          });
+          markSessionAsFinalized(actualSessionId);
+          markSessionFinalized(actualSessionId);
+          setSessionHiddenUntilUserMessage(actualSessionId, false);
+          setSessionAutoApproveTools(actualSessionId, false);
+          emitEventToSession(actualSessionId, {
+            type: 'session_finalized',
+            finalMessage: trimmedMessage,
+            hiddenFromConversation: false,
+            timestamp: options?.timestamp ?? new Date().toISOString(),
+          });
+          console.log(
+            `🏁 [ProviderInvocationRouter] Finalized plain provider answer for session ${actualSessionId}`
+          );
+        } catch (error) {
+          console.warn(
+            `⚠️ [ProviderInvocationRouter] Failed to finalize plain provider answer for ${actualSessionId}:`,
+            error
+          );
+        } finally {
+          plainProviderAnswerFinalizationInFlight = false;
+        }
+      };
+
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
         const eventType = typeof event?.type === 'string' ? event.type : undefined;
@@ -2311,6 +2363,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             (messagePayload as Record<string, unknown>).role === 'assistant'
           ) {
             aglitAttemptProducedAssistantOutput = true;
+          }
+        }
+        if (eventType === 'session_finalized') {
+          if (actualSessionId) {
+            markSessionAsFinalized(actualSessionId);
+            setSessionHiddenUntilUserMessage(actualSessionId, false);
+            setSessionAutoApproveTools(actualSessionId, false);
+          }
+          void updateSessionPrewarmState(sessionPath, {
+            awaitingUserMessage: true,
+            hiddenUntilUserMessage: false,
+          }).catch(error => {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Failed to persist session_finalized state for ${actualSessionId}:`,
+              error
+            );
+          });
+          if (actualSessionId) {
+            setSessionHiddenUntilUserMessage(actualSessionId, false);
+            setSessionAutoApproveTools(actualSessionId, false);
           }
         }
         const resolveRespondToUserMessage = (): string | null => {
@@ -4141,6 +4213,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               let jsonLineBuffer = '';
               let firstParsedEventLogged = false;
               let firstContentEventLogged = false;
+              const pendingProviderFunctionCalls = new Map<
+                string,
+                { toolName: string; args: Record<string, unknown> }
+              >();
+              let synthesizedSafeCancellationFinalization = false;
               const formatEventPreview = (event: unknown, maxLength = 500): string => {
                 try {
                   const serialized = JSON.stringify(event, (_key, value) => {
@@ -4274,6 +4351,145 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               const handleInvocationEvent = (event: any) => {
                 if (!event || typeof event !== 'object') {
                   return;
+                }
+                if (
+                  event.type === 'response_item' &&
+                  event.payload &&
+                  typeof event.payload === 'object'
+                ) {
+                  const payload = event.payload as Record<string, unknown>;
+                  if (payload.type === 'function_call') {
+                    const callId =
+                      typeof payload.call_id === 'string' ? payload.call_id.trim() : '';
+                    const toolName = typeof payload.name === 'string' ? payload.name.trim() : '';
+                    let parsedArgs: Record<string, unknown> = {};
+                    if (payload.arguments && typeof payload.arguments === 'object') {
+                      parsedArgs = payload.arguments as Record<string, unknown>;
+                    } else if (typeof payload.arguments === 'string') {
+                      try {
+                        const parsed = JSON.parse(payload.arguments) as unknown;
+                        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                          parsedArgs = parsed as Record<string, unknown>;
+                        }
+                      } catch {
+                        parsedArgs = {};
+                      }
+                    }
+                    if (callId && toolName) {
+                      pendingProviderFunctionCalls.set(callId, { toolName, args: parsedArgs });
+                    }
+                  } else if (payload.type === 'function_call_output') {
+                    const callId =
+                      typeof payload.call_id === 'string' ? payload.call_id.trim() : '';
+                    const pendingCall = callId ? pendingProviderFunctionCalls.get(callId) : null;
+                    const output =
+                      typeof payload.output === 'string'
+                        ? payload.output
+                        : JSON.stringify(payload.output ?? '');
+                    const normalizedOutput = output.toLowerCase();
+                    if (pendingCall && normalizedOutput.includes('user cancelled mcp tool call')) {
+                      const toolName = pendingCall.toolName.trim().toLowerCase();
+                      const action =
+                        typeof pendingCall.args.action === 'string'
+                          ? pendingCall.args.action.trim().toLowerCase()
+                          : '';
+                      if (
+                        !synthesizedSafeCancellationFinalization &&
+                        toolName === 'p1_system' &&
+                        action === 'respond_to_user'
+                      ) {
+                        const finalMessage =
+                          typeof pendingCall.args.finalMessage === 'string'
+                            ? pendingCall.args.finalMessage.trim()
+                            : '';
+                        if (finalMessage) {
+                          synthesizedSafeCancellationFinalization = true;
+                          void (async () => {
+                            await finalizePlainProviderAnswer(finalMessage, {
+                              success: true,
+                              providerEventType: 'respond_to_user_cancelled',
+                              timestamp: new Date().toISOString(),
+                            });
+                            await invocationHandle.kill?.('SIGTERM');
+                          })();
+                        }
+                      }
+                    }
+                    if (callId) {
+                      pendingProviderFunctionCalls.delete(callId);
+                    }
+                  }
+                }
+                const directFinalAnswerText = (() => {
+                  if (
+                    event.type === 'response_item' &&
+                    event.payload &&
+                    typeof event.payload === 'object'
+                  ) {
+                    const payload = event.payload as Record<string, unknown>;
+                    const phase =
+                      typeof payload.phase === 'string' ? payload.phase.trim().toLowerCase() : '';
+                    const role =
+                      typeof payload.role === 'string' ? payload.role.trim().toLowerCase() : '';
+                    if (
+                      payload.type === 'message' &&
+                      role === 'assistant' &&
+                      phase === 'final_answer'
+                    ) {
+                      const content = Array.isArray(payload.content) ? payload.content : [];
+                      const text = content
+                        .map(item =>
+                          item &&
+                          typeof item === 'object' &&
+                          (item as Record<string, unknown>).type === 'output_text'
+                            ? (item as Record<string, unknown>).text
+                            : ''
+                        )
+                        .filter(
+                          (value): value is string =>
+                            typeof value === 'string' && value.trim().length > 0
+                        )
+                        .join('\n')
+                        .trim();
+                      return text || null;
+                    }
+                  }
+
+                  if (
+                    event.type === 'event_msg' &&
+                    event.payload &&
+                    typeof event.payload === 'object'
+                  ) {
+                    const payload = event.payload as Record<string, unknown>;
+                    const payloadType =
+                      typeof payload.type === 'string' ? payload.type.trim().toLowerCase() : '';
+                    const phase =
+                      typeof payload.phase === 'string' ? payload.phase.trim().toLowerCase() : '';
+                    if (payloadType === 'agent_message' && phase === 'final_answer') {
+                      const message =
+                        typeof payload.message === 'string' ? payload.message.trim() : '';
+                      return message || null;
+                    }
+                    if (payloadType === 'task_complete') {
+                      const lastAgentMessage =
+                        typeof payload.last_agent_message === 'string'
+                          ? payload.last_agent_message.trim()
+                          : '';
+                      return lastAgentMessage || null;
+                    }
+                  }
+
+                  return null;
+                })();
+                if (directFinalAnswerText) {
+                  void (async () => {
+                    await finalizePlainProviderAnswer(directFinalAnswerText, {
+                      success: true,
+                      providerEventType: 'final_answer',
+                      timestamp: new Date().toISOString(),
+                    });
+                    await invocationHandle.kill?.('SIGTERM');
+                  })();
                 }
                 if (!firstParsedEventLogged) {
                   firstParsedEventLogged = true;
@@ -4679,13 +4895,29 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   }
                 }
 
-                // NOTE: We no longer emit session_stop here. The p1_system respond_to_user tool
-                // is responsible for properly ending sessions with session_finalized event.
-                // If the provider exits without calling finalize, the ChatOrchestratorService
-                // will restart it to steer it toward proper finalization (up to 3 attempts).
-                // The ChatOrchestratorService onExit handler will emit session_stop when appropriate.
+                void (async () => {
+                  const shouldTreatExitAsSuccessfulHandoff =
+                    success ||
+                    (Boolean(trimmedAssistantResponse) &&
+                      !providerEventPayload &&
+                      !isUserInitiatedStop);
 
-                void finalizeQueuedMessage(success ? 'completed' : 'failed').finally(() => {
+                  if (trimmedAssistantResponse) {
+                    await finalizePlainProviderAnswer(trimmedAssistantResponse, {
+                      success: shouldTreatExitAsSuccessfulHandoff,
+                      providerEventType: providerEventPayload?.type ?? null,
+                    });
+                  }
+
+                  // NOTE: We no longer emit session_stop here. The p1_system respond_to_user tool
+                  // is responsible for properly ending sessions with session_finalized event.
+                  // If the provider exits without calling finalize and without a clean plain
+                  // assistant answer, the ChatOrchestratorService will restart it to steer it
+                  // toward proper finalization (up to 3 attempts).
+                  // The ChatOrchestratorService onExit handler will emit session_stop when appropriate.
+
+                  await finalizeQueuedMessage(success ? 'completed' : 'failed');
+                })().finally(() => {
                   cleanupResources();
                   if (!res.writableEnded) {
                     res.end();

@@ -15,6 +15,7 @@ interface FrameworkParamOptions {
   reasonDescription?: string;
   requireAll?: boolean;
   requiredParams?: string[];
+  includeApprovalRequest?: boolean;
 }
 
 /**
@@ -144,11 +145,17 @@ export function addFrameworkParamsToSchema(
       ? options.reasonDescription.trim()
       : DEFAULT_REASON_DESCRIPTION;
 
+  const includeApprovalRequest = options.includeApprovalRequest !== false;
   const params: FrameworkParamSpec[] = [
     { name: 'x_aglit_ai_tool_reason', description: reasonDescription },
-    { name: 'x_aglit_ai_approval_request', description: DEFAULT_APPROVAL_REQUEST_DESCRIPTION },
     { name: 'x_aglit_ai_set_chat_title', description: DEFAULT_CHAT_TITLE_DESCRIPTION },
   ];
+  if (includeApprovalRequest) {
+    params.splice(1, 0, {
+      name: 'x_aglit_ai_approval_request',
+      description: DEFAULT_APPROVAL_REQUEST_DESCRIPTION,
+    });
+  }
 
   for (const param of params) {
     const existing = normalizedSchema.properties[param.name];
@@ -168,9 +175,12 @@ export function addFrameworkParamsToSchema(
     }
   }
 
+  const allowedRequiredParamNames = new Set(params.map(param => param.name));
   const requiredParamNames = options.requireAll
     ? params.map(param => param.name)
-    : (options.requiredParams?.filter(name => typeof name === 'string') ?? []);
+    : (options.requiredParams?.filter(
+        name => typeof name === 'string' && allowedRequiredParamNames.has(name)
+      ) ?? []);
 
   if (requiredParamNames.length > 0) {
     const requiredFields = Array.isArray(normalizedSchema.required)

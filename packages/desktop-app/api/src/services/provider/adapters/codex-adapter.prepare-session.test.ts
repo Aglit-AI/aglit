@@ -193,12 +193,13 @@ describe('CodexAdapter prepareSession', () => {
   it('returns the final direct assistant message on clean exit', () => {
     const adapter = new CodexAdapter();
     const logAssistantMessage = jest.fn();
+    const safeWrite = jest.fn();
     const context = {
       agentId: 'agent-test',
       sessionId: 'session-test',
       sessionPath: tempRoot,
       toolUseDir: path.join(tempRoot, 'tool-use'),
-      safeWrite: jest.fn(),
+      safeWrite,
       logAssistantMessage,
       appendAssistantOutput: jest.fn(),
       getAssistantOutput: () => '',
@@ -220,5 +221,82 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(adapter.handleProcessExit(context)).toEqual({ assistantResponse: '2+2=4' });
     expect(logAssistantMessage).toHaveBeenCalledWith('2+2=4');
+  });
+
+  it('emits session_finalized immediately for final_answer assistant messages', () => {
+    const adapter = new CodexAdapter();
+    const safeWrite = jest.fn();
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite,
+      logAssistantMessage: jest.fn(),
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    } as any;
+
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: {
+          item_type: 'assistant_message',
+          text: 'Hi.',
+          phase: 'final_answer',
+        },
+      },
+      context
+    );
+
+    expect(safeWrite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'session_finalized',
+        finalMessage: 'Hi.',
+        hiddenFromConversation: false,
+      })
+    );
+  });
+
+  it('emits session_finalized for response_item final_answer payloads', () => {
+    const adapter = new CodexAdapter();
+    const safeWrite = jest.fn();
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite,
+      logAssistantMessage: jest.fn(),
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    } as any;
+
+    adapter.handleInvocationEvent(
+      {
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'assistant',
+          phase: 'final_answer',
+          content: [{ type: 'output_text', text: 'Hi.' }],
+        },
+      },
+      context
+    );
+
+    expect(safeWrite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'session_finalized',
+        finalMessage: 'Hi.',
+        hiddenFromConversation: false,
+      })
+    );
   });
 });

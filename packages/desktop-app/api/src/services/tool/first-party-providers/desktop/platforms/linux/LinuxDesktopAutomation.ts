@@ -116,8 +116,116 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     }
   }
 
+  private async tryGetRobot(): Promise<any | null> {
+    try {
+      return await this.getRobot();
+    } catch {
+      return null;
+    }
+  }
+
+  private async runXdotool(args: string[]): Promise<void> {
+    if (!(await this.hasBinary('xdotool'))) {
+      throw new Error('xdotool is not available on Linux');
+    }
+    await execFileAsync('xdotool', args, { timeout: 5000 });
+  }
+
+  private toXdotoolKey(rawKey: string): string {
+    const normalized = rawKey.trim().toLowerCase();
+    const aliases: Record<string, string> = {
+      esc: 'Escape',
+      escape: 'Escape',
+      return: 'Return',
+      enter: 'Return',
+      tab: 'Tab',
+      backspace: 'BackSpace',
+      delete: 'Delete',
+      home: 'Home',
+      end: 'End',
+      pageup: 'Page_Up',
+      pagedown: 'Page_Down',
+      pgup: 'Page_Up',
+      pgdn: 'Page_Down',
+      left: 'Left',
+      leftarrow: 'Left',
+      right: 'Right',
+      rightarrow: 'Right',
+      up: 'Up',
+      uparrow: 'Up',
+      down: 'Down',
+      downarrow: 'Down',
+      shift: 'Shift_L',
+      ctrl: 'Control_L',
+      control: 'Control_L',
+      option: 'Alt_L',
+      alt: 'Alt_L',
+      command: 'Super_L',
+      cmd: 'Super_L',
+      meta: 'Super_L',
+      space: 'space',
+      spacebar: 'space',
+    };
+
+    if (aliases[normalized]) {
+      return aliases[normalized];
+    }
+    if (/^[a-z0-9]$/.test(normalized)) {
+      return normalized;
+    }
+    if (/^f([1-9]|1[0-2])$/.test(normalized)) {
+      return normalized.toUpperCase();
+    }
+    throw new Error(`Unsupported key "${rawKey}" for xdotool`);
+  }
+
+  private async withXdotoolModifiers(
+    modifiers: KeyModifierState | undefined,
+    action: () => Promise<void>
+  ): Promise<void> {
+    const modifierKeys: string[] = [];
+    if (modifiers?.shift) modifierKeys.push('Shift_L');
+    if (modifiers?.control) modifierKeys.push('Control_L');
+    if (modifiers?.option) modifierKeys.push('Alt_L');
+    if (modifiers?.command) modifierKeys.push('Super_L');
+
+    try {
+      for (const key of modifierKeys) {
+        await this.runXdotool(['keydown', key]);
+      }
+      await action();
+    } finally {
+      for (const key of modifierKeys.reverse()) {
+        try {
+          await this.runXdotool(['keyup', key]);
+        } catch {
+          // Best effort cleanup only.
+        }
+      }
+    }
+  }
+
   async click(x: number, y: number, clickType: ClickType, holdMs: number = 0): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+    if (!robot) {
+      await this.runXdotool(['mousemove', String(Math.round(x)), String(Math.round(y))]);
+      const button = clickType === 'right' ? '3' : '1';
+      if (holdMs > 0) {
+        const clickCount = clickType === 'double' ? 2 : 1;
+        for (let index = 0; index < clickCount; index += 1) {
+          await this.runXdotool(['mousedown', button]);
+          await new Promise(resolve => setTimeout(resolve, holdMs));
+          await this.runXdotool(['mouseup', button]);
+        }
+        return;
+      }
+      if (clickType === 'double') {
+        await this.runXdotool(['click', '--repeat', '2', '--delay', '40', button]);
+        return;
+      }
+      await this.runXdotool(['click', button]);
+      return;
+    }
 
     // Move mouse to position first
     robot.moveMouse(x, y);
@@ -160,7 +268,14 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     direction: 'down' | 'up',
     modifiers?: KeyModifierState
   ): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+    if (!robot) {
+      const xdotoolKey = this.toXdotoolKey(key);
+      await this.withXdotoolModifiers(modifiers, async () => {
+        await this.runXdotool([direction === 'down' ? 'keydown' : 'keyup', xdotoolKey]);
+      });
+      return;
+    }
     const normalizedKey = this.normalizeRobotKey(key);
     const normalizedModifiers = this.normalizeRobotModifiers(modifiers);
     if (normalizedModifiers.length > 0) {
@@ -171,7 +286,15 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async type(text: string, delay: number = 0): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+    if (!robot) {
+      if (delay > 0) {
+        await this.runXdotool(['type', '--delay', String(Math.max(1, Math.round(delay))), text]);
+      } else {
+        await this.runXdotool(['type', text]);
+      }
+      return;
+    }
 
     if (delay > 0) {
       // Type character by character with delay
@@ -186,12 +309,23 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async moveCursor(x: number, y: number): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+    if (!robot) {
+      await this.runXdotool(['mousemove', String(Math.round(x)), String(Math.round(y))]);
+      return;
+    }
     robot.moveMouse(x, y);
   }
 
   async scroll(amount: number, direction: 'up' | 'down' | 'left' | 'right'): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+    if (!robot) {
+      const clicks = Math.max(1, Math.round(Math.abs(amount)));
+      const button =
+        direction === 'up' ? '4' : direction === 'down' ? '5' : direction === 'left' ? '6' : '7';
+      await this.runXdotool(['click', '--repeat', String(clicks), button]);
+      return;
+    }
 
     // RobotJS scrollMouse takes (x, y) where positive y is down
     const vertical = direction === 'up' || direction === 'down';
@@ -210,7 +344,19 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+    if (!robot) {
+      await this.runXdotool(['mousemove', String(Math.round(fromX)), String(Math.round(fromY))]);
+      await this.runXdotool(['mousedown', '1']);
+      await this.runXdotool([
+        'mousemove',
+        '--sync',
+        String(Math.round(toX)),
+        String(Math.round(toY)),
+      ]);
+      await this.runXdotool(['mouseup', '1']);
+      return;
+    }
 
     // Move to start position
     robot.moveMouse(fromX, fromY);
@@ -312,7 +458,10 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     }
 
     try {
-      const robot = await this.getRobot();
+      const robot = await this.tryGetRobot();
+      if (!robot) {
+        throw new Error('RobotJS unavailable');
+      }
       const screenSize = robot.getScreenSize();
       return [
         {
@@ -341,7 +490,21 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   }
 
   async getCursorPosition(): Promise<{ x: number; y: number }> {
-    const robot = await this.getRobot();
+    const robot = await this.tryGetRobot();
+    if (!robot) {
+      if (!(await this.hasBinary('xdotool'))) {
+        return { x: 0, y: 0 };
+      }
+      const { stdout } = await execFileAsync('xdotool', ['getmouselocation', '--shell'], {
+        timeout: 2000,
+      });
+      const xMatch = stdout.match(/^X=(\d+)$/m);
+      const yMatch = stdout.match(/^Y=(\d+)$/m);
+      return {
+        x: xMatch ? Number.parseInt(xMatch[1], 10) : 0,
+        y: yMatch ? Number.parseInt(yMatch[1], 10) : 0,
+      };
+    }
     const pos = robot.getMousePos();
     return { x: pos.x, y: pos.y };
   }
@@ -395,17 +558,18 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       return false;
     }
 
-    try {
-      await this.getRobot();
+    if (await this.tryGetRobot()) {
       return true;
-    } catch (error) {
-      console.warn('⚠️ [LinuxAutomation] RobotJS not available:', (error as Error).message);
-      return false;
     }
+    if (await this.hasBinary('xdotool')) {
+      return true;
+    }
+    console.warn('⚠️ [LinuxAutomation] Neither RobotJS nor xdotool is available.');
+    return false;
   }
 
   getAutomationMethod(): string {
-    return this.robotAvailable ? 'robotjs' : 'unavailable';
+    return this.robotAvailable ? 'robotjs' : 'xdotool';
   }
 
   getAppIdentifierFromWindow(window: DesktopWindow): string {

@@ -869,6 +869,52 @@ class CodexInvocationRuntime {
 
     const { verboseLog, logAssistantMessage, safeWrite, sessionId } = this.context;
 
+    if (event.type === 'response_item' && event.payload && typeof event.payload === 'object') {
+      const payload = event.payload as Record<string, unknown>;
+      const phase = typeof payload.phase === 'string' ? payload.phase.trim().toLowerCase() : '';
+      const role = typeof payload.role === 'string' ? payload.role.trim().toLowerCase() : '';
+      if (payload.type === 'message' && role === 'assistant' && phase === 'final_answer') {
+        const content = Array.isArray(payload.content) ? payload.content : [];
+        const text = content
+          .map(item =>
+            item &&
+            typeof item === 'object' &&
+            (item as Record<string, unknown>).type === 'output_text'
+              ? (item as Record<string, unknown>).text
+              : ''
+          )
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+          .join('\n')
+          .trim();
+        if (text) {
+          safeWrite({
+            type: 'session_finalized',
+            finalMessage: text,
+            hiddenFromConversation: false,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        return { handled: true };
+      }
+    }
+
+    if (event.type === 'event_msg' && event.payload && typeof event.payload === 'object') {
+      const payload = event.payload as Record<string, unknown>;
+      if (payload.type === 'task_complete') {
+        const lastAgentMessage =
+          typeof payload.last_agent_message === 'string' ? payload.last_agent_message.trim() : '';
+        if (lastAgentMessage) {
+          safeWrite({
+            type: 'session_finalized',
+            finalMessage: lastAgentMessage,
+            hiddenFromConversation: false,
+            timestamp: new Date().toISOString(),
+          });
+          return { handled: true };
+        }
+      }
+    }
+
     if (event.type === 'session.created') {
       verboseLog('✅ [Codex] Session created:', event.session_id);
       return { handled: true };
@@ -1042,6 +1088,8 @@ class CodexInvocationRuntime {
       }
 
       if (isAssistantMessage && typeof item.text === 'string') {
+        const itemPhase = typeof item.phase === 'string' ? item.phase.trim().toLowerCase() : '';
+        const isFinalAnswer = itemPhase === 'final_answer';
         if (
           this.hasSpecificTurnFailureMessage &&
           item.text.trim().toLowerCase() === 'sorry, something went wrong. please try again later.'
@@ -1054,6 +1102,14 @@ class CodexInvocationRuntime {
         this.hasEmittedAssistantMessage = true;
         this.lastAssistantMessageText = item.text;
         logAssistantMessage(item.text);
+        if (isFinalAnswer) {
+          safeWrite({
+            type: 'session_finalized',
+            finalMessage: item.text,
+            hiddenFromConversation: false,
+            timestamp: new Date().toISOString(),
+          });
+        }
         this.appendStreamingOutput(item.text + '\n');
         safeWrite({
           type: 'message_added',
