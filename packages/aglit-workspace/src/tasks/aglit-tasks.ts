@@ -48,7 +48,7 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
     name: 'Aglit Designer Task',
     description:
       'Run a low-risk product design task in the Aglit workspace assistant context and return concrete design output.',
-    agentId: 'aglit-agle-agent',
+    agentId: 'aglit-lucas-agent',
     categories: ['aglit', 'design', 'on-demand'],
     autoApproveTools: false,
     chatArguments: {
@@ -117,12 +117,12 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
           id: 'task-node-aglit-implement-feature-x-on-demand',
           type: 'call-tool',
           label: 'Create chat',
-          description: 'Launch an on-demand implementation run with Agle.',
+          description: 'Launch an on-demand implementation run with Lucas.',
           config: {
             toolId: 'p1_chat',
             arguments: {
               action: 'send_message',
-              agent_id: 'aglit-agle-agent',
+              agent_id: 'aglit-lucas-agent',
               enable_autopilot: false,
               await_final_message: true,
               focus: true,
@@ -168,12 +168,12 @@ Execution checklist:
           id: 'task-node-aglit-cloudflare-past-hour-fix-pr-on-demand',
           type: 'call-tool',
           label: 'Create chat',
-          description: 'Launch an on-demand Cloudflare triage + PR run with Agle.',
+          description: 'Launch an on-demand Cloudflare triage + PR run with Lucas.',
           config: {
             toolId: 'p1_chat',
             arguments: {
               action: 'send_message',
-              agent_id: 'aglit-agle-agent',
+              agent_id: 'aglit-lucas-agent',
               enable_autopilot: false,
               await_final_message: true,
               focus: true,
@@ -371,7 +371,7 @@ Data rules:
     name: 'Aglit Branding Assets Rollout Task',
     description:
       'Regenerate Aglit branding assets from the repo scripts, verify icon propagation, and update external social/payment platform icons.',
-    agentId: 'aglit-agle-agent',
+    agentId: 'aglit-lucas-agent',
     categories: ['aglit', 'branding', 'assets', 'icons', 'on-demand'],
     chatArguments: {
       enable_autopilot: false,
@@ -417,7 +417,7 @@ Return:
     name: 'Aglit Session Workflow Mining Task',
     description:
       'Mine Claude, Codex, and Gemini repo sessions into reusable skills and update repo-level agent instruction files.',
-    agentId: 'aglit-agle-agent',
+    agentId: 'aglit-lucas-agent',
     categories: ['aglit', 'developer-enablement', 'knowledge-capture', 'terminal', 'cli'],
     message: `Mine prior Claude, Codex, and Gemini sessions for this repository and convert the repeated patterns into durable project guidance.
 

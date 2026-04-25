@@ -1,6 +1,7 @@
 import type { AglitTaskTemplate } from '../types.js';
 
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
+const EMAIL_RESPONSE_INSTRUCTIONS = `\n\nEmail response rule:\n- If you send an email as part of the task, include a short note that the recipient can use the Aglit link in the email reply to interact with the live computer for manual steps such as login.`;
 
 interface CreateOnDemandCreateChatTaskInput {
   id: string;
@@ -19,6 +20,7 @@ export function createOnDemandCreateChatTask(
 ): AglitTaskTemplate {
   const categories = Array.from(new Set([...(input.categories ?? []), 'on-demand']));
   const chatArguments = { ...(input.chatArguments ?? {}) };
+  const message = `${input.message.trimEnd()}${EMAIL_RESPONSE_INSTRUCTIONS}`;
 
   return {
     id: input.id,
@@ -40,7 +42,7 @@ export function createOnDemandCreateChatTask(
             arguments: {
               action: 'send_message',
               agent_id: input.agentId,
-              message: input.message,
+              message,
               ...chatArguments,
             },
             metadata: {

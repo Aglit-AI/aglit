@@ -123,10 +123,7 @@ async function run(): Promise<void> {
   await writeJson(path.join(outputRoot, 'tools/custom-tools.json'), resources.customTools);
   await writeJson(path.join(outputRoot, 'skills/skills.json'), AGLIT_SKILLS);
   await writeJson(path.join(outputRoot, 'widgets/widgets.json'), resources.widgets || []);
-  await writeJson(
-    path.join(outputRoot, 'tasks/tasks.json'),
-    resources.tasks.map(task => task.task)
-  );
+  await writeJson(path.join(outputRoot, 'tasks/tasks.json'), resources.tasks);
   await copyDirectoryIfExists(
     path.resolve(__dirname, '../assets'),
     path.join(outputRoot, 'assets')

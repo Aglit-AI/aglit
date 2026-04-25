@@ -1,7 +1,6 @@
 import type { AglitRepoPackageManifest } from '@aglit-ai/template-workspace';
 import {
   AGLIT_ANA_AGENT,
-  AGLIT_AGLE_AGENT,
   AGLIT_CLOUDFLARE_SECURITY_AGENT,
   AGLIT_GIZMO_AGENT,
   AGLIT_LUCAS_AGENT,
@@ -24,10 +23,10 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
   companyLogoUrl: 'assets/company-logo.png',
-  primaryAssistantAgentId: 'aglit-agle-agent',
-  primaryAssistantName: 'Agle',
-  primaryAssistantShortDescription: AGLIT_AGLE_AGENT.shortDescription,
-  primaryAssistantExamplePhrases: AGLIT_AGLE_AGENT.examplePhrases
+  primaryAssistantAgentId: 'aglit-lucas-agent',
+  primaryAssistantName: 'Lucas',
+  primaryAssistantShortDescription: AGLIT_LUCAS_AGENT.shortDescription,
+  primaryAssistantExamplePhrases: AGLIT_LUCAS_AGENT.examplePhrases
     ?.map(example => example.phrase)
     .filter((phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0),
   conventions: AGLIT_AGLIT_CONVENTIONS,
@@ -38,7 +37,6 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       AGLIT_ANA_AGENT,
       AGLIT_LUCAS_AGENT,
       AGLIT_GIZMO_AGENT,
-      AGLIT_AGLE_AGENT,
     ],
     tasks: AGLIT_TASKS,
     customTools: AGLIT_CUSTOM_TOOLS,

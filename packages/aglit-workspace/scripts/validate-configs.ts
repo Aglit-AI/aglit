@@ -12,7 +12,7 @@ function run(): void {
   const manifest = AGLIT_AGLIT_PACKAGE;
   const { resources } = manifest;
 
-  assert(resources.agents.length === 6, 'Expected exactly 6 managed agents.');
+  assert(resources.agents.length === 5, 'Expected exactly 5 managed agents.');
   assert(resources.tasks.length === 9, 'Expected exactly 9 managed on-demand tasks.');
 
   const browserIds = new Set([
@@ -35,38 +35,32 @@ function run(): void {
   const anaAgent = resources.agents.find(agent => agent.id === 'aglit-ana-agent');
   const lucasAgent = resources.agents.find(agent => agent.id === 'aglit-lucas-agent');
   const gizmoAgent = resources.agents.find(agent => agent.id === 'aglit-gizmo-agent');
-  const agleAgent = resources.agents.find(agent => agent.id === 'aglit-agle-agent');
 
   assert(cloudflareAgent, 'Cloudflare security agent is required.');
   assert(redditAgent, 'Reddit moderation agent is required.');
   assert(anaAgent, 'Ana data analyst agent is required.');
   assert(lucasAgent, 'Lucas engineering agent is required.');
   assert(gizmoAgent, 'Gizmo engineering agent is required.');
-  assert(agleAgent, 'Agle principal engineering agent is required.');
   assert(
     cloudflareAgent.name === 'Ethan',
     'Cloudflare security agent should use human name Ethan.'
   );
   assert(redditAgent.name === 'Maya', 'Reddit moderation agent should use human name Maya.');
   assert(anaAgent.name === 'Ana', 'Ana data analyst agent should use name Ana.');
+  assert(lucasAgent.name === 'Lucas', 'Lucas engineering agent should use the name Lucas.');
   assert(
-    lucasAgent.name === 'Lucas (Aglit)',
-    'Lucas engineering agent should use branded name Lucas (Aglit).'
+    lucasAgent.baseAgentId === 'root-agent',
+    'Lucas engineering agent should inherit from the root agent.'
   );
   assert(gizmoAgent.name === 'Gizmo', 'Gizmo engineering agent should use name Gizmo.');
   assert(gizmoAgent.hidden === false, 'Gizmo engineering agent should be visible (hidden=false).');
-  assert(agleAgent.name === 'Agle', 'Agle principal engineering agent should use the name Agle.');
   assert(
-    agleAgent.baseAgentId === 'root-agent',
-    'Agle principal engineering agent should inherit from root-agent.'
+    manifest.primaryAssistantAgentId === 'aglit-lucas-agent',
+    'Manifest should define aglit-lucas-agent as the primary assistant.'
   );
   assert(
-    manifest.primaryAssistantAgentId === 'aglit-agle-agent',
-    'Manifest should define aglit-agle-agent as the primary assistant.'
-  );
-  assert(
-    manifest.primaryAssistantName === 'Agle',
-    'Manifest should define Agle as the primary assistant.'
+    manifest.primaryAssistantName === 'Lucas',
+    'Manifest should define Lucas as the primary assistant.'
   );
   assert(
     /spreadsheets|sql|tableau|microsoft|google/i.test(anaAgent.shortDescription ?? ''),
@@ -89,16 +83,16 @@ function run(): void {
     'Ana data analyst agent should require p1_todo usage for multi-step workflows.'
   );
   assert(
-    /~\/Projects\/aglit-ai/.test(agleAgent.description ?? ''),
-    'Agle principal engineering agent should describe the aglit-ai codebase location.'
-  );
-  assert(
     /desktop|browser/i.test(gizmoAgent.shortDescription ?? ''),
     'Gizmo engineering agent shortDescription should cover desktop and browser tool creation.'
   );
   assert(
-    /worktree/i.test(agleAgent.systemPrompt ?? ''),
-    'Agle principal engineering agent should require worktree usage for PR requests.'
+    /~\/Projects\/aglit-ai/.test(lucasAgent.description ?? ''),
+    'Lucas engineering agent should describe the aglit-ai codebase location.'
+  );
+  assert(
+    /worktree/i.test(lucasAgent.extendedSystemPrompt ?? ''),
+    'Lucas engineering agent should require worktree usage for PR requests.'
   );
   assert(
     /end-to-end|e2e/i.test(gizmoAgent.systemPrompt ?? ''),
@@ -178,27 +172,6 @@ function run(): void {
   for (const toolId of requiredAnaTools) {
     assert(anaToolIds.has(toolId), `Ana data analyst agent missing required tool: ${toolId}`);
   }
-  assert(
-    agleAgent.securityConfig,
-    'Agle principal engineering agent should define securityConfig.'
-  );
-  assert(
-    agleAgent.securityConfig?.browserProfileId === DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
-    'Agle principal engineering agent should use the unrestricted browser profile.'
-  );
-  assert(
-    agleAgent.securityConfig?.terminalProfileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
-    'Agle principal engineering agent should use the unrestricted terminal profile.'
-  );
-  assert(
-    agleAgent.securityConfig?.desktopAppProfileId ===
-      DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
-    'Agle principal engineering agent should use the unrestricted desktop profile.'
-  );
-  assert(
-    agleAgent.startDirectory === '~/Projects/aglit-ai',
-    'Agle principal engineering agent should start in ~/Projects/aglit-ai.'
-  );
   assert(gizmoAgent.securityConfig, 'Gizmo engineering agent should define securityConfig.');
   assert(
     gizmoAgent.securityConfig?.browserProfileId === DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
@@ -309,15 +282,15 @@ function run(): void {
     'aglit-session-workflow-mining-on-demand',
   ]);
   const expectedTaskAgentById: Record<string, string> = {
-    'aglit-designer-on-demand': 'aglit-agle-agent',
+    'aglit-designer-on-demand': 'aglit-lucas-agent',
     'aglit-desktop-app-release-on-demand': 'root-agent',
-    'aglit-implement-feature-x-on-demand': 'aglit-agle-agent',
-    'aglit-cloudflare-past-hour-fix-pr-on-demand': 'aglit-agle-agent',
+    'aglit-implement-feature-x-on-demand': 'aglit-lucas-agent',
+    'aglit-cloudflare-past-hour-fix-pr-on-demand': 'aglit-lucas-agent',
     'aglit-cloudflare-error-log-breakdown-on-demand': 'root-agent',
     'aglit-key-metrics-24h-on-demand': 'root-agent',
     'aglit-marketing-video-on-demand': 'root-agent',
-    'aglit-branding-assets-rollout-on-demand': 'aglit-agle-agent',
-    'aglit-session-workflow-mining-on-demand': 'aglit-agle-agent',
+    'aglit-branding-assets-rollout-on-demand': 'aglit-lucas-agent',
+    'aglit-session-workflow-mining-on-demand': 'aglit-lucas-agent',
   };
 
   for (const taskTemplate of resources.tasks) {

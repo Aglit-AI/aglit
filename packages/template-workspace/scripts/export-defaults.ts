@@ -134,10 +134,7 @@ async function run(): Promise<void> {
   );
   await writeJson(path.join(outputRoot, 'tools/custom-tools.json'), resources.customTools);
   await writeJson(path.join(outputRoot, 'widgets/widgets.json'), resources.widgets || []);
-  await writeJson(
-    path.join(outputRoot, 'tasks/tasks.json'),
-    resources.tasks.map(task => task.task)
-  );
+  await writeJson(path.join(outputRoot, 'tasks/tasks.json'), resources.tasks);
 
   console.log(
     JSON.stringify(

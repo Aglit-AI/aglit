@@ -19,6 +19,8 @@ type ReferenceSummary = {
   companyName?: string;
   scopeType?: string;
   scopeId?: string;
+  primaryAssistantAgentId?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
 };
 
 type WorkspaceMetadataEntry = {
@@ -383,6 +385,13 @@ async function run(): Promise<void> {
     success: boolean;
     error?: string;
   }> = [];
+  const remoteAccessConfigured: Array<{
+    slug: string;
+    referenceId: string;
+    agentId: string;
+    success: boolean;
+    error?: string;
+  }> = [];
 
   if (args.publish && publishEligibility.eligible) {
     for (const target of targets) {
@@ -421,6 +430,49 @@ async function run(): Promise<void> {
           companyId: target.companyId,
           success: true,
         });
+
+        const primaryAssistantAgentId = toNonEmptyString(matchedReference.primaryAssistantAgentId);
+        if (!primaryAssistantAgentId) {
+          remoteAccessConfigured.push({
+            slug: target.slug,
+            referenceId: matchedReference.id,
+            agentId: '',
+            success: false,
+            error: 'Published reference did not expose a primaryAssistantAgentId.',
+          });
+          continue;
+        }
+
+        const allowedEmailPatterns = normalizeAllowedEmailPatterns(
+          matchedReference.remoteAccessAllowedEmailPatterns ?? target.remoteAccessAllowedEmailPatterns,
+          target.companyId
+        );
+
+        await requester({
+          method: 'POST',
+          path: '/system/configure-agent-remote',
+          body: {
+            agentId: primaryAssistantAgentId,
+          },
+          headers: getJsonHeaders(),
+        });
+
+        await requester({
+          method: 'PUT',
+          path: `/remote-access/agent/${encodeURIComponent(primaryAssistantAgentId)}/chat-config`,
+          body: {
+            authMode: 'email',
+            allowedEmailPatterns,
+          },
+          headers: getJsonHeaders(),
+        });
+
+        remoteAccessConfigured.push({
+          slug: target.slug,
+          referenceId: matchedReference.id,
+          agentId: primaryAssistantAgentId,
+          success: true,
+        });
       } catch (error) {
         published.push({
           slug: target.slug,
@@ -429,6 +481,16 @@ async function run(): Promise<void> {
           success: false,
           error: error instanceof Error ? error.message : String(error),
         });
+        const primaryAssistantAgentId = toNonEmptyString(matchedReference.primaryAssistantAgentId);
+        if (primaryAssistantAgentId) {
+          remoteAccessConfigured.push({
+            slug: target.slug,
+            referenceId: matchedReference.id,
+            agentId: primaryAssistantAgentId,
+            success: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     }
   }
@@ -454,6 +516,7 @@ async function run(): Promise<void> {
     imported,
     publishEligibility,
     published,
+    remoteAccessConfigured,
     references: resolvedReferences,
   };
 
