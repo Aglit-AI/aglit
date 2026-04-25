@@ -65,13 +65,6 @@ interface WorkspaceAccessPayload {
   bootstrapResources?: unknown;
 }
 
-interface RemoteWorkspaceDeviceRecord {
-  deviceId: string;
-  deviceName: string;
-  enabled: boolean;
-  shared?: boolean;
-}
-
 type QueryRemoteUserAuth = {
   accessToken: string;
   tokenType: 'oauth';
@@ -260,20 +253,6 @@ const getWorkspaceReferenceIdFromUrl = (): string | null => {
   return getRemoteWorkspaceIdFromLocation();
 };
 
-const buildRemoteWorkspaceDeviceUrl = (targetDeviceId: string): string => {
-  if (typeof window === 'undefined') {
-    return '';
-  }
-  const url = new URL(window.location.href);
-  url.searchParams.set('deviceId', targetDeviceId);
-  url.searchParams.delete('sessionId');
-  url.searchParams.delete('publicChatSessionId');
-  url.searchParams.delete('public_chat_session_id');
-  url.searchParams.delete('sessionOwnerToken');
-  url.searchParams.delete('auditToken');
-  return url.toString();
-};
-
 const getInitialRemoteViewFromUrl = (): View => {
   if (typeof window === 'undefined') {
     return 'new-chat';
@@ -437,8 +416,6 @@ export function RemoteWorkspacePage() {
     string | null
   >(null);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
-  const [availableDevices, setAvailableDevices] = useState<RemoteWorkspaceDeviceRecord[]>([]);
-  const [isLoadingDevices, setIsLoadingDevices] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const workspaceReferenceIdFromUrl = useMemo(
     () => getWorkspaceReferenceIdFromUrl(),
@@ -1019,74 +996,6 @@ export function RemoteWorkspacePage() {
     }
   }, [workspaceReferenceId, isAuthenticated, setSelectedWorkspaceId]);
 
-  useEffect(() => {
-    if (!isAuthenticated) {
-      setAvailableDevices([]);
-      setIsLoadingDevices(false);
-      return;
-    }
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        setIsLoadingDevices(true);
-        const response = await fetch(`${window.location.origin}/api/users/me/devices`, {
-          method: 'GET',
-          headers: {
-            ...getRemoteUserAuthHeaders(),
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          credentials: 'include',
-        });
-        if (!response.ok) {
-          if (!cancelled) {
-            setAvailableDevices([]);
-          }
-          return;
-        }
-
-        const payload = (await response.json()) as {
-          devices?: Array<{
-            deviceId?: string;
-            deviceName?: string;
-            enabled?: boolean;
-            shared?: boolean;
-          }>;
-        };
-        const devices = Array.isArray(payload.devices) ? payload.devices : [];
-        const normalized = devices
-          .map(device => ({
-            deviceId: typeof device.deviceId === 'string' ? device.deviceId.trim() : '',
-            deviceName: typeof device.deviceName === 'string' ? device.deviceName.trim() : '',
-            enabled: device.enabled !== false,
-            shared: device.shared === true,
-          }))
-          .filter(
-            device => device.deviceId.length > 0 && device.deviceName.length > 0 && device.enabled
-          );
-
-        if (!cancelled) {
-          setAvailableDevices(normalized);
-        }
-      } catch (error) {
-        console.warn('[RemoteWorkspacePage] Failed to load device selector options:', error);
-        if (!cancelled) {
-          setAvailableDevices([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingDevices(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthenticated]);
-
-  const selectedDeviceId = deviceId?.trim() || '';
-  const canShowDeviceSelector = availableDevices.length > 1;
   const workspaceHeaderLabel = useMemo(() => {
     const label = firstMeaningfulLabel(
       activeWorkspaceAccess?.displayName,
@@ -1097,23 +1006,7 @@ export function RemoteWorkspacePage() {
     );
     return label ? `${label} Workspace` : null;
   }, [activeWorkspaceAccess]);
-  const shouldShowWorkspaceHeaderBadge =
-    isAuthenticated && !canShowDeviceSelector && !isLoadingDevices && !!workspaceHeaderLabel;
-
-  const handleDeviceSelectionChange = useCallback(
-    (nextDeviceId: string) => {
-      const normalizedDeviceId = nextDeviceId.trim();
-      if (!normalizedDeviceId || normalizedDeviceId === selectedDeviceId) {
-        return;
-      }
-      const targetUrl = buildRemoteWorkspaceDeviceUrl(normalizedDeviceId);
-      if (!targetUrl) {
-        return;
-      }
-      window.location.assign(targetUrl);
-    },
-    [selectedDeviceId]
-  );
+  const effectiveRemoteAccountSecondaryLabel = workspaceHeaderLabel;
 
   const handleLoginSuccess = useCallback(
     (payload?: AuthSuccessPayload) => {
@@ -1207,46 +1100,6 @@ export function RemoteWorkspacePage() {
         onSuccess={handleLoginSuccess}
         authMode={publicAuthMode}
       />
-      {isAuthenticated &&
-      (canShowDeviceSelector || isLoadingDevices || shouldShowWorkspaceHeaderBadge) ? (
-        <div className="pointer-events-none absolute right-4 top-4 z-40 flex justify-end">
-          <div className="pointer-events-auto rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 shadow-xl backdrop-blur">
-            {canShowDeviceSelector || isLoadingDevices ? (
-              <>
-                <label className="mb-1 block text-[11px] font-medium uppercase tracking-[0.16em] text-slate-400">
-                  Device
-                </label>
-                <select
-                  aria-label="Select remote device"
-                  className="min-w-[220px] rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-blue-500"
-                  disabled={isLoadingDevices}
-                  value={selectedDeviceId}
-                  onChange={event => handleDeviceSelectionChange(event.target.value)}
-                >
-                  {isLoadingDevices && availableDevices.length === 0 ? (
-                    <option value="">Loading devices...</option>
-                  ) : null}
-                  {availableDevices.map(device => (
-                    <option key={device.deviceId} value={device.deviceId}>
-                      {device.deviceName}
-                    </option>
-                  ))}
-                </select>
-              </>
-            ) : null}
-            {shouldShowWorkspaceHeaderBadge ? (
-              <>
-                <div className="mb-1 text-[11px] font-medium uppercase tracking-[0.16em] text-slate-400">
-                  Workspace
-                </div>
-                <div className="min-w-[220px] rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100">
-                  {workspaceHeaderLabel}
-                </div>
-              </>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
       {isInitializing && !isAuthenticated ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-slate-300">
@@ -1259,7 +1112,9 @@ export function RemoteWorkspacePage() {
           remoteScoped={true}
           initialView={initialView}
           remoteAccountLabel={authenticatedAccountLabel}
-          remoteAccountSecondaryLabel={authenticatedAccountSecondaryLabel}
+          remoteAccountSecondaryLabel={
+            effectiveRemoteAccountSecondaryLabel ?? authenticatedAccountSecondaryLabel
+          }
           onRemoteAccountLogout={handleAccountLogout}
         />
       ) : null}
