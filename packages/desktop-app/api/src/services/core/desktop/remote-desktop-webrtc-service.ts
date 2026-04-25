@@ -465,19 +465,21 @@ export class RemoteDesktopWebRtcService {
     agentId?: string;
     streamId: string;
     createdAt: number;
+    updatedAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
     return Array.from(this.sessions.values())
-      .filter(session => session.chatSessionId === chatSessionId && session.createdAt > threshold)
-      .sort((a, b) => a.createdAt - b.createdAt)
+      .filter(session => session.chatSessionId === chatSessionId && session.updatedAt > threshold)
+      .sort((a, b) => a.updatedAt - b.updatedAt)
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
         ...(session.agentId ? { agentId: session.agentId } : {}),
         streamId: session.streamId,
         createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
         target: session.target,
       }));
   }
@@ -488,19 +490,21 @@ export class RemoteDesktopWebRtcService {
     agentId?: string;
     streamId: string;
     createdAt: number;
+    updatedAt: number;
     target?: RemoteDesktopWebRtcSessionTarget;
   }> {
     this.syncSessions();
     const threshold = Number.isFinite(since) ? since : 0;
     return Array.from(this.sessions.values())
-      .filter(session => session.createdAt > threshold)
-      .sort((a, b) => a.createdAt - b.createdAt)
+      .filter(session => session.updatedAt > threshold)
+      .sort((a, b) => a.updatedAt - b.updatedAt)
       .map(session => ({
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
         ...(session.agentId ? { agentId: session.agentId } : {}),
         streamId: session.streamId,
         createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
         target: session.target,
       }));
   }

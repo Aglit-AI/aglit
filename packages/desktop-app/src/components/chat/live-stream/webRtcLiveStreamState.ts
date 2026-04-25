@@ -3,7 +3,7 @@ export const WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS = 5000;
 // local host, start desktop capture, and return the first remote track.
 // A 1.8s timeout causes premature fallback to stale-frame mode even though
 // the session often connects successfully moments later.
-export const WEBRTC_HANDSHAKE_TIMEOUT_MS = 8000;
+export const WEBRTC_HANDSHAKE_TIMEOUT_MS = 45000;
 export const WEBRTC_POLL_FAILURE_LIMIT = 3;
 
 export const WEBRTC_RETRY_EVENT = 'aglit:retry-webrtc-stream';
