@@ -17,6 +17,8 @@ import {
   PUBLIC_CHAT_SESSION_COOKIE,
 } from '../services/remote/remote-access-service.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
+import { initializeAgentSession } from '../services/chat/session-init-service.js';
+import { PendingUserMessageService } from '../services/chat/pending-user-message-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 import { getRemoteInfraConfig } from '../config/remote-config.js';
 import {
@@ -49,6 +51,9 @@ import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator
 import { TaskService } from '../services/task/task-service.js';
 import { TaskSchedulerService } from '../services/task/task-scheduler-service.js';
 import { getTaskWorkspaceId } from '../services/tool/first-party-providers/system/tools/workspace-scope.js';
+import { AgentLearningService } from '../services/agent/agent-learning-service.js';
+import { WarmSessionManager } from '../services/core/warm-session-manager.js';
+import { SystemSettingsService } from '../services/system-settings-service.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
@@ -2959,6 +2964,57 @@ export function createRemoteAccessScopedChatRouters(
           remoteAuth,
         };
 
+        // Standalone Linux VM runtimes do not have a full main server on 49117.
+        // Initialize the chat session locally when the main server is unavailable.
+        if (expectedReferenceId) {
+          const localInitResult = await initializeAgentSession(
+            {
+              agentId,
+              provider: typeof proxiedBody.provider === 'string' ? proxiedBody.provider : undefined,
+              model: typeof proxiedBody.model === 'string' ? proxiedBody.model : undefined,
+              context:
+                typeof proxiedBody.context === 'string' || proxiedBody.context === null
+                  ? (proxiedBody.context as string | null)
+                  : undefined,
+              workspaceId: scopedReferenceId ?? expectedReferenceId,
+              userInitiated:
+                typeof proxiedBody.userInitiated === 'boolean'
+                  ? proxiedBody.userInitiated
+                  : undefined,
+              autoApproveTools:
+                typeof proxiedBody.autoApproveTools === 'boolean'
+                  ? proxiedBody.autoApproveTools
+                  : undefined,
+              remoteAuth,
+            },
+            {
+              agentManagementService: container.resolve(AgentManagementService),
+              systemSettingsService: container.resolve(SystemSettingsService),
+              storageManager: getStorageManager(),
+              warmSessionManager: container.resolve(WarmSessionManager),
+              pendingUserMessageService: container.resolve(PendingUserMessageService),
+              agentLearningService: container.resolve(AgentLearningService),
+            }
+          );
+
+          const localSessionId =
+            localInitResult.body &&
+            typeof localInitResult.body.sessionId === 'string' &&
+            localInitResult.body.sessionId.trim().length > 0
+              ? localInitResult.body.sessionId.trim()
+              : null;
+          if (localSessionId && shouldEnforceSessionOwner) {
+            try {
+              localInitResult.body.sessionOwnerToken =
+                getRemoteAccessService().createPublicChatSessionOwner(agentId, localSessionId);
+            } catch (error) {
+              console.error('❌ [PublicChat] Failed to create local session owner token:', error);
+            }
+          }
+
+          return res.status(localInitResult.status).json(localInitResult.body);
+        }
+
         console.log(`🔄 [PublicChat] Proxying session init to: ${targetUrl}`);
 
         const response = await fetch(targetUrl, {
@@ -4652,11 +4708,51 @@ export function createRemoteAccessScopedChatRouters(
         ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
         remoteAuth,
       };
-      await proxyDesktopSessionRequest(
-        req,
-        res,
-        `/chats/${encodeURIComponent(sessionId)}/live-streams/desktop/start`
-      );
+      const displayId =
+        typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
+          ? req.body.displayId
+          : null;
+      const streamTransport = req.body?.streamTransport === 'frames' ? 'frames' : 'webrtc';
+      const resolvedDisplayId = displayId ?? 1;
+      const streamId = `display-${resolvedDisplayId}`;
+      const label = `Desktop #${resolvedDisplayId}`;
+      const captureTarget = { type: 'display' as const, displayId: resolvedDisplayId };
+      const desktopService = container.resolve(DesktopService);
+
+      await desktopService.ensureDesktopStreamStarted({
+        agentId: resolvedAgentId,
+        sessionId,
+        streamId,
+        label,
+        streamType: 'desktop',
+        captureTarget,
+        alwaysOn: true,
+      });
+
+      const interactiveResult = await desktopService.startInteractiveCapture({
+        agentId: resolvedAgentId,
+        sessionId,
+        streamId,
+        streamType: 'desktop',
+        captureTarget,
+        streamTransport,
+        label,
+        intervalMs: 66,
+      });
+
+      if (!interactiveResult.success) {
+        return res.status(500).json({
+          success: false,
+          error: interactiveResult.message || 'Failed to start desktop live stream',
+        });
+      }
+
+      return res.json({
+        success: true,
+        streamId,
+        displayId: resolvedDisplayId,
+        streamTransport,
+      });
     })
   );
 

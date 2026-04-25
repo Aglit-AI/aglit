@@ -241,6 +241,31 @@ describe('RuntimeAPI.initSession', () => {
     expect(String(url)).toContain('agentId=root-agent');
   });
 
+  test('public-remote: appends workspace assistant agentId for workspace-scoped init', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123&agentId=workspace-agent-1'
+    );
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { success: true, sessionId: 'public-init-workspace-agent-1' },
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'workspace-agent-1' });
+    await api.initSession({
+      agentId: 'workspace-agent-1',
+      workspaceId: 'ws_demo_123',
+    });
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/remote-access/workspaces/api/chats/init');
+    expect(String(url)).toContain('workspaceId=ws_demo_123');
+    expect(String(url)).toContain('agentId=workspace-agent-1');
+  });
+
   test('public-remote: does not append root-agent query param to workspace provider stream bootstrap', async () => {
     window.history.replaceState(
       {},

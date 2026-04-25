@@ -134,23 +134,17 @@ function getPublicAuthQueryParamsFromWindow(): {
   }
   try {
     const params = new URLSearchParams(window.location.search);
-    const ignoreLocationPublicChatSessionId = shouldIgnoreLocationPublicChatSessionId();
-    const workspaceId = getRemoteWorkspaceIdFromLocation();
-    const workspaceSessionId = workspaceId ? `workspace:${workspaceId}` : null;
-    const sessionIdFromLocation = ignoreLocationPublicChatSessionId
-      ? null
-      : params.get('publicChatSessionId')?.trim() ||
-        params.get('public_chat_session_id')?.trim() ||
-        null;
     return {
       publicChatSessionId:
-        workspaceSessionId || sessionIdFromLocation || getPublicChatAuthSessionId(),
+        params.get('publicChatSessionId')?.trim() ||
+        params.get('public_chat_session_id')?.trim() ||
+        null,
       sessionOwnerToken: params.get('sessionOwnerToken')?.trim() || null,
       auditToken: params.get('auditToken')?.trim() || null,
     };
   } catch {
     return {
-      publicChatSessionId: getPublicChatAuthSessionId(),
+      publicChatSessionId: null,
       sessionOwnerToken: null,
       auditToken: null,
     };
@@ -227,7 +221,6 @@ import {
   getRemoteUserAuthHeaders,
   isRemotePublicChatPagePath,
   isRemoteWorkspacePagePath,
-  shouldIgnoreLocationPublicChatSessionId,
   setDesktopDirectUrl,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
@@ -1566,11 +1559,16 @@ export class RuntimeAPI {
       if (this.context !== 'public-remote') {
         return `${basePath}?agentId=${encodeURIComponent(normalizedAgentId)}`;
       }
+      const shouldAttachExplicitWorkspaceAgentId =
+        isWorkspaceScopedPublicRemote() &&
+        normalizedAgentId !== PUBLIC_REMOTE_AGENT_OVERRIDE_ID &&
+        normalizedAgentId.length > 0;
       const scopedBasePath =
-        (allowPublicAgentOverride ||
+        shouldAttachExplicitWorkspaceAgentId ||
+        ((allowPublicAgentOverride ||
           (isWorkspaceScopedPublicRemote() &&
             normalizedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID)) &&
-        normalizedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+          normalizedAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID)
           ? this.appendAgentIdParam(basePath, normalizedAgentId)
           : this.appendAgentIdParam(basePath, null);
       if (!normalizedAglitReferenceId) {
@@ -2009,26 +2007,10 @@ export class RuntimeAPI {
       }
       return response;
     } catch (err: any) {
-      // Public/workspace remote chat can use 401 for either API key auth or
-      // email-gated workspace auth. Preserve the server's explicit auth mode
-      // when it is available instead of collapsing everything to API key.
       if (err.status === 401 && this.context === 'public-remote') {
-        const payload = err?.body && typeof err.body === 'object' ? err.body : null;
-        if (payload) {
-          return {
-            authenticated: false,
-            ...(payload.authMode === 'email' ? { authMode: 'email' as const } : {}),
-            ...(payload.requiresEmail === true ? { requiresEmail: true } : {}),
-            ...(Array.isArray(payload.allowedEmailPatterns)
-              ? { allowedEmailPatterns: payload.allowedEmailPatterns as string[] }
-              : {}),
-            ...(payload.requiresApiKey === true || payload.requiresEmail !== true
-              ? {
-                  requiresApiKey: payload.requiresApiKey === true || payload.requiresEmail !== true,
-                }
-              : {}),
-          };
-        }
+        // Public remote chat uses 401 to indicate the API key is missing/invalid.
+        // In user-remote/desktop contexts, a 401 usually means "sign-in required" or
+        // "2FA/session required" and should not trigger the API key dialog.
         return { authenticated: false, requiresApiKey: true };
       }
       throw err;
@@ -2162,9 +2144,7 @@ export class RuntimeAPI {
         path = `${basePath}?agentId=${encodeURIComponent(targetAgentId)}`;
       }
     } else {
-      path = withScopedRemoteWorkspaceContext(
-        this.appendAgentIdParam(basePath, targetAgentId ?? null)
-      );
+      path = this.appendAgentIdParam(basePath, targetAgentId ?? null);
     }
 
     return buildUrlForContext(this.context, path);
@@ -2276,9 +2256,7 @@ export class RuntimeAPI {
       const bootstrapAgentId = isWorkspaceScopedPublicRemote()
         ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID
         : (targetAgentId ?? null);
-      const path = withScopedRemoteWorkspaceContext(
-        this.appendAgentIdParam(basePath, bootstrapAgentId)
-      );
+      const path = this.appendAgentIdParam(basePath, bootstrapAgentId);
       const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
         this.context,
         'POST',
