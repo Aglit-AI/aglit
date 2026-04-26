@@ -65,6 +65,11 @@ interface WorkspaceAccessPayload {
   bootstrapResources?: unknown;
 }
 
+interface RemoteHeaderDeviceOption {
+  deviceId: string;
+  deviceName: string;
+}
+
 type QueryRemoteUserAuth = {
   accessToken: string;
   tokenType: 'oauth';
@@ -390,6 +395,44 @@ const getCookieValue = (name: string): string | null => {
   return null;
 };
 
+const normalizeRemoteHeaderDevices = (payload: any): RemoteHeaderDeviceOption[] => {
+  const devices = Array.isArray(payload?.availableDevices) ? payload.availableDevices : [];
+  const normalized = devices
+    .map((entry: unknown) => {
+      if (!entry || typeof entry !== 'object') {
+        return null;
+      }
+      const deviceId =
+        typeof (entry as { deviceId?: unknown }).deviceId === 'string'
+          ? (entry as { deviceId: string }).deviceId.trim()
+          : '';
+      const deviceName =
+        typeof (entry as { deviceName?: unknown }).deviceName === 'string'
+          ? (entry as { deviceName: string }).deviceName.trim()
+          : '';
+      if (!deviceId || !deviceName) {
+        return null;
+      }
+      return { deviceId, deviceName };
+    })
+    .filter((entry: RemoteHeaderDeviceOption | null): entry is RemoteHeaderDeviceOption => {
+      return entry !== null;
+    });
+
+  if (normalized.length > 0) {
+    return normalized;
+  }
+
+  const fallbackDeviceId = typeof payload?.deviceId === 'string' ? payload.deviceId.trim() : '';
+  const fallbackDeviceName =
+    typeof payload?.deviceName === 'string' ? payload.deviceName.trim() : '';
+  if (fallbackDeviceId && fallbackDeviceName) {
+    return [{ deviceId: fallbackDeviceId, deviceName: fallbackDeviceName }];
+  }
+
+  return [];
+};
+
 export function RemoteWorkspacePage() {
   const { t } = useTypedTranslation();
   const location = useLocation();
@@ -416,6 +459,7 @@ export function RemoteWorkspacePage() {
     string | null
   >(null);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
+  const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>([]);
   const [error, setError] = useState<string | null>(null);
   const workspaceReferenceIdFromUrl = useMemo(
     () => getWorkspaceReferenceIdFromUrl(),
@@ -809,6 +853,7 @@ export function RemoteWorkspacePage() {
         if (!isPublicChatMode || !authPayload || typeof authPayload !== 'object') {
           return;
         }
+        setRemoteHeaderDevices(normalizeRemoteHeaderDevices(authPayload));
         const sessionId =
           typeof authPayload.sessionId === 'string' && authPayload.sessionId.trim().length > 0
             ? authPayload.sessionId.trim()
@@ -946,6 +991,7 @@ export function RemoteWorkspacePage() {
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
+      setRemoteHeaderDevices([]);
       setIsAuthenticated(false);
       setShowLoginDialog(false);
       setError(
@@ -958,6 +1004,7 @@ export function RemoteWorkspacePage() {
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
+      setRemoteHeaderDevices([]);
       setIsAuthenticated(false);
       setShowLoginDialog(false);
       setError(t('dialogs.apiKeyLogin.connectionError'));
@@ -1022,6 +1069,7 @@ export function RemoteWorkspacePage() {
           apiKeyName: payload.aglitAccess?.apiKeyName,
           apiKeyId: payload.aglitAccess?.apiKeyId,
         });
+        setRemoteHeaderDevices(normalizeRemoteHeaderDevices(payload));
         setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
         setAuthenticatedAccountLabel(accountState.label);
         setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
@@ -1045,10 +1093,53 @@ export function RemoteWorkspacePage() {
     setAuthenticatedAccountLabel(null);
     setAuthenticatedAccountSecondaryLabel(null);
     setAuthenticatedAccountUsesUserOauth(false);
+    setRemoteHeaderDevices([]);
     setIsAuthenticated(false);
     setError(null);
     setShowLoginDialog(true);
   }, [authenticatedAccountUsesUserOauth, publicChatSessionId, requestedSessionId]);
+
+  const navigateToRemoteSelection = useCallback((mutate: (url: URL) => void) => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const nextUrl = new URL(window.location.href);
+    mutate(nextUrl);
+    nextUrl.searchParams.set('surface', 'new-chat');
+    nextUrl.searchParams.delete('sessionId');
+    nextUrl.searchParams.delete('agentId');
+    nextUrl.searchParams.delete('publicChatSessionId');
+    nextUrl.searchParams.delete('public_chat_session_id');
+    nextUrl.searchParams.delete('sessionOwnerToken');
+    nextUrl.searchParams.delete('auditToken');
+    window.location.assign(`${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+  }, []);
+
+  const handleRemoteHeaderDeviceSelect = useCallback(
+    (nextDeviceId: string) => {
+      const normalized = nextDeviceId.trim();
+      if (!normalized || normalized === deviceId) {
+        return;
+      }
+      navigateToRemoteSelection(url => {
+        url.searchParams.set('deviceId', normalized);
+      });
+    },
+    [deviceId, navigateToRemoteSelection]
+  );
+
+  const handleRemoteHeaderWorkspaceSelect = useCallback(
+    (nextWorkspaceId: string) => {
+      const normalized = nextWorkspaceId.trim();
+      if (!normalized || normalized === workspaceReferenceId) {
+        return;
+      }
+      navigateToRemoteSelection(url => {
+        url.searchParams.set('workspaceId', normalized);
+      });
+    },
+    [navigateToRemoteSelection, workspaceReferenceId]
+  );
 
   const handleMobileAppDownloadClick = useCallback((platform: 'ios' | 'android') => {
     analyticsService.trackEvent('download_click', {
@@ -1116,6 +1207,10 @@ export function RemoteWorkspacePage() {
             effectiveRemoteAccountSecondaryLabel ?? authenticatedAccountSecondaryLabel
           }
           onRemoteAccountLogout={handleAccountLogout}
+          remoteHeaderDevices={remoteHeaderDevices}
+          remoteHeaderSelectedDeviceId={deviceId}
+          onSelectRemoteHeaderDevice={handleRemoteHeaderDeviceSelect}
+          onSelectRemoteHeaderWorkspace={handleRemoteHeaderWorkspaceSelect}
         />
       ) : null}
     </div>

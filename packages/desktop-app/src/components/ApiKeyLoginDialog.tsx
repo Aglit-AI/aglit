@@ -94,6 +94,12 @@ export interface AuthSuccessPayload {
   authMode?: 'api_key' | 'email';
   authenticatedEmail?: string;
   sessionId?: string;
+  deviceId?: string;
+  deviceName?: string;
+  availableDevices?: Array<{
+    deviceId: string;
+    deviceName?: string;
+  }>;
   aglitAccess?: WorkspaceAccessPayload | null;
 }
 
@@ -500,6 +506,13 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
                 : undefined,
             sessionId:
               typeof responseBody?.sessionId === 'string' ? responseBody.sessionId : undefined,
+            deviceId:
+              typeof responseBody?.deviceId === 'string' ? responseBody.deviceId : undefined,
+            deviceName:
+              typeof responseBody?.deviceName === 'string' ? responseBody.deviceName : undefined,
+            availableDevices: Array.isArray(responseBody?.availableDevices)
+              ? responseBody.availableDevices
+              : undefined,
             aglitAccess,
           });
           return;
@@ -694,6 +707,11 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         authenticatedEmail:
           typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail : undefined,
         sessionId: typeof payload?.sessionId === 'string' ? payload.sessionId : undefined,
+        deviceId: typeof payload?.deviceId === 'string' ? payload.deviceId : undefined,
+        deviceName: typeof payload?.deviceName === 'string' ? payload.deviceName : undefined,
+        availableDevices: Array.isArray(payload?.availableDevices)
+          ? payload.availableDevices
+          : undefined,
         aglitAccess,
       });
     } catch (verifyError) {

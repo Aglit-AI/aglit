@@ -4,8 +4,14 @@ import * as os from 'os';
 import * as path from 'path';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
-import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
-import { PathManager } from '../utils/path-manager';
+import type { StreamStateRepository } from '../services/live-stream/stream-state-repository';
+import { BaseRouter, BaseRouterConfig } from '../utils/base-router.js';
+import { PathManager } from '../utils/path-manager.js';
+
+export interface SessionAssetsRouterDependencies {
+  storageManager: FileStorageManager;
+  liveStreamStateService?: StreamStateRepository;
+}
 
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
 const HEIC_FTYP_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
@@ -263,10 +269,6 @@ async function detectMimeTypeFromContent(filePath: string): Promise<string | und
   } catch {
     return undefined;
   }
-}
-
-export interface SessionAssetsRouterDependencies {
-  storageManager: FileStorageManager;
 }
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -654,14 +656,48 @@ const candidateAgentsForSession = (
   return candidates;
 };
 
+const snapshotMergeKey = (snapshot: LiveStreamSnapshot, fallbackStreamId: string): string => {
+  if (typeof snapshot.streamId === 'string' && snapshot.streamId.trim().length > 0) {
+    return `stream:${snapshot.streamId.trim()}`;
+  }
+  if (typeof snapshot.windowId === 'string' && snapshot.windowId.trim().length > 0) {
+    return `window:${snapshot.windowId.trim()}`;
+  }
+  return `fallback:${fallbackStreamId}`;
+};
+
 const loadMergedLiveStreamState = (
   requestedAgentId: string,
   sessionId: string,
-  storageManager: FileStorageManager
+  storageManager: FileStorageManager,
+  liveStreamStateService?: StreamStateRepository
 ): Record<string, LiveStreamSnapshot> | null => {
   const candidates = candidateAgentsForSession(requestedAgentId, sessionId, storageManager);
   const merged = new Map<string, LiveStreamSnapshot>();
   let foundAny = false;
+
+  if (liveStreamStateService) {
+    for (const agentId of candidates) {
+      const snapshots = liveStreamStateService.loadStateWithFrames(agentId, sessionId);
+      if (!snapshots || typeof snapshots !== 'object' || Object.keys(snapshots).length === 0) {
+        continue;
+      }
+      foundAny = true;
+      for (const [streamId, snapshotValue] of Object.entries(snapshots)) {
+        if (!snapshotValue || typeof snapshotValue !== 'object') {
+          continue;
+        }
+        const snapshot = snapshotValue as LiveStreamSnapshot;
+        const mergeKey = snapshotMergeKey(snapshot, streamId);
+        const existing = merged.get(mergeKey);
+        if (!existing) {
+          merged.set(mergeKey, snapshot);
+          continue;
+        }
+        merged.set(mergeKey, mergeSnapshotEntries(existing, snapshot));
+      }
+    }
+  }
 
   for (const agentId of candidates) {
     const statePath = storageManager.getFullFilePath(
@@ -682,12 +718,13 @@ const loadMergedLiveStreamState = (
         if (!snapshot || typeof snapshot !== 'object') {
           continue;
         }
-        const existing = merged.get(streamId);
+        const mergeKey = snapshotMergeKey(snapshot, streamId);
+        const existing = merged.get(mergeKey);
         if (!existing) {
-          merged.set(streamId, snapshot);
+          merged.set(mergeKey, snapshot);
           continue;
         }
-        merged.set(streamId, mergeSnapshotEntries(existing, snapshot));
+        merged.set(mergeKey, mergeSnapshotEntries(existing, snapshot));
       }
     } catch (error) {
       console.warn(
@@ -701,10 +738,15 @@ const loadMergedLiveStreamState = (
     return null;
   }
 
-  const normalized = Array.from(merged.entries()).map(([streamId, snapshot]) => [
-    streamId,
-    normalizeSnapshotForRequest(snapshot, requestedAgentId, sessionId),
-  ]);
+  const normalized = Array.from(merged.entries()).map(([mergeKey, snapshot]) => {
+    const normalizedSnapshot = normalizeSnapshotForRequest(snapshot, requestedAgentId, sessionId);
+    const normalizedStreamId =
+      typeof normalizedSnapshot.streamId === 'string' &&
+      normalizedSnapshot.streamId.trim().length > 0
+        ? normalizedSnapshot.streamId.trim()
+        : mergeKey;
+    return [normalizedStreamId, normalizedSnapshot];
+  });
   return Object.fromEntries(normalized);
 };
 
@@ -748,7 +790,12 @@ export function createSessionAssetsRouter(
       }
 
       if (isLiveStreamStateRequest(relativeSegments)) {
-        const mergedState = loadMergedLiveStreamState(agentId, sessionId, deps.storageManager);
+        const mergedState = loadMergedLiveStreamState(
+          agentId,
+          sessionId,
+          deps.storageManager,
+          deps.liveStreamStateService
+        );
         if (mergedState) {
           res.setHeader('Cache-Control', 'no-store');
           return res.json(mergedState);

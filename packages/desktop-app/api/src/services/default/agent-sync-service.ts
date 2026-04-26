@@ -31,7 +31,6 @@ import {
   type AgentArchive,
 } from '@aglit-ai/default-workspace';
 
-import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
@@ -114,7 +113,7 @@ export class AgentSyncService {
 
   constructor(
     @inject('AgentManagementService')
-    private readonly agentManagementService: AgentManagementService,
+    private readonly agentManagementService: unknown,
     @inject(BrowserProfileService) private readonly browserProfileService: BrowserProfileService,
     @inject(TerminalProfileService) private readonly terminalProfileService: TerminalProfileService,
     @inject(DesktopAppProfileService)
@@ -123,6 +122,20 @@ export class AgentSyncService {
     private readonly localToolsProviderService: LocalToolsProviderService,
     @inject('StorageManager') private readonly storageManager: FileStorageManager
   ) {}
+
+  private getAgentManagementService(): {
+    getAgent(agentId: string): Promise<AgentConfig | null>;
+    getAllAgents(includeHidden?: boolean): Promise<AgentConfig[]>;
+    saveAgent(agent: AgentConfig): Promise<void>;
+    createAgent(agent: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig>;
+  } {
+    return this.agentManagementService as {
+      getAgent(agentId: string): Promise<AgentConfig | null>;
+      getAllAgents(includeHidden?: boolean): Promise<AgentConfig[]>;
+      saveAgent(agent: AgentConfig): Promise<void>;
+      createAgent(agent: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig>;
+    };
+  }
 
   private async getMostRecentOAuthSession(): Promise<UserOAuthSession | null> {
     try {
@@ -449,12 +462,13 @@ export class AgentSyncService {
   }
 
   private async createAgentArchive(agentId: string): Promise<AgentArchive> {
-    const agent = await this.agentManagementService.getAgent(agentId);
+    const agentManagementService = this.getAgentManagementService();
+    const agent = await agentManagementService.getAgent(agentId);
     if (!agent) {
       throw new Error(`Agent not found: ${agentId}`);
     }
 
-    await this.agentManagementService.getAllAgents(true).catch(() => undefined);
+    await agentManagementService.getAllAgents(true).catch(() => undefined);
 
     const [browserProfiles, terminalProfiles, customTools] = await Promise.all([
       this.collectBrowserProfiles(),
@@ -690,7 +704,7 @@ export class AgentSyncService {
         agentId: sourceAgentId,
         sourceUrl,
       });
-      const created = await this.agentManagementService.createAgent({
+      const created = await this.getAgentManagementService().createAgent({
         ...(sanitized as Omit<AgentConfig, 'id'> & { id?: string }),
       });
       createdAgents.push(created);
@@ -936,7 +950,7 @@ export class AgentSyncService {
     const pageUrl = publicAgentId ? `${storeBaseUrl}/agents/${publicAgentId}` : '';
 
     // Get the agent config to extract publishable info
-    const agent = await this.agentManagementService.getAgent(agentId);
+    const agent = await this.getAgentManagementService().getAgent(agentId);
     if (!agent) {
       throw new Error(`Agent ${agentId} not found`);
     }

@@ -112,6 +112,7 @@ const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistrat
 
 const TRANSIENT_TUNNEL_STATUS_CODES = new Set([502, 503, 504, 524, 530]);
 const AUTH_PROXY_RETRY_DELAYS_MS = [500, 1000, 1500, 2000];
+const WORKER_API_KEY_IDENTITY_EMAIL = 'api-key@aglit.ai';
 
 const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms));
@@ -1853,6 +1854,30 @@ const attachDeviceInfoToAuthPayload = (
     if (device.deviceName && challenge.deviceLabel === undefined) {
       challenge.deviceLabel = device.deviceName;
     }
+  }
+
+  return payload;
+};
+
+const attachAvailableDevicesToAuthPayload = (
+  payload: Record<string, unknown>,
+  devices: readonly DeviceRegistration[] | null | undefined
+): Record<string, unknown> => {
+  const normalizedDevices = Array.isArray(devices)
+    ? devices
+        .map(device => {
+          const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+          const deviceName = typeof device.deviceName === 'string' ? device.deviceName.trim() : '';
+          if (!deviceId || !deviceName) {
+            return null;
+          }
+          return { deviceId, deviceName };
+        })
+        .filter((device): device is { deviceId: string; deviceName: string } => device !== null)
+    : [];
+
+  if (normalizedDevices.length > 0 && payload.availableDevices === undefined) {
+    payload.availableDevices = normalizedDevices;
   }
 
   return payload;
@@ -4035,7 +4060,13 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     getRemoteEnv(c),
     effectiveRequestedDeviceId
   );
-  const effectiveSharedDevice = globalDeviceRegistration ?? scopedDeviceRegistration;
+  const registrationSortTimestamp = (device: ScopedRemoteDeviceRecord | null): number =>
+    Date.parse(device?.lastUpdated || device?.lastSeen || device?.registeredAt || '') || 0;
+  const effectiveSharedDevice =
+    registrationSortTimestamp(scopedDeviceRegistration) >=
+    registrationSortTimestamp(globalDeviceRegistration)
+      ? (scopedDeviceRegistration ?? globalDeviceRegistration)
+      : (globalDeviceRegistration ?? scopedDeviceRegistration);
   const ownerUserId =
     typeof effectiveSharedDevice?.ownerUserId === 'string'
       ? effectiveSharedDevice.ownerUserId.trim()
@@ -4671,6 +4702,8 @@ const createProxiedRequest = async (
 
   if (user) {
     headers.set('x-aglit-auth-mode', user.accessToken ? 'oauth' : user.source);
+  } else if (requestScopedApiKey) {
+    headers.set('x-aglit-auth-mode', 'api_key');
   }
   headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, effectiveProxyHost);
   headers.set('x-forwarded-host', effectiveProxyHost);
@@ -4692,7 +4725,7 @@ const createProxiedRequest = async (
     init.body = normalizedBodyBuffer;
   }
 
-  if (shouldAttachRemoteWorkerIdentity(targetUrl) && user?.id) {
+  if (shouldAttachRemoteWorkerIdentity(targetUrl) && (user?.id || requestScopedApiKey)) {
     const privateKey = await importRemoteWorkerIdentityPrivateKey(env);
     const timestamp = String(Date.now());
     const nonceBytes = new Uint8Array(16);
@@ -4701,13 +4734,13 @@ const createProxiedRequest = async (
       .map(byte => byte.toString(16).padStart(2, '0'))
       .join('');
     const bodyHash = await sha256Base64url(serializeTunnelRequestBody(normalizedBodyBuffer));
-    const identityAuthMode = 'oauth';
+    const identityAuthMode = user?.id ? 'oauth' : 'api_key';
     const identityPath = `${targetUrlObj.pathname}${targetUrlObj.search}`;
     const payload = buildRemoteWorkerIdentityPayload({
       method: original.method,
       path: identityPath,
-      email: user.email.trim().toLowerCase(),
-      userId: user.id.trim(),
+      email: user?.email?.trim().toLowerCase() || WORKER_API_KEY_IDENTITY_EMAIL,
+      userId: user?.id?.trim() || null,
       authMode: identityAuthMode,
       timestamp,
       nonce,
@@ -5260,6 +5293,24 @@ const shouldAutoAppendAgentIdToProxyTarget = (forwardedPath: string, target: URL
   return true;
 };
 
+const rewriteWorkspaceSessionAssetPathForTarget = (
+  _forwardedPath: string,
+  _agentId: string | null | undefined
+): string | null => {
+  // Keep workspace-scoped session-assets on their original public/workspace route.
+  // The tunnel-facing remote runtime already resolves the correct owning agent/session
+  // for these paths, and rewriting them here reintroduces agent-specific divergence.
+  return null;
+};
+
+const rewriteLegacyWorkspaceLiveFramePath = (_forwardedPath: string): string | null => {
+  // Workspace live-frame PNGs already map to normal session-assets files on disk.
+  // Keep them on the standard session-assets proxy path instead of rewriting to
+  // the synthetic /live-streams/frame route, which is not consistently available
+  // on every tunnel-facing runtime.
+  return null;
+};
+
 const handleChatRequest = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const url = new URL(c.req.url);
@@ -5290,7 +5341,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // /remote-access/user/api/agents/{agentId}/chat-config
   // /remote-access/public/api/agents/{agentId}/...
   const remoteAccessAgentsMatch = url.pathname.match(
-    /^\/remote-access\/(?:user|public|workspace)\/api\/agents\/([^/]+)(?:\/|$)/
+    /^\/remote-access\/(?:user|public|workspace|workspaces)\/api\/agents\/([^/]+)(?:\/|$)/
   );
   if (remoteAccessAgentsMatch) {
     const agentIdFromPath = decodeURIComponent(remoteAccessAgentsMatch[1] ?? '').trim();
@@ -5304,9 +5355,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // /remote-access/user/session-assets/{agentId}/{sessionId}/...
   // /remote-access/user/api/session-assets/{agentId}/{sessionId}/...
   const remoteAccessSessionAssetsMatch = url.pathname.match(
-    /^\/remote-access\/(?:user|public|workspace)\/(?:api\/)?session-assets\/([^/]+)(?:\/|$)/
+    /^\/remote-access\/(?:user|public|workspace|workspaces)\/(?:api\/)?session-assets\/([^/]+)(?:\/|$)/
   );
-  if (remoteAccessSessionAssetsMatch) {
+  const isWorkspaceSessionAssetsPath =
+    /^\/remote-access\/(?:workspace|workspaces)\/(?:api\/)?session-assets\/[^/]+(?:\/|$)/.test(
+      url.pathname
+    );
+  if (remoteAccessSessionAssetsMatch && !isWorkspaceSessionAssetsPath) {
     const agentIdFromPath = decodeURIComponent(remoteAccessSessionAssetsMatch[1] ?? '').trim();
     if (agentIdFromPath && !url.searchParams.has('agentId')) {
       url.searchParams.set('agentId', agentIdFromPath);
@@ -5772,6 +5827,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       );
     }
 
+    const legacyWorkspaceLiveFramePath =
+      rewriteLegacyWorkspaceLiveFramePath(normalizedForwardedPath);
+    if (legacyWorkspaceLiveFramePath) {
+      const redirectUrl = new URL(c.req.url);
+      redirectUrl.pathname = legacyWorkspaceLiveFramePath;
+      return attachFallbackHeaders(Response.redirect(redirectUrl.toString(), 307));
+    }
+
     return null;
   };
   const workspacePrimaryAssistantAgentId =
@@ -5896,7 +5959,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const normalizeAuthProxyResponse = async (
     response: Response,
     device: DeviceRegistration | null,
-    userId: string | null
+    userId: string | null,
+    availableDevices?: readonly DeviceRegistration[] | null
   ): Promise<Response> => {
     const allowedOrigins = parseAllowedOrigins(getRemoteEnv(c));
     const isDevCookie = hasDevOrigins(allowedOrigins);
@@ -5928,7 +5992,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         );
       }
 
-      let enriched = isRecord(parsed) ? attachDeviceInfoToAuthPayload(parsed, device) : parsed;
+      let enriched = isRecord(parsed)
+        ? attachAvailableDevicesToAuthPayload(
+            attachDeviceInfoToAuthPayload(parsed, device),
+            availableDevices
+          )
+        : parsed;
       if (isRecord(enriched) && scopeInfo?.scope === 'workspace') {
         const publishedWorkspaceAccess = await loadPublishedWorkspaceAccessPayload();
         if (publishedWorkspaceAccess) {
@@ -6173,10 +6242,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           );
           const response = await fetch(proxyRequest);
           if (response.ok || response.status === 401) {
-            return await normalizeAuthProxyResponse(response, device, user?.id ?? null);
+            return await normalizeAuthProxyResponse(
+              response,
+              device,
+              user?.id ?? null,
+              enabledDevices
+            );
           }
           if (!TRANSIENT_TUNNEL_STATUS_CODES.has(response.status)) {
-            return await normalizeAuthProxyResponse(response, device, user?.id ?? null);
+            return await normalizeAuthProxyResponse(
+              response,
+              device,
+              user?.id ?? null,
+              enabledDevices
+            );
           }
           await response.body?.cancel();
         } catch {
@@ -6727,10 +6806,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   while (true) {
     const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
-    const target = new URL(`${proxyAgentOrigin}${forwardedPath}${forwardedSearch}`);
-    const requestedToolName = parseRequestedToolNameFromExecuteBody(bodyBuffer, target);
     const effectiveAgentIdForDesktop = agentIdForDesktop || workspacePrimaryAssistantAgentId;
-    if (effectiveAgentIdForDesktop && shouldAutoAppendAgentIdToProxyTarget(forwardedPath, target)) {
+    const rewrittenLegacyLiveFramePath = rewriteLegacyWorkspaceLiveFramePath(forwardedPath);
+    const rewrittenSessionAssetPath =
+      rewriteWorkspaceSessionAssetPathForTarget(forwardedPath, effectiveAgentIdForDesktop) ??
+      rewriteWorkspaceSessionAssetPathForTarget(forwardedPath, agentId);
+    const targetForwardedPath =
+      rewrittenLegacyLiveFramePath ?? rewrittenSessionAssetPath ?? forwardedPath;
+    const target = new URL(`${proxyAgentOrigin}${targetForwardedPath}${forwardedSearch}`);
+    const requestedToolName = parseRequestedToolNameFromExecuteBody(bodyBuffer, target);
+    if (
+      effectiveAgentIdForDesktop &&
+      shouldAutoAppendAgentIdToProxyTarget(targetForwardedPath, target)
+    ) {
       // Use original agentId (without device suffix) when proxying to desktop
       target.searchParams.set('agentId', effectiveAgentIdForDesktop);
     }
@@ -6740,7 +6828,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       target.searchParams.get('agentId')?.trim().toLowerCase() !== 'root-agent';
     infoLog('[RemoteChatProxy] Forwarding to agent URL', {
       targetUrl: urlForLog(targetUrl),
-      forwardedPath,
+      forwardedPath: targetForwardedPath,
       originalPath: url.pathname,
       queryKeys: Array.from(target.searchParams.keys()),
     });

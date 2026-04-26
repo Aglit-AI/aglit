@@ -33,6 +33,7 @@ import {
   filterInputSchemaByAllowedActions,
   resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
+import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descriptor-approval';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
 
 const router = Router();
@@ -200,7 +201,9 @@ function setupMCPHandlers(
           ? stableId
           : toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
-        const requiresApprovalFlag = context?.requires_approval === true;
+        const requiresApprovalFlag =
+          context?.requires_approval === true &&
+          !shouldDisableMcpDescriptorApprovalForTool(stableId);
         const effectiveRequiresApproval = requiresApprovalFlag;
         toolRequiresApprovalMap.set(sanitizedName, effectiveRequiresApproval);
 

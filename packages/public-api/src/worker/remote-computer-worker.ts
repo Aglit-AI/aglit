@@ -554,7 +554,7 @@ export const createRemoteComputerWorker = (deps: RemoteComputerWorkerDependencie
     '/me/chats/:sessionId',
     '/me/chats/:sessionId',
     (c, queryString) =>
-      `/remote-access/user/api/chats/${encodeURIComponent(c.req.param('sessionId'))}${queryString ? `?${queryString}` : ''}`,
+      `/remote-access/user/api/chats/${encodeURIComponent(c.req.param('sessionId') ?? '')}${queryString ? `?${queryString}` : ''}`,
     'chat session'
   );
   registerChatGetProxy(

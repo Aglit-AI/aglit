@@ -2094,8 +2094,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const submitRemoteDesktopWebRtcAnswerHandler = async (req: Request, res: Response) => {
     const { sessionId, webrtcSessionId } = req.params;
-    const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
-    const from = req.body?.from === 'viewer' ? 'viewer' : 'host';
+    const sdp =
+      typeof req.body === 'string'
+        ? req.body.trim()
+        : typeof req.body?.sdp === 'string'
+          ? req.body.sdp.trim()
+          : req.rawBody instanceof Buffer
+            ? req.rawBody.toString('utf8').trim()
+            : '';
+    const from =
+      req.body?.from === 'viewer' || req.get('X-Aglit-WebRTC-From') === 'viewer'
+        ? 'viewer'
+        : 'host';
     if (!sessionId || !webrtcSessionId || !sdp) {
       return res
         .status(400)

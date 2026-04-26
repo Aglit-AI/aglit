@@ -1,4 +1,5 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { getResolvedRemoteAccessScope } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -16,6 +17,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 import { Loader2, MousePointer2 } from 'lucide-react';
 
 import { SecureImage } from '../../shared/SecureMedia';
@@ -264,9 +266,34 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     sessionId: stream.sessionId,
   };
   const displayFallbackFramePath = lastVisibleFramePath ?? stableLastVisibleFramePath;
-  const lastVisibleFrameSrc = displayFallbackFramePath
-    ? resolveSessionAssetSrc([displayFallbackFramePath], { hostFileContext })
-    : undefined;
+  const buildScopedLatestFrameSrc = (): string | undefined => {
+    const scope = getResolvedRemoteAccessScope();
+    if ((scope !== 'public' && scope !== 'workspace') || !stream.sessionId || !stream.streamId) {
+      return undefined;
+    }
+    const prefix = REMOTE_ACCESS_PREFIXES[scope];
+    if (!prefix) {
+      return undefined;
+    }
+    const url =
+      typeof window !== 'undefined'
+        ? new URL(
+            `${prefix}/session-assets/${encodeURIComponent(stream.sessionId)}/live-streams/frame/${encodeURIComponent(stream.streamId)}`,
+            window.location.origin
+          )
+        : null;
+    if (!url) {
+      return undefined;
+    }
+    if (typeof window !== 'undefined') {
+      url.search = window.location.search;
+    }
+    return url.toString();
+  };
+  const lastVisibleFrameSrc =
+    (displayFallbackFramePath
+      ? resolveSessionAssetSrc([displayFallbackFramePath], { hostFileContext })
+      : undefined) ?? buildScopedLatestFrameSrc();
   const showFallbackFrame =
     allowFrameFallback &&
     Boolean(lastVisibleFrameSrc) &&
@@ -348,7 +375,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             style={{
               left: `${localCursorOverlay.x}px`,
               top: `${localCursorOverlay.y}px`,
-              transform: 'translate(-3px, -3px)',
+              transform: 'translate(-1px, -1px)',
             }}
           >
             <div className="relative">

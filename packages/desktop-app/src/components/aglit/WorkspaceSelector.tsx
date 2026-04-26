@@ -14,6 +14,7 @@ interface WorkspaceSelectorProps {
   onChange: (workspaceId: string) => void;
   onRefresh?: () => Promise<void> | void;
   refreshing?: boolean;
+  showSingleSelection?: boolean;
 }
 
 type WorkspaceSectionKey = 'user' | 'team' | 'organization' | 'company';
@@ -169,6 +170,7 @@ export function WorkspaceSelector({
   onChange,
   onRefresh,
   refreshing = false,
+  showSingleSelection = false,
 }: WorkspaceSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -219,7 +221,13 @@ export function WorkspaceSelector({
     ? resolveWorkspaceIconSrc(selectedWorkspace)
     : null;
 
-  if (workspaces.length <= 1 || !selectedWorkspace) {
+  if (!selectedWorkspace) {
+    return null;
+  }
+
+  const isSingleton = workspaces.length <= 1;
+
+  if (isSingleton && !showSingleSelection) {
     return null;
   }
 
@@ -227,10 +235,16 @@ export function WorkspaceSelector({
     <div ref={containerRef} className="relative w-full max-w-[14rem] shrink-0">
       <button
         type="button"
-        onClick={() => setIsOpen(current => !current)}
+        onClick={() => {
+          if (isSingleton) {
+            return;
+          }
+          setIsOpen(current => !current);
+        }}
+        disabled={isSingleton}
         className="flex w-full items-center gap-2 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.16))] px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] transition hover:border-white/16 hover:bg-[linear-gradient(135deg,rgba(15,23,42,0.34),rgba(15,23,42,0.22))] focus:outline-none focus-visible:border-sky-300/30 focus-visible:ring-1 focus-visible:ring-sky-300/20"
         aria-haspopup="dialog"
-        aria-expanded={isOpen}
+        aria-expanded={isSingleton ? false : isOpen}
         aria-label="Select Aglit workspace"
       >
         {selectedWorkspaceIconSrc ? (
@@ -251,13 +265,15 @@ export function WorkspaceSelector({
             {toPrimaryWorkspaceName(selectedWorkspace)}
           </span>
         </span>
-        <ChevronDown
-          size={15}
-          className={`shrink-0 text-sky-300 transition ${isOpen ? 'rotate-180' : ''}`}
-        />
+        {!isSingleton ? (
+          <ChevronDown
+            size={15}
+            className={`shrink-0 text-sky-300 transition ${isOpen ? 'rotate-180' : ''}`}
+          />
+        ) : null}
       </button>
 
-      {isOpen ? (
+      {isOpen && !isSingleton ? (
         <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
           <div className="pointer-events-none absolute inset-x-4 top-0 h-16 rounded-full bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.16),transparent_68%)]" />
           <div className="relative px-2 pb-2 pt-1">

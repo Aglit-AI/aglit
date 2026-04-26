@@ -155,7 +155,10 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildChatsRouter = () => createChatsRouter();
   const buildBugReportRouter = () => createBugReportRouter({ bugReportService, storageManager });
   const buildSessionAssetsRouter = () =>
-    createSessionAssetsRouter({ storageManager }, { prefix: 'session-assets' });
+    createSessionAssetsRouter(
+      { storageManager, liveStreamStateService },
+      { prefix: 'session-assets' }
+    );
   const buildSessionLiveStreamRouter = () =>
     createSessionLiveStreamRouter(
       { liveStreamEventStore, liveStreamStateService, terminalService, storageManager },

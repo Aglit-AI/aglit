@@ -323,9 +323,15 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('RemoteSessionService', remoteSessionService);
   container.registerInstance(RemoteSessionService, remoteSessionService);
 
+  const localToolsProviderService =
+    container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
+  container.registerInstance('LocalToolsProviderService', localToolsProviderService);
+  container.registerInstance(LocalToolsProviderService, localToolsProviderService);
+
   // Initialize agent management service
   const agentManagementService = new AgentManagementService(
     null as any,
+    localToolsProviderService,
     storageManager,
     toolApprovalService,
     liveStreamControllerService,
@@ -343,12 +349,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const desktopAppSecurityService =
     container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
   container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
-
-  // LocalToolsProviderService is needed by CustomProvider and AgentBuilderProvider
-  const localToolsProviderService =
-    container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
-  container.registerInstance('LocalToolsProviderService', localToolsProviderService);
-  container.registerInstance(LocalToolsProviderService, localToolsProviderService);
 
   // AgentSyncService is needed by SystemToolsProvider
   const agentSyncService = container.resolve<AgentSyncService>(AgentSyncService);

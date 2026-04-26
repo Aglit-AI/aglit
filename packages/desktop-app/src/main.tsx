@@ -26,6 +26,7 @@ import {
 import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
+import { LocalRemoteDesktopHostPage } from './pages/LocalRemoteDesktopHostPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteDesktopPage } from './pages/RemoteDesktopPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
@@ -106,6 +107,7 @@ const isRemoteChatMode =
   window.location.pathname.includes('/remote-access') ||
   /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
 const isAvatarTestMode = window.location.pathname === '/avatar-test';
+const isLocalRemoteDesktopHostMode = window.location.pathname === '/host-remote-desktop';
 const isWebRtcLiveStreamE2EMode = window.location.pathname === '/e2e/webrtc-live-stream';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
@@ -114,6 +116,7 @@ const MIN_STARTUP_SCREEN_MS =
   isRemoteWorkspaceMode ||
   isRemoteChatMode ||
   isAvatarTestMode ||
+  isLocalRemoteDesktopHostMode ||
   isWebRtcLiveStreamE2EMode
     ? 0
     : 5000;
@@ -229,6 +232,8 @@ root.render(
       </BrowserRouter>
     ) : isAvatarTestMode ? (
       <AvatarTestPage />
+    ) : isLocalRemoteDesktopHostMode ? (
+      <LocalRemoteDesktopHostPage />
     ) : isWebRtcLiveStreamE2EMode ? (
       <WebRtcLiveStreamE2EPage />
     ) : (
@@ -245,7 +250,12 @@ root.render(
 // For remote chat, RemoteChatPage now controls when splash hides so there is no
 // handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemoteDesktopMode || isRemoteWorkspaceMode || isAvatarTestMode) {
+if (
+  isRemoteDesktopMode ||
+  isRemoteWorkspaceMode ||
+  isAvatarTestMode ||
+  isLocalRemoteDesktopHostMode
+) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

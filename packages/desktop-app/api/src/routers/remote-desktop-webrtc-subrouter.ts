@@ -278,6 +278,34 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
   }
 };
 
+const getSubmittedSdp = (req: { body?: unknown; rawBody?: Buffer }): string => {
+  if (typeof req.body === 'string') {
+    return req.body;
+  }
+  if (req.body && typeof req.body === 'object' && typeof (req.body as any).sdp === 'string') {
+    return (req.body as any).sdp;
+  }
+  if (req.rawBody instanceof Buffer && req.rawBody.length > 0) {
+    return req.rawBody.toString('utf8');
+  }
+  return '';
+};
+
+const getSubmittedPeerRole = (
+  req: { body?: unknown; get?: (header: string) => string | undefined },
+  fallback: 'host' | 'viewer'
+): 'host' | 'viewer' => {
+  if (req.body && typeof req.body === 'object') {
+    if ((req.body as any).from === 'viewer') {
+      return 'viewer';
+    }
+    if ((req.body as any).from === 'host') {
+      return 'host';
+    }
+  }
+  return req.get?.('X-Aglit-WebRTC-From') === 'viewer' ? 'viewer' : fallback;
+};
+
 export function addRemoteDesktopWebRtcRoutes(
   router: Router,
   options: RemoteDesktopWebRtcSubrouterOptions
@@ -459,8 +487,8 @@ export function addRemoteDesktopWebRtcRoutes(
     async (req: RemoteAccessRequest, res: Response) => {
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
-      const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
-      const from = req.body?.from === 'viewer' ? 'viewer' : 'host';
+      const sdp = getSubmittedSdp(req).trim();
+      const from = getSubmittedPeerRole(req, 'host');
 
       if (!chatSessionId || !webrtcSessionId || !sdp) {
         return res

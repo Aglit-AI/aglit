@@ -8,14 +8,14 @@
 import { singleton } from 'tsyringe';
 
 // Re-export interface types
-export {
+export type {
   IWindowManagementService,
   EnumeratedWindow,
   WindowFilter,
   WindowIdentity,
-  ApplicationWindowInfo,
   RunningApplicationInfo,
   DesktopCaptureTarget,
+  ApplicationWindowInfo,
 } from './window-management-interface';
 import type {
   IWindowManagementService,

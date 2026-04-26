@@ -2,6 +2,7 @@ import type { LiveStream } from '@aglit-ai/types';
 
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import type { VisualStreamType } from './useVisualStreamInteraction';
+import { isScopedRemoteChat } from './webRtcLiveStreamShared';
 export const extractNumericId = (
   id: string | null | undefined,
   options?: { prefix?: string }
@@ -82,7 +83,7 @@ export const shouldUseDedicatedWebRtcVisualStream = ({
   latestActivityTimestamp?: number | null;
 }): boolean =>
   hasWebRtcViewerSupport() &&
-  variant === 'full' &&
+  (variant === 'full' || (variant === 'preview' && isScopedRemoteChat())) &&
   Boolean(sessionId) &&
   Boolean(streamId) &&
   isWebRtcVisualStreamType(streamType) &&

@@ -390,11 +390,7 @@ export const dispatchWebRtcInput = async (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
-  if (message.type === 'focus') {
-    return;
-  }
-
-  if (await tryDispatchDirectDesktopWebRtcInput(sessionId, message)) {
+  if (message.type !== 'focus' && (await tryDispatchDirectDesktopWebRtcInput(sessionId, message))) {
     return;
   }
 
@@ -411,6 +407,16 @@ export const dispatchWebRtcInput = async (
         windowId: message.target.windowId ?? undefined,
         ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
       });
+    }
+
+    if (message.type === 'focus') {
+      const switchResult = await browserService.switchToPage(sessionId, 0, {
+        ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
+      });
+      if (!switchResult.success) {
+        throw new Error('Failed to focus browser target for WebRTC input');
+      }
+      return;
     }
 
     if (message.type === 'move') {
@@ -483,6 +489,14 @@ export const dispatchWebRtcInput = async (
     );
   }
   const desktopService = getDesktopService();
+
+  if (message.type === 'focus') {
+    const target = await resolveDesktopInputTarget(message.target);
+    if (target.windowId !== null) {
+      await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+    }
+    return;
+  }
 
   if (message.type === 'move') {
     const point = await toScreenPoint(message.target, message);

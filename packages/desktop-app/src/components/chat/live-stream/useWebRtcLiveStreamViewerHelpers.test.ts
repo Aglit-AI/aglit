@@ -4,6 +4,8 @@ jest.mock('../../../config/api', () => ({
 }));
 
 import {
+  WEBRTC_IDLE_STOP_GRACE_MS,
+  getWebRtcViewerStopDelay,
   getWorkspaceScopedPublicAuthHeaders,
   startFrameFallbackForStream,
 } from './useWebRtcLiveStreamViewerHelpers';
@@ -62,5 +64,20 @@ describe('startFrameFallbackForStream', () => {
     expect(setWebRtcUnavailableMessage).toHaveBeenCalledWith(
       'Live stream unavailable. The app, browser tab, or window is no longer active.'
     );
+  });
+});
+
+describe('getWebRtcViewerStopDelay', () => {
+  it('keeps the viewer alive briefly when the target clears', () => {
+    expect(getWebRtcViewerStopDelay('viewer-target-cleared')).toBe(WEBRTC_IDLE_STOP_GRACE_MS);
+  });
+
+  it('keeps the viewer alive briefly when the session idles out', () => {
+    expect(getWebRtcViewerStopDelay('viewer-disabled')).toBe(WEBRTC_IDLE_STOP_GRACE_MS);
+  });
+
+  it('stops immediately for explicit target switches and fallback failures', () => {
+    expect(getWebRtcViewerStopDelay('viewer-target-changed')).toBe(0);
+    expect(getWebRtcViewerStopDelay('frame-fallback-enabled')).toBe(0);
   });
 });

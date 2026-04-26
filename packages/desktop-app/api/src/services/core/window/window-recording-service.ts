@@ -1977,6 +1977,26 @@ export class WindowRecordingService {
       }
       return await attemptCaptureViaScreenCaptureKit(5000);
     } catch (error) {
+      if (process.platform === 'darwin' && this.isRecoverableMacScreenCaptureKitError(error)) {
+        try {
+          console.warn(
+            '[WindowRecordingService] ScreenCaptureKit window capture failed; trying macOS desktopCapturer fallback:',
+            error
+          );
+          return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
+            windowInfo,
+            format,
+            quality,
+            width,
+            height
+          );
+        } catch (fallbackError) {
+          console.warn(
+            '[WindowRecordingService] macOS desktopCapturer window fallback also failed:',
+            fallbackError
+          );
+        }
+      }
       this.throwPermissionAwareCaptureError('window screenshot', error);
       console.warn(
         '⚠️ [WindowRecordingService] Retrying window screenshot after helper restart...'
@@ -2007,10 +2027,24 @@ export class WindowRecordingService {
       } catch (retryError) {
         if (process.platform === 'darwin') {
           console.warn(
-            '[WindowRecordingService] ScreenCaptureKit window capture failed; refusing desktopCapturer fallback on macOS:',
+            '[WindowRecordingService] ScreenCaptureKit window capture still failing after restart; trying macOS desktopCapturer fallback:',
             retryError
           );
-          throw retryError;
+          try {
+            return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
+              windowInfo,
+              format,
+              quality,
+              width,
+              height
+            );
+          } catch (fallbackError) {
+            console.warn(
+              '[WindowRecordingService] macOS desktopCapturer window fallback after restart failed:',
+              fallbackError
+            );
+            throw retryError;
+          }
         }
         if (process.platform === 'win32') {
           console.warn(
@@ -2161,6 +2195,26 @@ export class WindowRecordingService {
       }
       return await captureDisplayViaScreenCaptureKit(5000);
     } catch (error) {
+      if (process.platform === 'darwin' && this.isRecoverableMacScreenCaptureKitError(error)) {
+        try {
+          console.warn(
+            '[WindowRecordingService] ScreenCaptureKit display capture failed; trying macOS desktopCapturer fallback:',
+            error
+          );
+          return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
+            displayId,
+            format,
+            quality,
+            width,
+            height
+          );
+        } catch (fallbackError) {
+          console.warn(
+            '[WindowRecordingService] macOS desktopCapturer display fallback also failed:',
+            fallbackError
+          );
+        }
+      }
       this.throwPermissionAwareCaptureError('display screenshot', error);
       console.warn(
         '⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...'
@@ -2171,10 +2225,24 @@ export class WindowRecordingService {
           return await captureDisplayViaScreenCaptureKit(20000, true);
         } catch (retryError) {
           console.warn(
-            '[WindowRecordingService] ScreenCaptureKit display capture failed; refusing desktopCapturer fallback on macOS:',
+            '[WindowRecordingService] ScreenCaptureKit display capture still failing after restart; trying macOS desktopCapturer fallback:',
             retryError
           );
-          throw retryError;
+          try {
+            return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
+              displayId,
+              format,
+              quality,
+              width,
+              height
+            );
+          } catch (fallbackError) {
+            console.warn(
+              '[WindowRecordingService] macOS desktopCapturer display fallback after restart failed:',
+              fallbackError
+            );
+            throw retryError;
+          }
         }
       }
       if (process.platform === 'linux') {
@@ -2773,6 +2841,17 @@ export class WindowRecordingService {
               'Open System Settings → Privacy & Security → Screen Recording, enable "Aglit AI", then restart the desktop app.'
       );
     }
+  }
+
+  private isRecoverableMacScreenCaptureKitError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return (
+      /declined tccs/i.test(message) ||
+      /screen capture.*denied/i.test(message) ||
+      /screencapturekit helper not available/i.test(message) ||
+      /failed to become ready/i.test(message) ||
+      /capture timed out/i.test(message)
+    );
   }
 
   /**

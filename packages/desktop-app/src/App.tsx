@@ -292,6 +292,13 @@ interface AppProps {
   remoteAccountLabel?: string | null;
   remoteAccountSecondaryLabel?: string | null;
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
+  remoteHeaderDevices?: Array<{
+    deviceId: string;
+    deviceName: string;
+  }>;
+  remoteHeaderSelectedDeviceId?: string | null;
+  onSelectRemoteHeaderDevice?: ((deviceId: string) => void) | null;
+  onSelectRemoteHeaderWorkspace?: ((workspaceId: string) => void) | null;
 }
 
 // Window typings are declared in src/electron.d.ts
@@ -303,6 +310,10 @@ export default function App({
   remoteAccountLabel = null,
   remoteAccountSecondaryLabel = null,
   onRemoteAccountLogout = null,
+  remoteHeaderDevices = [],
+  remoteHeaderSelectedDeviceId = null,
+  onSelectRemoteHeaderDevice = null,
+  onSelectRemoteHeaderWorkspace = null,
 }: AppProps = {}) {
   const { t } = useTypedTranslation();
   const currentView = usePageStore(state => state.currentView);
@@ -2881,7 +2892,12 @@ export default function App({
                             </div>
                           </div>
                         ) : (
-                          <NewChatPage />
+                          <NewChatPage
+                            remoteHeaderDevices={remoteHeaderDevices}
+                            remoteHeaderSelectedDeviceId={remoteHeaderSelectedDeviceId}
+                            onSelectRemoteHeaderDevice={onSelectRemoteHeaderDevice}
+                            onSelectRemoteHeaderWorkspace={onSelectRemoteHeaderWorkspace}
+                          />
                         )}
                       </div>
                     )}

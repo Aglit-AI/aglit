@@ -130,7 +130,7 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
     ).toBe(true);
   });
 
-  it('keeps dedicated WebRTC disabled for preview variants', () => {
+  it('keeps dedicated WebRTC disabled for local preview variants', () => {
     mockNavigator('MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X)');
     mockWebRtcSupport();
     expect(
@@ -143,6 +143,23 @@ describe('shouldUseDedicatedWebRtcVisualStream', () => {
         windowId: 'display:1',
       })
     ).toBe(false);
+  });
+
+  it('allows dedicated WebRTC for scoped remote preview desktop streams', () => {
+    mockNavigator('MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X)');
+    mockWebRtcSupport();
+    (window as any).__CHAT_MODE__ = 'public';
+    expect(
+      shouldUseDedicatedWebRtcVisualStream({
+        variant: 'preview',
+        status: 'running',
+        sessionId: 'session-1',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        windowId: 'display:1',
+      })
+    ).toBe(true);
+    delete (window as any).__CHAT_MODE__;
   });
 });
 

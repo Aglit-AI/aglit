@@ -155,8 +155,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     effectiveLiveEvent.streamId ?? event.streamId
   );
   const shouldAutoRequestWebRtc = useCallback((): boolean => {
-    return eligibleForDedicatedWebRtcViewer && variant === 'full';
-  }, [eligibleForDedicatedWebRtcViewer, variant]);
+    return eligibleForDedicatedWebRtcViewer;
+  }, [eligibleForDedicatedWebRtcViewer]);
   const [webRtcRequested, setWebRtcRequested] = useState(() => shouldAutoRequestWebRtc());
 
   useEffect(() => {

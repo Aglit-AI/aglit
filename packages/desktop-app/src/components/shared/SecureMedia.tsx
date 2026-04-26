@@ -170,15 +170,6 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
     return value;
   }
 
-  if (getRemoteMediaScope() === 'workspace') {
-    return value;
-  }
-
-  const currentAgentId = getCurrentRemoteAssetAgentId();
-  if (!currentAgentId) {
-    return value;
-  }
-
   const match = value.match(
     /^((?:\/remote-access\/(?:public|workspaces?|user)(?:\/api)?)?)\/session-assets\/([^/]+)\/([^/]+)(\/.+)?$/i
   );
@@ -192,6 +183,23 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
     decodedSourceAgentId = decodeURIComponent(sourceAgentId);
   } catch {
     decodedSourceAgentId = sourceAgentId;
+  }
+
+  if (getRemoteMediaScope() === 'workspace') {
+    const looksLikeAgentId =
+      decodedSourceAgentId === 'root-agent' ||
+      decodedSourceAgentId.includes('agent') ||
+      decodedSourceAgentId.includes('@') ||
+      decodedSourceAgentId.includes(':');
+    if (!looksLikeAgentId) {
+      return value;
+    }
+    return `${prefix}/session-assets/${sessionId}${suffix}`;
+  }
+
+  const currentAgentId = getCurrentRemoteAssetAgentId();
+  if (!currentAgentId) {
+    return value;
   }
 
   if (!decodedSourceAgentId || decodedSourceAgentId === currentAgentId) {
@@ -273,6 +281,29 @@ const appendSessionOwnerTokenIfNeeded = (path: string): string => {
   const params = new URLSearchParams(queryString ?? '');
   if (!params.has(SESSION_OWNER_QUERY_PARAM)) {
     params.set(SESSION_OWNER_QUERY_PARAM, ownerToken);
+  }
+
+  const suffix = params.toString();
+  const rebuilt = suffix ? `${base}?${suffix}` : base;
+  return hash ? `${rebuilt}#${hash}` : rebuilt;
+};
+
+const appendPublicRuntimeApiKeyIfNeeded = (path: string): string => {
+  const scope = getRemoteMediaScope();
+  if (scope !== 'public' && scope !== 'workspace') {
+    return path;
+  }
+
+  const apiKey = getPublicRuntimeApiKey();
+  if (!apiKey) {
+    return path;
+  }
+
+  const [pathAndQuery, hash] = path.split('#', 2);
+  const [base, queryString] = pathAndQuery.split('?', 2);
+  const params = new URLSearchParams(queryString ?? '');
+  if (!params.has('apiKey')) {
+    params.set('apiKey', apiKey);
   }
 
   const suffix = params.toString();
@@ -424,13 +455,19 @@ export function buildSessionAssetUrl(
     effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
   ) {
     const scoped = resolveScopedSecureMediaUrl(effectiveCandidate) ?? effectiveCandidate;
-    return appendSessionOwnerTokenIfNeeded(rescopeRemoteSessionAssetAgent(scoped));
+    return appendPublicRuntimeApiKeyIfNeeded(
+      appendSessionOwnerTokenIfNeeded(rescopeRemoteSessionAssetAgent(scoped))
+    );
   }
 
   if (effectiveCandidate.startsWith('/')) {
     const normalizedPath = ensureLeadingSlash(effectiveCandidate);
-    return appendSessionOwnerTokenIfNeeded(
-      rescopeRemoteSessionAssetAgent(resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath)
+    return appendPublicRuntimeApiKeyIfNeeded(
+      appendSessionOwnerTokenIfNeeded(
+        rescopeRemoteSessionAssetAgent(
+          resolveScopedSecureMediaUrl(normalizedPath) ?? normalizedPath
+        )
+      )
     );
   }
 

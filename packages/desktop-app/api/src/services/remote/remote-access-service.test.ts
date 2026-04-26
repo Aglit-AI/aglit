@@ -22,6 +22,7 @@ const createMockStorageManager = (tempDir: string) => {
   const databases = new Map<string, Record<string, unknown>>();
 
   return {
+    userDataPath: tempDir,
     getRemoteAccessPath: () => path.join(tempDir, 'remote-access-mappings.json'),
     getPrivateKeysPath: () => path.join(tempDir, 'private-keys'),
     getFullFilePath: (segments: string[], options?: { ensureParent?: boolean }) => {
@@ -575,5 +576,104 @@ describe('User remote access tunnel restoration', () => {
 
     const storedState = await storageManager.get('remote-access/user-tunnels', userId);
     expect(storedState?.tunnelUrl).toBe(newInfo.url);
+  });
+
+  test('marks restored tunnel for immediate verification when gateway is still initializing', async () => {
+    const userId = 'test-user';
+    const tunnelUrl = 'https://persisted.trycloudflare.com';
+    const savedAt = new Date().toISOString();
+    (remoteAccessService as any).remoteGatewayReady = false;
+
+    await (remoteAccessService as any).saveUserTunnelState(userId, {
+      tunnelUrl,
+      pid: 3210,
+      localPort: 49118,
+      savedAt,
+      lastSeenAt: savedAt,
+    });
+
+    const killSpy = jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    const reachabilitySpy = jest.spyOn(remoteAccessService as any, 'checkTunnelReachability');
+
+    const info = await (remoteAccessService as any).ensureUserRemoteAccessTunnelInitialized(userId);
+
+    expect(info.url).toBe(tunnelUrl);
+    expect(killSpy).toHaveBeenCalledWith(3210, 0);
+    expect(reachabilitySpy).not.toHaveBeenCalled();
+    expect((remoteAccessService as any).userRemoteAccessPendingReachabilityVerification).toBe(true);
+  });
+
+  test('replaces restored stale tunnel immediately on first post-ready health check', async () => {
+    const userId = 'test-user';
+    const staleUrl = 'https://stale.trycloudflare.com';
+    const freshUrl = 'https://fresh.trycloudflare.com';
+    const savedAt = new Date(Date.now() - 60_000).toISOString();
+
+    (remoteAccessService as any).remoteGatewayReady = true;
+    (remoteAccessService as any).userTunnelCooldownUntil = null;
+    (remoteAccessService as any).userRemoteAccessTunnel = {
+      process: {
+        pid: 6543,
+        kill: () => true,
+        killed: false,
+      },
+      info: {
+        targetType: 'user',
+        agentId: undefined,
+        userId,
+        url: staleUrl,
+        localPort: 49118,
+        startedAt: savedAt,
+        lastHeartbeat: savedAt,
+        status: 'active',
+      },
+    };
+    (remoteAccessService as any).userRemoteAccessPendingReachabilityVerification = true;
+
+    jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+    jest.spyOn(remoteAccessService as any, 'checkTunnelReachability').mockResolvedValue(false);
+
+    const newInfo = {
+      targetType: 'user' as const,
+      agentId: undefined,
+      userId,
+      url: freshUrl,
+      localPort: 49118,
+      startedAt: new Date().toISOString(),
+      lastHeartbeat: new Date().toISOString(),
+      status: 'active' as const,
+    };
+
+    const startupSpy = jest
+      .spyOn(remoteAccessService as any, 'ensureUserRemoteAccessTunnelInitialized')
+      .mockImplementation(async () => {
+        (remoteAccessService as any).userRemoteAccessTunnel = {
+          process: {
+            pid: 9876,
+            kill: () => true,
+            killed: false,
+          },
+          info: newInfo,
+        };
+        await (remoteAccessService as any).saveUserTunnelState(userId, {
+          tunnelUrl: freshUrl,
+          pid: 9876,
+          localPort: newInfo.localPort,
+          savedAt: newInfo.startedAt,
+          lastSeenAt: newInfo.lastHeartbeat,
+        });
+        return newInfo;
+      });
+
+    await (remoteAccessService as any).monitorUserRemoteAccessTunnel();
+
+    expect(startupSpy).toHaveBeenCalledWith(userId);
+    expect((remoteAccessService as any).userRemoteAccessFailureCount).toBe(0);
+    expect((remoteAccessService as any).userRemoteAccessPendingReachabilityVerification).toBe(
+      false
+    );
+
+    const storedState = await storageManager.get('remote-access/user-tunnels', userId);
+    expect(storedState?.tunnelUrl).toBe(freshUrl);
   });
 });

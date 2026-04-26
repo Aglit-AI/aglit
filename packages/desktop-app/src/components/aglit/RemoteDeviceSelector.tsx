@@ -1,0 +1,150 @@
+import { useEscapeToClose } from '@/hooks/useEscapeToClose';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { Check, ChevronDown, MonitorSmartphone } from 'lucide-react';
+
+export interface RemoteHeaderDeviceOption {
+  deviceId: string;
+  deviceName: string;
+}
+
+interface RemoteDeviceSelectorProps {
+  devices: readonly RemoteHeaderDeviceOption[];
+  selectedDeviceId: string;
+  onChange: (deviceId: string) => void;
+}
+
+export function RemoteDeviceSelector({
+  devices,
+  selectedDeviceId,
+  onChange,
+}: RemoteDeviceSelectorProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
+
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
+      if (containerRef.current?.contains(target)) {
+        return;
+      }
+      setIsOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [isOpen]);
+
+  const normalizedDevices = useMemo(
+    () =>
+      devices.filter(
+        (device): device is RemoteHeaderDeviceOption =>
+          typeof device.deviceId === 'string' &&
+          device.deviceId.trim().length > 0 &&
+          typeof device.deviceName === 'string' &&
+          device.deviceName.trim().length > 0
+      ),
+    [devices]
+  );
+
+  const selectedDevice =
+    normalizedDevices.find(device => device.deviceId === selectedDeviceId) ?? normalizedDevices[0];
+
+  if (!selectedDevice) {
+    return null;
+  }
+
+  const isSingleton = normalizedDevices.length <= 1;
+
+  return (
+    <div ref={containerRef} className="relative w-full max-w-[14rem] shrink-0">
+      <button
+        type="button"
+        onClick={() => {
+          if (isSingleton) {
+            return;
+          }
+          setIsOpen(current => !current);
+        }}
+        disabled={isSingleton}
+        className="flex w-full items-center gap-2 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.16))] px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] transition hover:border-white/16 hover:bg-[linear-gradient(135deg,rgba(15,23,42,0.34),rgba(15,23,42,0.22))] focus:outline-none focus-visible:border-sky-300/30 focus-visible:ring-1 focus-visible:ring-sky-300/20"
+        aria-haspopup="dialog"
+        aria-expanded={isSingleton ? false : isOpen}
+        aria-label="Select desktop device"
+      >
+        <MonitorSmartphone className="h-[18px] w-[18px] shrink-0 text-white" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-400">
+            Device
+          </span>
+          <span className="block truncate text-[11px] font-semibold leading-[1.2] text-slate-100">
+            {selectedDevice.deviceName}
+          </span>
+        </span>
+        {!isSingleton ? (
+          <ChevronDown
+            size={15}
+            className={`shrink-0 text-sky-300 transition ${isOpen ? 'rotate-180' : ''}`}
+          />
+        ) : null}
+      </button>
+
+      {isOpen && !isSingleton ? (
+        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
+          <div className="pointer-events-none absolute inset-x-4 top-0 h-16 rounded-full bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.16),transparent_68%)]" />
+          <div className="relative px-2 pb-2 pt-1">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
+              Devices
+            </div>
+            <p className="mt-2 text-[11px] leading-4 text-slate-300/72">
+              Choose which desktop device backs this workspace session.
+            </p>
+          </div>
+          <div className="relative max-h-[24rem] overflow-y-auto pr-1">
+            <div className="space-y-1">
+              {normalizedDevices.map(device => {
+                const isSelected = device.deviceId === selectedDevice.deviceId;
+                return (
+                  <button
+                    key={device.deviceId}
+                    type="button"
+                    onClick={() => {
+                      onChange(device.deviceId);
+                      setIsOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-[18px] border px-3 py-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition ${
+                      isSelected
+                        ? 'border-sky-300/22 bg-[linear-gradient(135deg,rgba(56,189,248,0.14),rgba(59,130,246,0.1),rgba(15,23,42,0.24))] shadow-[0_12px_28px_-24px_rgba(56,189,248,0.7),inset_0_1px_0_rgba(255,255,255,0.08)]'
+                        : 'border-white/[0.05] bg-white/[0.035] hover:border-white/10 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <MonitorSmartphone className="h-5 w-5 shrink-0 text-slate-100" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200/70">
+                        Device
+                      </span>
+                      <span className="block truncate text-[13px] font-semibold text-slate-50">
+                        {device.deviceName}
+                      </span>
+                    </span>
+                    {isSelected ? <Check size={16} className="shrink-0 text-sky-200" /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

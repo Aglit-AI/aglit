@@ -35,6 +35,7 @@ import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
 } from '../live-stream/webRtcLiveStreamState';
+import { isScopedRemoteChat } from '../live-stream/webRtcLiveStreamShared';
 import { getWorkspaceScopedPublicAuthHeaders } from '../live-stream/useWebRtcLiveStreamViewerHelpers';
 
 import {
@@ -58,7 +59,7 @@ export {
   resolvePendingStreamActivation,
 } from './useLiveStreamUIHelpers';
 
-const PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS = 15_000;
+const PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS = 8_000;
 
 interface UseLiveStreamUIOptions {
   initialActiveStreamId?: string | null;
@@ -1117,6 +1118,7 @@ export function useLiveStreamUI({
       }
 
       try {
+        const shouldPersistDesktopFrames = isPublicLayout || isScopedRemoteChat();
         const result = await apiClient.call<{
           success?: boolean;
           error?: string;
@@ -1129,9 +1131,9 @@ export function useLiveStreamUI({
             : {}),
           body: {
             displayId: 1,
-            // Public remote chats need durable frame snapshots so the desktop pane
-            // can render immediately and still recover when WebRTC signaling lags.
-            streamTransport: isPublicLayout ? 'frames' : 'webrtc',
+            // Scoped remote layouts also need durable frame snapshots because the
+            // browser-hosted WebRTC path mirrors persisted desktop frames.
+            streamTransport: shouldPersistDesktopFrames ? 'frames' : 'webrtc',
             reason,
             ...(!isPublicLayout && agentId ? { agentId } : {}),
           },
@@ -1357,14 +1359,33 @@ export function useLiveStreamUI({
           showInfo(streamMessages.desktopStreamDidNotStart);
         }, PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS);
         publicDesktopAutostartSessionRef.current = targetSessionId;
+        const optimisticStreamId = desktopStream?.streamId ?? 'display-1';
+        const now = Date.now();
+        const displayId = 1;
+        setPendingPublicPaneStream({
+          streamId: optimisticStreamId,
+          appId: WELL_KNOWN_APP_IDS.DESKTOP,
+          appName: desktopStream?.appName ?? 'Desktop',
+          appIcon: desktopStream?.appIcon ?? null,
+          windowId: String(displayId),
+          windowName: `Desktop #${displayId}`,
+          timestamp: now,
+          createdAt: now,
+          updatedAt: now,
+          status: 'running',
+          frames: [],
+          annotations: [],
+          sessionId: targetSessionId,
+          agentId: agentId ?? urlAgentId ?? 'root-agent',
+        });
+        setActiveStreamId(optimisticStreamId);
+        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, optimisticStreamId));
         const { started, streamId } = await startDesktopStream({
           targetSessionId,
           reason: 'UI: Open computer stream',
           announceErrors: true,
         });
         if (started && streamId) {
-          const now = Date.now();
-          const displayId = 1;
           setPendingPublicPaneStream({
             streamId,
             appId: WELL_KNOWN_APP_IDS.DESKTOP,

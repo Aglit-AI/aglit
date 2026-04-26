@@ -2215,14 +2215,6 @@ const getWorkspaceDynamicWorkspaceDeviceConfig = async (
   }
 };
 
-const isCompanyDynamicWorkspaceEnabled = async (env: Env, companyId: string): Promise<boolean> => {
-  const config = await getCompanyDynamicWorkspaceDeviceConfig(env, companyId);
-  if (config) {
-    return config.enabled && config.deviceMode === 'dynamic_vm';
-  }
-  return getManagedDeviceCompanies(env).has(companyId);
-};
-
 const getEffectiveDynamicWorkspaceDeviceConfig = async (
   env: Env,
   params: {
@@ -2399,10 +2391,10 @@ const createExperimentalWorkspaceHostRegistration = async (
 
 const createExperimentalWorkspaceOrchestrator = async (
   env: Env
-): {
+): Promise<{
   orchestrator: WorkspaceOrchestratorService;
   store: KvWorkspaceOrchestratorStore;
-} | null => {
+} | null> => {
   const host = await createExperimentalWorkspaceHostRegistration(env);
   if (!host) {
     return null;
@@ -2590,7 +2582,7 @@ const syncExperimentalPersistentWorkspaceDeviceRegistration = async (params: {
       tunnelUrl,
       enabled: true,
       registeredAt: params.workspace.createdAt,
-      lastSeen: params.workspace.lastSeen ?? params.workspace.updatedAt,
+      lastSeen: params.workspace.lastSeenAt ?? params.workspace.updatedAt,
       lastUpdated: params.workspace.updatedAt,
     },
     roleUsed: 'aglit_employee',
@@ -11861,9 +11853,13 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
       }));
     const persistentVmWorkspace =
       shouldUsePersistentVm && normalizedCompanyId
-        ? await (
+        ? ((await (
             await createExperimentalWorkspaceOrchestrator(c.env)
-          )?.store.getWorkspaceByAssignment(authenticatedUser.id, 'company', normalizedCompanyId)
+          )?.store.getWorkspaceByAssignment(
+            authenticatedUser.id,
+            'company',
+            normalizedCompanyId
+          )) ?? null)
         : null;
     const routingTarget =
       shouldUsePersistentVm && normalizedCompanyId

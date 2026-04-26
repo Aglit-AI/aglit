@@ -947,6 +947,153 @@ exit(1)
     }
   }
 
+  private getBrowserTypeForBundleId(bundleId?: string | null): OSABrowserType | undefined {
+    if (typeof bundleId !== 'string' || bundleId.trim().length === 0) {
+      return undefined;
+    }
+    const normalizedBundleId = bundleId.trim().toLowerCase();
+    const matched = (Object.entries(BROWSER_BUNDLE_IDS) as Array<[OSABrowserType, string]>).find(
+      ([, candidateBundleId]) => candidateBundleId.trim().toLowerCase() === normalizedBundleId
+    );
+    return matched?.[0];
+  }
+
+  async attachToOpenWindow(
+    sessionId: string,
+    options?: {
+      agentId?: string;
+      browserType?: OSABrowserType;
+      windowId?: string;
+    }
+  ): Promise<BrowserProviderSessionInfo | null> {
+    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (!normalizedSessionId) {
+      return null;
+    }
+
+    const requestedWindowId =
+      typeof options?.windowId === 'string' && options.windowId.trim().length > 0
+        ? options.windowId.trim()
+        : undefined;
+
+    let browserType = options?.browserType;
+    let targetWindowId = requestedWindowId;
+
+    if (!browserType) {
+      if (targetWindowId) {
+        const explicitWindow = await this.windowManager.getWindowById(targetWindowId, {
+          includeOffScreen: true,
+        });
+        browserType = this.getBrowserTypeForBundleId(explicitWindow?.appId);
+        if (typeof explicitWindow?.id === 'string' && explicitWindow.id.trim().length > 0) {
+          targetWindowId = explicitWindow.id.trim();
+        }
+      }
+
+      if (!browserType) {
+        const browserWindows = (await this.windowManager.enumerateWindows())
+          .map(windowInfo => ({
+            windowInfo,
+            browserType: this.getBrowserTypeForBundleId(windowInfo.appId),
+          }))
+          .filter(
+            (
+              entry
+            ): entry is {
+              windowInfo: Awaited<ReturnType<WindowManagementService['enumerateWindows']>>[number];
+              browserType: OSABrowserType;
+            } => Boolean(entry.browserType)
+          )
+          .sort((left, right) => {
+            if (left.windowInfo.isFrontmost !== right.windowInfo.isFrontmost) {
+              return left.windowInfo.isFrontmost ? -1 : 1;
+            }
+            if (left.windowInfo.isOnScreen !== right.windowInfo.isOnScreen) {
+              return left.windowInfo.isOnScreen ? -1 : 1;
+            }
+            return 0;
+          });
+        const preferredWindow = browserWindows[0];
+        if (!preferredWindow) {
+          return null;
+        }
+        browserType = preferredWindow.browserType;
+        targetWindowId =
+          typeof preferredWindow.windowInfo.id === 'string' &&
+          preferredWindow.windowInfo.id.trim().length > 0
+            ? preferredWindow.windowInfo.id.trim()
+            : targetWindowId;
+      }
+    }
+
+    const resolvedBrowserType = browserType ?? (await this.detectRunningBrowser());
+    let osaWindowId: number | null = null;
+
+    if (targetWindowId) {
+      const targetNumericId = this.parseWindowNumericId(targetWindowId);
+      if (targetNumericId !== null) {
+        const resolvedOsaWindowId = await this.resolveOsaWindowIdFromCgWindowNumber(
+          targetNumericId,
+          resolvedBrowserType
+        );
+        osaWindowId = resolvedOsaWindowId ?? null;
+      }
+    }
+
+    if (!osaWindowId) {
+      osaWindowId = await this.getFrontWindowId(resolvedBrowserType);
+    }
+
+    if (!osaWindowId) {
+      return null;
+    }
+
+    const bundleId = this.getBrowserBundleId(resolvedBrowserType);
+    const browserIdentity = await this.deriveWindowIdentity(
+      osaWindowId,
+      bundleId,
+      resolvedBrowserType
+    );
+    if (!browserIdentity) {
+      return null;
+    }
+
+    const session: DesktopAutomationBrowserSession = {
+      sessionId: normalizedSessionId,
+      windowId: browserIdentity,
+      agentId: options?.agentId ?? 'unknown',
+      browserType: resolvedBrowserType,
+      osaWindowId,
+      createdAt: new Date(),
+      lastActivity: Date.now(),
+      consoleLogs: [],
+      userActions: [],
+      networkLogs: [],
+    };
+
+    try {
+      const commands = BROWSER_COMMANDS[resolvedBrowserType];
+      session.currentUrl = await this.runAppleScript(commands.getUrl(osaWindowId));
+      session.currentTitle = await this.runAppleScript(commands.getTitle(osaWindowId));
+    } catch {
+      session.currentUrl = '';
+      session.currentTitle = '';
+    }
+
+    this.sessions.set(normalizedSessionId, session);
+
+    return {
+      sessionId: normalizedSessionId,
+      agentId: session.agentId,
+      windowId: session.windowId,
+      isActive: true,
+      url: session.currentUrl,
+      title: session.currentTitle,
+      browserType: session.browserType,
+      createdAt: session.createdAt,
+    };
+  }
+
   /**
    * Create a new session with a dedicated browser window
    */
@@ -1747,9 +1894,16 @@ for _ in 1...${clickCount} {
   private async listAppleScriptWindowIds(browserType: OSABrowserType): Promise<number[]> {
     const bundleId = this.getBrowserBundleId(browserType);
     const appName = this.getAppNameFromBundleId(bundleId);
-    const raw = await this.runAppleScript(
-      `tell application "${appName}" to get id of every window`
-    );
+    let raw = '';
+    try {
+      raw = await this.runAppleScript(`tell application "${appName}" to get id of every window`);
+    } catch (error) {
+      const frontWindowId = await this.getFrontWindowId(browserType);
+      if (!frontWindowId) {
+        return [];
+      }
+      return [frontWindowId];
+    }
     if (!raw || raw === 'missing value') {
       return [];
     }

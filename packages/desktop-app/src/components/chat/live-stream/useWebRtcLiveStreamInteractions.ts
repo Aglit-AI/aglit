@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { VisualFrame } from '@aglit-ai/types';
 
+import apiClient from '../../../api/api-client';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import { getTouchDistance } from './visualStreamTouchUtils';
@@ -160,6 +161,17 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       },
     },
+    directInputFallback: async payload => {
+      if (!sessionId) {
+        throw new Error('Missing sessionId for WebRTC input fallback');
+      }
+      await apiClient.call({
+        method: 'POST',
+        path: `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/input`,
+        ...(agentId ? { query: { agentId } } : {}),
+        body: payload,
+      });
+    },
   });
   const prefersBrowserViewportCoordinates =
     streamType === 'app' &&
@@ -252,132 +264,6 @@ export const useWebRtcLiveStreamInteractions = ({
       prev.visible || prev.pressed ? { ...prev, visible: false, pressed: false } : prev
     );
   }, []);
-
-  const updateLocalCursorOverlayFromTarget = useCallback(
-    (
-      target: { x: number; y: number } | null,
-      coordinateSystem: 'viewport' | 'window' | 'display' | 'screen',
-      options?: {
-        visible?: boolean;
-        pressed?: boolean;
-        pulse?: boolean;
-      }
-    ) => {
-      if (!target) {
-        return;
-      }
-      const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
-      const media = webRtcVideoRef.current ?? interactiveContainerRef.current?.querySelector('img');
-      const mediaRect = media?.getBoundingClientRect();
-      if (!containerRect || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
-        return;
-      }
-
-      const devicePixelRatio =
-        typeof currentFrame?.devicePixelRatio === 'number' && currentFrame.devicePixelRatio > 0
-          ? currentFrame.devicePixelRatio
-          : 1;
-      const resolveDimension = (value?: number | null, fallback?: number): number => {
-        if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-          return value;
-        }
-        if (typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0) {
-          return fallback;
-        }
-        return 0;
-      };
-
-      const naturalWidth =
-        (media instanceof HTMLVideoElement
-          ? media.videoWidth
-          : media instanceof HTMLImageElement
-            ? media.naturalWidth
-            : 0) ||
-        frameImageNaturalSize.width ||
-        currentFrame?.captureWidth ||
-        mediaRect.width;
-      const naturalHeight =
-        (media instanceof HTMLVideoElement
-          ? media.videoHeight
-          : media instanceof HTMLImageElement
-            ? media.naturalHeight
-            : 0) ||
-        frameImageNaturalSize.height ||
-        currentFrame?.captureHeight ||
-        mediaRect.height;
-
-      let normalizedX = 0;
-      let normalizedY = 0;
-
-      if (coordinateSystem === 'viewport') {
-        const viewportWidth = resolveDimension(
-          currentFrame?.viewportWidth,
-          naturalWidth / devicePixelRatio
-        );
-        const viewportHeight = resolveDimension(
-          currentFrame?.viewportHeight,
-          naturalHeight / devicePixelRatio
-        );
-        if (!viewportWidth || !viewportHeight) {
-          return;
-        }
-        normalizedX = target.x / viewportWidth;
-        normalizedY = target.y / viewportHeight;
-      } else if (coordinateSystem === 'window' || coordinateSystem === 'display') {
-        const surfaceWidth = resolveDimension(
-          currentFrame?.displayBounds?.width,
-          currentFrame?.viewportWidth ?? naturalWidth
-        );
-        const surfaceHeight = resolveDimension(
-          currentFrame?.displayBounds?.height,
-          currentFrame?.viewportHeight ?? naturalHeight
-        );
-        if (!surfaceWidth || !surfaceHeight) {
-          return;
-        }
-        normalizedX = target.x / surfaceWidth;
-        normalizedY = target.y / surfaceHeight;
-      } else {
-        const surfaceWidth = resolveDimension(currentFrame?.displayBounds?.width, naturalWidth);
-        const surfaceHeight = resolveDimension(currentFrame?.displayBounds?.height, naturalHeight);
-        const offsetX =
-          typeof currentFrame?.displayBounds?.x === 'number' &&
-          Number.isFinite(currentFrame.displayBounds.x)
-            ? currentFrame.displayBounds.x
-            : typeof currentFrame?.offsetX === 'number'
-              ? currentFrame.offsetX
-              : 0;
-        const offsetY =
-          typeof currentFrame?.displayBounds?.y === 'number' &&
-          Number.isFinite(currentFrame.displayBounds.y)
-            ? currentFrame.displayBounds.y
-            : typeof currentFrame?.offsetY === 'number'
-              ? currentFrame.offsetY
-              : 0;
-        if (!surfaceWidth || !surfaceHeight) {
-          return;
-        }
-        normalizedX = (target.x - offsetX) / surfaceWidth;
-        normalizedY = (target.y - offsetY) / surfaceHeight;
-      }
-
-      const nextX =
-        Math.min(Math.max(normalizedX, 0), 1) * mediaRect.width +
-        (mediaRect.left - containerRect.left);
-      const nextY =
-        Math.min(Math.max(normalizedY, 0), 1) * mediaRect.height +
-        (mediaRect.top - containerRect.top);
-
-      setLocalCursorOverlay(prev => ({
-        visible: options?.visible ?? true,
-        x: nextX,
-        y: nextY,
-        pressed: options?.pressed ?? prev.pressed,
-        pulseKey: options?.pulse ? prev.pulseKey + 1 : prev.pulseKey,
-      }));
-    },
-    [currentFrame, frameImageNaturalSize.height, frameImageNaturalSize.width, webRtcVideoRef]
-  );
 
   const updateHoverFocus = useCallback(
     (focused: boolean) => {
@@ -775,17 +661,10 @@ export const useWebRtcLiveStreamInteractions = ({
             );
           })()
         : false;
-      if (target) {
-        updateLocalCursorOverlayFromTarget(target, coordinateSystem, {
-          visible: stillInside,
-          pressed: false,
-        });
-      } else {
-        updateLocalCursorOverlay(event.clientX, event.clientY, {
-          visible: stillInside,
-          pressed: false,
-        });
-      }
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: stillInside,
+        pressed: false,
+      });
       if (releaseCursorPressTimerRef.current != null) {
         window.clearTimeout(releaseCursorPressTimerRef.current);
       }
@@ -832,7 +711,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!target) {
         return;
       }
-      updateLocalCursorOverlayFromTarget(target, coordinateSystem, { visible: true });
+      updateLocalCursorOverlay(event.clientX, event.clientY, { visible: true });
       if (pointerCaptureRef.current != null && pointerDragStartRef.current) {
         const deltaX = target.x - pointerDragStartRef.current.x;
         const deltaY = target.y - pointerDragStartRef.current.y;
@@ -868,7 +747,7 @@ export const useWebRtcLiveStreamInteractions = ({
       interaction,
       isInteractive,
       resolveInteractionPoints,
-      updateLocalCursorOverlayFromTarget,
+      updateLocalCursorOverlay,
       updateHoverFocus,
     ]
   );

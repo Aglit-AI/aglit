@@ -25,6 +25,7 @@ import {
 import { isInternalAdminEmail } from '../utils/internal-admin.js';
 import { verifyRemoteWorkerIdentity } from '../utils/remote-worker-identity.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
+import { loadChatResources } from '../routers/remote-access-chat-page-service.js';
 
 /**
  * Supported security modes for remote access endpoints.
@@ -88,6 +89,8 @@ const DEMO_ALLOWED_HOSTS = new Set([DEMO_DOMAIN_ROOT, 'localhost', '127.0.0.1', 
 const BEARER_PREFIX = 'bearer ';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
+const WORKER_API_KEY_IDENTITY_EMAIL = 'api-key@aglit.ai';
+const WORKSPACE_AGENT_TIMEOUT_MS = 1_500;
 type SignatureSource = 'header' | 'query' | null;
 interface SignatureInfo {
   nonce: string | null;
@@ -368,7 +371,13 @@ async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<st
 
   try {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    return await resolveManagedWorkspacePrimaryAgentId(storageManager, trimmedWorkspaceId);
+    return await Promise.race([
+      resolveManagedWorkspacePrimaryAgentId(storageManager, trimmedWorkspaceId),
+      new Promise<null>(resolve => {
+        const timer = setTimeout(() => resolve(null), WORKSPACE_AGENT_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
   } catch (error) {
     console.warn(
       `⚠️ [RemoteAccessSec] Failed to resolve primary assistant for workspace ${trimmedWorkspaceId}:`,
@@ -377,6 +386,53 @@ async function resolveWorkspaceReferenceAgentId(workspaceId: string): Promise<st
   }
 
   return null;
+}
+
+async function resolveInstalledAgentId(agentId: string): Promise<string | null> {
+  const trimmedAgentId = agentId.trim();
+  if (!trimmedAgentId) {
+    return null;
+  }
+
+  try {
+    const agentService = container.resolve<AgentManagementService>('AgentManagementService');
+    const directAgent = await agentService.getAgent(trimmedAgentId, {
+      skipProviderHydration: true,
+    });
+    if (directAgent?.id) {
+      return directAgent.id;
+    }
+
+    const allAgents = await agentService.getAllAgents(true);
+    const importMatch = allAgents.find(candidate => {
+      const importSourceAgentId =
+        typeof (candidate as { importSource?: { agentId?: unknown } }).importSource?.agentId ===
+          'string' &&
+        (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          .length > 0
+          ? (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          : null;
+      return importSourceAgentId === trimmedAgentId;
+    });
+    if (importMatch?.id) {
+      return importMatch.id;
+    }
+
+    const suffixMatch = allAgents.find(candidate => {
+      if (typeof candidate?.id !== 'string') {
+        return false;
+      }
+      const normalizedId = candidate.id.trim();
+      return normalizedId.length > 0 && normalizedId.endsWith(`-${trimmedAgentId}`);
+    });
+    return suffixMatch?.id ?? null;
+  } catch (error) {
+    console.warn(
+      `⚠️ [RemoteAccessSec] Failed to resolve installed agent alias for ${agentId}:`,
+      error
+    );
+    return null;
+  }
 }
 
 async function resolveWorkspaceAgentFromApiKey(
@@ -405,7 +461,19 @@ async function resolveWorkspaceAgentFromApiKey(
       return null;
     }
 
-    const agentId = await resolveWorkspaceReferenceAgentId(workspaceId);
+    const primaryAssistantAgentId =
+      typeof (aglitAccess as { primaryAssistantAgentId?: unknown })?.primaryAssistantAgentId ===
+        'string' &&
+      (aglitAccess as { primaryAssistantAgentId?: string }).primaryAssistantAgentId!.trim().length >
+        0
+        ? (aglitAccess as { primaryAssistantAgentId: string }).primaryAssistantAgentId.trim()
+        : null;
+    const workspaceResolvedAgentId = await resolveWorkspaceReferenceAgentId(workspaceId);
+    const installedPrimaryAssistantAgentId = primaryAssistantAgentId
+      ? await resolveInstalledAgentId(primaryAssistantAgentId)
+      : null;
+    const agentId =
+      workspaceResolvedAgentId || installedPrimaryAssistantAgentId || primaryAssistantAgentId;
     if (!agentId) {
       return null;
     }
@@ -537,7 +605,14 @@ async function getCachedAgentConfig(agentId: string): Promise<any> {
 
   // Fetch fresh config
   const agentService = container.resolve<AgentManagementService>('AgentManagementService');
-  const agent = await agentService.getAgent(agentId);
+  const timeoutMs = 2_000;
+  const timeoutPromise = new Promise<null>(resolve => {
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    timer.unref?.();
+  });
+  const agent = await Promise.race([agentService.getAgent(agentId), timeoutPromise]).catch(
+    () => null
+  );
 
   // Update cache
   if (agent) {
@@ -636,7 +711,12 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         typeof req.params?.agentId === 'string' && req.params.agentId.trim().length > 0
           ? req.params.agentId.trim()
           : null;
-      if (mode === 'remote-chat' && requestedWorkspaceId) {
+      if (
+        mode === 'remote-chat' &&
+        requestedWorkspaceId &&
+        !explicitQueryAgentId &&
+        !explicitParamAgentId
+      ) {
         resolvedWorkspaceAgentId = await resolveWorkspaceReferenceAgentId(requestedWorkspaceId);
       }
 
@@ -815,8 +895,50 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         agentId && isHomePersonalizationSessionAssetRequest(req, agentId, mode);
 
       // Step 2: Get agent config (with caching)
-      const agent =
+      let agent =
         agentId && !isHomePersonalizationAssetScope ? await getCachedAgentConfig(agentId) : null;
+
+      if (
+        agentId &&
+        !agent &&
+        !isHomePersonalizationAssetScope &&
+        mode === 'remote-chat' &&
+        requestedWorkspaceId
+      ) {
+        try {
+          const workspaceResources = await loadChatResources(agentId);
+          if (workspaceResources?.fullAgentConfig) {
+            agent = workspaceResources.fullAgentConfig;
+            agentConfigCache.set(agentId, { agent, timestamp: Date.now() });
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Using workspace-loaded agent config for ${agentId}`
+            );
+          }
+        } catch (workspaceAgentError) {
+          console.warn(
+            `⚠️ [RemoteAccessSec] [${requestId}] Failed workspace agent fallback for ${agentId}:`,
+            workspaceAgentError
+          );
+        }
+      }
+
+      if (
+        agentId &&
+        !agent &&
+        !isHomePersonalizationAssetScope &&
+        mode === 'remote-chat' &&
+        requestedWorkspaceId
+      ) {
+        agent = {
+          id: agentId,
+          name: agentId,
+          remotePublicChatEnabled: true,
+          remoteMcpEnabled: false,
+        };
+        console.log(
+          `✅ [RemoteAccessSec] [${requestId}] Using synthetic workspace agent gate for ${agentId}`
+        );
+      }
 
       if (agentId && !agent && !isHomePersonalizationAssetScope) {
         console.warn(`⚠️ [RemoteAccessSec] [${requestId}] Agent not found: ${agentId}`);
@@ -1254,6 +1376,29 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         resolvedAgentId: string,
         providedApiKey: string
       ): Promise<boolean> => {
+        if (
+          mode === 'remote-chat' &&
+          requestedWorkspaceId &&
+          (req.headers['x-aglit-auth-mode'] as string | undefined) === 'api_key'
+        ) {
+          const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
+            email: WORKER_API_KEY_IDENTITY_EMAIL,
+            userId: null,
+            authMode: 'api_key',
+          });
+          if (workerIdentityVerification.ok) {
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Trusting signed worker API-key validation for workspace ${requestedWorkspaceId}`
+            );
+            return true;
+          }
+          if (workerIdentityVerification.code !== 'REMOTE_WORKER_IDENTITY_MISSING') {
+            console.warn(
+              `⚠️ [RemoteAccessSec] [${requestId}] Invalid API-key worker identity for workspace ${requestedWorkspaceId}; falling back to direct API-key validation: ${workerIdentityVerification.message}`
+            );
+          }
+        }
+
         const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
         if (mode !== 'remote-chat') {
           return apiKeyService.validateApiKey(resolvedAgentId, providedApiKey);

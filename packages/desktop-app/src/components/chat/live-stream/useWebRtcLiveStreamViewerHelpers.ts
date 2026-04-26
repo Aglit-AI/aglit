@@ -1,5 +1,7 @@
 import { getPublicChatAuthSessionId, getPublicRuntimeApiKey } from '../../../config/api';
 
+export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
+
 export type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
   allowFrameFallback: boolean;
@@ -58,6 +60,16 @@ export const getWorkspaceScopedPublicAuthHeaders = (): Record<string, string> | 
     'x-api-key': apiKey,
     'x-aglit-public-chat-session': publicChatSessionId,
   };
+};
+
+export const getWebRtcViewerStopDelay = (reason: string): number => {
+  switch (reason) {
+    case 'viewer-disabled':
+    case 'viewer-target-cleared':
+      return WEBRTC_IDLE_STOP_GRACE_MS;
+    default:
+      return 0;
+  }
 };
 
 type StartFrameFallbackOptions = {

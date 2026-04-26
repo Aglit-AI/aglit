@@ -2,7 +2,8 @@ import { typedApi } from '@/api/desktop-api';
 import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
-import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
+import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
+import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
@@ -61,6 +62,7 @@ import {
 import {
   ChevronLeft,
   ChevronRight,
+  Info,
   ListTodo,
   Loader2,
   RefreshCw,
@@ -744,7 +746,19 @@ const mergeSampledPhotoLists = (
   return merged.slice(0, 40);
 };
 
-export const NewChatPage = React.memo(function NewChatPage() {
+interface NewChatPageProps {
+  remoteHeaderDevices?: readonly RemoteHeaderDeviceOption[];
+  remoteHeaderSelectedDeviceId?: string | null;
+  onSelectRemoteHeaderDevice?: ((deviceId: string) => void) | null;
+  onSelectRemoteHeaderWorkspace?: ((workspaceId: string) => void) | null;
+}
+
+export const NewChatPage = React.memo(function NewChatPage({
+  remoteHeaderDevices = [],
+  remoteHeaderSelectedDeviceId = null,
+  onSelectRemoteHeaderDevice = null,
+  onSelectRemoteHeaderWorkspace = null,
+}: NewChatPageProps) {
   const { error: showError, success: showSuccess } = useToast();
   const shouldStreamActiveChats = React.useMemo(() => {
     if (typeof window === 'undefined') {
@@ -780,6 +794,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
+  const remoteHeaderWorkspaces = React.useMemo(
+    () =>
+      isRemoteScopedLocation()
+        ? workspaces.filter(workspace => workspace.kind !== 'default')
+        : workspaces,
+    [workspaces]
+  );
+  const selectedRemoteHeaderWorkspaceId = React.useMemo(() => {
+    const matchingWorkspace = remoteHeaderWorkspaces.find(
+      workspace => workspace.id === selectedWorkspace.id
+    );
+    return matchingWorkspace?.id ?? remoteHeaderWorkspaces[0]?.id ?? selectedWorkspace.id;
+  }, [remoteHeaderWorkspaces, selectedWorkspace.id]);
+  const showRemoteHeaderInfoTooltip = isRemoteScopedLocation();
   const shouldLoadPersonalTasks = !isRemoteScopedLocation() && selectedWorkspace.kind === 'default';
   const { data: tasks = [] } = useTasks({ enabled: shouldLoadPersonalTasks });
   const runTaskMutation = useRunTask();
@@ -2852,15 +2880,69 @@ export const NewChatPage = React.memo(function NewChatPage() {
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
       <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
-        {canShowWorkspaceSelector ? (
-          <div className="mb-3 flex items-center justify-end">
-            <WorkspaceSelector
-              workspaces={workspaces}
-              selectedId={selectedWorkspace.id}
-              onChange={setSelectedWorkspaceId}
-              onRefresh={refreshWorkspaces}
-              refreshing={refreshingWorkspaces}
-            />
+        {remoteHeaderSelectedDeviceId ||
+        remoteHeaderWorkspaces.length > 0 ||
+        (isRemoteScopedLocation() && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ? (
+          <div className="mb-3 flex items-center justify-end gap-3">
+            {((remoteHeaderSelectedDeviceId && remoteHeaderDevices.length > 0) ||
+              ((canShowWorkspaceSelector || remoteHeaderWorkspaces.length > 0) &&
+                selectedRemoteHeaderWorkspaceId)) &&
+            remoteHeaderSelectedDeviceId &&
+            selectedRemoteHeaderWorkspaceId ? (
+              <RemoteWorkspaceDeviceSelector
+                devices={remoteHeaderDevices}
+                selectedDeviceId={remoteHeaderSelectedDeviceId}
+                onSelectDevice={deviceId => {
+                  onSelectRemoteHeaderDevice?.(deviceId);
+                }}
+                workspaces={remoteHeaderWorkspaces}
+                selectedWorkspaceId={selectedRemoteHeaderWorkspaceId}
+                onSelectWorkspace={workspaceId => {
+                  const nextWorkspace = remoteHeaderWorkspaces.find(
+                    workspace => workspace.id === workspaceId
+                  );
+                  if (
+                    isRemoteScopedLocation() &&
+                    nextWorkspace?.workspaceId &&
+                    onSelectRemoteHeaderWorkspace
+                  ) {
+                    onSelectRemoteHeaderWorkspace(nextWorkspace.workspaceId);
+                    return;
+                  }
+                  setSelectedWorkspaceId(workspaceId);
+                }}
+                onRefresh={refreshWorkspaces}
+                refreshing={refreshingWorkspaces}
+              />
+            ) : null}
+            {showRemoteHeaderInfoTooltip ? (
+              <details className="relative shrink-0">
+                <summary
+                  aria-label="Show remote workspace details"
+                  className={
+                    NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME +
+                    ' list-none [&::-webkit-details-marker]:hidden'
+                  }
+                >
+                  <Info className="h-4 w-4" />
+                </summary>
+                <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-slate-800/90 bg-slate-950/96 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] backdrop-blur-xl">
+                  <p>
+                    You are on a shared demo device. Do not enter sensitive info on the demo device.
+                  </p>
+                  <p className="mt-1.5">
+                    You can also share docs or email{' '}
+                    <a
+                      href="mailto:lucas@aglit.ai"
+                      className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
+                    >
+                      lucas@aglit.ai
+                    </a>{' '}
+                    if you have attachments or need to share resources.
+                  </p>
+                </div>
+              </details>
+            ) : null}
           </div>
         ) : null}
 

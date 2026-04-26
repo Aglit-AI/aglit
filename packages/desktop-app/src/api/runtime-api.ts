@@ -345,11 +345,21 @@ export interface HomePersonalizationResponse {
 export interface AuthCheckResponse {
   authenticated: boolean;
   requiresApiKey?: boolean;
+  requiresEmail?: boolean;
+  authMode?: 'api_key' | 'email';
+  authenticatedEmail?: string;
   sessionId?: string;
   cryptoEnabled?: boolean;
   keyHint?: string;
   sessionOwnerSessionId?: string;
   sessionOwnerToken?: string;
+  deviceId?: string;
+  deviceName?: string;
+  availableDevices?: Array<{
+    deviceId: string;
+    deviceName?: string;
+  }>;
+  aglitAccess?: Record<string, unknown> | null;
   error?: string;
 }
 

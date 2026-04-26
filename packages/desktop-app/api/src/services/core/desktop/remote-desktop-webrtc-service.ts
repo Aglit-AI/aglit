@@ -39,9 +39,11 @@ interface RemoteDesktopWebRtcSession {
   events: RemoteDesktopWebRtcSignalEvent[];
 }
 
-// Keep stale sessions short-lived so abandoned remote viewers do not leave
-// capture loops running indefinitely.
-const SESSION_TTL_MS = 90 * 1000;
+// Keep sessions alive long enough for slow host startup, transient polling
+// gaps, and remote-task idle periods without tearing down active viewers.
+// The desktop host/viewer both heartbeat through getEventsSince(), so truly
+// abandoned sessions will still age out.
+const SESSION_TTL_MS = 10 * 60 * 1000;
 const SESSION_CREATE_DEDUPE_WINDOW_MS = 5 * 1000;
 const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
 

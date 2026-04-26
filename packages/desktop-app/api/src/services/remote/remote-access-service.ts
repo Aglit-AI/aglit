@@ -488,6 +488,8 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessRegistrationAt: number | null = null;
   private userRemoteAccessMonitorRunning = false;
   private userRemoteAccessFailureCount = 0;
+  private userRemoteAccessPendingReachabilityVerification = false;
+  private userRemoteAccessPendingVerificationTimer: NodeJS.Timeout | null = null;
   private userTunnelCooldownUntil: number | null = null;
   private userRemoteAccessTunnelStartupPromise: Promise<TunnelInfo> | null = null;
 
@@ -1062,8 +1064,58 @@ export class RemoteAccessService extends EventEmitter {
               });
           }
         }
+
+        if (this.userRemoteAccessUserId && !this.userRemoteAccessMonitorRunning) {
+          this.log('🔄 [RemoteAccess] Triggering immediate user tunnel check after gateway ready');
+          void this.monitorUserRemoteAccessTunnel().catch(error => {
+            console.error(
+              '❌ [UserRemoteAccess] Deferred monitor failed after gateway ready:',
+              error
+            );
+          });
+        }
+
+        this.schedulePendingUserTunnelVerification();
       }
     }
+  }
+
+  private clearPendingUserTunnelVerification(): void {
+    if (this.userRemoteAccessPendingVerificationTimer) {
+      clearTimeout(this.userRemoteAccessPendingVerificationTimer);
+      this.userRemoteAccessPendingVerificationTimer = null;
+    }
+  }
+
+  private schedulePendingUserTunnelVerification(): void {
+    if (!this.userRemoteAccessPendingReachabilityVerification) {
+      this.clearPendingUserTunnelVerification();
+      return;
+    }
+
+    if (this.userRemoteAccessPendingVerificationTimer) {
+      return;
+    }
+
+    this.userRemoteAccessPendingVerificationTimer = setTimeout(() => {
+      this.userRemoteAccessPendingVerificationTimer = null;
+
+      if (!this.userRemoteAccessPendingReachabilityVerification) {
+        return;
+      }
+
+      if (!this.remoteGatewayReady) {
+        this.schedulePendingUserTunnelVerification();
+        return;
+      }
+
+      if (!this.userRemoteAccessMonitorRunning) {
+        void this.monitorUserRemoteAccessTunnel().catch(error => {
+          console.error('❌ [UserRemoteAccess] Pending verification monitor failed:', error);
+        });
+      }
+    }, 2000);
+    this.userRemoteAccessPendingVerificationTimer.unref?.();
   }
 
   public isRemoteGatewayReady(): boolean {
@@ -4676,6 +4728,33 @@ export class RemoteAccessService extends EventEmitter {
                 mapping.updatedAt = new Date().toISOString();
                 await this.saveMapping(mapping);
               }
+              const sharedTunnelUrl = this.userRemoteAccessTunnel?.info?.url;
+              if (sharedTunnelUrl) {
+                try {
+                  const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
+                  const registrationResult = await this.registerAgentWithCloudflare(
+                    mapping.agentId,
+                    appRSAKeypair,
+                    sharedTunnelUrl
+                  );
+                  if (registrationResult.success) {
+                    mapping.isActive = true;
+                    mapping.updatedAt = new Date().toISOString();
+                    await this.saveMapping(mapping);
+                    verboseLog(
+                      `✅ [RemoteAccess] Re-registered recovered shared-tunnel agent ${mapping.agentId}`
+                    );
+                  } else {
+                    verboseLog(
+                      `⚠️ [RemoteAccess] Failed to re-register recovered shared-tunnel agent ${mapping.agentId}: ${registrationResult.error}`
+                    );
+                  }
+                } catch (error) {
+                  verboseLog(
+                    `⚠️ [RemoteAccess] Error re-registering recovered shared-tunnel agent ${mapping.agentId}: ${error instanceof Error ? error.message : error}`
+                  );
+                }
+              }
               verboseLog(
                 `🔄 [RemoteAccess] Using shared user tunnel for recovered agent ${mapping.agentId}`
               );
@@ -4898,6 +4977,46 @@ export class RemoteAccessService extends EventEmitter {
         `⚠️ [RemoteAccess] Failed to persist user tunnel state for ${userId}:`,
         error instanceof Error ? error.message : error
       );
+    }
+  }
+
+  private async reconcileSharedTunnelMappings(sharedTunnelUrl: string): Promise<void> {
+    const mappings = await this.readMappings();
+    const relevantMappings = mappings.filter(
+      mapping =>
+        mapping.enabled &&
+        this.mappingNeedsRemoteTunnel(mapping) &&
+        !this.requiresDedicatedAgentTunnel(mapping)
+    );
+
+    if (relevantMappings.length === 0) {
+      return;
+    }
+
+    const appRSAKeypair = await this.getOrGenerateAppRSAKeypair();
+    for (const mapping of relevantMappings) {
+      try {
+        const registrationResult = await this.registerAgentWithCloudflare(
+          mapping.agentId,
+          appRSAKeypair,
+          sharedTunnelUrl
+        );
+        if (!registrationResult.success) {
+          verboseLog(
+            `⚠️ [RemoteAccess] Failed shared-tunnel reconciliation for ${mapping.agentId}: ${registrationResult.error}`
+          );
+          continue;
+        }
+        if (!mapping.isActive) {
+          mapping.isActive = true;
+          mapping.updatedAt = new Date().toISOString();
+          await this.saveMapping(mapping);
+        }
+      } catch (error) {
+        verboseLog(
+          `⚠️ [RemoteAccess] Error reconciling shared-tunnel mapping ${mapping.agentId}: ${error instanceof Error ? error.message : error}`
+        );
+      }
     }
   }
 
@@ -5786,14 +5905,20 @@ export class RemoteAccessService extends EventEmitter {
           this.userRemoteAccessTunnel?.info?.url &&
           this.normalizeTunnelHostname(this.userRemoteAccessTunnel.info.url);
         if (currentUrl === hostname && this.userRemoteAccessTunnel?.info?.lastHeartbeat) {
-          const lastHeartbeatTime = new Date(
-            this.userRemoteAccessTunnel.info.lastHeartbeat
-          ).getTime();
-          const timeSinceHeartbeat = Date.now() - lastHeartbeatTime;
-          skipNetworkCheck = timeSinceHeartbeat < HEALTH_CHECK_INTERVAL_MS;
-          if (skipNetworkCheck) {
+          if (!this.userRemoteAccessPendingReachabilityVerification) {
+            const lastHeartbeatTime = new Date(
+              this.userRemoteAccessTunnel.info.lastHeartbeat
+            ).getTime();
+            const timeSinceHeartbeat = Date.now() - lastHeartbeatTime;
+            skipNetworkCheck = timeSinceHeartbeat < HEALTH_CHECK_INTERVAL_MS;
+            if (skipNetworkCheck) {
+              verboseLog(
+                `🔁 [Reachability] Reusing ${this.tunnelProviderLabel()} tunnel ${hostname} (verified ${Math.round(timeSinceHeartbeat / 1000)}s ago)`
+              );
+            }
+          } else {
             verboseLog(
-              `🔁 [Reachability] Reusing ${this.tunnelProviderLabel()} tunnel ${hostname} (verified ${Math.round(timeSinceHeartbeat / 1000)}s ago)`
+              `🔍 [Reachability] Pending verification for restored user tunnel ${hostname}; forcing network health check`
             );
           }
         }
@@ -5953,12 +6078,15 @@ export class RemoteAccessService extends EventEmitter {
     // If the cloudflared process is not running, we MUST verify reachability
     // We cannot blindly trust a stored URL without an active process
     let reachable = false;
+    let deferredReachabilityVerification = false;
     if (processIsRunning) {
       // Process is running, check reachability if gateway is ready
       if (!this.remoteGatewayReady) {
         verboseLog(
           `⏳ [UserRemoteAccess] Gateway initializing; trusting running tunnel process ${storedState.pid}`
         );
+        deferredReachabilityVerification = true;
+        this.userRemoteAccessPendingReachabilityVerification = true;
         reachable = true;
       } else {
         reachable = await this.checkTunnelReachability(
@@ -5978,6 +6106,8 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     if (!reachable) {
+      this.userRemoteAccessPendingReachabilityVerification = false;
+      this.clearPendingUserTunnelVerification();
       if (storedState.pid) {
         try {
           process.kill(storedState.pid, 'SIGTERM');
@@ -6010,6 +6140,8 @@ export class RemoteAccessService extends EventEmitter {
     };
 
     this.userTunnelCooldownUntil = Date.now() + 60000;
+    this.userRemoteAccessPendingReachabilityVerification = deferredReachabilityVerification;
+    this.schedulePendingUserTunnelVerification();
     verboseLog('⏳ [UserRemoteAccess] Warming restored tunnel; skipping restarts for 30s');
 
     await this.saveUserTunnelState(userId, {
@@ -6174,6 +6306,8 @@ export class RemoteAccessService extends EventEmitter {
           this.recentlyCreatedTunnels.delete(tunnelProcess.pid);
         }
 
+        this.userRemoteAccessPendingReachabilityVerification = false;
+        this.clearPendingUserTunnelVerification();
         if (normalizedUserId) {
           void this.saveUserTunnelState(normalizedUserId, {
             tunnelUrl: tunnelInfo.url,
@@ -6307,6 +6441,7 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     this.userRemoteAccessTunnel = null;
+    this.clearPendingUserTunnelVerification();
   }
 
   /**
@@ -6447,6 +6582,8 @@ export class RemoteAccessService extends EventEmitter {
               );
               if (reachable) {
                 this.userRemoteAccessFailureCount = 0;
+                this.userRemoteAccessPendingReachabilityVerification = false;
+                this.clearPendingUserTunnelVerification();
                 tunnelEntry.info.lastHeartbeat = new Date().toISOString();
                 needsNewTunnel = false;
                 if (tunnelEntry.info.url) {
@@ -6459,23 +6596,26 @@ export class RemoteAccessService extends EventEmitter {
                   });
                 }
               } else {
-                this.userRemoteAccessFailureCount += 1;
-                const attempt = this.userRemoteAccessFailureCount;
-                const threshold = 3;
-                if (attempt < threshold) {
+                if (this.userRemoteAccessPendingReachabilityVerification) {
                   console.warn(
-                    `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable (attempt ${attempt}/${threshold}); will retry on next heartbeat`
+                    `❌ [UserRemoteAccess] Restored tunnel ${tunnelUrl} failed first post-ready reachability check; replacing immediately`
                   );
-                  this.userRemoteAccessMonitorRunning = false;
-                  return;
+                  this.userRemoteAccessFailureCount = 0;
+                  this.userRemoteAccessPendingReachabilityVerification = false;
+                  this.clearPendingUserTunnelVerification();
+                  await this.cleanupUserRemoteAccessTunnel();
+                  needsNewTunnel = true;
+                } else {
+                  this.userRemoteAccessFailureCount += 1;
+                  const attempt = this.userRemoteAccessFailureCount;
+                  console.warn(
+                    `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable on health check (attempt ${attempt}); replacing immediately`
+                  );
+                  this.userRemoteAccessFailureCount = 0;
+                  await this.cleanupUserRemoteAccessTunnel();
+                  this.setUserTunnelCooldown(60 * 1000);
+                  needsNewTunnel = true;
                 }
-                console.warn(
-                  `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable after ${attempt} attempts`
-                );
-                this.userRemoteAccessFailureCount = 0;
-                await this.cleanupUserRemoteAccessTunnel();
-                this.setUserTunnelCooldown(60 * 1000);
-                needsNewTunnel = true;
               }
             }
           }
@@ -6525,6 +6665,7 @@ export class RemoteAccessService extends EventEmitter {
       if (shouldRegister) {
         await this.registerUserRemoteAccessWithAPI(userId, tunnelUrl);
       }
+      await this.reconcileSharedTunnelMappings(tunnelUrl);
     } catch (error) {
       console.error('❌ [UserRemoteAccess] Heartbeat error:', error);
       if (this.isRateLimitedError(error)) {

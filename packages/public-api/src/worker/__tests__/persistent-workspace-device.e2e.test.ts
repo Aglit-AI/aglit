@@ -195,6 +195,7 @@ describe('persistent workspace device flow', () => {
   const executionCtx = {
     waitUntil: () => undefined,
     passThroughOnException: () => undefined,
+    props: {},
   };
 
   beforeEach(() => {

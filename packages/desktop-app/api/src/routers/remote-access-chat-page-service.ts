@@ -19,6 +19,7 @@ import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import type { SystemSettings } from '../services/system-settings-service.js';
 import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service.js';
+import { resolveAgentProviderSettings } from '../services/agent/agent-provider-settings.js';
 
 const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
@@ -38,6 +39,53 @@ async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
     return (payload as any)?.agent ?? payload ?? null;
   } catch (error) {
     console.error(`❌ [RemoteChatPage] Error fetching agent ${agentId} from main API:`, error);
+    return null;
+  }
+}
+
+async function resolveInstalledAgent(agentId: string): Promise<any | null> {
+  const trimmedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
+  if (!trimmedAgentId) {
+    return null;
+  }
+
+  try {
+    const agentService = container.resolve<AgentManagementService>('AgentManagementService');
+    const directAgent = await agentService.getAgent(trimmedAgentId, {
+      skipProviderHydration: true,
+    });
+    if (directAgent) {
+      return directAgent;
+    }
+
+    const allAgents = await agentService.getAllAgents(true);
+    const importMatch = allAgents.find(candidate => {
+      const importSourceAgentId =
+        typeof (candidate as { importSource?: { agentId?: unknown } }).importSource?.agentId ===
+          'string' &&
+        (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          .length > 0
+          ? (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          : null;
+      return importSourceAgentId === trimmedAgentId;
+    });
+    if (importMatch) {
+      return importMatch;
+    }
+
+    const suffixMatch = allAgents.find(candidate => {
+      if (typeof candidate?.id !== 'string') {
+        return false;
+      }
+      const normalizedId = candidate.id.trim();
+      return normalizedId.length > 0 && normalizedId.endsWith(`-${trimmedAgentId}`);
+    });
+    return suffixMatch ?? null;
+  } catch (error) {
+    console.warn(
+      `⚠️ [RemoteChatPage] Failed to resolve installed agent alias for ${agentId}:`,
+      error
+    );
     return null;
   }
 }
@@ -149,8 +197,9 @@ const applySystemDefaultsToAgent = (
   const systemProvider = normalizeSetting(systemSettings?.providerSettings?.chatProvider);
   const systemModel = normalizeSetting(systemSettings?.providerSettings?.chatModel);
 
-  const currentProvider = normalizeSetting(agent.providerSettings?.chatProvider);
-  const currentModel = normalizeSetting(agent.providerSettings?.chatModel);
+  const resolvedAgentProviderSettings = resolveAgentProviderSettings(agent);
+  const currentProvider = normalizeSetting(resolvedAgentProviderSettings.chatProvider);
+  const currentModel = normalizeSetting(resolvedAgentProviderSettings.chatModel);
 
   const needsProvider =
     systemProvider && (!currentProvider || currentProvider.toLowerCase() === 'system');
@@ -288,15 +337,43 @@ export async function loadChatResources(agentId: string): Promise<ChatResources>
   const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
   const agentService = container.resolve<AgentManagementService>('AgentManagementService');
 
-  const [chatConfigRaw, fullAgentConfig] = await Promise.all([
-    remoteAccessService.getChatConfig(agentId),
-    (async () => {
-      const agent = await agentService.getAgent(agentId);
+  const fallbackAgentConfig = {
+    id: agentId,
+    name: agentId,
+    remotePublicChatEnabled: true,
+  };
+
+  const resolveAgentWithTimeout = async (): Promise<any> => {
+    const timeoutMs = 2_000;
+    const timeoutPromise = new Promise<null>(resolve => {
+      const timer = setTimeout(() => resolve(null), timeoutMs);
+      timer.unref?.();
+    });
+
+    try {
+      const agent = await Promise.race([agentService.getAgent(agentId), timeoutPromise]);
       if (agent) {
         return agent;
       }
-      return fetchAgentFromMainServer(agentId);
-    })(),
+    } catch {
+      // Fall through to other resolution paths.
+    }
+
+    try {
+      const installedAgent = await resolveInstalledAgent(agentId);
+      if (installedAgent) {
+        return installedAgent;
+      }
+
+      return await fetchAgentFromMainServer(agentId);
+    } catch {
+      return fallbackAgentConfig;
+    }
+  };
+
+  const [chatConfigRaw, fullAgentConfig] = await Promise.all([
+    remoteAccessService.getChatConfig(agentId),
+    resolveAgentWithTimeout(),
   ]);
 
   const chatConfig = chatConfigRaw ? { ...chatConfigRaw } : null;

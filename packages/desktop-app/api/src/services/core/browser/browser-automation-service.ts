@@ -3546,6 +3546,49 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
   }
 
+  async attachToOpenBrowserWindowForAgent(options: {
+    agentId: string;
+    sessionId?: string;
+    windowId?: string;
+    browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+    browserProfileId?: string;
+  }): Promise<{
+    sessionId: string;
+    windowId: string;
+    runtime: BrowserRuntimeVariant;
+  } | null> {
+    const agentId = typeof options.agentId === 'string' ? options.agentId.trim() : '';
+    if (!agentId) {
+      return null;
+    }
+
+    const requestedSessionId =
+      typeof options.sessionId === 'string' && options.sessionId.trim().length > 0
+        ? options.sessionId.trim()
+        : this.generateSessionId();
+    const attached = await this.desktopProvider.attachToOpenWindow(requestedSessionId, {
+      agentId,
+      browserType: options.browserType,
+      windowId: options.windowId,
+    });
+    if (!attached?.windowId) {
+      return null;
+    }
+
+    this.trackDesktopSession(
+      requestedSessionId,
+      agentId,
+      attached.windowId,
+      options.browserProfileId
+    );
+
+    return {
+      sessionId: requestedSessionId,
+      windowId: attached.windowId,
+      runtime: 'desktop',
+    };
+  }
+
   resolveSessionIdForAgent(
     agentId?: string,
     requestedSessionId?: string,

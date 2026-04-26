@@ -65,13 +65,19 @@ type LocalWebRtcEventsResult = {
   error?: string;
 };
 
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 1000;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 3000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 250;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 1000;
 const DISCONNECTED_GRACE_PERIOD_MS = 5000;
-const HEALTHY_HOST_REPLACEMENT_GRACE_MS = 3000;
+const HEALTHY_HOST_REPLACEMENT_GRACE_MS = 1200;
+const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 12;
+const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 250;
+
+const isLoopbackBrowserHostPage = (): boolean =>
+  typeof window !== 'undefined' && window.location.pathname === '/host-remote-desktop';
 
 const canRunLocalWebRtcHost = (): boolean =>
-  typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
+  typeof window !== 'undefined' &&
+  (Boolean((window as any).electronAPI?.invoke) || isLoopbackBrowserHostPage());
 
 const canUseFrameBackedWebRtcCapture = (): boolean =>
   typeof window !== 'undefined' &&
@@ -83,6 +89,9 @@ const canUseLocalMediaCapture = (): boolean =>
   !!navigator.mediaDevices &&
   (typeof navigator.mediaDevices.getUserMedia === 'function' ||
     typeof navigator.mediaDevices.getDisplayMedia === 'function');
+
+const buildHostWebRtcPath = (path: string): string =>
+  isLoopbackBrowserHostPage() ? `/__internal/remote-desktop-host${path}` : path;
 
 const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraints =>
   ({
@@ -805,10 +814,12 @@ export function RemoteDesktopWebRtcHostProvider({
         };
 
         sinceRef.current = 0;
+        let consecutiveSessionNotFoundPolls = 0;
         const pollEvents = async () => {
           if (!isCurrentHost()) {
             return;
           }
+          let nextPollDelayMs = 80;
           try {
             const payload =
               typeof window !== 'undefined' && window.electronAPI?.invoke
@@ -818,11 +829,13 @@ export function RemoteDesktopWebRtcHostProvider({
                   })) as LocalWebRtcEventsResult)
                 : await apiClient.call<{ events?: Array<any> }>({
                     method: 'GET',
-                    path: `/chats/${encodeURIComponent(
-                      currentSessionId
-                    )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
-                      request.webrtcSessionId
-                    )}/events?role=host&since=${sinceRef.current}`,
+                    path: buildHostWebRtcPath(
+                      `/chats/${encodeURIComponent(
+                        currentSessionId
+                      )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
+                        request.webrtcSessionId
+                      )}/events?role=host&since=${sinceRef.current}`
+                    ),
                     headers: buildNoCacheHeaders(),
                     skipCache: true,
                   });
@@ -870,11 +883,13 @@ export function RemoteDesktopWebRtcHostProvider({
                 } else {
                   await apiClient.call({
                     method: 'POST',
-                    path: `/chats/${encodeURIComponent(
-                      currentSessionId
-                    )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
-                      request.webrtcSessionId
-                    )}/answer`,
+                    path: buildHostWebRtcPath(
+                      `/chats/${encodeURIComponent(
+                        currentSessionId
+                      )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
+                        request.webrtcSessionId
+                      )}/answer`
+                    ),
                     body: {
                       from: 'host',
                       sdp: localAnswer?.sdp ?? answer.sdp,
@@ -897,20 +912,37 @@ export function RemoteDesktopWebRtcHostProvider({
             }
           } catch (error) {
             if (isNotFoundOrGoneError(error)) {
-              console.log('[RemoteDesktopWebRtcHost] Stopping host poller for closed session', {
-                streamId: request.streamId,
-                webrtcSessionId: request.webrtcSessionId,
-                error: getErrorSummary(error),
-              });
-              stopHostForCurrentRequest();
+              consecutiveSessionNotFoundPolls += 1;
+              if (consecutiveSessionNotFoundPolls < HOST_SESSION_NOT_FOUND_RETRY_LIMIT) {
+                nextPollDelayMs = HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS;
+                console.warn(
+                  '[RemoteDesktopWebRtcHost] Host session lookup missed; retrying before teardown',
+                  {
+                    streamId: request.streamId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    consecutiveSessionNotFoundPolls,
+                    retryLimit: HOST_SESSION_NOT_FOUND_RETRY_LIMIT,
+                    error: getErrorSummary(error),
+                  }
+                );
+              } else {
+                console.log('[RemoteDesktopWebRtcHost] Stopping host poller for closed session', {
+                  streamId: request.streamId,
+                  webrtcSessionId: request.webrtcSessionId,
+                  consecutiveSessionNotFoundPolls,
+                  error: getErrorSummary(error),
+                });
+                stopHostForCurrentRequest();
+              }
             } else {
+              consecutiveSessionNotFoundPolls = 0;
               console.warn('[RemoteDesktopWebRtcHost] Failed polling host events:', error);
             }
           } finally {
             if (isCurrentHost()) {
               pollTimerRef.current = window.setTimeout(() => {
                 void pollEvents();
-              }, 160);
+              }, nextPollDelayMs);
             }
           }
         };
@@ -968,7 +1000,9 @@ export function RemoteDesktopWebRtcHostProvider({
               }>;
             }>({
               method: 'GET',
-              path: `/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`,
+              path: buildHostWebRtcPath(
+                `/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`
+              ),
               headers: buildNoCacheHeaders(),
               skipCache: true,
             });

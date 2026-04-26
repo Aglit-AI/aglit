@@ -69,4 +69,36 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     expect(sessions[0]?.sessionId).toBe(first.sessionId);
     expect(sessions[0]?.updatedAt).toBe(reused.updatedAt);
   });
+
+  it('keeps sessions alive across short startup or polling gaps', () => {
+    jest.useFakeTimers();
+    const now = new Date('2026-04-24T12:00:00.000Z');
+    jest.setSystemTime(now);
+
+    const first = service.createSession(null, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+
+    jest.advanceTimersByTime(2 * 60 * 1000);
+
+    const stillPresent = service.getSession(first.sessionId);
+    expect(stillPresent?.sessionId).toBe(first.sessionId);
+  });
+
+  it('expires abandoned sessions after the extended ttl', () => {
+    jest.useFakeTimers();
+    const now = new Date('2026-04-24T12:00:00.000Z');
+    jest.setSystemTime(now);
+
+    const first = service.createSession(null, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+
+    jest.advanceTimersByTime(10 * 60 * 1000 + 1);
+
+    const expired = service.getSession(first.sessionId);
+    expect(expired).toBeNull();
+  });
 });

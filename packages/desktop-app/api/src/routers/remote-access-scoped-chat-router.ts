@@ -10,6 +10,7 @@ import {
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import { DesktopService } from '../services/core/desktop-automation-service.js';
 import { FileStorageManager } from '../services/core/file-storage-manager.js';
+import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service.js';
 import {
   RemoteAccessService,
   RemoteAccessChatConfig,
@@ -96,6 +97,19 @@ const getMainServerHost = (): string => {
   return '127.0.0.1';
 };
 const getMainServerUrl = (): string => `http://${getMainServerHost()}:${getMainServerPort()}`;
+const getRemoteAccessServerUrl = (): string => {
+  const configuredHost = (process.env.REMOTE_ACCESS_HOST || '').trim();
+  const host =
+    configuredHost && configuredHost !== '0.0.0.0' && configuredHost !== '::'
+      ? configuredHost
+      : '127.0.0.1';
+  const port = process.env.REMOTE_ACCESS_SERVER_PORT || '49118';
+  return `http://${host}:${port}`;
+};
+const getWorkspaceChatsServerUrl = (): string => {
+  const override = (process.env.AGLIT_WORKSPACE_CHATS_SERVER_URL || '').trim();
+  return override.length > 0 ? override : getRemoteAccessServerUrl();
+};
 const FORWARDED_MAIN_SERVER_REMOTE_HEADERS = [
   'x-aglit-chat-reference',
   'x-aglit-public-chat-key',
@@ -3468,7 +3482,9 @@ export function createRemoteAccessScopedChatRouters(
           ? getRemoteAccessService().getPublicChatSessionCrypto(req.agentId, cookieSessionId)
           : null;
 
-      const targetUrl = `${getMainServerUrl()}/chats/${encodeURIComponent(sessionId)}/events/stream`;
+      const expectedReferenceId = extractExpectedAglitReferenceId(req);
+      const targetBaseUrl = expectedReferenceId ? getWorkspaceChatsServerUrl() : getMainServerUrl();
+      const targetUrl = `${targetBaseUrl}/chats/${encodeURIComponent(sessionId)}/events/stream`;
 
       let cleanedUp = false;
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -4377,7 +4393,9 @@ export function createRemoteAccessScopedChatRouters(
           ? getRemoteAccessService().getPublicChatSessionCrypto(agentId, cookieSessionId)
           : null;
 
-      const targetUrl = `${getMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(resolvedSessionAgentId ?? agentId)}`;
+      const expectedReferenceId = extractExpectedAglitReferenceId(req, req.body);
+      const targetBaseUrl = expectedReferenceId ? getWorkspaceChatsServerUrl() : getMainServerUrl();
+      const targetUrl = `${targetBaseUrl}/chats/stream?agentId=${encodeURIComponent(resolvedSessionAgentId ?? agentId)}`;
       const { scopedReferenceId, remoteAuth } = resolveScopedWorkspaceRouteContext(
         req,
         authResult,
@@ -4588,6 +4606,15 @@ export function createRemoteAccessScopedChatRouters(
           }
 
           const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
+          const liveStreamControllerService = container.resolve(LiveStreamControllerService);
+          const localState = liveStreamControllerService.getStreamState(
+            resolvedAgentId ?? agentId,
+            trimmedSessionId
+          );
+          if (localState && typeof localState === 'object') {
+            res.setHeader('Cache-Control', 'no-store');
+            return res.json(localState);
+          }
           const targetPath = `/session-live-streams/${encodeURIComponent(resolvedAgentId ?? agentId)}/${encodeURIComponent(trimmedSessionId)}`;
           const targetUrl = `${getMainServerUrl()}${targetPath}`;
 
@@ -4625,6 +4652,120 @@ export function createRemoteAccessScopedChatRouters(
           res.status(500).json({
             success: false,
             error: error?.message || 'Failed to fetch live stream state',
+          });
+        }
+      }
+    )
+  );
+
+  apiRouter.get(
+    '/session-assets/:sessionId/live-streams/frame/:streamId',
+    remoteChatSecurity,
+    scopedPublicChatCryptoMiddleware,
+    withMetrics(
+      'GET /session-assets/:sessionId/live-streams/frame/:streamId',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId;
+          const { sessionId, streamId } = req.params ?? {};
+
+          if (!agentId) {
+            return res.status(400).json({
+              success: false,
+              error: 'Agent ID could not be determined from subdomain',
+            });
+          }
+
+          if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'sessionId parameter is required',
+            });
+          }
+
+          if (!streamId || typeof streamId !== 'string' || streamId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'streamId parameter is required',
+            });
+          }
+
+          const trimmedSessionId = sessionId.trim();
+          const trimmedStreamId = streamId.trim();
+
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
+          if (!authResult) {
+            return;
+          }
+
+          const isWorkspaceRequest =
+            pageScope === 'workspace' ||
+            (typeof req.baseUrl === 'string' &&
+              req.baseUrl.startsWith('/remote-access/workspaces/api'));
+          if (!isWorkspaceRequest && !requireSessionOwnerForScope(req, res, trimmedSessionId)) {
+            return;
+          }
+
+          const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
+          const liveStreamControllerService = container.resolve(LiveStreamControllerService);
+          const storageManager = getStorageManager();
+          const localState = liveStreamControllerService.getStreamState(
+            resolvedAgentId ?? agentId,
+            trimmedSessionId
+          );
+          const snapshot =
+            localState && typeof localState === 'object'
+              ? (localState[trimmedStreamId] as Record<string, unknown> | undefined)
+              : undefined;
+          const frames = Array.isArray(snapshot?.frames)
+            ? (snapshot?.frames as Array<Record<string, unknown>>)
+            : [];
+          const latestFrame =
+            [...frames]
+              .reverse()
+              .find(frame => typeof frame?.path === 'string' && frame.path.trim().length > 0) ??
+            null;
+          const latestFramePath =
+            latestFrame && typeof latestFrame.path === 'string' ? latestFrame.path.trim() : '';
+
+          const match = latestFramePath.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/i);
+          if (!match) {
+            return res.status(404).json({ success: false, error: 'Frame not found' });
+          }
+
+          const frameAgentId = decodeUriComponentSafe(match[1]);
+          const frameSessionId = decodeUriComponentSafe(match[2]);
+          const relativeFramePath = match[3] ?? '';
+          if (!frameAgentId || !frameSessionId || !relativeFramePath) {
+            return res.status(404).json({ success: false, error: 'Frame not found' });
+          }
+
+          const sessionRoot = storageManager.getFullFilePath(
+            ['agents', frameAgentId, 'sessions', frameSessionId],
+            { ensureDirectory: false }
+          );
+          const assetPath = path.resolve(sessionRoot, relativeFramePath);
+          if (assetPath === sessionRoot || !assetPath.startsWith(sessionRoot)) {
+            return res.status(403).json({ success: false, error: 'Forbidden' });
+          }
+
+          try {
+            const stat = await fs.promises.stat(assetPath);
+            if (!stat.isFile()) {
+              return res.status(404).json({ success: false, error: 'Frame not found' });
+            }
+          } catch {
+            return res.status(404).json({ success: false, error: 'Frame not found' });
+          }
+
+          res.setHeader('Cache-Control', 'no-store');
+          return res.sendFile(assetPath);
+        } catch (error: any) {
+          console.error('❌ [PublicChat] Failed to serve live stream frame:', error);
+          return res.status(500).json({
+            success: false,
+            error: error?.message || 'Failed to fetch live stream frame',
           });
         }
       }

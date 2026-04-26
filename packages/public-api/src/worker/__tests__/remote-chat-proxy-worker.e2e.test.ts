@@ -1908,6 +1908,98 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('rewrites workspace session-assets requests to the VM local session-assets router', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const url = request.url;
+      if (url.includes('/__internal/session-assets/root-agent/session-asset-1/desktop/frame.png')) {
+        expect(url).toContain('https://owner-tunnel.example.com');
+        expect(request.headers.get('x-api-key')).toBe('test-key-123');
+        return new Response('png-bytes', {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://xai.aglit.ai/remote-access/workspaces/api/session-assets/session-asset-1/desktop/frame.png?workspaceId=aglref_workspace123&deviceId=device-shared',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'image/png',
+            Referer:
+              'https://xai.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace123&deviceId=device-shared&apiKey=test-key-123&surface=new-chat&mode=chat',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('image/png');
+      expect(await response.text()).toBe('png-bytes');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('does not rewrite workspace live-stream state requests to the VM internal asset router', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const url = request.url;
+      if (
+        url.includes(
+          '/remote-access/workspaces/api/session-assets/session-asset-1/live-streams/state.json'
+        )
+      ) {
+        expect(url).toContain('https://owner-tunnel.example.com');
+        expect(url).not.toContain('/__internal/session-assets/');
+        return new Response(JSON.stringify({ 'display-1': { frames: [] } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://xai.aglit.ai/remote-access/workspaces/api/session-assets/session-asset-1/live-streams/state.json?workspaceId=aglref_workspace123&deviceId=device-shared',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Referer:
+              'https://xai.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace123&deviceId=device-shared&apiKey=test-key-123&surface=new-chat&mode=chat',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('application/json');
+      await expect(response.json()).resolves.toEqual({ 'display-1': { frames: [] } });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('routes auth verify POST by challenge mapping when body has nested challenge shape', async () => {
     const env = createEnv();
     await env.USER_REGISTRY.put(

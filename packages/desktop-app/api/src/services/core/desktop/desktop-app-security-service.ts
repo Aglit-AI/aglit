@@ -2,13 +2,12 @@ import { inject, singleton } from 'tsyringe';
 
 import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 
-import type { AgentManagementService } from '../../agent/agent-management-service';
 import { DesktopAppProfileService } from '../../profile/desktop-app-profile-service';
 
 @singleton()
 export class DesktopAppSecurityService {
   constructor(
-    @inject('AgentManagementService') private agentManagementService: AgentManagementService,
+    @inject('AgentManagementService') private agentManagementService: unknown,
     @inject('DesktopAppProfileService')
     private desktopAppProfileService: DesktopAppProfileService
   ) {}
@@ -26,7 +25,14 @@ export class DesktopAppSecurityService {
     const normalizedKey = normalizedBundle.toLowerCase();
 
     try {
-      const agent = await this.agentManagementService.getAgent(agentId);
+      const agentManagementService = this.agentManagementService as {
+        getAgent(agentId: string): Promise<{
+          securityConfig?: {
+            desktopAppProfileId?: string | null;
+          } | null;
+        } | null>;
+      };
+      const agent = await agentManagementService.getAgent(agentId);
       const profileId =
         agent?.securityConfig?.desktopAppProfileId ||
         DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;

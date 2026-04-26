@@ -21,6 +21,7 @@ import express, { Application, NextFunction, Response, RequestHandler } from 'ex
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { Readable } from 'stream';
 import { container } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
@@ -28,6 +29,7 @@ import type { RemoteAccessRequest } from './middleware/remote-api-access-securit
 import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
 import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
 import { createRemoteAccessWorkspaceChatRouters } from './routers/remote-access-workspace-chat-router.js';
+import { createChatsRouter } from './routers/chats-router.js';
 import {
   createRemoteAccessUserChatRouters,
   requireTwoFactorSession,
@@ -72,6 +74,27 @@ import { voiceWebSocketService } from './services/voice/voice-websocket-service.
 const REMOTE_ACCESS_WORKSPACE_API_PREFIX =
   (REMOTE_ACCESS_PREFIXES as Record<string, string>).workspace ?? '/remote-access/workspaces/api';
 const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
+const LOCAL_SESSION_ASSETS_PROXY_PREFIX = '/__internal/session-assets';
+
+type LoopbackHostRemoteContext = {
+  workspaceId: string;
+  deviceId: string | null;
+  apiKey: string;
+  remoteOrigin: string;
+  updatedAt: number;
+};
+
+type LiveStreamStateFrame = {
+  path?: string;
+  timestamp?: number;
+};
+
+type LiveStreamStateSnapshot = {
+  streamId?: string;
+  frames?: LiveStreamStateFrame[];
+  updatedAt?: number;
+  status?: string;
+};
 
 let cachedChatHistoryService: ChatHistoryService | null = null;
 let sessionsServiceResolutionLogged = false;
@@ -141,6 +164,130 @@ const ensureExposedHeaders = (res: Response, headers: string[]): void => {
   }
   if (updated) {
     res.setHeader('Access-Control-Expose-Headers', current.join(', '));
+  }
+};
+
+const buildLocalSessionAssetsTargetUrl = (
+  req: any,
+  normalizedPath: string,
+  queryParams: URLSearchParams
+): string => {
+  const mainServerBaseUrl = getLoopbackChatsServerBaseUrl();
+  return `${mainServerBaseUrl}/session-assets${normalizedPath}${
+    queryParams.size > 0 ? `?${queryParams.toString()}` : ''
+  }`;
+};
+
+const getLoopbackChatsServerBaseUrl = (): string => {
+  const workspaceChatsServerUrl = (process.env.AGLIT_WORKSPACE_CHATS_SERVER_URL || '').trim();
+  return workspaceChatsServerUrl.length > 0
+    ? workspaceChatsServerUrl.replace(/\/$/, '')
+    : `http://127.0.0.1:${Number.parseInt(process.env.SERVER_PORT ?? process.env.PORT ?? '', 10) || 49117}`;
+};
+
+const buildLoopbackChatsTargetUrl = (req: any): string => {
+  const mainServerBaseUrl = getLoopbackChatsServerBaseUrl();
+  const originalUrl = typeof req.originalUrl === 'string' ? req.originalUrl : req.url;
+  const suffix = originalUrl.replace(/^\/chats(?=\/|$)/, '') || '/';
+  return `${mainServerBaseUrl}/chats${suffix}`;
+};
+
+const copyRequestHeadersForLoopbackProxy = (req: any): Record<string, string> => {
+  const headers: Record<string, string> = {};
+  for (const [rawKey, rawValue] of Object.entries(req.headers ?? {})) {
+    const key = String(rawKey);
+    if (key.toLowerCase() === 'host' || key.toLowerCase() === 'content-length') {
+      continue;
+    }
+    if (Array.isArray(rawValue)) {
+      headers[key] = rawValue.join(', ');
+      continue;
+    }
+    if (typeof rawValue === 'string') {
+      headers[key] = rawValue;
+    }
+  }
+  return headers;
+};
+
+const buildProxyRequestBody = (req: any): BodyInit | undefined => {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    return undefined;
+  }
+
+  if (req.rawBody instanceof Buffer && req.rawBody.length > 0) {
+    return new Uint8Array(req.rawBody);
+  }
+
+  if (typeof req.body === 'string') {
+    return req.body;
+  }
+  if (req.body instanceof Buffer) {
+    return new Uint8Array(req.body);
+  }
+
+  if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+    return JSON.stringify(req.body);
+  }
+
+  return undefined;
+};
+
+const proxyLoopbackChatsRoute = async (req: any, res: any): Promise<void> => {
+  try {
+    const targetUrl = buildLoopbackChatsTargetUrl(req);
+    const headers = copyRequestHeadersForLoopbackProxy(req);
+    if (typeof req.headers['content-type'] === 'string') {
+      headers['Content-Type'] = req.headers['content-type'];
+    }
+
+    const response = await fetch(targetUrl, {
+      method: req.method,
+      headers,
+      body: buildProxyRequestBody(req),
+    });
+
+    res.status(response.status);
+    response.headers.forEach((value, key) => {
+      if (key.toLowerCase() === 'transfer-encoding') {
+        return;
+      }
+      res.setHeader(key, value);
+    });
+
+    if (response.status === 204 || req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('text/event-stream')) {
+      const body = response.body;
+      if (!body) {
+        res.end();
+        return;
+      }
+      const nodeStream = Readable.fromWeb(body as any);
+      nodeStream.pipe(res);
+      return;
+    }
+    if (contentType.includes('application/json')) {
+      res.json(await response.json());
+      return;
+    }
+    if (contentType.startsWith('text/')) {
+      res.send(await response.text());
+      return;
+    }
+
+    const buffer = await response.arrayBuffer();
+    res.end(Buffer.from(buffer));
+  } catch (error) {
+    console.error('❌ [RemoteAccess] Failed to proxy loopback chats route:', error);
+    res.status(502).json({
+      error: 'proxy_error',
+      message: error instanceof Error ? error.message : 'Failed to proxy request',
+    });
   }
 };
 
@@ -461,6 +608,161 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return undefined;
   };
 
+  let latestLoopbackHostRemoteContext: LoopbackHostRemoteContext | null = null;
+
+  const extractRequestedDeviceId = (req: any): string | null => {
+    const readValue = (raw: unknown): string | null => {
+      const value = Array.isArray(raw) ? raw[0] : raw;
+      if (typeof value !== 'string') {
+        return null;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+
+    return (
+      readValue(req?.query?.deviceId) ||
+      readValue(req?.params?.deviceId) ||
+      (req?.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? readValue((req.body as { deviceId?: unknown }).deviceId)
+        : null) ||
+      null
+    );
+  };
+
+  const isNonLoopbackOrigin = (raw: string | null | undefined): raw is string => {
+    if (!raw) {
+      return false;
+    }
+    try {
+      const parsed = new URL(raw);
+      const hostname = parsed.hostname.trim().toLowerCase();
+      return !(
+        hostname === 'localhost' ||
+        hostname === '127.0.0.1' ||
+        hostname === '::1' ||
+        hostname.endsWith('.localhost')
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const extractRemoteWorkspaceOrigin = (req: any): string | null => {
+    const queryOrigin =
+      typeof req?.query?.remoteOrigin === 'string'
+        ? req.query.remoteOrigin.trim()
+        : Array.isArray(req?.query?.remoteOrigin) && typeof req.query.remoteOrigin[0] === 'string'
+          ? req.query.remoteOrigin[0].trim()
+          : '';
+    if (isNonLoopbackOrigin(queryOrigin)) {
+      return new URL(queryOrigin).origin;
+    }
+
+    const originHeader =
+      typeof req?.headers?.origin === 'string'
+        ? req.headers.origin.trim()
+        : Array.isArray(req?.headers?.origin) && typeof req.headers.origin[0] === 'string'
+          ? req.headers.origin[0].trim()
+          : '';
+    if (isNonLoopbackOrigin(originHeader)) {
+      return new URL(originHeader).origin;
+    }
+
+    const refererHeader =
+      typeof req?.headers?.referer === 'string'
+        ? req.headers.referer.trim()
+        : Array.isArray(req?.headers?.referer) && typeof req.headers.referer[0] === 'string'
+          ? req.headers.referer[0].trim()
+          : '';
+    if (isNonLoopbackOrigin(refererHeader)) {
+      return new URL(refererHeader).origin;
+    }
+
+    const forwardedHostCandidates = [
+      req?.headers?.['x-aglit-original-host'],
+      req?.headers?.['x-forwarded-host'],
+      req?.headers?.host,
+    ];
+    for (const candidate of forwardedHostCandidates) {
+      const raw =
+        typeof candidate === 'string'
+          ? candidate
+          : Array.isArray(candidate) && typeof candidate[0] === 'string'
+            ? candidate[0]
+            : null;
+      if (!raw) {
+        continue;
+      }
+      const host = raw
+        .split(',')
+        .map((entry: string) => entry.trim())
+        .find(Boolean);
+      if (!host) {
+        continue;
+      }
+      const hostname = host.split(':')[0]?.trim().toLowerCase() || '';
+      if (
+        !hostname ||
+        hostname === 'localhost' ||
+        hostname === '127.0.0.1' ||
+        hostname === '::1' ||
+        hostname.endsWith('.localhost')
+      ) {
+        continue;
+      }
+      return `https://${host}`;
+    }
+
+    return null;
+  };
+
+  const rememberLoopbackHostRemoteContext = (req: any, apiKey: string | null | undefined): void => {
+    const workspaceId = extractExpectedAglitReferenceId(req)?.trim();
+    const trimmedApiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    const remoteOrigin = extractRemoteWorkspaceOrigin(req);
+    if (!workspaceId || !trimmedApiKey || !remoteOrigin) {
+      return;
+    }
+
+    latestLoopbackHostRemoteContext = {
+      workspaceId,
+      deviceId: extractRequestedDeviceId(req),
+      apiKey: trimmedApiKey,
+      remoteOrigin,
+      updatedAt: Date.now(),
+    };
+  };
+
+  const getLoopbackHostRemoteContext = (): LoopbackHostRemoteContext | null => {
+    if (!latestLoopbackHostRemoteContext) {
+      return null;
+    }
+    if (Date.now() - latestLoopbackHostRemoteContext.updatedAt > 30 * 60 * 1000) {
+      latestLoopbackHostRemoteContext = null;
+      return null;
+    }
+    return latestLoopbackHostRemoteContext;
+  };
+
+  const buildLoopbackWorkspaceProxyUrl = (
+    context: LoopbackHostRemoteContext,
+    pathname: string,
+    extraQuery?: Record<string, string | null | undefined>
+  ): URL => {
+    const url = new URL(pathname, context.remoteOrigin);
+    url.searchParams.set('workspaceId', context.workspaceId);
+    if (context.deviceId) {
+      url.searchParams.set('deviceId', context.deviceId);
+    }
+    for (const [key, value] of Object.entries(extraQuery ?? {})) {
+      if (typeof value === 'string' && value.trim().length > 0) {
+        url.searchParams.set(key, value.trim());
+      }
+    }
+    return url;
+  };
+
   const resolveWorkspaceReferenceAgentId = async (workspaceId: string): Promise<string | null> => {
     const trimmedWorkspaceId = workspaceId.trim();
     if (!trimmedWorkspaceId) {
@@ -498,6 +800,95 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return fs.existsSync(sessionPath) && fs.statSync(sessionPath).isDirectory();
     } catch {
       return false;
+    }
+  };
+
+  const doesSessionExistInAgentsRoot = (
+    agentsRoot: string,
+    agentId: string,
+    sessionId: string
+  ): boolean => {
+    const normalizedAgentId = agentId.trim();
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedAgentId || !normalizedSessionId) {
+      return false;
+    }
+    try {
+      const sessionPath = path.join(agentsRoot, normalizedAgentId, 'sessions', normalizedSessionId);
+      return fs.existsSync(sessionPath) && fs.statSync(sessionPath).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+
+  const resolvePersistedSessionAgentId = (
+    sessionId: string,
+    explicitAgentId?: string | null
+  ): string | null => {
+    const normalizedSessionId = sessionId.trim();
+    const normalizedExplicitAgentId = explicitAgentId?.trim() || '';
+    if (!normalizedSessionId) {
+      return null;
+    }
+
+    if (
+      normalizedExplicitAgentId &&
+      doesSessionExistForAgent(normalizedExplicitAgentId, normalizedSessionId)
+    ) {
+      return normalizedExplicitAgentId;
+    }
+
+    try {
+      const storageManager = getStorageManager();
+      const candidateRoots = new Set<string>([path.join(storageManager.userDataPath, 'agents')]);
+      const configParentDir = path.dirname(storageManager.userDataPath);
+      if (fs.existsSync(configParentDir)) {
+        for (const siblingName of fs.readdirSync(configParentDir)) {
+          if (!siblingName || siblingName.startsWith('.')) {
+            continue;
+          }
+          candidateRoots.add(path.join(configParentDir, siblingName, 'agents'));
+        }
+      }
+
+      const candidates = Array.from(candidateRoots)
+        .filter(agentsRoot => fs.existsSync(agentsRoot))
+        .flatMap(agentsRoot =>
+          fs
+            .readdirSync(agentsRoot)
+            .filter(entry => entry && !entry.startsWith('.'))
+            .filter(agentId =>
+              doesSessionExistInAgentsRoot(agentsRoot, agentId, normalizedSessionId)
+            )
+        );
+
+      if (candidates.length === 0) {
+        return normalizedExplicitAgentId || null;
+      }
+
+      candidates.sort((left, right) => {
+        const leftIsExplicit = normalizedExplicitAgentId
+          ? left === normalizedExplicitAgentId
+          : false;
+        const rightIsExplicit = normalizedExplicitAgentId
+          ? right === normalizedExplicitAgentId
+          : false;
+        if (leftIsExplicit !== rightIsExplicit) {
+          return leftIsExplicit ? -1 : 1;
+        }
+
+        const leftIsRoot = left === 'root-agent';
+        const rightIsRoot = right === 'root-agent';
+        if (leftIsRoot !== rightIsRoot) {
+          return leftIsRoot ? 1 : -1;
+        }
+
+        return left.localeCompare(right);
+      });
+
+      return candidates[0] ?? null;
+    } catch {
+      return normalizedExplicitAgentId || null;
     }
   };
   const isReferenceScopedRemoteAccess = (req: any): boolean =>
@@ -552,6 +943,48 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
     }
     return false;
+  };
+
+  const isLoopbackHost = (req: any): boolean => {
+    const candidates = [req?.headers?.host, req?.headers?.['x-forwarded-host']];
+    for (const candidate of candidates) {
+      const raw =
+        typeof candidate === 'string'
+          ? candidate
+          : Array.isArray(candidate) && typeof candidate[0] === 'string'
+            ? candidate[0]
+            : null;
+      if (!raw) {
+        continue;
+      }
+      const tokens = raw
+        .split(',')
+        .map((entry: string) => entry.trim())
+        .filter(Boolean);
+      for (const token of tokens) {
+        const hostname = token.split(':')[0]?.trim().toLowerCase() || '';
+        if (
+          hostname === 'localhost' ||
+          hostname === '127.0.0.1' ||
+          hostname === '::1' ||
+          hostname.endsWith('.localhost')
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const requireLoopbackHost: RequestHandler = (req, res, next) => {
+    if (isLoopbackHost(req)) {
+      next();
+      return;
+    }
+    res.status(403).json({
+      error: 'Forbidden',
+      message: 'This endpoint is only available on loopback hosts',
+    });
   };
 
   const getRemoteUserEmail = (req: any): string | null => {
@@ -939,6 +1372,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         if (apiKey) {
           req.headers['x-api-key'] = apiKey;
         }
+        rememberLoopbackHostRemoteContext(req, apiKey);
       } else {
         res.clearCookie(
           PUBLIC_CHAT_SESSION_COOKIE,
@@ -971,6 +1405,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             req.apiKeyValidationSource = validation.source;
             req.aglitAccess =
               validation.aglitAccess ?? referenceAccess ?? sessionAglitAccess ?? null;
+            rememberLoopbackHostRemoteContext(req, apiKey);
             return next();
           }
         } catch (error) {
@@ -989,6 +1424,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       if (trustedEmail && isAllowedEmail(trustedEmail, allowedPatterns)) {
         req.headers['x-aglit-user-email'] = trustedEmail;
         req.aglitAccess = referenceAccess ?? sessionAglitAccess ?? null;
+        rememberLoopbackHostRemoteContext(req, apiKey);
         return next();
       }
       const sessionMatchesRequestedWorkspace =
@@ -1075,6 +1511,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       req.apiKeyValidationSource = validation.source;
       req.aglitAccess = validation.aglitAccess ?? null;
+      rememberLoopbackHostRemoteContext(req, apiKey);
       next();
     } catch (error) {
       console.error('❌ [RemoteAccess] API key validation error:', error);
@@ -1091,6 +1528,151 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     createRemoteAccessWorkspaceChatRouters();
   const { staticRouter: userChatStaticRouter, apiRouter: userRuntimeApiRouter } =
     createRemoteAccessUserChatRouters();
+  const loopbackChatsRouter = createChatsRouter();
+  // Expose the real chats router to the loopback-only host page first so WebRTC
+  // host polling/answering uses the same session store as the viewer routes.
+  app.use('/chats', requireLoopbackHost, loopbackChatsRouter);
+  app.use('/chats', requireLoopbackHost, proxyLoopbackChatsRoute);
+
+  const proxyLoopbackWorkspaceWebRtcRequest = async (
+    req: any,
+    res: any,
+    options?: {
+      method?: string;
+      body?: unknown;
+      extraQuery?: Record<string, string | null | undefined>;
+    }
+  ): Promise<void> => {
+    const context = getLoopbackHostRemoteContext();
+    if (!context) {
+      res.status(503).json({
+        error: 'remote_context_unavailable',
+        message:
+          'No authenticated workspace/device context is available for the local host page yet.',
+      });
+      return;
+    }
+
+    try {
+      const targetUrl = buildLoopbackWorkspaceProxyUrl(
+        context,
+        req.path.startsWith('/__internal/remote-desktop-host')
+          ? req.path.replace('/__internal/remote-desktop-host', REMOTE_ACCESS_WORKSPACE_API_PREFIX)
+          : req.path,
+        options?.extraQuery
+      );
+      const response = await fetch(targetUrl, {
+        method: options?.method ?? req.method,
+        headers: {
+          Accept: 'application/json',
+          'x-api-key': context.apiKey,
+          ...(options?.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: options?.body ? JSON.stringify(options.body) : undefined,
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        const normalizedKey = key.toLowerCase();
+        if (
+          normalizedKey === 'transfer-encoding' ||
+          normalizedKey === 'content-encoding' ||
+          normalizedKey === 'content-length'
+        ) {
+          return;
+        }
+        res.setHeader(key, value);
+      });
+      const text = await response.text();
+      res.send(text);
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy loopback WebRTC host request:', error);
+      res.status(502).json({
+        error: 'workspace_proxy_failed',
+        message: error instanceof Error ? error.message : 'Workspace proxy request failed',
+      });
+    }
+  };
+
+  app.get(
+    '/__internal/remote-desktop-host/chats/remote-desktop/webrtc/sessions',
+    requireLoopbackHost,
+    async (req, res) => {
+      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
+        extraQuery: {
+          since:
+            typeof req.query?.since === 'string'
+              ? req.query.since
+              : Array.isArray(req.query?.since) && typeof req.query.since[0] === 'string'
+                ? req.query.since[0]
+                : '0',
+        },
+      });
+    }
+  );
+
+  app.get(
+    '/__internal/remote-desktop-host/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events',
+    requireLoopbackHost,
+    async (req, res) => {
+      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
+        extraQuery: {
+          role:
+            typeof req.query?.role === 'string'
+              ? req.query.role
+              : Array.isArray(req.query?.role) && typeof req.query.role[0] === 'string'
+                ? req.query.role[0]
+                : 'host',
+          since:
+            typeof req.query?.since === 'string'
+              ? req.query.since
+              : Array.isArray(req.query?.since) && typeof req.query.since[0] === 'string'
+                ? req.query.since[0]
+                : '0',
+        },
+      });
+    }
+  );
+
+  app.post(
+    '/__internal/remote-desktop-host/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer',
+    requireLoopbackHost,
+    async (req, res) => {
+      const sdp =
+        typeof req.body?.sdp === 'string'
+          ? req.body.sdp.trim()
+          : typeof req.body === 'string'
+            ? req.body.trim()
+            : '';
+      if (!sdp) {
+        res.status(400).json({ error: 'Missing SDP answer' });
+        return;
+      }
+      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
+        method: 'POST',
+        body: { sdp },
+      });
+    }
+  );
+
+  app.post(
+    '/__internal/remote-desktop-host/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice',
+    requireLoopbackHost,
+    async (req, res) => {
+      const candidate = req.body?.candidate ?? null;
+      if (!candidate || typeof candidate !== 'object') {
+        res.status(400).json({ error: 'Missing ICE candidate' });
+        return;
+      }
+      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
+        method: 'POST',
+        body: {
+          from: 'host',
+          candidate,
+        },
+      });
+    }
+  );
 
   const proxyAgentRoutesToMainServer = async (req: any, res: any) => {
     try {
@@ -1687,7 +2269,20 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
 
       app.use((req, res, next) => {
-        if (shouldProxyToVite(req.path)) {
+        const acceptHeader = typeof req.headers?.accept === 'string' ? req.headers.accept : '';
+        const contentTypeHeader =
+          typeof req.headers?.['content-type'] === 'string' ? req.headers['content-type'] : '';
+        const isChatApiIntent =
+          req.path === '/chats/stream' ||
+          req.path === '/chats/init' ||
+          req.path === '/chats/auth' ||
+          req.path === '/chats/active' ||
+          req.path.startsWith('/chats/') ||
+          req.method !== 'GET' ||
+          acceptHeader.includes('application/json') ||
+          acceptHeader.includes('text/event-stream') ||
+          contentTypeHeader.includes('application/json');
+        if (shouldProxyToVite(req.path) && !isChatApiIntent) {
           return remoteChatProxy(req, res, next);
         }
         return next();
@@ -1936,6 +2531,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
+  // Expose local chat routes so workspace-scoped remote handlers can self-proxy
+  // without depending on a separate main desktop API process.
+  app.use('/chats', createChatsRouter());
+
   // Proxy API requests needed by remote chat UI back to the main desktop API
   app.use('/api', async (req: any, res: any) => {
     if (req.method === 'OPTIONS') {
@@ -2111,9 +2710,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      const targetUrl = `${getMainServerUrl()}/session-assets${normalizedPath}${
-        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-      }`;
+      const targetUrl = buildLocalSessionAssetsTargetUrl(req, normalizedPath, queryParams);
       const query = (req.query ?? {}) as Record<string, unknown>;
       const hasUrlSignature = hasSignedAssetUrlQuery(query);
       const response = await fetch(targetUrl, {
@@ -2204,12 +2801,23 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return null;
   };
 
-  const sessionAssetsHandler = async (req: any, res: any) => {
+  const sessionAssetsHandler = async (req: any, res: any, next: NextFunction) => {
     try {
       const resolvedAgentId =
         typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '';
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+      const isLoopbackSessionAssetsScope =
+        typeof req.baseUrl === 'string' &&
+        req.baseUrl.startsWith(LOCAL_SESSION_ASSETS_PROXY_PREFIX);
+      const shouldBypassToScopedLiveStreamRoute =
+        (!isLoopbackSessionAssetsScope &&
+          /^\/[^/]+\/live-streams\/state\.json(?:$|[/?#])/i.test(normalizedPath)) ||
+        (!isLoopbackSessionAssetsScope &&
+          /^\/[^/]+\/live-streams\/frame\/[^/]+(?:$|[/?#])/i.test(normalizedPath));
+      if (shouldBypassToScopedLiveStreamRoute) {
+        return next();
+      }
 
       // Security: Block path traversal attempts
       if (normalizedPath.includes('..')) {
@@ -2219,25 +2827,46 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      const segments = normalizedPath.split('/').filter(Boolean);
-      if (segments.length < 2) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session asset request',
-        });
-      }
+      if (isLoopbackSessionAssetsScope) {
+        const context = getLoopbackHostRemoteContext();
+        if (!context) {
+          return res.status(401).json({
+            error: 'Unauthorized',
+            message: 'Loopback host remote context is unavailable',
+          });
+        }
 
-      let requestedAgentId = '';
-      try {
-        requestedAgentId = decodeURIComponent(segments[0] ?? '').trim();
-      } catch {
-        requestedAgentId = (segments[0] ?? '').trim();
-      }
-      if (!requestedAgentId) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session asset request',
+        const targetUrl = buildLoopbackWorkspaceProxyUrl(
+          context,
+          `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/session-assets${normalizedPath}`
+        );
+        const response = await fetch(targetUrl, {
+          method: req.method,
+          headers: {
+            Accept: String(req.headers?.accept || '*/*'),
+            'X-Api-Key': context.apiKey,
+          },
         });
+
+        if (!response.ok && response.status !== 304) {
+          const errorBody = await response.text();
+          return res.status(response.status).send(errorBody);
+        }
+
+        const buffer = Buffer.from(await response.arrayBuffer());
+        res.status(response.status);
+        response.headers.forEach((value, key) => {
+          if (
+            key.toLowerCase() === 'transfer-encoding' ||
+            key.toLowerCase() === 'content-encoding' ||
+            key.toLowerCase() === 'content-length'
+          ) {
+            return;
+          }
+          res.setHeader(key, value);
+        });
+        res.end(buffer);
+        return;
       }
 
       const isPublicScope =
@@ -2246,11 +2875,49 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         typeof req.baseUrl === 'string' &&
         req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
 
+      const segments = normalizedPath.split('/').filter(Boolean);
+      const expectsScopedSessionAssetPath =
+        isPublicScope || isWorkspaceScope || isLoopbackSessionAssetsScope;
+      if (segments.length < (expectsScopedSessionAssetPath ? 1 : 2)) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Agent ID mismatch for session asset request',
+        });
+      }
+
+      let requestedAgentId = '';
       let requestedSessionId: string | null = null;
-      try {
-        requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
-      } catch {
-        requestedSessionId = (segments[1] ?? '').trim() || null;
+      let requestedAssetSuffix = '';
+
+      if (expectsScopedSessionAssetPath) {
+        try {
+          requestedSessionId = decodeURIComponent(segments[0] ?? '').trim() || null;
+        } catch {
+          requestedSessionId = (segments[0] ?? '').trim() || null;
+        }
+        requestedAssetSuffix = segments.slice(1).join('/');
+        requestedAgentId =
+          resolvePersistedSessionAgentId(requestedSessionId ?? '', resolvedAgentId) ??
+          (isLoopbackSessionAssetsScope ? 'root-agent' : resolvedAgentId);
+      } else {
+        try {
+          requestedAgentId = decodeURIComponent(segments[0] ?? '').trim();
+        } catch {
+          requestedAgentId = (segments[0] ?? '').trim();
+        }
+        try {
+          requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
+        } catch {
+          requestedSessionId = (segments[1] ?? '').trim() || null;
+        }
+        requestedAssetSuffix = segments.slice(2).join('/');
+      }
+
+      if (!requestedAgentId) {
+        return res.status(403).json({
+          error: 'Forbidden',
+          message: 'Agent ID mismatch for session asset request',
+        });
       }
 
       if (!requestedSessionId) {
@@ -2272,10 +2939,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           ? resolvedAgentId
           : isPublicScope
             ? requestedAgentId
-            : isWorkspaceScope
+            : isWorkspaceScope || isLoopbackSessionAssetsScope
               ? requestedAgentSessionExists
                 ? requestedAgentId
-                : (resolvedAgentId ?? requestedAgentId)
+                : resolvedAgentId || requestedAgentId
               : '';
       if (!effectiveAgentId) {
         return res.status(403).json({
@@ -2368,6 +3035,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       if (
         !isPublicScope &&
+        !isLoopbackSessionAssetsScope &&
         allowedSessionIds.size > 0 &&
         !allowedSessionIds.has(requestedSessionId)
       ) {
@@ -2377,8 +3045,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      const proxyPath =
-        effectiveAgentId && requestedAgentId !== effectiveAgentId
+      const proxyPath = expectsScopedSessionAssetPath
+        ? `/${encodeURIComponent(effectiveAgentId)}/${encodeURIComponent(requestedSessionId)}${
+            requestedAssetSuffix ? `/${requestedAssetSuffix}` : ''
+          }`
+        : effectiveAgentId && requestedAgentId !== effectiveAgentId
           ? normalizedPath.replace(/^\/[^/]+/, `/${encodeURIComponent(effectiveAgentId)}`)
           : normalizedPath;
 
@@ -2391,9 +3062,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      const targetUrl = `${getMainServerUrl()}/session-assets${proxyPath}${
-        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-      }`;
+      const targetUrl = buildLocalSessionAssetsTargetUrl(req, proxyPath, queryParams);
       const query = (req.query ?? {}) as Record<string, unknown>;
       const hasUrlSignature = hasSignedAssetUrlQuery(query);
       const response = await fetch(targetUrl, {
@@ -2476,6 +3145,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     requireTwoFactorSession,
     sessionAssetsHandler
   );
+  app.use(LOCAL_SESSION_ASSETS_PROXY_PREFIX, requireLoopbackHost, sessionAssetsHandler);
 
   // Proxy session live stream requests to the main server
   // Handler for proxying session-live-streams
@@ -3691,6 +4361,43 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       index: false,
     })
   );
+
+  const sendDesktopAppIndex = (res: any, options?: { injectApiBaseUrl?: string | null }): void => {
+    const indexPath = path.join(distDir, 'index.html');
+    if (!fs.existsSync(indexPath)) {
+      res.status(404).send('Application bundle not found');
+      return;
+    }
+    if (!options?.injectApiBaseUrl) {
+      res.sendFile(indexPath);
+      return;
+    }
+
+    let html = fs.readFileSync(indexPath, 'utf8');
+    const injectedScript = `<script>window.__API_BASE_URL__=${JSON.stringify(options.injectApiBaseUrl)};</script>`;
+    if (html.includes('</head>')) {
+      html = html.replace('</head>', `${injectedScript}</head>`);
+    } else {
+      html = `${injectedScript}${html}`;
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  };
+
+  app.get(['/host-remote-desktop', '/e2e/webrtc-live-stream'], (req, res) => {
+    const queryApiKey =
+      typeof req?.query?.apiKey === 'string'
+        ? req.query.apiKey.trim()
+        : Array.isArray(req?.query?.apiKey) && typeof req.query.apiKey[0] === 'string'
+          ? req.query.apiKey[0].trim()
+          : '';
+    if (queryApiKey) {
+      rememberLoopbackHostRemoteContext(req, queryApiKey);
+    }
+    const fallbackHost = `127.0.0.1:${parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10)}`;
+    const origin = `${req.protocol}://${req.get('host') ?? fallbackHost}`;
+    sendDesktopAppIndex(res, { injectApiBaseUrl: origin });
+  });
 
   // Validate that all registered routes are documented in the OpenAPI schema
   // This fails at startup if there are undocumented routes
