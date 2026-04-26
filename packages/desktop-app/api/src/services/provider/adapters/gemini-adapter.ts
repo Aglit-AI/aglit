@@ -887,7 +887,13 @@ export class GeminiAdapter implements ProviderAdapter {
     };
 
     // Always include SERVER_PORT so MCP stdio server connects to correct backend
-    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const serverPort =
+      (
+        process.env.SERVER_PORT ||
+        process.env.PORT ||
+        process.env.REMOTE_ACCESS_SERVER_PORT ||
+        ''
+      ).trim() || '49117';
     merged.SERVER_PORT = serverPort;
 
     if (env) {

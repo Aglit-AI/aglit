@@ -50,4 +50,37 @@ describe('AgentManagementService custom-tool fallback hints', () => {
     );
     expect(String(payload.nextStepHint || '')).toContain('p1_browser');
   });
+
+  it('accepts a direct local custom-tool match when the provider cache misses', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    service.localToolsProviderService = {
+      findCustomTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_chatgpt',
+        tool: {
+          id: 'custom_web_chatgpt',
+          name: 'ChatGPT',
+        },
+      }),
+    };
+
+    const result = await service.validateCustomToolInvocationBeforeApproval(
+      {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        payload: {
+          action: 'send_message',
+        },
+      },
+      {
+        findTool: jest.fn().mockResolvedValue(undefined),
+      }
+    );
+
+    expect(result).toBeNull();
+    expect(service.localToolsProviderService.findCustomTool).toHaveBeenCalledWith(
+      'custom_web_chatgpt'
+    );
+  });
 });

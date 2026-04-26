@@ -13,6 +13,7 @@ import {
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentLearningService } from '../agent/agent-learning-service';
+import { resolveAgentProviderSettings } from '../agent/agent-provider-settings';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { WarmSessionManager } from '../core/warm-session-manager';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
@@ -264,8 +265,9 @@ export async function initializeAgentSession(
     let agentVersion: number | null = resolvedAgentConfig?.version ?? null;
 
     const providerFromRequest = normalizeProvider(provider);
+    const resolvedAgentProviderSettings = resolveAgentProviderSettings(resolvedAgentConfig);
     const providerFromAgent = normalizeProvider(
-      resolvedAgentConfig?.providerSettings?.chatProvider
+      resolvedAgentProviderSettings.chatProvider ?? undefined
     );
     const providerFromSystem = normalizeProvider(systemSettings?.providerSettings?.chatProvider);
 
@@ -274,7 +276,7 @@ export async function initializeAgentSession(
     if (provider) {
       normalizedProvider = providerFromRequest;
       providerSource = 'session';
-    } else if (resolvedAgentConfig?.providerSettings?.chatProvider) {
+    } else if (resolvedAgentProviderSettings.chatProvider) {
       normalizedProvider = providerFromAgent;
       providerSource = 'agent';
     } else {
@@ -295,8 +297,8 @@ export async function initializeAgentSession(
     let normalizedModel: string | null = null;
     if (model && model.trim()) {
       normalizedModel = model.trim();
-    } else if (resolvedAgentConfig?.providerSettings?.chatModel) {
-      normalizedModel = resolvedAgentConfig.providerSettings.chatModel;
+    } else if (resolvedAgentProviderSettings.chatModel) {
+      normalizedModel = resolvedAgentProviderSettings.chatModel;
     } else {
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
     }

@@ -13,8 +13,9 @@ describe('agent system prompt tool approval guidance', () => {
     } as any);
 
     expect(prompt).toContain('NEVER mention tool IDs like p1_browser');
-    expect(prompt).toContain('phrase it as a direct permission question to the user');
+    expect(prompt).toContain('phrased as a direct permission question aligned with the action');
     expect(prompt).toContain('Can I search Google for OpenClaw feedback?');
+    expect(prompt).toContain('For safe actions like p1_avatar speak and p1_system respond_to_user');
   });
 
   it('warns custom agents to avoid tool IDs and use question-style approval requests', () => {
@@ -26,7 +27,8 @@ describe('agent system prompt tool approval guidance', () => {
     } as any);
 
     expect(prompt).toContain('NEVER mention tool IDs like p1_browser');
-    expect(prompt).toContain('phrase it as a direct permission question to the user');
+    expect(prompt).toContain('phrased as a direct permission question aligned with the action');
+    expect(prompt).toContain('omit x_aglit_ai_approval_request');
   });
 
   it('instructs agents to use execute_tools for independent parallel work with aggregate wrapper summaries', () => {
@@ -105,14 +107,16 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).not.toContain(
       'For filename/path discovery, use p1_file action="search_paths" with file_pattern. For content search, use p1_file action="search_content" with pattern. p1_file does not support a directory list action.'
     );
-    expect(prompt).not.toContain('view_action_input_schema');
+    expect(prompt).not.toContain(
+      'If you are unsure about the exact inputs for any squashed tool action, you may call p1_system action="view_action_input_schema" with tool_name and tool_action for a narrowed schema instead of guessing.'
+    );
     expect(prompt).not.toContain(
       'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path'
     );
     expect(prompt).not.toContain('Use p1_file action="image_analyze" only as a fallback');
   });
 
-  it('requires root-agent video proof guidance for UI/custom tool fixes', () => {
+  it('does not inject stale root-only video proof guidance', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,
       name: 'Root Agent',
@@ -120,12 +124,10 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('VIDEO PROOF (UI/custom-web-tool fixes)');
-    expect(prompt).toContain('action="start_recording"');
-    expect(prompt).toContain('action="stop_recording"');
-    expect(prompt).toContain('CUSTOM WEB TOOL REPAIR LOOP');
-    expect(prompt).toContain('CREATE-CHAT DELEGATION');
-    expect(prompt).toContain('ROOT PRIORITY OVERRIDES (HIGHEST PRIORITY)');
+    expect(prompt).not.toContain('VIDEO PROOF (UI/custom-web-tool fixes)');
+    expect(prompt).not.toContain('CUSTOM WEB TOOL REPAIR LOOP');
+    expect(prompt).not.toContain('CREATE-CHAT DELEGATION');
+    expect(prompt).not.toContain('ROOT PRIORITY OVERRIDES (HIGHEST PRIORITY)');
   });
 
   it('does not inject root-only video proof guidance for non-root agents', () => {

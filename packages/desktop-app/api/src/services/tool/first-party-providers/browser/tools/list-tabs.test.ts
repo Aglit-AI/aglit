@@ -36,6 +36,7 @@ describe('ListTabsTool', () => {
       getSessionForAgent: jest.fn().mockReturnValue(undefined),
       getSessionInfo: jest.fn().mockReturnValue(null),
       resolveSessionIdForAgent: jest.fn().mockReturnValue('browser-session-1'),
+      attachToOpenBrowserWindowForAgent: jest.fn().mockResolvedValue(null),
       getAllPages: jest.fn().mockResolvedValue([]),
     };
 
@@ -189,6 +190,64 @@ describe('ListTabsTool', () => {
 
     expect(browserService.getAllPages).toHaveBeenCalledWith('browser-session-1', {
       browserWindowId: 44,
+      includeAllWindows: false,
+    });
+  });
+
+  it('defaults to the current open browser session when windowId is omitted', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.getSessionForAgent.mockReturnValue({
+      sessionId: 'browser-session-open',
+      windowId: 'browser-window-open',
+    });
+    browserService.resolveSessionIdForAgent.mockReturnValue('browser-session-open');
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        agentId: 'agent-1',
+        action: 'list_tabs',
+      },
+      {
+        agentId: 'agent-1',
+        sessionId: 'chat-session-1',
+      } as ToolExecutionContext
+    );
+
+    expect(browserService.getSessionForAgent).toHaveBeenCalledWith('agent-1', undefined, undefined);
+    expect(browserService.getAllPages).toHaveBeenCalledWith('browser-session-open', {
+      browserWindowId: undefined,
+      includeAllWindows: false,
+    });
+    expect(runResult.result.content?.[0]?.type).toBe('text');
+  });
+
+  it('attaches to the current open browser window when no browser session exists', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.resolveSessionIdForAgent.mockReturnValue(undefined);
+    browserService.attachToOpenBrowserWindowForAgent.mockResolvedValue({
+      sessionId: 'browser-session-attached',
+      windowId: 'browser-window-attached',
+      runtime: 'desktop',
+    });
+
+    await (tool as any).executeWithBrowser(
+      {
+        agentId: 'agent-1',
+        action: 'list_tabs',
+      },
+      {
+        agentId: 'agent-1',
+        sessionId: 'chat-session-1',
+      } as ToolExecutionContext
+    );
+
+    expect(browserService.attachToOpenBrowserWindowForAgent).toHaveBeenCalledWith({
+      agentId: 'agent-1',
+      sessionId: undefined,
+      windowId: undefined,
+    });
+    expect(browserService.getAllPages).toHaveBeenCalledWith('browser-session-attached', {
+      browserWindowId: undefined,
       includeAllWindows: false,
     });
   });

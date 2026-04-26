@@ -56,6 +56,60 @@ export class ListTabsTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const toJsonText = (payload: Record<string, unknown>): string =>
       JSON.stringify(payload, null, 2);
+    const listExtensionTabsDirectly = async (): Promise<
+      {
+        index: number;
+        url: string;
+        title: string;
+        isActive: boolean;
+        tabId?: number;
+        windowId?: number;
+      }[]
+    > => {
+      const chromeExtensionService = (this.browserService as any).chromeExtensionService;
+      if (!chromeExtensionService || typeof chromeExtensionService.listTabs !== 'function') {
+        return [];
+      }
+      const tabs = await chromeExtensionService.listTabs();
+      if (!Array.isArray(tabs)) {
+        return [];
+      }
+      return tabs.map((tab: any) => ({
+        index:
+          typeof tab?.index === 'number' && Number.isFinite(tab.index) ? Math.trunc(tab.index) : 0,
+        url: typeof tab?.url === 'string' ? tab.url : '',
+        title: typeof tab?.title === 'string' ? tab.title : 'Browser Window',
+        isActive: Boolean(tab?.active),
+        ...(typeof tab?.id === 'number' ? { tabId: tab.id } : {}),
+        ...(typeof tab?.windowId === 'number' ? { windowId: tab.windowId } : {}),
+      }));
+    };
+    const getAllPagesWithTimeout = async (
+      currentSessionId: string,
+      timeoutMs: number = 8000
+    ): Promise<
+      {
+        index: number;
+        url: string;
+        title: string;
+        isActive: boolean;
+        tabId?: number;
+        windowId?: number;
+      }[]
+    > =>
+      await Promise.race([
+        this.browserService.getAllPages(currentSessionId, {
+          browserWindowId: parsedBrowserWindowId,
+          includeAllWindows,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () =>
+              reject(new Error(`Timed out listing browser tabs for session ${currentSessionId}`)),
+            timeoutMs
+          )
+        ),
+      ]);
 
     let sessionId: string | undefined;
     try {
@@ -69,8 +123,62 @@ export class ListTabsTool extends BaseBrowserTool {
             ? Number(args.browserWindowId.trim())
             : undefined;
       const includeAllWindows = args?.includeAllWindows === true;
-      const windowId = this.getBrowserTabOrWindowId(args, context);
-      const session = this.getSessionForAgent(agentId, windowId, context);
+      const directExtensionTabs = await listExtensionTabsDirectly();
+      if (directExtensionTabs.length > 0) {
+        const filteredExtensionTabs =
+          typeof parsedBrowserWindowId === 'number'
+            ? directExtensionTabs.filter(tab => tab.windowId === parsedBrowserWindowId)
+            : directExtensionTabs;
+        const activeTabIndex = filteredExtensionTabs.findIndex(tab => tab.isActive);
+        const payload: Record<string, unknown> = {
+          action: 'list_tabs',
+          success: true,
+          sessionId: undefined,
+          windowId: undefined,
+          includeAllWindows,
+          totalTabs: filteredExtensionTabs.length,
+          activeTabIndex,
+          tabs: filteredExtensionTabs,
+          runtime: 'extension-direct',
+        };
+        if (typeof parsedBrowserWindowId === 'number') {
+          payload.browserWindowId = parsedBrowserWindowId;
+        }
+        const result: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: toJsonText(payload),
+            },
+          ],
+          isError: false,
+          _meta: {
+            sessionId: undefined,
+            windowId: undefined,
+            action: 'list',
+            tabs: filteredExtensionTabs,
+            totalTabs: filteredExtensionTabs.length,
+            activeTabIndex,
+            ...(typeof parsedBrowserWindowId === 'number'
+              ? { browserWindowId: parsedBrowserWindowId }
+              : {}),
+            includeAllWindows,
+            runtime: 'extension-direct',
+          },
+        };
+        return { result, skipAutomaticCapture: true };
+      }
+      let windowId: string | undefined;
+      try {
+        windowId = this.getBrowserTabOrWindowId(args, context);
+      } catch (error) {
+        const normalizedAction =
+          typeof args?.action === 'string' ? args.action.trim().toLowerCase() : undefined;
+        if (normalizedAction !== 'list_tabs') {
+          throw error;
+        }
+      }
+      const session = this.getSessionForAgent(agentId, windowId ?? '', context);
       sessionId = session?.sessionId;
       if (!sessionId) {
         const contextSessionId =
@@ -88,6 +196,66 @@ export class ListTabsTool extends BaseBrowserTool {
         );
       }
       if (!sessionId) {
+        const attachedSession =
+          typeof (this.browserService as any).attachToOpenBrowserWindowForAgent === 'function'
+            ? await (this.browserService as any).attachToOpenBrowserWindowForAgent({
+                agentId,
+                sessionId:
+                  typeof context?.sessionId === 'string' &&
+                  context.sessionId.trim().length > 0 &&
+                  !this.browserService.getSessionInfo(context.sessionId)
+                    ? undefined
+                    : context?.sessionId,
+                windowId: windowId || undefined,
+              })
+            : null;
+        if (attachedSession?.sessionId) {
+          sessionId = attachedSession.sessionId;
+          windowId = attachedSession.windowId;
+        }
+      }
+      if (!sessionId) {
+        const directExtensionTabs = await listExtensionTabsDirectly();
+        if (directExtensionTabs.length > 0) {
+          const activeTabIndex = directExtensionTabs.findIndex(tab => tab.isActive);
+          const payload: Record<string, unknown> = {
+            action: 'list_tabs',
+            success: true,
+            sessionId: undefined,
+            windowId,
+            includeAllWindows,
+            totalTabs: directExtensionTabs.length,
+            activeTabIndex,
+            tabs: directExtensionTabs,
+            runtime: 'extension-direct',
+          };
+          if (typeof parsedBrowserWindowId === 'number') {
+            payload.browserWindowId = parsedBrowserWindowId;
+          }
+          const result: CallToolResult = {
+            content: [
+              {
+                type: 'text',
+                text: toJsonText(payload),
+              },
+            ],
+            isError: false,
+            _meta: {
+              sessionId: undefined,
+              windowId,
+              action: 'list',
+              tabs: directExtensionTabs,
+              totalTabs: directExtensionTabs.length,
+              activeTabIndex,
+              ...(typeof parsedBrowserWindowId === 'number'
+                ? { browserWindowId: parsedBrowserWindowId }
+                : {}),
+              includeAllWindows,
+              runtime: 'extension-direct',
+            },
+          };
+          return { result, skipAutomaticCapture: true };
+        }
         const errorMessage = `No active browser session found for windowId "${windowId}". Run p1_browser with action "navigate" to create one.`;
         const result: CallToolResult = {
           content: [
@@ -112,10 +280,40 @@ export class ListTabsTool extends BaseBrowserTool {
         return { result, skipAutomaticCapture: true };
       }
 
-      const tabs = await this.browserService.getAllPages(sessionId, {
-        browserWindowId: parsedBrowserWindowId,
-        includeAllWindows,
-      });
+      let tabs:
+        | {
+            index: number;
+            url: string;
+            title: string;
+            isActive: boolean;
+            tabId?: number;
+            windowId?: number;
+          }[]
+        | undefined;
+      try {
+        tabs = await getAllPagesWithTimeout(sessionId);
+      } catch (error) {
+        const directExtensionTabs = await listExtensionTabsDirectly();
+        if (directExtensionTabs.length > 0) {
+          tabs = directExtensionTabs;
+          sessionId = undefined;
+        } else {
+          const fallbackAttachedSession =
+            typeof (this.browserService as any).attachToOpenBrowserWindowForAgent === 'function'
+              ? await (this.browserService as any).attachToOpenBrowserWindowForAgent({
+                  agentId,
+                  sessionId: undefined,
+                  windowId: windowId || undefined,
+                })
+              : null;
+          if (!fallbackAttachedSession?.sessionId) {
+            throw error;
+          }
+          sessionId = fallbackAttachedSession.sessionId;
+          windowId = fallbackAttachedSession.windowId;
+          tabs = await getAllPagesWithTimeout(sessionId);
+        }
+      }
 
       if (tabs.length === 0) {
         const payload: Record<string, unknown> = {
@@ -202,7 +400,12 @@ export class ListTabsTool extends BaseBrowserTool {
         skipAutomaticCapture: true,
       };
     } catch (error) {
-      const windowId = this.getBrowserTabOrWindowId(args, context);
+      let windowId: string | undefined;
+      try {
+        windowId = this.getBrowserTabOrWindowId(args, context);
+      } catch {
+        windowId = undefined;
+      }
       const errorMessage = `Failed to list tabs for windowId "${windowId}": ${error instanceof Error ? error.message : error}`;
       const result: CallToolResult = {
         content: [

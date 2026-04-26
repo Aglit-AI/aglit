@@ -317,7 +317,13 @@ export class CopilotAdapter implements ProviderAdapter {
   }
 
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
-    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const serverPort =
+      (
+        process.env.SERVER_PORT ||
+        process.env.PORT ||
+        process.env.REMOTE_ACCESS_SERVER_PORT ||
+        ''
+      ).trim() || '49117';
     return {
       SERVER_PORT: serverPort,
       AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),

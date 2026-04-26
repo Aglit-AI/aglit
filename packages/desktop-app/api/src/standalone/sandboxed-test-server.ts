@@ -134,6 +134,7 @@ async function main() {
 
     const agentManagementService = new AgentManagementService(
       toolsProviderService,
+      localProvider as any,
       storageManager as any,
       toolApprovalService,
       undefined,

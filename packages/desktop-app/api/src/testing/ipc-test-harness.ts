@@ -174,6 +174,7 @@ export const createDesktopAppTestHarness = async (): Promise<DesktopAppTestHarne
 
   const agentManagementService = new AgentManagementService(
     toolsProviderService,
+    localAdapter as unknown as any,
     storage as unknown as any,
     toolApprovalService,
     undefined,

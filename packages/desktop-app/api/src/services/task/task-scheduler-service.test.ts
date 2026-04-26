@@ -144,12 +144,44 @@ describe('TaskSchedulerService polling interval', () => {
     jest.restoreAllMocks();
   });
 
-  it('polls every 5 seconds by default for email and chat triggers', () => {
+  it('polls every 10 seconds by default for email and chat triggers', () => {
     delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;
 
     const service = createConstructedService();
 
-    expect((service as any).intervalMs).toBe(5_000);
+    expect((service as any).intervalMs).toBe(10_000);
+  });
+
+  it('does not overlap ticks when a previous poll is still running', async () => {
+    jest.useFakeTimers();
+    delete process.env.AGLIT_TASK_POLL_INTERVAL_MS;
+
+    const service = createConstructedService() as any;
+    let resolveTick: (() => void) | null = null;
+    const tickSpy = jest.spyOn(service, 'tick').mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          resolveTick = resolve;
+        })
+    );
+
+    service.start();
+    expect(tickSpy).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(5_000);
+    await Promise.resolve();
+    expect(tickSpy).toHaveBeenCalledTimes(1);
+
+    resolveTick?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    jest.advanceTimersByTime(10_000);
+    await Promise.resolve();
+    expect(tickSpy).toHaveBeenCalledTimes(2);
+
+    service.stop();
+    jest.useRealTimers();
   });
 });
 

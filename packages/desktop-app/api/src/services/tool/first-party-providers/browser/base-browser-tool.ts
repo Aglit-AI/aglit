@@ -305,6 +305,8 @@ export abstract class BaseBrowserTool extends BaseTool {
     args?: Record<string, any>,
     context?: ToolExecutionContext
   ): string {
+    const normalizedAction =
+      typeof args?.action === 'string' ? args.action.trim().toLowerCase() : undefined;
     const explicitTabId = this.getTabId(args, context, { includeWindowFallback: false });
     if (args && typeof args.windowId === 'string' && args.windowId.trim().length > 0) {
       return args.windowId.trim();
@@ -330,6 +332,41 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (explicitTabId !== undefined) {
       // Last-resort synthetic target. Never treat tab id as a native window id.
       return `tab-${explicitTabId}`;
+    }
+    if (
+      normalizedAction === 'list_tabs' ||
+      normalizedAction === 'list_windows' ||
+      normalizedAction === 'open_tab'
+    ) {
+      const agentId = args?.agentId ?? context?.agentId;
+      if (typeof agentId === 'string' && agentId.trim().length > 0) {
+        const preferredSessionId =
+          typeof context?.sessionId === 'string' &&
+          this.browserService.getSessionInfo(context.sessionId)
+            ? context.sessionId.trim()
+            : undefined;
+        const openSession = this.browserService.getSessionForAgent(
+          agentId.trim(),
+          preferredSessionId,
+          undefined
+        );
+        const resolvedWindowId =
+          typeof openSession?.windowId === 'string' && openSession.windowId.trim().length > 0
+            ? openSession.windowId.trim()
+            : typeof preferredSessionId === 'string'
+              ? (() => {
+                  const sessionInfo = this.browserService.getSessionInfo(preferredSessionId);
+                  return typeof sessionInfo?.windowId === 'string' &&
+                    sessionInfo.windowId.trim().length > 0
+                    ? sessionInfo.windowId.trim()
+                    : '';
+                })()
+              : '';
+        if (resolvedWindowId) {
+          return resolvedWindowId;
+        }
+      }
+      return '';
     }
     throw new Error(
       'Browser ID is required. Run p1_browser with action "navigate" to create a browser session.'

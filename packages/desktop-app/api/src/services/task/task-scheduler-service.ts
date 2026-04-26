@@ -102,6 +102,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   openWindowedChat: true,
   autoApproveTools: true,
 };
+const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
 
@@ -783,6 +784,7 @@ export class TaskSchedulerService {
   private readonly intervalMs: number;
   private timer: NodeJS.Timeout | null = null;
   private disposed = false;
+  private tickInFlight: Promise<void> | null = null;
   private readonly runningTaskCounts = new Map<string, number>();
   private readonly runningTaskKeyCounts = new Map<string, number>();
   private readonly cancelRequested = new Set<string>();
@@ -798,20 +800,18 @@ export class TaskSchedulerService {
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
     this.intervalMs =
-      Number.isFinite(intervalOverride) && intervalOverride >= 5_000 ? intervalOverride : 5_000;
+      Number.isFinite(intervalOverride) && intervalOverride >= 5_000
+        ? intervalOverride
+        : DEFAULT_TASK_POLL_INTERVAL_MS;
   }
 
   start(): void {
     if (this.timer || this.disposed) {
       return;
     }
-    void this.tick().catch(error => {
-      console.error('❌ [TaskScheduler] Initial tick failed:', error);
-    });
+    this.runTickIfIdle('Initial');
     this.timer = setInterval(() => {
-      void this.tick().catch(error => {
-        console.error('❌ [TaskScheduler] Tick failed:', error);
-      });
+      this.runTickIfIdle('Scheduled');
     }, this.intervalMs);
     console.log(
       `⏱️ [TaskScheduler] Started with poll interval ${Math.round(this.intervalMs / 1000)}s`
@@ -825,6 +825,22 @@ export class TaskSchedulerService {
       this.timer = null;
     }
     console.log('🛑 [TaskScheduler] Stopped');
+  }
+
+  private runTickIfIdle(source: 'Initial' | 'Scheduled'): void {
+    if (this.tickInFlight) {
+      return;
+    }
+    const tickPromise = this.tick()
+      .catch(error => {
+        console.error(`❌ [TaskScheduler] ${source} tick failed:`, error);
+      })
+      .finally(() => {
+        if (this.tickInFlight === tickPromise) {
+          this.tickInFlight = null;
+        }
+      });
+    this.tickInFlight = tickPromise;
   }
 
   private incrementActiveRun(taskId: string): void {
@@ -1017,6 +1033,7 @@ export class TaskSchedulerService {
       const seenThisTick = new Set<string>();
 
       for (const trigger of getEmailTriggers(task.trigger)) {
+        const pollStartedAt = Date.now();
         let inboundMessages = [] as Awaited<
           ReturnType<TaskEmailRelayService['listInboundMessages']>
         >;
@@ -1032,11 +1049,19 @@ export class TaskSchedulerService {
           );
           continue;
         }
+        console.log(
+          `📬 [TaskScheduler] Polled email trigger for task ${task.id} in ${Date.now() - pollStartedAt}ms; received ${inboundMessages.length} candidate message(s)`
+        );
 
         for (const inbound of inboundMessages) {
           if (seenThisTick.has(inbound.messageId)) {
             continue;
           }
+          const receivedAtMs = Date.parse(inbound.receivedAt);
+          const pickupLatencyMs = Number.isFinite(receivedAtMs) ? Date.now() - receivedAtMs : null;
+          console.log(
+            `📨 [TaskScheduler] Processing inbound email for task ${task.id}: messageId=${inbound.messageId} threadId=${inbound.threadId} from=${inbound.fromEmail} subject=${JSON.stringify(inbound.subject)} pickupLatencyMs=${pickupLatencyMs ?? 'unknown'}`
+          );
 
           const mappedSessionId = this.emailRelayService.resolveSessionForInbound(inbound);
           if (mappedSessionId) {
@@ -1048,6 +1073,9 @@ export class TaskSchedulerService {
               this.emailRelayService.bindInboundToSession(inbound, mappedSessionId);
               await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
               seenThisTick.add(inbound.messageId);
+              console.log(
+                `📨 [TaskScheduler] Routed inbound email ${inbound.messageId} to waiting session ${mappedSessionId}`
+              );
               resumePausedSession(mappedSessionId);
               continue;
             }
@@ -1060,6 +1088,9 @@ export class TaskSchedulerService {
               this.emailRelayService.bindInboundToSession(inbound, mappedSessionId);
               await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
               seenThisTick.add(inbound.messageId);
+              console.log(
+                `📨 [TaskScheduler] Resumed paused session ${mappedSessionId} for inbound email ${inbound.messageId}`
+              );
               continue;
             }
           }
@@ -1070,6 +1101,7 @@ export class TaskSchedulerService {
           }
 
           this.incrementActiveRun(task.id);
+          const executionStartedAt = Date.now();
           const execution = await this.startTaskExecution(task, {
             triggerSource: 'webhook',
             triggerEvent: this.emailRelayService.toWebhookEvent(inbound),
@@ -1077,7 +1109,13 @@ export class TaskSchedulerService {
           });
           await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
           seenThisTick.add(inbound.messageId);
+          console.log(
+            `🚀 [TaskScheduler] Started email-triggered task ${task.id} runId=${execution.runId} sessionId=${execution.sessionId} for messageId=${inbound.messageId} launchMs=${Date.now() - executionStartedAt}`
+          );
           void execution.completion.finally(() => {
+            console.log(
+              `✅ [TaskScheduler] Email-triggered task ${task.id} runId=${execution.runId} completed for messageId=${inbound.messageId}`
+            );
             this.decrementActiveRun(task.id);
           });
         }

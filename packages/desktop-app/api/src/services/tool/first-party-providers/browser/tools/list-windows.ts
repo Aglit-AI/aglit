@@ -75,8 +75,17 @@ export class ListWindowsTool extends BaseBrowserTool {
               /^\d+$/.test(args.browserWindowId.trim())
             ? Number(args.browserWindowId.trim())
             : undefined;
-      const windowId = this.getBrowserTabOrWindowId(args, context);
-      const session = this.getSessionForAgent(agentId, windowId, context);
+      let windowId: string | undefined;
+      try {
+        windowId = this.getBrowserTabOrWindowId(args, context);
+      } catch (error) {
+        const normalizedAction =
+          typeof args?.action === 'string' ? args.action.trim().toLowerCase() : undefined;
+        if (normalizedAction !== 'list_windows') {
+          throw error;
+        }
+      }
+      const session = this.getSessionForAgent(agentId, windowId ?? '', context);
       sessionId = session?.sessionId;
       if (!sessionId) {
         const contextSessionId =
@@ -92,6 +101,25 @@ export class ListWindowsTool extends BaseBrowserTool {
           preferredBrowserSessionId,
           windowId
         );
+      }
+      if (!sessionId) {
+        const attachedSession =
+          typeof (this.browserService as any).attachToOpenBrowserWindowForAgent === 'function'
+            ? await (this.browserService as any).attachToOpenBrowserWindowForAgent({
+                agentId,
+                sessionId:
+                  typeof context?.sessionId === 'string' &&
+                  context.sessionId.trim().length > 0 &&
+                  !this.browserService.getSessionInfo(context.sessionId)
+                    ? undefined
+                    : context?.sessionId,
+                windowId: windowId || undefined,
+              })
+            : null;
+        if (attachedSession?.sessionId) {
+          sessionId = attachedSession.sessionId;
+          windowId = attachedSession.windowId;
+        }
       }
       if (!sessionId) {
         const errorMessage = `No active browser session found for windowId "${windowId}". Run p1_browser with action "navigate" to create one.`;
@@ -206,7 +234,12 @@ export class ListWindowsTool extends BaseBrowserTool {
         skipAutomaticCapture: true,
       };
     } catch (error) {
-      const windowId = this.getBrowserTabOrWindowId(args, context);
+      let windowId: string | undefined;
+      try {
+        windowId = this.getBrowserTabOrWindowId(args, context);
+      } catch {
+        windowId = undefined;
+      }
       const errorMessage = `Failed to list windows for windowId "${windowId}": ${error instanceof Error ? error.message : error}`;
       const result: CallToolResult = {
         content: [

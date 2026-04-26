@@ -117,6 +117,13 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);
   });
 
+  it('bypasses Codex internal approvals for desktop MCP sessions by default', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'hello');
+
+    expect(sanitized.cliArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
+  });
+
   it('includes p1_file guardrails only when p1_file is available', () => {
     const adapter = new CodexAdapter();
 
@@ -214,6 +221,7 @@ describe('CodexAdapter prepareSession', () => {
         item: {
           item_type: 'assistant_message',
           text: '2+2=4',
+          phase: 'final_answer',
         },
       },
       context
@@ -257,6 +265,98 @@ describe('CodexAdapter prepareSession', () => {
         type: 'session_finalized',
         finalMessage: 'Hi.',
         hiddenFromConversation: false,
+      })
+    );
+  });
+
+  it('treats assistant messages without a phase as final output for current codex exec JSON', () => {
+    const adapter = new CodexAdapter();
+    const safeWrite = jest.fn();
+    const logAssistantMessage = jest.fn();
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite,
+      logAssistantMessage,
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    } as any;
+
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: {
+          type: 'agent_message',
+          text: 'The Berlin Wall fell in 1989.',
+        },
+      },
+      context
+    );
+
+    expect(logAssistantMessage).toHaveBeenCalledWith('The Berlin Wall fell in 1989.');
+    expect(safeWrite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'session_finalized',
+        finalMessage: 'The Berlin Wall fell in 1989.',
+        hiddenFromConversation: false,
+      })
+    );
+    expect(adapter.handleProcessExit(context)).toEqual({
+      assistantResponse: 'The Berlin Wall fell in 1989.',
+    });
+  });
+
+  it('suppresses non-final assistant messages so provider reasoning does not leak into chat', () => {
+    const adapter = new CodexAdapter();
+    const safeWrite = jest.fn();
+    const logAssistantMessage = jest.fn();
+    const verboseLog = jest.fn();
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite,
+      logAssistantMessage,
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog,
+      runtimeState: {},
+    } as any;
+
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: {
+          item_type: 'assistant_message',
+          text: 'The voice acknowledgement was cancelled, so I’m continuing...',
+          phase: 'reasoning',
+        },
+      },
+      context
+    );
+
+    expect(logAssistantMessage).not.toHaveBeenCalled();
+    expect(safeWrite).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'message_added',
+      })
+    );
+    expect(safeWrite).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'session_finalized',
+      })
+    );
+    expect(verboseLog).toHaveBeenCalledWith(
+      'ℹ️ [CodexAdapter] Suppressed non-final assistant text item.',
+      expect.objectContaining({
+        phase: 'reasoning',
       })
     );
   });

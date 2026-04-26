@@ -1156,6 +1156,7 @@ export class BrowserProvider {
           : typeof toolArgs.windowId === 'number'
             ? String(toolArgs.windowId)
             : undefined;
+      const explicitWindowTarget = trimmedInput;
       const suppliedBrowserId =
         trimmedInput && trimmedInput.toLowerCase() !== 'default' ? trimmedInput : undefined;
       const suppliedTabId = hasSuppliedTabId;
@@ -1177,6 +1178,9 @@ export class BrowserProvider {
         suppliedTabId && suppliedTabTarget && !Number.isNaN(Number(suppliedTabTarget))
           ? Number(suppliedTabTarget)
           : undefined;
+      let attachedUntargetedListingSession:
+        | { sessionId?: string; windowId?: string; tabId?: number }
+        | undefined;
       if (suppliedTabId) {
         // Tab id is the primary target. Resolve and attach the matching window id later.
         resolvedBrowserId = undefined;
@@ -1209,8 +1213,38 @@ export class BrowserProvider {
         resolvedBrowserId = this.browserService.generateBrowserId();
       }
 
+      if (
+        isBrowserAgnosticListingOperation &&
+        !resolvedBrowserId &&
+        !suppliedTabId &&
+        typeof (this.browserService as any).attachToOpenBrowserWindowForAgent === 'function'
+      ) {
+        attachedUntargetedListingSession = await (
+          this.browserService as any
+        ).attachToOpenBrowserWindowForAgent({
+          agentId: context.agentId,
+          sessionId: undefined,
+        });
+        if (
+          attachedUntargetedListingSession &&
+          typeof attachedUntargetedListingSession.windowId === 'string' &&
+          attachedUntargetedListingSession.windowId.trim().length > 0
+        ) {
+          resolvedBrowserId = attachedUntargetedListingSession.windowId.trim();
+        }
+        if (
+          attachedUntargetedListingSession &&
+          typeof attachedUntargetedListingSession.tabId === 'number' &&
+          Number.isFinite(attachedUntargetedListingSession.tabId)
+        ) {
+          resolvedTabId = attachedUntargetedListingSession.tabId;
+        }
+      }
+
       if (resolvedBrowserId) {
         toolArgs.windowId = resolvedBrowserId;
+      } else if (isBrowserAgnosticListingOperation && explicitWindowTarget && !suppliedTabId) {
+        toolArgs.windowId = explicitWindowTarget;
       } else {
         delete toolArgs.windowId;
       }
@@ -1240,6 +1274,7 @@ export class BrowserProvider {
           ? this.browserService.generateSessionId()
           : undefined) ||
         windowScopedSessionId ||
+        attachedUntargetedListingSession?.sessionId ||
         context.sessionId;
       const shouldEnsureSession =
         Boolean(resolvedSessionId) &&
@@ -1330,8 +1365,15 @@ export class BrowserProvider {
       const shouldKeepBrowserWindowId = Boolean(
         resolvedBrowserId && (isElectronAutomationRuntime || suppliedTabId)
       );
+      const explicitListingWindowId =
+        isBrowserAgnosticListingOperation && explicitWindowTarget && !suppliedTabId
+          ? explicitWindowTarget
+          : undefined;
+      const finalWindowId = shouldKeepBrowserWindowId ? resolvedBrowserId : explicitListingWindowId;
       if (shouldKeepBrowserWindowId) {
         toolArgs.windowId = resolvedBrowserId;
+      } else if (explicitListingWindowId) {
+        toolArgs.windowId = explicitListingWindowId;
       } else {
         delete toolArgs.windowId;
       }
@@ -1342,20 +1384,20 @@ export class BrowserProvider {
         sessionId: resolvedSessionId,
         browserProfileId,
         ...(resolvedAppId ? { appId: resolvedAppId } : {}),
-        ...(shouldKeepBrowserWindowId ? { windowId: resolvedBrowserId } : {}),
+        ...(finalWindowId ? { windowId: finalWindowId } : {}),
         ...(resolvedTabId !== undefined ? { tabId: resolvedTabId } : {}),
       };
 
       const executionContext: ToolExecutionContext = {
         ...context,
         sessionId: resolvedSessionId,
-        ...(shouldKeepBrowserWindowId ? { windowId: resolvedBrowserId } : {}),
+        ...(finalWindowId ? { windowId: finalWindowId } : {}),
         ...(resolvedTabId !== undefined ? { tabId: resolvedTabId } : {}),
       };
 
       if (context) {
-        if (shouldKeepBrowserWindowId && resolvedBrowserId) {
-          (context as ToolExecutionContext).windowId = resolvedBrowserId;
+        if (finalWindowId) {
+          (context as ToolExecutionContext).windowId = finalWindowId;
         } else {
           delete (context as ToolExecutionContext).windowId;
         }

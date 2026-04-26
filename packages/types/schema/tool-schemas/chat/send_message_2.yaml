@@ -44,12 +44,19 @@ $defs:
       enable_agent_mode:
         type: boolean
         description: Enable autopilot.
+      completion_mode:
+        type: string
+        enum:
+          - queued
+          - response
+          - finalized
+        description: Completion behavior. queued returns after enqueueing, response waits for a visible answer, finalized waits for the final handoff.
       await_response:
         type: boolean
-        description: Wait for response.
+        description: Deprecated compatibility flag. Use completion_mode instead.
       await_final_message:
         type: boolean
-        description: Wait for respond_to_user.
+        description: Deprecated compatibility flag. Use completion_mode=finalized instead.
       focus:
         type: boolean
         default: true

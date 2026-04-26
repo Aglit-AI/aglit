@@ -10,7 +10,10 @@ import {
   ProviderIdentifier,
   ChatOrchestratorService,
 } from '../../../../chat/chat-orchestrator-service';
-import { appendSessionTimelineEntry } from '../../../../chat/session-timeline-log';
+import {
+  appendSessionTimelineEntry,
+  readAllSessionTimelineEntries,
+} from '../../../../chat/session-timeline-log';
 import { PathManager } from '../../../../../utils/path-manager';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
@@ -373,6 +376,32 @@ export abstract class ChatInvocationTool extends BaseTool {
       for (let i = history.length - 1; i >= 0; i--) {
         if (history[i].role === 'assistant' && history[i].content.trim()) {
           return history[i].content;
+        }
+      }
+
+      const timelineEntries = readAllSessionTimelineEntries(params.sessionPath);
+      for (let i = timelineEntries.length - 1; i >= 0; i--) {
+        const entry = timelineEntries[i];
+        if (entry.tool_name !== 'p1_system') {
+          continue;
+        }
+
+        const args =
+          entry.arguments && typeof entry.arguments === 'object'
+            ? (entry.arguments as Record<string, unknown>)
+            : null;
+        if (!args || args.action !== 'respond_to_user') {
+          continue;
+        }
+
+        const finalMessage =
+          typeof args.finalMessage === 'string'
+            ? args.finalMessage.trim()
+            : typeof args.summary === 'string'
+              ? args.summary.trim()
+              : '';
+        if (finalMessage) {
+          return finalMessage;
         }
       }
 

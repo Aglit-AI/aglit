@@ -1,6 +1,7 @@
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import { singleton } from 'tsyringe';
+import fs from 'fs';
 
 import { ProviderIdentifier, ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
 import path from 'path';
@@ -190,8 +191,25 @@ export class ProviderProcessManagerService {
 
     const hasStdinPayload =
       typeof options.stdinContent === 'string' && options.stdinContent.length > 0;
+    const isCodexExec = provider === 'codex' && args.includes('exec');
     const isNonInteractive =
-      options.closeStdinImmediately || args.includes('--print') || hasStdinPayload;
+      options.closeStdinImmediately || args.includes('--print') || hasStdinPayload || isCodexExec;
+    if (isCodexExec) {
+      try {
+        fs.appendFileSync(
+          '/tmp/aglit-codex-stdin-debug.log',
+          `${JSON.stringify({
+            timestamp: new Date().toISOString(),
+            provider,
+            pid,
+            closeStdinImmediately: options.closeStdinImmediately ?? null,
+            hasStdinPayload,
+            isNonInteractive,
+            args: args.slice(0, 8),
+          })}\n`
+        );
+      } catch {}
+    }
     if (child.stdin && hasStdinPayload) {
       const stdinPayload =
         provider === 'ollama' && !options.stdinContent!.endsWith('\n')
@@ -219,6 +237,19 @@ export class ProviderProcessManagerService {
         `🔒 [ProviderProcessManagerService] Closing stdin for non-interactive provider=${provider} (isNonInteractive=${isNonInteractive})`
       );
       child.stdin.end();
+      if (isCodexExec) {
+        try {
+          fs.appendFileSync(
+            '/tmp/aglit-codex-stdin-debug.log',
+            `${JSON.stringify({
+              timestamp: new Date().toISOString(),
+              provider,
+              pid,
+              event: 'stdin_closed',
+            })}\n`
+          );
+        } catch {}
+      }
     }
 
     const respondToCursor =

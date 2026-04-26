@@ -229,6 +229,45 @@ describe('initializeAgentSession', () => {
     expect(agentSnapshot.version).toBe(11);
   });
 
+  it('uses providerModelSettings when providerSettings is unset', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-provider-model-defaults',
+        version: 4,
+        toolIds: ['custom_tool_1'],
+        providerSettings: {},
+        providerModelSettings: {
+          chatProvider: 'gemini',
+          chatModel: 'gemini-2.5-pro',
+        },
+      }),
+      getSettings: jest.fn().mockResolvedValue({
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+      }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-provider-model-defaults',
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.provider).toBe('gemini');
+    expect(result.body.model).toBe('gemini-2.5-pro');
+
+    const sessionConfig = await readSessionConfig(
+      root,
+      'agent-provider-model-defaults',
+      result.body.sessionId
+    );
+    expect(sessionConfig.providerSettings.chatProvider).toBe('gemini');
+    expect(sessionConfig.providerSettings.chatModel).toBe('gemini-2.5-pro');
+    expect(sessionConfig.providerSource).toBe('agent');
+  });
+
   it('persists the resolved agent start directory for repo-root sessions', async () => {
     const deps = createDeps({
       getAgent: jest.fn().mockResolvedValue({

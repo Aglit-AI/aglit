@@ -3048,7 +3048,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     // Otherwise, use the standard custom tool directory
     const storageRoot = this.storageManager?.userDataPath || PathManager.getUserDataPath();
     const resolvedDirectory = resolveToolDirectory(customTool.id, context?.sessionId);
-    const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
+    const managedDirectory = resolvedDirectory
+      ? null
+      : this.resolveManagedScriptToolDirectory(customTool);
+    const toolDirectory =
+      resolvedDirectory || managedDirectory || path.join(storageRoot, 'tools', customTool.id);
     const normalizedToolDir = path.normalize(toolDirectory);
     const metadataPath = path.join(toolDirectory, 'metadata.json');
     let toolMetadata: Record<string, any> = {};
@@ -4386,6 +4390,23 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         : createdAt;
     const version =
       typeof record.version === 'number' && Number.isFinite(record.version) ? record.version : 0;
+    const storageRecord =
+      record.storage && typeof record.storage === 'object'
+        ? (record.storage as Record<string, unknown>)
+        : null;
+    const storage =
+      storageRecord &&
+      (typeof storageRecord.sessionId === 'string' ||
+        typeof storageRecord.relativePath === 'string')
+        ? {
+            ...(typeof storageRecord.sessionId === 'string'
+              ? { sessionId: storageRecord.sessionId }
+              : {}),
+            ...(typeof storageRecord.relativePath === 'string'
+              ? { relativePath: storageRecord.relativePath }
+              : {}),
+          }
+        : undefined;
 
     return {
       id: idCandidate,
@@ -4396,7 +4417,48 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       version,
       isLatest: record.isLatest !== false,
       commitId: typeof record.commitId === 'string' ? record.commitId : undefined,
+      storage,
     };
+  }
+
+  private resolveManagedScriptToolDirectory(customTool: CustomToolApiModel): string | null {
+    const relativePath =
+      typeof customTool.storage?.relativePath === 'string'
+        ? customTool.storage.relativePath.trim()
+        : '';
+    if (!relativePath) {
+      return null;
+    }
+
+    const metadata =
+      customTool.tool.metadata && typeof customTool.tool.metadata === 'object'
+        ? (customTool.tool.metadata as Record<string, unknown>)
+        : null;
+    const managedSource =
+      metadata?.managedSource && typeof metadata.managedSource === 'object'
+        ? (metadata.managedSource as Record<string, unknown>)
+        : null;
+    const sourcePath =
+      typeof managedSource?.sourcePath === 'string' ? managedSource.sourcePath.trim() : '';
+    if (!sourcePath) {
+      return null;
+    }
+
+    const normalizedRelativePath = relativePath.replace(/\\/g, path.sep);
+    const candidates = [
+      path.resolve(sourcePath, normalizedRelativePath),
+      path.resolve(sourcePath, 'src', normalizedRelativePath),
+      path.resolve(sourcePath, 'dist', normalizedRelativePath),
+      path.resolve(sourcePath, 'dist', 'defaults', normalizedRelativePath),
+    ];
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+        return path.normalize(candidate);
+      }
+    }
+
+    return null;
   }
 
   private async getManagedCustomTool(

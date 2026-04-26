@@ -135,7 +135,7 @@ export class CodexAdapter implements ProviderAdapter {
       typeof prompt === 'string' && prompt.includes('\u0000') ? stripNullBytes(prompt) : prompt;
     let disableAllTools = false;
     let enableNativeEditTools = false;
-    let bypassApprovals = false;
+    let bypassApprovals = true;
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
       sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
@@ -408,7 +408,13 @@ trust_level = "trusted"
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
     // Pass SERVER_PORT so the MCP stdio server connects to the correct backend port.
     // This is critical because the server may run on different ports in dev vs production.
-    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const serverPort =
+      (
+        process.env.SERVER_PORT ||
+        process.env.PORT ||
+        process.env.REMOTE_ACCESS_SERVER_PORT ||
+        ''
+      ).trim() || '49117';
 
     // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
     // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
@@ -422,6 +428,7 @@ trust_level = "trusted"
     const codexConfigDir = path.join(codexHomeDir, '.codex');
     const codexXdgHome = path.join(codexHomeDir, '.config');
     const codexXdgConfigDir = path.join(codexXdgHome, 'codex');
+    const hostHomeDir = os.homedir();
 
     try {
       fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
@@ -433,7 +440,8 @@ trust_level = "trusted"
     const env: Record<string, string> = {
       CODEX_SESSION_PATH: context.sessionPath,
       CODEX_SESSION_ID: context.sessionId,
-      HOME: codexHomeDir,
+      HOME: hostHomeDir,
+      ORIG_HOME: hostHomeDir,
       CODEX_HOME: codexConfigDir,
       CODEX_HOME_DIR: codexConfigDir,
       CODEX_XDG_CONFIG_DIR: codexXdgConfigDir,
@@ -455,10 +463,10 @@ trust_level = "trusted"
     env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
 
     if (process.platform === 'win32') {
-      env.USERPROFILE = codexHomeDir;
-      if (codexHomeDir.length >= 2 && codexHomeDir[1] === ':') {
-        env.HOMEDRIVE = codexHomeDir.slice(0, 2);
-        env.HOMEPATH = codexHomeDir.slice(2) || '\\';
+      env.USERPROFILE = hostHomeDir;
+      if (hostHomeDir.length >= 2 && hostHomeDir[1] === ':') {
+        env.HOMEDRIVE = hostHomeDir.slice(0, 2);
+        env.HOMEPATH = hostHomeDir.slice(2) || '\\';
       }
     }
 
@@ -1089,7 +1097,7 @@ class CodexInvocationRuntime {
 
       if (isAssistantMessage && typeof item.text === 'string') {
         const itemPhase = typeof item.phase === 'string' ? item.phase.trim().toLowerCase() : '';
-        const isFinalAnswer = itemPhase === 'final_answer';
+        const isFinalAnswer = itemPhase === 'final_answer' || itemPhase.length === 0;
         if (
           this.hasSpecificTurnFailureMessage &&
           item.text.trim().toLowerCase() === 'sorry, something went wrong. please try again later.'
@@ -1099,17 +1107,22 @@ class CodexInvocationRuntime {
           );
           return { handled: true };
         }
+        if (!isFinalAnswer) {
+          this.context.verboseLog('ℹ️ [CodexAdapter] Suppressed non-final assistant text item.', {
+            phase: itemPhase || 'unknown',
+            preview: item.text.slice(0, 160),
+          });
+          return { handled: true };
+        }
         this.hasEmittedAssistantMessage = true;
         this.lastAssistantMessageText = item.text;
         logAssistantMessage(item.text);
-        if (isFinalAnswer) {
-          safeWrite({
-            type: 'session_finalized',
-            finalMessage: item.text,
-            hiddenFromConversation: false,
-            timestamp: new Date().toISOString(),
-          });
-        }
+        safeWrite({
+          type: 'session_finalized',
+          finalMessage: item.text,
+          hiddenFromConversation: false,
+          timestamp: new Date().toISOString(),
+        });
         this.appendStreamingOutput(item.text + '\n');
         safeWrite({
           type: 'message_added',

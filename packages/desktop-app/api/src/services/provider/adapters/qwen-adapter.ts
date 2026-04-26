@@ -476,7 +476,13 @@ export class QwenAdapter implements ProviderAdapter {
   buildEnvironment(context: EnvironmentContext): Record<string, string> {
     // Pass SERVER_PORT so the MCP stdio server connects to the correct backend port.
     // This is critical because the server may run on different ports in dev vs production.
-    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const serverPort =
+      (
+        process.env.SERVER_PORT ||
+        process.env.PORT ||
+        process.env.REMOTE_ACCESS_SERVER_PORT ||
+        ''
+      ).trim() || '49117';
 
     // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
     // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)

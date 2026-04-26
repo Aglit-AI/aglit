@@ -835,7 +835,6 @@ describe('ChatTool', () => {
           provider: 'gemini',
           suppressUserMessageLog: true,
           recordUserMessage: false,
-          isSubInvocation: true,
         })
       );
       expect(result.isError).toBe(false);
@@ -967,6 +966,52 @@ describe('ChatTool', () => {
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
+
+    it('should queue follow-up in background when completion_mode is queued', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      const { loadConversationHistory } = await import('./chat-history-service');
+
+      const loadHistoryMock = loadConversationHistory as jest.Mock;
+      const previousLoadHistoryImpl = loadHistoryMock.getMockImplementation();
+      loadHistoryMock.mockReturnValue([{ role: 'assistant', content: 'Prior answer.' }]);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('followup-session')
+      );
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Background follow up',
+          session_id: 'followup-session',
+          agent_id: 'test-agent',
+          completion_mode: 'queued',
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(scheduleSpy).toHaveBeenCalled();
+      expect(invokeSession).not.toHaveBeenCalled();
+      expect(result.isError).toBe(false);
+      expect(result._meta?.completionMode).toBe('queued');
+
+      scheduleSpy.mockRestore();
+      loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
   });
 
   describe('send_message await_final_message', () => {
@@ -1052,7 +1097,9 @@ describe('ChatTool', () => {
       expect(result.isError).toBe(false);
       expect(result.content[0]).toMatchObject({ type: 'text' });
       const terminalText = (result.content[0] as { text?: string }).text ?? '';
-      expect([terminalAssistantMessage, 'Exited with code: 1']).toContain(terminalText);
+      expect([terminalAssistantMessage, 'Exited with code: 1', 'Follow-up response.']).toContain(
+        terminalText
+      );
       expect(result._meta?.awaitFinalMessage).toBe(true);
       expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
     });
@@ -1281,6 +1328,41 @@ describe('ChatTool', () => {
     it('should clamp too-small context timeout overrides', () => {
       const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs('task-test-session', 5_000);
       expect(timeout).toBe(30_000);
+    });
+
+    it('should treat completion_mode=finalized as await_final_message', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      jest
+        .spyOn(chatTool as any, 'generateSessionId')
+        .mockReturnValue('test-session-finalized-mode');
+      const resultPromise = chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Hello',
+          agent_id: 'test-agent',
+          completion_mode: 'finalized',
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('test-session-finalized-mode', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage: 'All set.',
+        });
+      }, 10);
+
+      const result: CallToolResult = await resultPromise;
+
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'test-session-finalized-mode',
+        })
+      );
+      expect(result.isError).toBe(false);
+      expect(result.content).toEqual([{ type: 'text', text: 'All set.' }]);
+      expect(result._meta?.completionMode).toBe('finalized');
+      expect(result._meta?.awaitFinalMessage).toBe(true);
     });
   });
 

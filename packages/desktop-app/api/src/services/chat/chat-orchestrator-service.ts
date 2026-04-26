@@ -273,11 +273,31 @@ const MAX_FINALIZED_SESSIONS = 1000;
 const MAX_CLARIFICATION_SESSIONS = 1000;
 
 const INTERNAL_FETCH_DISPATCHER = new Agent({ bodyTimeout: 0 });
-const getInternalServerPort = (): string => process.env.SERVER_PORT || process.env.PORT || '49117';
+const getInternalServerPort = (): string => {
+  const primaryPort = (process.env.SERVER_PORT || process.env.PORT || '').trim();
+  if (primaryPort) {
+    return primaryPort;
+  }
+  const remoteAccessPort = (process.env.REMOTE_ACCESS_SERVER_PORT || '').trim();
+  if (remoteAccessPort) {
+    return remoteAccessPort;
+  }
+  return '49117';
+};
 const getInternalServerHost = (): string => {
   const configuredHost = (process.env.SERVER_HOST || '').trim();
   if (configuredHost && configuredHost !== '0.0.0.0' && configuredHost !== '::') {
     return configuredHost;
+  }
+  if (!(process.env.SERVER_PORT || process.env.PORT)) {
+    const configuredRemoteHost = (process.env.REMOTE_ACCESS_HOST || '').trim();
+    if (
+      configuredRemoteHost &&
+      configuredRemoteHost !== '0.0.0.0' &&
+      configuredRemoteHost !== '::'
+    ) {
+      return configuredRemoteHost;
+    }
   }
   return '127.0.0.1';
 };
@@ -2958,11 +2978,6 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     }
 
     const stopOnSystemToolActions = ['wait_for_message', 'request_clarification'];
-    if (isSubInvocation) {
-      // Sub-invocations often complete via p1_system respond_to_user without emitting
-      // session_stop, so treat respond_to_user as a terminal action to avoid hangs.
-      stopOnSystemToolActions.push('respond_to_user');
-    }
 
     const drainResult = await drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],
@@ -3565,7 +3580,7 @@ export class ChatOrchestratorService {
     if (provider === 'codex') {
       codexHomeOverride = this.prepareCodexSessionHome(sessionPath, hostHomeDir);
       hostEnv.ORIG_HOME = hostHomeDir;
-      hostEnv.HOME = codexHomeOverride.homeDir;
+      hostEnv.HOME = hostHomeDir;
       hostEnv.CODEX_HOME = codexHomeOverride.codexDir;
       hostEnv.CODEX_CONFIG_DIR = codexHomeOverride.codexConfigDir;
     }
@@ -4137,6 +4152,9 @@ export class ChatOrchestratorService {
 
     copyIfExists('auth.json');
     copyIfExists('version.json');
+    copyIfExists('installation_id');
+    copyIfExists('models_cache.json');
+    copyIfExists('state_5.sqlite');
 
     return {
       homeDir: root,
@@ -4257,7 +4275,7 @@ export class ChatOrchestratorService {
 
       const codexSandboxMode = options?.codexSandboxMode ?? 'read-only';
       ensureConfigOverride('sandbox_mode', `"${codexSandboxMode}"`);
-      if (options?.codexBypassApprovals === true) {
+      if (options?.codexBypassApprovals !== false) {
         const bypassFlag = '--dangerously-bypass-approvals-and-sandbox';
         if (!args.includes(bypassFlag)) {
           args.push(bypassFlag);

@@ -186,7 +186,13 @@ export class OllamaAdapter implements ProviderAdapter {
     const env: Record<string, string> = {};
 
     // Pass through server port for MCP integration
-    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const serverPort =
+      (
+        process.env.SERVER_PORT ||
+        process.env.PORT ||
+        process.env.REMOTE_ACCESS_SERVER_PORT ||
+        ''
+      ).trim() || '49117';
     env.SERVER_PORT = serverPort;
 
     return env;

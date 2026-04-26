@@ -1,0 +1,136 @@
+/// <reference types="jest" />
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { FileStorageManager } from '../core/file-storage-manager';
+import { TaskService } from './task-service';
+
+const createEmailTask = (overrides: Record<string, unknown> = {}) => {
+  const now = new Date().toISOString();
+  return {
+    id: 'task-default',
+    name: 'Email task',
+    description: '',
+    status: 'active',
+    trigger: [{ type: 'email' }],
+    sequence: {
+      tool: {
+        id: 'node-1',
+        type: 'call-tool',
+        config: {
+          toolId: 'p1_chat',
+          arguments: {
+            action: 'send_message',
+            agent_id: 'root-agent',
+            message: 'Process inbound email',
+          },
+        },
+      },
+    },
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  } as any;
+};
+
+describe('TaskService email trigger runtime state', () => {
+  const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
+  const originalSuppressLogs = process.env.AGLIT_SUPPRESS_STORAGE_LOGS;
+  let tempRoot: string;
+  let storageManager: FileStorageManager;
+  let taskService: TaskService;
+
+  beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-task-service-'));
+    process.env.AGLIT_USER_DATA_PATH = tempRoot;
+    process.env.AGLIT_SUPPRESS_STORAGE_LOGS = '1';
+    storageManager = new FileStorageManager();
+    taskService = new TaskService(storageManager);
+  });
+
+  afterEach(() => {
+    if (originalUserDataPath === undefined) {
+      delete process.env.AGLIT_USER_DATA_PATH;
+    } else {
+      process.env.AGLIT_USER_DATA_PATH = originalUserDataPath;
+    }
+    if (originalSuppressLogs === undefined) {
+      delete process.env.AGLIT_SUPPRESS_STORAGE_LOGS;
+    } else {
+      process.env.AGLIT_SUPPRESS_STORAGE_LOGS = originalSuppressLogs;
+    }
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+    jest.restoreAllMocks();
+  });
+
+  it('migrates legacy processed email ids into the stable default router runtime key', async () => {
+    const legacyTask = createEmailTask({
+      id: '411d2c67-210d-41ad-b69e-681d8c341d60',
+      name: 'Aglit Email Trigger Smoke',
+    });
+    const routerTask = createEmailTask({
+      id: 'dd76e7b5-9a90-41f7-af9c-53239dab9b1c',
+      name: 'Default Email Router',
+      isSystemTask: true,
+      systemTaskKey: 'default-email-router',
+    });
+
+    await storageManager.put('tasks', 'task:411d2c67-210d-41ad-b69e-681d8c341d60', legacyTask);
+    await storageManager.put('tasks', 'task:dd76e7b5-9a90-41f7-af9c-53239dab9b1c', routerTask);
+    await storageManager.put('task-email-runtime', 'email:411d2c67-210d-41ad-b69e-681d8c341d60', {
+      processedMessageIds: ['legacy-1', 'legacy-2'],
+      updatedAt: '2026-04-24T01:00:00.000Z',
+    });
+    await storageManager.put('task-email-runtime', 'email:dd76e7b5-9a90-41f7-af9c-53239dab9b1c', {
+      processedMessageIds: ['router-1'],
+      updatedAt: '2026-04-25T01:00:00.000Z',
+    });
+
+    const processedIds = await taskService.getProcessedEmailMessageIds(
+      'dd76e7b5-9a90-41f7-af9c-53239dab9b1c'
+    );
+
+    expect(processedIds).toEqual(['router-1', 'legacy-1', 'legacy-2']);
+    expect(
+      await storageManager.get('task-email-runtime', 'email:system:default-email-router')
+    ).toEqual({
+      processedMessageIds: ['router-1', 'legacy-1', 'legacy-2'],
+      updatedAt: '2026-04-25T01:00:00.000Z',
+    });
+    expect(
+      await storageManager.get('task-email-runtime', 'email:411d2c67-210d-41ad-b69e-681d8c341d60')
+    ).toBeNull();
+    expect(
+      await storageManager.get('task-email-runtime', 'email:dd76e7b5-9a90-41f7-af9c-53239dab9b1c')
+    ).toBeNull();
+  });
+
+  it('stores new processed ids under the stable default router runtime key', async () => {
+    const routerTask = createEmailTask({
+      id: 'dd76e7b5-9a90-41f7-af9c-53239dab9b1c',
+      name: 'Default Email Router',
+      isSystemTask: true,
+      systemTaskKey: 'default-email-router',
+    });
+
+    await storageManager.put('tasks', 'task:dd76e7b5-9a90-41f7-af9c-53239dab9b1c', routerTask);
+
+    await taskService.markEmailMessageProcessed(
+      'dd76e7b5-9a90-41f7-af9c-53239dab9b1c',
+      'message-123'
+    );
+
+    expect(
+      await storageManager.get('task-email-runtime', 'email:system:default-email-router')
+    ).toEqual(
+      expect.objectContaining({
+        processedMessageIds: ['message-123'],
+      })
+    );
+    expect(
+      await storageManager.get('task-email-runtime', 'email:dd76e7b5-9a90-41f7-af9c-53239dab9b1c')
+    ).toBeNull();
+  });
+});

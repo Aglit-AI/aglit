@@ -70,13 +70,14 @@ import {
   getManagedResourcesSnapshot,
   isManagedAgentId,
 } from '../package/managed-aglit-pointer-service';
+import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
-import type { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
+import { SystemSettingsService } from '../system-settings-service';
 import {
   ApprovalIntentClassifier,
   type ApprovalIntentClassification,
@@ -1266,6 +1267,8 @@ export class AgentManagementService {
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
+    @inject(delay(() => LocalToolsProviderService))
+    private localToolsProviderService: LocalToolsProviderService | null,
     @inject('StorageManager') private storageManager: FileStorageManager,
     private toolApprovalService: PausedToolService,
     @inject('LiveStreamControllerService') liveStreamController?: LiveStreamControllerService,
@@ -1936,6 +1939,18 @@ try {
 
   async initializeAsync(): Promise<void> {
     verboseLog('🔄 [AgentManagement] Starting initialization...');
+    const storageDebug = {
+      ctor: this.storageManager?.constructor?.name,
+      hasGet: typeof (this.storageManager as any)?.get,
+      hasPut: typeof (this.storageManager as any)?.put,
+      hasDelete: typeof (this.storageManager as any)?.delete,
+      protoKeys: Object.getOwnPropertyNames(Object.getPrototypeOf(this.storageManager ?? {})),
+    };
+    console.log('🧪 [AgentManagement] storageManager runtime:', storageDebug);
+    fs.appendFileSync(
+      '/tmp/aglit-storage-debug.log',
+      `${new Date().toISOString()} [agent-management] ${JSON.stringify(storageDebug)}\n`
+    );
     await this.loadAgentsFromDisk();
     await this.ensureSystemAgentUpToDate();
     verboseLog(
@@ -7424,12 +7439,18 @@ try {
     }
 
     const resolvedCustomTool = await toolsProviderService.findTool(customToolName);
-    const isResolvedCustomTool =
+    const resolvedLocalCustomTool =
+      resolvedCustomTool || typeof this.localToolsProviderService?.findCustomTool !== 'function'
+        ? null
+        : await this.localToolsProviderService.findCustomTool(customToolName);
+    const isResolvedCustomTool = Boolean(
       resolvedCustomTool &&
       (resolvedCustomTool.providerType === 'local' ||
         resolvedCustomTool.providerId === 'local' ||
-        resolvedCustomTool.id.startsWith('custom_'));
-    if (!isResolvedCustomTool) {
+        resolvedCustomTool.id.startsWith('custom_'))
+    );
+    const hasResolvedLocalCustomTool = Boolean(resolvedLocalCustomTool);
+    if (!isResolvedCustomTool && !hasResolvedLocalCustomTool) {
       const targetLabel = this.describeCustomToolTarget(customToolName);
       const nextStepHint = targetLabel
         ? `Custom tool "${customToolName}" is unavailable. Continue with p1_browser for the same ${targetLabel} flow.`
@@ -7450,6 +7471,12 @@ try {
       return null;
     }
 
+    const resolvedCustomToolReference = resolvedCustomTool ?? {
+      id: resolvedLocalCustomTool!.id,
+      inputSchema: resolvedLocalCustomTool!.tool?.inputSchema,
+      isReadOnly: resolvedLocalCustomTool!.tool?.isReadOnly,
+    };
+
     const payload =
       args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
         ? (args.payload as Record<string, unknown>)
@@ -7457,7 +7484,7 @@ try {
     const payloadAction =
       typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : undefined;
     const customInvokeReadOnly = this.resolveAutoExecuteSetting(
-      resolvedCustomTool.isReadOnly,
+      resolvedCustomToolReference.isReadOnly,
       payloadAction
     );
     if (customInvokeReadOnly === true) {
@@ -7466,7 +7493,7 @@ try {
       delete args.__customToolInvokeReadOnly;
     }
 
-    const requiredFields = getRequiredSchemaFields(resolvedCustomTool.inputSchema);
+    const requiredFields = getRequiredSchemaFields(resolvedCustomToolReference.inputSchema);
     if (requiredFields.length === 0) {
       return null;
     }
@@ -7484,7 +7511,7 @@ try {
       missingParameters: missingRequiredFields,
       requiredParameters: requiredFields,
       providedParameters: Object.keys(payload),
-      toolId: resolvedCustomTool.id,
+      toolId: resolvedCustomToolReference.id,
     });
   }
 
@@ -10778,7 +10805,7 @@ try {
         this.systemSettingsService ??
         (() => {
           try {
-            return container.resolve(SystemSettingsService);
+            return container.resolve('SystemSettingsService');
           } catch {
             return undefined;
           }

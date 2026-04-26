@@ -31,6 +31,7 @@ import * as path from 'path';
 import { URL } from 'url';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
 import { runWithSessionId } from '../utils/logging-context';
+import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descriptor-approval';
 import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 import {
@@ -864,7 +865,9 @@ function setupMCPHandlers(server: Server) {
           ? stableId
           : toolMetadata?.name || stableId;
         const sanitizedName = registerToolAlias(fullToolName);
-        const requiresApprovalFlag = context?.requires_approval === true;
+        const requiresApprovalFlag =
+          context?.requires_approval === true &&
+          !shouldDisableMcpDescriptorApprovalForTool(stableId);
         const effectiveRequiresApproval = requiresApprovalFlag && useDesktopApprovals;
         toolRequiresApprovalMap.set(sanitizedName, effectiveRequiresApproval);
         if (effectiveRequiresApproval) {

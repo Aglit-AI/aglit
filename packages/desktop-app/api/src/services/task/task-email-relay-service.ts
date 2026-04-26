@@ -26,6 +26,11 @@ const EMAIL_EVENT_TYPES = new Set([
 ]);
 const GMAIL_API_BASE_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const DEFAULT_GMAIL_MAX_RESULTS = 10;
+const GMAIL_API_TIMEOUT_MS = 10_000;
+const GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS = 60_000;
+const GMAIL_POLL_RESULT_CACHE_TTL_MS = 60_000;
+const GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS = 60_000;
+const GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS = 10 * 60_000;
 const DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX = 640;
 const DEFAULT_EMAIL_CARD_CONTENT_MAX_WIDTH_PX = 560;
 const EMAIL_RELAY_TARGET_FILENAME = 'email-relay-target.json';
@@ -71,6 +76,22 @@ type GmailMessageResponse = {
   payload?: GmailMessagePart;
 };
 
+type MinimalUnifiedGoogleSessionStorage = {
+  userSessions?: Record<
+    string,
+    {
+      user?: {
+        provider?: string;
+        email?: string;
+      };
+      session?: {
+        isActive?: boolean;
+        lastActivity?: string;
+      };
+    }
+  >;
+};
+
 export interface EmailInboundMessage {
   eventType: string;
   messageId: string;
@@ -109,6 +130,13 @@ export interface EmailRelayAttachment {
   localPath?: string;
   url?: string;
 }
+
+type InlineEmailAsset = {
+  cid: string;
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
+};
 
 export interface EmailAuditLink {
   url: string;
@@ -211,6 +239,11 @@ function buildEmailHeaderBrandImage(agentLabel: string): string {
   const normalizedAgentLabel = normalizeEmailAgentLabel(agentLabel).trim().toLowerCase();
   if (normalizedAgentLabel === 'lucas') {
     return '<img src="https://app.aglit.ai/models/aglit-extract/image_07_current.png" alt="Lucas" width="40" height="40" style="display:block;border-radius:999px;object-fit:cover;" />';
+  }
+
+  const inlineLogo = resolveInlineEmailLogoAsset();
+  if (inlineLogo) {
+    return `<span class="email-logo-wrap" style="display:inline-block;line-height:0;"><img src="cid:${inlineLogo.cid}" alt="Aglit" width="32" height="32" style="display:block;border-radius:8px;" /></span>`;
   }
 
   return [
@@ -899,6 +932,45 @@ function quoteMimeParameter(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
+let cachedInlineEmailLogoAsset: InlineEmailAsset | null | undefined;
+
+function resolveInlineEmailLogoAsset(): InlineEmailAsset | null {
+  if (cachedInlineEmailLogoAsset !== undefined) {
+    return cachedInlineEmailLogoAsset;
+  }
+
+  const candidateRoots = new Set<string>();
+  candidateRoots.add(path.resolve(process.cwd(), 'public'));
+  candidateRoots.add(path.resolve(__dirname, '../../../../public'));
+  candidateRoots.add(path.resolve(__dirname, '../../../../../public'));
+
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath.trim().length > 0) {
+    candidateRoots.add(path.join(process.resourcesPath, 'public'));
+    candidateRoots.add(path.join(process.resourcesPath, 'app.asar', 'public'));
+    candidateRoots.add(path.join(process.resourcesPath, 'packages', 'desktop-app', 'public'));
+    candidateRoots.add(
+      path.join(process.resourcesPath, 'app.asar', 'packages', 'desktop-app', 'public')
+    );
+  }
+
+  for (const root of candidateRoots) {
+    const iconPath = path.join(root, 'logo-icon.png');
+    if (!fs.existsSync(iconPath)) {
+      continue;
+    }
+    cachedInlineEmailLogoAsset = {
+      cid: 'aglit-logo-icon',
+      filename: 'logo-icon.png',
+      mimeType: 'image/png',
+      contentBase64: fs.readFileSync(iconPath).toString('base64'),
+    };
+    return cachedInlineEmailLogoAsset;
+  }
+
+  cachedInlineEmailLogoAsset = null;
+  return cachedInlineEmailLogoAsset;
+}
+
 function normalizeEmailRelayAttachments(
   attachments: EmailPostOptions['attachments']
 ): EmailRelayAttachment[] {
@@ -1164,13 +1236,120 @@ function stripOutboundSubjectLine(markdown: string): string {
   return normalized.length > 0 ? normalized : markdown.trim();
 }
 
+function createTimeoutSignal(timeoutMs: number): {
+  signal: AbortSignal;
+  dispose: () => void;
+} {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return {
+      signal: AbortSignal.timeout(timeoutMs),
+      dispose: () => {},
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: controller.signal,
+    dispose: () => clearTimeout(timer),
+  };
+}
+
+class GmailApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly retryAfterMs: number | null = null
+  ) {
+    super(message);
+    this.name = 'GmailApiError';
+  }
+}
+
+function parseGmailRetryAfterMs(message: string): number | null {
+  const match = message.match(/Retry after ([0-9T:\-\.Z]+)/i);
+  if (!match?.[1]) {
+    return null;
+  }
+  const parsed = Date.parse(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 @singleton()
 export class TaskEmailRelayService {
   private readonly threadToSession = new Map<string, string>();
   private readonly sessionTargets = new Map<string, EmailSessionRelayTarget>();
   private persistedThreadIndexLoaded = false;
+  private cachedGmailPollAccessToken: {
+    accessToken: string;
+    expiresAt: number;
+  } | null = null;
+  private readonly gmailPollQueryCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      backoffUntil: number | null;
+      consecutive429Count: number;
+      inbound: EmailInboundMessage[];
+    }
+  >();
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+
+  private async getGooglePollAccessToken(): Promise<string> {
+    const now = Date.now();
+    if (
+      this.cachedGmailPollAccessToken &&
+      this.cachedGmailPollAccessToken.expiresAt > now &&
+      this.cachedGmailPollAccessToken.accessToken.trim().length > 0
+    ) {
+      return this.cachedGmailPollAccessToken.accessToken;
+    }
+
+    const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
+      this.storageManager,
+      GMAIL_POLL_REQUIRED_SCOPES
+    );
+    if (!tokenResult.ok) {
+      throw new Error(tokenResult.message);
+    }
+
+    this.cachedGmailPollAccessToken = {
+      accessToken: tokenResult.accessToken,
+      expiresAt: now + GMAIL_POLL_ACCESS_TOKEN_CACHE_TTL_MS,
+    };
+    return tokenResult.accessToken;
+  }
+
+  private async getConnectedGoogleMailboxEmail(): Promise<string | null> {
+    try {
+      const unifiedStorage = await this.storageManager.get<MinimalUnifiedGoogleSessionStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+      const googleSessions = Object.values(unifiedStorage?.userSessions ?? {})
+        .filter(
+          session =>
+            session?.session?.isActive &&
+            normalizePublicApiRefreshProvider(session?.user?.provider) === 'google'
+        )
+        .sort((left, right) => {
+          const leftTime = Date.parse(left?.session?.lastActivity ?? '');
+          const rightTime = Date.parse(right?.session?.lastActivity ?? '');
+          return rightTime - leftTime;
+        });
+
+      for (const session of googleSessions) {
+        const email = normalizeEmailAddress(session?.user?.email);
+        if (email) {
+          return email;
+        }
+      }
+    } catch {
+      // Best effort only.
+    }
+    return null;
+  }
 
   public supportsEventType(eventType: string): boolean {
     return EMAIL_EVENT_TYPES.has(eventType.trim().toLowerCase());
@@ -1238,42 +1417,91 @@ export class TaskEmailRelayService {
     trigger: EmailTrigger,
     processedMessageIds: string[]
   ): Promise<EmailInboundMessage[]> {
-    const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
-      this.storageManager,
-      GMAIL_POLL_REQUIRED_SCOPES
-    );
-    if (!tokenResult.ok) {
-      throw new Error(tokenResult.message);
-    }
-    const accessToken = tokenResult.accessToken;
-
+    const startedAt = Date.now();
+    const accessToken = await this.getGooglePollAccessToken();
+    const connectedMailboxEmail = await this.getConnectedGoogleMailboxEmail();
     const query = buildGmailSearchQuery(trigger);
-    const listResponse = await this.fetchGmailJson<GmailListResponse>(
-      `/messages?q=${encodeURIComponent(query)}&maxResults=${DEFAULT_GMAIL_MAX_RESULTS}`,
-      accessToken
-    );
-
     const seenProcessed = new Set(processedMessageIds);
-    const messages = listResponse.messages ?? [];
-    const inbound: EmailInboundMessage[] = [];
+    const cacheKey = `${connectedMailboxEmail ?? 'unknown'}::${query}`;
+    const now = Date.now();
+    const cachedPoll = this.gmailPollQueryCache.get(cacheKey);
+    if (cachedPoll && cachedPoll.backoffUntil && cachedPoll.backoffUntil > now) {
+      console.log(
+        `📬 [TaskEmailRelay] Using backoff cache mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length} remainingBackoffMs=${cachedPoll.backoffUntil - now}`
+      );
+      return cachedPoll.inbound.filter(message => !seenProcessed.has(message.messageId));
+    }
+    if (cachedPoll && cachedPoll.expiresAt > now) {
+      console.log(
+        `📬 [TaskEmailRelay] Using warm poll cache mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} cachedMessages=${cachedPoll.inbound.length}`
+      );
+      return cachedPoll.inbound.filter(message => !seenProcessed.has(message.messageId));
+    }
 
-    for (const message of messages) {
-      const messageId = toNonEmptyString(message.id);
-      if (!messageId || seenProcessed.has(messageId)) {
-        continue;
-      }
-      const details = await this.fetchGmailJson<GmailMessageResponse>(
-        `/messages/${encodeURIComponent(messageId)}?format=full`,
+    const inbound: EmailInboundMessage[] = [];
+    try {
+      const listResponse = await this.fetchGmailJson<GmailListResponse>(
+        `/messages?q=${encodeURIComponent(query)}&maxResults=${DEFAULT_GMAIL_MAX_RESULTS}`,
         accessToken
       );
-      const normalized = this.normalizeGmailMessage(details);
-      if (normalized && matchesInboundEmailTrigger(normalized, trigger)) {
-        inbound.push(normalized);
+      const messages = listResponse.messages ?? [];
+
+      for (const message of messages) {
+        const messageId = toNonEmptyString(message.id);
+        if (!messageId || seenProcessed.has(messageId)) {
+          continue;
+        }
+        const details = await this.fetchGmailJson<GmailMessageResponse>(
+          `/messages/${encodeURIComponent(messageId)}?format=full`,
+          accessToken
+        );
+        const normalized = this.normalizeGmailMessage(details);
+        if (
+          normalized &&
+          connectedMailboxEmail &&
+          !normalized.toEmails.some(email => normalizeEmailAddress(email) === connectedMailboxEmail)
+        ) {
+          normalized.toEmails = [...normalized.toEmails, connectedMailboxEmail];
+        }
+        if (normalized && matchesInboundEmailTrigger(normalized, trigger)) {
+          inbound.push(normalized);
+        }
       }
+
+      inbound.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
+      this.gmailPollQueryCache.set(cacheKey, {
+        expiresAt: now + GMAIL_POLL_RESULT_CACHE_TTL_MS,
+        backoffUntil: null,
+        consecutive429Count: 0,
+        inbound,
+      });
+      console.log(
+        `📬 [TaskEmailRelay] Gmail poll mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} fetchedMessages=${inbound.length} processedIds=${processedMessageIds.length} durationMs=${Date.now() - startedAt}`
+      );
+    } catch (error) {
+      if (error instanceof GmailApiError && error.status === 429) {
+        const consecutive429Count = (cachedPoll?.consecutive429Count ?? 0) + 1;
+        const backoffMs = Math.min(
+          GMAIL_POLL_RATE_LIMIT_INITIAL_BACKOFF_MS * 2 ** (consecutive429Count - 1),
+          GMAIL_POLL_RATE_LIMIT_MAX_BACKOFF_MS
+        );
+        const retryAfterMs =
+          error.retryAfterMs && error.retryAfterMs > now ? error.retryAfterMs : now + backoffMs;
+        this.gmailPollQueryCache.set(cacheKey, {
+          expiresAt: now + GMAIL_POLL_RESULT_CACHE_TTL_MS,
+          backoffUntil: retryAfterMs,
+          consecutive429Count,
+          inbound: cachedPoll?.inbound ?? [],
+        });
+        console.warn(
+          `⚠️ [TaskEmailRelay] Gmail poll rate limited mailbox=${connectedMailboxEmail ?? 'unknown'} query=${JSON.stringify(query)} consecutive429Count=${consecutive429Count} backoffUntil=${new Date(retryAfterMs).toISOString()}`
+        );
+        return (cachedPoll?.inbound ?? []).filter(message => !seenProcessed.has(message.messageId));
+      }
+      throw error;
     }
 
-    inbound.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
-    return inbound;
+    return inbound.filter(message => !seenProcessed.has(message.messageId));
   }
 
   public toWebhookEvent(inbound: EmailInboundMessage): WebhookEvent {
@@ -1512,6 +1740,7 @@ export class TaskEmailRelayService {
     markdown: string,
     options?: EmailPostOptions
   ): Promise<EmailPostResult> {
+    const startedAt = Date.now();
     const tokenResult = await UserOAuthRouter.getGoogleAccessTokenForScopes(
       this.storageManager,
       GMAIL_SEND_REQUIRED_SCOPES
@@ -1546,8 +1775,15 @@ export class TaskEmailRelayService {
       appendOutboundEmailTextSections(normalizedMarkdown, target, options)
     );
     const html = markdownToEmailHtml(finalMarkdown, target, options);
+    const inlineAssets =
+      senderDisplayName.toLowerCase() === 'lucas'
+        ? []
+        : [resolveInlineEmailLogoAsset()].filter((asset): asset is InlineEmailAsset =>
+            Boolean(asset)
+          );
     const boundary = `aglit-boundary-${Math.random().toString(36).slice(2, 10)}`;
     const alternativeBoundary = `aglit-alt-${Math.random().toString(36).slice(2, 10)}`;
+    const relatedBoundary = `aglit-related-${Math.random().toString(36).slice(2, 10)}`;
     const references = Array.from(
       new Set([
         ...(target.references ?? []),
@@ -1566,15 +1802,18 @@ export class TaskEmailRelayService {
         Boolean(gmailThreadId || target.internetMessageId || target.references.length > 0)
       )}`,
       'MIME-Version: 1.0',
-      `Content-Type: ${fileAttachments.length > 0 ? 'multipart/mixed' : 'multipart/alternative'}; boundary="${boundary}"`,
+      `Content-Type: ${fileAttachments.length > 0 || inlineAssets.length > 0 ? 'multipart/mixed' : 'multipart/alternative'}; boundary="${boundary}"`,
       ...(target.internetMessageId ? [`In-Reply-To: ${target.internetMessageId}`] : []),
       ...(references.length > 0 ? [`References: ${references.join(' ')}`] : []),
       '',
     ];
 
-    if (fileAttachments.length > 0) {
+    if (fileAttachments.length > 0 || inlineAssets.length > 0) {
       mimeLines.push(
         `--${boundary}`,
+        `Content-Type: ${inlineAssets.length > 0 ? 'multipart/related' : 'multipart/alternative'}; boundary="${inlineAssets.length > 0 ? relatedBoundary : alternativeBoundary}"`,
+        '',
+        `--${inlineAssets.length > 0 ? relatedBoundary : alternativeBoundary}`,
         `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`,
         '',
         `--${alternativeBoundary}`,
@@ -1592,6 +1831,23 @@ export class TaskEmailRelayService {
         `--${alternativeBoundary}--`,
         ''
       );
+
+      for (const inlineAsset of inlineAssets) {
+        mimeLines.push(
+          `--${relatedBoundary}`,
+          `Content-Type: ${inlineAsset.mimeType}; name=${quoteMimeParameter(inlineAsset.filename)}`,
+          'Content-Transfer-Encoding: base64',
+          `Content-ID: <${inlineAsset.cid}>`,
+          `Content-Disposition: inline; filename=${quoteMimeParameter(inlineAsset.filename)}`,
+          '',
+          wrapBase64(inlineAsset.contentBase64),
+          ''
+        );
+      }
+
+      if (inlineAssets.length > 0) {
+        mimeLines.push(`--${relatedBoundary}--`, '');
+      }
 
       for (const attachment of fileAttachments) {
         const filePath = attachment.localPath!;
@@ -1649,6 +1905,10 @@ export class TaskEmailRelayService {
     try {
       response = await sendRequest(requestBody);
     } catch (error) {
+      console.warn(
+        `⚠️ [TaskEmailRelay] Gmail send network error threadId=${target.threadId} to=${target.toEmail} durationMs=${Date.now() - startedAt}:`,
+        error
+      );
       return {
         sent: false,
         reason: 'network_error',
@@ -1662,6 +1922,10 @@ export class TaskEmailRelayService {
         try {
           response = await sendRequest({ raw: requestBody.raw });
         } catch (error) {
+          console.warn(
+            `⚠️ [TaskEmailRelay] Gmail retry without threadId failed threadId=${target.threadId} to=${target.toEmail} durationMs=${Date.now() - startedAt}:`,
+            error
+          );
           return {
             sent: false,
             reason: 'network_error',
@@ -1669,9 +1933,15 @@ export class TaskEmailRelayService {
           };
         }
         if (response.ok) {
+          console.log(
+            `✉️ [TaskEmailRelay] Gmail reply sent after threadless retry threadId=${target.threadId} to=${target.toEmail} durationMs=${Date.now() - startedAt}`
+          );
           return { sent: true };
         }
       }
+      console.warn(
+        `⚠️ [TaskEmailRelay] Gmail send HTTP error threadId=${target.threadId} to=${target.toEmail} status=${response.status} durationMs=${Date.now() - startedAt}`
+      );
       return {
         sent: false,
         reason: 'http_error',
@@ -1680,6 +1950,9 @@ export class TaskEmailRelayService {
       };
     }
 
+    console.log(
+      `✉️ [TaskEmailRelay] Gmail reply sent threadId=${target.threadId} to=${target.toEmail} durationMs=${Date.now() - startedAt}`
+    );
     return { sent: true };
   }
 
@@ -1922,13 +2195,22 @@ export class TaskEmailRelayService {
   }
 
   private async fetchGmailJson<T>(resourcePath: string, accessToken: string): Promise<T> {
+    const { signal, dispose } = createTimeoutSignal(GMAIL_API_TIMEOUT_MS);
     const response = await fetch(`${GMAIL_API_BASE_URL}${resourcePath}`, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
+      signal,
+    }).finally(() => {
+      dispose();
     });
     if (!response.ok) {
-      throw new Error(`Gmail API request failed (${response.status}): ${await response.text()}`);
+      const errorText = await response.text();
+      throw new GmailApiError(
+        `Gmail API request failed (${response.status}): ${errorText}`,
+        response.status,
+        parseGmailRetryAfterMs(errorText)
+      );
     }
     return (await response.json()) as T;
   }

@@ -14,6 +14,7 @@ import {
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
 } from '../../../../chat/session-timeline-log';
+import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -26,6 +27,7 @@ type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
 type SetAgentModeArgs = SetAgentModeInput & { agent_id?: string };
 type FinalMessagePartial = { type: string; text?: string; timestamp: string };
+type ChatCompletionMode = 'queued' | 'response' | 'finalized';
 
 const normalizeExplicitToolIds = (value: unknown): string[] | null => {
   if (!Array.isArray(value)) {
@@ -42,6 +44,19 @@ const normalizeExplicitToolIds = (value: unknown): string[] | null => {
   );
 
   return normalized.length > 0 ? normalized : null;
+};
+
+const normalizeCompletionMode = (value: unknown): ChatCompletionMode | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'queued' || normalized === 'response' || normalized === 'finalized') {
+    return normalized;
+  }
+
+  return null;
 };
 
 // All valid actions handled by ChatTool
@@ -288,17 +303,18 @@ export class ChatTool extends ChatInvocationTool {
               sessionConfig?.providerSettings?.chatProvider
             );
             const systemDefaults = await this.getSystemChatDefaults();
+            const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
             const provider =
               sessionProvider ??
               (normalizeProviderInput(
-                agentConfig?.providerSettings?.chatProvider as string | undefined
+                resolvedAgentProviderSettings.chatProvider ?? undefined
               ) as Provider | null) ??
               systemDefaults.provider;
             const model =
               (typeof sessionConfig?.providerSettings?.chatModel === 'string'
                 ? sessionConfig.providerSettings.chatModel
                 : null) ??
-              agentConfig?.providerSettings?.chatModel ??
+              resolvedAgentProviderSettings.chatModel ??
               systemDefaults.model ??
               null;
             if (!hasConversationHistory) {
@@ -415,9 +431,9 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<CallToolResult> {
     const hasAudioPath = this.isAudioSendMessage(args);
     const hasMessage = this.isTextSendMessage(args);
-    const awaitResponse = (args as { await_response?: boolean }).await_response;
-    const awaitFinalMessage =
-      (args as { await_final_message?: boolean }).await_final_message === true;
+    const completionMode = this.resolveCompletionMode(args);
+    const awaitResponse = completionMode !== 'queued';
+    const awaitFinalMessage = completionMode === 'finalized';
     const focusInput = (args as { focus?: unknown }).focus;
     const focusRequested =
       typeof focusInput === 'undefined' ? true : parseSessionFocusFlag(focusInput);
@@ -637,20 +653,26 @@ export class ChatTool extends ChatInvocationTool {
     if (createdNewSession) {
       const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
       const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
-      const visionProviderForSession =
-        agentConfig.providerSettings?.visionProvider ??
-        agentConfig.providerSettings?.chatProvider ??
-        provider ??
-        null;
-      const visionModelForSession =
-        agentConfig.providerSettings?.visionModel ??
-        agentConfig.providerSettings?.chatModel ??
-        null;
+      const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
+      const explicitProvider =
+        typeof args.provider === 'string'
+          ? (normalizeProviderInput(args.provider) as Provider | null)
+          : null;
+      const providerForSession = (explicitProvider ??
+        resolvedAgentProviderSettings.chatProvider ??
+        provider) as Provider;
+      const modelForSession =
+        resolvedAgentProviderSettings.chatModel ?? agentConfig.providerSettings?.chatModel ?? null;
+      const visionProviderForSession = ((resolvedAgentProviderSettings.visionProvider as
+        | Provider
+        | null
+        | undefined) ?? providerForSession) as Provider;
+      const visionModelForSession = resolvedAgentProviderSettings.visionModel;
 
       await this.persistSessionContext(
         sessionPath,
-        provider,
-        agentConfig.providerSettings?.chatModel ?? null,
+        providerForSession,
+        modelForSession,
         normalizedSessionContext,
         visionProviderForSession,
         visionModelForSession,
@@ -744,6 +766,11 @@ export class ChatTool extends ChatInvocationTool {
     focusRequested: boolean = false,
     focusMode: 'text' | 'voice' = 'text'
   ): Promise<CallToolResult> {
+    const completionMode: ChatCompletionMode = awaitFinalMessage
+      ? 'finalized'
+      : awaitResponse
+        ? 'response'
+        : 'queued';
     const message = args.message.trim();
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
@@ -754,18 +781,26 @@ export class ChatTool extends ChatInvocationTool {
       preferredSessionId
     );
 
-    const visionProviderForSession =
-      agentConfig.providerSettings?.visionProvider ??
-      agentConfig.providerSettings?.chatProvider ??
-      provider ??
-      null;
-    const visionModelForSession =
-      agentConfig.providerSettings?.visionModel ?? agentConfig.providerSettings?.chatModel ?? null;
+    const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
+    const explicitProvider =
+      typeof args.provider === 'string'
+        ? (normalizeProviderInput(args.provider) as Provider | null)
+        : null;
+    const providerForSession = (explicitProvider ??
+      resolvedAgentProviderSettings.chatProvider ??
+      provider) as Provider;
+    const modelForSession =
+      resolvedAgentProviderSettings.chatModel ?? agentConfig.providerSettings?.chatModel ?? null;
+    const visionProviderForSession = ((resolvedAgentProviderSettings.visionProvider as
+      | Provider
+      | null
+      | undefined) ?? providerForSession) as Provider;
+    const visionModelForSession = resolvedAgentProviderSettings.visionModel;
 
     await this.persistSessionContext(
       sessionPath,
-      provider,
-      agentConfig.providerSettings?.chatModel ?? null,
+      providerForSession,
+      modelForSession,
       normalizedSessionContext,
       visionProviderForSession,
       visionModelForSession,
@@ -791,7 +826,7 @@ export class ChatTool extends ChatInvocationTool {
         role: 'user',
         content: message,
         metadata: {
-          provider,
+          provider: providerForSession,
           source: this.id,
           attachments: attachmentMetadata,
         },
@@ -816,8 +851,8 @@ export class ChatTool extends ChatInvocationTool {
             agentId,
             sessionId,
             query: prompt,
-            provider,
-            model: agentConfig.providerSettings?.chatModel ?? null,
+            provider: providerForSession,
+            model: modelForSession,
             suppressUserMessageLog: true,
             recordUserMessage: false,
           });
@@ -841,8 +876,9 @@ export class ChatTool extends ChatInvocationTool {
         _meta: {
           agentId,
           sessionId,
-          provider,
+          provider: providerForSession,
           attachmentCount: attachments.length,
+          completionMode,
           focusRequested: focusResult.requested,
           focusMode,
           focusOpened: focusResult.opened,
@@ -857,32 +893,32 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     if (awaitResponse) {
-      // Synchronous mode: wait for the LLM response
-      const answer = await this.invokeProvider({
-        agentId,
+      const finalization = await this.awaitFinalizedMessage({
         sessionId,
+        agentId,
         sessionPath,
-        prompt,
-        provider,
-        agentConfig,
-      });
-
-      this.appendConversationEntry(
-        sessionPath,
-        {
-          role: 'assistant',
-          content: answer,
-          metadata: {
-            provider,
-            source: this.id,
-          },
+        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
+        start: async () => {
+          const success = await invokeSession({
+            agentId,
+            sessionId,
+            query: prompt,
+            provider: providerForSession,
+            model: modelForSession,
+            suppressUserMessageLog: true,
+            recordUserMessage: false,
+          });
+          return success;
         },
-        {
-          agentId,
-          sessionId,
-          agentName: agentConfig.name ?? agentId,
-        }
-      );
+      });
+      const persistedAssistantMessage =
+        finalization.finalMessage || finalization.lastAssistantMessage
+          ? null
+          : await this.waitForPersistedAssistantMessage(sessionPath);
+      const answer = this.resolveAwaitedResponseText({
+        finalization,
+        persistedAssistantMessage,
+      });
 
       return {
         content: [{ type: 'text', text: answer }],
@@ -890,18 +926,23 @@ export class ChatTool extends ChatInvocationTool {
         _meta: {
           agentId,
           sessionId,
-          provider,
+          provider: providerForSession,
           attachmentCount: attachments.length,
+          completionMode,
           focusRequested: focusResult.requested,
           focusMode,
           focusOpened: focusResult.opened,
           focusDeepLinkUrl: focusResult.deepLinkUrl,
           focusError: focusResult.error,
+          finalMessage: finalization.finalMessage,
+          awaitFinalMessage: true,
+          awaitFinalMessageTimedOut: finalization.timedOut,
+          awaitFinalMessagePartials: finalization.partials,
         },
       };
     }
 
-    // Fire-and-forget mode (default for new sessions)
+    // Queue-only mode
     this.scheduleBackgroundInvocation({
       agentId,
       sessionId,
@@ -921,6 +962,7 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         provider,
         attachmentCount: attachments.length,
+        completionMode,
         focusRequested: focusResult.requested,
         focusMode,
         focusOpened: focusResult.opened,
@@ -955,11 +997,12 @@ export class ChatTool extends ChatInvocationTool {
       args.attachments as AttachmentArg[],
       sessionPath
     );
-    const awaitFinalMessage =
-      awaitFinalMessageOverride ||
-      (args as { await_final_message?: boolean }).await_final_message === true;
-    const awaitResponse =
-      awaitResponseOverride ?? (args as { await_response?: boolean }).await_response ?? true;
+    const completionMode = this.resolveCompletionMode(args, {
+      awaitFinalMessageOverride,
+      awaitResponseOverride,
+    });
+    const awaitFinalMessage = completionMode === 'finalized';
+    const awaitResponse = completionMode !== 'queued';
     const historyLimit =
       typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
         ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
@@ -1095,6 +1138,7 @@ export class ChatTool extends ChatInvocationTool {
           provider,
           attachmentCount: attachments.length,
           awaitResponse: false,
+          completionMode,
           queued: true,
           focusRequested: focusResult.requested,
           focusMode,
@@ -1105,32 +1149,33 @@ export class ChatTool extends ChatInvocationTool {
       };
     }
 
-    const answer = await this.invokeProvider({
-      agentId,
+    const finalization = await this.awaitFinalizedMessage({
       sessionId,
+      agentId,
       sessionPath,
-      prompt,
-      provider,
-      agentConfig,
-      imageAttachment,
-    });
-
-    this.appendConversationEntry(
-      sessionPath,
-      {
-        role: 'assistant',
-        content: answer,
-        metadata: {
+      timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
+      start: async () => {
+        const success = await invokeSession({
+          agentId,
+          sessionId,
+          query: prompt,
           provider,
-          source: this.id,
-        },
+          model: agentConfig.providerSettings?.chatModel ?? null,
+          suppressUserMessageLog: true,
+          recordUserMessage: false,
+          imageAttachment,
+        });
+        return success;
       },
-      {
-        agentId,
-        sessionId,
-        agentName: agentConfig.name ?? agentId,
-      }
-    );
+    });
+    const persistedAssistantMessage =
+      finalization.finalMessage || finalization.lastAssistantMessage
+        ? null
+        : await this.waitForPersistedAssistantMessage(sessionPath);
+    const answer = this.resolveAwaitedResponseText({
+      finalization,
+      persistedAssistantMessage,
+    });
 
     const summary = this.buildFollowUpSummary(sessionId, message, answer, attachments);
 
@@ -1142,11 +1187,16 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         provider,
         attachmentCount: attachments.length,
+        completionMode,
         focusRequested: focusResult.requested,
         focusMode,
         focusOpened: focusResult.opened,
         focusDeepLinkUrl: focusResult.deepLinkUrl,
         focusError: focusResult.error,
+        finalMessage: finalization.finalMessage,
+        awaitFinalMessage: true,
+        awaitFinalMessageTimedOut: finalization.timedOut,
+        awaitFinalMessagePartials: finalization.partials,
       },
     };
   }
@@ -1238,6 +1288,55 @@ export class ChatTool extends ChatInvocationTool {
     }
   }
 
+  private resolveAwaitedResponseText(options: {
+    finalization: {
+      finalMessage?: string;
+      lastAssistantMessage?: string;
+    };
+    persistedAssistantMessage?: string | null;
+  }): string {
+    return (
+      options.finalization.finalMessage ||
+      options.finalization.lastAssistantMessage ||
+      options.persistedAssistantMessage ||
+      'Timed out waiting for final response.'
+    );
+  }
+
+  private resolveCompletionMode(
+    args: Record<string, unknown>,
+    overrides?: {
+      awaitFinalMessageOverride?: boolean;
+      awaitResponseOverride?: boolean;
+    }
+  ): ChatCompletionMode {
+    if (overrides?.awaitFinalMessageOverride) {
+      return 'finalized';
+    }
+
+    if (typeof overrides?.awaitResponseOverride === 'boolean') {
+      return overrides.awaitResponseOverride ? 'response' : 'queued';
+    }
+
+    const explicitCompletionMode =
+      normalizeCompletionMode((args as { completion_mode?: unknown }).completion_mode) ??
+      normalizeCompletionMode((args as { completionMode?: unknown }).completionMode);
+    if (explicitCompletionMode) {
+      return explicitCompletionMode;
+    }
+
+    if ((args as { await_final_message?: boolean }).await_final_message === true) {
+      return 'finalized';
+    }
+
+    const awaitResponse = (args as { await_response?: boolean }).await_response;
+    if (awaitResponse === false) {
+      return 'queued';
+    }
+
+    return 'response';
+  }
+
   private async awaitFinalizedMessage(options: {
     sessionId: string;
     agentId: string;
@@ -1260,6 +1359,7 @@ export class ChatTool extends ChatInvocationTool {
       resolveFinal = resolve;
     });
     let settleTimeoutId: NodeJS.Timeout | null = null;
+    let timelinePollIntervalId: NodeJS.Timeout | null = null;
     let deferredStopMessage: string | undefined;
 
     const canResolveVisibleAssistantMessage = async () => {
@@ -1322,7 +1422,25 @@ export class ChatTool extends ChatInvocationTool {
       if (this.hasActiveProviderInvocation(options.sessionId)) {
         return false;
       }
-      const timelineAssistantMessage = this.getLatestAssistantMessage(options.sessionPath);
+      let timelineAssistantMessage = this.getLatestAssistantMessage(options.sessionPath);
+      if (!timelineAssistantMessage) {
+        const persistedHistory = loadConversationHistory({
+          agentId: options.agentId,
+          sessionId: options.sessionId,
+          limit: 20,
+        });
+        for (let index = persistedHistory.length - 1; index >= 0; index -= 1) {
+          const entry = persistedHistory[index];
+          if (
+            entry.role === 'assistant' &&
+            typeof entry.content === 'string' &&
+            entry.content.trim()
+          ) {
+            timelineAssistantMessage = entry.content.trim();
+            break;
+          }
+        }
+      }
       if (!timelineAssistantMessage) {
         return false;
       }
@@ -1352,6 +1470,23 @@ export class ChatTool extends ChatInvocationTool {
           resolveFinal?.();
         }
       }, delayMs);
+    };
+
+    const startTimelinePolling = () => {
+      if (timelinePollIntervalId) {
+        clearInterval(timelinePollIntervalId);
+      }
+      timelinePollIntervalId = setInterval(() => {
+        void (async () => {
+          if (finalMessage) {
+            return;
+          }
+          if (await tryResolveFromAssistantMessage()) {
+            return;
+          }
+          await tryResolveFromTimeline();
+        })();
+      }, 250);
     };
 
     const subscriber = (
@@ -1475,6 +1610,7 @@ export class ChatTool extends ChatInvocationTool {
       }, options.timeoutMs);
     };
     armTimeout();
+    startTimelinePolling();
 
     let started = false;
     try {
@@ -1502,6 +1638,9 @@ export class ChatTool extends ChatInvocationTool {
     }
     if (settleTimeoutId) {
       clearTimeout(settleTimeoutId);
+    }
+    if (timelinePollIntervalId) {
+      clearInterval(timelinePollIntervalId);
     }
     unsubscribeFromGlobalSessionEvents(subscriber);
 
@@ -1598,8 +1737,9 @@ export class ChatTool extends ChatInvocationTool {
           readSessionConfig(options.sessionPath)?.providerSettings?.chatProvider
         )
       : null;
+    const resolvedAgentProviderSettings = resolveAgentProviderSettings(options.agentConfig);
     const agentProvider = normalizeProviderInput(
-      options.agentConfig?.providerSettings?.chatProvider as string | undefined
+      resolvedAgentProviderSettings.chatProvider ?? undefined
     );
     const systemDefaults = await this.getSystemChatDefaults();
     return requestedProvider ?? sessionProvider ?? agentProvider ?? systemDefaults.provider;
