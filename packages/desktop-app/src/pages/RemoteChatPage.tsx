@@ -107,6 +107,18 @@ interface RemoteChatConfigPayload {
   scenarios?: AgentScenario[];
 }
 
+interface RemoteChatBootstrapPayload {
+  availableDevices?: Array<{
+    deviceId?: unknown;
+    deviceName?: unknown;
+    isHealthy?: unknown;
+    lastSeen?: unknown;
+  }>;
+  selectedDeviceId?: unknown;
+  selectedDeviceName?: unknown;
+  authModeHint?: unknown;
+}
+
 const resolveScenarioIdCandidates = (scenarioId: string | null): string[] => {
   if (typeof scenarioId !== 'string') {
     return [];
@@ -484,7 +496,40 @@ const detectBrowserLabel = (userAgent: string): string | null => {
   return null;
 };
 
-const buildDefaultDeviceLabel = (): string => {
+const readInjectedRemoteChatBootstrap = (): RemoteChatBootstrapPayload | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const payload = (window as any).__AGLIT_REMOTE_BOOTSTRAP__;
+  return payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as RemoteChatBootstrapPayload)
+    : null;
+};
+
+const readInjectedRemoteChatConfig = (): RemoteChatConfigPayload | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const payload = (window as any).__PUBLIC_CHAT_CONFIG__;
+  return payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as RemoteChatConfigPayload)
+    : null;
+};
+
+const readInjectedAgentId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injectedAgentId = (window as any).__AGENT_ID__;
+  return typeof injectedAgentId === 'string' && injectedAgentId.trim().length > 0
+    ? injectedAgentId.trim()
+    : null;
+};
+
+const buildDefaultDeviceLabel = (preferredLabel?: string | null): string => {
+  if (typeof preferredLabel === 'string' && preferredLabel.trim().length > 0) {
+    return preferredLabel.trim();
+  }
   if (typeof navigator === 'undefined') {
     return 'Remote Device';
   }
@@ -590,6 +635,17 @@ const extractChatRouteParams = (
   }
 
   return { agentId: null, sessionId: null };
+};
+
+const payloadSupportsEmailAuth = (payload: any): boolean => {
+  if (!payload || typeof payload !== 'object') {
+    return false;
+  }
+  if (payload.requiresEmail === true || payload.authMode === 'email') {
+    return true;
+  }
+  const patterns = payload?.aglitAccess?.remoteAccessAllowedEmailPatterns;
+  return Array.isArray(patterns) && patterns.some((entry: unknown) => typeof entry === 'string');
 };
 
 const resolveRemoteChatSurface = (
@@ -924,11 +980,18 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
   // Loading screen transition state
   const readyEventDispatchedRef = useRef(false);
-  const [agentId, setAgentId] = useState<string | null>(null);
+  const [agentId, setAgentId] = useState<string | null>(() => readInjectedAgentId());
   const [hasInjectedAgent, setHasInjectedAgent] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
-  const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
+  const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>(() => {
+    const injectedConfig = readInjectedRemoteChatConfig();
+    if (injectedConfig?.authMode === 'email') {
+      return 'email';
+    }
+    const injectedBootstrap = readInjectedRemoteChatBootstrap();
+    return injectedBootstrap?.authModeHint === 'email' ? 'email' : 'api_key';
+  });
   const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
     browser?: boolean;
     app?: boolean;
@@ -937,7 +1000,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     hideToolUse?: boolean;
   } | null>(null);
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
-    useState<RemoteChatConfigPayload | null>(null);
+    useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const [isMobileEmbed, setIsMobileEmbed] = useState(detectMobileEmbed);
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
@@ -948,7 +1011,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
   const [verifyingTwoFactor, setVerifyingTwoFactor] = useState(false);
   const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState<string>(() =>
-    buildDefaultDeviceLabel()
+    buildDefaultDeviceLabel(readInjectedRemoteChatBootstrap()?.selectedDeviceName as string | null)
   );
   const clientInstanceIdRef = useRef<string>(getRemoteSessionClientId());
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
@@ -1804,6 +1867,26 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     window.dispatchEvent(new CustomEvent('aglit:remote-url-changed'));
   }, []);
 
+  const clearPublicApiKeyState = useCallback(() => {
+    clearPublicRuntimeApiKey();
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    let mutated = false;
+    if (params.has('apiKey')) {
+      params.delete('apiKey');
+      mutated = true;
+    }
+    if (params.has('api_key')) {
+      params.delete('api_key');
+      mutated = true;
+    }
+    if (mutated) {
+      rewriteCurrentRemoteUrl(params);
+    }
+  }, [rewriteCurrentRemoteUrl]);
+
   const syncRecoveredWorkspaceDeviceId = useCallback(
     (payload: unknown) => {
       if (typeof window === 'undefined') {
@@ -2282,6 +2365,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           'X-Requested-With': 'XMLHttpRequest',
           'Cache-Control': 'no-cache',
         };
+        let activePublicApiKey: string | null = null;
 
         if (isPublicChat) {
           const validationSessionId =
@@ -2293,9 +2377,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             typeof window !== 'undefined'
               ? new URLSearchParams(window.location.search).get('apiKey')?.trim() || null
               : null;
-          const publicApiKey = scopedUrlApiKey || getPublicRuntimeApiKey();
-          if (publicApiKey) {
-            headers['x-api-key'] = publicApiKey;
+          activePublicApiKey = scopedUrlApiKey || getPublicRuntimeApiKey();
+          if (activePublicApiKey) {
+            headers['x-api-key'] = activePublicApiKey;
             // Keep storage synchronized so subsequent API calls reuse the key.
             if (scopedUrlApiKey) {
               setPublicRuntimeApiKey(scopedUrlApiKey);
@@ -2380,6 +2464,23 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         const trimmedBody = typeof responseBodyText === 'string' ? responseBodyText.trim() : '';
         const receivedHtmlDocument = isHtmlDocumentPayload(trimmedBody);
         syncRecoveredWorkspaceDeviceId(payload);
+        if (
+          isPublicChat &&
+          activePublicApiKey &&
+          response.status === 401 &&
+          payloadSupportsEmailAuth(payload)
+        ) {
+          clearPublicApiKeyState();
+          clearPublicChatAuthSessionId();
+          clearRemoteSessionToken();
+          setRemoteSessionId(null);
+          setPublicAuthMode('email');
+          await runSessionValidation({
+            silent: true,
+            bypassInFlightGuard: true,
+          });
+          return;
+        }
         const payloadAuthMode =
           payload?.authMode === 'email'
             ? 'email'
@@ -3057,6 +3158,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
         if (payload?.requiresEmail === true) {
           clearRetryState();
+          clearPublicApiKeyState();
           clearRemoteSessionToken();
           setRemoteSessionId(null);
           clearPublicChatAuthSessionId();
@@ -4591,8 +4693,15 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const hasInitialSessionData =
     (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
+  const resolvedAgentId =
+    (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null) ??
+    (typeof initialSessionSnapshot?.agentId === 'string' &&
+    initialSessionSnapshot.agentId.trim().length > 0
+      ? initialSessionSnapshot.agentId.trim()
+      : null);
+  const hasChatShellContent = Boolean(isAuthenticated && resolvedAgentId);
   // Render session dialog full screen; embedded views keep transparent background
-  const hasMainContent = Boolean(isAuthenticated && agentId && (agent || initialSessionSnapshot));
+  const hasMainContent = hasChatShellContent;
   const showBackground = !embedded;
   const isWaitingForSessionHydration = Boolean(
     sessionIdParam &&
@@ -4605,7 +4714,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     sessionIdParam &&
     explicitSessionIdsRef.current.has(sessionIdParam) &&
     (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
-    !hasInitialSessionData
+    !hasInitialSessionData &&
+    !hasChatShellContent
   );
   const suppressEmbeddedLoadingChrome = embedded || isMobileEmbed || detectMobileEmbed();
   const canUseEmbeddedInitialContent = Boolean(
@@ -4623,7 +4733,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     !requiresTwoFactor &&
     !error &&
     !canUseEmbeddedInitialContent &&
-    (isInitializing || !signingKeysRestored || (isAuthenticated && !hasMainContent))
+    !hasChatShellContent &&
+    (isInitializing || !signingKeysRestored || isAuthenticated)
   );
   const shouldUseStartupSplashLoader =
     !embedded &&
@@ -4789,10 +4900,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
   // Show error only if we have an error OR (no agent/agentId AND not in any loading/auth state)
   // Don't show error if: initializing, showing login, showing 2FA, authenticated but loading agent, or waiting for signing keys
-  const isLoadingAgent = isAuthenticated && (!agent || !agentId);
+  const isLoadingAgent = isAuthenticated && !resolvedAgentId;
   if (
     error ||
-    ((!agent || !agentId) &&
+    (!resolvedAgentId &&
       !showLoginDialog &&
       !isInitializing &&
       !requiresTwoFactor &&
@@ -4880,7 +4991,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             onClose={() => {
               // Remote chat is a dedicated page; closing is a no-op.
             }}
-            agentId={agentId ?? ''}
+            agentId={resolvedAgentId ?? ''}
             sessionId={sessionIdParam ?? null}
             mode={chatModeParam}
             initialMessage=""

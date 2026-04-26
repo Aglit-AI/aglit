@@ -32,6 +32,8 @@ type DeviceRegistration = {
   lastSeen?: string;
 };
 
+const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
+
 /**
  * User tunnel registration from KV.
  * Supports both legacy single-tunnel and new multi-device formats.
@@ -43,6 +45,20 @@ type TunnelRegistration = {
   enabled?: boolean;
   // Multi-device support
   devices?: DeviceRegistration[];
+};
+
+type PublicRemoteBootstrapPayload = {
+  availableDevices: Array<{
+    deviceId: string;
+    deviceName: string;
+    isHealthy: boolean;
+    lastSeen?: string;
+  }>;
+  selectedDeviceId: string | null;
+  selectedDeviceName: string | null;
+  authModeHint: 'api_key' | 'email';
+  requiresApiKey: boolean;
+  requiresEmail: boolean;
 };
 
 /**
@@ -88,26 +104,17 @@ const getEnabledDevices = (record: TunnelRegistration): DeviceRegistration[] => 
 };
 
 /**
- * Select the primary device for routing (most recently updated).
+ * Select the primary device for routing, preferring healthy devices first.
  */
 const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration | null => {
   if (!devices.length) {
     return null;
   }
-  const sorted = [...devices].sort((a, b) => {
-    const aTime = Date.parse(a.lastUpdated || a.lastSeen || a.registeredAt || '') || 0;
-    const bTime = Date.parse(b.lastUpdated || b.lastSeen || b.registeredAt || '') || 0;
-    return bTime - aTime;
-  });
-  return sorted[0];
+  return orderDevicesByHealthAndRecency(devices)[0] ?? null;
 };
 
 const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistration[] => {
-  return [...devices].sort((a, b) => {
-    const aTime = Date.parse(a.lastUpdated || a.lastSeen || a.registeredAt || '') || 0;
-    const bTime = Date.parse(b.lastUpdated || b.lastSeen || b.registeredAt || '') || 0;
-    return bTime - aTime;
-  });
+  return orderDevicesByHealthAndRecency(devices);
 };
 
 const TRANSIENT_TUNNEL_STATUS_CODES = new Set([502, 503, 504, 524, 530]);
@@ -347,6 +354,41 @@ type PublishedWorkspaceReferenceRecord = {
   id: string;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;
+};
+
+const getRemoteDeviceTimestamp = (
+  device:
+    | {
+        lastSeen?: string;
+        lastUpdated?: string;
+        registeredAt?: string;
+      }
+    | null
+    | undefined
+): number => {
+  if (!device) {
+    return 0;
+  }
+  return Math.max(
+    Date.parse(device.lastSeen ?? '') || 0,
+    Date.parse(device.lastUpdated ?? '') || 0,
+    Date.parse(device.registeredAt ?? '') || 0
+  );
+};
+
+const isRemoteDeviceHealthy = (
+  device:
+    | {
+        lastSeen?: string;
+        lastUpdated?: string;
+        registeredAt?: string;
+      }
+    | null
+    | undefined,
+  now = Date.now()
+): boolean => {
+  const timestamp = getRemoteDeviceTimestamp(device);
+  return timestamp > 0 && now - timestamp <= REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
 };
 
 const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
@@ -798,6 +840,17 @@ const loadPublishedWorkspaceReferenceById = async (
     return null;
   }
 
+  const builtinWorkspaceMatch = GENERATED_ENTERPRISE_WORKSPACES.find(
+    entry => entry.workspaceId === normalizedWorkspaceId
+  );
+  if (builtinWorkspaceMatch?.companyId) {
+    return {
+      id: normalizedWorkspaceId,
+      scopeType: 'company',
+      scopeId: builtinWorkspaceMatch.companyId,
+    };
+  }
+
   const referenceKey = await env.USER_REGISTRY.get(
     buildAglitReferenceByIdKey(normalizedWorkspaceId),
     {
@@ -862,6 +915,8 @@ const loadPreferredScopedWorkspaceDevice = async (
 
   let selected: ScopedRemoteDeviceRecord | null = null;
   let selectedTimestamp = 0;
+  let selectedHealthy = false;
+  const now = Date.now();
   for (const entry of listed.keys) {
     if (!entry.name.includes(':device:')) {
       continue;
@@ -878,14 +933,17 @@ const loadPreferredScopedWorkspaceDevice = async (
       if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
         continue;
       }
-      const timestamp = Math.max(
-        Date.parse(parsed.lastUpdated ?? '') || 0,
-        Date.parse(parsed.lastSeen ?? '') || 0,
-        Date.parse(parsed.registeredAt ?? '') || 0
-      );
-      if (!selected || timestamp >= selectedTimestamp) {
+      const timestamp = getRemoteDeviceTimestamp(parsed);
+      const healthy = isRemoteDeviceHealthy(parsed, now);
+      if (
+        !selected ||
+        healthy !== selectedHealthy ||
+        (!selectedHealthy && healthy) ||
+        (healthy === selectedHealthy && timestamp >= selectedTimestamp)
+      ) {
         selected = parsed;
         selectedTimestamp = timestamp;
+        selectedHealthy = healthy;
       }
     } catch {
       // Ignore malformed records and continue searching.
@@ -941,8 +999,11 @@ const loadPreferredGlobalSharedDevice = async (
 
   let preferredNonLegacy: ScopedRemoteDeviceRecord | null = null;
   let preferredNonLegacyTimestamp = 0;
+  let preferredNonLegacyHealthy = false;
   let preferredAny: ScopedRemoteDeviceRecord | null = null;
   let preferredAnyTimestamp = 0;
+  let preferredAnyHealthy = false;
+  const now = Date.now();
   for (const entry of listed.keys) {
     const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
       type: 'text',
@@ -956,19 +1017,28 @@ const loadPreferredGlobalSharedDevice = async (
       if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
         continue;
       }
-      const timestamp = Math.max(
-        Date.parse(parsed.lastUpdated ?? '') || 0,
-        Date.parse(parsed.lastSeen ?? '') || 0,
-        Date.parse(parsed.registeredAt ?? '') || 0
-      );
-      if (!preferredAny || timestamp >= preferredAnyTimestamp) {
+      const timestamp = getRemoteDeviceTimestamp(parsed);
+      const healthy = isRemoteDeviceHealthy(parsed, now);
+      if (
+        !preferredAny ||
+        healthy !== preferredAnyHealthy ||
+        (!preferredAnyHealthy && healthy) ||
+        (healthy === preferredAnyHealthy && timestamp >= preferredAnyTimestamp)
+      ) {
         preferredAny = parsed;
         preferredAnyTimestamp = timestamp;
+        preferredAnyHealthy = healthy;
       }
       if (!isSyntheticLegacyDeviceId(parsed.deviceId)) {
-        if (!preferredNonLegacy || timestamp >= preferredNonLegacyTimestamp) {
+        if (
+          !preferredNonLegacy ||
+          healthy !== preferredNonLegacyHealthy ||
+          (!preferredNonLegacyHealthy && healthy) ||
+          (healthy === preferredNonLegacyHealthy && timestamp >= preferredNonLegacyTimestamp)
+        ) {
           preferredNonLegacy = parsed;
           preferredNonLegacyTimestamp = timestamp;
+          preferredNonLegacyHealthy = healthy;
         }
       }
     } catch {
@@ -977,6 +1047,151 @@ const loadPreferredGlobalSharedDevice = async (
   }
 
   return preferredNonLegacy ?? preferredAny;
+};
+
+const resolvePreferredAnonymousWorkspaceDeviceId = async (
+  env: RemoteChatEnv,
+  workspaceId: string | null,
+  requestedDeviceId: string | null
+): Promise<string | null> => {
+  const normalizedRequestedDeviceId = requestedDeviceId?.trim() || '';
+  if (normalizedRequestedDeviceId) {
+    return normalizedRequestedDeviceId;
+  }
+
+  const preferredScopedDeviceId =
+    (await loadPreferredScopedWorkspaceDevice(env, workspaceId))?.deviceId?.trim() || '';
+  if (preferredScopedDeviceId) {
+    return preferredScopedDeviceId;
+  }
+
+  const preferredGlobalDeviceId =
+    (await loadPreferredGlobalSharedDevice(env))?.deviceId?.trim() || '';
+  return preferredGlobalDeviceId || null;
+};
+
+const orderDevicesByHealthAndRecency = <T extends DeviceRegistration>(
+  devices: readonly T[]
+): T[] => {
+  const now = Date.now();
+  return [...devices].sort((left, right) => {
+    const leftHealthy = isRemoteDeviceHealthy(left, now);
+    const rightHealthy = isRemoteDeviceHealthy(right, now);
+    if (leftHealthy !== rightHealthy) {
+      return leftHealthy ? -1 : 1;
+    }
+    return getRemoteDeviceTimestamp(right) - getRemoteDeviceTimestamp(left);
+  });
+};
+
+const mergeUniqueDevicesById = <T extends DeviceRegistration>(devices: readonly T[]): T[] => {
+  const byDeviceId = new Map<string, T>();
+  for (const device of devices) {
+    const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+    if (!deviceId) {
+      continue;
+    }
+    const existing = byDeviceId.get(deviceId);
+    if (!existing) {
+      byDeviceId.set(deviceId, device);
+      continue;
+    }
+    const existingHealthy = isRemoteDeviceHealthy(existing);
+    const candidateHealthy = isRemoteDeviceHealthy(device);
+    if (candidateHealthy !== existingHealthy) {
+      if (candidateHealthy) {
+        byDeviceId.set(deviceId, device);
+      }
+      continue;
+    }
+    if (getRemoteDeviceTimestamp(device) >= getRemoteDeviceTimestamp(existing)) {
+      byDeviceId.set(deviceId, device);
+    }
+  }
+  return orderDevicesByHealthAndRecency(Array.from(byDeviceId.values()));
+};
+
+const listAvailablePublishedWorkspaceDevices = async (
+  env: RemoteChatEnv,
+  workspaceId: string | null | undefined
+): Promise<DeviceRegistration[]> => {
+  const devices: DeviceRegistration[] = [];
+  const scopedPreferred = await loadPreferredScopedWorkspaceDevice(env, workspaceId);
+  if (scopedPreferred) {
+    const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
+    if (reference?.scopeType && reference.scopeId && env.SCOPED_REMOTE_DEVICES) {
+      const listed = await env.SCOPED_REMOTE_DEVICES.list({
+        prefix: scopedRemoteDeviceScopePrefix(reference.scopeType, reference.scopeId),
+        limit: 500,
+      });
+      for (const entry of listed.keys) {
+        if (!entry.name.includes(':device:')) {
+          continue;
+        }
+        const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
+          type: 'text',
+          cacheTtlBypass: true,
+        } as any);
+        if (!raw) {
+          continue;
+        }
+        try {
+          const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+          if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
+            continue;
+          }
+          devices.push({
+            deviceId: parsed.deviceId,
+            deviceName: parsed.deviceName || 'Shared Desktop',
+            tunnelUrl: parsed.tunnelUrl || '',
+            enabled: true,
+            registeredAt: parsed.registeredAt || '',
+            lastUpdated: parsed.lastUpdated || '',
+            ...(parsed.lastSeen ? { lastSeen: parsed.lastSeen } : {}),
+          });
+        } catch {
+          // Ignore malformed records and continue searching.
+        }
+      }
+    }
+  }
+
+  // Only fall back to global shared devices when no workspace-scoped devices exist.
+  // Otherwise published workspaces leak unrelated shared computers into the selector.
+  if (devices.length === 0 && env.SCOPED_REMOTE_DEVICES) {
+    const listedGlobals = await env.SCOPED_REMOTE_DEVICES.list({
+      prefix: GLOBAL_REMOTE_DEVICE_KEY_PREFIX,
+      limit: 500,
+    });
+    for (const entry of listedGlobals.keys) {
+      const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
+        type: 'text',
+        cacheTtlBypass: true,
+      } as any);
+      if (!raw) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+        if (!parsed || parsed.enabled === false || typeof parsed.deviceId !== 'string') {
+          continue;
+        }
+        devices.push({
+          deviceId: parsed.deviceId,
+          deviceName: parsed.deviceName || 'Shared Desktop',
+          tunnelUrl: parsed.tunnelUrl || '',
+          enabled: true,
+          registeredAt: parsed.registeredAt || '',
+          lastUpdated: parsed.lastUpdated || '',
+          ...(parsed.lastSeen ? { lastSeen: parsed.lastSeen } : {}),
+        });
+      } catch {
+        // Ignore malformed records and continue searching.
+      }
+    }
+  }
+
+  return mergeUniqueDevicesById(devices);
 };
 
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
@@ -1107,22 +1322,16 @@ export const buildWorkspaceBootstrapAuthFallback = (params: {
     params.remoteAccessAllowedEmailPatterns,
     params.companyId
   );
-  const workspacePrefersEmail = allowedEmailPatterns.length > 0 && !params.hasApiKey;
+  const workspacePrefersEmail = allowedEmailPatterns.length > 0;
   const emailAuthenticated = isAllowedEmailForPatterns(signedInEmail, allowedEmailPatterns);
   const authenticated =
-    params.hasApiKey || emailAuthenticated || (!workspacePrefersEmail && !!signedInEmail);
+    emailAuthenticated || (!workspacePrefersEmail && (params.hasApiKey || !!signedInEmail));
 
   return {
     authenticated,
     requiresApiKey: !authenticated && !workspacePrefersEmail,
     requiresEmail: workspacePrefersEmail && !authenticated,
-    authMode: params.hasApiKey
-      ? 'api_key'
-      : workspacePrefersEmail
-        ? 'email'
-        : signedInEmail
-          ? 'user'
-          : 'api_key',
+    authMode: workspacePrefersEmail ? 'email' : signedInEmail ? 'user' : 'api_key',
     allowedEmailPatterns,
     authenticatedEmail: emailAuthenticated ? signedInEmail : null,
   };
@@ -1863,6 +2072,7 @@ const attachAvailableDevicesToAuthPayload = (
   payload: Record<string, unknown>,
   devices: readonly DeviceRegistration[] | null | undefined
 ): Record<string, unknown> => {
+  const now = Date.now();
   const normalizedDevices = Array.isArray(devices)
     ? devices
         .map(device => {
@@ -1871,9 +2081,39 @@ const attachAvailableDevicesToAuthPayload = (
           if (!deviceId || !deviceName) {
             return null;
           }
-          return { deviceId, deviceName };
+          const lastSeen =
+            typeof device.lastSeen === 'string' && device.lastSeen.trim().length > 0
+              ? device.lastSeen.trim()
+              : typeof device.lastUpdated === 'string' && device.lastUpdated.trim().length > 0
+                ? device.lastUpdated.trim()
+                : typeof device.registeredAt === 'string' && device.registeredAt.trim().length > 0
+                  ? device.registeredAt.trim()
+                  : undefined;
+          return {
+            deviceId,
+            deviceName,
+            isHealthy: isRemoteDeviceHealthy(device, now),
+            ...(lastSeen ? { lastSeen } : {}),
+          };
         })
-        .filter((device): device is { deviceId: string; deviceName: string } => device !== null)
+        .filter(
+          (
+            device
+          ): device is {
+            deviceId: string;
+            deviceName: string;
+            isHealthy: boolean;
+            lastSeen?: string;
+          } => device !== null
+        )
+        .sort((left, right) => {
+          if (left.isHealthy !== right.isHealthy) {
+            return left.isHealthy ? -1 : 1;
+          }
+          const leftTimestamp = Date.parse(left.lastSeen ?? '') || 0;
+          const rightTimestamp = Date.parse(right.lastSeen ?? '') || 0;
+          return rightTimestamp - leftTimestamp;
+        })
     : [];
 
   if (normalizedDevices.length > 0 && payload.availableDevices === undefined) {
@@ -1881,6 +2121,45 @@ const attachAvailableDevicesToAuthPayload = (
   }
 
   return payload;
+};
+
+const buildPublicRemoteBootstrapPayload = (options: {
+  requestedDeviceId?: string | null;
+  selectedDevice?: DeviceRegistration | null;
+  devices?: readonly DeviceRegistration[] | null;
+  authModeHint: 'api_key' | 'email';
+}): PublicRemoteBootstrapPayload => {
+  const payload = attachAvailableDevicesToAuthPayload(
+    attachDeviceInfoToAuthPayload({}, options.selectedDevice ?? null),
+    options.devices ?? null
+  );
+  const availableDevices = Array.isArray(payload.availableDevices)
+    ? (payload.availableDevices as Array<{
+        deviceId: string;
+        deviceName: string;
+        isHealthy: boolean;
+        lastSeen?: string;
+      }>)
+    : [];
+  const normalizedRequestedDeviceId =
+    typeof options.requestedDeviceId === 'string' ? options.requestedDeviceId.trim() : '';
+  const selectedDeviceId =
+    (typeof payload.deviceId === 'string' && payload.deviceId.trim().length > 0
+      ? payload.deviceId.trim()
+      : null) || (normalizedRequestedDeviceId.length > 0 ? normalizedRequestedDeviceId : null);
+  const selectedDeviceName =
+    typeof payload.deviceName === 'string' && payload.deviceName.trim().length > 0
+      ? payload.deviceName.trim()
+      : (availableDevices.find(device => device.deviceId === selectedDeviceId)?.deviceName ?? null);
+
+  return {
+    availableDevices,
+    selectedDeviceId,
+    selectedDeviceName,
+    authModeHint: options.authModeHint,
+    requiresApiKey: options.authModeHint === 'api_key',
+    requiresEmail: options.authModeHint === 'email',
+  };
 };
 
 const mergeWorkspaceAccessPayload = (
@@ -4038,11 +4317,11 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
   ownerUserId: string | null;
   sharedDevice: ScopedRemoteDeviceRecord | null;
 }> => {
-  const effectiveRequestedDeviceId =
-    requestedDeviceId?.trim() ||
-    (await loadPreferredGlobalSharedDevice(getRemoteEnv(c)))?.deviceId?.trim() ||
-    (await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), workspaceId))?.deviceId?.trim() ||
-    null;
+  const effectiveRequestedDeviceId = await resolvePreferredAnonymousWorkspaceDeviceId(
+    getRemoteEnv(c),
+    workspaceId,
+    requestedDeviceId
+  );
 
   if (!effectiveRequestedDeviceId) {
     return {
@@ -4062,11 +4341,19 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
   );
   const registrationSortTimestamp = (device: ScopedRemoteDeviceRecord | null): number =>
     Date.parse(device?.lastUpdated || device?.lastSeen || device?.registeredAt || '') || 0;
-  const effectiveSharedDevice =
-    registrationSortTimestamp(scopedDeviceRegistration) >=
-    registrationSortTimestamp(globalDeviceRegistration)
+  const effectiveSharedDevice = (() => {
+    const scopedHealthy = isRemoteDeviceHealthy(scopedDeviceRegistration);
+    const globalHealthy = isRemoteDeviceHealthy(globalDeviceRegistration);
+    if (scopedHealthy !== globalHealthy) {
+      return scopedHealthy
+        ? (scopedDeviceRegistration ?? globalDeviceRegistration)
+        : (globalDeviceRegistration ?? scopedDeviceRegistration);
+    }
+    return registrationSortTimestamp(scopedDeviceRegistration) >=
+      registrationSortTimestamp(globalDeviceRegistration)
       ? (scopedDeviceRegistration ?? globalDeviceRegistration)
       : (globalDeviceRegistration ?? scopedDeviceRegistration);
+  })();
   const ownerUserId =
     typeof effectiveSharedDevice?.ownerUserId === 'string'
       ? effectiveSharedDevice.ownerUserId.trim()
@@ -4306,11 +4593,11 @@ const resolveAnonymousWorkspaceTunnelBaseUrl = async (
   requestedDeviceSource: 'query' | 'agent' | 'cookie' | null,
   nonce: string
 ): Promise<string | Response> => {
-  const inferredWorkspaceDeviceId =
-    requestedDeviceId?.trim() ||
-    (await loadPreferredGlobalSharedDevice(getRemoteEnv(c)))?.deviceId?.trim() ||
-    (await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), workspaceId))?.deviceId?.trim() ||
-    null;
+  const inferredWorkspaceDeviceId = await resolvePreferredAnonymousWorkspaceDeviceId(
+    getRemoteEnv(c),
+    workspaceId,
+    requestedDeviceId
+  );
 
   if (!inferredWorkspaceDeviceId) {
     return respondWithError(
@@ -4740,7 +5027,7 @@ const createProxiedRequest = async (
       method: original.method,
       path: identityPath,
       email: user?.email?.trim().toLowerCase() || WORKER_API_KEY_IDENTITY_EMAIL,
-      userId: user?.id?.trim() || null,
+      userId: user?.id?.trim() || '',
       authMode: identityAuthMode,
       timestamp,
       nonce,
@@ -4917,6 +5204,31 @@ const serveStaticChatPage = async (
     ? trimOptionalString(publishedWorkspaceAccessPayload?.documentIconUrl) ||
       `${url.origin.replace(/\/$/, '')}/xai-logo.ico`
     : trimOptionalString(publishedWorkspaceAccessPayload?.companyLogoUrl) || null;
+  let remoteBootstrap: PublicRemoteBootstrapPayload | null = null;
+  if (scope === 'workspace' && workspaceId) {
+    const { tunnelInfo } = await resolveAnonymousWorkspaceTunnelRegistration(
+      c,
+      workspaceId,
+      deviceId
+    );
+    const enabledDevices = tunnelInfo ? getEnabledDevices(tunnelInfo) : [];
+    const requestedDeviceId = trimOptionalString(deviceId);
+    const selectedDevice =
+      (requestedDeviceId && tunnelInfo
+        ? findDeviceById(tunnelInfo, requestedDeviceId)
+        : undefined) ?? selectPrimaryDevice(enabledDevices);
+    const authModeHint =
+      Array.isArray(publishedWorkspaceAccessPayload?.remoteAccessAllowedEmailPatterns) &&
+      publishedWorkspaceAccessPayload.remoteAccessAllowedEmailPatterns.length > 0
+        ? 'email'
+        : 'api_key';
+    remoteBootstrap = buildPublicRemoteBootstrapPayload({
+      requestedDeviceId,
+      selectedDevice,
+      devices: enabledDevices,
+      authModeHint,
+    });
+  }
 
   // Don't prefetch agent metadata - let the frontend fetch with proper signing
   const agentData: any = null;
@@ -4947,7 +5259,10 @@ const serveStaticChatPage = async (
       window.__CHAT_MODE__ = ${JSON.stringify(chatModeForBootstrap)};
       window.__REMOTE_CHAT_SCOPE__ = ${JSON.stringify(scope)};
       window.__AGENT_ID__ = ${safeJson(bootstrapAgentId)};
-      window.__AGLIT_REMOTE_DEVICE_ID__ = ${safeJson(deviceId)};
+      window.__AGLIT_REMOTE_BOOTSTRAP__ = ${safeJson(remoteBootstrap)};
+      window.__AGLIT_REMOTE_DEVICE_ID__ = ${safeJson(
+        remoteBootstrap?.selectedDeviceId ?? deviceId
+      )};
       window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, ${safeJson(
         scope === 'workspace' && workspaceId
           ? {
@@ -5200,8 +5515,8 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
 
   const effectiveDeviceId =
     requestedDeviceId ||
-    (await loadPreferredGlobalSharedDevice(env))?.deviceId?.trim() ||
     (await loadPreferredScopedWorkspaceDevice(env, effectiveWorkspaceId))?.deviceId?.trim() ||
+    (await loadPreferredGlobalSharedDevice(env))?.deviceId?.trim() ||
     '';
 
   if (!effectiveDeviceId) {
@@ -6153,9 +6468,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
       return target.toString();
     };
+    const availableWorkspaceDevices =
+      scopeInfo?.scope === 'workspace' && !user
+        ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId)
+        : null;
     const orderedDevices =
       scopeInfo?.scope === 'workspace' && !user
-        ? enabledDevices
+        ? orderDevicesByHealthAndRecency(enabledDevices)
         : orderDevicesForFallback(enabledDevices);
     const isVerifyRequest = authMethod === 'POST';
     let devicesToTry = orderedDevices;
@@ -6246,7 +6565,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               response,
               device,
               user?.id ?? null,
-              enabledDevices
+              availableWorkspaceDevices ?? enabledDevices
             );
           }
           if (!TRANSIENT_TUNNEL_STATUS_CODES.has(response.status)) {
@@ -6254,7 +6573,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               response,
               device,
               user?.id ?? null,
-              enabledDevices
+              availableWorkspaceDevices ?? enabledDevices
             );
           }
           await response.body?.cancel();

@@ -9,7 +9,9 @@ import { Loader2, Smartphone } from 'lucide-react';
 import App from '../App';
 import analyticsService from '../analytics';
 import { ApiKeyLoginDialog, type AuthSuccessPayload } from '../components/ApiKeyLoginDialog';
-import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
+import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
+import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
+import type { AglitWebsiteBranding, AglitWorkspace } from '../components/aglit/aglitWorkspaceModel';
 import { RemoteDesktopDownloadActions } from '../components/remote/RemoteDesktopDownloadActions';
 import {
   clearPublicRuntimeApiKey,
@@ -66,9 +68,18 @@ interface WorkspaceAccessPayload {
   bootstrapResources?: unknown;
 }
 
-interface RemoteHeaderDeviceOption {
-  deviceId: string;
-  deviceName: string;
+interface RemoteWorkspaceBootstrapPayload {
+  availableDevices?: Array<{
+    deviceId?: unknown;
+    deviceName?: unknown;
+    isHealthy?: unknown;
+    lastSeen?: unknown;
+  }>;
+  selectedDeviceId?: unknown;
+  selectedDeviceName?: unknown;
+  authModeHint?: unknown;
+  requiresApiKey?: unknown;
+  requiresEmail?: unknown;
 }
 
 type QueryRemoteUserAuth = {
@@ -267,6 +278,16 @@ const getCanonicalRemoteWorkspacePathname = (pathname: string): string => {
   return normalizedPath;
 };
 
+const readInjectedRemoteWorkspaceBootstrap = (): RemoteWorkspaceBootstrapPayload | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const payload = (window as any).__AGLIT_REMOTE_BOOTSTRAP__;
+  return payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as RemoteWorkspaceBootstrapPayload)
+    : null;
+};
+
 const getInitialRemoteViewFromUrl = (): View => {
   if (typeof window === 'undefined') {
     return 'new-chat';
@@ -325,6 +346,42 @@ const getPublicApiKeyFromUrl = (): string | null => {
   } catch {
     return null;
   }
+};
+
+const clearPublicApiKeyFromCurrentUrl = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const currentUrl = new URL(window.location.href);
+  const params = currentUrl.searchParams;
+  let mutated = false;
+  if (params.has('apiKey')) {
+    params.delete('apiKey');
+    mutated = true;
+  }
+  if (params.has('api_key')) {
+    params.delete('api_key');
+    mutated = true;
+  }
+  if (!mutated) {
+    return;
+  }
+  window.history.replaceState(
+    null,
+    '',
+    `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash || ''}`
+  );
+};
+
+const payloadSupportsEmailAuth = (payload: any): boolean => {
+  if (!payload || typeof payload !== 'object') {
+    return false;
+  }
+  if (payload.requiresEmail === true || payload.authMode === 'email') {
+    return true;
+  }
+  const patterns = payload?.aglitAccess?.remoteAccessAllowedEmailPatterns;
+  return Array.isArray(patterns) && patterns.some((entry: unknown) => typeof entry === 'string');
 };
 
 const getPublicChatSessionIdFromUrl = (): string | null => {
@@ -404,6 +461,28 @@ const getCookieValue = (name: string): string | null => {
   return null;
 };
 
+const normalizeRemoteHeaderDeviceName = (value: string): string => {
+  const trimmed = value.trim();
+  if (trimmed.toLowerCase().includes('linux')) {
+    return 'Linux';
+  }
+  return trimmed;
+};
+
+const getWorkspaceHeaderLabel = (access: WorkspaceAccessPayload | null): string => {
+  if (!access) {
+    return 'Workspace';
+  }
+  return (
+    access.displayName?.trim() ||
+    access.companyName?.trim() ||
+    access.organizationName?.trim() ||
+    access.teamName?.trim() ||
+    access.slug?.trim() ||
+    'Workspace'
+  );
+};
+
 const normalizeRemoteHeaderDevices = (payload: any): RemoteHeaderDeviceOption[] => {
   const devices = Array.isArray(payload?.availableDevices) ? payload.availableDevices : [];
   const normalized = devices
@@ -417,16 +496,36 @@ const normalizeRemoteHeaderDevices = (payload: any): RemoteHeaderDeviceOption[] 
           : '';
       const deviceName =
         typeof (entry as { deviceName?: unknown }).deviceName === 'string'
-          ? (entry as { deviceName: string }).deviceName.trim()
+          ? normalizeRemoteHeaderDeviceName((entry as { deviceName: string }).deviceName)
           : '';
       if (!deviceId || !deviceName) {
         return null;
       }
-      return { deviceId, deviceName };
+      const isHealthy =
+        typeof (entry as { isHealthy?: unknown }).isHealthy === 'boolean'
+          ? (entry as { isHealthy: boolean }).isHealthy
+          : undefined;
+      const lastSeen =
+        typeof (entry as { lastSeen?: unknown }).lastSeen === 'string'
+          ? (entry as { lastSeen: string }).lastSeen.trim()
+          : '';
+      return {
+        deviceId,
+        deviceName,
+        ...(typeof isHealthy === 'boolean' ? { isHealthy } : {}),
+        ...(lastSeen ? { lastSeen } : {}),
+      };
     })
     .filter((entry: RemoteHeaderDeviceOption | null): entry is RemoteHeaderDeviceOption => {
       return entry !== null;
     });
+
+  const healthyDevices = normalized.filter(
+    (device: RemoteHeaderDeviceOption) => device.isHealthy === true
+  );
+  if (healthyDevices.length > 0) {
+    return healthyDevices;
+  }
 
   if (normalized.length > 0) {
     return normalized;
@@ -434,7 +533,9 @@ const normalizeRemoteHeaderDevices = (payload: any): RemoteHeaderDeviceOption[] 
 
   const fallbackDeviceId = typeof payload?.deviceId === 'string' ? payload.deviceId.trim() : '';
   const fallbackDeviceName =
-    typeof payload?.deviceName === 'string' ? payload.deviceName.trim() : '';
+    typeof payload?.deviceName === 'string'
+      ? normalizeRemoteHeaderDeviceName(payload.deviceName)
+      : '';
   if (fallbackDeviceId && fallbackDeviceName) {
     return [{ deviceId: fallbackDeviceId, deviceName: fallbackDeviceName }];
   }
@@ -494,24 +595,40 @@ export function RemoteWorkspacePage() {
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
   const shouldShowMobileAppHint = useMemo(() => detectMobileBrowser(), []);
   const queryRemoteUserAuth = useMemo(() => getQueryRemoteUserAuthFromUrl(), []);
+  const injectedRemoteBootstrap = useMemo(() => readInjectedRemoteWorkspaceBootstrap(), []);
   const initialUrlWorkspaceReferenceId =
     typeof window !== 'undefined' ? getWorkspaceReferenceIdFromUrl() : null;
+  const initialPublicChatSessionHint =
+    typeof window !== 'undefined'
+      ? Boolean(getPublicRuntimeApiKey() || getPublicChatAuthSessionId())
+      : false;
+  const initialBootstrapAuthMode =
+    injectedRemoteBootstrap?.authModeHint === 'email' ? 'email' : 'api_key';
+  const initialShouldShowEmailLogin =
+    Boolean(initialUrlWorkspaceReferenceId) &&
+    !initialPublicChatSessionHint &&
+    initialBootstrapAuthMode === 'email';
   const initialHasFastPublicAuthHint =
     typeof window !== 'undefined' &&
     Boolean(
-      initialUrlWorkspaceReferenceId && (getPublicRuntimeApiKey() || getPublicChatAuthSessionId())
+      initialUrlWorkspaceReferenceId &&
+      (initialPublicChatSessionHint || initialShouldShowEmailLogin)
     );
 
   const [isInitializing, setIsInitializing] = useState(() => !initialHasFastPublicAuthHint);
-  const [isAuthenticated, setIsAuthenticated] = useState(() => initialHasFastPublicAuthHint);
-  const [showLoginDialog, setShowLoginDialog] = useState(false);
-  const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>('api_key');
+  const [isAuthenticated, setIsAuthenticated] = useState(() => initialPublicChatSessionHint);
+  const [showLoginDialog, setShowLoginDialog] = useState(() => initialShouldShowEmailLogin);
+  const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>(
+    initialBootstrapAuthMode
+  );
   const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
   const [authenticatedAccountSecondaryLabel, setAuthenticatedAccountSecondaryLabel] = useState<
     string | null
   >(null);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
-  const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>([]);
+  const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>(() =>
+    normalizeRemoteHeaderDevices(injectedRemoteBootstrap)
+  );
   const [error, setError] = useState<string | null>(null);
   const workspaceReferenceIdFromUrl = useMemo(
     () => getWorkspaceReferenceIdFromUrl(),
@@ -521,7 +638,7 @@ export function RemoteWorkspacePage() {
     workspaceReferenceIdFromUrl || activeWorkspaceAccess?.workspaceId?.trim() || null;
   const deviceId = useMemo(() => getRemoteDeviceId(), [location.pathname, location.search]);
   const [remoteHeaderSelectedDeviceId, setRemoteHeaderSelectedDeviceId] = useState<string | null>(
-    deviceId
+    deviceId || getRemoteHeaderDeviceIdFromPayload(injectedRemoteBootstrap, deviceId) || null
   );
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const requestedSessionId = useMemo(() => getSessionIdFromUrl(), []);
@@ -675,6 +792,11 @@ export function RemoteWorkspacePage() {
     if (!isPublicChatMode || typeof window === 'undefined') {
       return;
     }
+    if (publicAuthMode === 'email') {
+      clearPublicRuntimeApiKey();
+      clearPublicApiKeyFromCurrentUrl();
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const canonicalApiKey = params.get('apiKey')?.trim() || null;
     const legacyApiKey = params.get('api_key')?.trim() || null;
@@ -716,7 +838,10 @@ export function RemoteWorkspacePage() {
     const storedApiKey = getPublicRuntimeApiKey();
     const currentApiKey = params.get('apiKey')?.trim() || null;
     const legacyApiKey = params.get('api_key')?.trim() || null;
-    const effectiveApiKey = currentApiKey || legacyApiKey || storedApiKey || null;
+    const shouldSuppressApiKey = isPublicChatMode && publicAuthMode === 'email';
+    const effectiveApiKey = shouldSuppressApiKey
+      ? null
+      : currentApiKey || legacyApiKey || storedApiKey || null;
     let mutated = false;
 
     const canonicalPathname = getCanonicalRemoteWorkspacePathname(currentUrl.pathname);
@@ -748,12 +873,15 @@ export function RemoteWorkspacePage() {
       mutated = true;
     }
 
-    if (legacyApiKey) {
+    if (legacyApiKey || shouldSuppressApiKey) {
       params.delete('api_key');
       mutated = true;
     }
 
-    if (effectiveApiKey && !currentApiKey) {
+    if (shouldSuppressApiKey && currentApiKey) {
+      params.delete('apiKey');
+      mutated = true;
+    } else if (effectiveApiKey && !currentApiKey) {
       params.set('apiKey', effectiveApiKey);
       mutated = true;
     }
@@ -767,7 +895,14 @@ export function RemoteWorkspacePage() {
       '',
       `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
     );
-  }, [location.pathname, location.search, remoteHeaderSelectedDeviceId, workspaceReferenceId]);
+  }, [
+    isPublicChatMode,
+    location.pathname,
+    location.search,
+    publicAuthMode,
+    remoteHeaderSelectedDeviceId,
+    workspaceReferenceId,
+  ]);
 
   const remoteRuntimeApiBasePath = useMemo(() => {
     const defaultApiBase = isPublicChatMode
@@ -853,12 +988,29 @@ export function RemoteWorkspacePage() {
   }, [applyWorkspaceAccess]);
 
   useEffect(() => {
+    const bootstrapDevices = normalizeRemoteHeaderDevices(injectedRemoteBootstrap);
+    if (bootstrapDevices.length > 0) {
+      setRemoteHeaderDevices(current => (current.length > 0 ? current : bootstrapDevices));
+    }
+    const bootstrapDeviceId = getRemoteHeaderDeviceIdFromPayload(
+      injectedRemoteBootstrap,
+      remoteHeaderSelectedDeviceId || deviceId
+    );
+    if (bootstrapDeviceId && !remoteHeaderSelectedDeviceId) {
+      setRemoteHeaderSelectedDeviceId(bootstrapDeviceId);
+      setStoredRemoteWorkspaceDeviceId(bootstrapDeviceId);
+    }
+    if (initialBootstrapAuthMode === 'email') {
+      setPublicAuthMode('email');
+    }
+  }, [deviceId, initialBootstrapAuthMode, injectedRemoteBootstrap, remoteHeaderSelectedDeviceId]);
+
+  useEffect(() => {
     applyRemoteWorkspaceDocumentBranding(activeWorkspaceAccess);
   }, [activeWorkspaceAccess]);
 
   const runAuthCheck = useCallback(async () => {
     try {
-      setIsInitializing(true);
       const resolvedBaseUrl = resolveWorkspaceRuntimeBaseUrl(remoteRuntimeApiBasePath);
       const currentPublicChatSessionId =
         getPublicChatSessionIdFromUrl() || publicChatSessionId || getPublicChatAuthSessionId();
@@ -871,31 +1023,36 @@ export function RemoteWorkspacePage() {
           ? new URLSearchParams(window.location.search).get('auditToken')?.trim() || null
           : null) || auditToken;
       const scopedUrlApiKey = isPublicChatMode ? getPublicApiKeyFromUrl() : null;
-      const publicApiKey = isPublicChatMode ? scopedUrlApiKey || getPublicRuntimeApiKey() : null;
+      let activePublicApiKey = isPublicChatMode
+        ? scopedUrlApiKey || getPublicRuntimeApiKey()
+        : null;
+      const clearInvalidPublicApiKeyState = () => {
+        clearPublicRuntimeApiKey();
+        clearPublicApiKeyFromCurrentUrl();
+        activePublicApiKey = null;
+      };
+      const shouldPreserveBootstrapLoginSurface = Boolean(
+        isPublicChatMode &&
+        publicAuthMode === 'email' &&
+        !activePublicApiKey &&
+        !currentPublicChatSessionId &&
+        !currentSessionOwnerToken &&
+        !currentAuditToken &&
+        !loginToken
+      );
+      if (!shouldPreserveBootstrapLoginSurface) {
+        setIsInitializing(true);
+      }
       if (isPublicChatMode && scopedUrlApiKey) {
         setPublicRuntimeApiKey(scopedUrlApiKey);
       }
-      const apiHeaders: Record<string, string> | undefined = isPublicChatMode
-        ? (() => {
-            const remoteUserHeaders = getRemoteUserAuthHeaders();
-            const spoofTargetEmail = getCookieValue('aglit_spoof_target_email');
-            if (routeScope === 'workspace') {
-              return {
-                ...remoteUserHeaders,
-                ...(spoofTargetEmail ? { 'X-Aglit-User-Email': spoofTargetEmail } : {}),
-                ...(publicApiKey ? { 'x-api-key': publicApiKey } : {}),
-              };
-            }
-            return publicApiKey ? { 'x-api-key': publicApiKey } : undefined;
-          })()
-        : { ...getRemoteUserAuthHeaders() };
       const authenticateWithPublicApiKey = async (): Promise<{
         handled: boolean;
         ok: boolean;
         payload: any;
         status: number;
       }> => {
-        if (!isPublicChatMode || !publicApiKey) {
+        if (!isPublicChatMode || !activePublicApiKey) {
           return {
             handled: false,
             ok: false,
@@ -918,9 +1075,9 @@ export function RemoteWorkspacePage() {
             auditToken: currentAuditToken,
           }),
           context: routeScope,
-          headers: { 'x-api-key': publicApiKey },
+          headers: { 'x-api-key': activePublicApiKey },
           body: {
-            apiKey: publicApiKey,
+            apiKey: activePublicApiKey,
             cryptoEnabled: false,
             ...(workspaceReferenceId ? { workspaceId: workspaceReferenceId } : {}),
             ...(remoteHeaderSelectedDeviceId ? { deviceId: remoteHeaderSelectedDeviceId } : {}),
@@ -942,7 +1099,7 @@ export function RemoteWorkspacePage() {
         ) {
           applyWorkspaceAccess((bootstrapPayload as { aglitAccess?: unknown }).aglitAccess);
         }
-        await hydratePublicAuthPayload(bootstrapPayload, publicApiKey);
+        await hydratePublicAuthPayload(bootstrapPayload, activePublicApiKey);
 
         if (bootstrapResponse.ok && bootstrapPayload?.authenticated === true) {
           setError(null);
@@ -956,8 +1113,9 @@ export function RemoteWorkspacePage() {
           };
         }
 
-        if (bootstrapResponse.status === 401) {
-          clearPublicRuntimeApiKey();
+        if (bootstrapResponse.status === 401 && payloadSupportsEmailAuth(bootstrapPayload)) {
+          clearInvalidPublicApiKeyState();
+          setPublicAuthMode('email');
         }
 
         return {
@@ -1032,12 +1190,27 @@ export function RemoteWorkspacePage() {
         }
       };
 
-      if (isPublicChatMode && publicApiKey) {
+      if (isPublicChatMode && activePublicApiKey) {
         const fastAuth = await authenticateWithPublicApiKey();
         if (fastAuth.ok) {
           return;
         }
       }
+
+      const apiHeaders: Record<string, string> | undefined = isPublicChatMode
+        ? (() => {
+            const remoteUserHeaders = getRemoteUserAuthHeaders();
+            const spoofTargetEmail = getCookieValue('aglit_spoof_target_email');
+            if (routeScope === 'workspace') {
+              return {
+                ...remoteUserHeaders,
+                ...(spoofTargetEmail ? { 'X-Aglit-User-Email': spoofTargetEmail } : {}),
+                ...(activePublicApiKey ? { 'x-api-key': activePublicApiKey } : {}),
+              };
+            }
+            return activePublicApiKey ? { 'x-api-key': activePublicApiKey } : undefined;
+          })()
+        : { ...getRemoteUserAuthHeaders() };
 
       const response = await requestRuntimeApi({
         baseUrl: resolvedBaseUrl,
@@ -1105,7 +1278,7 @@ export function RemoteWorkspacePage() {
         payload?.authMode === 'email' || payload?.authMode === 'api_key' ? payload.authMode : null;
 
       if (payload?.requiresEmail === true) {
-        clearPublicRuntimeApiKey();
+        clearInvalidPublicApiKeyState();
         setAuthenticatedAccountLabel(null);
         setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
@@ -1117,7 +1290,18 @@ export function RemoteWorkspacePage() {
       }
 
       if (payload?.requiresApiKey === true || response.status === 401) {
-        if (isPublicChatMode && publicApiKey) {
+        if (payloadSupportsEmailAuth(payload)) {
+          clearInvalidPublicApiKeyState();
+          setAuthenticatedAccountLabel(null);
+          setAuthenticatedAccountSecondaryLabel(null);
+          setAuthenticatedAccountUsesUserOauth(false);
+          setError(null);
+          setPublicAuthMode('email');
+          setShowLoginDialog(true);
+          setIsAuthenticated(false);
+          return;
+        }
+        if (isPublicChatMode && activePublicApiKey) {
           const bootstrapResult = await authenticateWithPublicApiKey();
           if (bootstrapResult.ok) {
             return;
@@ -1201,10 +1385,54 @@ export function RemoteWorkspacePage() {
   const effectiveRemoteAccountSecondaryLabel = workspaceHeaderLabel;
   const effectiveRemoteHeaderSelectedDeviceId =
     remoteHeaderSelectedDeviceId || remoteHeaderDevices[0]?.deviceId || null;
+  const unauthenticatedWorkspaceOptions = useMemo<AglitWorkspace[]>(() => {
+    if (!activeWorkspaceAccess?.workspaceId) {
+      return [];
+    }
+    return [
+      {
+        id: activeWorkspaceAccess.workspaceId,
+        kind: 'reference',
+        label: getWorkspaceHeaderLabel(activeWorkspaceAccess),
+        workspaceId: activeWorkspaceAccess.workspaceId,
+        slug: activeWorkspaceAccess.slug,
+        scopeType: activeWorkspaceAccess.teamId
+          ? 'team'
+          : activeWorkspaceAccess.organizationId
+            ? 'organization'
+            : activeWorkspaceAccess.companyId
+              ? 'company'
+              : undefined,
+        scopeId:
+          activeWorkspaceAccess.teamId ||
+          activeWorkspaceAccess.organizationId ||
+          activeWorkspaceAccess.companyId,
+        companyId: activeWorkspaceAccess.companyId,
+        organizationId: activeWorkspaceAccess.organizationId,
+        teamId: activeWorkspaceAccess.teamId,
+        companyName: activeWorkspaceAccess.companyName,
+        organizationName: activeWorkspaceAccess.organizationName,
+        teamName: activeWorkspaceAccess.teamName,
+        companyLogoUrl:
+          activeWorkspaceAccess.documentIconUrl || activeWorkspaceAccess.companyLogoUrl,
+        remoteAccessAllowedEmailPatterns: activeWorkspaceAccess.remoteAccessAllowedEmailPatterns,
+        websiteBranding: activeWorkspaceAccess.websiteBranding,
+        primaryAssistantAgentId: activeWorkspaceAccess.primaryAssistantAgentId || 'root-agent',
+        primaryAssistantName: activeWorkspaceAccess.primaryAssistantName || 'Assistant',
+        primaryAssistantShortDescription:
+          activeWorkspaceAccess.primaryAssistantShortDescription || '',
+        primaryAssistantExamplePhrases: activeWorkspaceAccess.primaryAssistantExamplePhrases || [],
+      },
+    ];
+  }, [activeWorkspaceAccess]);
 
   const handleLoginSuccess = useCallback(
     (payload?: AuthSuccessPayload) => {
       if (payload?.authenticated === true) {
+        if (payload.authMode === 'email') {
+          clearPublicRuntimeApiKey();
+          clearPublicApiKeyFromCurrentUrl();
+        }
         if (payload.aglitAccess) {
           applyWorkspaceAccess(payload.aglitAccess);
           applyRemoteWorkspaceDocumentBranding(payload.aglitAccess);
@@ -1309,6 +1537,35 @@ export function RemoteWorkspacePage() {
     },
     [navigateToRemoteSelection, workspaceReferenceId]
   );
+  const unauthenticatedWorkspaceSelector = useMemo(() => {
+    if (
+      routeScope !== 'workspace' ||
+      unauthenticatedWorkspaceOptions.length === 0 ||
+      !effectiveRemoteHeaderSelectedDeviceId
+    ) {
+      return null;
+    }
+
+    return (
+      <div className="mx-auto w-full max-w-full">
+        <RemoteWorkspaceDeviceSelector
+          devices={remoteHeaderDevices}
+          selectedDeviceId={effectiveRemoteHeaderSelectedDeviceId}
+          onSelectDevice={handleRemoteHeaderDeviceSelect}
+          workspaces={unauthenticatedWorkspaceOptions}
+          selectedWorkspaceId={unauthenticatedWorkspaceOptions[0]!.id}
+          onSelectWorkspace={handleRemoteHeaderWorkspaceSelect}
+        />
+      </div>
+    );
+  }, [
+    routeScope,
+    unauthenticatedWorkspaceOptions,
+    effectiveRemoteHeaderSelectedDeviceId,
+    remoteHeaderDevices,
+    handleRemoteHeaderDeviceSelect,
+    handleRemoteHeaderWorkspaceSelect,
+  ]);
 
   const handleMobileAppDownloadClick = useCallback((platform: 'ios' | 'android') => {
     analyticsService.trackEvent('download_click', {
@@ -1359,6 +1616,7 @@ export function RemoteWorkspacePage() {
         isOpen={showLoginDialog}
         onSuccess={handleLoginSuccess}
         authMode={publicAuthMode}
+        contextPanel={unauthenticatedWorkspaceSelector}
       />
       {isInitializing && !isAuthenticated ? (
         <div className="flex flex-1 items-center justify-center">
