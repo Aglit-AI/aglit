@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import {
   accountChooserUrl,
   browserCall,
@@ -18,9 +19,13 @@ import {
 } from './runtime';
 import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import { maybeResolveGoogleAuthUx } from '../../../shared/google-auth-ux';
+import { resolveGoogleAccessToken } from '../../../shared/google-workspace-api';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'gmail';
+const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
+const GMAIL_UI_PROOF_HOST = 'mail.google.com';
+const DEFAULT_GMAIL_API_TIMEOUT_MS = 30_000;
 
 const buildBaseUrl = (accountIndex: number): string =>
   `https://mail.google.com/mail/u/${accountIndex}/`;
@@ -46,6 +51,164 @@ const buildComposeUrl = (
 
 const buildSearchUrl = (accountIndex: number, query: string): string =>
   `${buildBaseUrl(accountIndex)}#search/${encodeURIComponent(query)}`;
+
+const toBase64Url = (value: string): string =>
+  Buffer.from(value, 'utf8')
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+
+const wrapBase64 = (value: string): string => value.replace(/(.{1,76})/g, '$1\r\n').trim();
+
+const quoteMimeParameter = (value: string): string =>
+  `"${String(value || '').replace(/["\\]/g, '\\$&')}"`;
+
+const guessMimeType = (fileName: string, explicit?: string): string => {
+  const provided = toNonEmptyString(explicit);
+  if (provided) return provided;
+  const lower = String(fileName || '').toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.csv')) return 'text/csv';
+  if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text/plain';
+  if (lower.endsWith('.json')) return 'application/json';
+  if (lower.endsWith('.zip')) return 'application/zip';
+  return 'application/octet-stream';
+};
+
+type GmailApiAttachment = {
+  name: string;
+  mimeType: string;
+  base64: string;
+};
+
+const normalizeComparableText = (value: string | undefined): string =>
+  String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const quoteGmailSearchValue = (value: string): string => {
+  const normalized = String(value || '')
+    .replace(/["]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return normalized.includes(' ') ? `"${normalized}"` : normalized;
+};
+
+export const buildGmailProofSearchQueryForTest = (params: {
+  to?: string;
+  subject?: string;
+}): string => {
+  const queryParts = ['in:sent', 'newer_than:2d'];
+  const firstRecipient = params.to
+    ?.split(',')
+    .map(entry => entry.trim())
+    .find(Boolean);
+  const normalizedSubject = toNonEmptyString(params.subject);
+  if (firstRecipient) {
+    queryParts.push(`to:${quoteGmailSearchValue(firstRecipient)}`);
+  }
+  if (normalizedSubject) {
+    queryParts.push(`subject:${quoteGmailSearchValue(normalizedSubject)}`);
+  }
+  return queryParts.join(' ');
+};
+
+const readApiAttachments = (
+  files: string[]
+): { attachments: GmailApiAttachment[]; missing: string[] } => {
+  const attachments: GmailApiAttachment[] = [];
+  const missing: string[] = [];
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) {
+      missing.push(filePath);
+      continue;
+    }
+    const fileName = basename(filePath);
+    attachments.push({
+      name: fileName,
+      mimeType: guessMimeType(fileName),
+      base64: wrapBase64(fs.readFileSync(filePath).toString('base64')),
+    });
+  }
+  return { attachments, missing };
+};
+
+export const buildGmailApiRawMessageForTest = (params: {
+  to: string;
+  subject?: string;
+  textBody: string;
+  htmlBody: string;
+  attachments?: GmailApiAttachment[];
+}): string => {
+  const boundary = `aglit-gmail-${Math.random().toString(36).slice(2, 10)}`;
+  const alternativeBoundary = `aglit-gmail-alt-${Math.random().toString(36).slice(2, 10)}`;
+  const hasAttachments = Array.isArray(params.attachments) && params.attachments.length > 0;
+  const mimeLines = [
+    `To: ${params.to}`,
+    `Subject: ${params.subject || ''}`,
+    'MIME-Version: 1.0',
+    `Content-Type: ${hasAttachments ? 'multipart/mixed' : 'multipart/alternative'}; boundary="${boundary}"`,
+    '',
+  ];
+
+  if (hasAttachments) {
+    mimeLines.push(
+      `--${boundary}`,
+      `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`,
+      '',
+      `--${alternativeBoundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 7bit',
+      '',
+      params.textBody || ' ',
+      '',
+      `--${alternativeBoundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: 7bit',
+      '',
+      params.htmlBody || escapeHtml(params.textBody || ' ').replace(/\r?\n/g, '<br>'),
+      '',
+      `--${alternativeBoundary}--`,
+      ''
+    );
+
+    for (const attachment of params.attachments || []) {
+      mimeLines.push(
+        `--${boundary}`,
+        `Content-Type: ${attachment.mimeType}; name=${quoteMimeParameter(attachment.name)}`,
+        'Content-Transfer-Encoding: base64',
+        `Content-Disposition: attachment; filename=${quoteMimeParameter(attachment.name)}`,
+        '',
+        attachment.base64,
+        ''
+      );
+    }
+  } else {
+    mimeLines.push(
+      `--${boundary}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 7bit',
+      '',
+      params.textBody || ' ',
+      '',
+      `--${boundary}`,
+      'Content-Type: text/html; charset="UTF-8"',
+      'Content-Transfer-Encoding: 7bit',
+      '',
+      params.htmlBody || escapeHtml(params.textBody || ' ').replace(/\r?\n/g, '<br>'),
+      ''
+    );
+  }
+
+  mimeLines.push(`--${boundary}--`, '');
+  return mimeLines.join('\r\n');
+};
 
 const listMessagesFromDom = async (
   runtime: { runTool: any; sleep: any; unwrapToolResult: any },
@@ -78,6 +241,47 @@ const listMessagesFromDom = async (
 
   const messages = Array.isArray(payload?.messages) ? payload.messages : [];
   return messages.filter((entry: any) => entry && typeof entry === 'object');
+};
+
+const findProofMessageWithRetries = async (params: {
+  runtime: { runTool: any; sleep: any; unwrapToolResult: any };
+  target: { tabId?: string | number; appId?: string };
+  reasonPrefix: string;
+  normalizedSubject: string;
+  attempts?: number;
+  delayMs?: number;
+}): Promise<{
+  messages: Array<Record<string, string>>;
+  proofMatch: Record<string, string> | null;
+}> => {
+  const attempts = Math.max(1, params.attempts ?? 4);
+  const delayMs = Math.max(0, params.delayMs ?? 1_000);
+  let lastMessages: Array<Record<string, string>> = [];
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const messages = await listMessagesFromDom(
+      params.runtime,
+      params.target,
+      params.reasonPrefix
+    ).catch(() => []);
+    lastMessages = messages;
+    const proofMatch =
+      messages.find(entry => {
+        const entrySubject = normalizeComparableText(String(entry.subject || ''));
+        if (params.normalizedSubject) {
+          return entrySubject.includes(params.normalizedSubject);
+        }
+        return true;
+      }) ?? null;
+    if (proofMatch) {
+      return { messages, proofMatch };
+    }
+    if (attempt < attempts - 1 && delayMs > 0) {
+      await sleep(delayMs);
+    }
+  }
+
+  return { messages: lastMessages, proofMatch: null };
 };
 
 const basename = (filePath: string): string => {
@@ -486,6 +690,243 @@ export const runToolAction = async (
     }
 
     const allFiles = Array.from(new Set(attachmentFiles));
+
+    if (context.action === 'send_email') {
+      const autoSend = context.input.autoSend === true || context.input.sendNow === true;
+      if (!autoSend) {
+        const url = buildComposeUrl(accountIndex, to, subject, undefined);
+        const result = await navigate(url, {
+          accountIndex,
+          to,
+          subject,
+          bodyPresent: Boolean(composeBodyHtml || composeBodyText),
+          attachmentCount: allFiles.length,
+        });
+        const authIntervention = await maybeAuthIntervention(
+          result,
+          toNonEmptyString(result.url) || url
+        );
+        if (authIntervention) return authIntervention;
+
+        let uploadedFiles: string[] = [];
+        let failedFiles: string[] = [];
+        if (allFiles.length > 0) {
+          const attachmentResult = await attachFilesWithVerification(
+            runtime,
+            target,
+            allFiles,
+            reasonPrefix
+          );
+          uploadedFiles = attachmentResult.uploadedFiles;
+          failedFiles = attachmentResult.failedFiles;
+        }
+
+        return buildSuccessResult(context, APP_ID, target, {
+          ...result,
+          needsUserAction: true,
+          reason: 'confirm_send',
+          debugHint:
+            'Draft prepared in Gmail UI. Review it there and send manually when you are ready.',
+          data: {
+            ...(result.data || {}),
+            executionMode: 'gmail_ui_draft',
+            draftPrepared: true,
+            bodyInputMode,
+            attachmentCount: allFiles.length,
+            uploadedFiles,
+            failedFiles,
+            autoSend: false,
+          },
+        });
+      }
+
+      const token = await resolveGoogleAccessToken({
+        input: context.input,
+        requiredScopes: [GMAIL_SEND_SCOPE],
+      });
+      if (!token.ok) {
+        return buildFailureResult(context, APP_ID, target, token.message, {
+          reason: token.reason,
+          needsUserAction: token.needsUserAction,
+          data: token.details,
+        });
+      }
+
+      if (!to) {
+        return buildFailureResult(
+          context,
+          APP_ID,
+          target,
+          'to or recipients is required for send_email action.'
+        );
+      }
+
+      const { attachments, missing } = readApiAttachments(allFiles);
+      if (missing.length > 0) {
+        return buildFailureResult(
+          context,
+          APP_ID,
+          target,
+          'One or more attachment file paths could not be read.',
+          {
+            reason: 'attachment_file_missing',
+            needsUserAction: true,
+            data: {
+              requestedFiles: allFiles,
+              missingFiles: missing,
+            },
+          }
+        );
+      }
+
+      const htmlBody =
+        composeBodyHtml || escapeHtml(composeBodyText || '').replace(/\r?\n/g, '<br>');
+      const textBody =
+        composeBodyText ||
+        fallbackBodyTextForTyping ||
+        htmlToPlainText(composeBodyHtml || '') ||
+        '';
+      const rawMime = buildGmailApiRawMessageForTest({
+        to,
+        subject,
+        textBody,
+        htmlBody,
+        attachments,
+      });
+
+      let sendResponse: Response;
+      let sendPayload: any = null;
+      try {
+        sendResponse = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token.accessToken}`,
+            'Content-Type': 'application/json; charset=utf-8',
+          },
+          body: JSON.stringify({
+            raw: toBase64Url(rawMime),
+          }),
+          signal: AbortSignal.timeout(DEFAULT_GMAIL_API_TIMEOUT_MS),
+        });
+        sendPayload = await sendResponse.json().catch(() => null);
+      } catch (error) {
+        return buildFailureResult(
+          context,
+          APP_ID,
+          target,
+          error instanceof Error ? error.message : 'Gmail API send failed.',
+          {
+            reason: 'gmail_api_network_error',
+            data: {
+              executionMode: 'gmail_api',
+            },
+          }
+        );
+      }
+
+      if (!sendResponse.ok) {
+        const apiError =
+          toNonEmptyString(sendPayload?.error?.message) ||
+          toNonEmptyString(sendPayload?.error_description) ||
+          `Gmail API send failed (${sendResponse.status}).`;
+        return buildFailureResult(context, APP_ID, target, apiError, {
+          reason: 'gmail_api_request_failed',
+          data: {
+            executionMode: 'gmail_api',
+            status: sendResponse.status,
+            response: sendPayload,
+          },
+        });
+      }
+
+      const proofQuery = buildGmailProofSearchQueryForTest({ to, subject });
+      const proofStep = await runSimpleNavigation(
+        context,
+        runtime,
+        target,
+        APP_ID,
+        buildSearchUrl(accountIndex, proofQuery),
+        reasonPrefix,
+        navOverrides,
+        waitMs,
+        {
+          executionMode: 'gmail_api',
+          proofMode: 'sent_search',
+          proofQuery,
+        }
+      );
+      target = proofStep.target;
+
+      const proofAuth = await maybeResolveGoogleAuthUx({
+        runtime,
+        target,
+        reasonPrefix,
+        appName: 'Gmail',
+        continueUrl: buildSearchUrl(accountIndex, proofQuery),
+        openOauthWhenLoginRequired: false,
+      });
+      const normalizedSubject = normalizeComparableText(subject);
+      const proofSearch = proofAuth
+        ? { messages: [] as Array<Record<string, string>>, proofMatch: null }
+        : await findProofMessageWithRetries({
+            runtime,
+            target,
+            reasonPrefix,
+            normalizedSubject,
+          });
+      const messages = proofSearch.messages;
+      const proofMatch = proofSearch.proofMatch;
+
+      return buildSuccessResult(context, APP_ID, target, {
+        ...proofStep.result,
+        ...(proofAuth
+          ? {
+              needsUserAction: true,
+              reason: 'gmail_sent_proof_login_required',
+              debugHint:
+                proofAuth.debugHint ||
+                'Email was sent through Gmail API, but Gmail UI login is required to show proof in the browser.',
+            }
+          : !proofMatch
+            ? {
+                needsUserAction: true,
+                reason: 'gmail_sent_proof_not_verified',
+                debugHint:
+                  'Email was sent through Gmail API, but Gmail UI did not surface the sent message yet. The browser is left on the sent-mail search for manual confirmation.',
+              }
+            : {}),
+        data: {
+          ...(proofStep.result.data || {}),
+          executionMode: 'gmail_api',
+          to,
+          subject: subject || '',
+          bodyPresent: Boolean(textBody || htmlBody),
+          attachmentCount: attachments.length,
+          uploadedFiles: allFiles,
+          failedFiles: [],
+          autoSend: true,
+          sendClicked: false,
+          gmailApi: {
+            messageId: toNonEmptyString(sendPayload?.id) || null,
+            threadId: toNonEmptyString(sendPayload?.threadId) || null,
+            labelIds: Array.isArray(sendPayload?.labelIds) ? sendPayload.labelIds : [],
+            tokenSource: token.source,
+            tokenScopes: token.scopes,
+            accountEmail: token.accountEmail,
+          },
+          proof: {
+            host: GMAIL_UI_PROOF_HOST,
+            query: proofQuery,
+            resultCount: messages.length,
+            verified: Boolean(proofMatch) && !proofAuth,
+            matchedSubject: proofMatch ? String(proofMatch.subject || '') : null,
+            messages,
+            ...(proofAuth?.data ? { authUx: proofAuth.data } : {}),
+          },
+        },
+      });
+    }
+
     const url = buildComposeUrl(accountIndex, to, subject, undefined);
     const result = await navigate(url, {
       accountIndex,
@@ -549,39 +990,6 @@ export const runToolAction = async (
       failedFiles = attachmentResult.failedFiles;
     }
 
-    const autoSend = context.input.autoSend === true || context.input.sendNow === true;
-    let sendClicked = false;
-    if (context.action === 'send_email' && autoSend) {
-      const click = await clickElementByText(
-        runtime,
-        target,
-        ['send', 'send ‪(⌘↵)‬', 'send (ctrl+enter)'],
-        reasonPrefix
-      );
-      sendClicked = click.clicked;
-    }
-
-    if (context.action === 'send_email' && !autoSend) {
-      return buildSuccessResult(context, APP_ID, target, {
-        ...result,
-        needsUserAction: true,
-        reason: 'confirm_send',
-        debugHint: 'Draft prepared with body formatting and attachments. Confirm send in Gmail UI.',
-        data: {
-          ...(result.data || {}),
-          draftPrepared: true,
-          richBodyApplied,
-          bodySelector,
-          bodyMode,
-          bodyInputMode,
-          attachmentCount: allFiles.length,
-          uploadedFiles,
-          failedFiles,
-          autoSend: false,
-        },
-      });
-    }
-
     return buildSuccessResult(context, APP_ID, target, {
       ...result,
       data: {
@@ -593,22 +1001,16 @@ export const runToolAction = async (
         attachmentCount: allFiles.length,
         uploadedFiles,
         failedFiles,
-        autoSend,
-        sendClicked,
+        autoSend: false,
+        sendClicked: false,
       },
-      ...(context.action === 'send_email' && autoSend && !sendClicked
+      ...(failedFiles.length > 0
         ? {
             needsUserAction: true,
-            reason: 'send_button_not_found',
-            debugHint: 'Could not click Send automatically. Review the draft and send manually.',
+            reason: 'partial_attachment_upload',
+            debugHint: 'Draft created, but some attachments could not be verified in Gmail UI.',
           }
-        : failedFiles.length > 0
-          ? {
-              needsUserAction: true,
-              reason: 'partial_attachment_upload',
-              debugHint: 'Draft created, but some attachments could not be verified in Gmail UI.',
-            }
-          : {}),
+        : {}),
     });
   }
 
