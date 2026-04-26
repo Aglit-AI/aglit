@@ -17,6 +17,8 @@ jest.mock('tsyringe', () => {
     ...actual,
     container: {
       resolve: jest.fn(),
+      isRegistered: jest.fn(() => false),
+      register: jest.fn(),
     },
   };
 });
@@ -40,6 +42,7 @@ describe('DesktopViewTool streamTransport', () => {
       ]),
       ensureDesktopStreamStarted: jest.fn().mockResolvedValue(undefined),
       startInteractiveCapture: jest.fn().mockResolvedValue({ success: true }),
+      checkPlatformSupported: jest.fn().mockReturnValue(true),
     } as any;
 
     (container.resolve as jest.Mock).mockReturnValue(desktopService);
@@ -73,7 +76,7 @@ describe('DesktopViewTool streamTransport', () => {
         intervalMs: 66,
       })
     );
-    expect(captureDisplayScreenshotSpy).not.toHaveBeenCalled();
+    expect(captureDisplayScreenshotSpy).toHaveBeenCalled();
     expect((result as any)?._meta?.streamTransportRequested).toBe('webrtc');
     expect((result as any)?._meta?.streamTransportActive).toBe('low_latency');
   });

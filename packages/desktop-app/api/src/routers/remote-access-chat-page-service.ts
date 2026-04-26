@@ -695,6 +695,21 @@ export async function renderChatPage({
             return false;
           }
         })();
+        const publicApiKey = (function() {
+          try {
+            const params = new URLSearchParams(window.location.search);
+            const value = params.get('apiKey');
+            return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+          } catch {
+            return null;
+          }
+        })();
+        const stablePublicChatSessionHeader = (function() {
+          if (!workspaceId) {
+            return null;
+          }
+          return 'workspace:' + workspaceId;
+        })();
         const blockedHeaderNames = new Set([
           'authorization',
           'x-aglit-authorization',
@@ -780,6 +795,15 @@ export async function renderChatPage({
             }
             headers.delete(name);
           }
+          if (publicApiKey && !headers.has('x-api-key')) {
+            headers.set('x-api-key', publicApiKey);
+          }
+          if (
+            stablePublicChatSessionHeader &&
+            !headers.has('x-aglit-public-chat-session')
+          ) {
+            headers.set('x-aglit-public-chat-session', stablePublicChatSessionHeader);
+          }
           return headers;
         };
 
@@ -823,11 +847,13 @@ export async function renderChatPage({
           const proto = XMLHttpRequest.prototype;
           const originalOpen = proto.open;
           const originalSetRequestHeader = proto.setRequestHeader;
+          const originalSend = proto.send;
 
           proto.open = function(method, url, async, username, password) {
             const targetUrl = typeof url === 'string' ? withReferenceId(url) : url;
             this.__aglitPublicApiTarget__ =
               typeof targetUrl === 'string' ? isPublicApiUrl(targetUrl) : false;
+            this.__aglitInjectedPublicApiHeaders__ = false;
             return originalOpen.call(this, method, targetUrl, async, username, password);
           };
 
@@ -847,6 +873,27 @@ export async function renderChatPage({
               return;
             }
             return originalSetRequestHeader.call(this, header, value);
+          };
+
+          proto.send = function(body) {
+            if (this.__aglitPublicApiTarget__ === true && !this.__aglitInjectedPublicApiHeaders__) {
+              this.__aglitInjectedPublicApiHeaders__ = true;
+              if (publicApiKey) {
+                try {
+                  originalSetRequestHeader.call(this, 'x-api-key', publicApiKey);
+                } catch {}
+              }
+              if (stablePublicChatSessionHeader) {
+                try {
+                  originalSetRequestHeader.call(
+                    this,
+                    'x-aglit-public-chat-session',
+                    stablePublicChatSessionHeader
+                  );
+                } catch {}
+              }
+            }
+            return originalSend.call(this, body);
           };
         }
       })();

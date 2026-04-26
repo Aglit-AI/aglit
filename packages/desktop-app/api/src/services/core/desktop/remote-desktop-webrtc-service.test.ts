@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import { RemoteDesktopWebRtcService } from './remote-desktop-webrtc-service.js';
 
@@ -25,6 +28,25 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     const second = service.createSession(null, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
+    });
+
+    expect(second.sessionId).toBe(first.sessionId);
+  });
+
+  it('reuses a just-created session when only presentation labels change', () => {
+    const first = service.createSession(null, 'chat-1', 'display-1', {
+      streamType: 'browser',
+      appId: 'com.google.Chrome',
+      appName: 'Google Chrome',
+      windowId: 'window-1',
+      windowTitle: 'Docs',
+    });
+    const second = service.createSession(null, 'chat-1', 'display-1', {
+      streamType: 'browser',
+      appId: 'com.google.Chrome',
+      appName: 'Chrome',
+      windowId: 'window-1',
+      windowTitle: 'Docs - Edited',
     });
 
     expect(second.sessionId).toBe(first.sessionId);
@@ -100,5 +122,57 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
 
     const expired = service.getSession(first.sessionId);
     expect(expired).toBeNull();
+  });
+
+  it('emits host error events to the viewer event stream', () => {
+    const session = service.createSession(null, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+
+    const reported = service.reportError(session.sessionId, 'host', {
+      message: 'Screen recording permission required.',
+      code: 'screen-recording-permission-required',
+      permission: 'screen-recording',
+      recoverable: false,
+    });
+
+    expect(reported).not.toBeNull();
+
+    const events = service.getEventsSince(session.sessionId, 0, 'viewer');
+    expect(events?.events.some(event => event.type === 'error')).toBe(true);
+    expect(events?.events.find(event => event.type === 'error')?.payload).toMatchObject({
+      message: 'Screen recording permission required.',
+      code: 'screen-recording-permission-required',
+      permission: 'screen-recording',
+      recoverable: false,
+    });
+  });
+
+  it('does not reuse persisted sessions across a full process restart', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rdw-'));
+    const storageFilePath = path.join(tempRoot, 'remote-desktop-webrtc.json');
+
+    const firstRuntime = new RemoteDesktopWebRtcService({
+      storageFilePath,
+      processStartedAt: 1_000,
+    });
+    const persisted = firstRuntime.createSession(null, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+
+    const secondRuntime = new RemoteDesktopWebRtcService({
+      storageFilePath,
+      processStartedAt: 2_000,
+    });
+
+    expect(secondRuntime.getSession(persisted.sessionId)).toBeNull();
+
+    const recreated = secondRuntime.createSession(null, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+    expect(recreated.sessionId).not.toBe(persisted.sessionId);
   });
 });

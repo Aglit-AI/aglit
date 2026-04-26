@@ -1,4 +1,3 @@
-import type { SystemSettingsService } from '../../../../system-settings-service';
 import { getFetch } from '../../../../../utils/fetch';
 
 type BiometricApprovalResult = {
@@ -9,7 +8,9 @@ type BiometricApprovalResult = {
 type BiometricApprovalOptions = {
   cacheKey: string;
   reason: string;
-  systemSettingsService?: SystemSettingsService;
+  systemSettingsService?: {
+    isBiometricToolApprovalEnabled(): Promise<boolean>;
+  };
   cacheTtlMs?: number;
   promptTimeoutMs?: number;
 };

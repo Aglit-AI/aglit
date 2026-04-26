@@ -67,6 +67,15 @@ const isRemoteChatMode = (): boolean => {
   );
 };
 
+const isUnsupportedRemotePublicHistoryError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes('remote public chat access is not enabled for this agent') ||
+    normalized.includes('remote public chat access is not enabled')
+  );
+};
+
 const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary | null => {
   const id = typeof summary.id === 'string' ? summary.id.trim() : '';
   if (!id) {
@@ -336,6 +345,15 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           };
         });
       } catch (error) {
+        if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
+          set(state => ({
+            summaries: normalizedOffset > 0 ? state.summaries : [],
+            totalCount: normalizedOffset > 0 ? state.totalCount : 0,
+            hasMore: false,
+            loading: false,
+          }));
+          return;
+        }
         console.error('Failed to load recent conversations:', error);
         set({ loading: false });
       } finally {

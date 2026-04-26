@@ -2972,7 +2972,15 @@ export function createRemoteAccessScopedChatRouters(
           req.body && typeof req.body === 'object' && !Array.isArray(req.body)
             ? (req.body as Record<string, unknown>)
             : {};
-        const proxiedBody = {
+        const proxiedBody: Record<string, unknown> & {
+          provider?: string;
+          model?: string;
+          context?: string | null;
+          userInitiated?: boolean;
+          autoApproveTools?: boolean;
+          remoteAuth: typeof remoteAuth;
+          workspaceId?: string;
+        } = {
           ...baseBody,
           ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
           remoteAuth,

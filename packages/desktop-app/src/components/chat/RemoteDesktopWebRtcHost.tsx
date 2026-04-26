@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import apiClient from '../../api/api-client';
 import {
+  getPublicRuntimeApiKey,
+  getRemoteDeviceId,
+  getRemoteWorkspaceIdFromLocation,
+} from '../../config/api';
+import { buildLoopbackHostWebRtcPath } from './live-stream/remoteDesktopWebRtcHostPath';
+import {
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   type WebRtcInputMessage,
@@ -65,15 +71,23 @@ type LocalWebRtcEventsResult = {
   error?: string;
 };
 
+type HostWebRtcErrorPayload = {
+  message: string;
+  code?: string;
+  recoverable?: boolean;
+  permission?: 'screen-recording';
+};
+
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 250;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 1000;
 const DISCONNECTED_GRACE_PERIOD_MS = 5000;
 const HEALTHY_HOST_REPLACEMENT_GRACE_MS = 1200;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 12;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 250;
+const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
 
 const isLoopbackBrowserHostPage = (): boolean =>
-  typeof window !== 'undefined' && window.location.pathname === '/host-remote-desktop';
+  typeof window !== 'undefined' && window.location.pathname.startsWith('/host-remote-desktop');
 
 const canRunLocalWebRtcHost = (): boolean =>
   typeof window !== 'undefined' &&
@@ -90,8 +104,10 @@ const canUseLocalMediaCapture = (): boolean =>
   (typeof navigator.mediaDevices.getUserMedia === 'function' ||
     typeof navigator.mediaDevices.getDisplayMedia === 'function');
 
-const buildHostWebRtcPath = (path: string): string =>
-  isLoopbackBrowserHostPage() ? `/__internal/remote-desktop-host${path}` : path;
+const canUseElectronWebRtcSignalingBridge = (): boolean =>
+  typeof window !== 'undefined' &&
+  Boolean((window as any).electronAPI?.invoke) &&
+  !isLoopbackBrowserHostPage();
 
 const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraints =>
   ({
@@ -146,6 +162,35 @@ const dispatchWebRtcInputMessage = async (
   });
 };
 
+const getElectronInvoke = (): ((channel: string, ...args: any[]) => Promise<unknown>) | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const electronInvoke = (window as any).electronAPI?.invoke;
+  if (typeof electronInvoke !== 'function') {
+    return null;
+  }
+
+  return electronInvoke.bind((window as any).electronAPI) as (
+    channel: string,
+    ...args: any[]
+  ) => Promise<unknown>;
+};
+
+const buildHostWebRtcPath = (path: string): string => {
+  if (!isLoopbackBrowserHostPage()) {
+    return path;
+  }
+  return buildLoopbackHostWebRtcPath({
+    path,
+    pageSearch: typeof window !== 'undefined' ? window.location.search : '',
+    workspaceId: getRemoteWorkspaceIdFromLocation(),
+    deviceId: getRemoteDeviceId(),
+    apiKey: getPublicRuntimeApiKey(),
+  });
+};
+
 const getErrorSummary = (error: unknown): Record<string, unknown> => {
   if (error instanceof Error) {
     return {
@@ -169,6 +214,41 @@ const isNotFoundOrGoneError = (error: unknown): boolean => {
         : String(error ?? '');
   const normalized = message.toLowerCase();
   return normalized.includes('404') || normalized.includes('410');
+};
+
+const getRemoteDesktopHostFailurePayload = (error: unknown): HostWebRtcErrorPayload | null => {
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : String(error);
+  const normalized = message.toLowerCase();
+
+  if (
+    normalized.includes('screen recording permission') ||
+    normalized.includes('screen capture permission') ||
+    normalized.includes('privacy & security > screen recording') ||
+    normalized.includes('declined tccs') ||
+    normalized.includes('screen capture helper was denied')
+  ) {
+    return {
+      message,
+      code: 'screen-recording-permission-required',
+      recoverable: false,
+      permission: 'screen-recording',
+    };
+  }
+
+  if (
+    normalized.includes('capture timed out') ||
+    normalized.includes('failed to capture') ||
+    normalized.includes('thumbnail is empty')
+  ) {
+    return {
+      message,
+      code: 'host-capture-failed',
+      recoverable: false,
+    };
+  }
+
+  return null;
 };
 
 const decodeCapturedFrameSource = async (
@@ -405,6 +485,7 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       const hostToken = activeHostTokenRef.current + 1;
       activeHostTokenRef.current = hostToken;
+      cleanupPeer();
       lastHandledRequestRef.current = request.webrtcSessionId;
       activeRequestRef.current = {
         ...request,
@@ -417,6 +498,56 @@ export function RemoteDesktopWebRtcHostProvider({
           : null;
 
       try {
+        const reportHostError = async (payload: HostWebRtcErrorPayload): Promise<void> => {
+          const electronInvoke = getElectronInvoke();
+          if (!electronInvoke) {
+            return;
+          }
+          try {
+            const result = (await electronInvoke('remote-desktop:webrtc-report-host-error', {
+              sessionId: request.webrtcSessionId,
+              message: payload.message,
+              code: payload.code,
+              recoverable: payload.recoverable,
+              permission: payload.permission,
+            })) as { success?: boolean; error?: string } | null;
+            if (!result?.success) {
+              throw new Error(result?.error || 'Failed to report host WebRTC error');
+            }
+          } catch (error) {
+            console.warn('[RemoteDesktopWebRtcHost] Failed to report host WebRTC error', {
+              sessionId: currentSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+              payload,
+              error,
+            });
+          }
+        };
+
+        const requestScreenRecordingRecovery = async (): Promise<void> => {
+          if (typeof window === 'undefined') {
+            return;
+          }
+          try {
+            const response = await window.electronAPI?.requestMacOSPermission?.('screen-recording');
+            console.warn('[RemoteDesktopWebRtcHost] Requested macOS screen recording recovery', {
+              sessionId: currentSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              response,
+            });
+          } catch (error) {
+            console.warn(
+              '[RemoteDesktopWebRtcHost] Failed to request macOS screen recording recovery',
+              {
+                sessionId: currentSessionId,
+                webrtcSessionId: request.webrtcSessionId,
+                error,
+              }
+            );
+          }
+        };
+
         console.log('[RemoteDesktopWebRtcHost] Starting host for request', {
           sessionId: currentSessionId,
           webrtcSessionId: request.webrtcSessionId,
@@ -426,9 +557,9 @@ export function RemoteDesktopWebRtcHostProvider({
           windowId: request.windowId,
           displayId: request.displayId,
         });
-        cleanupPeer();
 
         let displayStream: MediaStream | null = null;
+        let abortHostFromCapture: (() => void) | null = null;
 
         if (canUseLocalMediaCapture()) {
           const sourceResult =
@@ -457,6 +588,12 @@ export function RemoteDesktopWebRtcHostProvider({
                 buildDesktopCaptureConstraints(sourceResult.sourceId)
               );
             } catch (error) {
+              const failurePayload = getRemoteDesktopHostFailurePayload(error);
+              if (failurePayload?.permission === 'screen-recording') {
+                await reportHostError(failurePayload);
+                await requestScreenRecordingRecovery();
+                throw new Error(failurePayload.message);
+              }
               console.warn(
                 '[RemoteDesktopWebRtcHost] Native desktop capture failed; falling back to frame-backed capture',
                 {
@@ -488,6 +625,8 @@ export function RemoteDesktopWebRtcHostProvider({
           let captureTimer: number | null = null;
           let captureStopped = false;
           let captureInFlight = false;
+          let consecutiveCaptureFailures = 0;
+          let terminalCaptureFailureReported = false;
           let frameSentinelPhase = false;
           const scheduleNextCapture = (delayMs = 0) => {
             if (captureStopped) {
@@ -525,6 +664,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }
             captureInFlight = true;
             const startedAt = Date.now();
+            let shouldScheduleNextCapture = true;
             try {
               const frame = (await window.electronAPI.invoke(
                 'remote-desktop:webrtc-capture-frame',
@@ -563,17 +703,50 @@ export function RemoteDesktopWebRtcHostProvider({
                 (imageSource as ImageBitmap).close();
               }
               emitCanvasFrame();
+              consecutiveCaptureFailures = 0;
             } catch (error) {
+              consecutiveCaptureFailures += 1;
+              const failurePayload = getRemoteDesktopHostFailurePayload(error);
               console.warn('[RemoteDesktopWebRtcHost] Failed to capture frame for WebRTC host', {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
                 streamId: request.streamId,
+                consecutiveCaptureFailures,
                 error,
               });
+              if (
+                !terminalCaptureFailureReported &&
+                (failurePayload ||
+                  consecutiveCaptureFailures >= HOST_CAPTURE_FAILURE_ABORT_THRESHOLD)
+              ) {
+                terminalCaptureFailureReported = true;
+                const terminalPayload =
+                  failurePayload ??
+                  ({
+                    message:
+                      'Live stream capture stopped because the desktop host could not produce fresh frames.',
+                    code: 'host-capture-stalled',
+                    recoverable: false,
+                  } satisfies HostWebRtcErrorPayload);
+                await reportHostError(terminalPayload);
+                if (terminalPayload.permission === 'screen-recording') {
+                  await requestScreenRecordingRecovery();
+                }
+                stopCapturePump();
+                window.setTimeout(() => {
+                  abortHostFromCapture?.();
+                }, 0);
+                return;
+              }
             } finally {
               captureInFlight = false;
-              const elapsedMs = Date.now() - startedAt;
-              scheduleNextCapture(Math.max(0, 67 - elapsedMs));
+              if (captureStopped) {
+                shouldScheduleNextCapture = false;
+              }
+              if (shouldScheduleNextCapture) {
+                const elapsedMs = Date.now() - startedAt;
+                scheduleNextCapture(Math.max(0, 67 - elapsedMs));
+              }
             }
           };
 
@@ -635,6 +808,7 @@ export function RemoteDesktopWebRtcHostProvider({
           activeRequestRef.current = null;
           cleanupPeer();
         };
+        abortHostFromCapture = stopHostForCurrentRequest;
         const flushPendingViewerIceCandidates = async (): Promise<void> => {
           if (!isCurrentHost() || !peer.currentRemoteDescription) {
             return;
@@ -777,19 +951,24 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           hostCandidateCount += 1;
-          if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
-            void window.electronAPI
-              .invoke('remote-desktop:webrtc-add-host-ice-candidate', {
+          if (canUseElectronWebRtcSignalingBridge()) {
+            const electronInvoke = getElectronInvoke();
+            if (!electronInvoke) {
+              throw new Error('Electron signaling bridge unavailable for host ICE candidate');
+            }
+            void (
+              electronInvoke('remote-desktop:webrtc-add-host-ice-candidate', {
                 sessionId: request.webrtcSessionId,
                 candidate: event.candidate.toJSON(),
-              })
+              }) as Promise<{ success?: boolean; error?: string } | null>
+            )
               .then((result: { success?: boolean; error?: string } | null) => {
                 if (result?.success) {
                   return;
                 }
                 throw new Error(result?.error || 'Failed to submit host ICE candidate');
               })
-              .catch(error => {
+              .catch((error: unknown) => {
                 console.warn(
                   '[RemoteDesktopWebRtcHost] Failed to submit host ICE candidate:',
                   error
@@ -821,27 +1000,31 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           let nextPollDelayMs = 80;
           try {
-            const payload =
-              typeof window !== 'undefined' && window.electronAPI?.invoke
-                ? ((await window.electronAPI.invoke('remote-desktop:webrtc-get-host-events', {
+            const payload = canUseElectronWebRtcSignalingBridge()
+              ? ((await (async () => {
+                  const electronInvoke = getElectronInvoke();
+                  if (!electronInvoke) {
+                    throw new Error('Electron signaling bridge unavailable for host event polling');
+                  }
+                  return electronInvoke('remote-desktop:webrtc-get-host-events', {
                     sessionId: request.webrtcSessionId,
                     since: sinceRef.current,
-                  })) as LocalWebRtcEventsResult)
-                : await apiClient.call<{ events?: Array<any> }>({
-                    method: 'GET',
-                    path: buildHostWebRtcPath(
-                      `/chats/${encodeURIComponent(
-                        currentSessionId
-                      )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
-                        request.webrtcSessionId
-                      )}/events?role=host&since=${sinceRef.current}`
-                    ),
-                    headers: buildNoCacheHeaders(),
-                    skipCache: true,
                   });
+                })()) as LocalWebRtcEventsResult)
+              : await apiClient.call<{ events?: Array<any> }>({
+                  method: 'GET',
+                  path: buildHostWebRtcPath(
+                    `/chats/${encodeURIComponent(
+                      currentSessionId
+                    )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
+                      request.webrtcSessionId
+                    )}/events?role=host&since=${sinceRef.current}`
+                  ),
+                  headers: buildNoCacheHeaders(),
+                  skipCache: true,
+                });
             if (
-              typeof window !== 'undefined' &&
-              window.electronAPI?.invoke &&
+              canUseElectronWebRtcSignalingBridge() &&
               payload &&
               (payload as LocalWebRtcEventsResult).success === false
             ) {
@@ -868,15 +1051,16 @@ export function RemoteDesktopWebRtcHostProvider({
                 await flushPendingViewerIceCandidates();
                 const answer = await peer.createAnswer();
                 await peer.setLocalDescription(answer);
-                const localAnswer = peer.localDescription;
-                if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
-                  const result = (await window.electronAPI.invoke(
-                    'remote-desktop:webrtc-set-host-answer',
-                    {
-                      sessionId: request.webrtcSessionId,
-                      sdp: localAnswer?.sdp ?? answer.sdp,
-                    }
-                  )) as { success?: boolean; error?: string } | null;
+                const answerSdp = peer.localDescription?.sdp ?? answer.sdp ?? '';
+                if (canUseElectronWebRtcSignalingBridge()) {
+                  const electronInvoke = getElectronInvoke();
+                  if (!electronInvoke) {
+                    throw new Error('Electron signaling bridge unavailable for host answer');
+                  }
+                  const result = (await electronInvoke('remote-desktop:webrtc-set-host-answer', {
+                    sessionId: request.webrtcSessionId,
+                    sdp: answerSdp,
+                  })) as { success?: boolean; error?: string } | null;
                   if (!result?.success) {
                     throw new Error(result?.error || 'Failed to submit host answer');
                   }
@@ -892,7 +1076,7 @@ export function RemoteDesktopWebRtcHostProvider({
                     ),
                     body: {
                       from: 'host',
-                      sdp: localAnswer?.sdp ?? answer.sdp,
+                      sdp: answerSdp,
                     },
                   });
                 }
@@ -978,37 +1162,41 @@ export function RemoteDesktopWebRtcHostProvider({
     }
 
     try {
-      const payload =
-        typeof window !== 'undefined' && window.electronAPI?.invoke
-          ? ((await window.electronAPI.invoke('remote-desktop:webrtc-list-pending-sessions', {
+      const payload = canUseElectronWebRtcSignalingBridge()
+        ? await (async () => {
+            const electronInvoke = getElectronInvoke();
+            if (!electronInvoke) {
+              return {} as LocalWebRtcPendingSessionsResult;
+            }
+            return electronInvoke('remote-desktop:webrtc-list-pending-sessions', {
               since: discoverySinceRef.current,
-            })) as LocalWebRtcPendingSessionsResult)
-          : await apiClient.call<{
-              sessions?: Array<{
-                sessionId?: string;
-                chatSessionId?: string;
-                agentId?: string;
-                streamId?: string;
-                createdAt?: number;
-                updatedAt?: number;
-                target?: {
-                  streamType?: 'desktop' | 'app' | 'browser';
-                  appId?: string;
-                  windowId?: string;
-                  displayId?: number | null;
-                };
-              }>;
-            }>({
-              method: 'GET',
-              path: buildHostWebRtcPath(
-                `/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`
-              ),
-              headers: buildNoCacheHeaders(),
-              skipCache: true,
-            });
+            }) as Promise<LocalWebRtcPendingSessionsResult>;
+          })()
+        : await apiClient.call<{
+            sessions?: Array<{
+              sessionId?: string;
+              chatSessionId?: string;
+              agentId?: string;
+              streamId?: string;
+              createdAt?: number;
+              updatedAt?: number;
+              target?: {
+                streamType?: 'desktop' | 'app' | 'browser';
+                appId?: string;
+                windowId?: string;
+                displayId?: number | null;
+              };
+            }>;
+          }>({
+            method: 'GET',
+            path: buildHostWebRtcPath(
+              `/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`
+            ),
+            headers: buildNoCacheHeaders(),
+            skipCache: true,
+          });
       if (
-        typeof window !== 'undefined' &&
-        window.electronAPI?.invoke &&
+        canUseElectronWebRtcSignalingBridge() &&
         (payload as LocalWebRtcPendingSessionsResult | undefined)?.success === false
       ) {
         throw new Error(

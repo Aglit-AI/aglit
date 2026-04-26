@@ -4,6 +4,7 @@ const PUBLIC_CHAT_STORAGE_KEY_PREFIX = 'aglit.publicChat.apiKey.';
 const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
 const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
 const PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX = 'aglit.publicChat.authSessionId.';
+const REMOTE_WORKSPACE_DEVICE_ID_STORAGE_KEY_PREFIX = 'aglit.remoteWorkspace.deviceId.';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
@@ -197,6 +198,46 @@ const getScopedPublicChatAuthSessionStorageKey = (scope?: string | null): string
     return null;
   }
   return `${PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX}${normalizedScope}`;
+};
+
+const getRemoteWorkspaceDeviceStorageScope = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    const injectedWorkspaceId = sanitizeToken((window as any).__AGLIT_ACCESS__?.workspaceId);
+    if (injectedWorkspaceId) {
+      return `workspace:${injectedWorkspaceId}`;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const workspaceId = sanitizeToken(params.get('workspaceId'));
+    if (workspaceId) {
+      return `workspace:${workspaceId}`;
+    }
+
+    const pathWorkspaceId = extractRemoteWorkspaceIdFromPathname(window.location.pathname || '');
+    if (pathWorkspaceId) {
+      return `workspace:${pathWorkspaceId}`;
+    }
+  } catch {
+    /* ignore */
+  }
+
+  const fallbackScope = getPublicChatStorageScope();
+  if (!fallbackScope || !fallbackScope.startsWith('workspace:')) {
+    return null;
+  }
+  return fallbackScope;
+};
+
+const getScopedRemoteWorkspaceDeviceStorageKey = (): string | null => {
+  const scope = getRemoteWorkspaceDeviceStorageScope();
+  if (!scope) {
+    return null;
+  }
+  return `${REMOTE_WORKSPACE_DEVICE_ID_STORAGE_KEY_PREFIX}${scope}`;
 };
 
 const getPublicRuntimeApiKeyMap = (): Record<string, string> => {
@@ -443,6 +484,75 @@ export const clearPublicChatAuthSessionId = (): void => {
   } catch (error) {
     console.warn('⚠️ Failed to clear public chat auth session ID:', error);
   }
+};
+
+const getRemoteWorkspaceDeviceIdMap = (): Record<string, string> => {
+  const existing = (window as any).__REMOTE_WORKSPACE_DEVICE_IDS__;
+  if (existing && typeof existing === 'object') {
+    return existing as Record<string, string>;
+  }
+  const map: Record<string, string> = {};
+  (window as any).__REMOTE_WORKSPACE_DEVICE_IDS__ = map;
+  return map;
+};
+
+export const setStoredRemoteWorkspaceDeviceId = (deviceId: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const scopedStorageKey = getScopedRemoteWorkspaceDeviceStorageKey();
+  if (!scopedStorageKey) {
+    return;
+  }
+
+  const normalizedDeviceId = sanitizeToken(deviceId);
+  const deviceMap = getRemoteWorkspaceDeviceIdMap();
+  if (normalizedDeviceId) {
+    deviceMap[scopedStorageKey] = normalizedDeviceId;
+    try {
+      window.localStorage.setItem(scopedStorageKey, normalizedDeviceId);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist remote workspace device ID:', error);
+    }
+    return;
+  }
+
+  delete deviceMap[scopedStorageKey];
+  try {
+    window.localStorage.removeItem(scopedStorageKey);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear remote workspace device ID:', error);
+  }
+};
+
+export const getStoredRemoteWorkspaceDeviceId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const scopedStorageKey = getScopedRemoteWorkspaceDeviceStorageKey();
+  if (!scopedStorageKey) {
+    return null;
+  }
+
+  const deviceMap = getRemoteWorkspaceDeviceIdMap();
+  const cached = sanitizeToken(deviceMap[scopedStorageKey]);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = sanitizeToken(window.localStorage.getItem(scopedStorageKey));
+    if (stored) {
+      deviceMap[scopedStorageKey] = stored;
+      return stored;
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read remote workspace device ID from storage:', error);
+  }
+
+  return null;
 };
 
 const getOwnerTokenMap = (): Record<string, string> => {

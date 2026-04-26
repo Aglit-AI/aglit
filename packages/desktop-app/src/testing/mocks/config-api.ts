@@ -2,6 +2,7 @@ type StoredValues = {
   publicRuntimeApiKey: string | null;
   publicChatAuthSessionId: string | null;
   publicChatOwnerTokens: Record<string, string>;
+  remoteWorkspaceDeviceId: string | null;
   remoteSessionToken: string | null;
   remoteSessionId: string | null;
   remoteSessionClientId: string | null;
@@ -15,6 +16,7 @@ const stored: StoredValues = {
   publicRuntimeApiKey: null,
   publicChatAuthSessionId: null,
   publicChatOwnerTokens: {},
+  remoteWorkspaceDeviceId: null,
   remoteSessionToken: null,
   remoteSessionId: null,
   remoteSessionClientId: null,
@@ -99,6 +101,12 @@ export const clearPublicChatSessionOwnerToken = (sessionId: string): void => {
   delete stored.publicChatOwnerTokens[trimmedSessionId];
 };
 
+export const setStoredRemoteWorkspaceDeviceId = (deviceId: string | null | undefined): void => {
+  stored.remoteWorkspaceDeviceId = deviceId?.trim() || null;
+};
+
+export const getStoredRemoteWorkspaceDeviceId = (): string | null => stored.remoteWorkspaceDeviceId;
+
 export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   return {};
 };
@@ -148,6 +156,17 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
   }
   const match = window.location.pathname.match(/^\/devices\/[^/]+\/workspaces\/([^/]+)(?:\/.*)?$/);
   return match?.[1] ? decodeURIComponent(match[1]) : null;
+};
+
+export const getRemoteDeviceId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return stored.remoteWorkspaceDeviceId;
+  }
+  const fromQuery = new URLSearchParams(window.location.search).get('deviceId');
+  if (fromQuery?.trim()) {
+    return fromQuery.trim();
+  }
+  return stored.remoteWorkspaceDeviceId;
 };
 
 export const isRemoteUserChat = (): boolean => false;

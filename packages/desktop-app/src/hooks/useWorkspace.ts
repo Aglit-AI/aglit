@@ -13,6 +13,7 @@ import {
   getDesktopDirectUrl,
   getPublicChatAuthSessionId,
   getPublicRuntimeApiKey,
+  getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
 } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
@@ -648,7 +649,12 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
     Accept: 'application/json',
     ...getRemoteUserAuthHeaders(),
   };
-  const publicChatSessionId = getPublicChatAuthSessionId();
+  const publicChatSessionId =
+    getPublicChatAuthSessionId() ??
+    (() => {
+      const workspaceId = getRemoteWorkspaceIdFromLocation();
+      return workspaceId ? `workspace:${workspaceId}` : null;
+    })();
   if (publicChatSessionId) {
     headers['x-aglit-public-chat-session'] = publicChatSessionId;
   }

@@ -17,10 +17,18 @@ export interface RemoteDesktopWebRtcSessionTarget {
 }
 
 export interface RemoteDesktopWebRtcSignalEvent {
-  type: 'offer' | 'answer' | 'ice' | 'created';
+  type: 'offer' | 'answer' | 'ice' | 'created' | 'error';
   from: WebRtcRole;
   payload: unknown;
   timestamp: number;
+}
+
+export interface RemoteDesktopWebRtcErrorPayload {
+  message: string;
+  code?: string;
+  recoverable?: boolean;
+  permission?: string;
+  openedSettings?: boolean;
 }
 
 interface RemoteDesktopWebRtcSession {
@@ -86,9 +94,16 @@ type RemoteDesktopWebRtcHmrState = {
 };
 
 type PersistedRemoteDesktopWebRtcState = {
-  version: 1;
+  version: 2;
+  ownerPid: number;
+  processStartedAt: number;
   sessions: Record<string, RemoteDesktopWebRtcSession>;
 };
+
+export interface RemoteDesktopWebRtcServiceOptions {
+  storageFilePath?: string | null;
+  processStartedAt?: number;
+}
 
 const globalWithState = globalThis as typeof globalThis & {
   [HMR_STATE_KEY]?: RemoteDesktopWebRtcHmrState;
@@ -104,10 +119,18 @@ if (!globalWithState[HMR_STATE_KEY]) {
 export class RemoteDesktopWebRtcService {
   // Persist active WebRTC sessions across API HMR so in-flight viewers do not lose their session.
   private readonly sessions = globalWithState[HMR_STATE_KEY]!.sessions;
-  private readonly storageFilePath =
-    process.env.NODE_ENV === 'test'
-      ? null
-      : path.join(PathManager.getUserDataPath(), 'remote-access', 'remote-desktop-webrtc.json');
+  private readonly storageFilePath: string | null;
+  private readonly processStartedAt: number;
+
+  constructor(options: RemoteDesktopWebRtcServiceOptions = {}) {
+    this.processStartedAt = options.processStartedAt ?? Date.now();
+    this.storageFilePath =
+      options.storageFilePath !== undefined
+        ? options.storageFilePath
+        : process.env.NODE_ENV === 'test'
+          ? null
+          : path.join(PathManager.getUserDataPath(), 'remote-access', 'remote-desktop-webrtc.json');
+  }
 
   private getEventKey(event: RemoteDesktopWebRtcSignalEvent): string {
     return `${event.timestamp}:${event.type}:${event.from}:${JSON.stringify(event.payload ?? null)}`;
@@ -164,6 +187,20 @@ export class RemoteDesktopWebRtcService {
         return new Map();
       }
       const parsed = JSON.parse(raw) as Partial<PersistedRemoteDesktopWebRtcState>;
+      const ownerPid =
+        typeof parsed?.ownerPid === 'number' && Number.isFinite(parsed.ownerPid)
+          ? parsed.ownerPid
+          : null;
+      const persistedProcessStartedAt =
+        typeof parsed?.processStartedAt === 'number' && Number.isFinite(parsed.processStartedAt)
+          ? parsed.processStartedAt
+          : null;
+      const isCurrentRuntimeGeneration =
+        ownerPid === process.pid && persistedProcessStartedAt === this.processStartedAt;
+      if (!isCurrentRuntimeGeneration) {
+        return new Map();
+      }
+
       const entries =
         parsed &&
         typeof parsed === 'object' &&
@@ -206,7 +243,9 @@ export class RemoteDesktopWebRtcService {
       }
 
       const payload: PersistedRemoteDesktopWebRtcState = {
-        version: 1,
+        version: 2,
+        ownerPid: process.pid,
+        processStartedAt: this.processStartedAt,
         sessions: Object.fromEntries(merged.entries()),
       };
       const tempPath = `${this.storageFilePath}.${process.pid}.${Date.now()}.tmp`;
@@ -261,10 +300,7 @@ export class RemoteDesktopWebRtcService {
       this.normalizeTargetValue(left?.streamType) ===
         this.normalizeTargetValue(right?.streamType) &&
       this.normalizeTargetValue(left?.appId) === this.normalizeTargetValue(right?.appId) &&
-      this.normalizeTargetValue(left?.appName) === this.normalizeTargetValue(right?.appName) &&
       this.normalizeTargetValue(left?.windowId) === this.normalizeTargetValue(right?.windowId) &&
-      this.normalizeTargetValue(left?.windowTitle) ===
-        this.normalizeTargetValue(right?.windowTitle) &&
       this.normalizeTargetValue(left?.displayId) === this.normalizeTargetValue(right?.displayId)
     );
   }
@@ -431,6 +467,25 @@ export class RemoteDesktopWebRtcService {
       type: 'ice',
       from,
       payload: { candidate },
+      timestamp: session.updatedAt,
+    });
+    this.persistSessionsToDisk();
+    return session;
+  }
+
+  reportError(
+    sessionId: string,
+    from: WebRtcRole,
+    payload: RemoteDesktopWebRtcErrorPayload
+  ): RemoteDesktopWebRtcSession | null {
+    this.syncSessions();
+    const session = this.getSession(sessionId);
+    if (!session) return null;
+    session.updatedAt = Date.now();
+    session.events.push({
+      type: 'error',
+      from,
+      payload,
       timestamp: session.updatedAt,
     });
     this.persistSessionsToDisk();

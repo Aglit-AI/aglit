@@ -492,6 +492,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessPendingVerificationTimer: NodeJS.Timeout | null = null;
   private userTunnelCooldownUntil: number | null = null;
   private userRemoteAccessTunnelStartupPromise: Promise<TunnelInfo> | null = null;
+  private startupRuntimeRecoveryApplied = false;
 
   // Tracks whether this specific desktop instance should expose public/user tunnels.
   // When the app runs inside a VM, the host switches to "thin proxy" mode and turns
@@ -4645,6 +4646,11 @@ export class RemoteAccessService extends EventEmitter {
     try {
       const mappings = await this.readMappings();
 
+      if (!this.startupRuntimeRecoveryApplied) {
+        await this.resetEphemeralTunnelRuntimeState(mappings);
+        this.startupRuntimeRecoveryApplied = true;
+      }
+
       // Clean up orphaned mappings on startup
       await this.cleanupOrphanedMappings(mappings);
 
@@ -4849,6 +4855,40 @@ export class RemoteAccessService extends EventEmitter {
       }
     } catch (error) {
       console.error('⚠️ [RemoteAccess] Failed to check mappings:', error);
+    }
+  }
+
+  private async resetEphemeralTunnelRuntimeState(mappings: RemoteAccessMapping[]): Promise<void> {
+    const mappingsToReset = mappings.filter(mapping => {
+      if (!mapping || typeof mapping !== 'object') {
+        return false;
+      }
+      if (!mapping.enabled) {
+        return false;
+      }
+      return (
+        typeof mapping.tunnelPid === 'number' ||
+        mapping.tunnelStatus === 'running' ||
+        mapping.tunnelStatus === 'starting' ||
+        mapping.isActive === true
+      );
+    });
+
+    if (mappingsToReset.length === 0) {
+      return;
+    }
+
+    verboseLog(
+      `🧹 [RemoteAccess] Resetting ephemeral tunnel runtime state for ${mappingsToReset.length} enabled mapping(s) on startup`
+    );
+
+    const updatedAt = new Date().toISOString();
+    for (const mapping of mappingsToReset) {
+      mapping.tunnelPid = undefined;
+      mapping.tunnelStatus = 'stopped';
+      mapping.isActive = false;
+      mapping.updatedAt = updatedAt;
+      await this.saveMapping(mapping);
     }
   }
 

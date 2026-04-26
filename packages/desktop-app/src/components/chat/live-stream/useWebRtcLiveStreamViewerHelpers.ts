@@ -1,4 +1,8 @@
-import { getPublicChatAuthSessionId, getPublicRuntimeApiKey } from '../../../config/api';
+import {
+  getPublicChatAuthSessionId,
+  getPublicRuntimeApiKey,
+  getRemoteWorkspaceIdFromLocation,
+} from '../../../config/api';
 
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
@@ -52,10 +56,21 @@ export const appendScopedAgentIdToPath = (path: string, scopedAgentId: string): 
 
 export const getWorkspaceScopedPublicAuthHeaders = (): Record<string, string> | undefined => {
   const apiKey = getPublicRuntimeApiKey();
-  const publicChatSessionId = getPublicChatAuthSessionId();
-  if (!apiKey || !publicChatSessionId) {
+  if (!apiKey) {
     return undefined;
   }
+
+  const publicChatSessionId =
+    getPublicChatAuthSessionId() ??
+    (() => {
+      const workspaceId = getRemoteWorkspaceIdFromLocation();
+      return workspaceId ? `workspace:${workspaceId}` : null;
+    })();
+
+  if (!publicChatSessionId) {
+    return undefined;
+  }
+
   return {
     'x-api-key': apiKey,
     'x-aglit-public-chat-session': publicChatSessionId,
@@ -70,6 +85,40 @@ export const getWebRtcViewerStopDelay = (reason: string): number => {
     default:
       return 0;
   }
+};
+
+export const buildWebRtcViewerTargetKey = ({
+  browserInteractionWindowId,
+  browserTabId,
+  desktopDisplayId,
+  sessionId,
+  shouldUseDedicatedWebRtc,
+  streamId,
+  streamType,
+  windowId,
+}: {
+  browserInteractionWindowId?: string | null;
+  browserTabId?: string | number | null;
+  desktopDisplayId?: number | null;
+  sessionId?: string | null;
+  shouldUseDedicatedWebRtc: boolean;
+  streamId?: string | null;
+  streamType: string;
+  windowId?: string | null;
+}): string | null => {
+  if (!shouldUseDedicatedWebRtc || !sessionId || !streamId) {
+    return null;
+  }
+
+  return [
+    sessionId,
+    streamId,
+    streamType,
+    windowId ?? '',
+    browserInteractionWindowId ?? '',
+    browserTabId != null ? String(browserTabId) : '',
+    desktopDisplayId != null ? String(desktopDisplayId) : '',
+  ].join('::');
 };
 
 type StartFrameFallbackOptions = {

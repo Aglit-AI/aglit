@@ -45,6 +45,7 @@ const startupSearchParams = new URLSearchParams(window.location.search);
 const initialRemoteAccessScope = getResolvedRemoteAccessScope();
 const hasWorkspaceReferenceId = Boolean(getRemoteWorkspaceIdFromLocation());
 const startupPathname = window.location.pathname || '';
+const isHostRemoteDesktopPath = startupPathname.startsWith('/host-remote-desktop');
 const isRemoteDesktopMode = isRemoteDesktopPagePath(startupPathname);
 const isWorkspaceScopedPath = isRemoteWorkspacePagePath(startupPathname);
 const isRemoteWorkspaceMode =
@@ -72,7 +73,7 @@ const shouldTreatAsRemoteChat =
   isTwoFactorMode ||
   isRemotePublicChatPagePath(window.location.pathname) ||
   window.location.pathname.startsWith('/public-') ||
-  window.location.pathname.includes('/remote-access') ||
+  (window.location.pathname.includes('/remote-access') && !isHostRemoteDesktopPath) ||
   /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
 if (
   !isRemoteDesktopMode &&
@@ -104,10 +105,12 @@ const isRemoteChatMode =
   isTwoFactorMode ||
   isRemotePublicChatPagePath(window.location.pathname) ||
   window.location.pathname.startsWith('/public-') ||
-  window.location.pathname.includes('/remote-access') ||
+  (window.location.pathname.includes('/remote-access') && !isHostRemoteDesktopPath) ||
   /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
 const isAvatarTestMode = window.location.pathname === '/avatar-test';
-const isLocalRemoteDesktopHostMode = window.location.pathname === '/host-remote-desktop';
+const isLocalRemoteDesktopHostMode =
+  window.location.pathname === '/host-remote-desktop' ||
+  window.location.pathname.startsWith('/host-remote-desktop/');
 const isWebRtcLiveStreamE2EMode = window.location.pathname === '/e2e/webrtc-live-stream';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
@@ -224,6 +227,8 @@ root.render(
           <Route path="*" element={<RemoteWorkspacePage />} />
         </Routes>
       </BrowserRouter>
+    ) : isLocalRemoteDesktopHostMode ? (
+      <LocalRemoteDesktopHostPage />
     ) : isRemoteChatMode ? (
       <BrowserRouter>
         <Routes>
@@ -232,8 +237,6 @@ root.render(
       </BrowserRouter>
     ) : isAvatarTestMode ? (
       <AvatarTestPage />
-    ) : isLocalRemoteDesktopHostMode ? (
-      <LocalRemoteDesktopHostPage />
     ) : isWebRtcLiveStreamE2EMode ? (
       <WebRtcLiveStreamE2EPage />
     ) : (

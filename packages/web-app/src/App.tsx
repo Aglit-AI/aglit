@@ -350,6 +350,21 @@ const resolveVanityWorkspaceTarget = async (locationLike: {
   const requestedWorkspaceId =
     new URLSearchParams(locationLike.search).get('workspaceId')?.trim() || '';
 
+  const buildWorkspaceTargetUrl = (
+    resolvedDeviceId: string,
+    resolvedWorkspaceId: string
+  ): string => {
+    const targetUrl = new URL(
+      buildCanonicalWorkspacePath(resolvedDeviceId, resolvedWorkspaceId),
+      window.location.origin
+    );
+    const nextParams = new URLSearchParams(locationLike.search);
+    nextParams.delete('workspaceId');
+    nextParams.delete('deviceId');
+    targetUrl.search = nextParams.toString();
+    return targetUrl.toString();
+  };
+
   let effectivePayload: EffectiveAglitsPayload = {};
   try {
     effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
@@ -412,10 +427,7 @@ const resolveVanityWorkspaceTarget = async (locationLike: {
       if (!deviceId || !preferredWorkspaceId) {
         return null;
       }
-      return new URL(
-        buildCanonicalWorkspacePath(deviceId, preferredWorkspaceId),
-        window.location.origin
-      ).toString();
+      return buildWorkspaceTargetUrl(deviceId, preferredWorkspaceId);
     } catch {
       return null;
     }
@@ -437,14 +449,7 @@ const resolveVanityWorkspaceTarget = async (locationLike: {
     return null;
   }
 
-  const targetUrl = new URL(
-    buildCanonicalWorkspacePath(deviceId, workspaceId),
-    window.location.origin
-  );
-  const nextParams = new URLSearchParams(locationLike.search);
-  nextParams.delete('workspaceId');
-  nextParams.delete('deviceId');
-  targetUrl.search = nextParams.toString();
+  const targetUrl = buildWorkspaceTargetUrl(deviceId, workspaceId);
   const currentUrl = `${window.location.origin}${locationLike.pathname}${locationLike.search}`;
   return targetUrl.toString() === currentUrl ? null : targetUrl.toString();
 };
@@ -675,7 +680,7 @@ function WorkspaceRuntimeBridge() {
       params.set('deviceId', deviceId);
     }
 
-    if ((!workspaceId || !deviceId) && isWorkspaceVanityHost()) {
+    if (!workspaceId || !deviceId) {
       void resolveVanityWorkspaceTarget(location).then(targetUrl => {
         if (targetUrl) {
           window.location.replace(targetUrl);

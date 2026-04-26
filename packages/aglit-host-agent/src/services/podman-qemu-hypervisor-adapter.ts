@@ -347,9 +347,34 @@ write_files:
       const path = require('path');
 
       const visibleUrl = process.env.AGLIT_DESKTOP_APP_URL || 'http://127.0.0.1:49118/';
-      const hostUrl =
+      const workspaceId = (process.env.AGLIT_VM_WORKSPACE_ID || '').trim();
+      const remoteOrigin =
+        (process.env.AGLIT_WORKSPACE_CHATS_SERVER_URL || '').trim() || 'http://127.0.0.1:49117';
+      const hostRuntimeApiKey =
+        (process.env.AGLIT_PUBLIC_RUNTIME_API_KEY || process.env.AGLIT_API_KEY || '').trim();
+      const hostUrlRaw =
         process.env.AGLIT_LOCAL_REMOTE_DESKTOP_HOST_URL ||
         'http://127.0.0.1:49118/host-remote-desktop';
+      const hostUrl = (() => {
+        try {
+          const url = new URL(hostUrlRaw);
+          if (workspaceId && !url.searchParams.has('workspaceId')) {
+            url.searchParams.set('workspaceId', workspaceId);
+          }
+          if (hostRuntimeApiKey) {
+            const hasApiKey = url.searchParams.has('apiKey') || url.searchParams.has('api_key');
+            if (!hasApiKey) {
+              url.searchParams.set('apiKey', hostRuntimeApiKey);
+            }
+          }
+          if (remoteOrigin && !url.searchParams.has('remoteOrigin')) {
+            url.searchParams.set('remoteOrigin', remoteOrigin);
+          }
+          return url.toString();
+        } catch {
+          return hostUrlRaw;
+        }
+      })();
       const iconPath = '/mnt/aglit-runtime/assets/icons/linux-icon.png';
 
       let mainWindow = null;
@@ -455,6 +480,8 @@ write_files:
       export HOME=/home/aglit
       export ELECTRON_DISABLE_SECURITY_WARNINGS=true
       export AGLIT_DESKTOP_APP_URL="\${AGLIT_DESKTOP_APP_URL:-http://127.0.0.1:49118/}"
+      export AGLIT_VM_WORKSPACE_ID="\${AGLIT_VM_WORKSPACE_ID:-${escapeForSingleQuotes(workspaceId)}}"
+      export AGLIT_WORKSPACE_CHATS_SERVER_URL="\${AGLIT_WORKSPACE_CHATS_SERVER_URL:-http://127.0.0.1:49117}"
       export AGLIT_LOCAL_REMOTE_DESKTOP_HOST_URL="\${AGLIT_LOCAL_REMOTE_DESKTOP_HOST_URL:-http://127.0.0.1:49118/host-remote-desktop}"
       export SHELL_ROOT=/home/aglit/.local/aglit-ai-shell
       exec "$SHELL_ROOT/node_modules/.bin/electron" "$SHELL_ROOT/main.js"

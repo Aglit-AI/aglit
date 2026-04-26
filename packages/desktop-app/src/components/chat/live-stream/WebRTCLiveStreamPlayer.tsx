@@ -300,7 +300,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     !(webRtcConnected && webRtcRemoteStream && hasRenderableVideo);
   const showStatusOverlay =
     !isPreview &&
-    !(showFallbackFrame || (webRtcConnected && webRtcRemoteStream && hasRenderableVideo));
+    (Boolean(webRtcUnavailableMessage) ||
+      !(showFallbackFrame || (webRtcConnected && webRtcRemoteStream && hasRenderableVideo)));
 
   return (
     <div
@@ -457,7 +458,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               </div>
             ) : null}
             {showStatusOverlay ? (
-              <div className="relative z-10 flex items-center gap-2 text-slate-300">
+              <div
+                className={`relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300 ${
+                  showFallbackFrame ? 'bg-slate-950/78 shadow-lg backdrop-blur' : ''
+                }`}
+              >
                 {webRtcBootstrapping ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
                 <span className="text-xs">
                   {webRtcBootstrapping

@@ -54,6 +54,15 @@ export class ListTabsTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
+    const parsedBrowserWindowId =
+      typeof args?.browserWindowId === 'number' && Number.isFinite(args.browserWindowId)
+        ? Math.trunc(args.browserWindowId)
+        : typeof args?.browserWindowId === 'string' &&
+            args.browserWindowId.trim().length > 0 &&
+            /^\d+$/.test(args.browserWindowId.trim())
+          ? Number(args.browserWindowId.trim())
+          : undefined;
+    const includeAllWindows = args?.includeAllWindows === true;
     const toJsonText = (payload: Record<string, unknown>): string =>
       JSON.stringify(payload, null, 2);
     const listExtensionTabsDirectly = async (): Promise<
@@ -114,15 +123,6 @@ export class ListTabsTool extends BaseBrowserTool {
     let sessionId: string | undefined;
     try {
       const agentId = this.resolveAgentId(args, context);
-      const parsedBrowserWindowId =
-        typeof args?.browserWindowId === 'number' && Number.isFinite(args.browserWindowId)
-          ? Math.trunc(args.browserWindowId)
-          : typeof args?.browserWindowId === 'string' &&
-              args.browserWindowId.trim().length > 0 &&
-              /^\d+$/.test(args.browserWindowId.trim())
-            ? Number(args.browserWindowId.trim())
-            : undefined;
-      const includeAllWindows = args?.includeAllWindows === true;
       const directExtensionTabs = await listExtensionTabsDirectly();
       if (directExtensionTabs.length > 0) {
         const filteredExtensionTabs =
@@ -309,9 +309,10 @@ export class ListTabsTool extends BaseBrowserTool {
           if (!fallbackAttachedSession?.sessionId) {
             throw error;
           }
-          sessionId = fallbackAttachedSession.sessionId;
+          const fallbackSessionId = fallbackAttachedSession.sessionId;
+          sessionId = fallbackSessionId;
           windowId = fallbackAttachedSession.windowId;
-          tabs = await getAllPagesWithTimeout(sessionId);
+          tabs = await getAllPagesWithTimeout(fallbackSessionId);
         }
       }
 

@@ -183,7 +183,14 @@ function getStableWorkspaceScopedPublicSessionHeader(
     const parsed = new URL(rawPath, 'http://localhost');
     const normalizedMethod = method.toUpperCase();
     const normalizedPathname = parsed.pathname.replace(/^\/remote-access\/workspaces\/api/, '');
+    const isWorkspaceScopedChatCollectionPath =
+      normalizedMethod === 'GET' &&
+      (normalizedPathname === '/chats' || normalizedPathname === '/chats/search');
     const isWorkspaceScopedSessionPath = /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedPathname);
+
+    if (isWorkspaceScopedChatCollectionPath) {
+      return `workspace:${workspaceId}`;
+    }
 
     if (!isWorkspaceScopedSessionPath) {
       return null;
@@ -2018,9 +2025,31 @@ export class RuntimeAPI {
       return response;
     } catch (err: any) {
       if (err.status === 401 && this.context === 'public-remote') {
-        // Public remote chat uses 401 to indicate the API key is missing/invalid.
-        // In user-remote/desktop contexts, a 401 usually means "sign-in required" or
-        // "2FA/session required" and should not trigger the API key dialog.
+        const authMode =
+          err?.body?.authMode === 'email' || err?.body?.authMode === 'api_key'
+            ? err.body.authMode
+            : null;
+        const requiresEmail = err?.body?.requiresEmail === true;
+        const allowedEmailPatterns = Array.isArray(err?.body?.allowedEmailPatterns)
+          ? err.body.allowedEmailPatterns.filter(
+              (value: unknown): value is string =>
+                typeof value === 'string' && value.trim().length > 0
+            )
+          : undefined;
+
+        if (authMode === 'email' || requiresEmail) {
+          return {
+            authenticated: false,
+            ...(authMode ? { authMode } : {}),
+            ...(requiresEmail ? { requiresEmail: true } : {}),
+            ...(allowedEmailPatterns && allowedEmailPatterns.length > 0
+              ? { allowedEmailPatterns }
+              : {}),
+          };
+        }
+
+        // Public remote chat uses 401 to indicate the API key is missing/invalid
+        // when the server did not provide a more specific auth mode payload.
         return { authenticated: false, requiresApiKey: true };
       }
       throw err;
@@ -2076,10 +2105,20 @@ export class RuntimeAPI {
     }
 
     if (this.context === 'public-remote') {
-      const overrideAgentId =
-        explicitAgentId?.trim() === PUBLIC_REMOTE_AGENT_OVERRIDE_ID
-          ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+      const normalizedExplicitAgentId =
+        typeof explicitAgentId === 'string' && explicitAgentId.trim().length > 0
+          ? explicitAgentId.trim()
           : null;
+      const workspaceBootstrapAgentId =
+        normalizedExplicitAgentId &&
+        isWorkspaceScopedAgentOverrideTarget(path) &&
+        isPublicAgentOverrideAllowedPath(path)
+          ? normalizedExplicitAgentId
+          : null;
+      const overrideAgentId =
+        normalizedExplicitAgentId === PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+          ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID
+          : workspaceBootstrapAgentId;
       if (
         !overrideAgentId ||
         !isWorkspaceScopedAgentOverrideTarget(path) ||

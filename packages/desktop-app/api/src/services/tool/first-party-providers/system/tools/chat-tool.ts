@@ -193,7 +193,10 @@ export class ChatTool extends ChatInvocationTool {
     return ['System', 'Chat'];
   }
 
-  private isAutopilotEnabled(args: Record<string, unknown>): boolean {
+  private isAutopilotEnabled(args: {
+    enable_agent_mode?: unknown;
+    enable_autopilot?: boolean;
+  }): boolean {
     return (
       args.enable_agent_mode === true ||
       (args as { enable_autopilot?: boolean }).enable_autopilot === true
@@ -679,17 +682,13 @@ export class ChatTool extends ChatInvocationTool {
         agentConfig.version ?? null
       );
 
-      if (this.isAutopilotEnabled(args as unknown as Record<string, unknown>) && createdSessionId) {
+      if (this.isAutopilotEnabled(args) && createdSessionId) {
         await this.enableAgentMode(createdSessionId, sessionPath);
         await this.persistSessionProjectPath(sessionPath);
       }
     }
 
-    if (
-      this.isAutopilotEnabled(args as unknown as Record<string, unknown>) &&
-      sessionId &&
-      !createdNewSession
-    ) {
+    if (this.isAutopilotEnabled(args) && sessionId && !createdNewSession) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
     }
@@ -808,7 +807,7 @@ export class ChatTool extends ChatInvocationTool {
       normalizeExplicitToolIds(agentConfig.toolIds)
     );
 
-    if (this.isAutopilotEnabled(args as unknown as Record<string, unknown>)) {
+    if (this.isAutopilotEnabled(args)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
     }
@@ -989,7 +988,7 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
-    if (this.isAutopilotEnabled(args as unknown as Record<string, unknown>)) {
+    if (this.isAutopilotEnabled(args)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
     }
@@ -1304,7 +1303,12 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private resolveCompletionMode(
-    args: Record<string, unknown>,
+    args: {
+      completion_mode?: unknown;
+      completionMode?: unknown;
+      await_final_message?: boolean;
+      await_response?: boolean;
+    },
     overrides?: {
       awaitFinalMessageOverride?: boolean;
       awaitResponseOverride?: boolean;

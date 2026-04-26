@@ -196,11 +196,24 @@ class FakeRTCPeerConnection {
       for (const channel of this.channels) {
         channel.open();
       }
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 360;
+      const context = canvas.getContext('2d');
+      if (context) {
+        context.fillStyle = '#020617';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = '#38bdf8';
+        context.font = 'bold 36px sans-serif';
+        context.fillText('WebRTC E2E', 180, 170);
+        context.fillStyle = '#e2e8f0';
+        context.font = '24px sans-serif';
+        context.fillText('Synthetic remote video', 175, 215);
+      }
       const stream =
-        typeof MediaStream !== 'undefined'
-          ? new MediaStream()
-          : ({ id: 'fake-stream' } as MediaStream);
-      this.ontrack?.({ streams: [stream] } as unknown as RTCTrackEvent);
+        typeof canvas.captureStream === 'function' ? canvas.captureStream(30) : new MediaStream();
+      const [track] = stream.getVideoTracks();
+      this.ontrack?.({ track, streams: [stream] } as unknown as RTCTrackEvent);
     });
   }
 
@@ -250,6 +263,7 @@ class FakeRTCPeerConnection {
 
 export function WebRtcLiveStreamE2EPage() {
   const [ready, setReady] = useState(false);
+  const [mocksInstalled, setMocksInstalled] = useState(false);
   const reliableMessagesRef = useRef<RecordedMessage[]>([]);
   const volatileMessagesRef = useRef<RecordedMessage[]>([]);
   const fallbackCallsRef = useRef<RecordedCall[]>([]);
@@ -343,6 +357,7 @@ export function WebRtcLiveStreamE2EPage() {
     };
 
     const timer = window.setTimeout(() => {
+      setMocksInstalled(true);
       setReady(true);
       if (window.__AGLIT_WEBRTC_E2E__) {
         window.__AGLIT_WEBRTC_E2E__.ready = true;
@@ -371,7 +386,7 @@ export function WebRtcLiveStreamE2EPage() {
           </header>
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3">
             <div className="aspect-video min-h-[360px]">
-              <WebRTCLiveStreamWindow event={stream} variant="full" />
+              {mocksInstalled ? <WebRTCLiveStreamWindow event={stream} variant="full" /> : null}
             </div>
           </div>
           <div data-testid="webrtc-e2e-ready" className="text-xs text-slate-400">

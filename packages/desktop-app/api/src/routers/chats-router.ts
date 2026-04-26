@@ -35,6 +35,7 @@ import { BrowserService } from '../services/core/browser/browser-automation-serv
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
+import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import {
   dispatchWebRtcInput,
   tryDispatchDirectDesktopWebRtcInput,
@@ -2037,6 +2038,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         },
         timestamp: new Date().toISOString(),
       });
+      emitRemoteDesktopWebRtcRequest({
+        streamId,
+        webrtcSessionId: session.sessionId,
+        chatSessionId: sessionId,
+        ...(requestAgentId ? { agentId: requestAgentId } : {}),
+        ...(streamType ? { streamType } : {}),
+        ...(appId ? { appId } : {}),
+        ...(windowId ? { windowId } : {}),
+        ...(displayId != null ? { displayId } : {}),
+      });
       return res.json({
         success: true,
         sessionId: session.sessionId,
@@ -2094,14 +2105,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const submitRemoteDesktopWebRtcAnswerHandler = async (req: Request, res: Response) => {
     const { sessionId, webrtcSessionId } = req.params;
+    const rawBody = (req as Request & { rawBody?: Buffer | string }).rawBody;
     const sdp =
       typeof req.body === 'string'
         ? req.body.trim()
         : typeof req.body?.sdp === 'string'
           ? req.body.sdp.trim()
-          : req.rawBody instanceof Buffer
-            ? req.rawBody.toString('utf8').trim()
-            : '';
+          : rawBody instanceof Buffer
+            ? rawBody.toString('utf8').trim()
+            : typeof rawBody === 'string'
+              ? rawBody.trim()
+              : '';
     const from =
       req.body?.from === 'viewer' || req.get('X-Aglit-WebRTC-From') === 'viewer'
         ? 'viewer'

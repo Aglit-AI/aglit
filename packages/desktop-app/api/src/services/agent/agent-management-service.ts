@@ -77,7 +77,13 @@ import type {
   StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
 import { UserInformationService } from '../user/user-information-service';
-import { SystemSettingsService } from '../system-settings-service';
+import { SystemSettings, SystemSettingsService } from '../system-settings-service';
+
+type SystemSettingsServiceLike = {
+  getSettings(): Promise<SystemSettings>;
+  getToolApprovalMode(): Promise<'all' | 'read_only' | 'none'>;
+  isBiometricToolApprovalEnabled(): Promise<boolean>;
+};
 import {
   ApprovalIntentClassifier,
   type ApprovalIntentClassification,
@@ -1275,7 +1281,7 @@ export class AgentManagementService {
     @inject('RemoteAccessService') private remoteAccessService?: RemoteAccessService,
     @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
     @inject('SystemSettingsService')
-    private systemSettingsService?: SystemSettingsService,
+    private systemSettingsService?: SystemSettingsServiceLike,
     @inject(delay(() => LegacyScenarioTaskMigrationService))
     private legacyScenarioTaskMigrationService?: LegacyScenarioTaskMigrationService,
     @inject('AgentLearningService')
@@ -10805,7 +10811,7 @@ try {
         this.systemSettingsService ??
         (() => {
           try {
-            return container.resolve('SystemSettingsService');
+            return container.resolve('SystemSettingsService') as SystemSettingsServiceLike;
           } catch {
             return undefined;
           }

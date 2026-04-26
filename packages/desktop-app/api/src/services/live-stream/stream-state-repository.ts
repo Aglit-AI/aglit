@@ -42,6 +42,10 @@ interface PersistFrameResult {
   localPath: string;
 }
 
+export interface StreamStateRepositoryOptions {
+  processStartedAt?: number;
+}
+
 // Exhaustive list of allowed stream types from LiveStreamType
 const ALLOWED_STREAM_TYPES = new Set<LiveStreamType>([
   'browser',
@@ -81,10 +85,57 @@ export class StreamStateRepository {
       lastHash: string | null;
     }
   >();
+  private readonly processStartedAt: number;
 
-  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') private readonly storageManager: FileStorageManager,
+    options: StreamStateRepositoryOptions = {}
+  ) {
+    this.processStartedAt = options.processStartedAt ?? Date.now();
     // Start periodic flush timer
     this.startPeriodicFlush();
+  }
+
+  private resolvePersistedStreamType(entry: Record<string, any>): LiveStreamType | null {
+    const explicitType =
+      typeof entry?.type === 'string' && ALLOWED_STREAM_TYPES.has(entry.type as LiveStreamType)
+        ? (entry.type as LiveStreamType)
+        : null;
+    if (explicitType) {
+      return explicitType;
+    }
+    if (typeof entry?.appId === 'string' && entry.appId.trim().length > 0) {
+      const inferred = getStreamTypeFromAppId(entry.appId);
+      if (ALLOWED_STREAM_TYPES.has(inferred)) {
+        return inferred;
+      }
+    }
+    return null;
+  }
+
+  private reconcileStaleRunningStream(
+    entry: Record<string, any>,
+    streamType: LiveStreamType | null
+  ): Record<string, any> {
+    if ((streamType !== 'desktop' && streamType !== 'app') || entry?.status !== 'running') {
+      return entry;
+    }
+    const updatedAt =
+      typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
+        ? entry.updatedAt
+        : typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp)
+          ? entry.timestamp
+          : 0;
+    if (updatedAt >= this.processStartedAt) {
+      return entry;
+    }
+
+    return {
+      ...entry,
+      status: 'ended',
+      updatedAt: this.processStartedAt,
+      timestamp: Math.max(updatedAt, this.processStartedAt),
+    };
   }
 
   private getDesktopDeviceName(): string {
@@ -223,7 +274,11 @@ export class StreamStateRepository {
       if (Array.isArray(next.annotations)) {
         next.annotations = this.sanitizeAnnotationsForState(next.annotations as ToolAnnotation[]);
       }
-      sanitized[streamId] = this.normalizeDesktopSnapshotIdentity(next);
+      const reconciled = this.reconcileStaleRunningStream(
+        next as Record<string, any>,
+        this.resolvePersistedStreamType(next as Record<string, any>)
+      );
+      sanitized[streamId] = this.normalizeDesktopSnapshotIdentity(reconciled);
     }
     return sanitized;
   }

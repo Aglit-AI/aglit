@@ -159,4 +159,41 @@ describe('StreamStateRepository browser frame hydration', () => {
     expect(files.at(-1)).toBe('frame-000124.png');
     stopRepositoryFlushTimer(repository);
   });
+
+  it('marks stale running desktop streams as ended after a fresh app start', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
+    const storageManager = createStorageManager(tempRoot);
+    const repository = new StreamStateRepository(storageManager as any, {
+      processStartedAt: 2_000,
+    });
+
+    const agentId = 'agent-3';
+    const sessionId = 'session-3';
+    const streamId = 'display-1';
+
+    const stateDir = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId, 'live-streams');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stateDir, 'state.json'),
+      JSON.stringify({
+        [streamId]: {
+          streamId,
+          appId: 'desktop',
+          appName: 'Desktop',
+          windowId: '1',
+          windowName: 'Display #1',
+          timestamp: 1_000,
+          updatedAt: 1_000,
+          status: 'running',
+          frames: [],
+        },
+      })
+    );
+
+    const state = repository.loadState(agentId, sessionId);
+    expect(state[streamId]?.status).toBe('ended');
+    expect(state[streamId]?.updatedAt).toBe(2_000);
+
+    stopRepositoryFlushTimer(repository);
+  });
 });

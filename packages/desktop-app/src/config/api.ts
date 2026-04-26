@@ -1,6 +1,11 @@
 import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
-import { readMetaContent } from './api-auth-storage';
+import {
+  getPublicRuntimeApiKey,
+  getStoredRemoteWorkspaceDeviceId,
+  readMetaContent,
+  setStoredRemoteWorkspaceDeviceId,
+} from './api-auth-storage';
 
 export * from './api-auth-storage';
 
@@ -141,6 +146,7 @@ const isRemoteRuntimeSurfacePath = (pathname: string): boolean =>
   isRemoteWorkspacePagePath(pathname) ||
   isRemotePublicChatPagePath(pathname) ||
   isRemoteDesktopPagePath(pathname) ||
+  pathname.startsWith('/host-remote-desktop') ||
   pathname.startsWith('/remote-access/') ||
   pathname.startsWith('/public-') ||
   /^\/agents\/[^/]+\/chats/.test(pathname);
@@ -236,26 +242,27 @@ export const getResolvedRemoteAccessScope = (): RemoteAccessScope => {
   }
 
   const workspaceId = getRemoteWorkspaceIdFromLocation();
+  const hasWorkspaceId = Boolean(workspaceId);
 
   const chatMode = (window as any).__CHAT_MODE__;
   if (chatMode === 'workspace') {
-    return 'workspace';
+    return hasWorkspaceId ? 'workspace' : 'public';
   }
   if (chatMode === 'user' || chatMode === 'two-factor') {
     return 'user';
   }
   if (chatMode === 'public') {
-    return workspaceId ? 'workspace' : 'public';
+    return hasWorkspaceId ? 'workspace' : 'public';
   }
 
   if (isRemoteWorkspacePagePath(pathname)) {
-    return 'workspace';
+    return hasWorkspaceId ? 'workspace' : 'public';
   }
   if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
     return 'user';
   }
   if (isRemotePublicChatPagePath(pathname)) {
-    return workspaceId ? 'workspace' : 'public';
+    return hasWorkspaceId ? 'workspace' : 'public';
   }
 
   return null;
@@ -363,6 +370,7 @@ export const getRemoteDeviceId = (): string | null => {
     const params = new URLSearchParams(window.location.search);
     const queryDeviceId = normalizeDeviceId(params.get('deviceId'));
     if (queryDeviceId) {
+      setStoredRemoteWorkspaceDeviceId(queryDeviceId);
       return queryDeviceId;
     }
   } catch {
@@ -371,12 +379,17 @@ export const getRemoteDeviceId = (): string | null => {
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   const pathDeviceId = extractRemoteWorkspaceRouteParams(pathname)?.deviceId;
   if (pathDeviceId) {
+    setStoredRemoteWorkspaceDeviceId(pathDeviceId);
     return pathDeviceId;
   }
-  return (
+  const injectedDeviceId =
     normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__) ||
-    normalizeDeviceId(readMetaContent('aglit-remote-device-id'))
-  );
+    normalizeDeviceId(readMetaContent('aglit-remote-device-id'));
+  if (injectedDeviceId) {
+    setStoredRemoteWorkspaceDeviceId(injectedDeviceId);
+    return injectedDeviceId;
+  }
+  return getStoredRemoteWorkspaceDeviceId();
 };
 
 const getRemoteWorkspaceReferenceId = (): string | null => {
@@ -732,6 +745,14 @@ export const getScopedPackageResourceUrl = (path: string, workspaceId?: string |
     const url = new URL(baseUrl, window.location.origin);
     if (!url.searchParams.has('workspaceId')) {
       url.searchParams.set('workspaceId', normalizedReferenceId);
+    }
+    const deviceId = getRemoteDeviceId();
+    if (deviceId && !url.searchParams.has('deviceId')) {
+      url.searchParams.set('deviceId', deviceId);
+    }
+    const apiKey = getPublicRuntimeApiKey();
+    if (apiKey && !url.searchParams.has('apiKey') && !url.searchParams.has('api_key')) {
+      url.searchParams.set('apiKey', apiKey);
     }
     return url.toString();
   } catch {

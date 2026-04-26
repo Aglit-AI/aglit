@@ -82,6 +82,8 @@ temp-*
 /.dev-locks/*.lock.json
 # Occasionally a stray template-expansion artifact ends up at repo root.
 *normalized.code*
+remote-access-scoped-chat-router.js
+remote-access-service.js
 .worktrees/
 artifacts/
 

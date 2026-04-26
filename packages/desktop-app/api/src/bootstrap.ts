@@ -47,6 +47,7 @@ import { ConversationSearchService } from './services/chat/conversation-search-s
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { EvaluationStorageService } from './services/agent/evaluation-storage-service';
 import { PdfConversionService } from './services/asset/pdf-conversion-service';
+import { isManagedAgentId } from './services/package/managed-aglit-pointer-service';
 
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
@@ -323,6 +324,12 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('RemoteSessionService', remoteSessionService);
   container.registerInstance(RemoteSessionService, remoteSessionService);
 
+  // Register services needed by local/first-party tool providers BEFORE they are resolved.
+  const desktopAppSecurityService =
+    container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
+  container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
+  container.registerInstance(DesktopAppSecurityService, desktopAppSecurityService);
+
   const localToolsProviderService =
     container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
   container.registerInstance('LocalToolsProviderService', localToolsProviderService);
@@ -344,12 +351,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance(AgentManagementService, agentManagementService);
   console.log('[Bootstrap] Agent management service initialized');
 
-  // Register services needed by first-party tool providers BEFORE ToolsProviderService
-  // These must be available for dependency injection when providers are instantiated
-  const desktopAppSecurityService =
-    container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
-  container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
-
   // AgentSyncService is needed by SystemToolsProvider
   const agentSyncService = container.resolve<AgentSyncService>(AgentSyncService);
   container.registerInstance('AgentSyncService', agentSyncService);
@@ -367,7 +368,11 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   for (const agent of systemAgents) {
     const existing = await agentManagementService.getAgent(agent.id);
     if (existing) {
-      await agentManagementService.updateAgent(agent.id, agent);
+      if (await isManagedAgentId(storageManager, agent.id)) {
+        console.log(`[Bootstrap] Skipping managed system agent update: ${agent.id}`);
+      } else {
+        await agentManagementService.updateAgent(agent.id, agent);
+      }
     } else {
       await agentManagementService.createAgent(agent);
     }

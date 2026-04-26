@@ -493,6 +493,33 @@ const isLikelyAglitProcessCommand = (command: string): boolean => {
   );
 };
 
+const parsePortValue = (value: string | undefined, fallback: number): number => {
+  const parsed = Number.parseInt((value || '').trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const isLikelyAglitCloudflaredCommand = (command: string): boolean => {
+  if (!command) return false;
+  const normalized = normalizeProcessCommand(command);
+  if (!normalized.includes('cloudflared') || !normalized.includes(' tunnel ')) {
+    return false;
+  }
+
+  const candidatePorts = [
+    parsePortValue(process.env.REMOTE_ACCESS_SERVER_PORT, 49118),
+    parsePortValue(process.env.SERVER_PORT || process.env.PORT, 49117),
+    parsePortValue(process.env.REMOTE_CHAT_PORT, 49119),
+  ];
+
+  return candidatePorts.some(
+    port =>
+      normalized.includes(`127.0.0.1:${port}`) ||
+      normalized.includes(`localhost:${port}`) ||
+      normalized.includes(`http://127.0.0.1:${port}`) ||
+      normalized.includes(`http://localhost:${port}`)
+  );
+};
+
 /**
  * Kill orphan child processes that may have been left behind.
  * This includes mcp-stdio-server, gemini, codex, and screen-capture-helper processes.
@@ -536,7 +563,8 @@ const killOrphanChildProcesses = async (
         const isRendererLike =
           normalizedCommand.includes('aglit ai.exe" --type=') ||
           normalizedCommand.includes('aglit ai (dev).exe" --type=');
-        const isAglitProcess = isLikelyAglitProcessCommand(command);
+        const isAglitProcess =
+          isLikelyAglitProcessCommand(command) || isLikelyAglitCloudflaredCommand(command);
         const parentMissing = Number.isFinite(ppid) && ppid > 0 && !alivePids.has(ppid);
 
         const shouldKill =
@@ -617,7 +645,8 @@ const killOrphanChildProcesses = async (
         isPatternMatch: ORPHAN_PROCESS_PATTERNS.some(pattern =>
           normalizedCommand.includes(pattern)
         ),
-        isAglitProcess: isLikelyAglitProcessCommand(command),
+        isAglitProcess:
+          isLikelyAglitProcessCommand(command) || isLikelyAglitCloudflaredCommand(command),
       });
     }
 
@@ -4676,6 +4705,55 @@ const registerAppLevelIpcHandlers = () => {
       try {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
         const result = webrtc.addIceCandidate(sessionId, 'host', payload.candidate);
+        if (!result) {
+          return { success: false, error: 'Session not found' };
+        }
+        return { success: true };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-report-host-error');
+  ipcMain.handle(
+    'remote-desktop:webrtc-report-host-error',
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: {
+        sessionId?: string;
+        message?: string;
+        code?: string;
+        recoverable?: boolean;
+        permission?: string;
+        openedSettings?: boolean;
+      }
+    ) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
+      if (!sessionId || !message) {
+        return { success: false, error: 'sessionId and message are required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const result = webrtc.reportError(sessionId, 'host', {
+          message,
+          ...(typeof payload?.code === 'string' && payload.code.trim().length > 0
+            ? { code: payload.code.trim() }
+            : {}),
+          ...(typeof payload?.recoverable === 'boolean'
+            ? { recoverable: payload.recoverable }
+            : {}),
+          ...(typeof payload?.permission === 'string' && payload.permission.trim().length > 0
+            ? { permission: payload.permission.trim() }
+            : {}),
+          ...(typeof payload?.openedSettings === 'boolean'
+            ? { openedSettings: payload.openedSettings }
+            : {}),
+        });
         if (!result) {
           return { success: false, error: 'Session not found' };
         }
