@@ -344,7 +344,7 @@ export const runLoginWithGoogleAction = async (
   );
   await sleep(900);
 
-  if (await isReadyForChatGptLoginFlow(target, reasonPrefix)) {
+  if (await isLoggedIn(target, reasonPrefix)) {
     const accountSuffix = autoLogin.selectedEmail ? ` (account ${autoLogin.selectedEmail})` : '';
     return {
       response: `ChatGPT login is ready${accountSuffix}.`,

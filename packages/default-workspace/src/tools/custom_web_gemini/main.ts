@@ -1,7 +1,11 @@
 #!/usr/bin/env -S npx ts-node
 import type { GeminiToolOutput } from './shared/action-tool-types';
-import { finalizeWebToolOutput, resetWebToolRuntimeState, resolveToolInput } from '../web-sdk';
-import { GENERATED_ACTION_HANDLERS } from './actions/generated';
+import {
+  finalizeWebToolOutput,
+  resetWebToolRuntimeState,
+  resolveToolInput,
+} from '../web-sdk/index.js';
+import { GENERATED_ACTION_HANDLERS } from './actions/generated/index.js';
 
 const TOOL_ID = 'custom_web_gemini';
 

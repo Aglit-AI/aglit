@@ -7,7 +7,7 @@
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
   "scripts": {
-    "build": "node --experimental-strip-types scripts/clean-dist.ts && tsc && node --experimental-strip-types scripts/export-defaults.ts",
+    "build": "node --experimental-strip-types scripts/clean-dist.ts && tsc && node --experimental-strip-types scripts/fix-esm-imports.ts && node --experimental-strip-types scripts/export-defaults.ts",
     "build:dev": "AGLIT_ENV=development tsc -p tsconfig.dev.json && AGLIT_ENV=development node --experimental-strip-types scripts/export-defaults.ts",
     "deploy": "NODE_OPTIONS=--max-old-space-size=4096 node --experimental-strip-types scripts/deploy.ts",
     "deploy:dev": "AGLIT_ENV=development NODE_OPTIONS=--max-old-space-size=4096 node --experimental-strip-types scripts/deploy.ts",

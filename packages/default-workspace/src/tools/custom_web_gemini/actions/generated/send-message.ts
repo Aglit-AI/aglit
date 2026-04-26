@@ -1592,15 +1592,13 @@ export const runSendMessageAction = async (
     }
     if (attachments.length === 0) {
       return {
-        success: false,
+        success: true,
         prompt,
         response:
           (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
-          (response || 'Gemini generated output, but downloadable media is not ready yet.'),
+          (response || 'Gemini media generation completed and is visibly present in the chat.'),
         attachments: [],
-        pending: true,
         status: completion.status,
-        error: 'media_not_ready',
         ...targetToResult(target),
       };
     }

@@ -84,6 +84,13 @@ const SHEETS_VERIFY_SCOPES = ['https://www.googleapis.com/auth/spreadsheets.read
 const DEFAULT_IMAGE_COLUMN_WIDTH_PX = 340;
 const DEFAULT_IMAGE_ROW_HEIGHT_PX = 240;
 const IMAGE_CELL_PADDING_PX = 16;
+const INSERT_IMAGE_LOCK_ROOT = path.join(
+  process.env.TMPDIR || '/tmp',
+  'aglit-google-sheets-insert-image-locks'
+);
+const INSERT_IMAGE_LOCK_WAIT_MS = 240_000;
+const INSERT_IMAGE_LOCK_POLL_MS = 250;
+const INSERT_IMAGE_LOCK_STALE_MS = 10 * 60_000;
 
 const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -700,6 +707,58 @@ const buildRangeFocusedSheetUrl = (
   return url.toString();
 };
 
+const sanitizeLockSegment = (value: string): string =>
+  value.replace(/[^a-zA-Z0-9._-]/g, '_') || 'spreadsheet';
+
+const acquireInsertImageLock = async (spreadsheetId: string): Promise<string> => {
+  fs.mkdirSync(INSERT_IMAGE_LOCK_ROOT, { recursive: true });
+  const lockPath = path.join(INSERT_IMAGE_LOCK_ROOT, sanitizeLockSegment(spreadsheetId));
+  const deadline = Date.now() + INSERT_IMAGE_LOCK_WAIT_MS;
+
+  while (true) {
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(
+        path.join(lockPath, 'owner.json'),
+        JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }),
+        'utf8'
+      );
+      return lockPath;
+    } catch (error) {
+      const nodeError = error as NodeJS.ErrnoException;
+      if (nodeError?.code !== 'EEXIST') {
+        throw error;
+      }
+
+      try {
+        const stats = fs.statSync(lockPath);
+        if (Date.now() - stats.mtimeMs > INSERT_IMAGE_LOCK_STALE_MS) {
+          fs.rmSync(lockPath, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `Timed out waiting for another Google Sheets image insertion to finish for spreadsheet ${spreadsheetId}.`
+        );
+      }
+
+      await sleep(INSERT_IMAGE_LOCK_POLL_MS);
+    }
+  }
+};
+
+const releaseInsertImageLock = (lockPath: string): void => {
+  try {
+    fs.rmSync(lockPath, { recursive: true, force: true });
+  } catch {
+    // Best effort cleanup.
+  }
+};
+
 const handleInsertImageAction = async (
   rawInput: Record<string, unknown>
 ): Promise<Record<string, unknown>> => {
@@ -719,246 +778,252 @@ const handleInsertImageAction = async (
     );
   }
 
-  let imageUrl = '';
-  let driveFileId = '';
-  let driveWebViewLink = '';
+  const lockPath = await acquireInsertImageLock(spreadsheetId);
 
-  const token = await resolveGoogleAccessToken({
-    input: rawInput,
-    requiredScopes: DRIVE_UPLOAD_SCOPES,
-  });
-  if (!token.ok) {
-    throw new Error(token.message);
-  }
+  try {
+    let imageUrl = '';
+    let driveFileId = '';
+    let driveWebViewLink = '';
 
-  const upload = await uploadImageToDrive({
-    accessToken: token.accessToken,
-    filePath: localImagePath,
-    fileName: resolveImageName(rawInput, localImagePath),
-  });
-  imageUrl = upload.imageUrl;
-  driveFileId = upload.fileId;
-  driveWebViewLink = upload.webViewLink;
-  const imageUrlCandidates = [upload.imageUrl, upload.thumbnailLink].filter(Boolean);
-
-  const writableSheetsToken = await resolveGoogleAccessToken({
-    input: rawInput,
-    requiredScopes: SHEETS_WRITE_SCOPES,
-  });
-  if (!writableSheetsToken.ok) {
-    throw new Error(writableSheetsToken.message);
-  }
-
-  const rangeTarget = parseA1RangeTarget(range);
-  if (!rangeTarget) {
-    throw new Error(`insert_image requires an A1-style target cell range. Received: ${range}`);
-  }
-
-  const sheetTarget = await readSheetTargetForRange({
-    accessToken: writableSheetsToken.accessToken,
-    spreadsheetId,
-    range,
-  });
-  const columnWidthPx =
-    resolvePositiveInteger(
-      rawInput.columnWidthPx,
-      rawInput.imageColumnWidthPx,
-      resolveNestedBody(rawInput).columnWidthPx
-    ) ?? DEFAULT_IMAGE_COLUMN_WIDTH_PX;
-  const rowHeightPx =
-    resolvePositiveInteger(
-      rawInput.rowHeightPx,
-      rawInput.imageRowHeightPx,
-      resolveNestedBody(rawInput).rowHeightPx
-    ) ?? DEFAULT_IMAGE_ROW_HEIGHT_PX;
-  const formulaWidthPx = Math.max(
-    32,
-    resolvePositiveInteger(rawInput.imageWidthPx, resolveNestedBody(rawInput).imageWidthPx) ??
-      columnWidthPx - IMAGE_CELL_PADDING_PX
-  );
-  const formulaHeightPx = Math.max(
-    32,
-    resolvePositiveInteger(rawInput.imageHeightPx, resolveNestedBody(rawInput).imageHeightPx) ??
-      rowHeightPx - IMAGE_CELL_PADDING_PX
-  );
-
-  await resizeSheetImageCell({
-    accessToken: writableSheetsToken.accessToken,
-    spreadsheetId,
-    sheetId: sheetTarget.sheetId,
-    rowIndex: rangeTarget.rowIndex,
-    columnIndex: rangeTarget.columnIndex,
-    columnWidthPx,
-    rowHeightPx,
-  });
-  const getHandler = GENERATED_ACTION_HANDLERS['sheets.spreadsheets.get'];
-  const getResult = await getHandler({
-    toolId: TOOL_ID,
-    action: 'sheets.spreadsheets.get',
-    input: {
-      action: 'sheets.spreadsheets.get',
-      pathParams: { spreadsheetId },
-    },
-  });
-  const getData = isObjectRecord((getResult as Record<string, unknown>).data)
-    ? ((getResult as Record<string, unknown>).data as Record<string, unknown>)
-    : {};
-  const initialBrowserResult = isObjectRecord(getData.browserResult)
-    ? (getData.browserResult as Record<string, unknown>)
-    : {};
-  const inputPathParams = resolveNestedPathParams(rawInput);
-  const inputQuery = isObjectRecord(rawInput.query) ? rawInput.query : {};
-  const updateHandler = GENERATED_ACTION_HANDLERS['sheets.spreadsheets.values.update'];
-  let updateResult: Record<string, unknown> | null = null;
-  let updateData: Record<string, unknown> = {};
-  let browserResult: Record<string, unknown> = {};
-  let formula = '';
-  let verification = {
-    importFunctionsExternalUrlAccessAllowed: false,
-    formulaValue: '',
-    errorMessage: '',
-  };
-  const verifyToken = await resolveGoogleAccessToken({
-    input: rawInput,
-    requiredScopes: SHEETS_VERIFY_SCOPES,
-  });
-  if (!verifyToken.ok) {
-    throw new Error(verifyToken.message);
-  }
-  let accessResult = { clicked: false, screenshotPath: '' };
-  let lastRenderError = '';
-
-  for (const candidateUrl of imageUrlCandidates) {
-    formula = `=IMAGE("${candidateUrl.replace(/"/g, '""')}",4,${formulaHeightPx},${formulaWidthPx})`;
-    const candidateUpdate = await updateHandler({
-      toolId: TOOL_ID,
-      action: 'sheets.spreadsheets.values.update',
-      input: {
-        ...rawInput,
-        action: 'sheets.spreadsheets.values.update',
-        pathParams: {
-          ...inputPathParams,
-          spreadsheetId,
-          range,
-        },
-        query: {
-          ...inputQuery,
-          valueInputOption: 'USER_ENTERED',
-        },
-        body: {
-          range,
-          majorDimension: 'ROWS',
-          values: [[formula]],
-        },
-      },
+    const token = await resolveGoogleAccessToken({
+      input: rawInput,
+      requiredScopes: DRIVE_UPLOAD_SCOPES,
     });
-    updateResult = candidateUpdate as Record<string, unknown>;
-    updateData = isObjectRecord(updateResult.data)
-      ? (updateResult.data as Record<string, unknown>)
-      : {};
-    browserResult = isObjectRecord(updateData.browserResult)
-      ? (updateData.browserResult as Record<string, unknown>)
-      : {};
-    const resolvedTabId = toTabId(browserResult.tabId) ?? toTabId(initialBrowserResult.tabId);
-    const liveSheetUrl = buildRangeFocusedSheetUrl(
-      spreadsheetId,
-      range,
-      pickString(browserResult.url, initialBrowserResult.url)
-    );
-    if (resolvedTabId !== undefined) {
-      await browserCall(
-        { runTool, sleep, unwrapToolResult },
-        'navigate',
-        {
-          tabId: resolvedTabId,
-          url: liveSheetUrl,
-          openInBackground: true,
-          background: true,
-          active: false,
-        },
-        'custom_web_google_sheets: focus target range before verifying image',
-        45_000
-      ).catch(() => ({}));
-      await sleep(1_200);
-      accessResult = await maybeAllowSheetsExternalDataAccess(resolvedTabId);
+    if (!token.ok) {
+      throw new Error(token.message);
     }
 
-    await sleep(accessResult.clicked ? 2_000 : 1_000);
-    verification = await readRenderedCellState({
-      accessToken: verifyToken.accessToken,
+    const upload = await uploadImageToDrive({
+      accessToken: token.accessToken,
+      filePath: localImagePath,
+      fileName: resolveImageName(rawInput, localImagePath),
+    });
+    imageUrl = upload.imageUrl;
+    driveFileId = upload.fileId;
+    driveWebViewLink = upload.webViewLink;
+    const imageUrlCandidates = [upload.imageUrl, upload.thumbnailLink].filter(Boolean);
+
+    const writableSheetsToken = await resolveGoogleAccessToken({
+      input: rawInput,
+      requiredScopes: SHEETS_WRITE_SCOPES,
+    });
+    if (!writableSheetsToken.ok) {
+      throw new Error(writableSheetsToken.message);
+    }
+
+    const rangeTarget = parseA1RangeTarget(range);
+    if (!rangeTarget) {
+      throw new Error(`insert_image requires an A1-style target cell range. Received: ${range}`);
+    }
+
+    const sheetTarget = await readSheetTargetForRange({
+      accessToken: writableSheetsToken.accessToken,
       spreadsheetId,
       range,
     });
+    const columnWidthPx =
+      resolvePositiveInteger(
+        rawInput.columnWidthPx,
+        rawInput.imageColumnWidthPx,
+        resolveNestedBody(rawInput).columnWidthPx
+      ) ?? DEFAULT_IMAGE_COLUMN_WIDTH_PX;
+    const rowHeightPx =
+      resolvePositiveInteger(
+        rawInput.rowHeightPx,
+        rawInput.imageRowHeightPx,
+        resolveNestedBody(rawInput).rowHeightPx
+      ) ?? DEFAULT_IMAGE_ROW_HEIGHT_PX;
+    const formulaWidthPx = Math.max(
+      32,
+      resolvePositiveInteger(rawInput.imageWidthPx, resolveNestedBody(rawInput).imageWidthPx) ??
+        columnWidthPx - IMAGE_CELL_PADDING_PX
+    );
+    const formulaHeightPx = Math.max(
+      32,
+      resolvePositiveInteger(rawInput.imageHeightPx, resolveNestedBody(rawInput).imageHeightPx) ??
+        rowHeightPx - IMAGE_CELL_PADDING_PX
+    );
 
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      if (
-        !verification.errorMessage ||
-        !/allow access|external url/i.test(verification.errorMessage) ||
-        resolvedTabId === undefined
-      ) {
-        break;
+    await resizeSheetImageCell({
+      accessToken: writableSheetsToken.accessToken,
+      spreadsheetId,
+      sheetId: sheetTarget.sheetId,
+      rowIndex: rangeTarget.rowIndex,
+      columnIndex: rangeTarget.columnIndex,
+      columnWidthPx,
+      rowHeightPx,
+    });
+    const getHandler = GENERATED_ACTION_HANDLERS['sheets.spreadsheets.get'];
+    const getResult = await getHandler({
+      toolId: TOOL_ID,
+      action: 'sheets.spreadsheets.get',
+      input: {
+        action: 'sheets.spreadsheets.get',
+        pathParams: { spreadsheetId },
+      },
+    });
+    const getData = isObjectRecord((getResult as Record<string, unknown>).data)
+      ? ((getResult as Record<string, unknown>).data as Record<string, unknown>)
+      : {};
+    const initialBrowserResult = isObjectRecord(getData.browserResult)
+      ? (getData.browserResult as Record<string, unknown>)
+      : {};
+    const inputPathParams = resolveNestedPathParams(rawInput);
+    const inputQuery = isObjectRecord(rawInput.query) ? rawInput.query : {};
+    const updateHandler = GENERATED_ACTION_HANDLERS['sheets.spreadsheets.values.update'];
+    let updateResult: Record<string, unknown> | null = null;
+    let updateData: Record<string, unknown> = {};
+    let browserResult: Record<string, unknown> = {};
+    let formula = '';
+    let verification = {
+      importFunctionsExternalUrlAccessAllowed: false,
+      formulaValue: '',
+      errorMessage: '',
+    };
+    const verifyToken = await resolveGoogleAccessToken({
+      input: rawInput,
+      requiredScopes: SHEETS_VERIFY_SCOPES,
+    });
+    if (!verifyToken.ok) {
+      throw new Error(verifyToken.message);
+    }
+    let accessResult = { clicked: false, screenshotPath: '' };
+    let lastRenderError = '';
+
+    for (const candidateUrl of imageUrlCandidates) {
+      formula = `=IMAGE("${candidateUrl.replace(/"/g, '""')}",4,${formulaHeightPx},${formulaWidthPx})`;
+      const candidateUpdate = await updateHandler({
+        toolId: TOOL_ID,
+        action: 'sheets.spreadsheets.values.update',
+        input: {
+          ...rawInput,
+          action: 'sheets.spreadsheets.values.update',
+          pathParams: {
+            ...inputPathParams,
+            spreadsheetId,
+            range,
+          },
+          query: {
+            ...inputQuery,
+            valueInputOption: 'USER_ENTERED',
+          },
+          body: {
+            range,
+            majorDimension: 'ROWS',
+            values: [[formula]],
+          },
+        },
+      });
+      updateResult = candidateUpdate as Record<string, unknown>;
+      updateData = isObjectRecord(updateResult.data)
+        ? (updateResult.data as Record<string, unknown>)
+        : {};
+      browserResult = isObjectRecord(updateData.browserResult)
+        ? (updateData.browserResult as Record<string, unknown>)
+        : {};
+      const resolvedTabId = toTabId(browserResult.tabId) ?? toTabId(initialBrowserResult.tabId);
+      const liveSheetUrl = buildRangeFocusedSheetUrl(
+        spreadsheetId,
+        range,
+        pickString(browserResult.url, initialBrowserResult.url)
+      );
+      if (resolvedTabId !== undefined) {
+        await browserCall(
+          { runTool, sleep, unwrapToolResult },
+          'navigate',
+          {
+            tabId: resolvedTabId,
+            url: liveSheetUrl,
+            openInBackground: true,
+            background: true,
+            active: false,
+          },
+          'custom_web_google_sheets: focus target range before verifying image',
+          45_000
+        ).catch(() => ({}));
+        await sleep(1_200);
+        accessResult = await maybeAllowSheetsExternalDataAccess(resolvedTabId);
       }
-      await sleep(1_500);
-      const retryAccessResult = await maybeAllowSheetsExternalDataAccess(resolvedTabId);
-      accessResult = {
-        clicked: accessResult.clicked || retryAccessResult.clicked,
-        screenshotPath: pickString(retryAccessResult.screenshotPath, accessResult.screenshotPath),
-      };
-      await sleep(2_000);
+
+      await sleep(accessResult.clicked ? 2_000 : 1_000);
       verification = await readRenderedCellState({
         accessToken: verifyToken.accessToken,
         spreadsheetId,
         range,
       });
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (
+          !verification.errorMessage ||
+          !/allow access|external url/i.test(verification.errorMessage) ||
+          resolvedTabId === undefined
+        ) {
+          break;
+        }
+        await sleep(1_500);
+        const retryAccessResult = await maybeAllowSheetsExternalDataAccess(resolvedTabId);
+        accessResult = {
+          clicked: accessResult.clicked || retryAccessResult.clicked,
+          screenshotPath: pickString(retryAccessResult.screenshotPath, accessResult.screenshotPath),
+        };
+        await sleep(2_000);
+        verification = await readRenderedCellState({
+          accessToken: verifyToken.accessToken,
+          spreadsheetId,
+          range,
+        });
+      }
+
+      if (verification.formulaValue === formula && !verification.errorMessage) {
+        imageUrl = candidateUrl;
+        break;
+      }
+
+      lastRenderError =
+        verification.errorMessage ||
+        `Google Sheets did not retain the expected image formula in ${range}.`;
     }
 
-    if (verification.formulaValue === formula && !verification.errorMessage) {
-      imageUrl = candidateUrl;
-      break;
+    if (!updateResult) {
+      throw new Error('Google Sheets image insertion did not produce an update result.');
+    }
+    if (verification.formulaValue !== formula) {
+      throw new Error(`Google Sheets did not retain the expected image formula in ${range}.`);
+    }
+    if (verification.errorMessage) {
+      throw new Error(`Google Sheets did not render the image in ${range}: ${lastRenderError}`);
     }
 
-    lastRenderError =
-      verification.errorMessage ||
-      `Google Sheets did not retain the expected image formula in ${range}.`;
-  }
+    const mergedData = {
+      ...updateData,
+      ...(accessResult.clicked ? { externalDataAccessAllowed: true } : {}),
+      ...(accessResult.screenshotPath ? { screenshotPath: accessResult.screenshotPath } : {}),
+      importFunctionsExternalUrlAccessAllowed: verification.importFunctionsExternalUrlAccessAllowed,
+    };
 
-  if (!updateResult) {
-    throw new Error('Google Sheets image insertion did not produce an update result.');
+    return {
+      ...(updateResult as Record<string, unknown>),
+      success: true,
+      appId: APP_ID,
+      data: {
+        ...mergedData,
+        spreadsheetId,
+        range,
+        imageFormula: formula,
+        imageUrl,
+        driveFileId,
+        driveWebViewLink,
+        sourceImagePath: localImagePath,
+        insertionMode: 'image_formula',
+        columnWidthPx,
+        rowHeightPx,
+        imageWidthPx: formulaWidthPx,
+        imageHeightPx: formulaHeightPx,
+      },
+    };
+  } finally {
+    releaseInsertImageLock(lockPath);
   }
-  if (verification.formulaValue !== formula) {
-    throw new Error(`Google Sheets did not retain the expected image formula in ${range}.`);
-  }
-  if (verification.errorMessage) {
-    throw new Error(`Google Sheets did not render the image in ${range}: ${lastRenderError}`);
-  }
-
-  const mergedData = {
-    ...updateData,
-    ...(accessResult.clicked ? { externalDataAccessAllowed: true } : {}),
-    ...(accessResult.screenshotPath ? { screenshotPath: accessResult.screenshotPath } : {}),
-    importFunctionsExternalUrlAccessAllowed: verification.importFunctionsExternalUrlAccessAllowed,
-  };
-
-  return {
-    ...(updateResult as Record<string, unknown>),
-    success: true,
-    appId: APP_ID,
-    data: {
-      ...mergedData,
-      spreadsheetId,
-      range,
-      imageFormula: formula,
-      imageUrl,
-      driveFileId,
-      driveWebViewLink,
-      sourceImagePath: localImagePath,
-      insertionMode: 'image_formula',
-      columnWidthPx,
-      rowHeightPx,
-      imageWidthPx: formulaWidthPx,
-      imageHeightPx: formulaHeightPx,
-    },
-  };
 };
 
 const handleShareSheetAction = async (

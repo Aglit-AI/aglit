@@ -545,11 +545,21 @@ export const runLoginWithGoogleAction = async (
     await sleep(900);
     state = await readGeminiPageState(target, reasonPrefix);
   }
-  if (state.ready || state.signedIn || autoLogin.ready) {
+  if (state.ready) {
     const accountSuffix = autoLogin.selectedEmail ? ` (account ${autoLogin.selectedEmail})` : '';
     return {
       response: `Gemini login is ready${accountSuffix}.`,
       attachments: [],
+      ...targetToResult(target),
+    };
+  }
+
+  if (state.signedIn && !state.hasRetryError) {
+    return {
+      response:
+        'Gemini sign-in completed, but the composer is still loading. Retry send_message in the same tab.',
+      attachments: [],
+      error: 'composer_not_ready',
       ...targetToResult(target),
     };
   }

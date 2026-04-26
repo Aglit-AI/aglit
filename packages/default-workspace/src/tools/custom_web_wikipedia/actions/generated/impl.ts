@@ -2,6 +2,7 @@ import { runTool, sleep, unwrapToolResult } from '../../../web-sdk';
 import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const WIKIPEDIA_BASE_URL = 'https://en.wikipedia.org/wiki/Main_Page';
+const WIKIPEDIA_API_URL = 'https://en.wikipedia.org/w/api.php';
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -55,10 +56,64 @@ export const runToolAction = async (
 ): Promise<GeneratedActionResult> => {
   const action = context.action;
   const query = toNonEmptyString(context.input.query);
-  const targetUrl =
-    action === 'search' && query
-      ? `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(query)}`
-      : WIKIPEDIA_BASE_URL;
+  const useBrowserView = context.input.returnView === true;
+
+  if (action === 'search' && query) {
+    const apiUrl = new URL(WIKIPEDIA_API_URL);
+    apiUrl.searchParams.set('action', 'opensearch');
+    apiUrl.searchParams.set('search', query);
+    apiUrl.searchParams.set('limit', '1');
+    apiUrl.searchParams.set('namespace', '0');
+    apiUrl.searchParams.set('format', 'json');
+    apiUrl.searchParams.set('origin', '*');
+
+    const response = await fetch(apiUrl, {
+      headers: {
+        'user-agent': 'Aglit-AI-Wikipedia-Tool/1.0',
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Wikipedia API request failed with status ${response.status}`);
+    }
+
+    const payload = (await response.json()) as [string, string[]?, string[]?, string[]?];
+    const title = Array.isArray(payload?.[1]) ? toNonEmptyString(payload[1][0]) : undefined;
+    const url = Array.isArray(payload?.[3]) ? toNonEmptyString(payload[3][0]) : undefined;
+
+    const output: GeneratedActionResult = {
+      success: true,
+      action,
+      query,
+      url: url ?? targetUrlForQuery(query),
+      title: title ?? query,
+      appId: 'wikipedia',
+    };
+
+    if (useBrowserView && output.url) {
+      const navResult = await browserCall(
+        'navigate',
+        {
+          openInNewTab: true,
+          openInBackground: true,
+          background: true,
+          active: false,
+          url: output.url,
+        },
+        `${context.toolId}:${action}: navigate`
+      ).catch(() => ({}));
+
+      if (toNonEmptyString(navResult?.capturePath)) output.capturePath = navResult.capturePath;
+      if (toNonEmptyString(navResult?.screenshotPath))
+        output.screenshotPath = navResult.screenshotPath;
+      const resolvedTabId = toTabId(navResult?.tabId);
+      if (resolvedTabId !== undefined) output.tabId = String(resolvedTabId);
+    }
+
+    return output;
+  }
+
+  const targetUrl = action === 'search' && query ? targetUrlForQuery(query) : WIKIPEDIA_BASE_URL;
 
   const waitMsRaw = toFiniteNumber(context.input.waitMs);
   const waitMs =
@@ -121,7 +176,7 @@ export const runToolAction = async (
       : {}),
   };
 
-  if (context.input.returnView === true) {
+  if (useBrowserView) {
     const viewResponse = await runTool({
       toolName: 'p1_desktop',
       args: { action: 'view', appId: resolvedTarget.appId },
@@ -140,3 +195,7 @@ export const runToolAction = async (
 
   return output;
 };
+
+function targetUrlForQuery(query: string): string {
+  return `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(query)}`;
+}

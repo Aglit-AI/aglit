@@ -582,6 +582,12 @@ const ROOT_AGENT_DEFAULT_CUSTOM_WEB_AI_TOOL_IDS: readonly ToolId[] = [
   'custom_web_claude',
   'custom_web_grok',
 ];
+const ROOT_AGENT_DEFAULT_CUSTOM_WORKFLOW_TOOL_IDS: readonly ToolId[] = [
+  'custom_web_github',
+  'custom_web_vercel',
+  'custom_web_reddit',
+  'custom_web_linear',
+];
 
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
 const rootAgentToolSet = new Set<ToolId>(
@@ -596,6 +602,9 @@ for (const toolId of ROOT_AGENT_DEFAULT_CUSTOM_GOOGLE_TOOL_IDS) {
   rootAgentToolSet.add(toolId);
 }
 for (const toolId of ROOT_AGENT_DEFAULT_CUSTOM_WEB_AI_TOOL_IDS) {
+  rootAgentToolSet.add(toolId);
+}
+for (const toolId of ROOT_AGENT_DEFAULT_CUSTOM_WORKFLOW_TOOL_IDS) {
   rootAgentToolSet.add(toolId);
 }
 export const ROOT_AGENT_TOOLS: ToolId[] = Array.from(rootAgentToolSet).sort();

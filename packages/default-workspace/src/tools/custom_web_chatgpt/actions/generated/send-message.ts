@@ -1573,6 +1573,28 @@ export const runSendMessageAction = async (
       !imageCreatedIndicator ||
       assistantTextLooksInProgress(extracted.response) ||
       (uploaded.length > 0 && !extracted.response);
+    if (!pending && imageCreatedIndicator) {
+      const responseSettled = true;
+      const completedAssistantText = resolveCompletedAssistantText(
+        {
+          response: extracted.response,
+          responseSettled,
+        },
+        { requireSettled: false }
+      );
+      return {
+        success: true,
+        prompt,
+        response:
+          (uploaded.length > 0 ? `Uploaded ${uploaded.length} file(s). ` : '') +
+          (completedAssistantText ||
+            'ChatGPT media generation completed and is visibly present in the conversation.'),
+        ...toAssetFields([]),
+        responseSettled,
+        ...(completedAssistantText ? { assistantText: completedAssistantText } : {}),
+        ...targetToResult(target),
+      };
+    }
     return {
       success: false,
       prompt,
