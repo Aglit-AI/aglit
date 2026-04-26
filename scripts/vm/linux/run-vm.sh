@@ -41,7 +41,6 @@ except ValueError:
     start=0
 def try_port(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(('127.0.0.1', port))
         except OSError:
@@ -62,29 +61,43 @@ print(0)
 PY
 }
 
-auto_assign_port() {
-  local raw="$1"
-  local fallback="$2"
+resolve_port() {
+  local label="$1"
+  local raw="$2"
+  local preferred="$3"
   if [[ -z "${raw}" ]]; then
     echo ""
     return
   fi
-  local hint="${fallback}"
   if [[ "${raw}" != "auto" ]]; then
-    hint="${raw}"
-  fi
-  local chosen
-  chosen="$(find_free_port "${hint}")"
-  if [[ -z "${chosen}" || "${chosen}" == "0" ]]; then
-    echo "⚠️  Port auto-assignment failed for hint ${hint}; falling back to ${fallback}" >&2
-    echo "${fallback}"
-  else
+    local chosen
+    chosen="$(find_free_port "${raw}")"
+    if [[ -z "${chosen}" || "${chosen}" == "0" || "${chosen}" != "${raw}" ]]; then
+      echo "Requested ${label} port ${raw} is unavailable." >&2
+      exit 1
+    fi
     echo "${chosen}"
+    return
   fi
+  local chosen=""
+  if [[ -n "${preferred}" ]]; then
+    chosen="$(find_free_port "${preferred}")"
+  fi
+  if [[ -z "${chosen}" || "${chosen}" == "0" ]]; then
+    chosen="$(find_free_port 0)"
+  fi
+  if [[ -z "${chosen}" || "${chosen}" == "0" ]]; then
+    echo "Could not automatically find a free ${label} port." >&2
+    exit 1
+  fi
+  if [[ -n "${preferred}" && "${chosen}" != "${preferred}" ]]; then
+    echo "Preferred ${label} port ${preferred} was unavailable; selected ${chosen} instead." >&2
+  fi
+  echo "${chosen}"
 }
 
-SSH_PORT="$(auto_assign_port "${RAW_SSH_PORT}" 2222)"
-VNC_PORT="$(auto_assign_port "${RAW_VNC_PORT}" 5905)"
+SSH_PORT="$(resolve_port "SSH" "${RAW_SSH_PORT}" 2222)"
+VNC_PORT="$(resolve_port "VNC" "${RAW_VNC_PORT}" 5905)"
 if [[ "${RAW_SSH_PORT}" == "auto" && -n "${SSH_PORT}" ]]; then
   echo "Selected SSH port ${SSH_PORT}"
 fi

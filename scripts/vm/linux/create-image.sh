@@ -68,7 +68,7 @@ if [[ -f "${DISK_PATH}" ]]; then
   echo "Disk ${DISK_PATH} already exists. Delete it if you want a clean slate."
 else
   echo "Creating writable QCOW2 disk at ${DISK_PATH}"
-  qemu-img create -f qcow2 -b "${BASE_IMAGE_PATH}" "${DISK_PATH}" 40G
+  qemu-img create -f qcow2 -F qcow2 -b "${BASE_IMAGE_PATH}" "${DISK_PATH}" 40G
 fi
 
 echo "Generating cloud-init seed ISO..."
