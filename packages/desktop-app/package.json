@@ -65,6 +65,7 @@
     "postinstall": "node scripts/run-electron-builder-install-app-deps.js && node scripts/setup-vision-assets.js && node scripts/fix-node-pty-debug.js && pnpm run patch:gradient-string && pnpm run patch:gemini-cli-core",
     "package": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --win --linux\"",
+    "package:linux": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --linux AppImage\"",
     "package:fast": "pnpm run quick-bundle",
     "package:dev": "pnpm run clean:dist && pnpm run build:ui && pnpm run build:api && APPLE_SKIP_NOTARIZE=1 node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac dmg",
     "test:packaged": "open \"../../release/mac-arm64/Aglit AI.app\"",

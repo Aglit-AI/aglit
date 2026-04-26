@@ -11,7 +11,10 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { validateDistAssets } = require('./validate-dist-assets');
 const { validateMainFile } = require('./validate-electron-main-bundle');
-const { collectProviderRuntimeDependencyClosure } = require('./utils/provider-runtime-deps');
+const {
+  collectProviderRuntimeDependencyClosure,
+  isOptionalDependencyRelevantForTarget,
+} = require('./utils/provider-runtime-deps');
 
 const timerStarts = new Map();
 const ts = () => new Date().toISOString();
@@ -104,6 +107,11 @@ module.exports = async function beforePack(context) {
   const projectRoot = path.join(__dirname, '..', '..', '..');
   const nodePtyLicense = path.join(projectRoot, 'node_modules', 'node-pty', 'LICENSE');
   const packageNodeModules = path.join(__dirname, '..', 'node_modules');
+  pruneNonTargetProviderVariants({
+    packageNodeModules,
+    targetPlatform: context.electronPlatformName,
+    targetArch: process.arch,
+  });
 
   if (fs.existsSync(nodePtyLicense)) {
     // Ensure node_modules/node-pty exists in package directory
@@ -480,6 +488,62 @@ function ensureLocalPackageFromRoot({ projectRoot, packageNodeModules, packageNa
     errorOnExist: false,
   });
   log(`  Copied ${packageName}`);
+}
+
+function pruneNonTargetProviderVariants({ packageNodeModules, targetPlatform, targetArch }) {
+  const candidatePackages = [
+    '@anthropic-ai/claude-code-darwin-arm64',
+    '@anthropic-ai/claude-code-darwin-x64',
+    '@anthropic-ai/claude-code-linux-arm64',
+    '@anthropic-ai/claude-code-linux-x64',
+    '@anthropic-ai/claude-code-linux-arm64-musl',
+    '@anthropic-ai/claude-code-linux-x64-musl',
+    '@anthropic-ai/claude-code-win32-arm64',
+    '@anthropic-ai/claude-code-win32-x64',
+    '@github/copilot-darwin-arm64',
+    '@github/copilot-darwin-x64',
+    '@github/copilot-linux-arm64',
+    '@github/copilot-linux-x64',
+    '@github/copilot-win32-arm64',
+    '@github/copilot-win32-x64',
+    '@openai/codex-darwin-arm64',
+    '@openai/codex-darwin-x64',
+    '@openai/codex-linux-arm64',
+    '@openai/codex-linux-x64',
+    '@openai/codex-win32-arm64',
+    '@openai/codex-win32-x64',
+    '@lydell/node-pty-darwin-arm64',
+    '@lydell/node-pty-darwin-x64',
+    '@lydell/node-pty-linux-arm64',
+    '@lydell/node-pty-linux-x64',
+    '@lydell/node-pty-win32-arm64',
+    '@lydell/node-pty-win32-x64',
+    '@teddyzhu/clipboard-darwin-arm64',
+    '@teddyzhu/clipboard-darwin-x64',
+    '@teddyzhu/clipboard-linux-arm64-gnu',
+    '@teddyzhu/clipboard-linux-x64-gnu',
+    '@teddyzhu/clipboard-win32-arm64-msvc',
+    '@teddyzhu/clipboard-win32-x64-msvc',
+  ];
+
+  for (const packageName of candidatePackages) {
+    if (
+      isOptionalDependencyRelevantForTarget(packageName, {
+        targetPlatform,
+        targetArch,
+      })
+    ) {
+      continue;
+    }
+
+    const packagePath = path.join(packageNodeModules, ...packageName.split('/'));
+    if (!fs.existsSync(packagePath)) {
+      continue;
+    }
+
+    fs.rmSync(packagePath, { recursive: true, force: true });
+    log(`  Pruned non-target runtime package ${packageName}`);
+  }
 }
 
 function readPackageIdentity(packageDir) {

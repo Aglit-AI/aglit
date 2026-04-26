@@ -1832,7 +1832,6 @@ import {
   setupCSRFMiddleware,
   startRemoteAccessServer,
   startRemoteWebhookServer,
-  StorageManager,
   StreamStateRepository,
   SubscriptionService,
   SystemSettingsService,
@@ -1846,6 +1845,7 @@ import {
   WarmSessionManager,
   WindowRecordingService,
 } from '../api/src';
+import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
 import { startActionToolsBundleAutoUpdateJob } from '../api/src/services/tool/action-tools-bundle-auto-update-service';
@@ -3635,6 +3635,39 @@ const syncMacDemoMode = async (overrides?: {
   return { ...enterResult, enabled: macDemoModeEnabled };
 };
 
+const STARTUP_DEMO_MODE_TIMEOUT_MS = 2000;
+
+const syncMacDemoModeForStartup = async (): Promise<{
+  success: boolean;
+  hidden: boolean;
+  enabled: boolean;
+  error?: string;
+}> => {
+  appendStartupProfile('demoModeSync_start');
+  const timeoutResult = await Promise.race([
+    syncMacDemoMode(),
+    new Promise<{ success: boolean; hidden: boolean; enabled: boolean; error: string }>(resolve => {
+      setTimeout(() => {
+        resolve({
+          success: false,
+          hidden: false,
+          enabled: false,
+          error: `Startup demo mode sync timed out after ${STARTUP_DEMO_MODE_TIMEOUT_MS}ms`,
+        });
+      }, STARTUP_DEMO_MODE_TIMEOUT_MS);
+    }),
+  ]);
+  appendStartupProfile('demoModeSync_end', {
+    success: timeoutResult.success,
+    hidden: timeoutResult.hidden,
+    enabled: timeoutResult.enabled,
+    timedOut:
+      timeoutResult.error ===
+      `Startup demo mode sync timed out after ${STARTUP_DEMO_MODE_TIMEOUT_MS}ms`,
+  });
+  return timeoutResult;
+};
+
 const trackEscapeForceQuitSequence = (input: any): void => {
   const inputType = String(input?.type ?? '').toLowerCase();
   if (inputType !== 'keydown') {
@@ -5210,7 +5243,7 @@ let remoteWebhookHttpServer: any = null;
 let electronBridgeServer: any = null;
 let sessionAssetProtocolRegistered = false;
 
-function registerSessionAssetProtocol(storageManager: StorageManager): void {
+function registerSessionAssetProtocol(storageManager: FileStorageManager): void {
   if (sessionAssetProtocolRegistered || !protocol) {
     return;
   }
@@ -5334,7 +5367,7 @@ async function initializeServices() {
       console.log('🚀 Starting MCP Service immediately...');
 
       // Create and register StorageManager first (required by all other services)
-      const storageManager = new StorageManager();
+      const storageManager = new FileStorageManager();
       container.registerInstance('StorageManager', storageManager);
 
       // Also register as StorageInterface for services that expect the interface
@@ -5342,6 +5375,23 @@ async function initializeServices() {
 
       // Register same instance as FileStorageManager for services that specifically need it
       container.registerInstance('FileStorageManager', storageManager);
+      console.log('🧪 [Startup] StorageManager runtime:', {
+        ctor: storageManager?.constructor?.name,
+        hasGet: typeof (storageManager as any)?.get,
+        hasPut: typeof (storageManager as any)?.put,
+        hasDelete: typeof (storageManager as any)?.delete,
+        protoKeys: Object.getOwnPropertyNames(Object.getPrototypeOf(storageManager ?? {})),
+      });
+      fs.appendFileSync(
+        '/tmp/aglit-storage-debug.log',
+        `${new Date().toISOString()} [startup] ${JSON.stringify({
+          ctor: storageManager?.constructor?.name,
+          hasGet: typeof (storageManager as any)?.get,
+          hasPut: typeof (storageManager as any)?.put,
+          hasDelete: typeof (storageManager as any)?.delete,
+          protoKeys: Object.getOwnPropertyNames(Object.getPrototypeOf(storageManager ?? {})),
+        })}\n`
+      );
       console.log('✅ StorageManager, StorageInterface, and FileStorageManager registered');
 
       registerSessionAssetProtocol(storageManager);
@@ -5520,6 +5570,7 @@ async function initializeServices() {
       // Initialize AgentManagementService first (needed by tool providers)
       const agentMgmtStart = Date.now();
       const agentManagementService = new AgentManagementService(
+        null as any,
         null as any,
         storageManager,
         toolApprovalService,
@@ -7935,7 +7986,6 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING,
     false
   );
-
   if (
     process.platform === 'darwin' &&
     !isMacDemoModeHidden() &&
@@ -8877,7 +8927,7 @@ if (shouldStartElectronApp) {
       }
       servicesInitialized = true;
 
-      const demoModeState = await syncMacDemoMode();
+      const demoModeState = await syncMacDemoModeForStartup();
       if (!demoModeState.success) {
         console.warn('⚠️ [DemoMode] Failed to apply startup Demo Mode state:', demoModeState.error);
       }

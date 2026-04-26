@@ -287,8 +287,18 @@ package_update: true
 packages:
   - xvfb
   - x11vnc
-  - openbox
+  - xfce4
+  - xfce4-goodies
+  - xfce4-terminal
+  - plank
   - dbus-x11
+  - libgtk-3-0
+  - libnss3
+  - libxss1
+  - libasound2t64
+  - libgbm1
+  - libnotify4
+  - libxtst6
   - wmctrl
   - xdotool
   - scrot
@@ -298,18 +308,6 @@ packages:
 mounts:
   - [aglit_runtime, /mnt/aglit-runtime, "9p", "trans=virtio,version=9p2000.L,ro", "0", "0"]
 write_files:
-  - path: /usr/local/bin/install-google-chrome.sh
-    permissions: '0755'
-    content: |
-      #!/usr/bin/env bash
-      set -euo pipefail
-      if command -v google-chrome >/dev/null 2>&1; then
-        exit 0
-      fi
-      rm -f /tmp/google-chrome.deb
-      wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-      apt-get update
-      DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/google-chrome.deb
   - path: /usr/local/bin/install-nodejs-22.sh
     permissions: '0755'
     content: |
@@ -323,31 +321,143 @@ write_files:
       fi
       curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
       apt-get install -y nodejs
+  - path: /usr/local/bin/install-aglit-desktop-app.sh
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      export HOME=/home/aglit
+      export SHELL_ROOT=/home/aglit/.local/aglit-ai-shell
+      if [ -x "$SHELL_ROOT/node_modules/.bin/electron" ]; then
+        exit 0
+      fi
+      rm -rf "$SHELL_ROOT"
+      mkdir -p "$SHELL_ROOT"
+      cat >"$SHELL_ROOT/package.json" <<'JSON'
+      {
+        "name": "aglit-ai-linux-shell",
+        "private": true,
+        "version": "5.0.63",
+        "description": "Aglit AI Linux desktop shell",
+        "main": "main.js"
+      }
+      JSON
+      cat >"$SHELL_ROOT/main.js" <<'NODE'
+      const { app, BrowserWindow } = require('electron');
+      const path = require('path');
+
+      const visibleUrl = process.env.AGLIT_DESKTOP_APP_URL || 'http://127.0.0.1:49118/';
+      const hostUrl =
+        process.env.AGLIT_LOCAL_REMOTE_DESKTOP_HOST_URL ||
+        'http://127.0.0.1:49118/host-remote-desktop';
+      const iconPath = '/mnt/aglit-runtime/assets/icons/linux-icon.png';
+
+      let mainWindow = null;
+      let hostWindow = null;
+
+      app.commandLine.appendSwitch('no-sandbox');
+      app.commandLine.appendSwitch('disable-dev-shm-usage');
+
+      function createMainWindow() {
+        mainWindow = new BrowserWindow({
+          width: 1440,
+          height: 920,
+          minWidth: 1100,
+          minHeight: 720,
+          backgroundColor: '#0f172a',
+          autoHideMenuBar: true,
+          title: 'Aglit AI',
+          icon: iconPath,
+          webPreferences: {
+            contextIsolation: true,
+            sandbox: false,
+          },
+        });
+        void mainWindow.loadURL(visibleUrl);
+      }
+
+      function createHostWindow() {
+        hostWindow = new BrowserWindow({
+          width: 1280,
+          height: 800,
+          show: false,
+          backgroundColor: '#020617',
+          title: 'Aglit AI Host',
+          webPreferences: {
+            contextIsolation: true,
+            sandbox: false,
+          },
+        });
+        void hostWindow.loadURL(hostUrl);
+      }
+
+      app.whenReady().then(() => {
+        createMainWindow();
+        createHostWindow();
+      });
+
+      app.on('window-all-closed', () => {
+        if (process.platform !== 'darwin') {
+          app.quit();
+        }
+      });
+
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) {
+          createMainWindow();
+          createHostWindow();
+        }
+      });
+      NODE
+      cd "$SHELL_ROOT"
+      npm install --no-fund --no-audit --omit=dev electron@30.0.9
+      if [ -f "$SHELL_ROOT/node_modules/electron/dist/chrome-sandbox" ]; then
+        chown root:root "$SHELL_ROOT/node_modules/electron/dist/chrome-sandbox"
+        chmod 4755 "$SHELL_ROOT/node_modules/electron/dist/chrome-sandbox"
+      fi
   - path: /usr/local/bin/start-aglit-openbox.sh
     permissions: '0755'
     content: |
       #!/usr/bin/env bash
+      set -euo pipefail
       export DISPLAY=:0
       export HOME=/home/aglit
       cd /home/aglit
-      exec dbus-run-session openbox-session
-  - path: /usr/local/bin/start-aglit-chrome.sh
+      mkdir -p /home/aglit/.config/autostart
+      cat >/home/aglit/.config/autostart/plank.desktop <<'DESKTOP'
+      [Desktop Entry]
+      Type=Application
+      Name=Plank
+      Exec=plank
+      X-GNOME-Autostart-enabled=true
+      NoDisplay=false
+      DESKTOP
+      cat >/home/aglit/.config/autostart/aglit-ai.desktop <<'DESKTOP'
+      [Desktop Entry]
+      Type=Application
+      Name=Aglit AI
+      Exec=/usr/local/bin/start-aglit-desktop-app.sh
+      Icon=/mnt/aglit-runtime/assets/icons/linux-icon.png
+      Terminal=false
+      Categories=Development;Utility;
+      StartupNotify=true
+      X-GNOME-Autostart-enabled=true
+      NoDisplay=false
+      DESKTOP
+      chown -R aglit:aglit /home/aglit/.config
+      exec dbus-run-session startxfce4
+  - path: /usr/local/bin/start-aglit-desktop-app.sh
     permissions: '0755'
     content: |
       #!/usr/bin/env bash
+      set -euo pipefail
       export DISPLAY=:0
       export HOME=/home/aglit
-      mkdir -p /home/aglit/.config/google-chrome
-      exec /usr/bin/google-chrome \
-        --no-sandbox \
-        --disable-dev-shm-usage \
-        --disable-gpu \
-        --no-first-run \
-        --no-default-browser-check \
-        --disable-session-crashed-bubble \
-        --window-size=1280,800 \
-        --user-data-dir=/home/aglit/.config/google-chrome \
-        https://aglit.aglit.ai/workspaces
+      export ELECTRON_DISABLE_SECURITY_WARNINGS=true
+      export AGLIT_DESKTOP_APP_URL="\${AGLIT_DESKTOP_APP_URL:-http://127.0.0.1:49118/}"
+      export AGLIT_LOCAL_REMOTE_DESKTOP_HOST_URL="\${AGLIT_LOCAL_REMOTE_DESKTOP_HOST_URL:-http://127.0.0.1:49118/host-remote-desktop}"
+      export SHELL_ROOT=/home/aglit/.local/aglit-ai-shell
+      exec "$SHELL_ROOT/node_modules/.bin/electron" "$SHELL_ROOT/main.js"
   - path: /usr/local/bin/start-aglit-remote-runtime.sh
     permissions: '0755'
     content: |
@@ -355,6 +465,8 @@ write_files:
       set -euo pipefail
       export DISPLAY=:0
       export HOME=/home/aglit
+      export NODE_ENV=production
+      export AGLIT_IS_PACKAGED=1
       export REMOTE_ACCESS_SERVER_PORT=49118
       export SERVER_PORT="\${REMOTE_ACCESS_SERVER_PORT}"
       export REMOTE_ACCESS_HOST=0.0.0.0
@@ -398,7 +510,7 @@ write_files:
     permissions: '0644'
     content: |
       [Unit]
-      Description=Aglit Openbox Session
+      Description=Aglit Desktop Session
       After=aglit-xvfb.service network-online.target
       Wants=aglit-xvfb.service network-online.target
 
@@ -429,18 +541,32 @@ write_files:
 
       [Install]
       WantedBy=multi-user.target
-  - path: /etc/systemd/system/aglit-chrome.service
+  - path: /usr/share/applications/aglit-ai.desktop
+    permissions: '0644'
+    content: |
+      [Desktop Entry]
+      Type=Application
+      Name=Aglit AI
+      Comment=Aglit AI Desktop
+      Exec=/usr/local/bin/start-aglit-desktop-app.sh
+      Icon=/mnt/aglit-runtime/assets/icons/linux-icon.png
+      Terminal=false
+      Categories=Development;Utility;
+      StartupNotify=true
+  - path: /etc/systemd/system/aglit-desktop-app.service
     permissions: '0644'
     content: |
       [Unit]
-      Description=Aglit Chrome Session
-      After=aglit-openbox.service network-online.target
-      Wants=aglit-openbox.service network-online.target
+      Description=Aglit AI Desktop App
+      After=aglit-openbox.service aglit-remote-runtime.service network-online.target
+      Wants=aglit-openbox.service aglit-remote-runtime.service network-online.target
 
       [Service]
-      User=root
-      ExecStartPre=/usr/local/bin/install-google-chrome.sh
-      ExecStart=/bin/sh -lc 'exec sudo -u aglit DISPLAY=:0 HOME=/home/aglit /usr/local/bin/start-aglit-chrome.sh'
+      User=aglit
+      Environment=HOME=/home/aglit
+      Environment=DISPLAY=:0
+      ExecStartPre=/usr/local/bin/install-aglit-desktop-app.sh
+      ExecStart=/usr/local/bin/start-aglit-desktop-app.sh
       Restart=always
       RestartSec=5
 
@@ -470,12 +596,13 @@ runcmd:
   - mkdir -p /mnt/aglit-runtime
   - mount -a || true
   - /usr/local/bin/install-nodejs-22.sh
+  - sudo -u aglit /usr/local/bin/install-aglit-desktop-app.sh
   - systemctl daemon-reload
   - systemctl enable --now aglit-xvfb.service
   - systemctl enable --now aglit-openbox.service
   - systemctl enable --now aglit-vnc.service
-  - systemctl enable --now aglit-chrome.service
   - systemctl enable --now aglit-remote-runtime.service
+  - systemctl enable --now aglit-desktop-app.service
 `;
   }
 
@@ -551,7 +678,7 @@ runcmd:
     await this.waitForLocalPort(runtime.sshPort, 180_000);
     await this.runGuestSsh(
       runtime,
-      'cloud-init status --wait >/dev/null && systemctl is-active aglit-xvfb aglit-openbox aglit-vnc aglit-chrome aglit-remote-runtime >/dev/null',
+      'cloud-init status --wait >/dev/null && systemctl is-active aglit-xvfb aglit-openbox aglit-vnc aglit-remote-runtime aglit-desktop-app >/dev/null',
       240_000
     );
     await this.waitForLocalPort(runtime.vncPort, 60_000);

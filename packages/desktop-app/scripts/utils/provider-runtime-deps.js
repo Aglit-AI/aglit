@@ -12,6 +12,87 @@ const DEFAULT_PROVIDER_ENTRY_PACKAGES = [
   'cloudflared',
 ];
 
+function normalizeTargetPlatform(platform) {
+  if (platform === 'mac' || platform === 'macos' || platform === 'osx') {
+    return 'darwin';
+  }
+  return platform;
+}
+
+function normalizeTargetArch(arch) {
+  if (arch === 'aarch64') {
+    return 'arm64';
+  }
+  if (arch === 'amd64') {
+    return 'x64';
+  }
+  return arch;
+}
+
+function parsePlatformVariant(packageName) {
+  const patterns = [
+    {
+      prefix: '@openai/codex-',
+      parse: suffix => {
+        const [platform, arch] = suffix.split('-');
+        return platform && arch ? { platform, arch } : null;
+      },
+    },
+    {
+      prefix: '@github/copilot-',
+      parse: suffix => {
+        const [platform, arch] = suffix.split('-');
+        return platform && arch ? { platform, arch } : null;
+      },
+    },
+    {
+      prefix: '@anthropic-ai/claude-code-',
+      parse: suffix => {
+        const [platform, arch] = suffix.split('-');
+        return platform && arch ? { platform, arch } : null;
+      },
+    },
+    {
+      prefix: '@lydell/node-pty-',
+      parse: suffix => {
+        const [platform, arch] = suffix.split('-');
+        return platform && arch ? { platform, arch } : null;
+      },
+    },
+    {
+      prefix: '@teddyzhu/clipboard-',
+      parse: suffix => {
+        const [platform, arch] = suffix.split('-');
+        return platform && arch ? { platform, arch } : null;
+      },
+    },
+  ];
+
+  for (const pattern of patterns) {
+    if (!packageName.startsWith(pattern.prefix)) {
+      continue;
+    }
+    return pattern.parse(packageName.slice(pattern.prefix.length));
+  }
+
+  return null;
+}
+
+function isOptionalDependencyRelevantForTarget(depName, options = {}) {
+  const targetPlatform = normalizeTargetPlatform(options.targetPlatform || process.platform);
+  const targetArch = normalizeTargetArch(options.targetArch || process.arch);
+  const variant = parsePlatformVariant(depName);
+
+  if (!variant) {
+    return true;
+  }
+
+  return (
+    normalizeTargetPlatform(variant.platform) === targetPlatform &&
+    normalizeTargetArch(variant.arch) === targetArch
+  );
+}
+
 function packageNameToSegments(packageName) {
   return packageName.split('/');
 }
@@ -89,6 +170,8 @@ function resolveInstalledPackageDir({ fromDir, packageName }) {
 function collectProviderRuntimeDependencyClosure({
   nodeModulesRoot,
   entryPackages = DEFAULT_PROVIDER_ENTRY_PACKAGES,
+  targetPlatform = process.platform,
+  targetArch = process.arch,
 }) {
   const queue = [];
   const visitedDirs = new Set();
@@ -177,6 +260,14 @@ function collectProviderRuntimeDependencyClosure({
         ? Object.keys(packageJson.optionalDependencies)
         : [];
     for (const depName of optionalDeps) {
+      if (
+        !isOptionalDependencyRelevantForTarget(depName, {
+          targetPlatform,
+          targetArch,
+        })
+      ) {
+        continue;
+      }
       const resolvedDepDir = resolveInstalledPackageDir({
         fromDir: canonicalDir,
         packageName: depName,
@@ -201,4 +292,5 @@ function collectProviderRuntimeDependencyClosure({
 module.exports = {
   DEFAULT_PROVIDER_ENTRY_PACKAGES,
   collectProviderRuntimeDependencyClosure,
+  isOptionalDependencyRelevantForTarget,
 };
