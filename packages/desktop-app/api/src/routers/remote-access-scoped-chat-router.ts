@@ -552,6 +552,20 @@ const normalizePreviewFramePathForRemote = (
     : trimmed;
 
   if (normalizedSessionAssetInput.startsWith('/session-assets/')) {
+    const legacySessionPathMatch = normalizedSessionAssetInput.match(
+      /^\/session-assets\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
+    );
+    if (legacySessionPathMatch) {
+      const agentId = decodeUriComponentSafe(legacySessionPathMatch[1] ?? '');
+      const sessionId = decodeUriComponentSafe(legacySessionPathMatch[2] ?? '');
+      const normalized = buildSessionAssetPathForRemote(
+        agentId,
+        sessionId,
+        legacySessionPathMatch[3]?.split('/') ?? []
+      );
+      return normalized || undefined;
+    }
+
     try {
       const parsed = new URL(normalizedSessionAssetInput, 'http://aglit.local');
       const match = parsed.pathname.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
@@ -559,6 +573,18 @@ const normalizePreviewFramePathForRemote = (
         const agentId = decodeUriComponentSafe(match[1]);
         const sessionId = decodeUriComponentSafe(match[2]);
         const restOfPath = match[3];
+
+        const workspaceSessionFirst = (() => {
+          const normalizedSessionCandidate = sessionId.toLowerCase();
+          const hasRelativePath = restOfPath.trim().length > 0;
+          const looksLikeWorkspaceSession = WORKSPACE_SESSION_FIRST_SEGMENTS.has(
+            normalizedSessionCandidate
+          );
+          return hasRelativePath && looksLikeWorkspaceSession;
+        })();
+        if (workspaceSessionFirst) {
+          return `/session-assets/${match[1]}/${match[2]}/${match[3]}${parsed.search}`;
+        }
 
         if (restOfPath === 'host-file') {
           const hostFilePath = parsed.searchParams.get('path')?.trim();
@@ -703,6 +729,21 @@ const isWorkspaceTaskAccessible = (
   defaultWorkspaceId: string | undefined
 ): boolean =>
   !scopedWorkspaceId || getTaskWorkspaceId(task, defaultWorkspaceId) === scopedWorkspaceId;
+
+const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
+
+const isInvalidAgentId = (agentId: string): boolean => {
+  const trimmed = agentId.trim();
+  return INVALID_AGENT_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+};
+
+const sanitizeExecutionAgentId = (agentId: unknown): string | null => {
+  if (typeof agentId !== 'string') {
+    return null;
+  }
+  const trimmed = agentId.trim();
+  return trimmed.length > 0 && !isInvalidAgentId(trimmed) ? trimmed : null;
+};
 
 const buildDirectJsonRpcResponse = (
   requestBody: unknown,
@@ -1019,8 +1060,119 @@ const tryHandleDirectWorkspaceTaskToolExecution = async (
   }
 };
 
+type FramePathLookup = {
+  frameAgentId: string;
+  frameSessionId: string;
+  relativeFramePath: string;
+  isWorkspaceSessionFirstShape: boolean;
+};
+
+const WORKSPACE_SESSION_FIRST_SEGMENTS = new Set([
+  'desktop',
+  'app',
+  'apps',
+  'browsers',
+  'live-streams',
+]);
+
+const looksLikeWorkspaceSessionFirstFramePath = (
+  candidateSessionOrAgent: string,
+  relativeFramePath: string
+): boolean => {
+  const normalizedCandidate = candidateSessionOrAgent.trim().toLowerCase();
+  if (!WORKSPACE_SESSION_FIRST_SEGMENTS.has(normalizedCandidate)) {
+    return false;
+  }
+  return relativeFramePath.trim().length > 0;
+};
+
+const parseSessionAssetFramePath = (
+  latestFramePath: string,
+  fallbackAgentId?: string | null
+): FramePathLookup | null => {
+  if (!latestFramePath || latestFramePath.trim().length === 0) {
+    return null;
+  }
+
+  const normalizedPath = latestFramePath.trim();
+  const normalizedPathWithoutQuery = (normalizedPath.split('?')[0] ?? '').trim();
+  const legacyDirectMatch = normalizedPathWithoutQuery.match(
+    /^\/session-assets\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/i
+  );
+  if (legacyDirectMatch) {
+    const frameAgentId = decodeUriComponentSafe(legacyDirectMatch[1] ?? '');
+    const frameSessionId = decodeUriComponentSafe(legacyDirectMatch[2] ?? '');
+    const relativeFramePath = legacyDirectMatch[3] ?? '';
+    if (frameAgentId && frameSessionId && relativeFramePath) {
+      return {
+        frameAgentId,
+        frameSessionId,
+        relativeFramePath,
+        isWorkspaceSessionFirstShape: false,
+      };
+    }
+  }
+
+  const directMatch = normalizedPathWithoutQuery.match(
+    /^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/i
+  );
+  if (directMatch) {
+    const frameAgentId = decodeUriComponentSafe(directMatch[1]);
+    const frameSessionId = decodeUriComponentSafe(directMatch[2]);
+    const relativeFramePath = directMatch[3] ?? '';
+    if (!frameAgentId || !frameSessionId || !relativeFramePath) {
+      return null;
+    }
+    if (looksLikeWorkspaceSessionFirstFramePath(frameSessionId, relativeFramePath)) {
+      if (!fallbackAgentId) {
+        return null;
+      }
+
+      return {
+        frameAgentId: fallbackAgentId,
+        frameSessionId: frameAgentId,
+        relativeFramePath: `${frameSessionId}/${relativeFramePath}`,
+        isWorkspaceSessionFirstShape: true,
+      };
+    }
+
+    return {
+      frameAgentId,
+      frameSessionId,
+      relativeFramePath,
+      isWorkspaceSessionFirstShape: false,
+    };
+  }
+
+  if (!fallbackAgentId) {
+    return null;
+  }
+
+  // Workspace clients can emit session-first session-assets paths while resolving
+  // agent id from session context.
+  const workspaceMatch = normalizedPathWithoutQuery.match(/^\/session-assets\/([^/]+)\/(.+)$/i);
+  if (!workspaceMatch) {
+    return null;
+  }
+
+  const frameSessionId = decodeUriComponentSafe(workspaceMatch[1]);
+  const relativeFramePath = workspaceMatch[2] ?? '';
+  if (!frameSessionId || !relativeFramePath) {
+    return null;
+  }
+
+  return {
+    frameAgentId: fallbackAgentId,
+    frameSessionId,
+    relativeFramePath,
+    isWorkspaceSessionFirstShape: true,
+  };
+};
+
 export const __testOnly__ = {
   tryHandleDirectWorkspaceTaskToolExecution,
+  parseSessionAssetFramePath,
+  normalizePreviewFramePathForRemote,
 };
 
 const getSessionOwnerToken = (req: RemoteAccessRequest): string | null => {
@@ -1483,6 +1635,39 @@ const resolvePublicEmailAccess = async (
   };
 };
 
+const loadChatResourcesWithTimeout = async (
+  agentId: string,
+  timeoutMs = 2_000
+): Promise<{ chatConfig: RemoteAccessChatConfig | null; fullAgentConfig: unknown }> => {
+  const timeoutPromise = new Promise<{ chatConfig: null; fullAgentConfig: { id: string } }>(
+    resolve => {
+      const timer = setTimeout(() => {
+        resolve({
+          chatConfig: null,
+          fullAgentConfig: { id: agentId },
+        });
+      }, timeoutMs);
+      timer.unref?.();
+    }
+  );
+
+  try {
+    return await Promise.race([
+      RemoteAccessChatPageService.loadChatResources(agentId),
+      timeoutPromise,
+    ]);
+  } catch (error) {
+    console.warn('[PublicChat] Falling back to minimal chat resources after load failure', {
+      agentId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return {
+      chatConfig: null,
+      fullAgentConfig: { id: agentId },
+    };
+  }
+};
+
 const readTrimmedQueryString = (value: unknown): string | undefined => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
@@ -1735,38 +1920,17 @@ const ensurePublicRouteAuth = async (
   const host = req.get('Host') ?? undefined;
   const expectedReferenceId = extractExpectedAglitReferenceId(req, requestBody ?? req.body);
   const requestApiKey = readRequestApiKey(req);
-  if (requestApiKey) {
-    const validation = await validatePublicRuntimeApiKey(
-      initialAgentId,
-      requestApiKey,
-      expectedReferenceId
-    );
-    if (!validation.isValid) {
-      res.status(401).json({
-        success: false,
-        error: 'Invalid API key',
-        requiresApiKey: true,
-        authMode: 'api_key',
-      });
-      return null;
-    }
-    return {
-      authMode: 'api_key',
-      apiKey: requestApiKey,
-      authenticatedEmail: null,
-      sessionId: getPublicChatSessionIdFromRequest(req),
-      aglitAccess: validation.aglitAccess ?? null,
-    };
-  }
 
-  const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
-    req,
-    chatConfig,
-    requestBody ?? req.body
-  );
+  const {
+    authMode: initialAuthMode,
+    allowedEmailPatterns,
+    referenceAccess,
+  } = await resolvePublicEmailAccess(req, chatConfig, requestBody ?? req.body);
+  let authMode = initialAuthMode;
+  const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
   const {
     authMode: sessionAuthMode,
-    apiKey,
+    apiKey: initialApiKey,
     authenticatedEmail,
     sessionId,
     keyHint,
@@ -1779,6 +1943,7 @@ const ensurePublicRouteAuth = async (
     referenceAccess?.workspaceId ??
     undefined;
 
+  let apiKey = initialApiKey;
   if (apiKey) {
     console.warn('[PublicChat] Validating session-backed API key', {
       initialAgentId,
@@ -1795,7 +1960,7 @@ const ensurePublicRouteAuth = async (
       apiKey,
       scopedReferenceIdForValidation
     );
-    if (!validation.isValid) {
+    if (!validation.isValid && !(requestApiKey && configuredAuthMode === 'email')) {
       console.warn('[PublicChat] Session-backed API key validation failed', {
         initialAgentId,
         resolvedAgentId,
@@ -1819,14 +1984,30 @@ const ensurePublicRouteAuth = async (
       return null;
     }
 
-    return {
-      authMode: 'api_key',
-      apiKey,
-      authenticatedEmail: null,
-      sessionId,
-      ...(keyHint ? { keyHint } : {}),
-      aglitAccess: validation.aglitAccess ?? sessionAglitAccess ?? referenceAccess ?? null,
-    };
+    if (!validation.isValid && requestApiKey && configuredAuthMode === 'email') {
+      console.warn('[PublicChat] Invalid API key in request; falling back to email auth', {
+        initialAgentId,
+        resolvedAgentId,
+        expectedReferenceId: expectedReferenceId ?? null,
+        requestPath: req.path,
+        authMode,
+        configuredAuthMode,
+      });
+      req.headers['x-api-key'] = '';
+      apiKey = null;
+      authMode = 'email';
+    }
+
+    if (validation.isValid) {
+      return {
+        authMode: 'api_key',
+        apiKey,
+        authenticatedEmail: null,
+        sessionId,
+        ...(keyHint ? { keyHint } : {}),
+        aglitAccess: validation.aglitAccess ?? sessionAglitAccess ?? referenceAccess ?? null,
+      };
+    }
   }
 
   if (
@@ -2260,7 +2441,7 @@ export function createRemoteAccessScopedChatRouters(
       try {
         const agentId = req.agentId!;
         const remoteAccessService = getRemoteAccessService();
-        const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+        const { chatConfig } = await loadChatResourcesWithTimeout(agentId);
         const host = req.get('Host') ?? undefined;
         const body = req.body as
           | {
@@ -2276,12 +2457,16 @@ export function createRemoteAccessScopedChatRouters(
         const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
         const cryptoEnabled = body?.cryptoEnabled === true;
         const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
-        const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
-          req,
-          chatConfig,
-          body ?? null
-        );
-        if (authMode === 'email' && !apiKey) {
+        const {
+          authMode: resolvedAuthMode,
+          allowedEmailPatterns,
+          referenceAccess,
+        } = await resolvePublicEmailAccess(req, chatConfig, body ?? null);
+        const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
+        let authMode = resolvedAuthMode;
+        const requestedApiKey = apiKey;
+
+        const runEmailAuthFlow = async () => {
           const trustedOAuthEmail = getTrustedOAuthEmail(req);
           if (
             trustedOAuthEmail &&
@@ -2384,9 +2569,16 @@ export function createRemoteAccessScopedChatRouters(
             authenticatedEmail: normalizedEmail,
             aglitAccess: referenceAccess,
           });
+        };
+        if (authMode === 'email' && !apiKey) {
+          return runEmailAuthFlow();
         }
 
         if (!apiKey) {
+          if (configuredAuthMode === 'email') {
+            authMode = 'email';
+            return runEmailAuthFlow();
+          }
           return res.status(400).json({
             error: 'api_key_required',
             message: 'API key is required',
@@ -2397,6 +2589,23 @@ export function createRemoteAccessScopedChatRouters(
 
         const validation = await validatePublicRuntimeApiKey(agentId, apiKey, expectedReferenceId);
         if (!validation.isValid) {
+          if (
+            requestedApiKey &&
+            (configuredAuthMode === 'email' || allowedEmailPatterns.length > 0)
+          ) {
+            console.warn(
+              '[PublicChat] Invalid API key in POST /chats/auth; falling back to email auth',
+              {
+                agentId,
+                configuredAuthMode,
+                allowedEmailPatternsCount: allowedEmailPatterns.length,
+                expectedReferenceId: expectedReferenceId ?? null,
+                requestApiKeyLength: requestedApiKey.length,
+              }
+            );
+            authMode = 'email';
+            return runEmailAuthFlow();
+          }
           return res.status(401).json({
             error: 'invalid_api_key',
             message: 'Invalid API key',
@@ -2457,12 +2666,15 @@ export function createRemoteAccessScopedChatRouters(
         }
         const agentId = req.agentId!;
         const remoteAccessService = getRemoteAccessService();
-        const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+        const { chatConfig } = await loadChatResourcesWithTimeout(agentId);
         const host = req.get('Host') ?? undefined;
-        const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
-          req,
-          chatConfig
-        );
+        const {
+          authMode: initialAuthMode,
+          allowedEmailPatterns,
+          referenceAccess,
+        } = await resolvePublicEmailAccess(req, chatConfig);
+        let authMode = initialAuthMode;
+        const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
         const maybeAttachRequestedSessionOwnerToken = async (
           payload: Record<string, unknown>,
           auth: PublicRouteAuthResult
@@ -2522,6 +2734,10 @@ export function createRemoteAccessScopedChatRouters(
                 }
               );
               return res.json(payload);
+            }
+
+            if (configuredAuthMode === 'email') {
+              authMode = 'email';
             }
           }
 
@@ -2947,7 +3163,7 @@ export function createRemoteAccessScopedChatRouters(
         const requestHasApiKey = Boolean(readRequestApiKey(req));
         const chatConfig = requestHasApiKey
           ? null
-          : (await RemoteAccessChatPageService.loadChatResources(agentId)).chatConfig;
+          : (await loadChatResourcesWithTimeout(agentId)).chatConfig;
         const expectedReferenceId = extractExpectedAglitReferenceId(req, req.body);
         const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
         if (!authResult) {
@@ -4157,6 +4373,14 @@ export function createRemoteAccessScopedChatRouters(
           });
         }
 
+        if (isInvalidAgentId(agentId)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid agent ID',
+            code: 'INVALID_AGENT_ID',
+          });
+        }
+
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
         const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
         if (!authResult) {
@@ -4177,6 +4401,22 @@ export function createRemoteAccessScopedChatRouters(
         const existingArgs = asRecord(paramsRecord?.arguments);
         const topLevelContext = requestBodyRecord ? asRecord(requestBodyRecord.context) : null;
         const paramsContext = asRecord(paramsRecord?.context);
+        if (existingArgs) {
+          const argsExecutionContext = asRecord(existingArgs.executionContext);
+          const sanitizedArgsAgentId = sanitizeExecutionAgentId(existingArgs.agentId);
+          if (!sanitizedArgsAgentId) {
+            existingArgs.agentId = executionAgentId;
+          }
+          if (argsExecutionContext) {
+            const sanitizedExecutionContextAgentId = sanitizeExecutionAgentId(
+              argsExecutionContext.agentId
+            );
+            if (!sanitizedExecutionContextAgentId) {
+              argsExecutionContext.agentId = executionAgentId;
+              existingArgs.executionContext = argsExecutionContext;
+            }
+          }
+        }
         const expectedReferenceId = extractExpectedAglitReferenceId(req, requestBody);
         const requestedReferenceId =
           getTrimmedQueryParam(req, 'workspaceId') ||
@@ -4718,53 +4958,221 @@ export function createRemoteAccessScopedChatRouters(
           const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
           const liveStreamControllerService = container.resolve(LiveStreamControllerService);
           const storageManager = getStorageManager();
-          const localState = liveStreamControllerService.getStreamState(
+          let localState = liveStreamControllerService.getStreamState(
             resolvedAgentId ?? agentId,
             trimmedSessionId
           );
-          const snapshot =
+          let snapshot =
             localState && typeof localState === 'object'
               ? (localState[trimmedStreamId] as Record<string, unknown> | undefined)
               : undefined;
-          const frames = Array.isArray(snapshot?.frames)
+          let frames = Array.isArray(snapshot?.frames)
             ? (snapshot?.frames as Array<Record<string, unknown>>)
             : [];
-          const latestFrame =
-            [...frames]
-              .reverse()
-              .find(frame => typeof frame?.path === 'string' && frame.path.trim().length > 0) ??
-            null;
-          const latestFramePath =
-            latestFrame && typeof latestFrame.path === 'string' ? latestFrame.path.trim() : '';
 
-          const match = latestFramePath.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/i);
-          if (!match) {
+          // For desktop streams using WebRTC transport, we may temporarily have zero
+          // persisted frame snapshots. Capture one on-demand fallback frame so
+          // frame-based recovery can still work when WebRTC handshake is unstable.
+          if (frames.length === 0) {
+            const displayMatch = trimmedStreamId.match(/^display-(\d+)$/i);
+            if (displayMatch) {
+              const desktopService = container.resolve(DesktopService);
+              const displayId = displayMatch[1];
+              try {
+                await Promise.race([
+                  desktopService.captureDesktopFrame({
+                    agentId: resolvedAgentId ?? agentId,
+                    sessionId: trimmedSessionId,
+                    streamId: trimmedStreamId,
+                    displayId,
+                    label: `Desktop #${displayId}`,
+                    metadata: {
+                      captureSource: 'remote_access_frame_fallback',
+                    },
+                  }),
+                  new Promise((_, reject) =>
+                    setTimeout(() => reject(new Error('capture_frame_timeout')), 4000)
+                  ),
+                ]);
+              } catch (captureError) {
+                console.warn('⚠️ [PublicChat] Desktop fallback frame capture skipped', {
+                  sessionId: trimmedSessionId,
+                  streamId: trimmedStreamId,
+                  displayId,
+                  reason:
+                    captureError instanceof Error ? captureError.message : String(captureError),
+                });
+              }
+
+              localState = liveStreamControllerService.getStreamState(
+                resolvedAgentId ?? agentId,
+                trimmedSessionId
+              );
+              snapshot =
+                localState && typeof localState === 'object'
+                  ? (localState[trimmedStreamId] as Record<string, unknown> | undefined)
+                  : undefined;
+              frames = Array.isArray(snapshot?.frames)
+                ? (snapshot?.frames as Array<Record<string, unknown>>)
+                : [];
+            }
+          }
+
+          if (frames.length === 0) {
+            console.warn('⚠️ [PublicChat] No frames available for live stream', {
+              sessionId: trimmedSessionId,
+              streamId: trimmedStreamId,
+              resolvedAgentId: resolvedAgentId ?? agentId,
+            });
             return res.status(404).json({ success: false, error: 'Frame not found' });
           }
 
-          const frameAgentId = decodeUriComponentSafe(match[1]);
-          const frameSessionId = decodeUriComponentSafe(match[2]);
-          const relativeFramePath = match[3] ?? '';
-          if (!frameAgentId || !frameSessionId || !relativeFramePath) {
+          const frameCandidates = [...frames]
+            .reverse()
+            .filter(
+              (frame): frame is Record<string, unknown> =>
+                frame != null && typeof frame.path === 'string' && frame.path.trim().length > 0
+            );
+          let resolvedFramePath: {
+            frameAgentId: string;
+            frameSessionId: string;
+            relativeFramePath: string;
+            isWorkspaceSessionFirstShape: boolean;
+            normalizedFramePath: string;
+            sourceFramePath: string;
+            assetPath: string;
+          } | null = null;
+
+          for (const frameCandidate of frameCandidates) {
+            const candidatePath = String(frameCandidate.path).trim();
+            const normalizedCandidatePath = normalizePreviewFramePathForRemote(
+              candidatePath,
+              resolvedAgentId ?? agentId,
+              trimmedSessionId
+            );
+            if (!normalizedCandidatePath) {
+              continue;
+            }
+
+            const decodedCandidate = parseSessionAssetFramePath(
+              normalizedCandidatePath,
+              resolvedAgentId ?? agentId
+            );
+            if (!decodedCandidate) {
+              continue;
+            }
+
+            const {
+              frameAgentId,
+              frameSessionId,
+              relativeFramePath,
+              isWorkspaceSessionFirstShape,
+            } = decodedCandidate;
+            if (!relativeFramePath || relativeFramePath === frameSessionId) {
+              continue;
+            }
+
+            const candidateSessionIds =
+              frameSessionId === trimmedSessionId
+                ? [frameSessionId]
+                : [frameSessionId, trimmedSessionId];
+            for (const candidateSessionId of candidateSessionIds) {
+              const candidateSessionRoot = storageManager.getFullFilePath(
+                ['agents', frameAgentId, 'sessions', candidateSessionId],
+                { ensureDirectory: false }
+              );
+              const candidateAssetPath = path.resolve(candidateSessionRoot, relativeFramePath);
+              const candidateSessionRootWithSlash = `${candidateSessionRoot}${path.sep}`;
+              if (
+                candidateAssetPath === candidateSessionRoot ||
+                !candidateAssetPath.startsWith(candidateSessionRootWithSlash)
+              ) {
+                continue;
+              }
+
+              try {
+                const stat = await fs.promises.stat(candidateAssetPath);
+                if (!stat.isFile()) {
+                  continue;
+                }
+              } catch {
+                continue;
+              }
+
+              if (candidateSessionId !== frameSessionId) {
+                console.warn('⚠️ [PublicChat] Using fallback session id for frame path', {
+                  requestedSessionId: trimmedSessionId,
+                  sourceSessionId: frameSessionId,
+                  resolvedSessionId: candidateSessionId,
+                  streamId: trimmedStreamId,
+                  sourcePath: candidatePath.slice(0, 180),
+                });
+              }
+
+              resolvedFramePath = {
+                frameAgentId,
+                frameSessionId: candidateSessionId,
+                relativeFramePath,
+                isWorkspaceSessionFirstShape,
+                normalizedFramePath: normalizedCandidatePath,
+                sourceFramePath: candidatePath,
+                assetPath: candidateAssetPath,
+              };
+              break;
+            }
+
+            if (resolvedFramePath) {
+              break;
+            }
+          }
+
+          if (!resolvedFramePath) {
+            console.warn('⚠️ [PublicChat] No resolvable frame candidates found for stream', {
+              sessionId: trimmedSessionId,
+              streamId: trimmedStreamId,
+              frameCandidateCount: frameCandidates.length,
+            });
             return res.status(404).json({ success: false, error: 'Frame not found' });
+          }
+
+          const {
+            frameAgentId,
+            frameSessionId,
+            relativeFramePath,
+            isWorkspaceSessionFirstShape,
+            normalizedFramePath: normalizedLatestFramePath,
+            sourceFramePath: latestFramePath,
+            assetPath,
+          } = resolvedFramePath;
+
+          if (isWorkspaceSessionFirstShape) {
+            console.warn('⚠️ [PublicChat] Session-assets frame path missing agent id', {
+              sessionIdPreview: frameSessionId.slice(0, 8),
+              streamId: trimmedStreamId,
+              frameAgentId,
+              sourcePath: latestFramePath.slice(0, 180),
+            });
           }
 
           const sessionRoot = storageManager.getFullFilePath(
             ['agents', frameAgentId, 'sessions', frameSessionId],
             { ensureDirectory: false }
           );
-          const assetPath = path.resolve(sessionRoot, relativeFramePath);
+          console.debug?.(
+            '🔎 [PublicChat] Resolving live-stream frame asset',
+            JSON.stringify({
+              sessionId: trimmedSessionId,
+              streamId: trimmedStreamId,
+              frameAgentId,
+              frameSessionId,
+              normalizedFramePath: normalizedLatestFramePath.slice(0, 240),
+              sessionRoot,
+              assetPath,
+            })
+          );
+
           if (assetPath === sessionRoot || !assetPath.startsWith(sessionRoot)) {
             return res.status(403).json({ success: false, error: 'Forbidden' });
-          }
-
-          try {
-            const stat = await fs.promises.stat(assetPath);
-            if (!stat.isFile()) {
-              return res.status(404).json({ success: false, error: 'Frame not found' });
-            }
-          } catch {
-            return res.status(404).json({ success: false, error: 'Frame not found' });
           }
 
           res.setHeader('Cache-Control', 'no-store');
@@ -4774,6 +5182,94 @@ export function createRemoteAccessScopedChatRouters(
           return res.status(500).json({
             success: false,
             error: error?.message || 'Failed to fetch live stream frame',
+          });
+        }
+      }
+    )
+  );
+
+  apiRouter.get(
+    '/session-assets/:sessionId/*assetPath',
+    remoteChatSecurity,
+    scopedPublicChatCryptoMiddleware,
+    withMetrics(
+      'GET /session-assets/:sessionId/*assetPath',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId;
+          const { sessionId, assetPath } = req.params ?? {};
+
+          if (!agentId) {
+            return res.status(400).json({
+              success: false,
+              error: 'Agent ID could not be determined from subdomain',
+            });
+          }
+
+          if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+            return res.status(400).json({
+              success: false,
+              error: 'sessionId parameter is required',
+            });
+          }
+
+          if (!assetPath || typeof assetPath !== 'string' || assetPath.trim().length === 0) {
+            return res.status(404).json({ success: false, error: 'Asset not found' });
+          }
+
+          const trimmedSessionId = sessionId.trim();
+          const trimmedAssetPath = assetPath.trim();
+
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
+          if (!authResult) {
+            return;
+          }
+
+          const isWorkspaceRequest =
+            pageScope === 'workspace' ||
+            (typeof req.baseUrl === 'string' &&
+              req.baseUrl.startsWith('/remote-access/workspaces/api'));
+          if (!isWorkspaceRequest && !requireSessionOwnerForScope(req, res, trimmedSessionId)) {
+            return;
+          }
+
+          const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
+          const storageManager = getStorageManager();
+          const sessionRoot = storageManager.getFullFilePath(
+            ['agents', resolvedAgentId ?? agentId, 'sessions', trimmedSessionId],
+            { ensureDirectory: false }
+          );
+          const assetFilePath = path.resolve(sessionRoot, trimmedAssetPath);
+          if (assetFilePath === sessionRoot) {
+            return res.status(404).json({ success: false, error: 'Asset not found' });
+          }
+
+          const relativeAssetPath = path.relative(sessionRoot, assetFilePath);
+          if (
+            relativeAssetPath.startsWith('..') ||
+            path.isAbsolute(relativeAssetPath) ||
+            relativeAssetPath === ''
+          ) {
+            return res.status(403).json({ success: false, error: 'Forbidden' });
+          }
+
+          try {
+            const stat = await fs.promises.stat(assetFilePath);
+            if (!stat.isFile()) {
+              return res.status(404).json({ success: false, error: 'Asset not found' });
+            }
+          } catch (error) {
+            return res.status(404).json({ success: false, error: 'Asset not found' });
+          }
+
+          res.setHeader('Cache-Control', 'no-store');
+          return res.sendFile(assetFilePath);
+        } catch (error: any) {
+          console.error('❌ [PublicChat] Failed to serve session asset:', error);
+          return res.status(500).json({
+            success: false,
+            error: error?.message || 'Failed to fetch session asset',
           });
         }
       }

@@ -30,6 +30,7 @@ const DEFAULT_WINDOW_CAPTURE_WIDTH = 1440;
 const DEFAULT_WINDOW_CAPTURE_HEIGHT = 900;
 const MAX_WINDOW_CAPTURE_DIMENSION = 4096;
 const SCREENSHOT_SESSION_IDLE_MS = 5_000; // Release keep-alive screenshot sessions 5s after last use
+const STREAM_HELPER_RESTART_COOLDOWN_MS = 15_000;
 const AGLIT_APP_ID = 'ai.aglit.desktop';
 const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
 const ELECTRON_DEV_APP_ID = 'com.github.electron';
@@ -295,6 +296,8 @@ export class WindowRecordingService {
 
   private getSourcesQueue: Promise<any> = Promise.resolve();
   private screenCaptureKitWorker: ScreenCaptureKitWorker | null = null;
+  private streamHelperRecoveryPromise: Promise<void> | null = null;
+  private lastStreamHelperRecoveryAt = 0;
   private screenshotSessionIdleTimers = new Map<string, NodeJS.Timeout>();
   /** Maps screenshot session keys to the set of sessionIds that are using them */
   private screenshotSessionOwners = new Map<string, Set<string>>();
@@ -595,14 +598,58 @@ export class WindowRecordingService {
     this.screenCaptureKitWorker = null;
   }
 
+  private async recoverScreenCaptureKitForStream(
+    session: CaptureSession,
+    error: unknown
+  ): Promise<boolean> {
+    if (process.platform !== 'darwin' || !this.isRecoverableMacScreenCaptureKitError(error)) {
+      return false;
+    }
+
+    const now = Date.now();
+    if (now - this.lastStreamHelperRecoveryAt < STREAM_HELPER_RESTART_COOLDOWN_MS) {
+      return false;
+    }
+
+    if (this.streamHelperRecoveryPromise) {
+      try {
+        await this.streamHelperRecoveryPromise;
+      } catch {
+        // Ignore recovery failures; caller will handle retry outcome.
+      }
+      return true;
+    }
+
+    this.lastStreamHelperRecoveryAt = now;
+    this.streamHelperRecoveryPromise = (async () => {
+      console.warn(
+        '[WindowRecordingService] Recovering ScreenCaptureKit helper for stream session:',
+        JSON.stringify({
+          sessionKey: session.sessionKey,
+          targetType: session.targetType,
+          reason: error instanceof Error ? error.message : String(error),
+        })
+      );
+      await this.restartScreenCaptureHelper();
+      this.warmScreenCaptureKitWorker();
+    })()
+      .catch(recoveryError => {
+        console.warn(
+          '[WindowRecordingService] ScreenCaptureKit stream helper recovery failed:',
+          recoveryError
+        );
+      })
+      .finally(() => {
+        this.streamHelperRecoveryPromise = null;
+      });
+
+    await this.streamHelperRecoveryPromise;
+    return true;
+  }
+
   private async captureFrameViaScreenCaptureKit(
     session: CaptureSession
   ): Promise<{ buffer: Buffer; windowStatus: WindowCaptureStatus } | null> {
-    const worker = this.getScreenCaptureKitWorker();
-    if (!worker) {
-      return null;
-    }
-
     const request: ScreenCaptureKitCaptureRequest = {
       target: session.targetType,
       width: Math.round(session.thumbnailSize?.width ?? DEFAULT_WINDOW_CAPTURE_WIDTH),
@@ -629,7 +676,9 @@ export class WindowRecordingService {
       request.displayId = displayId;
     }
 
-    try {
+    const captureWithWorker = async (
+      worker: ScreenCaptureKitWorker
+    ): Promise<{ buffer: Buffer; windowStatus: WindowCaptureStatus }> => {
       const result = await worker.capture(request);
       if (Number.isFinite(result.width) && Number.isFinite(result.height)) {
         session.thumbnailSize = {
@@ -646,8 +695,33 @@ export class WindowRecordingService {
         buffer,
         windowStatus: result.windowStatus,
       };
+    };
+
+    let worker = this.getScreenCaptureKitWorker();
+    if (!worker) {
+      return null;
+    }
+
+    try {
+      return await captureWithWorker(worker);
     } catch (error) {
       console.warn('⚠️ [WindowRecordingService] ScreenCaptureKit capture failed:', error);
+      const recovered = await this.recoverScreenCaptureKitForStream(session, error);
+      if (!recovered) {
+        return null;
+      }
+      worker = this.getScreenCaptureKitWorker();
+      if (!worker) {
+        return null;
+      }
+      try {
+        return await captureWithWorker(worker);
+      } catch (retryError) {
+        console.warn(
+          '⚠️ [WindowRecordingService] ScreenCaptureKit capture retry after recovery failed:',
+          retryError
+        );
+      }
       return null;
     }
   }
@@ -1445,14 +1519,16 @@ export class WindowRecordingService {
 
     // Check screen recording permission before starting capture loop
     // This prevents repeated permission prompts from getSources() calls
-    const permissionStatus = await this.getScreenRecordingStatus();
+    const permissionStatus = this.getScreenRecordingStatus();
     if (permissionStatus !== 'granted') {
       console.warn(
-        `⚠️ [WindowRecordingService] Cannot start capture loop for ${session.sessionKey}: Screen recording permission not granted (status: ${permissionStatus})`
+        `⚠️ [WindowRecordingService] Starting capture loop with non-granted screen permission status="${permissionStatus}" for ${session.sessionKey}. Capture will proceed and rely on helper-level validation.`
       );
-      throw new Error(
-        `Screen recording permission required. Current status: ${permissionStatus}. Please grant permission in System Settings > Privacy & Security > Screen Recording.`
-      );
+      if (permissionStatus === 'denied' || permissionStatus === 'restricted') {
+        void this.requestScreenRecordingPermission({ forceOpenSettings: true });
+      } else if (permissionStatus === 'not-determined') {
+        void this.requestScreenRecordingPermission();
+      }
     }
 
     session.isCapturing = true;

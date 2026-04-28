@@ -902,21 +902,21 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  const resolvePersistedSessionAgentId = (
+  const resolvePersistedSessionAgentCandidates = (
     sessionId: string,
     explicitAgentId?: string | null
-  ): string | null => {
+  ): string[] => {
     const normalizedSessionId = sessionId.trim();
     const normalizedExplicitAgentId = explicitAgentId?.trim() || '';
     if (!normalizedSessionId) {
-      return null;
+      return [];
     }
 
     if (
       normalizedExplicitAgentId &&
       doesSessionExistForAgent(normalizedExplicitAgentId, normalizedSessionId)
     ) {
-      return normalizedExplicitAgentId;
+      return [normalizedExplicitAgentId];
     }
 
     try {
@@ -944,7 +944,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         );
 
       if (candidates.length === 0) {
-        return normalizedExplicitAgentId || null;
+        return [];
       }
 
       candidates.sort((left, right) => {
@@ -967,11 +967,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return left.localeCompare(right);
       });
 
-      return candidates[0] ?? null;
+      return candidates;
     } catch {
-      return normalizedExplicitAgentId || null;
+      return [];
     }
   };
+
+  const resolvePersistedSessionAgentId = (
+    sessionId: string,
+    explicitAgentId?: string | null
+  ): string | null => resolvePersistedSessionAgentCandidates(sessionId, explicitAgentId)[0] ?? null;
   const isReferenceScopedRemoteAccess = (req: any): boolean =>
     req?.apiKeyValidationSource === 'aglit_reference' || Boolean(req?.aglitAccess?.workspaceId);
   const rejectReferenceScopedAccess = (res: any, resourceLabel: string) =>
@@ -2977,9 +2982,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           requestedSessionId = (segments[0] ?? '').trim() || null;
         }
         requestedAssetSuffix = segments.slice(1).join('/');
-        requestedAgentId =
-          resolvePersistedSessionAgentId(requestedSessionId ?? '', resolvedAgentId) ??
-          (isLoopbackSessionAssetsScope ? 'root-agent' : resolvedAgentId);
+        const persistedAgentCandidates = resolvePersistedSessionAgentCandidates(
+          requestedSessionId ?? '',
+          resolvedAgentId
+        );
+        requestedAgentId = persistedAgentCandidates[0] ?? '';
+        if (!requestedAgentId && isLoopbackSessionAssetsScope && resolvedAgentId) {
+          requestedAgentId = resolvedAgentId;
+        }
       } else {
         try {
           requestedAgentId = decodeURIComponent(segments[0] ?? '').trim();
@@ -3008,10 +3018,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      const requestedAgentSessionExists = doesSessionExistForAgent(
-        requestedAgentId,
-        requestedSessionId
-      );
       // In public reference-scoped mode, stream frames can be generated for the concrete workspace
       // agent while the resolved auth scope is reference-scoped. In that case, authorize against the
       // requested asset agent and enforce ownership via sessionOwnerToken below.
@@ -3021,9 +3027,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           : isPublicScope
             ? requestedAgentId
             : isWorkspaceScope || isLoopbackSessionAssetsScope
-              ? requestedAgentSessionExists
-                ? requestedAgentId
-                : resolvedAgentId || requestedAgentId
+              ? requestedAgentId
               : '';
       if (!effectiveAgentId) {
         return res.status(403).json({
@@ -3143,13 +3147,66 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      const targetUrl = buildLocalSessionAssetsTargetUrl(req, proxyPath, queryParams);
       const query = (req.query ?? {}) as Record<string, unknown>;
       const hasUrlSignature = hasSignedAssetUrlQuery(query);
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers: buildSessionAssetProxyHeaders(req),
-      });
+
+      const requestSessionAssetFromMain = async (
+        targetAgentId: string,
+        targetSessionId: string,
+        targetAssetSuffix: string
+      ): Promise<globalThis.Response> => {
+        const fallbackProxyPath = expectsScopedSessionAssetPath
+          ? `/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(targetSessionId)}${
+              targetAssetSuffix ? `/${targetAssetSuffix}` : ''
+            }`
+          : `/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(targetSessionId)}${
+              targetAssetSuffix ? `/${targetAssetSuffix}` : ''
+            }`;
+
+        const localTargetUrl = buildLocalSessionAssetsTargetUrl(
+          req,
+          fallbackProxyPath,
+          queryParams
+        );
+        return fetch(localTargetUrl, {
+          method: req.method,
+          headers: buildSessionAssetProxyHeaders(req),
+        });
+      };
+
+      let response = await requestSessionAssetFromMain(
+        effectiveAgentId,
+        requestedSessionId,
+        requestedAssetSuffix
+      );
+
+      if (
+        response.status === 404 &&
+        !isLoopbackSessionAssetsScope &&
+        expectsScopedSessionAssetPath
+      ) {
+        const assetScopedCandidates = resolvePersistedSessionAgentCandidates(
+          requestedSessionId,
+          resolvedAgentId
+        );
+        if (assetScopedCandidates.length > 1) {
+          for (const candidate of assetScopedCandidates) {
+            if (candidate === effectiveAgentId) {
+              continue;
+            }
+            const retryResponse = await requestSessionAssetFromMain(
+              candidate,
+              requestedSessionId,
+              requestedAssetSuffix
+            );
+            if (retryResponse.status !== 404) {
+              response = retryResponse;
+              requestedAgentId = candidate;
+              break;
+            }
+          }
+        }
+      }
 
       if (!response.ok && response.status !== 304) {
         const errorBody = await response.text();

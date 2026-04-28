@@ -29,6 +29,8 @@ type PrivateTaskSchedulerService = TaskSchedulerService & {
     getTask: jest.Mock<Promise<any | null>, [string]>;
     updateTask: jest.Mock<Promise<any>, [string, Record<string, unknown>]>;
     recordTaskRun: jest.Mock<Promise<any>, [string, Record<string, unknown>]>;
+    getProcessedEmailMessageIds: jest.Mock<Promise<string[]>, [string]>;
+    markEmailMessageProcessed: jest.Mock<Promise<void>, [string, string]>;
   };
   pendingUserMessageService: {
     hasWaiter: jest.Mock<boolean, [string]>;
@@ -67,6 +69,8 @@ const createService = (): PrivateTaskSchedulerService => {
     getTask: jest.fn(async () => null),
     updateTask: jest.fn(async (_taskId, updates) => updates),
     recordTaskRun: jest.fn(async (_taskId, run) => run),
+    getProcessedEmailMessageIds: jest.fn(async () => []),
+    markEmailMessageProcessed: jest.fn(async () => {}),
   };
   service.pendingUserMessageService = {
     hasWaiter: jest.fn(() => false),
@@ -95,6 +99,7 @@ const createService = (): PrivateTaskSchedulerService => {
   (service as any).runningTaskCounts = new Map<string, number>();
   (service as any).runningTaskKeyCounts = new Map<string, number>();
   (service as any).cancelRequested = new Set<string>();
+  (service as any).startupAtMs = Date.now();
   service.appendLog = jest.fn();
   service.ensureNotCancelled = jest.fn();
   return service;
@@ -107,6 +112,8 @@ const createConstructedService = (): TaskSchedulerService =>
       getTask: jest.fn(async () => null),
       updateTask: jest.fn(async (_taskId, updates) => updates),
       recordTaskRun: jest.fn(async (_taskId, run) => run),
+      getProcessedEmailMessageIds: jest.fn(async () => []),
+      markEmailMessageProcessed: jest.fn(async () => {}),
     } as any,
     { executeTool: jest.fn() } as any,
     {} as any,
@@ -1115,5 +1122,45 @@ describe('TaskSchedulerService chat task session routing', () => {
 
     releaseExecution?.();
     await Promise.resolve();
+  });
+
+  it('seeds a startup baseline for the default email router instead of replaying stale messages', async () => {
+    const service = createService();
+    const staleReceivedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-email-router',
+        name: 'Default Email Router',
+        status: 'active',
+        isSystemTask: true,
+        systemTaskKey: 'default-email-router',
+        trigger: [{ type: 'email', mailbox: 'lucas@aglit.ai' }],
+      } as any,
+    ]);
+    service.emailRelayService.listInboundMessages.mockResolvedValue([
+      {
+        eventType: 'email.received',
+        text: 'Old email that should not replay',
+        threadId: 'thread-stale-1',
+        messageId: 'message-stale-1',
+        fromEmail: 'allen@aglit.ai',
+        toEmails: ['lucas@aglit.ai'],
+        subject: 'Old email',
+        receivedAt: staleReceivedAt,
+      },
+    ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-stale-1',
+      sessionId: 'session-stale-1',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      'task-email-router',
+      'message-stale-1'
+    );
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 });

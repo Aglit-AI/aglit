@@ -11,57 +11,57 @@ import AdmZip from 'adm-zip';
 import type { AgentConfig, PublishableAgentInfo } from '@aglit-ai/types';
 import type { DefaultWorkspaceAgent } from './index.js';
 export interface AgentArchiveMetadata {
-    generatedAt: string;
-    agentId?: string;
-    agentName?: string;
-    counts: {
-        agents: number;
-        browserProfiles: number;
-        terminalProfiles: number;
-        desktopAppProfiles?: number;
-        customTools: number;
-        toolDirectoriesIncluded: boolean;
-        scenarios?: number;
-        scenarioDirectoriesIncluded?: boolean;
-    };
+  generatedAt: string;
+  agentId?: string;
+  agentName?: string;
+  counts: {
+    agents: number;
+    browserProfiles: number;
+    terminalProfiles: number;
+    desktopAppProfiles?: number;
+    customTools: number;
+    toolDirectoriesIncluded: boolean;
+    scenarios?: number;
+    scenarioDirectoriesIncluded?: boolean;
+  };
 }
 export interface AgentArchive {
-    buffer: Buffer;
-    filename: string;
-    metadata: AgentArchiveMetadata;
-    uploadedAt: string;
+  buffer: Buffer;
+  filename: string;
+  metadata: AgentArchiveMetadata;
+  uploadedAt: string;
 }
 /**
  * Input data for building an agent archive
  */
 export interface AgentArchiveInput {
-    /** The agent configuration */
-    agent: AgentConfig;
-    /** Browser profiles to include */
-    browserProfiles?: unknown[];
-    /** Terminal profiles to include */
-    terminalProfiles?: unknown[];
-    /** Desktop app profiles to include */
-    desktopAppProfiles?: unknown[];
-    /** Custom tools metadata to include */
-    customTools?: unknown[];
-    /** Agent scenarios to include */
-    scenarios?: unknown[];
-    /** Optional AdmZip instance to add tool directories to */
-    zip?: AdmZip;
+  /** The agent configuration */
+  agent: AgentConfig;
+  /** Browser profiles to include */
+  browserProfiles?: unknown[];
+  /** Terminal profiles to include */
+  terminalProfiles?: unknown[];
+  /** Desktop app profiles to include */
+  desktopAppProfiles?: unknown[];
+  /** Custom tools metadata to include */
+  customTools?: unknown[];
+  /** Agent scenarios to include */
+  scenarios?: unknown[];
+  /** Optional AdmZip instance to add tool directories to */
+  zip?: AdmZip;
 }
 /**
  * Input data for building a defaults archive (all agents)
  */
 export interface DefaultsArchiveInput {
-    /** All agents to include */
-    agents: unknown[];
-    /** All browser profiles to include */
-    browserProfiles: unknown[];
-    /** All terminal profiles to include */
-    terminalProfiles: unknown[];
-    /** All custom tools to include */
-    customTools: unknown[];
+  /** All agents to include */
+  agents: unknown[];
+  /** All browser profiles to include */
+  browserProfiles: unknown[];
+  /** All terminal profiles to include */
+  terminalProfiles: unknown[];
+  /** All custom tools to include */
+  customTools: unknown[];
 }
 /**
  * Serialize a record, converting dates to ISO strings
@@ -70,7 +70,11 @@ export declare function serializeRecord<T>(record: T): T;
 /**
  * Generate a normalized filename for an archive
  */
-export declare function generateArchiveFilename(name: string, timestamp: string, suffix?: string): string;
+export declare function generateArchiveFilename(
+  name: string,
+  timestamp: string,
+  suffix?: string
+): string;
 /**
  * Build a ZIP archive for a single agent
  *
@@ -101,11 +105,19 @@ export declare function updateArchiveMetadata(zip: AdmZip, metadata: AgentArchiv
  * @param workspaceAgent - The default workspace agent definition
  * @param toolsDir - Optional directory containing tool scripts (e.g., main.sh files)
  */
-export declare function buildAgentArchive(workspaceAgent: DefaultWorkspaceAgent, toolsDir?: string, scenariosDir?: string): AgentArchive;
+export declare function buildAgentArchive(
+  workspaceAgent: DefaultWorkspaceAgent,
+  toolsDir?: string,
+  scenariosDir?: string
+): AgentArchive;
 /**
  * Extract publishable agent info from a default workspace agent
  *
  * This creates the JSON metadata that will be displayed on the web page
  * and stored separately from the ZIP archive.
  */
-export declare function extractPublishableInfo(workspaceAgent: DefaultWorkspaceAgent, ownerId: string): PublishableAgentInfo;
+export declare function extractPublishableInfo(
+  workspaceAgent: DefaultWorkspaceAgent,
+  ownerId: string
+): PublishableAgentInfo;
+//# sourceMappingURL=archive-builder.d.ts.map

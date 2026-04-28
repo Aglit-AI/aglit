@@ -105,6 +105,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
+const DEFAULT_EMAIL_ROUTER_STARTUP_REPLAY_GRACE_MS = 30_000;
 
 class TaskCancelledError extends Error {
   constructor(taskId: string) {
@@ -782,6 +783,7 @@ function hasFinalMessageCompletionEvidence(result: unknown): boolean {
 @singleton()
 export class TaskSchedulerService {
   private readonly intervalMs: number;
+  private readonly startupAtMs = Date.now();
   private timer: NodeJS.Timeout | null = null;
   private disposed = false;
   private tickInFlight: Promise<void> | null = null;
@@ -868,6 +870,39 @@ export class TaskSchedulerService {
     } else {
       this.runningTaskKeyCounts.delete(singleFlightKey);
     }
+  }
+
+  private shouldSeedDefaultEmailRouterStartupBaseline(
+    task: Task,
+    processedMessageIds: readonly string[]
+  ): boolean {
+    return (
+      task.isSystemTask === true &&
+      task.systemTaskKey === 'default-email-router' &&
+      processedMessageIds.length === 0
+    );
+  }
+
+  private splitStartupBacklogMessages(
+    inboundMessages: Awaited<ReturnType<TaskEmailRelayService['listInboundMessages']>>
+  ): {
+    backlogMessages: Awaited<ReturnType<TaskEmailRelayService['listInboundMessages']>>;
+    liveMessages: Awaited<ReturnType<TaskEmailRelayService['listInboundMessages']>>;
+  } {
+    const cutoffMs = this.startupAtMs - DEFAULT_EMAIL_ROUTER_STARTUP_REPLAY_GRACE_MS;
+    const backlogMessages: Awaited<ReturnType<TaskEmailRelayService['listInboundMessages']>> = [];
+    const liveMessages: Awaited<ReturnType<TaskEmailRelayService['listInboundMessages']>> = [];
+
+    for (const inbound of inboundMessages) {
+      const receivedAtMs = Date.parse(inbound.receivedAt);
+      if (Number.isFinite(receivedAtMs) && receivedAtMs < cutoffMs) {
+        backlogMessages.push(inbound);
+        continue;
+      }
+      liveMessages.push(inbound);
+    }
+
+    return { backlogMessages, liveMessages };
   }
 
   private hasActiveRun(taskId: string): boolean {
@@ -1052,6 +1087,21 @@ export class TaskSchedulerService {
         console.log(
           `📬 [TaskScheduler] Polled email trigger for task ${task.id} in ${Date.now() - pollStartedAt}ms; received ${inboundMessages.length} candidate message(s)`
         );
+
+        if (this.shouldSeedDefaultEmailRouterStartupBaseline(task, processedMessageIds)) {
+          const { backlogMessages, liveMessages } =
+            this.splitStartupBacklogMessages(inboundMessages);
+          if (backlogMessages.length > 0) {
+            for (const backlog of backlogMessages) {
+              await this.taskService.markEmailMessageProcessed(task.id, backlog.messageId);
+              seenThisTick.add(backlog.messageId);
+            }
+            console.log(
+              `📬 [TaskScheduler] Seeded startup email baseline for ${task.id}; skipped ${backlogMessages.length} stale message(s)`
+            );
+          }
+          inboundMessages = liveMessages;
+        }
 
         for (const inbound of inboundMessages) {
           if (seenThisTick.has(inbound.messageId)) {

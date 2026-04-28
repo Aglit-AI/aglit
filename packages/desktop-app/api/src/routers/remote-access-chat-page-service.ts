@@ -103,6 +103,21 @@ const sanitizeAgentText = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
+
+const isInvalidAgentId = (agentId: string): boolean => {
+  const trimmed = agentId.trim();
+  return INVALID_AGENT_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+};
+
+const sanitizeAgentIdForBootstrap = (agentId: string): string => {
+  const trimmed = agentId.trim();
+  if (!trimmed || isInvalidAgentId(trimmed)) {
+    return 'agent';
+  }
+  return trimmed;
+};
+
 const sanitizeExamplePhrases = (input: unknown): Array<{ phrase: string; tags?: string[] }> => {
   if (!Array.isArray(input)) {
     return [];
@@ -593,7 +608,8 @@ export async function renderChatPage({
 
   const serializedAgentPayload = safeJsonForScript(safeAgentPayload);
   const serializedChatConfig = safeJsonForScript(sanitizeChatConfigForClient(_chatConfig));
-  const serializedAgentId = safeJsonForScript(agentId);
+  const sanitizedAgentId = sanitizeAgentIdForBootstrap(agentId);
+  const serializedAgentId = safeJsonForScript(sanitizedAgentId);
   const serializedScope = safeJsonForScript(scope);
   const serializedChatMode = safeJsonForScript(chatMode);
   const serializedBasePath = safeJsonForScript(pageBasePath);

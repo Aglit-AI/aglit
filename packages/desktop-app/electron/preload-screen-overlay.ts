@@ -19,9 +19,16 @@ interface BorderBounds {
   duration?: number;
 }
 
+interface CursorPosition {
+  x: number;
+  y: number;
+  durationMs?: number;
+}
+
 // Expose screen overlay API to renderer
 contextBridge.exposeInMainWorld('screenOverlayAPI', {
-  getState: (): Promise<ScreenOverlayState | null> => ipcRenderer.invoke('screen-overlay:get-state'),
+  getState: (): Promise<ScreenOverlayState | null> =>
+    ipcRenderer.invoke('screen-overlay:get-state'),
 
   onSetState: (callback: (state: ScreenOverlayState) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, nextState: ScreenOverlayState) => {
@@ -62,6 +69,26 @@ contextBridge.exposeInMainWorld('screenOverlayAPI', {
     ipcRenderer.on('screen-overlay:clear-borders', handler);
     return () => {
       ipcRenderer.removeListener('screen-overlay:clear-borders', handler);
+    };
+  },
+
+  onCursorMove: (callback: (position: CursorPosition) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, position: CursorPosition) => {
+      callback(position);
+    };
+    ipcRenderer.on('screen-overlay:cursor-move', handler);
+    return () => {
+      ipcRenderer.removeListener('screen-overlay:cursor-move', handler);
+    };
+  },
+
+  onCursorClick: (callback: (position: CursorPosition) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, position: CursorPosition) => {
+      callback(position);
+    };
+    ipcRenderer.on('screen-overlay:cursor-click', handler);
+    return () => {
+      ipcRenderer.removeListener('screen-overlay:cursor-click', handler);
     };
   },
 

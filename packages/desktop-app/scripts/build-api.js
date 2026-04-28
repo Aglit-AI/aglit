@@ -14,6 +14,11 @@ const apiDir = path.join(packageDir, 'api');
 const srcDir = path.join(apiDir, 'src');
 const outDir = path.join(apiDir, 'dist');
 const packagedApiOutDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'api');
+const pnpmHome = process.env.PNPM_HOME || path.join(process.env.HOME || '', 'Library', 'pnpm');
+const commandEnv = {
+  ...process.env,
+  PATH: `${pnpmHome}:${process.env.PATH || ''}`,
+};
 
 function shouldPrunePackagedApiFile(entryPath) {
   const normalizedPath = entryPath.split(path.sep).join('/');
@@ -89,10 +94,11 @@ try {
   const startTime = Date.now();
 
   execSync(
-    `npx swc "${srcDir}" --out-dir "${outDir}" --config-file "${swcConfigPath}" --copy-files --strip-leading-paths`,
+    `pnpm exec swc "${srcDir}" --out-dir "${outDir}" --config-file "${swcConfigPath}" --copy-files --strip-leading-paths`,
     {
       cwd: packageDir,
       stdio: 'inherit',
+      env: commandEnv,
     }
   );
 
@@ -114,10 +120,11 @@ try {
   const startTime = Date.now();
 
   execSync(
-    `npx tsc -p "${path.join(apiDir, 'tsconfig.json')}" --emitDeclarationOnly --declaration --declarationMap`,
+    `pnpm exec tsc -p "${path.join(apiDir, 'tsconfig.json')}" --emitDeclarationOnly --declaration --declarationMap`,
     {
       cwd: packageDir,
       stdio: 'inherit',
+      env: commandEnv,
     }
   );
 

@@ -1,4 +1,5 @@
 import {
+  getRequestedScopedToolExecutionAgentId,
   getEffectiveScopedToolExecutionAgentId,
   shouldHonorRootAgentForScopedToolExecution,
 } from './remote-access-scoped-tool-execution.js';
@@ -37,5 +38,21 @@ describe('remote-access-scoped-tool-execution', () => {
 
     expect(shouldHonorRootAgentForScopedToolExecution(body)).toBe(false);
     expect(getEffectiveScopedToolExecutionAgentId('xai-lucas-agent', body)).toBe('xai-lucas-agent');
+  });
+
+  test('ignores invalid execution agent IDs in any tool argument context', () => {
+    const body = {
+      params: {
+        name: 'p1_task',
+        arguments: {
+          executionContext: {
+            agentId: 'vm-device:bad-agent',
+          },
+        },
+      },
+    };
+
+    expect(getRequestedScopedToolExecutionAgentId(body)).toBeNull();
+    expect(getEffectiveScopedToolExecutionAgentId('xai-lucas-agent', body)).toBe('root-agent');
   });
 });

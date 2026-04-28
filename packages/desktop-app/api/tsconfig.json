@@ -29,14 +29,8 @@
       "@aglit-ai/sdk/*": ["../../../packages/sdk/dist/*"],
       "@aglit-ai/public-api-client": ["../../../packages/public-api-client/dist/index"],
       "@aglit-ai/public-api-client/*": ["../../../packages/public-api-client/dist/*"],
-      "@aglit-ai/default-workspace": [
-        "../../../packages/default-workspace/dist/src/index",
-        "../../../packages/default-workspace/src/index"
-      ],
-      "@aglit-ai/default-workspace/*": [
-        "../../../packages/default-workspace/dist/src/*",
-        "../../../packages/default-workspace/src/*"
-      ],
+      "@aglit-ai/default-workspace": ["../../../packages/default-workspace/dist/src/index"],
+      "@aglit-ai/default-workspace/*": ["../../../packages/default-workspace/dist/src/*"],
       "@api/*": ["src/*"]
     }
   },

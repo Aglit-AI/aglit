@@ -2505,6 +2505,7 @@ const buildSdkXpcLaunchAgentPlist = (options: {
   allowedParentPaths?: string;
   allowUnsignedClient?: boolean;
 }): string => {
+  const allowedTeamId = process.env.AGLIT_SDK_ALLOWED_TEAM_ID?.trim() || '8DVJD3J343';
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -2540,6 +2541,8 @@ const buildSdkXpcLaunchAgentPlist = (options: {
     <string>${options.trustedAppsPath}</string>
     <key>AGLIT_SDK_XPC_SERVICE_NAME</key>
     <string>${options.serviceName}</string>
+    <key>AGLIT_SDK_ALLOWED_TEAM_ID</key>
+    <string>${allowedTeamId}</string>
     ${
       options.allowUnsignedClient
         ? `

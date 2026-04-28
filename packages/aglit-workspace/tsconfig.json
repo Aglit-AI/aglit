@@ -17,6 +17,8 @@
     "paths": {
       "@aglit-ai/types": ["packages/types/dist/index"],
       "@aglit-ai/types/*": ["packages/types/dist/*"],
+      "@aglit-ai/default-workspace": ["packages/default-workspace/dist/src/index"],
+      "@aglit-ai/default-workspace/*": ["packages/default-workspace/dist/src/*"],
       "@aglit-ai/template-workspace": ["packages/template-workspace/dist/src/index"],
       "@aglit-ai/template-workspace/*": ["packages/template-workspace/dist/src/*"]
     }

@@ -14,6 +14,12 @@ interface BorderBounds {
   duration?: number;
 }
 
+interface CursorPosition {
+  x: number;
+  y: number;
+  durationMs?: number;
+}
+
 interface ScreenOverlayWindowState {
   displayId: number;
   window: BrowserWindow;
@@ -334,6 +340,49 @@ const broadcastClearBorders = (): void => {
   scheduleBorderIdleHide();
 };
 
+const broadcastCursorMove = async (position: CursorPosition): Promise<void> => {
+  await ensureWindows();
+  const durationMs = Math.max(150, position.durationMs ?? 260);
+  state.borderVisibleUntil = Math.max(state.borderVisibleUntil, Date.now() + durationMs + 400);
+  showAllWindows();
+  for (const { displayId, window } of state.windows.values()) {
+    if (!window.isDestroyed()) {
+      const display = screen.getAllDisplays().find(candidate => candidate.id === displayId);
+      if (!display) {
+        continue;
+      }
+      const localPosition = {
+        ...position,
+        x: position.x - display.bounds.x,
+        y: position.y - display.bounds.y,
+      };
+      window.webContents.send('screen-overlay:cursor-move', localPosition);
+    }
+  }
+  scheduleBorderIdleHide();
+};
+
+const broadcastCursorClick = async (position: CursorPosition): Promise<void> => {
+  await ensureWindows();
+  state.borderVisibleUntil = Math.max(state.borderVisibleUntil, Date.now() + 1200);
+  showAllWindows();
+  for (const { displayId, window } of state.windows.values()) {
+    if (!window.isDestroyed()) {
+      const display = screen.getAllDisplays().find(candidate => candidate.id === displayId);
+      if (!display) {
+        continue;
+      }
+      const localPosition = {
+        ...position,
+        x: position.x - display.bounds.x,
+        y: position.y - display.bounds.y,
+      };
+      window.webContents.send('screen-overlay:cursor-click', localPosition);
+    }
+  }
+  scheduleBorderIdleHide();
+};
+
 export function isScreenOverlayVisible(): boolean {
   if (state.currentState) {
     return true;
@@ -395,6 +444,16 @@ export function setupScreenOverlayHandlers(): void {
 
   ipcMain.handle('avatar-mode:clear-borders', async () => {
     broadcastClearBorders();
+    return { success: true };
+  });
+
+  ipcMain.handle('avatar-mode:cursor-move', async (_event, position: CursorPosition) => {
+    await broadcastCursorMove(position);
+    return { success: true };
+  });
+
+  ipcMain.handle('avatar-mode:cursor-click', async (_event, position: CursorPosition) => {
+    await broadcastCursorClick(position);
     return { success: true };
   });
 

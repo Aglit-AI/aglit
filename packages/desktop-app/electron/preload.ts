@@ -709,6 +709,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       duration?: number;
     }) => ipcRenderer.invoke('avatar-mode:draw-border', bounds),
     clearBorders: () => ipcRenderer.invoke('avatar-mode:clear-borders'),
+    cursorMove: (position: { x: number; y: number; durationMs?: number }) =>
+      ipcRenderer.invoke('avatar-mode:cursor-move', position),
+    cursorClick: (position: { x: number; y: number; durationMs?: number }) =>
+      ipcRenderer.invoke('avatar-mode:cursor-click', position),
     forwardSessionEvent: (
       sessionIdOrAgentId: string,
       eventType: string,

@@ -26,8 +26,9 @@ function patchGradientString() {
   try {
     resolvedPath = require.resolve('gradient-string');
   } catch (error) {
-    console.error('[patch-gradient-string] Unable to resolve gradient-string:', error.message);
-    process.exitCode = 1;
+    console.warn(
+      '[patch-gradient-string] gradient-string is not installed in this build context; skipping patch.'
+    );
     return;
   }
 

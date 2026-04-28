@@ -428,7 +428,9 @@
         "from": "resources/python-venvs",
         "to": "python-venvs",
         "filter": [
-          "**/manifest.json"
+          "**/manifest.json",
+          "**/*.tar.gz",
+          "**/*.tar.gz.sha256"
         ]
       },
       {

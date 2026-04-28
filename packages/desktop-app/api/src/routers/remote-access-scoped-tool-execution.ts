@@ -1,4 +1,5 @@
 const ROOT_AGENT_SCOPED_TOOL_NAMES = new Set(['p1_task', 'p1_photos']);
+const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
 
 const toRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -11,6 +12,19 @@ const toTrimmedString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const isInvalidAgentId = (agentId: string): boolean => {
+  const trimmed = agentId.trim();
+  return INVALID_AGENT_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+};
+
+const toSanitizedAgentId = (value: unknown): string | null => {
+  const trimmed = toTrimmedString(value);
+  if (!trimmed || isInvalidAgentId(trimmed)) {
+    return null;
+  }
+  return trimmed;
+};
+
 export const getRequestedScopedToolExecutionAgentId = (body: unknown): string | null => {
   const payload = toRecord(body);
   if (!payload) {
@@ -20,10 +34,13 @@ export const getRequestedScopedToolExecutionAgentId = (body: unknown): string | 
   const context = toRecord(payload.context);
   const params = toRecord(payload.params);
   const paramsContext = toRecord(params?.context);
+  const paramsArguments = toRecord(params?.arguments);
+  const paramsExecutionContext = toRecord(paramsArguments?.executionContext);
   return (
-    toTrimmedString(context?.agentId) ??
-    toTrimmedString(paramsContext?.agentId) ??
-    toTrimmedString(payload.agentId)
+    toSanitizedAgentId(context?.agentId) ??
+    toSanitizedAgentId(paramsContext?.agentId) ??
+    toSanitizedAgentId(paramsExecutionContext?.agentId) ??
+    toSanitizedAgentId(payload.agentId)
   );
 };
 

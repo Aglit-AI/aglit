@@ -91,6 +91,7 @@ const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const WORKER_API_KEY_IDENTITY_EMAIL = 'api-key@aglit.ai';
 const WORKSPACE_AGENT_TIMEOUT_MS = 1_500;
+const INVALID_AGENT_ID_PREFIXES = ['vm-device:'];
 type SignatureSource = 'header' | 'query' | null;
 interface SignatureInfo {
   nonce: string | null;
@@ -118,6 +119,22 @@ function normalizeAgentId(value: string): string {
   }
   return trimmed.slice(0, atIndex);
 }
+
+const isInvalidAgentIdCandidate = (agentId: string): boolean => {
+  const trimmed = agentId.trim();
+  return INVALID_AGENT_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+};
+
+const sanitizeAgentIdCandidate = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = normalizeAgentId(value);
+  if (!normalized || isInvalidAgentIdCandidate(normalized)) {
+    return null;
+  }
+  return normalized;
+};
 
 function isHomePersonalizationScopeId(agentId: string): boolean {
   return (
@@ -703,14 +720,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         allowRemoteUser = true;
       }
       const queryAgentIdRaw = req.query?.agentId;
-      const explicitQueryAgentId =
-        typeof queryAgentIdRaw === 'string' && queryAgentIdRaw.trim().length > 0
-          ? queryAgentIdRaw.trim()
-          : null;
-      const explicitParamAgentId =
-        typeof req.params?.agentId === 'string' && req.params.agentId.trim().length > 0
-          ? req.params.agentId.trim()
-          : null;
+      const rawQueryAgentId = Array.isArray(queryAgentIdRaw) ? queryAgentIdRaw[0] : queryAgentIdRaw;
+      const explicitQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
+      const explicitParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
       if (
         mode === 'remote-chat' &&
         requestedWorkspaceId &&
@@ -723,22 +735,23 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       if (mode === 'user-chat') {
         // User chat: First try query param or route param (for Anywhere Access via Cloudflare worker)
         // Note: agentId can be an array if it appears multiple times in the URL (e.g., from worker adding it)
-        const rawQueryAgentId = req.query?.agentId;
-        const queryAgentId = Array.isArray(rawQueryAgentId) ? rawQueryAgentId[0] : rawQueryAgentId;
-        const paramAgentId = req.params?.agentId;
-        if (typeof queryAgentId === 'string' && queryAgentId.trim()) {
-          agentId = normalizeAgentId(queryAgentId);
+        const userQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
+        const userParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
+        if (userQueryAgentId) {
+          agentId = userQueryAgentId;
           if (
             (req.query as Record<string, unknown> | undefined) &&
-            agentId !== queryAgentId.trim()
+            typeof rawQueryAgentId === 'string' &&
+            agentId !== rawQueryAgentId.trim()
           ) {
             (req.query as Record<string, unknown>).agentId = agentId;
           }
-        } else if (typeof paramAgentId === 'string' && paramAgentId.trim()) {
-          agentId = normalizeAgentId(paramAgentId);
+        } else if (userParamAgentId) {
+          agentId = userParamAgentId;
           if (
             (req.params as Record<string, unknown> | undefined) &&
-            agentId !== paramAgentId.trim()
+            typeof req.params?.agentId === 'string' &&
+            agentId !== req.params.agentId.trim()
           ) {
             (req.params as Record<string, unknown>).agentId = agentId;
           }
@@ -778,24 +791,26 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       } else {
         // MCP and public-chat: Try query param first (for Anywhere Access), then subdomain resolution
-        const queryAgentId = req.query?.agentId;
-        const paramAgentId = req.params?.agentId;
-        if (typeof queryAgentId === 'string' && queryAgentId.trim()) {
-          agentId = normalizeAgentId(queryAgentId);
+        const mcpQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
+        const mcpParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
+        if (mcpQueryAgentId) {
+          agentId = mcpQueryAgentId;
           if (
             (req.query as Record<string, unknown> | undefined) &&
-            agentId !== queryAgentId.trim()
+            typeof rawQueryAgentId === 'string' &&
+            agentId !== rawQueryAgentId.trim()
           ) {
             (req.query as Record<string, unknown>).agentId = agentId;
           }
           console.log(
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from query param: ${agentId}`
           );
-        } else if (typeof paramAgentId === 'string' && paramAgentId.trim()) {
-          agentId = normalizeAgentId(paramAgentId);
+        } else if (mcpParamAgentId) {
+          agentId = mcpParamAgentId;
           if (
             (req.params as Record<string, unknown> | undefined) &&
-            agentId !== paramAgentId.trim()
+            typeof req.params?.agentId === 'string' &&
+            agentId !== req.params.agentId.trim()
           ) {
             (req.params as Record<string, unknown>).agentId = agentId;
           }

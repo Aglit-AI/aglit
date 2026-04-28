@@ -180,4 +180,103 @@ describe('remote-access-scoped-chat-router task fast path', () => {
       })
     );
   });
+
+  it('parses both agent-first and session-first frame asset paths', () => {
+    const agentFirst = __testOnly__.parseSessionAssetFramePath(
+      '/session-assets/root-agent/chat-session-1/desktop/display-1/live-stream/frame-123.png',
+      'fallback-agent'
+    );
+    expect(agentFirst).toEqual({
+      frameAgentId: 'root-agent',
+      frameSessionId: 'chat-session-1',
+      relativeFramePath: 'desktop/display-1/live-stream/frame-123.png',
+      isWorkspaceSessionFirstShape: false,
+    });
+
+    const workspaceFirst = __testOnly__.parseSessionAssetFramePath(
+      '/session-assets/chat-session-2/desktop/display-1/live-stream/frame-456.png',
+      'fallback-agent'
+    );
+    expect(workspaceFirst).toEqual({
+      frameAgentId: 'fallback-agent',
+      frameSessionId: 'chat-session-2',
+      relativeFramePath: 'desktop/display-1/live-stream/frame-456.png',
+      isWorkspaceSessionFirstShape: true,
+    });
+  });
+
+  it('normalizes app-scheme session frame paths to session-assets paths', () => {
+    const normalized = __testOnly__.normalizePreviewFramePathForRemote(
+      'aglit-ai://session/agents/legacy-agent/sessions/chat-session-3/desktop/display-1/live-stream/frame-789.png',
+      'fallback-agent',
+      'chat-session-3'
+    );
+    expect(normalized).toBe(
+      '/session-assets/legacy-agent/chat-session-3/desktop/display-1/live-stream/frame-789.png'
+    );
+
+    const parsed = __testOnly__.parseSessionAssetFramePath(normalized!, 'fallback-agent');
+    expect(parsed).toEqual({
+      frameAgentId: 'legacy-agent',
+      frameSessionId: 'chat-session-3',
+      relativeFramePath: 'desktop/display-1/live-stream/frame-789.png',
+      isWorkspaceSessionFirstShape: false,
+    });
+  });
+
+  it('does not rewrite workspace-first session-assets frame paths', () => {
+    const normalized = __testOnly__.normalizePreviewFramePathForRemote(
+      '/session-assets/task-xai-sample-1/desktop/display-1/live-stream/frame-foo.png?cache=swr',
+      'fallback-agent',
+      'task-xai-sample-1'
+    );
+    expect(normalized).toBe(
+      '/session-assets/task-xai-sample-1/desktop/display-1/live-stream/frame-foo.png?cache=swr'
+    );
+
+    const parsed = __testOnly__.parseSessionAssetFramePath(normalized!, 'fallback-agent');
+    expect(parsed).toEqual({
+      frameAgentId: 'fallback-agent',
+      frameSessionId: 'task-xai-sample-1',
+      relativeFramePath: 'desktop/display-1/live-stream/frame-foo.png',
+      isWorkspaceSessionFirstShape: true,
+    });
+  });
+
+  it('accepts workspace-first and direct legacy session-assets frame paths', () => {
+    const workspaceFirst = __testOnly__.parseSessionAssetFramePath(
+      '/session-assets/task-xai-sample-1/desktop/display-1/live-stream/frame-foo.png',
+      'fallback-agent'
+    );
+    expect(workspaceFirst).toEqual({
+      frameAgentId: 'fallback-agent',
+      frameSessionId: 'task-xai-sample-1',
+      relativeFramePath: 'desktop/display-1/live-stream/frame-foo.png',
+      isWorkspaceSessionFirstShape: true,
+    });
+
+    const legacy = __testOnly__.parseSessionAssetFramePath(
+      '/session-assets/agents/legacy-agent/sessions/task-xai-sample-1/desktop/display-1/live-stream/frame-foo.png',
+      'fallback-agent'
+    );
+    expect(legacy).toEqual({
+      frameAgentId: 'legacy-agent',
+      frameSessionId: 'task-xai-sample-1',
+      relativeFramePath: 'desktop/display-1/live-stream/frame-foo.png',
+      isWorkspaceSessionFirstShape: false,
+    });
+  });
+
+  it('normalizes duplicated stream path for session-first desktop frame assets', () => {
+    const workspaceFirstDuplicate = __testOnly__.parseSessionAssetFramePath(
+      '/session-assets/task-xai-sample-desktop-session/desktop/display-1/live-stream/desktop/display-1/frame-foo.png',
+      'fallback-agent'
+    );
+    expect(workspaceFirstDuplicate).toEqual({
+      frameAgentId: 'fallback-agent',
+      frameSessionId: 'task-xai-sample-desktop-session',
+      relativeFramePath: 'desktop/display-1/live-stream/desktop/display-1/frame-foo.png',
+      isWorkspaceSessionFirstShape: true,
+    });
+  });
 });
