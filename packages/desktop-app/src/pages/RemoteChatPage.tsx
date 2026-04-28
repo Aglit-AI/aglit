@@ -119,6 +119,23 @@ interface RemoteChatBootstrapPayload {
   authModeHint?: unknown;
 }
 
+const getPublicApiKeyFromUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const canonicalApiKey = params.get('apiKey')?.trim();
+    if (canonicalApiKey) {
+      return canonicalApiKey;
+    }
+    const legacyApiKey = params.get('api_key')?.trim();
+    return legacyApiKey || null;
+  } catch {
+    return null;
+  }
+};
+
 const resolveScenarioIdCandidates = (scenarioId: string | null): string[] => {
   if (typeof scenarioId !== 'string') {
     return [];
@@ -985,6 +1002,10 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [publicAuthMode, setPublicAuthMode] = useState<'api_key' | 'email'>(() => {
+    const hasUrlApiKey = getPublicApiKeyFromUrl();
+    if (hasUrlApiKey) {
+      return 'api_key';
+    }
     const injectedConfig = readInjectedRemoteChatConfig();
     if (injectedConfig?.authMode === 'email') {
       return 'email';
@@ -1926,6 +1947,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         deviceId: getRemoteDeviceId(),
         sessionId: params.get('sessionId')?.trim() || null,
         loginToken: params.get('loginToken')?.trim() || null,
+        apiKey: getPublicRuntimeApiKey(),
         publicChatSessionId:
           params.get('publicChatSessionId')?.trim() ||
           params.get('public_chat_session_id')?.trim() ||
@@ -2373,10 +2395,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
               ? sessionIdParam.trim()
               : null;
           // Workspace/public chat auth requires API key on first handshake before cookie session exists.
-          const scopedUrlApiKey =
-            typeof window !== 'undefined'
-              ? new URLSearchParams(window.location.search).get('apiKey')?.trim() || null
-              : null;
+          const scopedUrlApiKey = getPublicApiKeyFromUrl();
           activePublicApiKey = scopedUrlApiKey || getPublicRuntimeApiKey();
           if (activePublicApiKey) {
             headers['x-api-key'] = activePublicApiKey;
@@ -2468,7 +2487,8 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           isPublicChat &&
           activePublicApiKey &&
           response.status === 401 &&
-          payloadSupportsEmailAuth(payload)
+          payloadSupportsEmailAuth(payload) &&
+          !getPublicApiKeyFromUrl()
         ) {
           clearPublicApiKeyState();
           clearPublicChatAuthSessionId();
@@ -3156,7 +3176,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           return;
         }
 
-        if (payload?.requiresEmail === true) {
+        if (payload?.requiresEmail === true && !getPublicApiKeyFromUrl()) {
           clearRetryState();
           clearPublicApiKeyState();
           clearRemoteSessionToken();
@@ -3351,7 +3371,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       if (isPublicChat) {
         const authSessionId = getPublicChatAuthSessionId();
         clearPublicChatAuthSessionId();
-        clearPublicRuntimeApiKey();
+        if (!getPublicApiKeyFromUrl()) {
+          clearPublicRuntimeApiKey();
+        }
         if (authSessionId) {
           void deleteApiKey(authSessionId).catch(error => {
             console.warn('[RemoteChatPage] Failed to clear public chat crypto keys:', error);

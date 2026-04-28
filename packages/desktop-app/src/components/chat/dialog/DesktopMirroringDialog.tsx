@@ -9,7 +9,6 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { getWorkspaceScopedPublicAuthHeaders } from '../live-stream/useWebRtcLiveStreamViewerHelpers';
-import { isScopedRemoteChat } from '../live-stream/webRtcLiveStreamShared';
 import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
@@ -124,7 +123,6 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
     }
     try {
-      const shouldPersistDesktopFrames = isPublicLayout || isScopedRemoteChat();
       const workspaceScopedPublicAuthHeaders = getWorkspaceScopedPublicAuthHeaders();
       const result = await apiClient.call<{
         success?: boolean;
@@ -136,7 +134,9 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         ...(workspaceScopedPublicAuthHeaders ? { headers: workspaceScopedPublicAuthHeaders } : {}),
         body: {
           displayId: 1,
-          streamTransport: shouldPersistDesktopFrames ? 'frames' : 'webrtc',
+          // Prefer WebRTC for interactive remote desktop. The viewer already
+          // falls back to persisted frames if the low-latency path fails.
+          streamTransport: 'webrtc',
           reason: 'UI: Start desktop stream (dialog)',
           ...(!isPublicLayout && agentId ? { agentId } : {}),
         },

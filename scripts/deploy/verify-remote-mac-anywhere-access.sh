@@ -24,6 +24,8 @@ Options:
   --workspace-auth-url <url>         Required, repeatable vanity workspace auth URL
   --remote-port <port>               Remote access server port on the host
                                      Default: 49118
+  --vanity-timeout-seconds <n>       Seconds to wait for vanity auth routes to settle
+                                     Default: 120
   --help                             Show this help
 
 Example:
@@ -38,6 +40,7 @@ EOF
 HOST=""
 DEVICE_ID=""
 REMOTE_PORT="49118"
+VANITY_TIMEOUT_SECONDS="120"
 WORKSPACE_AUTH_URLS=()
 
 while [[ $# -gt 0 ]]; do
@@ -56,6 +59,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --remote-port)
       REMOTE_PORT="${2:-}"
+      shift 2
+      ;;
+    --vanity-timeout-seconds)
+      VANITY_TIMEOUT_SECONDS="${2:-}"
       shift 2
       ;;
     --help|-h)
@@ -78,6 +85,11 @@ fi
 
 if ! [[ "$REMOTE_PORT" =~ ^[0-9]+$ ]]; then
   echo "--remote-port must be an integer" >&2
+  exit 1
+fi
+
+if ! [[ "$VANITY_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]]; then
+  echo "--vanity-timeout-seconds must be an integer" >&2
   exit 1
 fi
 
@@ -121,39 +133,70 @@ PY"
 
 for vanity_url in "${WORKSPACE_AUTH_URLS[@]}"; do
   echo "Verifying vanity workspace auth URL: $vanity_url"
-  python3 - <<'PY' "$vanity_url"
+  python3 - <<'PY' "$vanity_url" "$VANITY_TIMEOUT_SECONDS"
 import json
+import time
 import sys
 import urllib.error
 import urllib.request
 
 url = sys.argv[1]
-req = urllib.request.Request(url)
-try:
-    with urllib.request.urlopen(req, timeout=20) as response:
-        body = response.read().decode()
-        status = response.status
-except urllib.error.HTTPError as error:
-    body = error.read().decode()
-    status = error.code
+timeout_s = int(sys.argv[2])
+deadline = time.time() + timeout_s
+last_error = 'unknown'
 
-try:
-    parsed = json.loads(body)
-except Exception as exc:
-    raise SystemExit(f'vanity URL returned non-JSON response: status={status} body={body[:300]!r}') from exc
+while time.time() < deadline:
+    req = urllib.request.Request(
+        url,
+        headers={
+            'Accept': 'application/json',
+            # Cloudflare occasionally classifies urllib's default UA differently than a browser.
+            'User-Agent': 'Mozilla/5.0 (compatible; AglitRemoteVerify/1.0; +https://app.aglit.ai)',
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            body = response.read().decode()
+            status = response.status
+    except urllib.error.HTTPError as error:
+        body = error.read().decode()
+        status = error.code
+    except Exception as exc:
+        last_error = f'request failed: {exc!r}'
+        time.sleep(5)
+        continue
 
-if status not in (200, 401):
-  raise SystemExit(f'vanity URL unhealthy: status={status} body={body[:300]!r}')
+    try:
+        parsed = json.loads(body)
+    except Exception:
+        last_error = f'non-JSON response: status={status} body={body[:300]!r}'
+        time.sleep(5)
+        continue
 
-if 'Cannot GET' in body or parsed.get('error') == 'tunnel_unreachable':
-  raise SystemExit(f'vanity URL unhealthy: status={status} body={body[:300]!r}')
+    if status not in (200, 401, 403):
+        last_error = f'unhealthy status={status} body={body[:300]!r}'
+        time.sleep(5)
+        continue
 
-print(json.dumps({
-    'status': status,
-    'authMode': parsed.get('authMode'),
-    'deviceId': parsed.get('deviceId'),
-    'availableDevices': len(parsed.get('availableDevices') or []),
-}, indent=2))
+    if 'Cannot GET' in body or 'error code: 1010' in body.lower():
+        last_error = f'edge/html failure: status={status} body={body[:300]!r}'
+        time.sleep(5)
+        continue
+
+    if parsed.get('error') == 'tunnel_unreachable':
+        last_error = f'tunnel still warming: status={status} body={body[:300]!r}'
+        time.sleep(5)
+        continue
+
+    print(json.dumps({
+        'status': status,
+        'authMode': parsed.get('authMode'),
+        'deviceId': parsed.get('deviceId'),
+        'availableDevices': len(parsed.get('availableDevices') or []),
+    }, indent=2))
+    sys.exit(0)
+
+raise SystemExit(f'vanity URL unhealthy after {timeout_s}s: {last_error}')
 PY
 done
 

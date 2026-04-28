@@ -35,7 +35,6 @@ import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
 } from '../live-stream/webRtcLiveStreamState';
-import { isScopedRemoteChat } from '../live-stream/webRtcLiveStreamShared';
 import { getWorkspaceScopedPublicAuthHeaders } from '../live-stream/useWebRtcLiveStreamViewerHelpers';
 
 import {
@@ -1118,7 +1117,6 @@ export function useLiveStreamUI({
       }
 
       try {
-        const shouldPersistDesktopFrames = isPublicLayout || isScopedRemoteChat();
         const result = await apiClient.call<{
           success?: boolean;
           error?: string;
@@ -1131,9 +1129,9 @@ export function useLiveStreamUI({
             : {}),
           body: {
             displayId: 1,
-            // Scoped remote layouts also need durable frame snapshots because the
-            // browser-hosted WebRTC path mirrors persisted desktop frames.
-            streamTransport: shouldPersistDesktopFrames ? 'frames' : 'webrtc',
+            // Prefer WebRTC for interactive remote desktop. The viewer already
+            // falls back to persisted frames if the low-latency path fails.
+            streamTransport: 'webrtc',
             reason,
             ...(!isPublicLayout && agentId ? { agentId } : {}),
           },

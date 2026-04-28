@@ -20,14 +20,16 @@ Options:
                                 Default: /Users/aglit/Applications/Aglit AI.app
   --deploy-root <path>          Remote root for staged bundles and backups
                                 Default: /Users/aglit/Applications/.aglit-deploys
-  --smoke-wait-seconds <n>      Seconds to wait for staged/canonical launch
-                                Default: 12
+  --smoke-wait-seconds <n>      Seconds to wait for staged/canonical launch readiness
+                                Default: 45
   --device-id <stable-device-id>
                                 Optional stable device ID for post-deploy vanity verification
   --workspace-auth-url <url>    Optional, repeatable vanity workspace auth URL to verify
                                 Requires --device-id
   --remote-port <port>          Remote access server port for verification
                                 Default: 49118
+  --sign-identity <name>        macOS signing identity to use on remote host
+                                Default: Developer ID Application: Aglit AI, Inc. (8DVJD3J343)
   --no-sign                     Skip remote ad-hoc signing
   --help                        Show this help
 
@@ -42,8 +44,9 @@ HOST=""
 SOURCE_APP="$ROOT_DIR/release/mac-arm64/Aglit AI.app"
 TARGET_APP="/Users/aglit/Applications/Aglit AI.app"
 DEPLOY_ROOT="/Users/aglit/Applications/.aglit-deploys"
-SMOKE_WAIT_SECONDS=12
+SMOKE_WAIT_SECONDS=45
 SIGN_STAGED_APP=1
+SIGN_IDENTITY="Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"
 DEVICE_ID=""
 REMOTE_PORT="49118"
 WORKSPACE_AUTH_URLS=()
@@ -85,6 +88,10 @@ while [[ $# -gt 0 ]]; do
     --no-sign)
       SIGN_STAGED_APP=0
       shift
+      ;;
+    --sign-identity)
+      SIGN_IDENTITY="${2:-}"
+      shift 2
       ;;
     --help|-h)
       usage
@@ -140,6 +147,75 @@ echo "Deploy id: $deploy_id"
 
 ssh "$HOST" "mkdir -p '$DEPLOY_ROOT/backups' '$target_parent'"
 
+remote_smoke_check() {
+  local app_path="$1"
+  ssh "$HOST" "python3 - <<'PY' '$app_path' '$SMOKE_WAIT_SECONDS'
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+app_path = sys.argv[1]
+timeout_s = int(sys.argv[2])
+start = time.time()
+proc_pattern = f\"{app_path}/Contents/MacOS/Aglit AI\"
+
+def has_process():
+    result = subprocess.run(
+        ['pgrep', '-f', proc_pattern],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return result.returncode == 0
+
+def check_health():
+    req = urllib.request.Request('http://127.0.0.1:49117/health')
+    with urllib.request.urlopen(req, timeout=3) as response:
+        body = response.read().decode()
+        data = json.loads(body)
+        if response.status != 200 or data.get('status') != 'ok':
+            raise RuntimeError(f'health unexpected: status={response.status} body={body[:200]!r}')
+
+def check_auth():
+    url = (
+        'http://127.0.0.1:49118/remote-access/workspaces/api/chats/auth'
+        '?workspaceId=aglref_probe&deviceId=probe-device&mode=chat'
+    )
+    req = urllib.request.Request(url, headers={'Accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            body = response.read().decode()
+            status = response.status
+    except urllib.error.HTTPError as error:
+        body = error.read().decode()
+        status = error.code
+    json.loads(body)
+    if status not in (200, 401, 403):
+        raise RuntimeError(f'auth unexpected: status={status} body={body[:200]!r}')
+
+last_error = 'unknown'
+while time.time() - start < timeout_s:
+    if not has_process():
+        last_error = 'app process not running'
+        time.sleep(1)
+        continue
+    try:
+        check_health()
+        check_auth()
+        print('remote smoke check passed')
+        sys.exit(0)
+    except Exception as exc:
+        last_error = str(exc)
+        time.sleep(1)
+
+raise SystemExit(f'remote smoke check failed after {timeout_s}s: {last_error}')
+PY"
+}
+
 cleanup_remote_stage() {
   ssh "$HOST" "rm -rf '$remote_stage_tmp' '$DEPLOY_ROOT/$deploy_id'" >/dev/null 2>&1 || true
 }
@@ -183,7 +259,18 @@ if [[ "$SIGN_STAGED_APP" -eq 1 ]]; then
   echo "Signing staged bundle on remote..."
   ssh "$HOST" "
 set -e
-codesign --force --deep --sign - '$remote_stage_app'
+identity='$SIGN_IDENTITY'
+if ! security find-identity -v -p codesigning | grep -Fq \"\$identity\"; then
+  # Fallback: pick any Developer ID Application identity for Aglit Team ID.
+  fallback_identity=\$(security find-identity -v -p codesigning | sed -n 's/.*\"\\(Developer ID Application: .* (8DVJD3J343)\\)\"$/\\1/p' | head -n 1)
+  if [ -z \"\$fallback_identity\" ]; then
+    echo \"signing identity '\$identity' not found and no Developer ID Application identity for team 8DVJD3J343 is available\" >&2
+    exit 1
+  fi
+  identity=\"\$fallback_identity\"
+fi
+codesign --force --deep --sign \"\$identity\" '$remote_stage_app'
+codesign --verify --deep --strict '$remote_stage_app'
 " >/dev/null
 fi
 
@@ -192,12 +279,16 @@ ssh "$HOST" "
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
+pkill -f 'screen-capture-helper' || true
 sleep 2
 open -n -a '$remote_stage_app'
-sleep '$SMOKE_WAIT_SECONDS'
-pgrep -f '$remote_stage_app/Contents/MacOS/Aglit AI' >/dev/null
+"
+remote_smoke_check "$remote_stage_app"
+ssh "$HOST" "
+set -e
 pkill -f '$remote_stage_app/Contents/MacOS/Aglit AI' || true
 pkill -f 'chrome-native-host' || true
+pkill -f 'screen-capture-helper' || true
 " >/dev/null
 
 echo "Promoting staged bundle into place..."
@@ -205,6 +296,7 @@ ssh "$HOST" "
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
+pkill -f 'screen-capture-helper' || true
 sleep 2
 rm -rf '$remote_backup_app'
 if [ -d '$TARGET_APP' ]; then
@@ -213,8 +305,10 @@ fi
 mv '$remote_stage_app' '$TARGET_APP'
 rmdir '$DEPLOY_ROOT/$deploy_id' || true
 open -a '$TARGET_APP'
-sleep '$SMOKE_WAIT_SECONDS'
-pgrep -f '$TARGET_APP/Contents/MacOS/Aglit AI' >/dev/null
+" >/dev/null
+remote_smoke_check "$TARGET_APP"
+ssh "$HOST" "
+set -e
 rm -rf '$remote_backup_app'
 rmdir '$remote_lock_dir' >/dev/null 2>&1 || true
 " >/dev/null

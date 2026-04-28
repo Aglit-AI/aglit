@@ -286,7 +286,6 @@ export const isHardWebRtcPollingFailure = (error: unknown): boolean => {
   const message = getWebRtcErrorMessage(error).toLowerCase();
   return (
     message.includes('agent_error') ||
-    message.includes('tunnel_unreachable') ||
     message.includes('bad gateway') ||
     message.includes('gateway timeout') ||
     message.includes('http 502') ||
@@ -305,6 +304,9 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
   const message = getWebRtcErrorMessage(error).toLowerCase().trim();
   return (
     message.length === 0 ||
+    message.includes('tunnel_unreachable') ||
+    message.includes('remote tunnel not ready') ||
+    message.includes('webrtc stream not ready') ||
     isStaleWebRtcSessionFailure(error) ||
     message.includes('load failed') ||
     message.includes('failed to fetch') ||

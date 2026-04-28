@@ -1,6 +1,15 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   RuntimeApiEndpoint,
@@ -38,6 +47,7 @@ interface ApiKeyLoginDialogProps {
   isOpen: boolean;
   onSuccess: (payload?: AuthSuccessPayload) => void;
   authMode?: 'api_key' | 'email';
+  contextPanel?: ReactNode;
 }
 
 const resolveRemoteRuntimeBaseUrl = (remoteRuntimeApiBasePath: string): string => {
@@ -107,6 +117,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   isOpen,
   onSuccess,
   authMode = 'api_key',
+  contextPanel = null,
 }: ApiKeyLoginDialogProps) {
   const { t } = useTypedTranslation();
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
@@ -841,6 +852,8 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        {contextPanel ? <div className="space-y-3">{contextPanel}</div> : null}
+
         <p className="text-sm text-blue-100/80 leading-relaxed">{emailPromptText}</p>
 
         {error && (

@@ -160,6 +160,7 @@ const AVATAR_OVERLAY_EVENT_TYPES = new Set([
 // Tool names that have coordinate data for border drawing
 const BORDER_DRAWING_TOOLS = new Set([
   'p1_desktop_click',
+  'p1_desktop_move_cursor',
   'p1_desktop_type',
   'p1_desktop_view_application',
   'p1_desktop_scroll',
@@ -447,6 +448,56 @@ const extractToolBounds = (
   return null;
 };
 
+type OverlayCursorEvent =
+  | { x: number; y: number; type: 'move'; durationMs?: number }
+  | { x: number; y: number; type: 'click'; durationMs?: number }
+  | null;
+
+const readPoint = (
+  args: Record<string, any>,
+  xKey = 'x',
+  yKey = 'y'
+): { x: number; y: number } | null => {
+  const x = args[xKey];
+  const y = args[yKey];
+  if (typeof x === 'number' && typeof y === 'number') {
+    return { x, y };
+  }
+  return null;
+};
+
+const extractOverlayCursorEvent = (
+  toolName: string,
+  args: Record<string, any> | undefined
+): OverlayCursorEvent => {
+  if (!args) {
+    return null;
+  }
+
+  const point =
+    readPoint(args, 'screenX', 'screenY') ??
+    readPoint(args, 'x', 'y') ??
+    readPoint(args, 'toX', 'toY') ??
+    readPoint(args, 'endX', 'endY');
+  if (!point) {
+    return null;
+  }
+
+  const durationMs = typeof args.durationMs === 'number' ? args.durationMs : undefined;
+  const action = typeof args.action === 'string' ? args.action.toLowerCase() : '';
+  const normalizedToolName = toolName.toLowerCase();
+  const isClickAction =
+    action === 'click' ||
+    action === 'double_click' ||
+    normalizedToolName.includes('click') ||
+    normalizedToolName.endsWith('_tap');
+
+  if (isClickAction) {
+    return { ...point, type: 'click', durationMs };
+  }
+  return { ...point, type: 'move', durationMs };
+};
+
 /**
  * Forward session events to the avatar overlay window if active.
  * Uses the Electron IPC bridge to communicate with the overlay.
@@ -489,6 +540,21 @@ export const forwardEventToAvatarOverlay = (
         ...bounds,
         toolName,
         duration: 3000, // Show border for 3 seconds
+      });
+    }
+
+    const cursorEvent = extractOverlayCursorEvent(toolName, args);
+    if (cursorEvent?.type === 'click' && electronAPI.avatarMode.cursorClick) {
+      electronAPI.avatarMode.cursorClick({
+        x: cursorEvent.x,
+        y: cursorEvent.y,
+        durationMs: cursorEvent.durationMs,
+      });
+    } else if (cursorEvent?.type === 'move' && electronAPI.avatarMode.cursorMove) {
+      electronAPI.avatarMode.cursorMove({
+        x: cursorEvent.x,
+        y: cursorEvent.y,
+        durationMs: cursorEvent.durationMs,
       });
     }
   }

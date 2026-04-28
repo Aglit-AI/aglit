@@ -1789,7 +1789,113 @@ describe('Remote chat proxy session sync security', () => {
       await expect(agentResponse.json()).resolves.toEqual({
         sessionId: 'task-session-root-fallback',
       });
-      expect(seenAgentIds).toEqual(['', 'root-agent', '', 'root-agent']);
+      expect(seenAgentIds).toEqual([
+        'xai-lucas-agent',
+        'root-agent',
+        'xai-lucas-agent',
+        'root-agent',
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('retries workspace UI tool execution with root-agent after REMOTE_PUBLIC_CHAT_DISABLED', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_TUNNELS.put(
+      'google_owner_3',
+      JSON.stringify({
+        userId: 'google_owner_3',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const seenAgentIds: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url.includes('/remote-access/workspaces/api/tools/execute?')) {
+        const agentId = new URL(request.url).searchParams.get('agentId') ?? '';
+        seenAgentIds.push(agentId);
+        if (agentId === 'root-agent') {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: 'tool:test',
+              result: { content: [{ type: 'text', text: 'ok' }], isError: false },
+            }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            error: 'Forbidden',
+            message: 'Remote public chat access is not enabled for this agent',
+            code: 'REMOTE_PUBLIC_CHAT_DISABLED',
+          }),
+          {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://xai.aglit.ai/remote-access/workspaces/api/tools/execute?deviceId=device-shared&workspaceId=aglref_46fb942c6f30c888a746928b04a33b7a',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'tool:test',
+            params: {
+              name: 'p1_chat',
+              arguments: {
+                action: 'get',
+                sessionId: 'session-123',
+                agentId: 'xai-lucas-agent',
+              },
+            },
+            context: {
+              sessionId: 'session-123',
+              agentId: 'root-agent',
+              userHidden: true,
+            },
+          }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        jsonrpc: '2.0',
+        id: 'tool:test',
+        result: { content: [{ type: 'text', text: 'ok' }], isError: false },
+      });
+      expect(seenAgentIds).toEqual(['xai-lucas-agent', 'root-agent']);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -2923,6 +3029,211 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('keeps the global demo mac available when a workspace also has a scoped device', async () => {
+    const app = createApp();
+    const env = createEnv();
+
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-linux',
+      JSON.stringify({
+        deviceId: 'device-linux',
+        deviceName: 'Linux VM',
+        tunnelUrl: 'https://linux-owner-tunnel.example.com',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        ownerUserId: 'google_owner_linux',
+        ownerEmail: 'infra@aglit.ai',
+        lastUpdated: '2026-04-28T18:00:00.000Z',
+      })
+    );
+    await env.USER_TUNNELS.put(
+      'google_owner_linux',
+      JSON.stringify({
+        userId: 'google_owner_linux',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-linux',
+            deviceName: 'Linux VM',
+            tunnelUrl: 'https://linux-owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-04-28T18:00:00.000Z',
+          },
+        ],
+      })
+    );
+    await seedGlobalSharedDevice(env, {
+      deviceId: 'device-demo-mac',
+      tunnelUrl: 'https://demo-mac-tunnel.example.com',
+      ownerUserId: 'google_owner_demo_mac',
+    });
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? new Request(input) : (input as Request);
+      if (
+        request.url.startsWith(
+          'https://linux-owner-tunnel.example.com/remote-access/workspaces/api/chats/auth'
+        )
+      ) {
+        return new Response(
+          JSON.stringify({
+            authenticated: false,
+            authMode: 'email',
+            requiresApiKey: false,
+            requiresEmail: true,
+          }),
+          {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          }
+        );
+      }
+
+      if (request.url.startsWith('https://demo-mac-tunnel.example.com/')) {
+        throw new Error(
+          `Global Demo Mac should stay selectable, not auto-selected: ${request.url}`
+        );
+      }
+
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/workspaces/api/chats/auth?workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat',
+        {
+          method: 'GET',
+        },
+        env as any
+      );
+
+      expect(response.status).toBe(401);
+      const payload = (await response.json()) as {
+        authMode: string;
+        requiresApiKey: boolean;
+        requiresEmail: boolean;
+        availableDevices?: Array<{ deviceId: string; deviceName: string }>;
+      };
+      expect(payload).toEqual(
+        expect.objectContaining({
+          authMode: 'email',
+          requiresApiKey: false,
+          requiresEmail: true,
+        })
+      );
+      expect(payload.availableDevices).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            deviceId: 'device-linux',
+            deviceName: 'Linux VM',
+          }),
+          expect.objectContaining({
+            deviceId: 'device-demo-mac',
+            deviceName: 'Shared Demo Mac',
+          }),
+        ])
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('returns a bootstrap device list instead of crashing when every workspace device tunnel is unreachable', async () => {
+    const app = createApp();
+    const env = createEnv();
+
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-linux',
+      JSON.stringify({
+        deviceId: 'device-linux',
+        deviceName: 'Linux VM',
+        tunnelUrl: 'https://linux-owner-tunnel.example.com',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        ownerUserId: 'google_owner_linux',
+        ownerEmail: 'infra@aglit.ai',
+        lastUpdated: '2026-04-28T18:00:00.000Z',
+      })
+    );
+    await env.USER_TUNNELS.put(
+      'google_owner_linux',
+      JSON.stringify({
+        userId: 'google_owner_linux',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-linux',
+            deviceName: 'Linux VM',
+            tunnelUrl: 'https://linux-owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-04-28T18:00:00.000Z',
+          },
+        ],
+      })
+    );
+    await seedGlobalSharedDevice(env, {
+      deviceId: 'device-demo-mac',
+      tunnelUrl: 'https://demo-mac-tunnel.example.com',
+      ownerUserId: 'google_owner_demo_mac',
+    });
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? new Request(input) : (input as Request);
+      if (
+        request.url.startsWith(
+          'https://linux-owner-tunnel.example.com/remote-access/workspaces/api/chats/auth'
+        ) ||
+        request.url.startsWith(
+          'https://demo-mac-tunnel.example.com/remote-access/workspaces/api/chats/auth'
+        )
+      ) {
+        throw new Error(`Simulated tunnel outage for ${request.url}`);
+      }
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/workspaces/api/chats/auth?workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-linux',
+        {
+          method: 'GET',
+        },
+        env as any
+      );
+
+      expect(response.status).toBe(401);
+      const payload = (await response.json()) as {
+        error?: string;
+        selectedDeviceId?: string | null;
+        availableDevices?: Array<{ deviceId: string; deviceName: string }>;
+      };
+      expect(payload).toEqual(
+        expect.objectContaining({
+          error: 'tunnel_unreachable',
+          selectedDeviceId: 'device-linux',
+        })
+      );
+      expect(payload.availableDevices).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            deviceId: 'device-linux',
+            deviceName: 'Linux VM',
+          }),
+          expect.objectContaining({
+            deviceId: 'device-demo-mac',
+            deviceName: 'Shared Demo Mac',
+          }),
+        ])
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }, 20_000);
 
   it('forwards query-based public chat session restore to workspace auth as a header', async () => {
     const app = createApp();

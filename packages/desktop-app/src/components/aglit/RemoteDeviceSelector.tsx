@@ -7,6 +7,8 @@ import { Check, ChevronDown, MonitorSmartphone } from 'lucide-react';
 export interface RemoteHeaderDeviceOption {
   deviceId: string;
   deviceName: string;
+  isHealthy?: boolean;
+  lastSeen?: string;
 }
 
 interface RemoteDeviceSelectorProps {

@@ -30,11 +30,24 @@ const getInjectedBaseUrl = (): string | null => {
     if (trimmed.length > 0) {
       const pathname =
         typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+      const isRemoteRuntimeSurface = isRemoteRuntimeSurfacePath(pathname);
+      const currentOrigin = window.location?.origin?.trim() || '';
       if (!isRemoteRuntimeSurfacePath(pathname) && /^https?:\/\//i.test(trimmed)) {
         try {
           const url = new URL(trimmed);
           if (url.pathname.startsWith('/remote-access/')) {
             return url.origin;
+          }
+        } catch {
+          // Preserve the original injected base if URL parsing fails.
+        }
+      }
+      if (isRemoteRuntimeSurface && /^https?:\/\//i.test(trimmed) && currentOrigin) {
+        try {
+          const url = new URL(trimmed);
+          const normalizedPath = normalizeLegacyWorkspaceApiPath(url.pathname).replace(/\/+$/, '');
+          if (normalizedPath.startsWith('/remote-access/')) {
+            return `${currentOrigin}${normalizedPath}`;
           }
         } catch {
           // Preserve the original injected base if URL parsing fails.

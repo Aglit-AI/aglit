@@ -187,8 +187,15 @@ function getStableWorkspaceScopedPublicSessionHeader(
       normalizedMethod === 'GET' &&
       (normalizedPathname === '/chats' || normalizedPathname === '/chats/search');
     const isWorkspaceScopedSessionPath = /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedPathname);
+    const isWorkspaceScopedSessionAssetPath =
+      normalizedMethod === 'GET' &&
+      /^\/session-assets\/[^/]+\/live-streams\/state\.json$/.test(normalizedPathname);
 
     if (isWorkspaceScopedChatCollectionPath) {
+      return `workspace:${workspaceId}`;
+    }
+
+    if (isWorkspaceScopedSessionAssetPath) {
       return `workspace:${workspaceId}`;
     }
 

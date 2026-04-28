@@ -102,6 +102,88 @@ export const useWebRtcLiveStreamViewer = ({
     []
   );
 
+  const getLiveStreamStateEntry = useCallback(
+    (streamState: Record<string, any>): Record<string, unknown> | null => {
+      if (!streamId) {
+        return null;
+      }
+      const trimmedStreamId = streamId.trim();
+      const directEntry =
+        streamState[streamId] ??
+        (trimmedStreamId !== streamId ? streamState[trimmedStreamId] : undefined);
+      if (directEntry && typeof directEntry === 'object') {
+        return directEntry as Record<string, unknown>;
+      }
+
+      const normalizedWindowId =
+        typeof windowId === 'string' && windowId.trim().length > 0 ? windowId.trim() : null;
+      const normalizedBrowserTabId =
+        typeof browserTabId === 'number'
+          ? String(browserTabId)
+          : typeof browserTabId === 'string'
+            ? browserTabId.trim()
+            : null;
+
+      for (const entry of Object.values(streamState)) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+        const entryRecord = entry as Record<string, unknown>;
+        const entryStreamId =
+          typeof entryRecord.streamId === 'string' ? entryRecord.streamId.trim() : null;
+        if (entryStreamId && entryStreamId === trimmedStreamId) {
+          return entryRecord;
+        }
+        const entryWindowId =
+          typeof entryRecord.windowId === 'string' ? entryRecord.windowId.trim() : null;
+        const entryTabId = typeof entryRecord.tabId === 'string' ? entryRecord.tabId.trim() : null;
+        if (
+          (normalizedWindowId &&
+            (entryWindowId === normalizedWindowId || entryTabId === normalizedWindowId)) ||
+          (normalizedBrowserTabId && entryTabId === normalizedBrowserTabId)
+        ) {
+          return entryRecord;
+        }
+      }
+      return null;
+    },
+    [browserTabId, streamId, windowId]
+  );
+
+  const assertLiveStreamReadyForWebRtc = useCallback(async () => {
+    if (!sessionId || !streamId || !webRtcRemoteCryptoReady) {
+      return;
+    }
+    if (isWorkspaceRemoteChat()) {
+      return;
+    }
+    const streamState = await getRuntimeAPI().getLiveStreamState(
+      sessionId,
+      typeof agentId === 'string' ? agentId : undefined
+    );
+    if (!streamState || typeof streamState !== 'object') {
+      throw new Error(
+        'Live stream metadata unavailable: stream state endpoint returned no stream entries'
+      );
+    }
+
+    const normalizedState =
+      typeof (streamState as Record<string, any>).snapshots === 'object' &&
+      (streamState as Record<string, any>).snapshots != null
+        ? (streamState as Record<string, any>).snapshots
+        : (streamState as Record<string, any>);
+    const streamRecord = getLiveStreamStateEntry(normalizedState);
+    if (!streamRecord) {
+      throw new Error(`WebRTC stream not ready: stream ${streamId} not found in live-stream state`);
+    }
+
+    const status =
+      typeof streamRecord.status === 'string' ? streamRecord.status.trim().toLowerCase() : '';
+    if (status === 'ended' || status === 'error') {
+      throw new Error(`WebRTC stream not ready: stream ${streamId} is ${status}`);
+    }
+  }, [agentId, getLiveStreamStateEntry, sessionId, streamId, webRtcRemoteCryptoReady]);
+
   const stopWebRtcViewer = useCallback(
     (options?: { terminateRemoteSession?: boolean; reason?: string }) => {
       const nextSessionId = webRtcSessionIdRef.current;
@@ -300,9 +382,32 @@ export const useWebRtcLiveStreamViewer = ({
       !streamId ||
       !webRtcRemoteCryptoReady
     ) {
+      console.log(
+        '[WebRTCLiveStreamWindow] Skipping WebRTC viewer start because prerequisites are not met',
+        {
+          shouldUseDedicatedWebRtc,
+          fallbackToFrames,
+          sessionId,
+          streamId,
+          webRtcRemoteCryptoReady,
+          hasPeer: Boolean(webRtcPeerRef.current),
+          hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+          isStarting: webRtcStartingRef.current,
+        }
+      );
       return;
     }
     if (webRtcStartingRef.current || webRtcPeerRef.current || webRtcSessionIdRef.current) {
+      console.log(
+        '[WebRTCLiveStreamWindow] Skipping WebRTC viewer start because a viewer is already active',
+        {
+          sessionId,
+          streamId,
+          webRtcSessionId: webRtcSessionIdRef.current,
+          hasPeer: Boolean(webRtcPeerRef.current),
+          isStarting: webRtcStartingRef.current,
+        }
+      );
       return;
     }
     stopWebRtcViewer();
@@ -311,11 +416,30 @@ export const useWebRtcLiveStreamViewer = ({
     setWebRtcBootstrapping(true);
     setWebRtcUnavailableMessage(null);
     const sessionPathBase = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
+    const clearStaleStartupLock = (): void => {
+      if (instanceToken !== webRtcInstanceTokenRef.current) {
+        if (!webRtcPeerRef.current && !webRtcSessionIdRef.current) {
+          webRtcStartingRef.current = false;
+          setWebRtcBootstrapping(false);
+        }
+      }
+    };
 
     try {
       if (isScopedRemoteChat()) {
         try {
+          console.log('[WebRTCLiveStreamWindow] Refreshing scoped auth before WebRTC create', {
+            sessionId,
+            streamId,
+          });
           await getRuntimeAPI().checkAuth(sessionId);
+          console.log(
+            '[WebRTCLiveStreamWindow] Scoped auth refresh completed before WebRTC create',
+            {
+              sessionId,
+              streamId,
+            }
+          );
         } catch (ownerTokenError) {
           if (!isWorkspaceRemoteChat() && !getPublicChatSessionOwnerToken(sessionId)) {
             console.warn(
@@ -325,6 +449,15 @@ export const useWebRtcLiveStreamViewer = ({
           }
         }
       }
+      console.log('[WebRTCLiveStreamWindow] Verifying live stream readiness before WebRTC create', {
+        sessionId,
+        streamId,
+      });
+      await assertLiveStreamReadyForWebRtc();
+      console.log('[WebRTCLiveStreamWindow] Live stream readiness confirmed before WebRTC create', {
+        sessionId,
+        streamId,
+      });
 
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
@@ -362,6 +495,7 @@ export const useWebRtcLiveStreamViewer = ({
             webrtcSessionId,
           }
         );
+        clearStaleStartupLock();
         return;
       }
       console.log('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
@@ -691,6 +825,7 @@ export const useWebRtcLiveStreamViewer = ({
             webrtcSessionId,
           }
         );
+        clearStaleStartupLock();
         return;
       }
       console.log('[WebRTCLiveStreamWindow] Setting local WebRTC offer', {
@@ -708,6 +843,7 @@ export const useWebRtcLiveStreamViewer = ({
             webrtcSessionId,
           }
         );
+        clearStaleStartupLock();
         return;
       }
       const localOffer = peer.localDescription;
@@ -741,6 +877,7 @@ export const useWebRtcLiveStreamViewer = ({
             webrtcSessionId,
           }
         );
+        clearStaleStartupLock();
         return;
       }
       console.log('[WebRTCLiveStreamWindow] Starting WebRTC answer poll loop', {
@@ -996,6 +1133,7 @@ export const useWebRtcLiveStreamViewer = ({
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
+    assertLiveStreamReadyForWebRtc,
     startFrameFallbackForCurrentStream,
     stopWebRtcViewer,
     streamId,
@@ -1079,6 +1217,14 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     setWebRtcUnavailableMessage(null);
+    console.log('[WebRTCLiveStreamWindow] Requesting WebRTC viewer start from effect', {
+      shouldUseDedicatedWebRtc,
+      fallbackToFrames,
+      sessionId,
+      streamId,
+      webRtcRemoteCryptoReady,
+      allowFrameFallback,
+    });
     void startWebRtcViewer();
   }, [
     fallbackToFrames,

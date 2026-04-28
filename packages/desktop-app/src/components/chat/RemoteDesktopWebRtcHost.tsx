@@ -81,7 +81,6 @@ type HostWebRtcErrorPayload = {
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 250;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 1000;
 const DISCONNECTED_GRACE_PERIOD_MS = 5000;
-const HEALTHY_HOST_REPLACEMENT_GRACE_MS = 1200;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 12;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 250;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
@@ -439,12 +438,16 @@ export function RemoteDesktopWebRtcHostProvider({
         typeof request.createdAt === 'number' && request.createdAt > 0
           ? request.createdAt
           : Date.now();
-      const activeRequestAgeMs =
-        activeRequestCreatedAt > 0 ? Date.now() - activeRequestCreatedAt : Number.POSITIVE_INFINITY;
-      const allowHealthyReplacement =
+      const isNewerEquivalentRequest =
         activeRequestCreatedAt > 0 &&
         incomingRequestCreatedAt > activeRequestCreatedAt &&
-        activeRequestAgeMs >= HEALTHY_HOST_REPLACEMENT_GRACE_MS;
+        activeRequest &&
+        activeRequest.chatSessionId === currentSessionId &&
+        activeRequest.streamId === request.streamId &&
+        (activeRequest.streamType ?? 'desktop') === (request.streamType ?? 'desktop') &&
+        (activeRequest.appId ?? '') === (request.appId ?? '') &&
+        (activeRequest.windowId ?? '') === (request.windowId ?? '') &&
+        (activeRequest.displayId ?? null) === (request.displayId ?? null);
       const activeSessionHealthy =
         activePeer &&
         activeRequest &&
@@ -458,7 +461,7 @@ export function RemoteDesktopWebRtcHostProvider({
         (activeRequest.displayId ?? null) === (request.displayId ?? null) &&
         !['failed', 'closed', 'disconnected'].includes(activePeer.connectionState) &&
         !['failed', 'closed', 'disconnected'].includes(activePeer.iceConnectionState);
-      if (activeSessionHealthy && !allowHealthyReplacement) {
+      if (activeSessionHealthy && !isNewerEquivalentRequest) {
         console.log(
           '[RemoteDesktopWebRtcHost] Deferring replacement WebRTC request while active host is healthy',
           {
@@ -471,6 +474,19 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         );
         return false;
+      }
+      if (activeSessionHealthy && isNewerEquivalentRequest) {
+        console.log(
+          '[RemoteDesktopWebRtcHost] Replacing active WebRTC host with newer equivalent request',
+          {
+            currentWebRtcSessionId: lastHandledRequestRef.current,
+            replacementWebRtcSessionId: request.webrtcSessionId,
+            chatSessionId: currentSessionId,
+            streamId: request.streamId,
+            connectionState: activePeer.connectionState,
+            iceConnectionState: activePeer.iceConnectionState,
+          }
+        );
       }
       if (!canUseLocalMediaCapture() && !canUseFrameBackedWebRtcCapture()) {
         console.warn(

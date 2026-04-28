@@ -98,6 +98,11 @@ class ApiClient {
       const parsed = new URL(resolvedPath, 'http://localhost');
       const normalizedPathname = parsed.pathname.replace(/^\/remote-access\/workspaces\/api/, '');
       const isWorkspaceScopedSessionPath = /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedPathname);
+      const isWorkspaceScopedSessionAssetPath =
+        /^\/session-assets\/[^/]+\/live-streams\/state\.json$/.test(normalizedPathname);
+      if (isWorkspaceScopedSessionAssetPath) {
+        return `workspace:${workspaceId}`;
+      }
       if (!isWorkspaceScopedSessionPath) {
         return null;
       }
