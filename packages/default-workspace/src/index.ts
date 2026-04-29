@@ -6,18 +6,6 @@
  */
 
 export {
-  CRYPTO_ACCOUNTANT_AGENT,
-  CRYPTO_ACCOUNTANT_PROFILE_IDS,
-  CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
-  CRYPTO_ACCOUNTANT_EXAMPLE_PHRASES,
-} from './agents/crypto-accountant.js';
-export {
-  CRYPTO_ACCOUNTANT_PROFILES,
-  BLOCKCHAIN_SANDBOX_BROWSER_PROFILE,
-  SESSION_HOME_READONLY_TERMINAL_PROFILE,
-  BROWSER_ONLY_DESKTOP_APP_PROFILE,
-} from './profiles/crypto-accountant-profiles.js';
-export {
   ROOT_AGENT,
   ROOT_AGENT_ID,
   ROOT_AGENT_SCENARIOS,
@@ -72,12 +60,6 @@ export {
 
 // Export list of all default workspace agents
 import type { AgentConfig, AgentScenario } from '@aglit-ai/types';
-import {
-  CRYPTO_ACCOUNTANT_AGENT,
-  CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
-} from './agents/crypto-accountant.js';
-import { CRYPTO_ACCOUNTANT_PROFILES } from './profiles/crypto-accountant-profiles.js';
-import { CRYPTO_ACCOUNTANT_CUSTOM_TOOLS } from './tools/crypto-accountant-tools.js';
 import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools.js';
 import {
   ROOT_PUBLISHED_AGENT,
@@ -93,13 +75,7 @@ import {
 import { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo.js';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools.js';
 
-// Re-export custom tools
-export {
-  CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
-  GET_SATOSHI_TRANSACTIONS_TOOL,
-} from './tools/crypto-accountant-tools.js';
 export { MYRA_CUSTOM_TOOLS, MYRA_RANDOM_ART_STYLE_TOOL } from './tools/myra-tools.js';
-export type { CustomToolRecord } from './tools/crypto-accountant-tools.js';
 
 type ProfileSecuritySettings = {
   allowedOrigins?: string[];
@@ -132,16 +108,6 @@ export interface DefaultWorkspaceAgent {
 }
 
 export const DEFAULT_WORKSPACE_AGENTS: Record<string, DefaultWorkspaceAgent> = {
-  'crypto-accountant-agent': {
-    agent: CRYPTO_ACCOUNTANT_AGENT,
-    profiles: CRYPTO_ACCOUNTANT_PROFILES,
-    customTools: CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
-  },
-  'crypto-accountant-agent-unsandboxed': {
-    agent: CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
-    profiles: CRYPTO_ACCOUNTANT_PROFILES,
-    customTools: CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
-  },
   [ROOT_PUBLISHED_AGENT_ID]: {
     agent: ROOT_PUBLISHED_AGENT,
     profiles: ROOT_AGENT_PROFILES,

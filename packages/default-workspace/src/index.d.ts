@@ -5,18 +5,6 @@
  * public API for remote access via web and mobile apps.
  */
 export {
-  CRYPTO_ACCOUNTANT_AGENT,
-  CRYPTO_ACCOUNTANT_PROFILE_IDS,
-  CRYPTO_ACCOUNTANT_UNSANDBOXED_AGENT,
-  CRYPTO_ACCOUNTANT_EXAMPLE_PHRASES,
-} from './agents/crypto-accountant.js';
-export {
-  CRYPTO_ACCOUNTANT_PROFILES,
-  BLOCKCHAIN_SANDBOX_BROWSER_PROFILE,
-  SESSION_HOME_READONLY_TERMINAL_PROFILE,
-  BROWSER_ONLY_DESKTOP_APP_PROFILE,
-} from './profiles/crypto-accountant-profiles.js';
-export {
   ROOT_AGENT,
   ROOT_AGENT_ID,
   ROOT_AGENT_SCENARIOS,
@@ -67,12 +55,7 @@ export {
   type DefaultsArchiveInput,
 } from './archive-builder.js';
 import type { AgentConfig, AgentScenario } from '@aglit-ai/types';
-export {
-  CRYPTO_ACCOUNTANT_CUSTOM_TOOLS,
-  GET_SATOSHI_TRANSACTIONS_TOOL,
-} from './tools/crypto-accountant-tools.js';
 export { MYRA_CUSTOM_TOOLS, MYRA_RANDOM_ART_STYLE_TOOL } from './tools/myra-tools.js';
-export type { CustomToolRecord } from './tools/crypto-accountant-tools.js';
 type ProfileSecuritySettings = {
   allowedOrigins?: string[];
   allowedCommands?: string[];

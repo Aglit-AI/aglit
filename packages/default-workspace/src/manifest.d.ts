@@ -102,7 +102,7 @@ export declare const DEFAULT_WORKSPACE_PACKAGE: {
           };
         }
     )[];
-    customTools: import('./tools/crypto-accountant-tools.js').CustomToolRecord[];
+    customTools: unknown[];
     widgets: never[];
     skills: never[];
     browserProfiles: (
