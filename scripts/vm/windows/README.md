@@ -2,8 +2,10 @@
 
 These scripts mirror the `scripts/vm/linux` workflow and let us spin up a
 repeatable Windows 11 VM for desktop/e2e validation. The VM is based on
-Microsoft's official Windows Dev Environment image, so it already includes the
-`WindowsDeveloper` user (`Passw0rd!`). Once booted you can install the latest
+Microsoft's official Windows Dev Environment image, so it initially includes the
+`WindowsDeveloper` user (`Passw0rd!`). For Aglit VM demos, standardize credentials
+to `Aglit VM` / `REDACTED_GUEST_PASSWORD` and use `scripts/vm/windows/set-vm-login.ps1` to
+create/update that local account. Once booted you can install the latest
 Aglit AI Windows build, launch the desktop app, and run the “example phrases”
 smoke tests from inside the guest.
 
@@ -72,7 +74,7 @@ The runner attaches:
 - Network forwarding for RDP/WinRM plus an SMB share pointing to the repo
 
 Once the VM reaches the login screen, connect with Microsoft Remote Desktop
-(host `localhost:3390`, user `WindowsDeveloper`, password `Passw0rd!`) and
+(host `localhost:3390`, user `Aglit VM`, password `REDACTED_GUEST_PASSWORD`) and
 grant Screen Recording permissions to capture output.
 
 ---
@@ -116,7 +118,7 @@ verification.
 
 1. **Build/copy the latest Windows artifact** into the repo or the shared folder.
 2. **Boot the VM** via `run-vm.sh`.
-3. **Log in** (`WindowsDeveloper` / `Passw0rd!`), confirm screen recording is
+3. **Log in** (`Aglit VM` / `REDACTED_GUEST_PASSWORD`), confirm screen recording is
    allowed, and launch `Aglit AI` installer or copy the latest build from the share.
 4. **Start the Aglit backend** (`pnpm dev` or the packaged exe).
 5. **Run `provision.ps1 -RunExamplePhrases`** to execute the scripted smoke
@@ -164,3 +166,12 @@ What the script does:
 
 Adjust these when you need to test alternative install locations, pass extra
 flags (e.g., `/S /currentuser`), or authenticate to a custom SMB configuration.
+
+### VM login bootstrap
+
+If the source image still only has `WindowsDeveloper`, run this once from the host
+to create/update the demo login:
+
+```powershell
+pwsh -File .\scripts\vm\windows\set-vm-login.ps1
+```

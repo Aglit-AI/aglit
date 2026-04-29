@@ -65,16 +65,16 @@ $windowsUp = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | 
 if (-not $windowsUp) {
   Write-Step "Starting Windows VM (RDP 3390, WinRM 55985, HTTP 58080)..."
   $windowsArgs = @(
-    "-name","Aglit Windows VM",
+    "-name","""Aglit Windows VM""",
     "-machine","q35",
     "-accel","tcg,thread=multi",
-    "-m","8192",
+    "-m","4096",
     "-smp","4",
     "-cpu","qemu64",
     "-rtc","base=localtime",
-    "-drive","if=pflash,format=raw,readonly=on,file=$ovmfCode",
-    "-drive","if=pflash,format=raw,file=$ovmfVars",
-    "-drive","file=$windowsDisk,if=ide,format=qcow2,media=disk",
+    "-drive","if=pflash,format=raw,readonly=on,file=""$ovmfCode""",
+    "-drive","if=pflash,format=raw,file=""$ovmfVars""",
+    "-drive","file=""$windowsDisk"",if=ide,format=qcow2,media=disk",
     "-device","ich9-intel-hda",
     "-device","hda-duplex",
     "-usb",
@@ -82,7 +82,8 @@ if (-not $windowsUp) {
     "-vga","std",
     "-netdev","user,id=net0,hostfwd=tcp::3390-:3389,hostfwd=tcp::55985-:5985,hostfwd=tcp::58080-:8080",
     "-device","e1000-82545em,netdev=net0",
-    "-display","none",
+    "-object","secret,id=vnc_secret,data=Passw0rd!",
+    "-vnc",":6,password-secret=vnc_secret",
     "-monitor","none"
   )
   Start-Process -WindowStyle Hidden -FilePath $qemuExe -ArgumentList $windowsArgs | Out-Null
@@ -104,8 +105,8 @@ if (-not $winRdpOk) {
 Write-Host ""
 Write-Host "=== VM Access ==="
 Write-Host "Windows VM RDP: 127.0.0.1:3390"
-Write-Host "  Username: WindowsDeveloper"
-Write-Host "  Password: Passw0rd!"
+Write-Host "  Username: Aglit VM"
+Write-Host "  Password: REDACTED_GUEST_PASSWORD"
 Write-Host "Linux VM SSH: 127.0.0.1:2222 (user: aglit)"
 Write-Host "Linux VM VNC: 127.0.0.1:5905"
 Write-Host ""
@@ -115,4 +116,3 @@ if ($OpenViewers) {
   Start-Process "mstsc.exe" -ArgumentList "/v:127.0.0.1:3390" | Out-Null
   Write-Step "Open your preferred VNC viewer and connect to 127.0.0.1:5905 for Linux display."
 }
-

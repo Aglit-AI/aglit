@@ -51,6 +51,8 @@ INSTALL_DIR="${AGLIT_WINDOWS_INSTALL_DIR:-C:\\Users\\WindowsDeveloper\\AppData\\
 APP_EXE="${AGLIT_WINDOWS_APP_EXE:-Aglit AI.exe}"
 SMOKE_ARGS="${AGLIT_WINDOWS_SMOKE_ARGS:---version}"
 INSTALLER_DEST="${AGLIT_WINDOWS_INSTALLER_DEST:-C:\\Users\\WindowsDeveloper\\Downloads\\aglit-ai-installer.exe}"
+WINRM_USER="${WINRM_USER:-Aglit VM}"
+WINRM_PASS="${WINRM_PASS:-REDACTED_GUEST_PASSWORD}"
 SMB_USERNAME="${AGLIT_WINDOWS_SMB_USERNAME:-}"
 SMB_PASSWORD="${AGLIT_WINDOWS_SMB_PASSWORD:-}"
 WINRM_PORT="${WINRM_PORT:-55985}"
@@ -105,6 +107,8 @@ wait_for_port "127.0.0.1" "${WINRM_PORT}" 600
 PS_SCRIPT=$(cat <<'EOF'
 param(
   [int]$WinrmPort,
+  [string]$WinrmUser,
+  [string]$WinrmPass,
   [string]$InstallerSharePath,
   [string]$InstallerArguments,
   [string]$InstallDir,
@@ -115,8 +119,8 @@ param(
   [string]$SharePassword
 )
 $ErrorActionPreference = 'Stop'
-$secure = ConvertTo-SecureString 'Passw0rd!' -AsPlainText -Force
-$credential = [System.Management.Automation.PSCredential]::new('WindowsDeveloper', $secure)
+$secure = ConvertTo-SecureString $WinrmPass -AsPlainText -Force
+$credential = [System.Management.Automation.PSCredential]::new($WinrmUser, $secure)
 $provisionScript = '\\10.0.2.4\qemu\scripts\vm\windows\provision.ps1'
 Invoke-Command -ComputerName 'localhost' -Port $WinrmPort -Authentication Negotiate -Credential $credential -ScriptBlock {
   param($scriptPath, $sharePath, $installerArgs, $installDir, $exeName, $smokeArgs, $installerCopyPath, $shareUser, $sharePass)
@@ -140,6 +144,8 @@ EOF
 
 pwsh -NoLogo -NoProfile -NonInteractive -Command "$PS_SCRIPT" \
   -WinrmPort "${WINRM_PORT}" \
+  -WinrmUser "${WINRM_USER}" \
+  -WinrmPass "${WINRM_PASS}" \
   -InstallerSharePath "${INSTALLER_UNC}" \
   -InstallerArguments "${INSTALLER_ARGS}" \
   -InstallDir "${INSTALL_DIR}" \
