@@ -1,0 +1,33 @@
+$defs:
+  P1SystemDisableAnywhereAccessTwoFactorInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: disable_anywhere_access_two_factor
+        description: Disable the 2FA security-code requirement for Anywhere Access.
+  P1SystemDisableAnywhereAccessTwoFactorOutput:
+    type: object
+    required:
+      - action
+      - success
+      - enabled
+      - requireTwoFactor
+    properties:
+      action:
+        type: string
+        const: disable_anywhere_access_two_factor
+      success:
+        type: boolean
+      enabled:
+        type: boolean
+      requireTwoFactor:
+        type: boolean
+      publicUrl:
+        type: string
+      response:
+        type: object
+    additionalProperties: true

@@ -38,8 +38,11 @@ p1_system:
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
       - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsInput
-      - $ref: ./get_device_registration_context.yaml#/$defs/P1SystemGetDeviceRegistrationContextInput
-      - $ref: ./register_device.yaml#/$defs/P1SystemRegisterDeviceInput
+      - $ref: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessInput
+      - $ref: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessInput
+      - $ref: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorInput
+      - $ref: ./disable_anywhere_access_two_factor.yaml#/$defs/P1SystemDisableAnywhereAccessTwoFactorInput
+      - $ref: ./get_device_metadata.yaml#/$defs/P1SystemGetDeviceMetadataInput
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
       - $ref: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
@@ -85,8 +88,11 @@ p1_system:
         list_deep_links: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksInput
         open_deep_link: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkInput
         list_tools: ./list_tools.yaml#/$defs/P1SystemListToolsInput
-        get_device_registration_context: ./get_device_registration_context.yaml#/$defs/P1SystemGetDeviceRegistrationContextInput
-        register_device: ./register_device.yaml#/$defs/P1SystemRegisterDeviceInput
+        enable_anywhere_access: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessInput
+        disable_anywhere_access: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessInput
+        enable_anywhere_access_two_factor: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorInput
+        disable_anywhere_access_two_factor: ./disable_anywhere_access_two_factor.yaml#/$defs/P1SystemDisableAnywhereAccessTwoFactorInput
+        get_device_metadata: ./get_device_metadata.yaml#/$defs/P1SystemGetDeviceMetadataInput
         view_action_input_schema: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
         get_system_prompt: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
         view_live_streams: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
@@ -131,8 +137,11 @@ p1_system:
       - $ref: ./list_deep_links.yaml#/$defs/P1SystemListDeepLinksOutput
       - $ref: ./open_deep_link.yaml#/$defs/P1SystemOpenDeepLinkOutput
       - $ref: ./list_tools.yaml#/$defs/P1SystemListToolsOutput
-      - $ref: ./get_device_registration_context.yaml#/$defs/P1SystemGetDeviceRegistrationContextOutput
-      - $ref: ./register_device.yaml#/$defs/P1SystemRegisterDeviceOutput
+      - $ref: ./enable_anywhere_access.yaml#/$defs/P1SystemEnableAnywhereAccessOutput
+      - $ref: ./disable_anywhere_access.yaml#/$defs/P1SystemDisableAnywhereAccessOutput
+      - $ref: ./enable_anywhere_access_two_factor.yaml#/$defs/P1SystemEnableAnywhereAccessTwoFactorOutput
+      - $ref: ./disable_anywhere_access_two_factor.yaml#/$defs/P1SystemDisableAnywhereAccessTwoFactorOutput
+      - $ref: ./get_device_metadata.yaml#/$defs/P1SystemGetDeviceMetadataOutput
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaOutput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptOutput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleOutput

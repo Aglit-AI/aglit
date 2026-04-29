@@ -1,0 +1,33 @@
+$defs:
+  P1SystemEnableAnywhereAccessTwoFactorInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: enable_anywhere_access_two_factor
+        description: Require 2FA security codes for Anywhere Access approvals and sessions.
+  P1SystemEnableAnywhereAccessTwoFactorOutput:
+    type: object
+    required:
+      - action
+      - success
+      - enabled
+      - requireTwoFactor
+    properties:
+      action:
+        type: string
+        const: enable_anywhere_access_two_factor
+      success:
+        type: boolean
+      enabled:
+        type: boolean
+      requireTwoFactor:
+        type: boolean
+      publicUrl:
+        type: string
+      response:
+        type: object
+    additionalProperties: true

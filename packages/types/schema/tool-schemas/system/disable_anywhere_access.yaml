@@ -1,0 +1,32 @@
+$defs:
+  P1SystemDisableAnywhereAccessInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: disable_anywhere_access
+        description: Disable Anywhere Access for the current signed-in desktop user.
+  P1SystemDisableAnywhereAccessOutput:
+    type: object
+    required:
+      - action
+      - success
+      - enabled
+    properties:
+      action:
+        type: string
+        const: disable_anywhere_access
+      success:
+        type: boolean
+      enabled:
+        type: boolean
+      requireTwoFactor:
+        type: boolean
+      publicUrl:
+        type: string
+      response:
+        type: object
+    additionalProperties: true

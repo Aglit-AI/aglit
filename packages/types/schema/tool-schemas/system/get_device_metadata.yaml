@@ -1,0 +1,39 @@
+$defs:
+  P1SystemGetDeviceMetadataInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_device_metadata
+        description: Return local Anywhere Access device metadata, including active device id and persistent local device hash.
+  P1SystemGetDeviceMetadataOutput:
+    type: object
+    required:
+      - action
+      - success
+      - deviceId
+      - persistentDeviceIdHash
+      - deviceName
+      - enabled
+    properties:
+      action:
+        type: string
+        const: get_device_metadata
+      success:
+        type: boolean
+      deviceId:
+        type: string
+      persistentDeviceIdHash:
+        type: string
+      deviceName:
+        type: string
+      enabled:
+        type: boolean
+      tunnelUrl:
+        type: string
+      status:
+        type: object
+    additionalProperties: true
