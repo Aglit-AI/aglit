@@ -569,7 +569,11 @@ export async function renderChatPage({
   );
 
   const pageBasePath =
-    scope === 'user' ? '/remote-access/user' : scope === 'workspace' ? '/workspaces' : '/chats';
+    scope === 'user'
+      ? '/remote-access/user'
+      : scope === 'workspace'
+        ? '/remote-access/workspaces'
+        : '/chats';
   const apiBasePath =
     scope === 'user'
       ? REMOTE_ACCESS_PREFIXES.user

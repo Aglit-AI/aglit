@@ -1095,25 +1095,19 @@ const resolvePreferredAnonymousWorkspaceDeviceId = async (
   requestedDeviceId: string | null
 ): Promise<string | null> => {
   const normalizedRequestedDeviceId = requestedDeviceId?.trim() || '';
+  // Explicit device selection must be sticky for workspace URLs.
+  // Do not auto-hop to another "healthier" device when a concrete deviceId
+  // is requested, or users will get redirected to stale ids.
+  if (normalizedRequestedDeviceId) {
+    return normalizedRequestedDeviceId;
+  }
+
   const publishedDevices = await listAvailablePublishedWorkspaceDevices(env, workspaceId);
   const orderedPublishedDevices = orderDevicesByHealthAndRecency(publishedDevices);
   const now = Date.now();
   const healthyPublishedDevice = orderedPublishedDevices.find(device =>
     isRemoteDeviceHealthy(device, now)
   );
-
-  if (normalizedRequestedDeviceId) {
-    const requestedPublishedDevice = orderedPublishedDevices.find(
-      device => device.deviceId === normalizedRequestedDeviceId
-    );
-    if (!requestedPublishedDevice) {
-      return healthyPublishedDevice?.deviceId ?? normalizedRequestedDeviceId;
-    }
-    if (!healthyPublishedDevice || isRemoteDeviceHealthy(requestedPublishedDevice, now)) {
-      return normalizedRequestedDeviceId;
-    }
-    return healthyPublishedDevice.deviceId;
-  }
 
   if (healthyPublishedDevice?.deviceId) {
     return healthyPublishedDevice.deviceId;
@@ -3032,7 +3026,44 @@ const loadStaticChatTemplate = async (
     }
   };
 
-  const rawHtml = (await fetchViaAssetsBinding()) ?? (await fetchViaStaticContent());
+  const fetchViaAppShell = async (): Promise<string | null> => {
+    const appBaseUrl = getAppBaseUrl(env);
+    try {
+      const candidateUrls = [`${appBaseUrl}/remote-access/workspaces`, `${appBaseUrl}/`];
+      let response: Response | null = null;
+      for (const url of candidateUrls) {
+        const next = await fetch(url);
+        if (next.ok) {
+          response = next;
+          break;
+        }
+        console.warn(
+          '[RemoteChatProxy] App shell fallback returned unexpected response',
+          next.status,
+          next.statusText,
+          { url }
+        );
+      }
+      if (!response) {
+        return null;
+      }
+      const html = await response.text();
+      if (!html || !/<html/i.test(html)) {
+        console.warn('[RemoteChatProxy] App shell fallback returned invalid HTML payload');
+        return null;
+      }
+      logTemplateSource('Using app shell fallback template', { appBaseUrl });
+      return html;
+    } catch (error) {
+      console.error('[RemoteChatProxy] Failed to load chat template via app shell fallback', error);
+      return null;
+    }
+  };
+
+  const rawHtml =
+    (await fetchViaAssetsBinding()) ??
+    (await fetchViaStaticContent()) ??
+    (await fetchViaAppShell());
 
   if (!rawHtml) {
     throw new Error('Failed to load chat template from asset bucket');
@@ -3174,7 +3205,39 @@ const fetchStaticAsset = async (
     }
   };
 
-  return (await fetchViaAssetsBinding()) ?? (await fetchViaStaticContent());
+  const fetchViaAppOrigin = async (): Promise<Response | null> => {
+    const appBaseUrl = getAppBaseUrl(env);
+    try {
+      const response = await fetch(`${appBaseUrl}/${normalizedKey}`, { method });
+      if (!response.ok) {
+        console.warn(
+          '[RemoteChatProxy] App origin fallback failed to serve asset',
+          normalizedKey,
+          response.status,
+          response.statusText
+        );
+        return null;
+      }
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    } catch (error) {
+      console.error(
+        '[RemoteChatProxy] App origin fallback asset fetch failed',
+        normalizedKey,
+        error
+      );
+      return null;
+    }
+  };
+
+  return (
+    (await fetchViaAssetsBinding()) ??
+    (await fetchViaStaticContent()) ??
+    (await fetchViaAppOrigin())
+  );
 };
 
 const getScopedAssetRelativePath = (scopePrefix: string, forwardedPath: string): string | null => {
@@ -4330,14 +4393,32 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         }
       : null;
   if (!sharedOwnerUserId || sharedOwnerUserId === userId) {
+    const directPinnedDevice =
+      directTunnelInfo && requestedDeviceId
+        ? findDeviceById(directTunnelInfo, requestedDeviceId)
+        : undefined;
+    const candidateDevices: DeviceRegistration[] = [];
+    if (directPinnedDevice?.tunnelUrl && directPinnedDevice.enabled !== false) {
+      candidateDevices.push(directPinnedDevice);
+    }
+    if (
+      scopedSharedDeviceRegistration &&
+      (!directPinnedDevice?.tunnelUrl ||
+        directPinnedDevice.tunnelUrl !== scopedSharedDeviceRegistration.tunnelUrl)
+    ) {
+      candidateDevices.push(scopedSharedDeviceRegistration);
+    }
+    if (candidateDevices.length === 0 && scopedSharedDeviceRegistration) {
+      candidateDevices.push(scopedSharedDeviceRegistration);
+    }
     return {
       tunnelInfo:
-        scopedSharedDeviceRegistration && requestedDeviceId
+        candidateDevices.length > 0 && requestedDeviceId
           ? {
               userId: sharedOwnerUserId || userId,
               enabled: true,
               devices: [
-                scopedSharedDeviceRegistration,
+                ...orderDevicesForFallback(candidateDevices),
                 ...(directTunnelInfo?.devices?.filter(
                   device => device.deviceId !== requestedDeviceId && device.enabled !== false
                 ) ?? []),
@@ -4406,18 +4487,35 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
   );
   const registrationSortTimestamp = (device: ScopedRemoteDeviceRecord | null): number =>
     Date.parse(device?.lastUpdated || device?.lastSeen || device?.registeredAt || '') || 0;
-  const effectiveSharedDevice = (() => {
-    const scopedHealthy = isRemoteDeviceHealthy(scopedDeviceRegistration);
-    const globalHealthy = isRemoteDeviceHealthy(globalDeviceRegistration);
-    if (scopedHealthy !== globalHealthy) {
-      return scopedHealthy
-        ? (scopedDeviceRegistration ?? globalDeviceRegistration)
-        : (globalDeviceRegistration ?? scopedDeviceRegistration);
+  const candidateSharedDevices = [scopedDeviceRegistration, globalDeviceRegistration].filter(
+    (device): device is ScopedRemoteDeviceRecord => Boolean(device)
+  );
+  const effectiveSharedDevice = await (async (): Promise<ScopedRemoteDeviceRecord | null> => {
+    if (candidateSharedDevices.length === 0) {
+      return null;
     }
-    return registrationSortTimestamp(scopedDeviceRegistration) >=
-      registrationSortTimestamp(globalDeviceRegistration)
-      ? (scopedDeviceRegistration ?? globalDeviceRegistration)
-      : (globalDeviceRegistration ?? scopedDeviceRegistration);
+    for (const candidate of candidateSharedDevices) {
+      const candidateOwnerUserId =
+        typeof candidate.ownerUserId === 'string' ? candidate.ownerUserId.trim() : '';
+      if (!candidateOwnerUserId) {
+        continue;
+      }
+      const candidateOwnerTunnelInfo = await getTunnelRegistration(c, candidateOwnerUserId);
+      if (
+        candidateOwnerTunnelInfo &&
+        findDeviceById(candidateOwnerTunnelInfo, effectiveRequestedDeviceId)
+      ) {
+        return candidate;
+      }
+    }
+    return [...candidateSharedDevices].sort((left, right) => {
+      const leftHealthy = isRemoteDeviceHealthy(left);
+      const rightHealthy = isRemoteDeviceHealthy(right);
+      if (leftHealthy !== rightHealthy) {
+        return leftHealthy ? -1 : 1;
+      }
+      return registrationSortTimestamp(right) - registrationSortTimestamp(left);
+    })[0]!;
   })();
   const ownerUserId =
     typeof effectiveSharedDevice?.ownerUserId === 'string'
@@ -4465,13 +4563,21 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
         ? { lastSeen: effectiveSharedDevice.lastSeen.trim() }
         : {}),
     };
-    const candidateDevices: DeviceRegistration[] = [scopedDeviceRegistration];
-    if (
-      ownerPinnedDevice?.tunnelUrl &&
-      ownerPinnedDevice.tunnelUrl !== sharedDeviceTunnelUrl &&
-      ownerPinnedDevice.enabled !== false
-    ) {
+    // Prefer the owner's current USER_TUNNELS mapping for the requested device.
+    // Scoped shared-device records can lag behind quick-tunnel hostname rotations,
+    // so using the owner tunnel first gives us autoheal behavior.
+    const candidateDevices: DeviceRegistration[] = [];
+    if (ownerPinnedDevice?.tunnelUrl && ownerPinnedDevice.enabled !== false) {
       candidateDevices.push(ownerPinnedDevice);
+    }
+    if (
+      sharedDeviceTunnelUrl &&
+      (!ownerPinnedDevice?.tunnelUrl || ownerPinnedDevice.tunnelUrl !== sharedDeviceTunnelUrl)
+    ) {
+      candidateDevices.push(scopedDeviceRegistration);
+    }
+    if (candidateDevices.length === 0) {
+      candidateDevices.push(scopedDeviceRegistration);
     }
     console.warn('[RemoteChatProxy] Anonymous workspace resolved via scoped device tunnel', {
       workspaceId,
@@ -5230,22 +5336,30 @@ const serveStaticChatPage = async (
     }
   );
   if (scope === 'workspace' && workspaceId) {
-    const bootstrapResources = await loadWorkspaceBootstrapResourcesForPublicRequest(
-      url,
-      c.req.raw,
-      workspaceId,
-      {
-        companyId: trimOptionalString(publishedWorkspaceAccessPayload?.companyId),
-        organizationId: trimOptionalString(publishedWorkspaceAccessPayload?.organizationId),
-        teamId: trimOptionalString(publishedWorkspaceAccessPayload?.teamId),
-        deviceId,
+    try {
+      const bootstrapResources = await loadWorkspaceBootstrapResourcesForPublicRequest(
+        url,
+        c.req.raw,
+        workspaceId,
+        {
+          companyId: trimOptionalString(publishedWorkspaceAccessPayload?.companyId),
+          organizationId: trimOptionalString(publishedWorkspaceAccessPayload?.organizationId),
+          teamId: trimOptionalString(publishedWorkspaceAccessPayload?.teamId),
+          deviceId,
+        }
+      );
+      if (bootstrapResources) {
+        publishedWorkspaceAccessPayload = {
+          ...(publishedWorkspaceAccessPayload ?? {}),
+          bootstrapResources,
+        };
       }
-    );
-    if (bootstrapResources) {
-      publishedWorkspaceAccessPayload = {
-        ...(publishedWorkspaceAccessPayload ?? {}),
-        bootstrapResources,
-      };
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Failed to load workspace bootstrap resources for shell', {
+        workspaceId,
+        deviceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
   const workspacePrimaryAssistantAgentId =
@@ -5274,10 +5388,20 @@ const serveStaticChatPage = async (
   let remoteBootstrap: PublicRemoteBootstrapPayload | null = null;
   if (scope === 'workspace' && workspaceId) {
     const requestedDeviceId = trimOptionalString(deviceId);
-    const availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
-      getRemoteEnv(c),
-      workspaceId
-    );
+    let availableWorkspaceDevices: DeviceRegistration[] = [];
+    try {
+      availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
+        getRemoteEnv(c),
+        workspaceId
+      );
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Failed to list published workspace devices for shell', {
+        workspaceId,
+        deviceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      availableWorkspaceDevices = [];
+    }
     const orderedWorkspaceDevices = orderDevicesByHealthAndRecency(availableWorkspaceDevices);
     const now = Date.now();
     const hasAnyHealthyWorkspaceDevice = orderedWorkspaceDevices.some(device =>
