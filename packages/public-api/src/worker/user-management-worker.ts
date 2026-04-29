@@ -350,6 +350,12 @@ const deleteDemoSubdomainRegistrationByHash = async (
   await env.SUBDOMAIN_REGISTRY.delete(normalized);
 };
 
+const isHardcodedCompanyVmDeviceId = (deviceId: string): boolean =>
+  deviceId === '8430af16469281ea' ||
+  deviceId === 'vm-device:aglit.ai:demo_linux' ||
+  deviceId === 'vm-device:aglit.ai:demo_windows' ||
+  deviceId === HARDCODED_DEMO_WINDOWS_VM_DEVICE_ID;
+
 const syncDemoSubdomainRegistration = async (
   env: Env,
   user: Pick<AuthenticatedScopeUser, 'userId' | 'id' | 'email'>,
@@ -360,9 +366,7 @@ const syncDemoSubdomainRegistration = async (
     await env.SUBDOMAIN_REGISTRY.delete(legacyUserHash);
   }
 
-  const enabledDevices = record
-    ? getEnabledDevices(record).filter(device => Boolean(device.tunnelUrl))
-    : [];
+  const enabledDevices = record ? getEnabledDevices(record) : [];
 
   if (enabledDevices.length === 0) {
     infoLog(`🧹 [UserManagement] Removed demo subdomain mappings for ${user.email}`);
@@ -372,14 +376,44 @@ const syncDemoSubdomainRegistration = async (
   await Promise.all(
     enabledDevices.map(async device => {
       const routingHash = device.deviceId.trim();
-      if (!routingHash || !device.tunnelUrl) {
+      if (!routingHash) {
+        return;
+      }
+      let resolvedTunnelUrl = device.tunnelUrl?.trim() || '';
+      if (isHardcodedCompanyVmDeviceId(routingHash)) {
+        const globalRecordRaw = await env.SCOPED_REMOTE_DEVICES?.get(
+          globalRemoteDeviceKey(routingHash),
+          {
+            type: 'text',
+            cacheTtlBypass: true,
+          } as any
+        );
+        if (globalRecordRaw) {
+          try {
+            const globalRecord = JSON.parse(globalRecordRaw) as { tunnelUrl?: string };
+            if (typeof globalRecord.tunnelUrl === 'string' && globalRecord.tunnelUrl.trim()) {
+              resolvedTunnelUrl = globalRecord.tunnelUrl.trim();
+            }
+          } catch {
+            // Ignore parse errors and fall back to the record value.
+          }
+        }
+      }
+      if (!resolvedTunnelUrl) {
+        infoLog(
+          `⏭️ [UserManagement] Skipping demo subdomain sync for ${routingHash}: no registered tunnel URL`
+        );
         return;
       }
       const timestamp = device.lastUpdated || device.registeredAt || new Date().toISOString();
-      const registration = buildDemoSubdomainRegistration(routingHash, device.tunnelUrl, timestamp);
+      const registration = buildDemoSubdomainRegistration(
+        routingHash,
+        resolvedTunnelUrl,
+        timestamp
+      );
       await env.SUBDOMAIN_REGISTRY.put(routingHash, JSON.stringify(registration));
       infoLog(
-        `🔗 [UserManagement] Synced demo subdomain mapping ${routingHash} -> ${device.tunnelUrl} for ${user.email}`
+        `🔗 [UserManagement] Synced demo subdomain mapping ${routingHash} -> ${resolvedTunnelUrl} for ${user.email}`
       );
     })
   );
@@ -622,6 +656,27 @@ const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
 const COMPANY_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:company:';
 const WORKSPACE_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:workspace:';
 const LEGACY_COMPANY_DYNAMIC_WORKSPACE_DEVICE_CONFIG_PREFIX = 'workspace-device-config:company:';
+const HARDCODED_DEMO_OWNER_USER_ID = 'google_100000000000000000002';
+const HARDCODED_DEMO_OWNER_EMAIL = 'allen@aglit.ai';
+const HARDCODED_DEMO_WINDOWS_VM_DEVICE_ID =
+  'vm-device:aglit.ai:10b23f2f_c1bc_450c_a744_dfaf96af7aa7';
+const HARDCODED_COMPANY_VM_DEVICES = [
+  {
+    deviceId: '8430af16469281ea',
+    deviceName: 'Demo Mac',
+    tailscaleHost: 'aglits-macbook-air.tailnet.ts.net',
+  },
+  {
+    deviceId: 'vm-device:aglit.ai:demo_linux',
+    deviceName: 'Demo Linux VM',
+    tailscaleHost: 'aglits-linux.tailnet.ts.net',
+  },
+  {
+    deviceId: HARDCODED_DEMO_WINDOWS_VM_DEVICE_ID,
+    deviceName: 'Demo Windows VM',
+    tailscaleHost: 'aglits-virtual-machine.local',
+  },
+] as const;
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(deviceId.trim())}`;
@@ -3182,6 +3237,21 @@ const listScopedRemoteDeviceRegistrationsForUser = async (
     }
   }
 
+  // Inject centrally managed VM demo devices for each company membership.
+  for (const membership of memberships) {
+    const companyId = normalizeCompanyDomain(membership.companyId || '');
+    if (!companyId) {
+      continue;
+    }
+    for (const row of buildHardcodedCompanyVmRows(companyId, companyId)) {
+      const dedupeKey = `${row.scopeType || 'unknown'}:${row.scopeId || ''}:${row.deviceId}`;
+      const existing = deduped.get(dedupeKey);
+      if (!existing || getDeviceSortTimestamp(row) > getDeviceSortTimestamp(existing)) {
+        deduped.set(dedupeKey, row);
+      }
+    }
+  }
+
   return Array.from(deduped.values()).sort(
     (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
   );
@@ -3219,6 +3289,17 @@ const loadScopedSharedDeviceForUser = async (
   }
 
   const memberships = await listCompanyMembershipsForUser(env, userId);
+  for (const membership of memberships) {
+    const companyId = normalizeCompanyDomain(membership.companyId || '');
+    if (!companyId) {
+      continue;
+    }
+    const hardcoded = getHardcodedCompanyVmRowByDeviceId(companyId, companyId, normalizedDeviceId);
+    if (hardcoded && hardcoded.enabled !== false) {
+      return hardcoded;
+    }
+  }
+
   const scopePrefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
   for (const prefix of scopePrefixes) {
     const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`);
@@ -3246,10 +3327,6 @@ const loadCompanyScopedSharedDeviceForEmailDomain = async (
   email: string | null | undefined,
   deviceId: string
 ): Promise<ScopedRemoteDeviceListRow | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
   const normalizedDeviceId = deviceId.trim();
   const companyId = normalizeCompanyDomain(getEmailDomain(email));
   if (!normalizedDeviceId || !companyId) {
@@ -3259,6 +3336,15 @@ const loadCompanyScopedSharedDeviceForEmailDomain = async (
   const registeredCompany = await resolveRegisteredCompany(env, companyId);
   const scopeId = normalizeCompanyDomain(registeredCompany?.companyId) || companyId;
   if (!scopeId) {
+    return null;
+  }
+
+  const hardcoded = getHardcodedCompanyVmRowByDeviceId(scopeId, scopeId, normalizedDeviceId);
+  if (hardcoded) {
+    return hardcoded;
+  }
+
+  if (!env.SCOPED_REMOTE_DEVICES) {
     return null;
   }
 
@@ -3280,12 +3366,17 @@ const loadScopedSharedDeviceByDeviceId = async (
   env: Env,
   deviceId: string
 ): Promise<ScopedRemoteDeviceListRow | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
     return null;
   }
 
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
+  const hardcoded = getHardcodedCompanyVmRowByDeviceId('aglit.ai', 'aglit.ai', normalizedDeviceId);
+  if (hardcoded) {
+    return hardcoded;
+  }
+
+  if (!env.SCOPED_REMOTE_DEVICES) {
     return null;
   }
 
@@ -3470,7 +3561,6 @@ const listScopedRemoteDevicesForScope = async (
       }
     })
   );
-
   return rows
     .filter((row): row is ScopedRemoteDeviceListRow => {
       return Boolean(row && (options?.includeDisabled || row.enabled !== false));
@@ -3483,6 +3573,55 @@ const scopedRemoteDeviceKey = (
   scopeId: string,
   deviceId: string
 ): string => `${scopedRemoteDeviceScopePrefix(scopeType, scopeId)}device:${deviceId}`;
+
+const buildHardcodedCompanyVmRows = (
+  scopeId: string,
+  companyId: string
+): ScopedRemoteDeviceListRow[] => {
+  const nowIso = new Date().toISOString();
+  return HARDCODED_COMPANY_VM_DEVICES.map(device => ({
+    deviceId: device.deviceId,
+    deviceName: device.deviceName,
+    enabled: true,
+    scopeType: 'company',
+    scopeId,
+    companyId,
+    ownerUserId: HARDCODED_DEMO_OWNER_USER_ID,
+    ownerEmail: HARDCODED_DEMO_OWNER_EMAIL,
+    registeredAt: nowIso,
+    lastSeen: nowIso,
+    lastUpdated: nowIso,
+  }));
+};
+
+const getHardcodedCompanyVmRowByDeviceId = (
+  scopeId: string,
+  companyId: string,
+  deviceId: string
+): ScopedRemoteDeviceListRow | null => {
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+  const match = HARDCODED_COMPANY_VM_DEVICES.find(device => device.deviceId === normalizedDeviceId);
+  if (!match) {
+    return null;
+  }
+  const nowIso = new Date().toISOString();
+  return {
+    deviceId: match.deviceId,
+    deviceName: match.deviceName,
+    enabled: true,
+    scopeType: 'company',
+    scopeId,
+    companyId,
+    ownerUserId: HARDCODED_DEMO_OWNER_USER_ID,
+    ownerEmail: HARDCODED_DEMO_OWNER_EMAIL,
+    registeredAt: nowIso,
+    lastSeen: nowIso,
+    lastUpdated: nowIso,
+  };
+};
 
 const resolveCompanyScopedRemoteDeviceScopeForUser = async (
   env: Env,
