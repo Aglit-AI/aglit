@@ -30,6 +30,7 @@ import {
   getResolvedRemoteAccessScope,
   getScopedPackageResourceUrl,
   isRemoteWorkspacePagePath,
+  resolveRemoteRuntimeApiBaseUrl,
   setDesktopDirectUrl,
   setPublicChatAuthSessionId,
   setPublicRuntimeApiKey,
@@ -51,13 +52,7 @@ interface ApiKeyLoginDialogProps {
 }
 
 const resolveRemoteRuntimeBaseUrl = (remoteRuntimeApiBasePath: string): string => {
-  if (typeof window === 'undefined') {
-    return remoteRuntimeApiBasePath;
-  }
-  if (/^https?:\/\//i.test(remoteRuntimeApiBasePath)) {
-    return remoteRuntimeApiBasePath;
-  }
-  return `${window.location.origin}${remoteRuntimeApiBasePath}`;
+  return resolveRemoteRuntimeApiBaseUrl(remoteRuntimeApiBasePath);
 };
 
 interface WorkspaceAccessPayload {
@@ -135,6 +130,41 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   const [referenceKeysError, setReferenceKeysError] = useState<string | null>(null);
   const hasAttemptedStoredKeyRef = useRef(false);
   const verificationCodeInputId = useId();
+  const syncRemoteSessionUrl = useCallback((nextSessionId: string | null | undefined) => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const normalizedSessionId =
+      typeof nextSessionId === 'string' && nextSessionId.trim().length > 0
+        ? nextSessionId.trim()
+        : null;
+    if (!normalizedSessionId) {
+      return;
+    }
+    try {
+      const url = new URL(window.location.href);
+      let mutated = false;
+      if ((url.searchParams.get('publicChatSessionId')?.trim() || null) !== normalizedSessionId) {
+        url.searchParams.set('publicChatSessionId', normalizedSessionId);
+        mutated = true;
+      }
+      if (url.searchParams.has('public_chat_session_id')) {
+        url.searchParams.delete('public_chat_session_id');
+        mutated = true;
+      }
+      if (url.searchParams.has('sessionOwnerToken')) {
+        url.searchParams.delete('sessionOwnerToken');
+        mutated = true;
+      }
+      if (!mutated) {
+        return;
+      }
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      window.dispatchEvent(new CustomEvent('aglit:remote-url-changed'));
+    } catch (error) {
+      console.warn('⚠️ Failed to sync authenticated public chat session URL:', error);
+    }
+  }, []);
   const trackEvent = useCallback((eventName: string, payload?: Record<string, unknown>) => {
     analyticsService.trackEvent(eventName, {
       current_domain: typeof window !== 'undefined' ? window.location.hostname : undefined,
@@ -471,6 +501,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         if (response.ok) {
           if (responseBody?.sessionId && typeof responseBody.sessionId === 'string') {
             setPublicChatAuthSessionId(responseBody.sessionId);
+            syncRemoteSessionUrl(responseBody.sessionId);
             if (responseBody.cryptoEnabled) {
               await storeApiKey(responseBody.sessionId, trimmedKey);
             }
@@ -569,6 +600,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       isApiKeyRemoteMode,
       remoteContext,
       routeScope,
+      syncRemoteSessionUrl,
     ]
   );
 
@@ -681,6 +713,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
 
       if (payload?.sessionId && typeof payload.sessionId === 'string') {
         setPublicChatAuthSessionId(payload.sessionId);
+        syncRemoteSessionUrl(payload.sessionId);
       }
       clearPublicRuntimeApiKey();
       setRemoteUserEmail(normalizedEmail);
@@ -736,6 +769,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     onSuccess,
     remoteContext,
     remoteRuntimeApiBasePath,
+    syncRemoteSessionUrl,
     validateCompanyScopedEmail,
     verificationCode,
     deviceId,

@@ -94,6 +94,29 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
     getConversationHistoryHydrationSignature,
   } = params;
 
+  const hasSessionActivity = (conversation: SessionConversation | null | undefined): boolean => {
+    if (!conversation) {
+      return false;
+    }
+    if ((conversation.messages?.length ?? 0) > 0) {
+      return true;
+    }
+    if ((conversation.toolExecutions?.length ?? 0) > 0) {
+      return true;
+    }
+    if (conversation.pausedAction) {
+      return true;
+    }
+    if (
+      conversation.liveStreamSnapshots &&
+      Object.keys(conversation.liveStreamSnapshots).length > 0
+    ) {
+      return true;
+    }
+    const lastDialogContent = conversation.sessionContext?.lastDialogContent;
+    return typeof lastDialogContent === 'string' && lastDialogContent.trim().length > 0;
+  };
+
   useEffect(() => {
     if (!isOpen) {
       forkHydratedRef.current = false;
@@ -113,15 +136,15 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
         sseSubscriptionManager.forceRefresh();
         recentToolHydratedSessionsRef.current.delete(targetSessionId);
 
-        const hasInitialMessages = (initialSession?.messages?.length ?? 0) > 0;
+        const hasInitialSessionActivity = hasSessionActivity(initialSession);
         const shouldSkipHydration =
           !sessionApiConfig &&
-          hasInitialMessages &&
+          hasInitialSessionActivity &&
           initialSession?.id === targetSessionId &&
           isConversationHistoryFullyHydrated(initialSession);
         logRecentChatDebug('dialog opened', {
           targetSessionId,
-          hasInitialMessages,
+          hasInitialSessionActivity,
           shouldSkipHydration,
           hasInitialSession: Boolean(initialSession),
           initialLoadedMessages: initialSession?.sessionContext?.loadedMessageCount,
@@ -233,8 +256,8 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       return;
     }
 
-    const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
-    if (hasMessages && isConversationHistoryFullyHydrated(currentSession)) {
+    const hasCurrentSessionActivity = hasSessionActivity(currentSession);
+    if (hasCurrentSessionActivity && isConversationHistoryFullyHydrated(currentSession)) {
       logRecentChatDebug('using current session without hydrate', {
         targetSessionId,
         source: 'currentSession',
@@ -246,34 +269,38 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       return;
     }
 
-    const sharedConversation =
-      useSessionConversationStore.getState().getConversation(targetSessionId);
-    if (sharedConversation && (sharedConversation.messages?.length ?? 0) > 0) {
+    const sharedConversation = useSessionConversationStore
+      .getState()
+      .getConversation(targetSessionId);
+    if (sharedConversation && hasSessionActivity(sharedConversation)) {
+      const activeSharedConversation: SessionConversation = sharedConversation;
       const sharedConversationSignature =
-        getConversationHistoryHydrationSignature(sharedConversation);
+        getConversationHistoryHydrationSignature(activeSharedConversation);
       const previousAdoptedSignature =
         sharedConversationAdoptionSignatureRef.current[targetSessionId] ?? null;
-      const shouldAdoptSharedConversation = previousAdoptedSignature !== sharedConversationSignature;
+      const shouldAdoptSharedConversation =
+        previousAdoptedSignature !== sharedConversationSignature;
 
       if (shouldAdoptSharedConversation) {
         logRecentChatDebug('adopting shared conversation snapshot', {
           targetSessionId,
-          loadedMessages: sharedConversation.sessionContext?.loadedMessageCount,
-          totalMessages: sharedConversation.sessionContext?.totalMessages,
-          hasOlderMessages: sharedConversation.sessionContext?.hasOlderMessages,
-          loadedToolExecutions: sharedConversation.sessionContext?.loadedToolExecutionCount,
-          totalToolExecutions: sharedConversation.sessionContext?.totalToolCalls,
-          hasOlderToolExecutions: sharedConversation.sessionContext?.hasOlderToolExecutions,
+          loadedMessages: activeSharedConversation.sessionContext?.loadedMessageCount,
+          totalMessages: activeSharedConversation.sessionContext?.totalMessages,
+          hasOlderMessages: activeSharedConversation.sessionContext?.hasOlderMessages,
+          loadedToolExecutions: activeSharedConversation.sessionContext?.loadedToolExecutionCount,
+          totalToolExecutions: activeSharedConversation.sessionContext?.totalToolCalls,
+          hasOlderToolExecutions: activeSharedConversation.sessionContext?.hasOlderToolExecutions,
         });
-        initializeSessionFromConversation(sharedConversation, { fromServer: true });
+        initializeSessionFromConversation(activeSharedConversation, { fromServer: true });
         setHistoryPaginationBySession(prev => ({
           ...prev,
           [targetSessionId]: deriveHistoryPaginationState(
-            sharedConversation,
+            activeSharedConversation,
             prev[targetSessionId] ?? defaultHistoryPaginationState()
           ),
         }));
-        sharedConversationAdoptionSignatureRef.current[targetSessionId] = sharedConversationSignature;
+        sharedConversationAdoptionSignatureRef.current[targetSessionId] =
+          sharedConversationSignature;
       } else {
         logRecentChatDebug('shared snapshot unchanged; skipping re-adopt', {
           targetSessionId,
@@ -281,7 +308,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
         });
       }
 
-      if (isConversationHistoryFullyHydrated(sharedConversation)) {
+      if (isConversationHistoryFullyHydrated(activeSharedConversation)) {
         logRecentChatDebug('shared conversation is already fully hydrated', {
           targetSessionId,
         });
@@ -305,7 +332,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
 
     logRecentChatDebug('requesting hydrate from backend', {
       targetSessionId,
-      hasCurrentMessages: hasMessages,
+      hasCurrentSessionActivity,
       hasSharedConversation: Boolean(sharedConversation),
     });
     void hydrateSession(targetSessionId);
