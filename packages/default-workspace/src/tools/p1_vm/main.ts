@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-type VmAction = 'create' | 'stop' | 'delete' | 'sleep' | 'wakeup';
+type VmAction = 'create' | 'stop' | 'delete' | 'sleep' | 'wakeup' | 'run_terminal';
 type VmOsType = 'windows' | 'linux' | 'macos';
 type VmProviderId = 'windows-hyperv';
 
@@ -21,6 +21,10 @@ type VmToolInput = {
   switchName?: string;
   generation?: number;
   deleteDisks?: boolean;
+  username?: string;
+  password?: string;
+  command?: string;
+  timeoutMs?: number;
 };
 
 type VmToolOutput = {
@@ -35,6 +39,12 @@ type VmToolOutput = {
   diskPath?: string;
   message?: string;
   error?: string;
+  stdout?: string;
+  stderr?: string;
+  exitCode?: number;
+  remoteComputerName?: string | null;
+  remoteUserName?: string | null;
+  remoteIsAdmin?: boolean | null;
 };
 
 type RequiredVmNameInput = VmToolInput & { vmName: string };
@@ -54,6 +64,12 @@ type ResolvedVmContext = {
   providerId: VmProviderId;
   provider: VmProvider;
 };
+type RequiredRunTerminalInput = RequiredVmNameInput & {
+  username: string;
+  password: string;
+  command: string;
+  timeoutMs: number;
+};
 type VmProvider = {
   id: VmProviderId;
   osType: VmOsType;
@@ -62,6 +78,7 @@ type VmProvider = {
   delete(input: RequiredVmNameInput & { deleteDisks: boolean }): Promise<VmToolOutput>;
   sleep(input: RequiredVmNameInput): Promise<VmToolOutput>;
   wakeup(input: RequiredVmNameInput): Promise<VmToolOutput>;
+  runTerminal(input: RequiredRunTerminalInput): Promise<VmToolOutput>;
 };
 
 const execFileAsync = promisify(execFile);
@@ -73,8 +90,10 @@ const DEFAULT_MINIMUM_MEMORY_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_MAXIMUM_MEMORY_BYTES = 12 * 1024 * 1024 * 1024;
 const DEFAULT_PROCESSOR_COUNT = 4;
 const DEFAULT_GENERATION = 2;
+const DEFAULT_TERMINAL_TIMEOUT_MS = 30_000;
 
 const escapePs = (value: string): string => value.replace(/'/g, "''");
+const encodeUtf8ToBase64 = (value: string): string => Buffer.from(value, 'utf8').toString('base64');
 
 const parseInput = (): VmToolInput => {
   const raw = process.argv[2] ?? process.env.P1_VM_INPUT;
@@ -84,7 +103,7 @@ const parseInput = (): VmToolInput => {
 
   const parsed = JSON.parse(raw) as Record<string, unknown>;
   const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
-  if (!['create', 'stop', 'delete', 'sleep', 'wakeup'].includes(action)) {
+  if (!['create', 'stop', 'delete', 'sleep', 'wakeup', 'run_terminal'].includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
 
@@ -110,6 +129,10 @@ const parseInput = (): VmToolInput => {
     switchName: asString(parsed.switchName),
     generation: asNumber(parsed.generation),
     deleteDisks: asBoolean(parsed.deleteDisks),
+    username: asString(parsed.username),
+    password: asString(parsed.password),
+    command: asString(parsed.command),
+    timeoutMs: asNumber(parsed.timeoutMs),
   };
 };
 
@@ -154,7 +177,28 @@ const requireCreateInput = (input: VmToolInput): RequiredCreateInput => {
   };
 };
 
-const runPsJson = async (script: string): Promise<VmToolOutput> => {
+const requireRunTerminalInput = (input: VmToolInput): RequiredRunTerminalInput => {
+  const withName = requireVmName(input);
+  if (!withName.username) {
+    throw new Error('username is required for run_terminal.');
+  }
+  if (!withName.password) {
+    throw new Error('password is required for run_terminal.');
+  }
+  if (!withName.command) {
+    throw new Error('command is required for run_terminal.');
+  }
+
+  return {
+    ...withName,
+    username: withName.username,
+    password: withName.password,
+    command: withName.command,
+    timeoutMs: withName.timeoutMs ?? DEFAULT_TERMINAL_TIMEOUT_MS,
+  };
+};
+
+const runPsJson = async (script: string, timeoutMs?: number): Promise<VmToolOutput> => {
   const { stdout, stderr } = await execFileAsync(
     POWERSHELL,
     [
@@ -163,7 +207,7 @@ const runPsJson = async (script: string): Promise<VmToolOutput> => {
       '-Command',
       `$ErrorActionPreference='Stop'; Import-Module Hyper-V -ErrorAction Stop; ${script}`,
     ],
-    { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }
+    { windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: timeoutMs }
   );
 
   if (stderr && stderr.trim().length > 0) {
@@ -242,6 +286,97 @@ $vm = Get-VM -Name $vmName
 } | ConvertTo-Json -Compress
 `);
 
+const runWindowsHyperVTerminal = async (input: RequiredRunTerminalInput): Promise<VmToolOutput> => {
+  const encodedCommand = encodeUtf8ToBase64(input.command);
+  return await runPsJson(
+    `
+$vmName='${escapePs(input.vmName)}'
+$username='${escapePs(input.username)}'
+$password='${escapePs(input.password)}'
+$encodedCommand='${encodedCommand}'
+$commandText=[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($encodedCommand))
+$securePassword=ConvertTo-SecureString $password -AsPlainText -Force
+$credential=New-Object System.Management.Automation.PSCredential($username, $securePassword)
+$result=$null
+try {
+  $remoteResult = Invoke-Command -VMName $vmName -Credential $credential -ErrorAction Stop -ArgumentList @($commandText) -ScriptBlock {
+    param([string]$CommandText)
+    $ErrorActionPreference='Stop'
+    $global:LASTEXITCODE = 0
+    try {
+      $output = & ([ScriptBlock]::Create($CommandText)) 2>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) {
+          $_.ToString()
+        } else {
+          ($_ | Out-String).TrimEnd()
+        }
+      }
+      [pscustomobject]@{
+        success=$true
+        stdout=(($output | Where-Object { $_ -ne $null -and $_ -ne '' }) -join [Environment]::NewLine)
+        stderr=''
+        exitCode=if ($global:LASTEXITCODE -is [int]) { $global:LASTEXITCODE } else { 0 }
+        remoteComputerName=$env:COMPUTERNAME
+        remoteUserName=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        remoteIsAdmin=([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        message='VM terminal command completed.'
+      }
+    } catch {
+      [pscustomobject]@{
+        success=$false
+        stdout=''
+        stderr=($_ | Out-String).Trim()
+        exitCode=if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) { $global:LASTEXITCODE } else { 1 }
+        remoteComputerName=$env:COMPUTERNAME
+        remoteUserName=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        remoteIsAdmin=([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        error='Remote terminal command failed.'
+      }
+    }
+  }
+  $stdoutText = if ($null -ne $remoteResult.stdout) { [string]$remoteResult.stdout } else { '' }
+  $stderrText = if ($null -ne $remoteResult.stderr) { [string]$remoteResult.stderr } else { '' }
+  $exitCodeValue = if ($null -ne $remoteResult.exitCode) { [int]$remoteResult.exitCode } else { 0 }
+  $errorText = if ($null -ne $remoteResult.error) { [string]$remoteResult.error } else { 'Remote terminal command failed.' }
+  $result = [pscustomobject]@{
+    success=[bool]$remoteResult.success
+    action='run_terminal'
+    osType='windows'
+    provider='windows-hyperv'
+    platform='win32'
+    vmName=$vmName
+    stdout=$stdoutText
+    stderr=$stderrText
+    exitCode=$exitCodeValue
+    remoteComputerName=$remoteResult.remoteComputerName
+    remoteUserName=$remoteResult.remoteUserName
+    remoteIsAdmin=$remoteResult.remoteIsAdmin
+    message=if ($remoteResult.success) { 'VM terminal command completed.' } else { $errorText }
+    error=if ($remoteResult.success) { $null } else { $errorText }
+  }
+} catch {
+  $result = [pscustomobject]@{
+    success=$false
+    action='run_terminal'
+    osType='windows'
+    provider='windows-hyperv'
+    platform='win32'
+    vmName=$vmName
+    stdout=''
+    stderr=($_ | Out-String).Trim()
+    exitCode=1
+    remoteComputerName=$null
+    remoteUserName=$null
+    remoteIsAdmin=$null
+    error='VM terminal connection failed.'
+  }
+}
+$result | ConvertTo-Json -Depth 6 -Compress
+`,
+    input.timeoutMs
+  );
+};
+
 const WINDOWS_HYPERV_PROVIDER: VmProvider = {
   id: 'windows-hyperv',
   osType: 'windows',
@@ -250,6 +385,7 @@ const WINDOWS_HYPERV_PROVIDER: VmProvider = {
   delete: deleteWindowsHyperVVm,
   sleep: sleepWindowsHyperVVm,
   wakeup: wakeWindowsHyperVVm,
+  runTerminal: runWindowsHyperVTerminal,
 };
 
 const PROVIDERS: Record<VmProviderId, VmProvider> = {
@@ -303,6 +439,9 @@ const main = async () => {
         break;
       case 'wakeup':
         output = await resolved.provider.wakeup(requireVmName(input));
+        break;
+      case 'run_terminal':
+        output = await resolved.provider.runTerminal(requireRunTerminalInput(input));
         break;
       default:
         throw new Error(`Unhandled action "${String(input.action)}".`);

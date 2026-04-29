@@ -88,7 +88,7 @@ export const P1_VM_TOOL: CustomToolRecordDef = {
     normalizedName: 'p1_vm',
     displayName: 'VM Manager',
     description:
-      'Manage local virtual machines through a provider interface. The current implementation targets Windows Hyper-V and supports create, stop, delete, sleep, and wakeup actions.',
+      'Manage local virtual machines through a provider interface. The current implementation targets Windows Hyper-V and supports lifecycle actions plus guest terminal execution.',
     categories: ['System', 'Virtualization'],
     inputSchema: {
       type: 'object',
@@ -97,7 +97,7 @@ export const P1_VM_TOOL: CustomToolRecordDef = {
       properties: {
         action: {
           type: 'string',
-          enum: ['create', 'stop', 'delete', 'sleep', 'wakeup'],
+          enum: ['create', 'stop', 'delete', 'sleep', 'wakeup', 'run_terminal'],
         },
         osType: {
           type: 'string',
@@ -118,6 +118,10 @@ export const P1_VM_TOOL: CustomToolRecordDef = {
         switchName: { type: 'string' },
         generation: { type: 'number', enum: [1, 2] },
         deleteDisks: { type: 'boolean' },
+        username: { type: 'string' },
+        password: { type: 'string' },
+        command: { type: 'string' },
+        timeoutMs: { type: 'number' },
       },
     },
     outputSchema: {
@@ -135,6 +139,12 @@ export const P1_VM_TOOL: CustomToolRecordDef = {
         diskPath: { type: 'string' },
         message: { type: 'string' },
         error: { type: 'string' },
+        stdout: { type: 'string' },
+        stderr: { type: 'string' },
+        exitCode: { type: 'number' },
+        remoteComputerName: { type: ['string', 'null'] },
+        remoteUserName: { type: ['string', 'null'] },
+        remoteIsAdmin: { type: ['boolean', 'null'] },
       },
     },
     type: 'script',
