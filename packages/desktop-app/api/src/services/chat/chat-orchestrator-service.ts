@@ -1426,11 +1426,23 @@ export function killProviderInvocation(
  */
 export function killAllProviderInvocations(signal: NodeJS.Signals = 'SIGTERM'): number {
   const streamIds = Array.from(activeProviderInvocations.keys());
+  const sessionIds = new Set<string>();
   let killedCount = 0;
 
   console.log(
     `🛑 [ProviderInvocationRegistry] Killing all ${streamIds.length} active invocations on shutdown`
   );
+
+  for (const streamId of streamIds) {
+    const entry = activeProviderInvocations.get(streamId);
+    if (entry?.sessionId) {
+      sessionIds.add(entry.sessionId);
+    }
+  }
+
+  for (const sessionId of sessionIds) {
+    stopRecordingForSessionFromRegistrySync(sessionId);
+  }
 
   for (const streamId of streamIds) {
     const entry = activeProviderInvocations.get(streamId);

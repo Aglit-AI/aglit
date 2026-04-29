@@ -1,0 +1,76 @@
+/// <reference types="jest" />
+/** @jest-environment node */
+
+import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
+(globalThis as any).ReadableStream = (globalThis as any).ReadableStream || ReadableStream;
+(globalThis as any).MessagePort = (globalThis as any).MessagePort || MessagePort;
+(globalThis as any).MessageChannel = (globalThis as any).MessageChannel || MessageChannel;
+
+type OrchestratorModule = typeof import('./chat-orchestrator-service');
+let orchestrator: OrchestratorModule;
+
+const TEST_STREAM_PREFIX = 'test-orchestrator-shutdown-stream-';
+
+const cleanupTestStreams = () => {
+  if (!orchestrator) {
+    return;
+  }
+  const active = orchestrator.getActiveProviderInvocations(true);
+  for (const invocation of active) {
+    if (invocation.streamId.startsWith(TEST_STREAM_PREFIX)) {
+      orchestrator.unregisterProviderInvocation(invocation.streamId, { persist: false });
+    }
+  }
+};
+
+describe('chat-orchestrator shutdown cleanup', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+
+  afterEach(() => {
+    cleanupTestStreams();
+    const registry = (globalThis as any).__AGLIT_DESKTOP_RECORDINGS__;
+    if (registry instanceof Map) {
+      registry.clear();
+    }
+    jest.restoreAllMocks();
+  });
+
+  it('stops active recordings for each session before bulk provider termination', () => {
+    const processKillSpy = jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+
+    const registry =
+      ((globalThis as any).__AGLIT_DESKTOP_RECORDINGS__ as Map<string, unknown> | undefined) ??
+      new Map<string, unknown>();
+    registry.set('shutdown-session-a', { sessionId: 'shutdown-session-a', pid: 81001 });
+    registry.set('shutdown-session-b', { sessionId: 'shutdown-session-b', pid: 81002 });
+    (globalThis as any).__AGLIT_DESKTOP_RECORDINGS__ = registry;
+
+    orchestrator.registerProviderInvocation(
+      `${TEST_STREAM_PREFIX}${Date.now()}-a`,
+      {
+        agentId: 'root-agent',
+        sessionId: 'shutdown-session-a',
+        startTime: Date.now(),
+      },
+      { persist: false }
+    );
+    orchestrator.registerProviderInvocation(
+      `${TEST_STREAM_PREFIX}${Date.now()}-b`,
+      {
+        agentId: 'root-agent',
+        sessionId: 'shutdown-session-b',
+        startTime: Date.now(),
+      },
+      { persist: false }
+    );
+
+    orchestrator.killAllProviderInvocations('SIGTERM');
+
+    expect(processKillSpy).toHaveBeenCalledWith(81001, 'SIGINT');
+    expect(processKillSpy).toHaveBeenCalledWith(81002, 'SIGINT');
+  });
+});

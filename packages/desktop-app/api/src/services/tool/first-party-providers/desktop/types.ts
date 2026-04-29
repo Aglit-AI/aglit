@@ -28,6 +28,7 @@ export interface DesktopTool {
  */
 export interface RecordingState {
   sessionId: string;
+  agentId?: string;
   pid: number;
   startTime: number;
   outputPath: string;

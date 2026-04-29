@@ -48,6 +48,17 @@ if (!(globalThis as any)[recordingRegistryKey]) {
   (globalThis as any)[recordingRegistryKey] = sharedRecordingRegistry;
 }
 
+type PersistedRecordingState = {
+  sessionId: string;
+  agentId?: string;
+  pid: number;
+  outputPath: string;
+  startTime: number;
+  display?: number;
+  platform: NodeJS.Platform;
+  audio?: RecordingState['audio'];
+};
+
 const stopRecordingProcess = async (recording: RecordingState | number): Promise<void> => {
   const pid = typeof recording === 'number' ? recording : recording.pid;
   const processHandle = typeof recording === 'number' ? undefined : recording.process;
@@ -321,6 +332,7 @@ const deriveStreamIdentity = async (
 @singleton()
 export class DesktopService {
   private recordings: Map<string, RecordingState> = sharedRecordingRegistry;
+  private persistedRecordings = new Map<string, PersistedRecordingState>();
   private readonly activeDesktopStreams = new Set<string>();
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2000;
   private static readonly MIN_FRAME_CAPTURE_INTERVAL_MS = 2000;
@@ -340,6 +352,9 @@ export class DesktopService {
     return 30000;
   })();
   private static readonly WINDOW_METADATA_REFRESH_INTERVAL_MS = 10000;
+  private static readonly STALE_RECORDING_STOP_MS = 2 * 60 * 60 * 1000;
+  private static readonly ORPHAN_SCREENRECORDING_PURGE_MS = 24 * 60 * 60 * 1000;
+  private static readonly SCREENRECORDING_MATCH_WINDOW_MS = 10 * 60 * 1000;
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
   private readonly desktopStreamLabels = new Map<string, string>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
@@ -414,6 +429,227 @@ export class DesktopService {
     verboseLog(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
+    void this.reconcilePersistedRecordingsOnStartup();
+    void this.cleanupStaleMacScreenRecordingArtifacts();
+  }
+
+  private getRecordingRegistryPath(): string {
+    return path.join(
+      this.storageManager.userDataPath,
+      'desktop-recordings',
+      'active-recordings.json'
+    );
+  }
+
+  private async loadPersistedRecordings(): Promise<Map<string, PersistedRecordingState>> {
+    const registryPath = this.getRecordingRegistryPath();
+    try {
+      if (!fs.existsSync(registryPath)) {
+        return new Map();
+      }
+      const raw = await fs.promises.readFile(registryPath, 'utf8');
+      const parsed = JSON.parse(raw) as PersistedRecordingState[];
+      const entries = Array.isArray(parsed) ? parsed : [];
+      return new Map(entries.map(entry => [entry.sessionId, entry]));
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to load persisted recordings:', error);
+      return new Map();
+    }
+  }
+
+  private async savePersistedRecordings(): Promise<void> {
+    const registryPath = this.getRecordingRegistryPath();
+    try {
+      await fs.promises.mkdir(path.dirname(registryPath), { recursive: true });
+      const payload = JSON.stringify(Array.from(this.persistedRecordings.values()), null, 2);
+      await fs.promises.writeFile(registryPath, payload, 'utf8');
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to save persisted recordings:', error);
+    }
+  }
+
+  async persistActiveRecording(recording: RecordingState): Promise<void> {
+    const persisted: PersistedRecordingState = {
+      sessionId: recording.sessionId,
+      agentId: recording.agentId,
+      pid: recording.pid,
+      outputPath: recording.outputPath,
+      startTime: recording.startTime,
+      display: recording.display,
+      platform: process.platform,
+      audio: recording.audio,
+    };
+    this.persistedRecordings.set(recording.sessionId, persisted);
+    await this.savePersistedRecordings();
+  }
+
+  async clearPersistedRecording(sessionId: string): Promise<void> {
+    if (!this.persistedRecordings.delete(sessionId)) {
+      return;
+    }
+    await this.savePersistedRecordings();
+  }
+
+  private isProcessAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async listActiveScreencapturePids(): Promise<Set<number>> {
+    if (process.platform !== 'darwin') {
+      return new Set();
+    }
+    try {
+      const { stdout } = await execAsync('ps -axo pid=,comm=');
+      const pids = stdout
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+          const match = line.match(/^(\d+)\s+(.+)$/);
+          if (!match) return null;
+          const pid = Number.parseInt(match[1], 10);
+          const command = match[2]?.trim() ?? '';
+          return Number.isFinite(pid) && /\/?screencapture$/.test(command) ? pid : null;
+        })
+        .filter((value): value is number => value !== null);
+      return new Set(pids);
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to enumerate screencapture processes:', error);
+      return new Set();
+    }
+  }
+
+  private getMacScreenRecordingArtifactsDir(): string {
+    return path.join(
+      os.homedir(),
+      'Library',
+      'Group Containers',
+      'group.com.apple.screencapture',
+      'ScreenRecordings'
+    );
+  }
+
+  async reconcilePersistedRecordingsOnStartup(): Promise<void> {
+    this.persistedRecordings = await this.loadPersistedRecordings();
+    const now = Date.now();
+
+    for (const [sessionId, persisted] of Array.from(this.persistedRecordings.entries())) {
+      if (persisted.platform !== process.platform) {
+        this.persistedRecordings.delete(sessionId);
+        continue;
+      }
+
+      const ageMs = now - persisted.startTime;
+      const isAlive = this.isProcessAlive(persisted.pid);
+      if (!isAlive) {
+        this.persistedRecordings.delete(sessionId);
+        continue;
+      }
+
+      if (ageMs > DesktopService.STALE_RECORDING_STOP_MS) {
+        try {
+          await stopRecordingProcess(persisted.pid);
+        } catch (error) {
+          console.warn(
+            `⚠️ [DesktopService] Failed to stop stale persisted recording for session ${sessionId}:`,
+            error
+          );
+        }
+        this.persistedRecordings.delete(sessionId);
+        continue;
+      }
+
+      this.recordings.set(sessionId, {
+        sessionId,
+        agentId: persisted.agentId,
+        pid: persisted.pid,
+        startTime: persisted.startTime,
+        outputPath: persisted.outputPath,
+        display: persisted.display,
+        audio: persisted.audio,
+      });
+    }
+
+    await this.savePersistedRecordings();
+  }
+
+  async cleanupStaleMacScreenRecordingArtifacts(): Promise<void> {
+    if (process.platform !== 'darwin') {
+      return;
+    }
+
+    const artifactsDir = this.getMacScreenRecordingArtifactsDir();
+    if (!fs.existsSync(artifactsDir)) {
+      return;
+    }
+
+    if (this.persistedRecordings.size === 0) {
+      this.persistedRecordings = await this.loadPersistedRecordings();
+    }
+
+    const now = Date.now();
+    const liveScreencapturePids = await this.listActiveScreencapturePids();
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = await fs.promises.readdir(artifactsDir, { withFileTypes: true });
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to read macOS ScreenRecordings directory:', error);
+      return;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== '.mov') {
+        continue;
+      }
+
+      const artifactPath = path.join(artifactsDir, entry.name);
+      let stats: fs.Stats;
+      try {
+        stats = await fs.promises.stat(artifactPath);
+      } catch {
+        continue;
+      }
+
+      const createdAtMs = stats.birthtimeMs || stats.ctimeMs || stats.mtimeMs;
+      const ageMs = now - createdAtMs;
+      if (ageMs < DesktopService.ORPHAN_SCREENRECORDING_PURGE_MS) {
+        continue;
+      }
+
+      const hasNearbyPersistedRecording = Array.from(this.persistedRecordings.values()).some(
+        recording =>
+          Math.abs(recording.startTime - createdAtMs) <=
+          DesktopService.SCREENRECORDING_MATCH_WINDOW_MS
+      );
+      if (hasNearbyPersistedRecording) {
+        continue;
+      }
+
+      if (liveScreencapturePids.size > 0) {
+        const isPotentiallyCurrent =
+          now - stats.mtimeMs <= DesktopService.SCREENRECORDING_MATCH_WINDOW_MS;
+        if (isPotentiallyCurrent) {
+          continue;
+        }
+      }
+
+      try {
+        await fs.promises.unlink(artifactPath);
+        console.log(
+          `🧹 [DesktopService] Deleted stale macOS screen recording artifact: ${artifactPath} (${stats.size} bytes)`
+        );
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopService] Failed to delete stale macOS screen recording artifact ${artifactPath}:`,
+          error
+        );
+      }
+    }
   }
 
   private async getCachedDisplays(): Promise<DisplayInfo[]> {
@@ -2759,6 +2995,7 @@ export class DesktopService {
    */
   removeRecording(sessionId: string): void {
     this.recordings.delete(sessionId);
+    void this.clearPersistedRecording(sessionId);
     verboseLog(`🗑️  [DesktopService] Removed recording for session ${sessionId}`);
   }
 

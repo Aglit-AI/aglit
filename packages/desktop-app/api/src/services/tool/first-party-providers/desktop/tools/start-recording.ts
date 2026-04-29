@@ -339,16 +339,20 @@ export class StartRecordingTool extends BaseDesktopTool {
         audioFallbackReason,
       };
 
-      // Register recording in service
-      this.desktopService.registerRecording(sessionId, {
+      const recordingState = {
         sessionId,
+        agentId,
         pid: recordingProcess.pid,
         startTime: Date.now(),
         outputPath,
         display,
         audio: audioInfo,
         process: recordingProcess,
-      });
+      };
+
+      // Register recording in service
+      this.desktopService.registerRecording(sessionId, recordingState);
+      await this.desktopService.persistActiveRecording(recordingState);
 
       // Register session start in history if we have agentId
       if (agentId) {

@@ -9806,6 +9806,19 @@ if (shouldStartElectronApp) {
         }
       }
 
+      const hasDesktopService =
+        container.isRegistered('DesktopService') || container.isRegistered(DesktopService);
+      if (hasDesktopService) {
+        try {
+          const desktopService = container.isRegistered('DesktopService')
+            ? container.resolve<DesktopService>('DesktopService')
+            : container.resolve(DesktopService);
+          await desktopService.cleanupAllRecordings();
+        } catch (error) {
+          console.warn('⚠️ [DesktopApp] Failed to cleanup desktop recordings:', error);
+        }
+      }
+
       // Kill all active provider invocations (gemini, codex, claude, etc.)
       try {
         killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
