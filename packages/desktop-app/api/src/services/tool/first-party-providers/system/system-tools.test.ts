@@ -237,25 +237,27 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(result).toEqual(delegatedResult);
   });
 
-  it('routes p1_system device registration actions through the device-registration tool', async () => {
+  it('routes p1_system anywhere-access actions through the anywhere-access tool', async () => {
     const provider = createProviderWithStubs();
     const delegatedResult = {
-      content: [{ type: 'text' as const, text: 'registered' }],
+      content: [{ type: 'text' as const, text: 'updated' }],
       isError: false,
     };
-    const registrationSpy = jest
-      .spyOn((provider as any).deviceRegistrationTool, 'execute')
+    const anywhereAccessSpy = jest
+      .spyOn((provider as any).anywhereAccessTool, 'execute')
       .mockResolvedValue(delegatedResult as any);
 
     const args = {
-      action: 'register_device',
-      scopeType: 'company',
-      companyId: 'aglit.ai',
+      action: 'enable_anywhere_access',
     };
-    const context = { id: 'register-device-1', sessionId: 'session-1', agentId: 'root-agent' } as any;
+    const context = {
+      id: 'enable-anywhere-access-1',
+      sessionId: 'session-1',
+      agentId: 'root-agent',
+    } as any;
     const result = await provider.executeTool('p1_system', args, context);
 
-    expect(registrationSpy).toHaveBeenCalledWith(args, context);
+    expect(anywhereAccessSpy).toHaveBeenCalledWith(args, context);
     expect(result).toEqual(delegatedResult);
   });
 
