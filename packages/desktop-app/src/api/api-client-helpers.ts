@@ -1,57 +1,13 @@
 import {
   getApiUrl,
   getRemoteDeviceId,
-  getPublicChatAuthSessionId,
-  getPublicChatSessionOwnerToken,
   getPublicRuntimeApiKey,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
-  shouldIgnoreLocationPublicChatSessionId,
 } from '../config/api';
 import { storeApiKey } from '../utils/symmetricCrypto';
-
-const getPublicAuthQueryParamsFromWindow = (): {
-  publicChatSessionId: string | null;
-  sessionOwnerToken: string | null;
-  auditToken: string | null;
-} => {
-  if (typeof window === 'undefined') {
-    return {
-      publicChatSessionId: null,
-      sessionOwnerToken: null,
-      auditToken: null,
-    };
-  }
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const ignoreLocationPublicChatSessionId = shouldIgnoreLocationPublicChatSessionId();
-    const workspaceId = getRemoteWorkspaceIdFromLocation();
-    const workspaceSessionId = workspaceId ? `workspace:${workspaceId}` : null;
-    return {
-      publicChatSessionId: workspaceSessionId
-        ? workspaceSessionId
-        : ignoreLocationPublicChatSessionId
-          ? getPublicChatAuthSessionId()
-          : params.get('publicChatSessionId')?.trim() ||
-            params.get('public_chat_session_id')?.trim() ||
-            getPublicChatAuthSessionId(),
-      sessionOwnerToken:
-        params.get('sessionOwnerToken')?.trim() ||
-        (params.get('sessionId')?.trim()
-          ? getPublicChatSessionOwnerToken(params.get('sessionId')!.trim())
-          : null),
-      auditToken: params.get('auditToken')?.trim() || null,
-    };
-  } catch {
-    return {
-      publicChatSessionId: getPublicChatAuthSessionId(),
-      sessionOwnerToken: null,
-      auditToken: null,
-    };
-  }
-};
 
 export interface APIRequest<TBody = unknown> {
   method: string;
@@ -215,9 +171,6 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
     return false;
   }
   const apiKey = getPublicRuntimeApiKey();
-  if (!apiKey) {
-    return false;
-  }
 
   const extractAgentIdFromPath = (candidatePath?: string): string | null => {
     if (!candidatePath || typeof candidatePath !== 'string') {
@@ -278,26 +231,16 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
   const workspaceContext = extractWorkspaceContextFromPath(requestPath);
   const authPath = (() => {
     const searchParams = new URLSearchParams();
-    const { publicChatSessionId, sessionOwnerToken, auditToken } =
-      getPublicAuthQueryParamsFromWindow();
     if (workspaceContext.workspaceId) {
       searchParams.set('workspaceId', workspaceContext.workspaceId);
     }
     if (workspaceContext.deviceId) {
       searchParams.set('deviceId', workspaceContext.deviceId);
     }
-    if (publicChatSessionId) {
-      searchParams.set('publicChatSessionId', publicChatSessionId);
-    }
-    if (sessionOwnerToken) {
-      searchParams.set('sessionOwnerToken', sessionOwnerToken);
-    }
-    if (auditToken) {
-      searchParams.set('auditToken', auditToken);
-    }
     if (scopedAgentId && !workspaceContext.isWorkspaceScoped) {
       searchParams.set('agentId', scopedAgentId);
     }
+    searchParams.set('lightweight', '1');
     const search = searchParams.toString();
     if (workspaceContext.isWorkspaceScoped) {
       return `/remote-access/workspaces/api/chats/auth${search ? `?${search}` : ''}`;
@@ -305,14 +248,21 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
     return `/chats/auth${search ? `?${search}` : ''}`;
   })();
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...getRemoteUserAuthHeaders(),
+    };
+    const useCookieBackedWorkspaceRefresh = workspaceContext.isWorkspaceScoped && !apiKey;
+    if (apiKey) {
+      headers['x-api-key'] = apiKey;
+    }
+
     const response = await fetch(getApiUrl(authPath), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        ...getRemoteUserAuthHeaders(),
-      },
-      body: JSON.stringify({ apiKey, cryptoEnabled: false }),
+      method: useCookieBackedWorkspaceRefresh ? 'GET' : 'POST',
+      headers,
+      ...(useCookieBackedWorkspaceRefresh
+        ? {}
+        : { body: JSON.stringify({ apiKey, cryptoEnabled: false }) }),
       credentials: 'include',
     });
     if (!response.ok) {
@@ -329,9 +279,11 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
     }
 
     setPublicChatAuthSessionId(sessionId);
-    await storeApiKey(sessionId, apiKey).catch(error => {
-      console.warn('[API] Failed to store refreshed public chat API key:', error);
-    });
+    if (apiKey) {
+      await storeApiKey(sessionId, apiKey).catch(error => {
+        console.warn('[API] Failed to store refreshed public chat API key:', error);
+      });
+    }
 
     if (
       payload &&

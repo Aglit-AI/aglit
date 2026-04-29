@@ -17,7 +17,7 @@ import {
 } from 'react';
 
 import { WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
-import { getPublicRuntimeApiKey, getRuntimeAPI } from '../../../api/runtime-api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { apiClient } from '../../../api/api-client';
 import { useTypedTranslation } from '../../../i18n';
 import {
@@ -35,7 +35,6 @@ import {
   getWebRtcLiveStreamKey,
   requestWebRtcRetryForStream,
 } from '../live-stream/webRtcLiveStreamState';
-import { getWorkspaceScopedPublicAuthHeaders } from '../live-stream/useWebRtcLiveStreamViewerHelpers';
 
 import {
   getPersistedLastLiveStreamId,
@@ -251,6 +250,7 @@ export function useLiveStreamUI({
   const publicDesktopAutostartSessionRef = useRef<string | null>(null);
   const publicDesktopHydrationSessionRef = useRef<string | null>(null);
   const publicDesktopStopKeyRef = useRef<string | null>(null);
+  const publicDesktopAuthPrimedSessionRef = useRef<string | null>(null);
   const manualPublicStreamSelectionRef = useRef(false);
   const pendingDesktopOpenRef = useRef(false);
   const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1057,7 +1057,6 @@ export function useLiveStreamUI({
   const stopDesktopLiveStream = useCallback(
     async (targetSessionId: string, streamId: string): Promise<void> => {
       const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
-      const workspaceScopedPublicAuthHeaders = getWorkspaceScopedPublicAuthHeaders();
       if (!normalizedAgentId || !targetSessionId || !streamId) {
         if (!isPublicLayout) {
           return;
@@ -1066,7 +1065,6 @@ export function useLiveStreamUI({
       await apiClient.call({
         method: 'POST',
         path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/stop`,
-        ...(workspaceScopedPublicAuthHeaders ? { headers: workspaceScopedPublicAuthHeaders } : {}),
         body: {
           streamId,
           reason: 'ui_promoted_app_stream',
@@ -1087,7 +1085,6 @@ export function useLiveStreamUI({
       reason: string;
       announceErrors?: boolean;
     }): Promise<{ started: boolean; streamId: string | null }> => {
-      const workspaceScopedPublicAuthHeaders = getWorkspaceScopedPublicAuthHeaders();
       if (!isResolvedSessionId(targetSessionId)) {
         return { started: false, streamId: null };
       }
@@ -1104,11 +1101,12 @@ export function useLiveStreamUI({
       if (isPublicLayout) {
         setStartingPublicDesktopStream(true);
         setPublicDesktopStreamError(null);
-        if (!getPublicRuntimeApiKey()) {
+        if (publicDesktopAuthPrimedSessionRef.current !== targetSessionId) {
           try {
             await getRuntimeAPI().checkAuth(targetSessionId);
+            publicDesktopAuthPrimedSessionRef.current = targetSessionId;
           } catch (error) {
-            console.warn('[useLiveStreamUI] Failed to refresh public auth before start:', error);
+            console.warn('[useLiveStreamUI] Failed to prime workspace session auth:', error);
           }
         }
         requestWebRtcRetryForStream(
@@ -1124,9 +1122,6 @@ export function useLiveStreamUI({
         }>({
           method: 'POST',
           path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/start`,
-          ...(workspaceScopedPublicAuthHeaders
-            ? { headers: workspaceScopedPublicAuthHeaders }
-            : {}),
           body: {
             displayId: 1,
             // Prefer WebRTC for interactive remote desktop. The viewer already

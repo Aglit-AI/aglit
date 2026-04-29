@@ -1,9 +1,3 @@
-import {
-  getPublicChatAuthSessionId,
-  getPublicRuntimeApiKey,
-  getRemoteWorkspaceIdFromLocation,
-} from '../../../config/api';
-
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
 export type UseWebRtcLiveStreamViewerOptions = {
@@ -52,29 +46,6 @@ export const appendScopedAgentIdToPath = (path: string, scopedAgentId: string): 
   // disables workspace bypass logic and causes 403s on stream/WebRTC routes.
   void scopedAgentId;
   return path;
-};
-
-export const getWorkspaceScopedPublicAuthHeaders = (): Record<string, string> | undefined => {
-  const apiKey = getPublicRuntimeApiKey();
-  if (!apiKey) {
-    return undefined;
-  }
-
-  const publicChatSessionId =
-    getPublicChatAuthSessionId() ??
-    (() => {
-      const workspaceId = getRemoteWorkspaceIdFromLocation();
-      return workspaceId ? `workspace:${workspaceId}` : null;
-    })();
-
-  if (!publicChatSessionId) {
-    return undefined;
-  }
-
-  return {
-    'x-api-key': apiKey,
-    'x-aglit-public-chat-session': publicChatSessionId,
-  };
 };
 
 export const getWebRtcViewerStopDelay = (reason: string): number => {

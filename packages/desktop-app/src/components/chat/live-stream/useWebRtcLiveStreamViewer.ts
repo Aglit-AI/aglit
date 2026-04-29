@@ -16,7 +16,6 @@ import {
 import {
   appendScopedAgentIdToPath,
   buildWebRtcViewerTargetKey,
-  getWorkspaceScopedPublicAuthHeaders,
   startFrameFallbackForStream,
   type UseWebRtcLiveStreamViewerOptions,
 } from './useWebRtcLiveStreamViewerHelpers';
@@ -83,6 +82,8 @@ export const useWebRtcLiveStreamViewer = ({
     ((options?: { terminateRemoteSession?: boolean; reason?: string }) => void) | null
   >(null);
   const viewerTargetKeyRef = useRef<string | null>(null);
+  const viewerStartAttemptKeyRef = useRef<string | null>(null);
+  const viewerAuthPrimedSessionRef = useRef<string | null>(null);
   const preferStableFrameFallback = allowFrameFallback && hasVisualFrames;
   const appendScopedAgentId = useCallback(
     (path: string): string => {
@@ -97,11 +98,6 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [agentId]
   );
-  const getWorkspaceScopedPublicAuthHeadersForRequest = useCallback(
-    () => getWorkspaceScopedPublicAuthHeaders(),
-    []
-  );
-
   const getLiveStreamStateEntry = useCallback(
     (streamState: Record<string, any>): Record<string, unknown> | null => {
       if (!streamId) {
@@ -235,13 +231,6 @@ export const useWebRtcLiveStreamViewer = ({
             path: appendScopedAgentId(
               `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions/${encodeURIComponent(nextSessionId)}`
             ),
-            ...(() => {
-              const workspaceScopedPublicAuthHeadersForRequest =
-                getWorkspaceScopedPublicAuthHeadersForRequest();
-              return workspaceScopedPublicAuthHeadersForRequest
-                ? { headers: workspaceScopedPublicAuthHeadersForRequest }
-                : {};
-            })(),
           })
           .catch(error => {
             console.warn(
@@ -276,7 +265,6 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcStartingRef,
       sessionId,
       appendScopedAgentId,
-      getWorkspaceScopedPublicAuthHeadersForRequest,
     ]
   );
 
@@ -426,25 +414,15 @@ export const useWebRtcLiveStreamViewer = ({
     };
 
     try {
-      if (isScopedRemoteChat()) {
+      if (isScopedRemoteChat() && viewerAuthPrimedSessionRef.current !== sessionId) {
         try {
-          console.log('[WebRTCLiveStreamWindow] Refreshing scoped auth before WebRTC create', {
-            sessionId,
-            streamId,
-          });
           await getRuntimeAPI().checkAuth(sessionId);
-          console.log(
-            '[WebRTCLiveStreamWindow] Scoped auth refresh completed before WebRTC create',
-            {
-              sessionId,
-              streamId,
-            }
-          );
-        } catch (ownerTokenError) {
+          viewerAuthPrimedSessionRef.current = sessionId;
+        } catch (error) {
           if (!isWorkspaceRemoteChat() && !getPublicChatSessionOwnerToken(sessionId)) {
             console.warn(
-              '[WebRTCLiveStreamWindow] Failed to refresh session owner token before WebRTC create:',
-              ownerTokenError
+              '[WebRTCLiveStreamWindow] Failed to prime scoped auth before WebRTC create:',
+              error
             );
           }
         }
@@ -462,13 +440,6 @@ export const useWebRtcLiveStreamViewer = ({
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
         path: appendScopedAgentId(sessionPathBase),
-        ...(() => {
-          const workspaceScopedPublicAuthHeadersForRequest =
-            getWorkspaceScopedPublicAuthHeadersForRequest();
-          return workspaceScopedPublicAuthHeadersForRequest
-            ? { headers: workspaceScopedPublicAuthHeadersForRequest }
-            : {};
-        })(),
         body: {
           streamId,
           streamType,
@@ -798,10 +769,6 @@ export const useWebRtcLiveStreamViewer = ({
             path: appendScopedAgentId(
               `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/ice`
             ),
-            ...(() => {
-              const headers = getWorkspaceScopedPublicAuthHeadersForRequest();
-              return headers ? { headers } : {};
-            })(),
             body: {
               from: 'viewer',
               candidate: event.candidate.toJSON(),
@@ -859,10 +826,6 @@ export const useWebRtcLiveStreamViewer = ({
         path: appendScopedAgentId(
           `${sessionPathBase}/${encodeURIComponent(webrtcSessionId)}/offer`
         ),
-        ...(() => {
-          const headers = getWorkspaceScopedPublicAuthHeadersForRequest();
-          return headers ? { headers } : {};
-        })(),
         body: {
           from: 'viewer',
           sdp: localOffer?.sdp ?? offer.sdp,
@@ -942,10 +905,6 @@ export const useWebRtcLiveStreamViewer = ({
             path: appendScopedAgentId(
               `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/events?role=viewer&since=${webRtcSinceRef.current}`
             ),
-            ...(() => {
-              const headers = getWorkspaceScopedPublicAuthHeadersForRequest();
-              return headers ? { headers } : {};
-            })(),
             skipCache: true,
           });
           consecutivePollFailures = 0;
@@ -1178,6 +1137,7 @@ export const useWebRtcLiveStreamViewer = ({
     }
     if (!nextTargetKey) {
       viewerTargetKeyRef.current = null;
+      viewerStartAttemptKeyRef.current = null;
       stopWebRtcViewer({ reason: 'viewer-target-cleared' });
       return;
     }
@@ -1185,6 +1145,7 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     viewerTargetKeyRef.current = nextTargetKey;
+    viewerStartAttemptKeyRef.current = null;
     stopWebRtcViewer({ reason: 'viewer-target-changed' });
   }, [
     browserInteractionWindowId,
@@ -1217,6 +1178,21 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     setWebRtcUnavailableMessage(null);
+    const attemptTargetKey = buildWebRtcViewerTargetKey({
+      browserInteractionWindowId,
+      browserTabId,
+      desktopDisplayId,
+      sessionId,
+      shouldUseDedicatedWebRtc,
+      streamId,
+      streamType,
+      windowId,
+    });
+    const attemptKey = attemptTargetKey ? `${attemptTargetKey}::${restartNonce}` : null;
+    if (attemptKey && viewerStartAttemptKeyRef.current === attemptKey) {
+      return;
+    }
+    viewerStartAttemptKeyRef.current = attemptKey;
     console.log('[WebRTCLiveStreamWindow] Requesting WebRTC viewer start from effect', {
       shouldUseDedicatedWebRtc,
       fallbackToFrames,
@@ -1228,12 +1204,19 @@ export const useWebRtcLiveStreamViewer = ({
     void startWebRtcViewer();
   }, [
     fallbackToFrames,
+    browserInteractionWindowId,
+    browserTabId,
+    desktopDisplayId,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
+    restartNonce,
     shouldUseDedicatedWebRtc,
     startWebRtcViewer,
     stopWebRtcViewer,
+    streamId,
+    streamType,
     webRtcRemoteCryptoReady,
+    windowId,
   ]);
 
   useEffect(() => {
