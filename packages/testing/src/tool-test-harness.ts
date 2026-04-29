@@ -82,7 +82,12 @@ const sdkModule = (() => {
       const sdkFallbackPath = path.resolve(testingPackageDir, '..', 'sdk', 'dist', 'index.js');
       return nodeRequire(sdkFallbackPath);
     } catch {
-      throw primaryError;
+      try {
+        const sdkSourcePath = path.resolve(testingPackageDir, '..', 'sdk', 'src', 'index.ts');
+        return nodeRequire(sdkSourcePath);
+      } catch {
+        throw primaryError;
+      }
     }
   }
 })() as {
@@ -141,6 +146,9 @@ function isValidIpcConfigPath(configPath: string): boolean {
     if (!fs.existsSync(configPath)) return false;
     const config = readIpcConfig(configPath);
     if (!config?.endpoint || typeof config.endpoint !== 'string') return false;
+    if (config.transport === 'pipe' || config.endpoint.startsWith('\\\\.\\pipe\\')) {
+      return typeof config.token === 'string' && config.token.trim().length > 0;
+    }
     if (!fs.existsSync(config.endpoint)) return false;
     // Ensure we didn't pick up a stale config pointing at a deleted socket path.
     return fs.statSync(config.endpoint).isSocket();

@@ -93,15 +93,9 @@ async function walk(dirPath: string): Promise<string[]> {
 async function run(): Promise<void> {
   const distRoot = resolveBuildDistRoot();
   const toolsRoot = path.join(distRoot, 'src', 'tools');
-  const targetDirs = ['custom_web_chatgpt', 'custom_web_gemini'];
   let changedFiles = 0;
-
-  for (const dirName of targetDirs) {
-    const targetDir = path.join(toolsRoot, dirName);
-    if (!(await pathExists(targetDir))) {
-      continue;
-    }
-    for (const filePath of await walk(targetDir)) {
+  if (await pathExists(toolsRoot)) {
+    for (const filePath of await walk(toolsRoot)) {
       if (await rewriteFileImports(filePath)) {
         changedFiles += 1;
       }
