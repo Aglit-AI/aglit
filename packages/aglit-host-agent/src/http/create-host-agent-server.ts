@@ -136,6 +136,40 @@ export const createHostAgentServer = (config: HostAgentConfig, service: HostAgen
         return;
       }
 
+      const hostControlMatch = path.match(
+        /^\/v1\/host-control\/workspaces\/([^/]+)\/(wake|prewarm|sleep|status)$/
+      );
+      if (hostControlMatch) {
+        if (authError) {
+          sendError(response, 401, authError);
+          return;
+        }
+
+        const workspaceId = decodeURIComponent(hostControlMatch[1] || '');
+        const action = hostControlMatch[2] || '';
+
+        if ((action === 'wake' || action === 'prewarm') && method === 'POST') {
+          respondJson(response, 200, await service.startWorkspace(workspaceId));
+          return;
+        }
+        if (action === 'sleep' && method === 'POST') {
+          respondJson(response, 200, await service.suspendWorkspace(workspaceId));
+          return;
+        }
+        if (action === 'status' && method === 'GET') {
+          const status = await service.getWorkspaceStatus(workspaceId);
+          respondJson(response, 200, {
+            workspaceId,
+            vmState: status.state,
+            status,
+          });
+          return;
+        }
+
+        sendError(response, 405, 'Method not allowed');
+        return;
+      }
+
       const runtimeDebugMatch = path.match(/^\/v1\/debug\/workspaces\/([^/]+)\/runtime-target$/);
       if (method === 'GET' && runtimeDebugMatch) {
         if (authError) {
