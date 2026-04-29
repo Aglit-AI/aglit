@@ -77,6 +77,38 @@ const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
 const LOOPBACK_HOST_WEBRTC_PROXY_PREFIX = '/remote-desktop-host';
 
+const getFirstTrimmedString = (...values: unknown[]): string | null => {
+  for (const value of values) {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (typeof entry !== 'string') {
+          continue;
+        }
+        const trimmed = entry.trim();
+        if (trimmed.length > 0) {
+          return trimmed;
+        }
+      }
+    }
+  }
+  return null;
+};
+
+const extractPublicChatSessionId = (req: any): string | null =>
+  getFirstTrimmedString(
+    req.headers[PUBLIC_CHAT_SESSION_HEADER],
+    (req.query as Record<string, unknown> | undefined)?.publicChatSessionId,
+    (req.query as Record<string, unknown> | undefined)?.public_chat_session_id,
+    (req as any).cookies?.[PUBLIC_CHAT_SESSION_COOKIE]
+  );
+
 type LoopbackHostRemoteContext = {
   workspaceId: string;
   deviceId: string | null;
@@ -1405,17 +1437,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     let sessionAuthMode: 'api_key' | 'email' | null = null;
     let sessionAglitAccess: any = null;
 
-    const headerSessionId =
-      typeof req.headers[PUBLIC_CHAT_SESSION_HEADER] === 'string' &&
-      req.headers[PUBLIC_CHAT_SESSION_HEADER].trim().length > 0
-        ? req.headers[PUBLIC_CHAT_SESSION_HEADER].trim()
-        : null;
-    const cookieSessionId =
-      typeof req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE] === 'string' &&
-      req.cookies[PUBLIC_CHAT_SESSION_COOKIE].trim()
-        ? req.cookies[PUBLIC_CHAT_SESSION_COOKIE].trim()
-        : null;
-    const providedSessionId = headerSessionId || cookieSessionId;
+    const headerSessionId = getFirstTrimmedString(req.headers[PUBLIC_CHAT_SESSION_HEADER]);
+    const querySessionId = getFirstTrimmedString(
+      (req.query as Record<string, unknown> | undefined)?.publicChatSessionId,
+      (req.query as Record<string, unknown> | undefined)?.public_chat_session_id
+    );
+    const cookieSessionId = getFirstTrimmedString(req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE]);
+    const providedSessionId = extractPublicChatSessionId(req);
     if (providedSessionId) {
       let session = agentId
         ? getRemoteAccessService().validatePublicChatSession(agentId, providedSessionId)
@@ -1444,6 +1472,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           agentId,
           expectedReferenceId,
           hasHeaderSessionId: Boolean(headerSessionId),
+          hasQuerySessionId: Boolean(querySessionId),
           hasCookieSessionId: Boolean(cookieSessionId),
           providedSessionIdPreview: providedSessionId.slice(0, 12),
         });
@@ -1992,7 +2021,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         },
       } satisfies Parameters<typeof express.static>[1];
 
-      ['/chats/assets', '/workspaces/assets', '/remote-access/user/assets'].forEach(mountPoint => {
+      [
+        '/assets',
+        '/chats/assets',
+        '/workspaces/assets',
+        '/remote-access/assets',
+        '/remote-access/user/assets',
+      ].forEach(mountPoint => {
         app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
       });
     } else {
