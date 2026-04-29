@@ -1,5 +1,9 @@
-import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getResolvedRemoteAccessScope } from '@/config/api';
+import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import {
+  getRemoteDeviceId,
+  getRemoteWorkspaceIdFromLocation,
+  getResolvedRemoteAccessScope,
+} from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -20,7 +24,6 @@ import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 import { Loader2, MousePointer2 } from 'lucide-react';
 
-import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { LiveStreamWindowVariant } from './live-stream-props';
@@ -261,12 +264,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
   }, [webRtcConnected, webRtcRemoteStream, webRtcVideoRef]);
 
-  const hostFileContext = {
-    agentId: stream.agentId,
-    sessionId: stream.sessionId,
-  };
-  const displayFallbackFramePath = lastVisibleFramePath ?? stableLastVisibleFramePath;
+  const shouldUseImageFallback = isPreview && allowFrameFallback;
+  const displayFallbackFramePath = shouldUseImageFallback
+    ? (lastVisibleFramePath ?? stableLastVisibleFramePath)
+    : null;
   const buildScopedLatestFrameSrc = (): string | undefined => {
+    if (!shouldUseImageFallback) {
+      return undefined;
+    }
     const scope = getResolvedRemoteAccessScope();
     if ((scope !== 'public' && scope !== 'workspace') || !stream.sessionId || !stream.streamId) {
       return undefined;
@@ -286,22 +291,100 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       return undefined;
     }
     if (typeof window !== 'undefined') {
-      url.search = window.location.search;
+      const locationParams = new URLSearchParams(window.location.search);
+      const workspaceId = getRemoteWorkspaceIdFromLocation();
+      const deviceId = getRemoteDeviceId();
+
+      if (workspaceId && !url.searchParams.has('workspaceId')) {
+        url.searchParams.set('workspaceId', workspaceId);
+      }
+      if (deviceId && !url.searchParams.has('deviceId')) {
+        url.searchParams.set('deviceId', deviceId);
+      }
+      if (stream.sessionId && !url.searchParams.has('sessionId')) {
+        url.searchParams.set('sessionId', stream.sessionId);
+      }
+      const surface = locationParams.get('surface')?.trim();
+      const mode = locationParams.get('mode')?.trim();
+      if (surface && !url.searchParams.has('surface')) {
+        url.searchParams.set('surface', surface);
+      }
+      if (mode && !url.searchParams.has('mode')) {
+        url.searchParams.set('mode', mode);
+      }
     }
     return url.toString();
   };
-  const lastVisibleFrameSrc =
-    (displayFallbackFramePath
-      ? resolveSessionAssetSrc([displayFallbackFramePath], { hostFileContext })
-      : undefined) ?? buildScopedLatestFrameSrc();
+  const scopedLatestFrameSrc = buildScopedLatestFrameSrc();
+  const lastVisibleFrameSrc = scopedLatestFrameSrc;
+  const renderFallbackFrame = () => {
+    if (!lastVisibleFrameSrc) {
+      return null;
+    }
+
+    return (
+      <img
+        src={lastVisibleFrameSrc}
+        alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
+        className="absolute inset-0 h-full w-full object-contain"
+        draggable={false}
+      />
+    );
+  };
   const showFallbackFrame =
-    allowFrameFallback &&
+    shouldUseImageFallback &&
     Boolean(lastVisibleFrameSrc) &&
     !(webRtcConnected && webRtcRemoteStream && hasRenderableVideo);
   const showStatusOverlay =
     !isPreview &&
     (Boolean(webRtcUnavailableMessage) ||
       !(showFallbackFrame || (webRtcConnected && webRtcRemoteStream && hasRenderableVideo)));
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const debugState = {
+      component: 'WebRTCLiveStreamPlayer',
+      scope: getResolvedRemoteAccessScope(),
+      sessionId: stream.sessionId ?? null,
+      streamId: stream.streamId ?? null,
+      allowFrameFallback,
+      webRtcConnected,
+      webRtcBootstrapping,
+      hasRenderableVideo,
+      hasRemoteStream: Boolean(webRtcRemoteStream),
+      shouldUseImageFallback,
+      scopedLatestFrameSrc: scopedLatestFrameSrc ?? null,
+      lastVisibleFrameSrc: lastVisibleFrameSrc ?? null,
+      showFallbackFrame,
+      showStatusOverlay,
+      webRtcUnavailableMessage: webRtcUnavailableMessage ?? null,
+      visualFrameCount: visualFrames.length,
+      displayFallbackFramePath: displayFallbackFramePath ?? null,
+    };
+    (window as any).__aglitRemoteDesktopWebRtcDebugState = {
+      ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
+      player: debugState,
+    };
+    console.log('[WebRTCLiveStreamPlayer] Render state', debugState);
+  }, [
+    allowFrameFallback,
+    displayFallbackFramePath,
+    hasRenderableVideo,
+    lastVisibleFrameSrc,
+    scopedLatestFrameSrc,
+    showFallbackFrame,
+    showStatusOverlay,
+    shouldUseImageFallback,
+    stream.sessionId,
+    stream.streamId,
+    visualFrames.length,
+    webRtcBootstrapping,
+    webRtcConnected,
+    webRtcRemoteStream,
+    webRtcUnavailableMessage,
+  ]);
 
   return (
     <div
@@ -404,15 +487,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         {webRtcConnected && webRtcRemoteStream ? (
           <div className="relative flex h-full w-full items-center justify-center p-2">
-            {showFallbackFrame ? (
-              <SecureImage
-                src={lastVisibleFrameSrc}
-                assetId={displayFallbackFramePath ?? undefined}
-                alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
-                className="absolute inset-0 h-full w-full object-contain"
-                draggable={false}
-              />
-            ) : null}
+            {showFallbackFrame ? renderFallbackFrame() : null}
             <div
               data-testid="webrtc-live-stream-surface"
               className={`relative z-10 inline-flex max-h-full max-w-full items-center justify-center ${
@@ -448,13 +523,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 }`}
                 style={isInteractive ? { touchAction: 'none' as const } : undefined}
               >
-                <SecureImage
-                  src={lastVisibleFrameSrc}
-                  assetId={displayFallbackFramePath ?? undefined}
-                  alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
-                  className="absolute inset-0 h-full w-full object-contain"
-                  draggable={false}
-                />
+                {renderFallbackFrame()}
               </div>
             ) : null}
             {showStatusOverlay ? (
@@ -479,7 +548,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         <div className="flex-shrink-0 border-t border-slate-700/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.74),rgba(2,6,23,0.92))] backdrop-blur-xl">
           <div className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
             {visualFrames.map((frame, idx) => {
-              const thumbSrc = resolveSessionAssetSrc([frame.path], { hostFileContext });
+              const thumbSrc = resolveSessionAssetSrc([frame.path]);
               return (
                 <button
                   key={`${frame.path}-${idx}`}

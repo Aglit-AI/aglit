@@ -21,7 +21,7 @@ import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { initializeAgentSession } from '../services/chat/session-init-service.js';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service.js';
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
-import { getRemoteInfraConfig } from '../config/remote-config.js';
+import { getAppBaseUrl, getRemoteInfraConfig } from '../config/remote-config.js';
 import {
   SymmetricSessionCrypto,
   isEncryptedPayload,
@@ -467,6 +467,15 @@ const getQueryValueFromReferer = (req: RemoteAccessRequest, ...keys: string[]): 
 };
 
 const getPublicChatSessionIdFromRequest = (req: RemoteAccessRequest): string | null => {
+  const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+  const cookieSessionId =
+    typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
+      ? cookieSessionIdRaw.trim()
+      : null;
+  if (cookieSessionId) {
+    return cookieSessionId;
+  }
+
   const headerSessionId = sanitizeHeaderValue(req.headers?.[PUBLIC_CHAT_SESSION_HEADER]);
   if (headerSessionId) {
     return headerSessionId;
@@ -488,10 +497,7 @@ const getPublicChatSessionIdFromRequest = (req: RemoteAccessRequest): string | n
     return refererSessionId;
   }
 
-  const cookieSessionIdRaw = req.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
-  return typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
-    ? cookieSessionIdRaw.trim()
-    : null;
+  return null;
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -1457,7 +1463,7 @@ async function resolveSessionApiKey(
   let keyHint: string | undefined;
   let aglitAccess: AglitReferenceAccess | null = null;
 
-  if (!apiKey && cookieSessionId) {
+  if (cookieSessionId) {
     let session = remoteAccessService.validatePublicChatSession(agentId, cookieSessionId);
     if (!session) {
       const expectedReferenceId = extractExpectedAglitReferenceId(req, req.body);
@@ -1474,13 +1480,15 @@ async function resolveSessionApiKey(
     }
     if (session) {
       authMode = session.authMode;
-      apiKey = session.apiKey;
+      apiKey = session.authMode === 'api_key' ? session.apiKey : null;
       authenticatedEmail = session.authenticatedEmail;
       cryptoEnabled = session.cryptoEnabled;
       keyHint = session.keyHint;
       aglitAccess = session.aglitAccess ?? null;
-      if (apiKey) {
+      if (session.authMode === 'api_key' && apiKey) {
         req.headers['x-api-key'] = apiKey;
+      } else {
+        delete req.headers['x-api-key'];
       }
       if (authenticatedEmail) {
         req.headers['x-aglit-user-email'] = authenticatedEmail;
@@ -1690,6 +1698,16 @@ const readTrimmedQueryString = (value: unknown): string | undefined => {
 const getTrimmedQueryParam = (req: RemoteAccessRequest, key: string): string | undefined =>
   readTrimmedQueryString(req.query?.[key]);
 
+const clearRequestApiKey = (req: RemoteAccessRequest): void => {
+  delete req.headers['x-api-key'];
+  delete req.headers['X-Api-Key'];
+  const queryRecord = req.query as Record<string, unknown> | undefined;
+  if (queryRecord) {
+    delete queryRecord.apiKey;
+    delete queryRecord.api_key;
+  }
+};
+
 const readRequestApiKey = (req: RemoteAccessRequest, body?: unknown): string | null => {
   const headerApiKey =
     typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
@@ -1757,6 +1775,56 @@ const proxyPackageResourceBinary = async (
   if (contentDisposition) res.setHeader('Content-Disposition', contentDisposition);
   if (xContentTypeOptions) res.setHeader('X-Content-Type-Options', xContentTypeOptions);
   res.status(response.status).send(buffer);
+};
+
+const sendBinaryFetchResponse = async (
+  res: Response,
+  response: globalThis.Response
+): Promise<void> => {
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const contentType = response.headers.get('content-type');
+  const cacheControl = response.headers.get('cache-control');
+  const contentLength = response.headers.get('content-length');
+  const contentDisposition = response.headers.get('content-disposition');
+  const xContentTypeOptions = response.headers.get('x-content-type-options');
+
+  if (contentType) res.setHeader('Content-Type', contentType);
+  if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+  if (contentLength) res.setHeader('Content-Length', contentLength);
+  if (contentDisposition) res.setHeader('Content-Disposition', contentDisposition);
+  if (xContentTypeOptions) res.setHeader('X-Content-Type-Options', xContentTypeOptions);
+  res.status(response.status).send(buffer);
+};
+
+const buildWorkspaceBrandingLogoFallbackUrl = (
+  workspaceId: string,
+  deviceId?: string | null
+): string => {
+  const search = new URLSearchParams({ workspaceId: workspaceId.trim() });
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (normalizedDeviceId) {
+    search.set('deviceId', normalizedDeviceId);
+  }
+  return `${getAppBaseUrl().replace(/\/$/, '')}/api/workspace-branding/logo?${search.toString()}`;
+};
+
+const proxyDefaultAppLogo = async (res: Response): Promise<void> => {
+  const localLogoPath = path.resolve(process.cwd(), 'packages/desktop-app/public/logo.png');
+  if (fs.existsSync(localLogoPath)) {
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(localLogoPath);
+    return;
+  }
+
+  const response = await fetch(`${getMainServerUrl()}/logo.png`, {
+    method: 'GET',
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    res.status(response.status).send(text || 'Failed to load default application logo');
+    return;
+  }
+  await sendBinaryFetchResponse(res, response);
 };
 
 const validatePublicRuntimeApiKey = async (
@@ -1896,10 +1964,26 @@ const fetchPublicApiEmailAuth = async (
   path: '/auth/email/request-code' | '/auth/email/verify-code',
   payload: Record<string, unknown>
 ): Promise<void> => {
-  await createDesktopPublicApiClient().invoke(
-    path,
-    payload as { email: string } | { email: string; code: string }
-  );
+  const input = payload as { email: string } | { email: string; code: string };
+  try {
+    await createDesktopPublicApiClient().invoke(path, input);
+    return;
+  } catch (error) {
+    const isDevelopmentRuntime =
+      process.env.AGLIT_RUNTIME_MODE === 'development' || process.env.NODE_ENV === 'development';
+    if (!isDevelopmentRuntime) {
+      throw error;
+    }
+
+    console.warn(
+      '[PublicChat] Local public API email auth failed; retrying against canonical API',
+      {
+        path,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    );
+    await createDesktopPublicApiClient('https://app.aglit.ai').invoke(path, input);
+  }
 };
 
 const requestPublicApiEmailChallengeCode = async (email: string): Promise<void> => {
@@ -2026,6 +2110,7 @@ const ensurePublicRouteAuth = async (
         }
       );
       RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
+      clearRequestApiKey(req);
       req.headers['x-aglit-user-email'] = trustedOAuthEmail;
       return {
         authMode,
@@ -2044,6 +2129,8 @@ const ensurePublicRouteAuth = async (
       referenceAccess
     );
     if (restoredLoginSession) {
+      clearRequestApiKey(req);
+      req.headers['x-aglit-user-email'] = restoredLoginSession.authenticatedEmail;
       return {
         authMode,
         apiKey: null,
@@ -2076,6 +2163,7 @@ const ensurePublicRouteAuth = async (
     return null;
   }
 
+  clearRequestApiKey(req);
   req.headers['x-aglit-user-email'] = authenticatedEmail;
   return {
     authMode,
@@ -2204,8 +2292,19 @@ export function createRemoteAccessScopedChatRouters(
   const pageScope = options.scope ?? 'public';
   const isWorkspaceScope = pageScope === 'workspace';
   const shouldEnforceSessionOwner = pageScope !== 'workspace';
-  const scopedPublicChatCryptoMiddleware: NextFunction | RequestHandler =
-    publicChatCryptoMiddleware;
+  const shouldValidateSessionOwnerForRequest = (
+    req: RemoteAccessRequest,
+    res: Response,
+    sessionId: string
+  ): boolean => {
+    if (!shouldEnforceSessionOwner) {
+      return true;
+    }
+    return requireSessionOwnerForScope(req, res, sessionId);
+  };
+  const scopedPublicChatCryptoMiddleware: NextFunction | RequestHandler = isWorkspaceScope
+    ? (((_req, _res, next) => next()) as RequestHandler)
+    : publicChatCryptoMiddleware;
   const staticRouter = Router();
   const apiRouter = Router();
 
@@ -2269,6 +2368,64 @@ export function createRemoteAccessScopedChatRouters(
 
   staticRouter.use(ensureWorkspaceAgentId);
   apiRouter.use(ensureWorkspaceAgentId);
+
+  const normalizeWorkspacePublicAuthContext: RequestHandler = (req, _res, next) => {
+    if (!isWorkspaceScope) {
+      return next();
+    }
+
+    const remoteReq = req as RemoteAccessRequest;
+    const expectedWorkspaceId = extractExpectedAglitReferenceId(remoteReq, req.body);
+    if (!expectedWorkspaceId) {
+      return next();
+    }
+
+    const queryRecord = (remoteReq.query as Record<string, unknown> | undefined) ?? undefined;
+    const cookieSessionIdRaw = remoteReq.cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+    const cookieSessionId =
+      typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
+        ? cookieSessionIdRaw.trim()
+        : null;
+    const headerSessionId = sanitizeHeaderValue(remoteReq.headers?.[PUBLIC_CHAT_SESSION_HEADER]);
+    const querySessionId =
+      sanitizeHeaderValue(remoteReq.query?.publicChatSessionId) ??
+      sanitizeHeaderValue(remoteReq.query?.public_chat_session_id);
+
+    const candidates = [cookieSessionId, headerSessionId, querySessionId].filter(
+      (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index
+    );
+    if (candidates.length === 0) {
+      return next();
+    }
+
+    const remoteAccessService = getRemoteAccessService();
+    for (const sessionId of candidates) {
+      const validated = remoteAccessService.validatePublicChatSessionByWorkspaceId(
+        expectedWorkspaceId,
+        sessionId
+      );
+      if (!validated) {
+        continue;
+      }
+
+      remoteReq.agentId = validated.agentId;
+      remoteReq.headers[PUBLIC_CHAT_SESSION_HEADER] = sessionId;
+      if (remoteReq.cookies) {
+        remoteReq.cookies[PUBLIC_CHAT_SESSION_COOKIE] = sessionId;
+      }
+      if (queryRecord) {
+        delete queryRecord.apiKey;
+        delete queryRecord.api_key;
+      }
+      delete remoteReq.headers['x-api-key'];
+      delete remoteReq.headers['X-Api-Key'];
+      return next();
+    }
+
+    return next();
+  };
+
+  apiRouter.use(normalizeWorkspacePublicAuthContext);
 
   if (!PUBLIC_CHAT_ENABLED) {
     const unavailable = (_req: Request, res: Response) =>
@@ -2382,6 +2539,12 @@ export function createRemoteAccessScopedChatRouters(
     res: Response,
     sessionId: string
   ): boolean => {
+    const isWorkspaceRequest =
+      pageScope === 'workspace' ||
+      (typeof req.baseUrl === 'string' && req.baseUrl.startsWith('/remote-access/workspaces/api'));
+    if (isWorkspaceRequest) {
+      return true;
+    }
     if (!shouldEnforceSessionOwner) {
       return true;
     }
@@ -2467,8 +2630,14 @@ export function createRemoteAccessScopedChatRouters(
         const requestedApiKey = apiKey;
 
         const runEmailAuthFlow = async () => {
+          const normalizedEmail =
+            typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+          const normalizedCode = typeof body?.code === 'string' ? body.code.trim() : '';
+          const isRequestCode = body?.requestCode === true;
           const trustedOAuthEmail = getTrustedOAuthEmail(req);
           if (
+            !isRequestCode &&
+            !normalizedCode &&
             trustedOAuthEmail &&
             isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
           ) {
@@ -2491,11 +2660,6 @@ export function createRemoteAccessScopedChatRouters(
               aglitAccess: referenceAccess,
             });
           }
-
-          const normalizedEmail =
-            typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-          const normalizedCode = typeof body?.code === 'string' ? body.code.trim() : '';
-          const isRequestCode = body?.requestCode === true;
 
           if (!normalizedEmail || !EMAIL_CANDIDATE_RE.test(normalizedEmail)) {
             return res.status(400).json({
@@ -3686,7 +3850,11 @@ export function createRemoteAccessScopedChatRouters(
         });
       }
 
-      if (!requireSessionOwnerForScope(req, res, sessionId.trim())) {
+      const isWorkspaceRequest =
+        pageScope === 'workspace' ||
+        (typeof req.baseUrl === 'string' &&
+          req.baseUrl.startsWith('/remote-access/workspaces/api'));
+      if (!isWorkspaceRequest && !requireSessionOwnerForScope(req, res, sessionId.trim())) {
         return;
       }
 
@@ -3701,6 +3869,7 @@ export function createRemoteAccessScopedChatRouters(
         typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
           ? cookieSessionIdRaw.trim()
           : null;
+      const resolvedSessionAgentId = resolveScopedPublicSessionAgentId(req.agentId, sessionId);
       const sessionCrypto =
         cookieSessionId && req.agentId
           ? getRemoteAccessService().getPublicChatSessionCrypto(req.agentId, cookieSessionId)
@@ -3708,7 +3877,9 @@ export function createRemoteAccessScopedChatRouters(
 
       const expectedReferenceId = extractExpectedAglitReferenceId(req);
       const targetBaseUrl = expectedReferenceId ? getWorkspaceChatsServerUrl() : getMainServerUrl();
-      const targetUrl = `${targetBaseUrl}/chats/${encodeURIComponent(sessionId)}/events/stream`;
+      const targetUrl = `${targetBaseUrl}/chats/${encodeURIComponent(sessionId)}/events/stream${
+        resolvedSessionAgentId ? `?agentId=${encodeURIComponent(resolvedSessionAgentId)}` : ''
+      }`;
 
       let cleanedUp = false;
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
@@ -3734,13 +3905,10 @@ export function createRemoteAccessScopedChatRouters(
         const response = await fetch(targetUrl, {
           method: 'GET',
           signal: upstreamAbortController.signal,
-          headers: {
+          headers: buildMainServerProxyHeaders(req, {
             Accept: 'text/event-stream',
             'Cache-Control': 'no-cache',
-            ...(req.headers['x-api-key']
-              ? { 'x-api-key': req.headers['x-api-key'] as string }
-              : {}),
-          },
+          }),
         });
 
         if (!response.ok) {
@@ -4255,20 +4423,25 @@ export function createRemoteAccessScopedChatRouters(
             });
           }
 
-          if (authResult.authMode !== 'api_key') {
+          const validatedAglitAccess = authResult.aglitAccess ?? null;
+          const allowedReferenceId =
+            typeof validatedAglitAccess?.workspaceId === 'string' &&
+            validatedAglitAccess.workspaceId.trim().length > 0
+              ? validatedAglitAccess.workspaceId.trim()
+              : null;
+          if (!allowedReferenceId) {
             return res.status(403).json({
               success: false,
               error: 'reference_scope_required',
-              message: 'Email-authenticated sessions cannot access scoped package assets.',
+              message: 'This session is not scoped to a workspace reference.',
             });
           }
 
-          const validatedAglitAccess = authResult.aglitAccess ?? null;
-          if (validatedAglitAccess?.workspaceId !== requestedReferenceId) {
+          if (allowedReferenceId !== requestedReferenceId) {
             return res.status(403).json({
               success: false,
               error: 'reference_scope_mismatch',
-              message: 'Requested reference does not match API key scope',
+              message: 'Requested reference does not match this session scope.',
             });
           }
 
@@ -4298,7 +4471,15 @@ export function createRemoteAccessScopedChatRouters(
           : typeof req.params?.['0'] === 'string'
             ? req.params['0'].trim()
             : '';
-      const encodedAssetPath = rawAssetPath
+      const decodedAssetPath = (() => {
+        try {
+          return decodeURIComponent(rawAssetPath);
+        } catch {
+          return rawAssetPath;
+        }
+      })();
+      const normalizedAssetPath = decodedAssetPath.replace(/^assets\//i, '');
+      const encodedAssetPath = normalizedAssetPath
         .split('/')
         .map(segment => encodeURIComponent(segment))
         .join('/');
@@ -4327,11 +4508,60 @@ export function createRemoteAccessScopedChatRouters(
           });
         }
 
-        await proxyPackageResourceBinary(
-          req,
-          res,
-          `/system/package-resources/references/${encodeURIComponent(requestedReferenceId)}/icon`
+        const targetPath = `/system/package-resources/references/${encodeURIComponent(requestedReferenceId)}/icon`;
+        const targetUrl = `${getMainServerUrl()}${targetPath}`;
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: buildMainServerProxyHeaders(req),
+        });
+
+        if (response.ok) {
+          await sendBinaryFetchResponse(res, response);
+          return;
+        }
+
+        if (response.status !== 404) {
+          const contentType = response.headers.get('content-type') ?? '';
+          if (contentType.includes('application/json')) {
+            const data = await response.json().catch(() => ({}));
+            res.status(response.status).json(data);
+            return;
+          }
+          const text = await response.text().catch(() => '');
+          res.status(response.status).send(text || 'Failed to load package resource icon');
+          return;
+        }
+
+        const requestedDeviceId =
+          typeof req.query?.deviceId === 'string' ? req.query.deviceId.trim() : '';
+        const fallbackUrl = buildWorkspaceBrandingLogoFallbackUrl(
+          requestedReferenceId,
+          requestedDeviceId || null
         );
+        const fallbackResponse = await fetch(fallbackUrl, {
+          method: 'GET',
+          headers: {
+            Accept: 'image/*,*/*;q=0.8',
+          },
+        });
+
+        const fallbackContentType = fallbackResponse.headers.get('content-type') ?? '';
+        if (fallbackResponse.ok && fallbackContentType.toLowerCase().startsWith('image/')) {
+          await sendBinaryFetchResponse(res, fallbackResponse);
+          return;
+        }
+
+        if (fallbackResponse.ok) {
+          await proxyDefaultAppLogo(res);
+          return;
+        }
+
+        if (fallbackContentType.includes('application/json')) {
+          const data = await fallbackResponse.json().catch(() => ({}));
+          res.status(fallbackResponse.status).json(data);
+          return;
+        }
+        await proxyDefaultAppLogo(res);
       } catch (error) {
         console.error('❌ [PublicChat] Failed to proxy workspace icon:', error);
         res.status(500).json({
@@ -4649,17 +4879,24 @@ export function createRemoteAccessScopedChatRouters(
         authResult,
         req.body
       );
-      const proxiedBody =
+      const proxiedBodyBase =
         req.body && typeof req.body === 'object' && !Array.isArray(req.body)
-          ? {
-              ...(req.body as Record<string, unknown>),
-              ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
-              remoteAuth,
-            }
-          : {
-              ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
-              remoteAuth,
-            };
+          ? ({ ...(req.body as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+      const proxiedBodyContext =
+        proxiedBodyBase.context && typeof proxiedBodyBase.context === 'object'
+          ? ({ ...(proxiedBodyBase.context as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+      const proxiedBody: Record<string, unknown> = {
+        ...proxiedBodyBase,
+        agentId: resolvedSessionAgentId ?? agentId,
+        context: {
+          ...proxiedBodyContext,
+          agentId: resolvedSessionAgentId ?? agentId,
+        },
+        ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
+        remoteAuth,
+      };
 
       console.log(`🔄 [PublicChat] Proxying provider stream to: ${targetUrl}`);
       const acceptHeaderRaw = req.headers.accept;
@@ -4870,9 +5107,9 @@ export function createRemoteAccessScopedChatRouters(
 
           const response = await fetch(targetUrl, {
             method: 'GET',
-            headers: {
+            headers: buildMainServerProxyHeaders(req, {
               Accept: 'application/json',
-            },
+            }),
           });
 
           const contentType = response.headers.get('content-type') ?? '';
@@ -5260,6 +5497,35 @@ export function createRemoteAccessScopedChatRouters(
               return res.status(404).json({ success: false, error: 'Asset not found' });
             }
           } catch (error) {
+            const liveStreamFrameMatch = trimmedAssetPath.match(
+              /^desktop\/([^/]+)\/live-stream(?:\/.*)?\/frame-[^/]+\.(?:png|jpe?g|webp)$/i
+            );
+            if (liveStreamFrameMatch) {
+              const streamId = liveStreamFrameMatch[1]?.trim();
+              if (streamId) {
+                const query = new URLSearchParams();
+                for (const [key, value] of Object.entries(req.query ?? {})) {
+                  if (Array.isArray(value)) {
+                    for (const entry of value) {
+                      if (typeof entry === 'string' && entry.length > 0) {
+                        query.append(key, entry);
+                      }
+                    }
+                    continue;
+                  }
+                  if (typeof value === 'string' && value.length > 0) {
+                    query.set(key, value);
+                  }
+                }
+                const canonicalFramePath = `/remote-access/workspaces/api/session-assets/${encodeURIComponent(
+                  trimmedSessionId
+                )}/live-streams/frame/${encodeURIComponent(streamId)}`;
+                const redirectTarget = query.toString()
+                  ? `${canonicalFramePath}?${query.toString()}`
+                  : canonicalFramePath;
+                return res.redirect(302, redirectTarget);
+              }
+            }
             return res.status(404).json({ success: false, error: 'Asset not found' });
           }
 
@@ -5343,7 +5609,7 @@ export function createRemoteAccessScopedChatRouters(
         authResult,
         req.body
       );
-      if (!requireSessionOwnerForScope(req, res, sessionId)) {
+      if (!shouldValidateSessionOwnerForRequest(req, res, sessionId)) {
         return;
       }
 
@@ -5436,7 +5702,7 @@ export function createRemoteAccessScopedChatRouters(
       if (!authResult) {
         return;
       }
-      if (!requireSessionOwnerForScope(req, res, sessionId)) {
+      if (!shouldValidateSessionOwnerForRequest(req, res, sessionId)) {
         return;
       }
 
@@ -5448,8 +5714,8 @@ export function createRemoteAccessScopedChatRouters(
 
   addRemoteDesktopWebRtcRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
-    cryptoMiddleware: publicChatCryptoMiddleware,
-    validateSessionOwner: requireSessionOwnerForScope,
+    cryptoMiddleware: scopedPublicChatCryptoMiddleware,
+    validateSessionOwner: shouldValidateSessionOwnerForRequest,
     logPrefix: 'PublicChat',
   });
 
@@ -5458,7 +5724,7 @@ export function createRemoteAccessScopedChatRouters(
   // ============================================================================
   addVoiceRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
-    cryptoMiddleware: publicChatCryptoMiddleware,
+    cryptoMiddleware: scopedPublicChatCryptoMiddleware,
     logPrefix: 'PublicChat',
     getAgentId: req => req.agentId,
   });
@@ -5468,7 +5734,7 @@ export function createRemoteAccessScopedChatRouters(
   // ============================================================================
   addMimicRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
-    cryptoMiddleware: publicChatCryptoMiddleware,
+    cryptoMiddleware: scopedPublicChatCryptoMiddleware,
     logPrefix: 'PublicChat',
     getAgentId: req => req.agentId,
   });
