@@ -23,6 +23,25 @@ describe('remote-access-scoped-tool-execution', () => {
     expect(getEffectiveScopedToolExecutionAgentId('xai-lucas-agent', body)).toBe('root-agent');
   });
 
+  test('keeps workspace-scoped p1_chat UI actions on the route agent', () => {
+    const body = {
+      params: {
+        name: 'p1_chat',
+        arguments: {
+          action: 'get',
+          sessionId: 'task-session-123',
+          agentId: 'xai-lucas-agent',
+        },
+        context: {
+          agentId: 'root-agent',
+        },
+      },
+    };
+
+    expect(shouldHonorRootAgentForScopedToolExecution(body)).toBe(false);
+    expect(getEffectiveScopedToolExecutionAgentId('xai-lucas-agent', body)).toBe('xai-lucas-agent');
+  });
+
   test('does not override non-root tools to root-agent', () => {
     const body = {
       params: {

@@ -61,8 +61,8 @@ export const shouldHonorRootAgentForScopedToolExecution = (body: unknown): boole
     return false;
   }
 
-  // Workspace-scoped public UI flows for system-owned tools should always execute
-  // through root-agent, even if the client omitted or nested the agent hint.
+  // Workspace-scoped public UI flows for system-owned orchestration tools should
+  // execute through root-agent, even if the client omitted or nested the agent hint.
   return requestedAgentId === null || requestedAgentId === 'root-agent';
 };
 
