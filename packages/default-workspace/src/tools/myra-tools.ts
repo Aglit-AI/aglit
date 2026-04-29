@@ -1,12 +1,11 @@
-import type { CustomToolRecord } from './crypto-accountant-tools.js';
+import type { CustomToolRecordDef } from '@aglit-ai/types';
 
-export const MYRA_RANDOM_ART_STYLE_TOOL: CustomToolRecord = {
+export const MYRA_RANDOM_ART_STYLE_TOOL: CustomToolRecordDef = {
   id: 'custom_myra_random_art_style',
   tool: {
     id: 'custom_myra_random_art_style',
     name: 'Get Art Style',
     normalizedName: 'custom_myra_random_art_style',
-    appIcon: '🎲',
     description:
       'Returns one random art style from the Myra style set so each generated background can vary while staying source-photo anchored.',
     categories: ['Image', 'Personalization', 'Creativity'],
@@ -49,7 +48,6 @@ export const MYRA_RANDOM_ART_STYLE_TOOL: CustomToolRecord = {
       required: ['success', 'style', 'style_index', 'style_count', 'styles', 'stylePromptHint'],
     },
     type: 'script',
-    isReadOnly: true,
   },
   createdAt: '2026-03-20T00:00:00.000Z',
   updatedAt: '2026-03-20T00:00:00.000Z',
@@ -58,8 +56,8 @@ export const MYRA_RANDOM_ART_STYLE_TOOL: CustomToolRecord = {
   isLatest: true,
   storage: {
     sessionId: 'default-workspace',
-    toolPath: 'default-workspace/myra_random_art_style',
+    relativePath: 'tools/myra_random_art_style',
   },
 };
 
-export const MYRA_CUSTOM_TOOLS: CustomToolRecord[] = [MYRA_RANDOM_ART_STYLE_TOOL];
+export const MYRA_CUSTOM_TOOLS: CustomToolRecordDef[] = [MYRA_RANDOM_ART_STYLE_TOOL];

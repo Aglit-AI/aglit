@@ -1,12 +1,12 @@
-import type { CustomToolRecord } from './crypto-accountant-tools.js';
+import type { CustomToolRecordDef } from '@aglit-ai/types';
 
-export const CUSTOM_WEB_WIKIPEDIA_TOOL: CustomToolRecord = {
+export const CUSTOM_WEB_WIKIPEDIA_TOOL: CustomToolRecordDef = {
   id: 'custom_web_wikipedia',
   tool: {
     id: 'custom_web_wikipedia',
     name: 'Wikipedia',
     normalizedName: 'custom_web_wikipedia',
-    appIcon: 'W',
+    displayName: 'Wikipedia',
     description:
       'Search Wikipedia and open the matching page in a background browser tab for concise factual lookup workflows.',
     categories: ['Search', 'Reference', 'Wikipedia'],
@@ -68,7 +68,6 @@ export const CUSTOM_WEB_WIKIPEDIA_TOOL: CustomToolRecord = {
       required: ['success'],
     },
     type: 'actions',
-    isReadOnly: true,
   },
   createdAt: '2026-04-21T00:00:00.000Z',
   updatedAt: '2026-04-21T00:00:00.000Z',
@@ -77,8 +76,81 @@ export const CUSTOM_WEB_WIKIPEDIA_TOOL: CustomToolRecord = {
   isLatest: true,
   storage: {
     sessionId: 'default-workspace',
-    toolPath: 'default-workspace/custom_web_wikipedia',
+    relativePath: 'tools/custom_web_wikipedia',
   },
 };
 
-export const ROOT_AGENT_CUSTOM_TOOLS: CustomToolRecord[] = [CUSTOM_WEB_WIKIPEDIA_TOOL];
+export const P1_VM_TOOL: CustomToolRecordDef = {
+  id: 'p1_vm',
+  tool: {
+    id: 'p1_vm',
+    name: 'P1 VM',
+    normalizedName: 'p1_vm',
+    displayName: 'VM Manager',
+    description:
+      'Manage local virtual machines through a provider interface. The current implementation targets Windows Hyper-V and supports create, stop, delete, sleep, and wakeup actions.',
+    categories: ['System', 'Virtualization'],
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action'],
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['create', 'stop', 'delete', 'sleep', 'wakeup'],
+        },
+        osType: {
+          type: 'string',
+          enum: ['windows', 'linux', 'macos'],
+        },
+        provider: {
+          type: 'string',
+          enum: ['windows-hyperv'],
+        },
+        vmName: { type: 'string' },
+        sourceImagePath: { type: 'string' },
+        imageStoreDir: { type: 'string' },
+        differencingDiskPath: { type: 'string' },
+        memoryStartupBytes: { type: 'number' },
+        minimumMemoryBytes: { type: 'number' },
+        maximumMemoryBytes: { type: 'number' },
+        processorCount: { type: 'number' },
+        switchName: { type: 'string' },
+        generation: { type: 'number', enum: [1, 2] },
+        deleteDisks: { type: 'boolean' },
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        success: { type: 'boolean' },
+        action: { type: 'string' },
+        osType: { type: 'string' },
+        provider: { type: 'string' },
+        platform: { type: 'string' },
+        vmName: { type: 'string' },
+        state: { type: 'string' },
+        status: { type: 'string' },
+        diskPath: { type: 'string' },
+        message: { type: 'string' },
+        error: { type: 'string' },
+      },
+    },
+    type: 'script',
+  },
+  createdAt: '2026-04-29T17:15:00.000Z',
+  updatedAt: '2026-04-29T17:15:00.000Z',
+  testCases: [],
+  version: 1,
+  isLatest: true,
+  storage: {
+    sessionId: 'default-workspace',
+    relativePath: 'tools/p1_vm',
+  },
+};
+
+export const ROOT_AGENT_CUSTOM_TOOLS: CustomToolRecordDef[] = [
+  CUSTOM_WEB_WIKIPEDIA_TOOL,
+  P1_VM_TOOL,
+];
