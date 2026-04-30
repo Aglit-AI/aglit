@@ -17,6 +17,7 @@ import {
   getDeviceId,
 } from '../remote/remote-access-service';
 import { normalizePublicApiRefreshProvider } from '../../utils/public-api-client';
+import { EmailReplyLeaseService } from './email-reply-lease-service';
 
 const EMAIL_EVENT_TYPES = new Set([
   'email.received',
@@ -121,6 +122,9 @@ export interface EmailSessionRelayTarget {
   subject: string;
   internetMessageId?: string;
   references: string[];
+  ownerDeviceId?: string;
+  replyLeaseToken?: string;
+  replyLeaseVersion?: number;
 }
 
 export interface EmailRelayAttachment {
@@ -157,7 +161,13 @@ export interface EmailPostOptions {
 
 export interface EmailPostResult {
   sent: boolean;
-  reason?: 'no_target' | 'auth_missing' | 'network_error' | 'http_error' | 'api_error';
+  reason?:
+    | 'no_target'
+    | 'auth_missing'
+    | 'network_error'
+    | 'http_error'
+    | 'api_error'
+    | 'unauthorized_device';
   statusCode?: number;
   error?: string;
 }
@@ -1296,6 +1306,21 @@ export class TaskEmailRelayService {
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
+  private getReplyLeaseService(): EmailReplyLeaseService | null {
+    const userDataPath =
+      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
+        ? ((this.storageManager as any).userDataPath as string)
+        : '';
+    if (!userDataPath) {
+      return null;
+    }
+    return new EmailReplyLeaseService(userDataPath);
+  }
+
+  private getCurrentDeviceId(): string {
+    return getDeviceId();
+  }
+
   private async getGooglePollAccessToken(): Promise<string> {
     const now = Date.now();
     if (
@@ -1560,14 +1585,36 @@ export class TaskEmailRelayService {
       return;
     }
     const existing = this.sessionTargets.get(trimmedSessionId);
-    this.sessionTargets.set(trimmedSessionId, {
+    const ownerDeviceId =
+      toNonEmptyString(target.ownerDeviceId) ??
+      toNonEmptyString(existing?.ownerDeviceId) ??
+      this.getCurrentDeviceId();
+    const replyLeaseVersion =
+      typeof target.replyLeaseVersion === 'number' && Number.isFinite(target.replyLeaseVersion)
+        ? target.replyLeaseVersion
+        : typeof existing?.replyLeaseVersion === 'number' &&
+            Number.isFinite(existing.replyLeaseVersion)
+          ? existing.replyLeaseVersion
+          : 1;
+    const nextTarget: EmailSessionRelayTarget = {
       threadId: target.threadId,
       toEmail: target.toEmail,
       replyMailboxEmail: target.replyMailboxEmail ?? existing?.replyMailboxEmail,
       subject: target.subject || existing?.subject || '',
       internetMessageId: target.internetMessageId ?? existing?.internetMessageId,
       references: target.references.length > 0 ? target.references : (existing?.references ?? []),
-    });
+      ownerDeviceId,
+      replyLeaseVersion,
+      replyLeaseToken:
+        toNonEmptyString(target.replyLeaseToken) ??
+        this.getReplyLeaseService()?.createReplyLeaseToken({
+          sessionId: trimmedSessionId,
+          threadId: target.threadId,
+          deviceId: ownerDeviceId,
+          version: replyLeaseVersion,
+        }),
+    };
+    this.sessionTargets.set(trimmedSessionId, nextTarget);
     this.persistSessionRelayTarget(trimmedSessionId);
   }
 
@@ -1731,6 +1778,14 @@ export class TaskEmailRelayService {
     const target = this.getSessionRelayTarget(sessionId);
     if (!target) {
       return { sent: false, reason: 'no_target' };
+    }
+    const leaseError = this.validateReplyLease(target, sessionId);
+    if (leaseError) {
+      return {
+        sent: false,
+        reason: 'unauthorized_device',
+        error: leaseError,
+      };
     }
     return this.postMessage(target, markdown, options);
   }
@@ -2312,6 +2367,12 @@ export class TaskEmailRelayService {
         subject,
         internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
         references: coerceStringArray(parsed.references),
+        ownerDeviceId: toNonEmptyString(parsed.ownerDeviceId) ?? undefined,
+        replyLeaseToken: toNonEmptyString(parsed.replyLeaseToken) ?? undefined,
+        replyLeaseVersion:
+          typeof parsed.replyLeaseVersion === 'number' && Number.isFinite(parsed.replyLeaseVersion)
+            ? parsed.replyLeaseVersion
+            : undefined,
       };
     } catch {
       return null;
@@ -2374,6 +2435,13 @@ export class TaskEmailRelayService {
             subject: toNonEmptyString(parsed.subject) ?? '',
             internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
             references: coerceStringArray(parsed.references),
+            ownerDeviceId: toNonEmptyString(parsed.ownerDeviceId) ?? undefined,
+            replyLeaseToken: toNonEmptyString(parsed.replyLeaseToken) ?? undefined,
+            replyLeaseVersion:
+              typeof parsed.replyLeaseVersion === 'number' &&
+              Number.isFinite(parsed.replyLeaseVersion)
+                ? parsed.replyLeaseVersion
+                : undefined,
           };
           const mtimeMs = fs.statSync(filePath).mtimeMs;
           const existing = latestByThread.get(persistedThreadId);
@@ -2480,6 +2548,9 @@ export class TaskEmailRelayService {
         replyMailboxEmail: undefined,
         subject,
         references: [],
+        ownerDeviceId: undefined,
+        replyLeaseToken: undefined,
+        replyLeaseVersion: undefined,
       };
     } catch {
       return null;
@@ -2520,6 +2591,9 @@ export class TaskEmailRelayService {
         replyMailboxEmail: undefined,
         subject,
         references: [],
+        ownerDeviceId: undefined,
+        replyLeaseToken: undefined,
+        replyLeaseVersion: undefined,
       };
     } catch {
       return null;
@@ -2566,5 +2640,38 @@ export class TaskEmailRelayService {
       return null;
     }
     return path.join(userDataPath, 'security', EMAIL_AUDIT_SECRET_FILENAME);
+  }
+
+  private validateReplyLease(target: EmailSessionRelayTarget, sessionId: string): string | null {
+    const ownerDeviceId = toNonEmptyString(target.ownerDeviceId);
+    const replyLeaseToken = toNonEmptyString(target.replyLeaseToken);
+    const replyLeaseVersion =
+      typeof target.replyLeaseVersion === 'number' && Number.isFinite(target.replyLeaseVersion)
+        ? target.replyLeaseVersion
+        : 1;
+    if (!ownerDeviceId || !replyLeaseToken) {
+      this.setSessionRelayTarget(sessionId, {
+        ...target,
+        ownerDeviceId: this.getCurrentDeviceId(),
+        replyLeaseVersion,
+      });
+      return null;
+    }
+
+    const currentDeviceId = this.getCurrentDeviceId();
+    if (ownerDeviceId !== currentDeviceId) {
+      return `Reply lease is owned by device ${ownerDeviceId}, not ${currentDeviceId}.`;
+    }
+
+    return (
+      this.getReplyLeaseService()?.validateReplyLease({
+        ownerDeviceId,
+        replyLeaseToken,
+        replyLeaseVersion,
+        currentDeviceId,
+        sessionId,
+        threadId: target.threadId,
+      }) ?? null
+    );
   }
 }

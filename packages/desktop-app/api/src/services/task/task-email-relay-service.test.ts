@@ -613,6 +613,57 @@ describe('TaskEmailRelayService', () => {
     expect(body.threadId).toBe('thread-2');
   });
 
+  it('rejects outbound replies when a different device tries to use a persisted relay target', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
+    fs.mkdirSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions', 'session-lease-1'), {
+      recursive: true,
+    });
+
+    const firstService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    jest.spyOn(firstService as any, 'getCurrentDeviceId').mockReturnValue('device-alpha');
+    firstService.bindInboundToSession(
+      {
+        eventType: 'gmail.message_received',
+        messageId: 'msg-lease-1',
+        threadId: 'thread-lease-1',
+        subject: 'Lease test',
+        text: 'Please keep thread ownership scoped to one device.',
+        fromEmail: 'alex@example.com',
+        receivedAt: '2026-04-18T12:00:00.000Z',
+        toEmails: ['ops@example.com'],
+        ccEmails: [],
+        references: ['<parent@example.com>'],
+        internetMessageId: '<message-lease-1@example.com>',
+      },
+      'session-lease-1'
+    );
+
+    const secondService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
+    jest.spyOn(secondService as any, 'getCurrentDeviceId').mockReturnValue('device-bravo');
+    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
+      ok: true,
+      accessToken: 'ya29.test',
+      scopes: ['https://www.googleapis.com/auth/gmail.send'],
+    });
+
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ id: 'sent-lease-1' }),
+    })) as unknown as typeof fetch;
+    global.fetch = fetchMock;
+
+    const result = await secondService.postSessionMessage('session-lease-1', 'Hello world');
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        sent: false,
+        reason: 'unauthorized_device',
+      })
+    );
+    expect(String(result.error || '')).toContain('device-alpha');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('resolves inbound follow-up emails back to the same session after a restart', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
     fs.mkdirSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions', 'session-followup-1'), {
