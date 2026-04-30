@@ -253,8 +253,10 @@ jest.mock('../../services/authorization-service', () => {
 
 const createEnv = () => ({
   USER_REGISTRY: createInMemoryKV(),
+  SCOPED_REMOTE_DEVICES: createInMemoryKV(),
   USER_TUNNELS: createInMemoryKV(),
   USER_SESSIONS: createInMemoryKV(),
+  SUBDOMAIN_REGISTRY: createInMemoryKV(),
   SUBSCRIPTION_REGISTRY: createInMemoryKV(),
   PUSH_DEVICES: createInMemoryKV(),
   EMAIL_TO_USER_ID: createInMemoryKV(),
@@ -616,6 +618,92 @@ describe('User management auth routes', () => {
     expect(payload.companyDomain).toBe('meridian.ai');
     expect(payload.companyId).toBe('meridian.ai');
     expect(payload.companyName).toBe('meridian.ai');
+  });
+
+  it('stores device mailbox and alias-group emails on personal device registration and list responses', async () => {
+    const env = createEnv();
+    authState.session = {
+      sessionId: 'session-123',
+      userId: 'user-123',
+      email: 'admin@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    await putUserRecord(env, {
+      id: 'user-123',
+      email: 'admin@aglit.ai',
+    });
+    await putCompanyMembership(env, {
+      userId: 'user-123',
+      userEmail: 'admin@aglit.ai',
+      scopeType: 'company',
+      scopeId: 'aglit.ai',
+      companyId: 'aglit.ai',
+      role: 'company_admin',
+    });
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: {
+          Cookie: sessionCookie,
+          'Content-Type': 'application/json',
+          'X-AGLIT-CSRF': 'csrf-token',
+        },
+        body: JSON.stringify({
+          deviceId: 'device-demo-mac',
+          deviceName: 'Demo Mac',
+          deviceMailboxEmail: 'Lucas-Device@aglit.ai',
+          aliasGroupEmail: 'lucas@aglit.ai',
+          tunnelUrl: 'https://device-demo-mac.example.test',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success?: boolean;
+      deviceId?: string;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.deviceId).toBe('device-demo-mac');
+
+    const stored = (await env.USER_TUNNELS.get('user-123', 'json')) as {
+      devices?: Array<{ deviceMailboxEmail?: string; aliasGroupEmail?: string }>;
+    } | null;
+    expect(stored?.devices?.[0]?.deviceMailboxEmail).toBe('lucas-device@aglit.ai');
+    expect(stored?.devices?.[0]?.aliasGroupEmail).toBe('lucas@aglit.ai');
+
+    const listResponse = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: {
+          Cookie: sessionCookie,
+        },
+      },
+      env
+    );
+
+    expect(listResponse.status).toBe(200);
+    const listPayload = (await listResponse.json()) as {
+      devices?: Array<{ deviceMailboxEmail?: string; aliasGroupEmail?: string }>;
+      registrations?: Array<{ deviceMailboxEmail?: string; aliasGroupEmail?: string }>;
+    };
+    const listedDevice = listPayload.devices?.find(
+      device => device.deviceMailboxEmail === 'lucas-device@aglit.ai'
+    );
+    const listedRegistration = listPayload.registrations?.find(
+      registration => registration.deviceMailboxEmail === 'lucas-device@aglit.ai'
+    );
+    expect(listedDevice?.aliasGroupEmail).toBe('lucas@aglit.ai');
+    expect(listedRegistration?.aliasGroupEmail).toBe('lucas@aglit.ai');
   });
 
   it('returns demo ineligible when the user email domain is not allow-listed', async () => {

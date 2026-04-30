@@ -202,6 +202,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // Initialize desktop services
   const desktopService = new DesktopService(storageManager, liveStreamControllerService);
   container.registerInstance('DesktopService', desktopService);
+  container.registerInstance(DesktopService, desktopService);
 
   const browserService = container.resolve<BrowserService>(BrowserService);
   container.registerInstance('BrowserService', browserService);

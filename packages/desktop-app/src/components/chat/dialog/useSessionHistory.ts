@@ -1,6 +1,8 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
+import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getPublicChatAuthSessionId } from '../../../config/api';
 import { p1_chatTools } from '../../../generated/tool-client';
 import {
   mergeSessionContext,
@@ -150,11 +152,9 @@ export const useSessionHistory = ({
     }));
 
     try {
-      const result = await p1_chatTools.chat(
-        {
-          action: 'get',
-          sessionId: targetSessionId,
-          agentId: targetAgentId,
+      let olderChunk: SessionConversation | undefined;
+      if (getPublicChatAuthSessionId()) {
+        const runtimeResult = await getRuntimeAPI().getChat(targetSessionId, targetAgentId, {
           includeMessages: shouldLoadMessages,
           includeToolExecutions: shouldLoadTools,
           includeFullToolData: false,
@@ -170,18 +170,44 @@ export const useSessionHistory = ({
                 toolExecutionOffset: currentPaging.loadedToolExecutions,
               }
             : {}),
-        },
-        'UI: Load older session history',
-        {
-          agentId: 'root-agent',
-          sessionId: targetSessionId,
+        });
+        olderChunk = (runtimeResult as { conversation?: SessionConversation | null }).conversation
+          ? ((runtimeResult as { conversation?: SessionConversation | null })
+              .conversation as SessionConversation)
+          : undefined;
+      } else {
+        const result = await p1_chatTools.chat(
+          {
+            action: 'get',
+            sessionId: targetSessionId,
+            agentId: targetAgentId,
+            includeMessages: shouldLoadMessages,
+            includeToolExecutions: shouldLoadTools,
+            includeFullToolData: false,
+            ...(shouldLoadMessages
+              ? {
+                  messageLimit: olderSessionHistoryPageSize,
+                  messageOffset: currentPaging.loadedMessages,
+                }
+              : {}),
+            ...(shouldLoadTools
+              ? {
+                  toolExecutionLimit: olderSessionHistoryPageSize,
+                  toolExecutionOffset: currentPaging.loadedToolExecutions,
+                }
+              : {}),
+          },
+          'UI: Load older session history',
+          {
+            agentId: 'root-agent',
+            sessionId: targetSessionId,
+          }
+        );
+        if (!result.success) {
+          return;
         }
-      );
-      if (!result.success || !result.data) {
-        return;
+        olderChunk = (result.data as any)?.conversation as SessionConversation | undefined;
       }
-
-      const olderChunk = (result.data as any).conversation as SessionConversation | undefined;
       if (!olderChunk) {
         return;
       }

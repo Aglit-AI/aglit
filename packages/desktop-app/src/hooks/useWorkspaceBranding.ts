@@ -87,10 +87,7 @@ const resolveWorkspaceCompanyLogoUrl = (
     return logoValue;
   }
 
-  const path =
-    !logoValue.startsWith('./') && !logoValue.startsWith('../')
-      ? buildWorkspaceReferenceAssetPath(workspaceId, logoValue.replace(/^\/+/, ''))
-      : buildWorkspaceReferenceIconPath(workspaceId);
+  const path = buildWorkspaceReferenceIconPath(workspaceId);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
   return isRemoteSurfacePath(pathname)
     ? getScopedPackageResourceUrl(path, workspaceId)

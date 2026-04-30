@@ -355,6 +355,7 @@ export class DesktopService {
   private static readonly STALE_RECORDING_STOP_MS = 2 * 60 * 60 * 1000;
   private static readonly ORPHAN_SCREENRECORDING_PURGE_MS = 24 * 60 * 60 * 1000;
   private static readonly SCREENRECORDING_MATCH_WINDOW_MS = 10 * 60 * 1000;
+  private static readonly RECORDING_LIVENESS_SWEEP_MS = 5000;
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
   private readonly desktopStreamLabels = new Map<string, string>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
@@ -387,6 +388,7 @@ export class DesktopService {
   private readonly windowManagementService: WindowManagementService | null;
   private displayInfoCache: { displays: DisplayInfo[]; expiresAt: number } | null = null;
   private readonly streamErrorCounts = new Map<string, number>();
+  private recordingLivenessSweepHandle: NodeJS.Timeout | null = null;
 
   private getCaptureIntervalMs(
     key: string,
@@ -431,6 +433,7 @@ export class DesktopService {
     );
     void this.reconcilePersistedRecordingsOnStartup();
     void this.cleanupStaleMacScreenRecordingArtifacts();
+    this.startRecordingLivenessSweep();
   }
 
   private getRecordingRegistryPath(): string {
@@ -462,7 +465,9 @@ export class DesktopService {
     try {
       await fs.promises.mkdir(path.dirname(registryPath), { recursive: true });
       const payload = JSON.stringify(Array.from(this.persistedRecordings.values()), null, 2);
-      await fs.promises.writeFile(registryPath, payload, 'utf8');
+      const tempPath = `${registryPath}.${process.pid}.${Date.now()}.tmp`;
+      await fs.promises.writeFile(tempPath, payload, 'utf8');
+      await fs.promises.rename(tempPath, registryPath);
     } catch (error) {
       console.warn('⚠️ [DesktopService] Failed to save persisted recordings:', error);
     }
@@ -524,6 +529,34 @@ export class DesktopService {
     }
   }
 
+  private startRecordingLivenessSweep(): void {
+    if (this.recordingLivenessSweepHandle) {
+      return;
+    }
+
+    this.recordingLivenessSweepHandle = setInterval(() => {
+      void this.sweepInactiveRecordings();
+    }, DesktopService.RECORDING_LIVENESS_SWEEP_MS);
+    this.recordingLivenessSweepHandle.unref?.();
+  }
+
+  private async sweepInactiveRecordings(): Promise<void> {
+    let changed = false;
+
+    for (const [sessionId, recording] of Array.from(this.recordings.entries())) {
+      if (this.isProcessAlive(recording.pid)) {
+        continue;
+      }
+      this.recordings.delete(sessionId);
+      this.persistedRecordings.delete(sessionId);
+      changed = true;
+    }
+
+    if (changed) {
+      await this.savePersistedRecordings();
+    }
+  }
+
   private getMacScreenRecordingArtifactsDir(): string {
     return path.join(
       os.homedir(),
@@ -536,7 +569,6 @@ export class DesktopService {
 
   async reconcilePersistedRecordingsOnStartup(): Promise<void> {
     this.persistedRecordings = await this.loadPersistedRecordings();
-    const now = Date.now();
 
     for (const [sessionId, persisted] of Array.from(this.persistedRecordings.entries())) {
       if (persisted.platform !== process.platform) {
@@ -544,35 +576,21 @@ export class DesktopService {
         continue;
       }
 
-      const ageMs = now - persisted.startTime;
       const isAlive = this.isProcessAlive(persisted.pid);
       if (!isAlive) {
         this.persistedRecordings.delete(sessionId);
         continue;
       }
 
-      if (ageMs > DesktopService.STALE_RECORDING_STOP_MS) {
-        try {
-          await stopRecordingProcess(persisted.pid);
-        } catch (error) {
-          console.warn(
-            `⚠️ [DesktopService] Failed to stop stale persisted recording for session ${sessionId}:`,
-            error
-          );
-        }
-        this.persistedRecordings.delete(sessionId);
-        continue;
+      try {
+        await stopRecordingProcess(persisted.pid);
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopService] Failed to stop orphaned persisted recording for session ${sessionId}:`,
+          error
+        );
       }
-
-      this.recordings.set(sessionId, {
-        sessionId,
-        agentId: persisted.agentId,
-        pid: persisted.pid,
-        startTime: persisted.startTime,
-        outputPath: persisted.outputPath,
-        display: persisted.display,
-        audio: persisted.audio,
-      });
+      this.persistedRecordings.delete(sessionId);
     }
 
     await this.savePersistedRecordings();
@@ -3022,7 +3040,9 @@ export class DesktopService {
     for (const recording of recordings) {
       try {
         await this.stopRecording(recording);
-        this.removeRecording(recording.sessionId);
+        this.recordings.delete(recording.sessionId);
+        await this.clearPersistedRecording(recording.sessionId);
+        verboseLog(`🗑️  [DesktopService] Removed recording for session ${recording.sessionId}`);
       } catch (error) {
         console.error(
           `⚠️ [DesktopService] Failed to cleanup recording for session ${recording.sessionId}:`,

@@ -171,7 +171,47 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     typeof onChangeStartFrame === 'function' &&
     (visualFrames.length > 0 || !framesVisible);
   const showTimeline = canToggleFramesVisible && framesVisible;
-  const allowFrameFallback = status !== 'ended' && visualFrames.length > 0;
+  const allowScopedRemoteDesktopFrameFallback =
+    isScopedRemoteChat() &&
+    shouldUseDedicatedWebRtc &&
+    streamType === 'desktop' &&
+    Boolean(sessionId) &&
+    Boolean(streamId);
+  const allowFrameFallback =
+    status !== 'ended' && (visualFrames.length > 0 || allowScopedRemoteDesktopFrameFallback);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const debugState = {
+      component: 'WebRTCLiveStreamWindow',
+      sessionId: sessionId ?? null,
+      streamId: streamId ?? null,
+      appId: appId ?? null,
+      streamType,
+      status,
+      shouldUseDedicatedWebRtc,
+      allowScopedRemoteDesktopFrameFallback,
+      allowFrameFallback,
+      visualFrameCount: visualFrames.length,
+    };
+    (window as any).__aglitRemoteDesktopWebRtcDebugState = {
+      ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
+      window: debugState,
+    };
+    console.log('[WebRTCLiveStreamWindow] Frame fallback state', debugState);
+  }, [
+    allowFrameFallback,
+    allowScopedRemoteDesktopFrameFallback,
+    appId,
+    sessionId,
+    shouldUseDedicatedWebRtc,
+    status,
+    streamId,
+    streamType,
+    visualFrames.length,
+  ]);
   const {
     fallbackToFrames,
     restartNonce,

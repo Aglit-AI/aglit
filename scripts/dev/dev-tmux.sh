@@ -11,6 +11,12 @@ set -e
 SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TERM="${TERM:-xterm-256color}"
+export SERVER_PORT="${SERVER_PORT:-49217}"
+export REMOTE_ACCESS_SERVER_PORT="${REMOTE_ACCESS_SERVER_PORT:-49218}"
+export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-49219}"
+export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-49220}"
+export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
+export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-49218}"
 
 # Run GCP setup/check before tmux so prompts stay in the main terminal
 if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
@@ -219,10 +225,15 @@ echo ""
 echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"
 echo ""
 
-# Attach to the session (skip if terminal can't clear)
-if tput clear >/dev/null 2>&1; then
-  tmux attach-session -t "$SESSION_NAME"
+# Attach to the session only when running in an interactive TTY.
+if [[ -t 0 && -t 1 ]]; then
+  if tput clear >/dev/null 2>&1; then
+    tmux attach-session -t "$SESSION_NAME"
+  else
+    echo "⚠️ Terminal does not support clear; tmux session started."
+    echo "Run: TERM=xterm-256color tmux attach -t $SESSION_NAME"
+  fi
 else
-  echo "⚠️ Terminal does not support clear; tmux session started."
-  echo "Run: TERM=xterm-256color tmux attach -t $SESSION_NAME"
+  echo "ℹ️ Non-interactive shell detected; tmux session started without attach."
+  echo "Run: tmux attach -t $SESSION_NAME"
 fi

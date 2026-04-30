@@ -84,6 +84,10 @@ export function getDeviceId(): string {
   return crypto.createHash('sha256').update(parts.join(':')).digest('hex').slice(0, 16);
 }
 
+function generatePersistentDeviceId(): string {
+  return crypto.randomBytes(8).toString('hex');
+}
+
 /**
  * Get a human-readable device name for this machine.
  * Uses the OS hostname, with common domain suffixes stripped.
@@ -613,12 +617,38 @@ export class RemoteAccessService extends EventEmitter {
 
   private async getRegisteredDeviceInfo(): Promise<{ deviceId: string; deviceName: string }> {
     const systemSettingsService = await this.resolveSystemSettingsService();
+    let remoteAccessDeviceId = '';
     const remoteAccessDeviceName = systemSettingsService
       ? await systemSettingsService
           .getSetting<string>('remoteAccessDeviceName')
           .catch(() => undefined)
       : undefined;
-    return getDeviceInfo(remoteAccessDeviceName);
+    if (systemSettingsService) {
+      remoteAccessDeviceId =
+        (await systemSettingsService
+          .getSetting<string>('remoteAccessDeviceId')
+          .then(value => (typeof value === 'string' ? value.trim() : ''))
+          .catch(() => '')) || '';
+      if (!remoteAccessDeviceId) {
+        remoteAccessDeviceId = generatePersistentDeviceId();
+        try {
+          await systemSettingsService.updateSettings({
+            remoteAccessDeviceId,
+          });
+        } catch (error) {
+          this.log(
+            `⚠️ [RemoteAccess] Failed to persist remoteAccessDeviceId: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+      }
+    }
+    const info = getDeviceInfo(remoteAccessDeviceName);
+    return {
+      ...info,
+      deviceId: remoteAccessDeviceId || info.deviceId,
+    };
   }
 
   public async refreshWorkerModeFromSettings(): Promise<boolean> {

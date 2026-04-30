@@ -6,7 +6,7 @@ import { pathToFileURL } from 'url';
 
 import type { Request, Response } from 'express';
 import { container } from 'tsyringe';
-import type { AglitWidgetDataDocument, AglitWidgetDefinition } from '@aglit-ai/types';
+import { type AglitWidgetDataDocument, type AglitWidgetDefinition } from '@aglit-ai/types';
 
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';

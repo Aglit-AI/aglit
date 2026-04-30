@@ -87,7 +87,7 @@ export const P1_VM_TOOL = {
     normalizedName: 'p1_vm',
     displayName: 'VM Manager',
     description:
-      'Manage local virtual machines through a provider interface. The current implementation targets Windows Hyper-V and supports create, stop, delete, sleep, and wakeup actions.',
+      'Manage local virtual machines through a provider interface. The current implementation supports Windows Hyper-V and macOS Tart for create, stop, delete, sleep, and wakeup actions.',
     categories: ['System', 'Virtualization'],
     inputSchema: {
       type: 'object',
@@ -104,7 +104,7 @@ export const P1_VM_TOOL = {
         },
         provider: {
           type: 'string',
-          enum: ['windows-hyperv'],
+          enum: ['windows-hyperv', 'macos-tart'],
         },
         vmName: { type: 'string' },
         sourceImagePath: { type: 'string' },

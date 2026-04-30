@@ -22,10 +22,12 @@ import {
 
 import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
+import { refreshPublicAuthSession } from '../../api/api-client-helpers';
 import {
   API_CONFIG,
   ensureRemoteAgentContext,
   getApiUrl,
+  getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
   getPublicRuntimeApiKey,
   getRemoteSessionClientId,
@@ -294,6 +296,10 @@ const appendPublicRuntimeApiKeyIfNeeded = (path: string): string => {
     return path;
   }
 
+  if (getPublicChatAuthSessionId()) {
+    return path;
+  }
+
   const apiKey = getPublicRuntimeApiKey();
   if (!apiKey) {
     return path;
@@ -357,23 +363,36 @@ function extractSessionIdFromSessionAssetUrl(url: string): string | null {
   if (!url) {
     return null;
   }
+  const extractFromPathname = (pathname: string): string | null => {
+    const normalizedPathname = ensureLeadingSlash(pathname);
+    const workspaceMatch = normalizedPathname.match(
+      /\/remote-access\/workspaces(?:\/api)?\/session-assets\/([^/]+)/i
+    );
+    if (workspaceMatch?.[1]) {
+      return decodeURIComponent(workspaceMatch[1]);
+    }
+
+    const directWorkspaceMatch = normalizedPathname.match(/\/session-assets\/([^/]+)\/desktop\//i);
+    if (directWorkspaceMatch?.[1]) {
+      return decodeURIComponent(directWorkspaceMatch[1]);
+    }
+
+    const agentScopedMatch = normalizedPathname.match(/\/session-assets\/[^/]+\/([^/]+)/i);
+    if (agentScopedMatch?.[1]) {
+      return decodeURIComponent(agentScopedMatch[1]);
+    }
+
+    return null;
+  };
   try {
     const base =
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : URL_FALLBACK_BASE;
     const parsed = new URL(url, base);
-    const match = parsed.pathname.match(/\/session-assets\/[^/]+\/([^/]+)/i);
-    if (!match || !match[1]) {
-      return null;
-    }
-    return decodeURIComponent(match[1]);
+    return extractFromPathname(parsed.pathname);
   } catch {
-    const match = url.match(/\/session-assets\/[^/]+\/([^/?#]+)/i);
-    if (!match || !match[1]) {
-      return null;
-    }
-    return decodeURIComponent(match[1]);
+    return extractFromPathname(url.split('?')[0] ?? url);
   }
 }
 
@@ -809,7 +828,8 @@ async function fetchWithSignedHeaders(
 ): Promise<string> {
   const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
   const shouldSign = isRemoteUserChat();
-  const publicRuntimeApiKey = isRemotePublicChat() ? getPublicRuntimeApiKey() : null;
+  const publicRuntimeApiKey =
+    isRemotePublicChat() && !getPublicChatAuthSessionId() ? getPublicRuntimeApiKey() : null;
   const sessionToken = getRemoteSessionToken();
   const cacheKey = getAssetCacheKey(normalizedUrl, options?.assetId);
   const enableCache = urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
@@ -892,6 +912,7 @@ async function fetchWithSignedHeaders(
     let finalResponse: Response | null = null;
     let lastUrlUsed = baseUrl;
     let lastRequestHeaders: Record<string, string> = { ...baseHeaders };
+    let publicAuthRecovered = false;
 
     for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
       const targetUrl =
@@ -917,6 +938,19 @@ async function fetchWithSignedHeaders(
           headers: requestHeaders,
           credentials: 'include',
         });
+
+        if (
+          response.status === 401 &&
+          !publicAuthRecovered &&
+          isRemotePublicChat() &&
+          (isRemoteWorkspacePagePath(window.location.pathname) || Boolean(getPublicRuntimeApiKey()))
+        ) {
+          publicAuthRecovered = await refreshPublicAuthSession(targetUrl);
+          if (publicAuthRecovered) {
+            response = null;
+            continue;
+          }
+        }
 
         if (response.status !== ASSET_PROCESSING_STATUS) {
           break;
@@ -1071,7 +1105,8 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   }
 
   const shouldSign = isRemoteUserChat();
-  const publicRuntimeApiKey = isRemotePublicChat() ? getPublicRuntimeApiKey() : null;
+  const publicRuntimeApiKey =
+    isRemotePublicChat() && !getPublicChatAuthSessionId() ? getPublicRuntimeApiKey() : null;
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL

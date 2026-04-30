@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
-import { runtimeAPI } from '../../../api/runtime-api';
+import { getRuntimeAPI, runtimeAPI } from '../../../api/runtime-api';
+import { getPublicChatAuthSessionId } from '../../../config/api';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { typedApi } from '../../../api/desktop-api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -82,6 +83,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     updateAwaitingUserMessageState,
     windowed,
   } = params as any;
+  const primedRuntimeHistorySessionsRef = useRef<Set<string>>(new Set());
 
   const initializeSessionFromConversation = useCallback(
     (conversation: SessionConversation, options?: { fromServer?: boolean }) => {
@@ -291,6 +293,13 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       windowed,
     ]
   );
+
+  const shouldUseRuntimeChatHistory = useCallback((): boolean => {
+    if (sessionApiConfig) {
+      return true;
+    }
+    return Boolean(getPublicChatAuthSessionId());
+  }, [sessionApiConfig]);
   const hydrateRecentToolWindow = useCallback(
     async (targetSessionId: string, targetAgentId: string, { force }: { force?: boolean } = {}) => {
       if (!targetSessionId || !targetAgentId) {
@@ -433,7 +442,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       if (!targetSessionId) {
         return;
       }
-      const shouldHydrateToolsInBackground = Boolean(sessionApiConfig);
+      const useRuntimeChatHistory = shouldUseRuntimeChatHistory();
+      const shouldHydrateToolsInBackground = useRuntimeChatHistory;
 
       const existingConversation = useSessionConversationStore
         .getState()
@@ -485,32 +495,62 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // reopening any session (including historical ones).
 
       try {
-        // Use p1_system_chat tool with 'get' action (HTTP route was removed)
-        const result = await p1_chatTools.chat(
-          {
-            action: 'get',
-            sessionId: targetSessionId,
-            agentId: targetAgentId,
-            includeMessages: true,
-            includeToolExecutions: !shouldHydrateToolsInBackground,
-            includeFullToolData: false,
-            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-            messageOffset: 0,
-            ...(!shouldHydrateToolsInBackground
-              ? {
-                  toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-                  toolExecutionOffset: 0,
-                }
-              : {}),
-          },
-          'UI: Hydrate session history',
-          {
-            agentId: 'root-agent',
-            sessionId: targetSessionId,
+        if (
+          useRuntimeChatHistory &&
+          !primedRuntimeHistorySessionsRef.current.has(targetSessionId)
+        ) {
+          try {
+            await getRuntimeAPI().checkAuth(targetSessionId);
+            primedRuntimeHistorySessionsRef.current.add(targetSessionId);
+          } catch (error) {
+            console.warn('⚠️ Failed to prime runtime chat history auth:', error);
           }
-        );
-        if (result.success && result.data) {
-          const conversation = (result.data as any).conversation as SessionConversation | undefined;
+        }
+        const result = useRuntimeChatHistory
+          ? await getRuntimeAPI().getChat(targetSessionId, targetAgentId, {
+              includeMessages: true,
+              includeToolExecutions: !shouldHydrateToolsInBackground,
+              includeFullToolData: false,
+              messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+              messageOffset: 0,
+              ...(!shouldHydrateToolsInBackground
+                ? {
+                    toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                    toolExecutionOffset: 0,
+                  }
+                : {}),
+            })
+          : await p1_chatTools.chat(
+              {
+                action: 'get',
+                sessionId: targetSessionId,
+                agentId: targetAgentId,
+                includeMessages: true,
+                includeToolExecutions: !shouldHydrateToolsInBackground,
+                includeFullToolData: false,
+                messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                messageOffset: 0,
+                ...(!shouldHydrateToolsInBackground
+                  ? {
+                      toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                      toolExecutionOffset: 0,
+                    }
+                  : {}),
+              },
+              'UI: Hydrate session history',
+              {
+                agentId: 'root-agent',
+                sessionId: targetSessionId,
+              }
+            );
+        const conversation = useRuntimeChatHistory
+          ? ((result as any)?.conversation as SessionConversation | undefined)
+          : ((result as any)?.data?.conversation as SessionConversation | undefined);
+        const requestSucceeded = useRuntimeChatHistory
+          ? (result as any)?.success !== false
+          : Boolean((result as any)?.success && (result as any)?.data);
+
+        if (requestSucceeded) {
           if (conversation) {
             logRecentChatDebug('received session history', {
               sessionId: targetSessionId,
@@ -542,7 +582,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
               }
             }
           } else {
-            const resultRecord = result.data as unknown as Record<string, unknown>;
+            const resultRecord = useRuntimeChatHistory
+              ? ((result as unknown as Record<string, unknown>) ?? {})
+              : (((result as any)?.data as Record<string, unknown>) ?? {});
             logRecentChatDebug('hydrate returned success without conversation payload', {
               sessionId: targetSessionId,
               resultKeys: Object.keys(resultRecord),
@@ -551,9 +593,11 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         } else {
           logRecentChatDebug('hydrate returned no data', {
             sessionId: targetSessionId,
-            success: result.success,
-            hasData: Boolean(result.data),
-            error: result.error ?? null,
+            success: (result as any)?.success ?? null,
+            hasData: useRuntimeChatHistory
+              ? Boolean((result as any)?.conversation)
+              : Boolean((result as any)?.data),
+            error: (result as any)?.error ?? null,
           });
         }
       } catch (error) {
@@ -599,7 +643,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       initialSession?.agentId,
       initializeSessionFromConversation,
       resolvedAgent?.id,
-      sessionApiConfig,
+      shouldUseRuntimeChatHistory,
     ]
   );
   const syncSessionId = useCallback(

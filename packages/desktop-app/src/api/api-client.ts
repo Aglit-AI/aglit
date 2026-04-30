@@ -40,41 +40,6 @@ import {
   refreshPublicAuthSession,
 } from './api-client-helpers';
 
-const getPublicAuthQueryParamsFromWindow = (): {
-  publicChatSessionId: string | null;
-  sessionOwnerToken: string | null;
-  auditToken: string | null;
-} => {
-  if (typeof window === 'undefined') {
-    return {
-      publicChatSessionId: null,
-      sessionOwnerToken: null,
-      auditToken: null,
-    };
-  }
-  try {
-    const params = new URLSearchParams(window.location.search);
-    return {
-      publicChatSessionId:
-        params.get('publicChatSessionId')?.trim() ||
-        params.get('public_chat_session_id')?.trim() ||
-        getPublicChatAuthSessionId(),
-      sessionOwnerToken:
-        params.get('sessionOwnerToken')?.trim() ||
-        (params.get('sessionId')?.trim()
-          ? getPublicChatSessionOwnerToken(params.get('sessionId')!.trim())
-          : null),
-      auditToken: params.get('auditToken')?.trim() || null,
-    };
-  } catch {
-    return {
-      publicChatSessionId: getPublicChatAuthSessionId(),
-      sessionOwnerToken: null,
-      auditToken: null,
-    };
-  }
-};
-
 /**
  * API client that automatically chooses between IPC (Electron) and REST (web)
  * based on the environment, without the calling code needing to know.
@@ -88,20 +53,29 @@ class ApiClient {
     if (typeof window === 'undefined' || !isRemoteWorkspacePagePath(window.location.pathname)) {
       return null;
     }
-    const workspaceId = getRemoteWorkspaceIdFromLocation();
-    const apiKey = getPublicRuntimeApiKey();
-    if (!workspaceId || !apiKey) {
+    const publicChatSessionId = getPublicChatAuthSessionId();
+    if (!publicChatSessionId) {
       return null;
     }
 
     try {
       const parsed = new URL(resolvedPath, 'http://localhost');
       const normalizedPathname = parsed.pathname.replace(/^\/remote-access\/workspaces\/api/, '');
+      const isWorkspaceScopedChatCollectionPath =
+        normalizedPathname === '/chats' || normalizedPathname === '/chats/search';
       const isWorkspaceScopedSessionPath = /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedPathname);
       const isWorkspaceScopedSessionAssetPath =
         /^\/session-assets\/[^/]+\/live-streams\/state\.json$/.test(normalizedPathname);
+      const isWorkspaceScopedFrameAssetPath =
+        /^\/session-assets\/[^/]+\/live-streams\/frame\/[^/]+$/.test(normalizedPathname);
+      if (isWorkspaceScopedChatCollectionPath) {
+        return publicChatSessionId;
+      }
       if (isWorkspaceScopedSessionAssetPath) {
-        return `workspace:${workspaceId}`;
+        return publicChatSessionId;
+      }
+      if (isWorkspaceScopedFrameAssetPath) {
+        return publicChatSessionId;
       }
       if (!isWorkspaceScopedSessionPath) {
         return null;
@@ -112,7 +86,7 @@ class ApiClient {
           normalizedPathname
         )
       ) {
-        return `workspace:${workspaceId}`;
+        return publicChatSessionId;
       }
     } catch {
       return null;
@@ -188,22 +162,11 @@ class ApiClient {
     const authPath = (() => {
       const searchParams = new URLSearchParams();
       searchParams.set('sessionId', trimmedSessionId);
-      const { publicChatSessionId, sessionOwnerToken, auditToken } =
-        getPublicAuthQueryParamsFromWindow();
       if (workspaceContext.workspaceId) {
         searchParams.set('workspaceId', workspaceContext.workspaceId);
       }
       if (workspaceContext.deviceId) {
         searchParams.set('deviceId', workspaceContext.deviceId);
-      }
-      if (publicChatSessionId) {
-        searchParams.set('publicChatSessionId', publicChatSessionId);
-      }
-      if (sessionOwnerToken) {
-        searchParams.set('sessionOwnerToken', sessionOwnerToken);
-      }
-      if (auditToken) {
-        searchParams.set('auditToken', auditToken);
       }
       if (scopedAgentId && !workspaceContext.isWorkspaceScoped) {
         searchParams.set('agentId', scopedAgentId);
@@ -588,10 +551,7 @@ class ApiClient {
         ? getPublicChatSessionOwnerToken(chatSessionId)
         : null;
       const shouldAttachKeyHeader =
-        Boolean(stableWorkspacePublicSessionHeader) ||
-        !hasPublicSymmetricKey ||
-        isPublicAuthPath ||
-        !ownerTokenForSession;
+        !effectivePublicChatSessionId || isPublicAuthPath || !ownerTokenForSession;
       if (
         isApiKeyRemoteMode &&
         publicRuntimeApiKey &&
@@ -814,10 +774,10 @@ class ApiClient {
         }
 
         const shouldRetryWithPublicAuth =
-          isPublicChatMode &&
+          isApiKeyRemoteMode &&
           request.publicAuthRecoveryAttempted !== true &&
           response.status === 401 &&
-          isPublicAuthRecoveryError(errorBody);
+          (isWorkspaceScopedPublicMode || isPublicAuthRecoveryError(errorBody));
         if (shouldRetryWithPublicAuth) {
           const refreshed = await refreshPublicAuthSession(normalizedResolvedPath);
           if (refreshed) {

@@ -1203,11 +1203,13 @@ export class PathManager {
       legacyRelatives: [
         ['cli.js'],
         ['bin', 'gemini'],
+        ['bundle', 'gemini.js'],
         ['dist', 'index.js'],
         ['dist', 'cli.js'],
         ['index.js'],
       ],
       packageRelatives: [
+        ['bundle', 'gemini.js'],
         ['dist', 'index.js'],
         ['dist', 'cli.js'],
       ],

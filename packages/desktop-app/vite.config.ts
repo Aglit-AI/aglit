@@ -8,6 +8,12 @@ const reactPath = path.resolve(__dirname, '../../node_modules/react');
 const reactDomPath = path.resolve(__dirname, '../../node_modules/react-dom');
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
 const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
+const micromarkUtilSymbolDir = path.resolve(monorepoNodeModulesPath, 'micromark-util-symbol/lib');
+const micromarkUtilSymbolPath = path.resolve(micromarkUtilSymbolDir, 'default.js');
+const micromarkUtilSymbolCodesPath = path.resolve(micromarkUtilSymbolDir, 'codes.js');
+const micromarkUtilSymbolConstantsPath = path.resolve(micromarkUtilSymbolDir, 'constants.js');
+const micromarkUtilSymbolTypesPath = path.resolve(micromarkUtilSymbolDir, 'types.js');
+const micromarkUtilSymbolValuesPath = path.resolve(micromarkUtilSymbolDir, 'values.js');
 
 const loadMonorepoEnv = (mode: string): Record<string, string> => {
   const envFileName = mode === 'production' ? '.env.production' : '.env.development';
@@ -31,18 +37,25 @@ export default defineConfig(async ({ mode }) => {
   const baseEnv = loadEnv(mode, process.cwd(), '');
   const env = { ...baseEnv, ...monorepoEnv };
 
-  // Use bundled env vars for production builds
+  // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
+  // so root-relative asset URLs are correct there; packaged Electron still needs
+  // relative paths for file/asar delivery.
   const isBundledBuild = mode === 'production';
   const serverPort = env.SERVER_PORT || '49117';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://localhost:${serverPort}`;
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
   const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
+  const remoteAccessServerPort =
+    env.VITE_REMOTE_ACCESS_SERVER_PORT ||
+    env.REMOTE_ACCESS_SERVER_PORT ||
+    (isBundledBuild ? '49118' : '49218');
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);
   console.log(`   Server Port: ${serverPort}`);
   console.log(`   Desktop Host: ${desktopHost}`);
   console.log(`   Desktop Port: ${desktopPort}`);
+  console.log(`   Remote Access Port: ${remoteAccessServerPort}`);
 
   return {
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
@@ -180,6 +193,30 @@ export default defineConfig(async ({ mode }) => {
           changeOrigin: true,
           secure: false,
         },
+        '/remote-access/user': {
+          target: `http://localhost:${remoteAccessServerPort}`,
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+        },
+        '/remote-access/public': {
+          target: `http://localhost:${remoteAccessServerPort}`,
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+        },
+        '/remote-access/workspaces/api': {
+          target: `http://localhost:${remoteAccessServerPort}`,
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+        },
+        '/remote-access/workspaces/session-assets': {
+          target: `http://localhost:${remoteAccessServerPort}`,
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+        },
       },
     },
     build: {
@@ -221,7 +258,7 @@ export default defineConfig(async ({ mode }) => {
       reportCompressedSize: true,
       chunkSizeWarningLimit: 1000,
     },
-    base: './', // Use relative paths for Electron
+    base: isBundledBuild ? './' : '/',
     resolve: {
       // Prefer TypeScript source files over compiled JS for workspace packages
       extensions: ['.mts', '.ts', '.tsx', '.mjs', '.js', '.jsx', '.json'],
@@ -230,6 +267,11 @@ export default defineConfig(async ({ mode }) => {
         'react-dom': reactDomPath,
         // Workspace uses hoisted node_modules; pin these to root to avoid false missing-path errors.
         'highlight.js': highlightJsPath,
+        'micromark-util-symbol$': micromarkUtilSymbolPath,
+        'micromark-util-symbol/codes.js': micromarkUtilSymbolCodesPath,
+        'micromark-util-symbol/constants.js': micromarkUtilSymbolConstantsPath,
+        'micromark-util-symbol/types.js': micromarkUtilSymbolTypesPath,
+        'micromark-util-symbol/values.js': micromarkUtilSymbolValuesPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
         '@aglit-ai/default-workspace/agents/root-agent': path.resolve(
@@ -252,8 +294,9 @@ export default defineConfig(async ({ mode }) => {
       },
     },
     optimizeDeps: {
+      include: ['dayjs', 'mermaid', '@braintree/sanitize-url'],
       // Exclude workspace packages from pre-bundling to enable HMR
-      exclude: ['electron', '@aglit-ai/shared-ui', '@aglit-ai/types'],
+      exclude: ['electron', '@aglit-ai/shared-ui', '@aglit-ai/types', 'micromark-util-symbol'],
       // Enable dependency pre-bundling for faster dev startup
       esbuildOptions: {
         target: 'esnext',

@@ -40,6 +40,11 @@ export interface SystemSettings {
    */
   remoteAccessDeviceName?: string;
   /**
+   * Stable per-install device identifier used for Anywhere Access registration.
+   * Generated once and persisted to avoid per-session/per-agent drift.
+   */
+  remoteAccessDeviceId?: string;
+  /**
    * When enabled, show advanced workspace navigation and builder surfaces.
    * Default: false
    */

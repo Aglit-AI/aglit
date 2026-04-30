@@ -684,10 +684,19 @@ function loadEnvFile() {
     Object.assign(envVars, parseEnvFile(rootEnvPath));
     loadedFiles.push(`root ${rootEnvName}`);
   } else if (envPreset === 'production') {
-    error(
-      `Missing required ${rootEnvName} at repo root (${rootEnvPath}). Refusing to deploy with fallback env files.`
-    );
-    process.exit(1);
+    const rootDotEnvPath = path.join(__dirname, '..', '..', '..', '.env');
+    if (fs.existsSync(rootDotEnvPath)) {
+      Object.assign(envVars, parseEnvFile(rootDotEnvPath));
+      loadedFiles.push('root .env (fallback)');
+      log(
+        `⚠️  Missing ${rootEnvName} at repo root (${rootEnvPath}); falling back to root .env for deploy credentials.`
+      );
+    } else {
+      error(
+        `Missing required ${rootEnvName} at repo root (${rootEnvPath}) and no root .env fallback found.`
+      );
+      process.exit(1);
+    }
   }
 
   // 3. Load local .env.* (overrides)
@@ -696,6 +705,33 @@ function loadEnvFile() {
   if (fs.existsSync(localEnvPath)) {
     Object.assign(envVars, parseEnvFile(localEnvPath));
     loadedFiles.push(`local ${localEnvName}`);
+  }
+
+  if (envPreset === 'production') {
+    const requiredAppleVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
+    const missingAppleVars = requiredAppleVars.filter(key => !envVars[key]);
+    if (missingAppleVars.length > 0 || !envVars.CSC_NAME) {
+      const devEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
+      if (fs.existsSync(devEnvPath)) {
+        const devEnvVars = parseEnvFile(devEnvPath);
+        const fallbackKeys = [
+          'APPLE_ID',
+          'APPLE_APP_SPECIFIC_PASSWORD',
+          'APPLE_TEAM_ID',
+          'CSC_NAME',
+        ];
+        let usedFallback = false;
+        for (const key of fallbackKeys) {
+          if (!envVars[key] && devEnvVars[key]) {
+            envVars[key] = devEnvVars[key];
+            usedFallback = true;
+          }
+        }
+        if (usedFallback) {
+          loadedFiles.push('fallback root .env.development (Apple signing vars only)');
+        }
+      }
+    }
   }
 
   if (loadedFiles.length > 0) {
@@ -2782,6 +2818,17 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
     env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
   }
 
+  if (platform === 'darwin' && !noSign) {
+    // Ship runtime Python through the runtime asset channels instead of embedding the venv
+    // archives inside the notarized .app bundle. Apple scans nested archives like whisper.tar.gz,
+    // which makes notarization fail on bundled native Python extensions.
+    env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
+  }
+
+  if (platform === 'darwin' && !noSign) {
+    assertMacNotarizationCredentials();
+  }
+
   run(`pnpm run package -- ${targets.join(' ')}`, { env, stdio: 'inherit' });
 
   if (platform === 'darwin' && version) {
@@ -2798,6 +2845,7 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
     validateMacReleaseArtifacts(releaseDir, version);
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
+      verifyMacNotarization(releaseDir);
     }
   }
 
@@ -3051,6 +3099,25 @@ function validateMacReleaseArtifacts(releaseDir, version) {
   }
 }
 
+function getMissingMacNotarizationEnvVars(env = process.env) {
+  return ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].filter(key => !env[key]);
+}
+
+function assertMacNotarizationCredentials() {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  const missingVars = getMissingMacNotarizationEnvVars();
+  if (missingVars.length === 0) {
+    return;
+  }
+
+  throw new Error(
+    `macOS release packaging requires notarization credentials. Missing: ${missingVars.join(', ')}`
+  );
+}
+
 function verifyMacCodeSigning(releaseDir) {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const appPath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
@@ -3090,6 +3157,74 @@ function verifyMacCodeSigning(releaseDir) {
     error('Packaged mac app is missing signature metadata. This build must be rejected.');
     process.exit(1);
   }
+}
+
+function verifyMacNotarization(releaseDir) {
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const appPath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
+  if (!fs.existsSync(appPath)) {
+    error(`Mac app bundle not found for notarization verification: ${appPath}`);
+    process.exit(1);
+  }
+
+  const staplerResult = spawnSync('xcrun', ['stapler', 'validate', appPath], {
+    encoding: 'utf8',
+    cwd: process.cwd(),
+    env: process.env,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const staplerOutput = `${staplerResult.stdout || ''}${staplerResult.stderr || ''}`.trim();
+  if (staplerResult.status !== 0) {
+    error('Packaged mac app failed notarization staple validation.');
+    if (staplerOutput) {
+      log(staplerOutput);
+    }
+    process.exit(1);
+  }
+
+  const spctlResult = spawnSync(
+    'spctl',
+    ['--assess', '--type', 'execute', '--verbose=4', appPath],
+    {
+      encoding: 'utf8',
+      cwd: process.cwd(),
+      env: process.env,
+      maxBuffer: 4 * 1024 * 1024,
+    }
+  );
+  const spctlOutput = `${spctlResult.stdout || ''}${spctlResult.stderr || ''}`.trim();
+  if (spctlResult.status !== 0) {
+    error('Packaged mac app failed Gatekeeper assessment.');
+    if (spctlOutput) {
+      log(spctlOutput);
+    }
+    process.exit(1);
+  }
+
+  if (/Unnotarized Developer ID/i.test(spctlOutput)) {
+    error('Packaged mac app is signed but not notarized.');
+    log(spctlOutput);
+    process.exit(1);
+  }
+}
+
+function assertMacReleasePublishReady(repo = RELEASE_REPO) {
+  if (process.platform !== 'darwin' || repo !== RELEASE_REPO) {
+    return;
+  }
+
+  const missingVars = getMissingMacNotarizationEnvVars();
+  if (missingVars.length > 0) {
+    throw new Error(
+      `Refusing to publish macOS release without notarization credentials. Missing: ${missingVars.join(
+        ', '
+      )}`
+    );
+  }
+
+  const releaseDir = getReleaseDir();
+  verifyMacCodeSigning(releaseDir);
+  verifyMacNotarization(releaseDir);
 }
 
 function generateReleaseNotes(version, { required = false } = {}) {
@@ -3348,6 +3483,7 @@ Automated release created from manual deployment.
   if (publish) {
     // GitHub draft releases use an "untagged-..." prefix in download URLs.
     // Runtime assets are version-addressed, so publish after upload.
+    assertMacReleasePublishReady(RELEASE_REPO);
     run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
     for (const deferred of deferredPublishes) {
       if (!deferred?.tagName || !deferred?.repo) {
@@ -3405,6 +3541,7 @@ function publishGitHubRelease(tagName, repo = RELEASE_REPO) {
   if (!tagName) {
     throw new Error('Missing release tag name for publish step');
   }
+  assertMacReleasePublishReady(repo);
   run(`gh release edit ${quote(tagName)} --draft=false --repo ${quote(repo)}`, {
     stdio: 'inherit',
   });

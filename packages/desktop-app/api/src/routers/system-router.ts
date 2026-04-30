@@ -3112,16 +3112,19 @@ export function createSystemRouter(
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const systemSettingsService = container.resolve(SystemSettingsService);
         const status = await remoteAccessService.getUserRemoteAccessInfo();
-        const remoteAccessDeviceName = await systemSettingsService.getSetting<string>(
-          'remoteAccessDeviceName'
-        );
+        const remoteAccessDeviceId =
+          await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
+        const remoteAccessDeviceName =
+          await systemSettingsService.getSetting<string>('remoteAccessDeviceName');
         const deviceInfo = getDeviceInfo(remoteAccessDeviceName);
 
         res.json({
           success: true,
           status: {
             ...status,
-            deviceId: deviceInfo.deviceId,
+            deviceId:
+              (typeof remoteAccessDeviceId === 'string' ? remoteAccessDeviceId.trim() : '') ||
+              deviceInfo.deviceId,
             deviceName: deviceInfo.deviceName,
           },
         });

@@ -2951,6 +2951,8 @@ let trayDesktopActionRecordingEnabled = false;
 let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
 let gracefulQuitRequestedFromSignal = false;
+let beforeQuitCleanupPromise: Promise<void> | null = null;
+let beforeQuitCleanupCompleted = false;
 const TRAY_REFRESH_INTERVAL_MS = 15000;
 const MAX_TRAY_SESSION_MENU_ITEMS = 6;
 const TRAY_VISIBLE_AGENT_CACHE_TTL_MS = 30000;
@@ -5117,6 +5119,10 @@ const isElectronContext = !!app; // Electron app object is available
 const runtimeChannelForSingleInstance = (process.env.AGLIT_RUNTIME_CHANNEL || '')
   .trim()
   .toLowerCase();
+const isLocalDevRuntime =
+  process.env.NODE_ENV !== 'production' ||
+  !!process.env.AGLIT_ELECTRON_DIST_DIR ||
+  !!process.env.AGLIT_DESKTOP_DIST_DIR;
 const allowMultipleInstancesDefault =
   runtimeChannelForSingleInstance === 'canary' ||
   (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase().includes('canary');
@@ -5125,6 +5131,7 @@ const allowMultipleInstances = parseBoolEnv(
   allowMultipleInstancesDefault
 );
 const shouldUseStartupPortIsolation = (): boolean =>
+  isLocalDevRuntime ||
   allowMultipleInstances ||
   runtimeChannelForSingleInstance === 'canary' ||
   (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase().includes('canary');
@@ -5542,6 +5549,7 @@ async function initializeServices() {
       // Initialize and register DesktopService (needed by BrowserService)
       const desktopService = new DesktopService(storageManager, liveStreamControllerService);
       container.registerInstance('DesktopService', desktopService);
+      container.registerInstance(DesktopService, desktopService);
       console.log('✅ DesktopService initialized and registered');
 
       // Initialize and register BrowserService (depends on StorageManager, BrowserProfileService, and DesktopService)
@@ -9585,7 +9593,7 @@ async function handleDeepLink(url: string): Promise<void> {
 
 // Electron-specific event handlers (only when running in Electron context)
 if (shouldStartElectronApp) {
-  app.on('browser-window-created', (_event: Electron.Event, window: any) => {
+  app.on('browser-window-created', (_event: Event, window: any) => {
     if (!window || typeof window.on !== 'function') {
       return;
     }
@@ -9604,7 +9612,7 @@ if (shouldStartElectronApp) {
     });
   });
 
-  app.on('web-contents-created', (_event: Electron.Event, contents: any) => {
+  app.on('web-contents-created', (_event: Event, contents: any) => {
     if (!contents || typeof contents.on !== 'function') {
       return;
     }
@@ -9638,7 +9646,7 @@ if (shouldStartElectronApp) {
   console.log(`✅ [DeepLink] Registered as handler for ${APP_SCHEME}:// URLs`);
 
   // Handle deep link URL opens (macOS)
-  app.on('open-url', (event: Electron.Event, url: string) => {
+  app.on('open-url', (event: Event, url: string) => {
     event.preventDefault();
     console.log('🔗 [DeepLink] Received URL:', url);
     queueDeepLink(url, 'open-url');
@@ -9744,103 +9752,125 @@ if (shouldStartElectronApp) {
   process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
   process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
 
-  app.on('before-quit', async () => {
+  app.on('before-quit', (event: Event) => {
     // Mark app as quitting so window close handler doesn't prevent quit
     (app as any).isQuitting = true;
-    const isUpdaterQuit = quitForUpdateInProgress;
-    const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
-    try {
-      destroyStatusTray();
-      // Unregister all global shortcuts
-      if (globalShortcut) {
-        globalShortcut.unregisterAll();
-      }
-      if (mcpRouter) {
-        // MCP HTTP router doesn't need explicit stopping
-        mcpRouter = null;
-      }
-      if (httpServer) {
-        // Close the HTTP server
-        httpServer.close();
-        httpServer = null;
-      }
-      if (remoteAccessHttpServer) {
-        remoteAccessHttpServer.close();
-        remoteAccessHttpServer = null;
-      }
-      if (remoteWebhookHttpServer) {
-        remoteWebhookHttpServer.close();
-        remoteWebhookHttpServer = null;
-      }
-      stopSdkXpcBroker();
-      stopSdkConsentServer();
-      stopLocalSdkServer(localSdkServer);
-      if (expressApp) {
-        expressApp = null;
-      }
-
-      const hasWindowRecordingService =
-        container.isRegistered('WindowRecordingService') ||
-        container.isRegistered(WindowRecordingService);
-      if (hasWindowRecordingService) {
-        try {
-          const windowRecordingService = container.isRegistered('WindowRecordingService')
-            ? container.resolve<WindowRecordingService>('WindowRecordingService')
-            : container.resolve(WindowRecordingService);
-          if (typeof windowRecordingService.shutdown === 'function') {
-            const shutdownPromise = windowRecordingService.shutdown();
-            if (isUpdaterQuit || isInstallingUpdate) {
-              await Promise.race([
-                shutdownPromise,
-                new Promise(resolve => {
-                  const timeout = setTimeout(resolve, 1500);
-                  timeout.unref?.();
-                }),
-              ]);
-            } else {
-              await shutdownPromise;
-            }
-          }
-        } catch (error) {
-          console.warn('⚠️ [DesktopApp] Failed to shutdown WindowRecordingService:', error);
-        }
-      }
-
-      const hasDesktopService =
-        container.isRegistered('DesktopService') || container.isRegistered(DesktopService);
-      if (hasDesktopService) {
-        try {
-          const desktopService = container.isRegistered('DesktopService')
-            ? container.resolve<DesktopService>('DesktopService')
-            : container.resolve(DesktopService);
-          await desktopService.cleanupAllRecordings();
-        } catch (error) {
-          console.warn('⚠️ [DesktopApp] Failed to cleanup desktop recordings:', error);
-        }
-      }
-
-      // Kill all active provider invocations (gemini, codex, claude, etc.)
-      try {
-        killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
-      } catch (error) {
-        console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
-      }
-
-      if (isUpdaterQuit || isInstallingUpdate) {
-        // Keep update handoff fast so NSIS does not report the app is still running.
-        return;
-      }
-
-      // Kill orphan child processes that may have been left behind
-      try {
-        await killOrphanChildProcesses();
-      } catch (error) {
-        console.warn('⚠️ [DesktopApp] Failed to kill orphan child processes:', error);
-      }
-    } catch (error) {
-      // Ignore cleanup errors on exit
-      console.warn('Cleanup error:', error);
+    if (beforeQuitCleanupCompleted) {
+      return;
     }
+    event.preventDefault();
+    if (beforeQuitCleanupPromise) {
+      return;
+    }
+
+    beforeQuitCleanupPromise = (async () => {
+      const isUpdaterQuit = quitForUpdateInProgress;
+      const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
+      try {
+        destroyStatusTray();
+        // Unregister all global shortcuts
+        if (globalShortcut) {
+          globalShortcut.unregisterAll();
+        }
+        if (mcpRouter) {
+          // MCP HTTP router doesn't need explicit stopping
+          mcpRouter = null;
+        }
+        if (httpServer) {
+          // Close the HTTP server
+          httpServer.close();
+          httpServer = null;
+        }
+        if (remoteAccessHttpServer) {
+          remoteAccessHttpServer.close();
+          remoteAccessHttpServer = null;
+        }
+        if (remoteWebhookHttpServer) {
+          remoteWebhookHttpServer.close();
+          remoteWebhookHttpServer = null;
+        }
+        stopSdkXpcBroker();
+        stopSdkConsentServer();
+        stopLocalSdkServer(localSdkServer);
+        if (expressApp) {
+          expressApp = null;
+        }
+
+        const hasWindowRecordingService =
+          container.isRegistered('WindowRecordingService') ||
+          container.isRegistered(WindowRecordingService);
+        if (hasWindowRecordingService) {
+          try {
+            const windowRecordingService = container.isRegistered('WindowRecordingService')
+              ? container.resolve<WindowRecordingService>('WindowRecordingService')
+              : container.resolve(WindowRecordingService);
+            if (typeof windowRecordingService.shutdown === 'function') {
+              const shutdownPromise = windowRecordingService.shutdown();
+              if (isUpdaterQuit || isInstallingUpdate) {
+                await Promise.race([
+                  shutdownPromise,
+                  new Promise(resolve => {
+                    const timeout = setTimeout(resolve, 1500);
+                    timeout.unref?.();
+                  }),
+                ]);
+              } else {
+                await shutdownPromise;
+              }
+            }
+          } catch (error) {
+            console.warn('⚠️ [DesktopApp] Failed to shutdown WindowRecordingService:', error);
+          }
+        }
+
+        const hasDesktopService =
+          container.isRegistered('DesktopService') || container.isRegistered(DesktopService);
+        if (hasDesktopService) {
+          try {
+            const desktopService = container.isRegistered('DesktopService')
+              ? container.resolve<DesktopService>('DesktopService')
+              : container.resolve(DesktopService);
+            await desktopService.cleanupAllRecordings();
+          } catch (error) {
+            console.warn('⚠️ [DesktopApp] Failed to cleanup desktop recordings:', error);
+          }
+        }
+
+        // Kill all active provider invocations (gemini, codex, claude, etc.)
+        try {
+          killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
+        } catch (error) {
+          console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
+        }
+
+        if (!isUpdaterQuit && !isInstallingUpdate) {
+          // Kill orphan child processes that may have been left behind
+          try {
+            await killOrphanChildProcesses();
+          } catch (error) {
+            console.warn('⚠️ [DesktopApp] Failed to kill orphan child processes:', error);
+          }
+        }
+      } catch (error) {
+        // Ignore cleanup errors on exit
+        console.warn('Cleanup error:', error);
+      } finally {
+        beforeQuitCleanupCompleted = true;
+        beforeQuitCleanupPromise = null;
+        setImmediate(() => {
+          try {
+            if (isUpdaterQuit || isInstallingUpdate) {
+              app.exit(0);
+            } else {
+              app.quit();
+            }
+          } catch (error) {
+            console.warn('⚠️ [DesktopApp] Failed to resume app quit after cleanup:', error);
+            app.exit(0);
+          }
+        });
+      }
+    })();
   });
 } // End of isElectronContext conditional block
 

@@ -209,6 +209,39 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     video.srcObject = null;
   }, [webRtcConnected, webRtcRemoteStream]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const debugState = {
+      component: 'useWebRtcViewerState',
+      sessionId: sessionId ?? null,
+      streamId: streamId ?? null,
+      fallbackToFrames,
+      webRtcConnected,
+      webRtcBootstrapping,
+      hasRemoteStream: Boolean(webRtcRemoteStream),
+      webRtcUnavailableMessage: webRtcUnavailableMessage ?? null,
+      webRtcRemoteCryptoReady,
+      webRtcStateKey,
+    };
+    (window as any).__aglitRemoteDesktopWebRtcDebugState = {
+      ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
+      viewerState: debugState,
+    };
+    console.log('[WebRTCLiveStreamWindow] Viewer state', debugState);
+  }, [
+    fallbackToFrames,
+    sessionId,
+    streamId,
+    webRtcBootstrapping,
+    webRtcConnected,
+    webRtcRemoteCryptoReady,
+    webRtcRemoteStream,
+    webRtcStateKey,
+    webRtcUnavailableMessage,
+  ]);
+
   return {
     fallbackToFrames,
     restartNonce,

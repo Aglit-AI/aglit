@@ -9,7 +9,6 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
   type TranslationKey,
-  buildWorkspaceReferenceAssetPath,
   buildWorkspaceReferenceIconPath,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
@@ -219,7 +218,7 @@ const resolveWorkspaceLogoSrc = (
   }
   if (!rawLogo.startsWith('./') && !rawLogo.startsWith('../')) {
     return getDesktopLocalPackageResourceUrl(
-      buildWorkspaceReferenceAssetPath(normalizedReferenceId, rawLogo.replace(/^\/+/, ''))
+      buildWorkspaceReferenceIconPath(normalizedReferenceId)
     );
   }
   return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(normalizedReferenceId));

@@ -8,7 +8,7 @@ const { execSync } = require('child_process');
 const ROOT_ENV_PATH = path.resolve(__dirname, '..', '..', '..', '.env.development');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const IS_WINDOWS = process.platform === 'win32';
-const RESERVED_PRODUCTION_PORTS = new Set([49117, 49118, 49119]);
+const RESERVED_PRODUCTION_PORTS = new Set([49117, 49118, 49119, 49121]);
 
 const readEnvFile = filePath => {
   try {
@@ -68,6 +68,11 @@ const desktopPort = resolvePort(
   '5174'
 );
 const webPort = resolvePort(process.env.VITE_WEB_APP_PORT, fileEnv.VITE_WEB_APP_PORT, '5173');
+const electronBridgePort = resolvePort(
+  process.env.ELECTRON_BRIDGE_PORT,
+  fileEnv.ELECTRON_BRIDGE_PORT,
+  '49221'
+);
 
 const listListenersUnix = port => {
   if (!port) {
@@ -175,6 +180,12 @@ const isKnownDevProcess = commandLine => {
     return false;
   }
   if (normalized.includes(normalizeCommandLine(REPO_ROOT))) {
+    return true;
+  }
+  if (normalized.includes('/aglit ai (dev).app/contents/')) {
+    return true;
+  }
+  if (normalized.includes('/dist-dev-electron/')) {
     return true;
   }
   if (normalized.includes('pnpm') && normalized.includes('aglit')) {
@@ -345,23 +356,25 @@ const killDuplicateBackgroundWatchers = async () => {
 };
 
 const allowProdPortCleanup = process.env.AGLIT_DEV_ALLOW_PROD_PORT_CLEANUP === '1';
-const requestedPorts = [remoteChatPort, serverPort, remoteAccessPort, desktopPort, webPort].filter(
-  Boolean
-);
-const skippedReservedPorts = requestedPorts.filter(
-  port => RESERVED_PRODUCTION_PORTS.has(port) && !allowProdPortCleanup
-);
-const ports = requestedPorts.filter(
-  port => allowProdPortCleanup || !RESERVED_PRODUCTION_PORTS.has(port)
-);
+const requestedPorts = [
+  remoteChatPort,
+  serverPort,
+  remoteAccessPort,
+  desktopPort,
+  electronBridgePort,
+].filter(Boolean);
+const reservedPortsToInspect = allowProdPortCleanup
+  ? []
+  : Array.from(RESERVED_PRODUCTION_PORTS).filter(port => !requestedPorts.includes(port));
+const ports = [...new Set([...requestedPorts, ...reservedPortsToInspect])];
 const seenPids = new Set();
 const forceKillAll = process.env.AGLIT_DEV_FORCE_KILL_PORTS === '1';
 const parentPid = process.ppid;
 
 const main = async () => {
-  if (skippedReservedPorts.length > 0) {
+  if (reservedPortsToInspect.length > 0) {
     console.log(
-      `[dev-guard] Skipping reserved production ports: ${skippedReservedPorts.join(', ')}`
+      `[dev-guard] Inspecting reserved production ports for stale dev listeners: ${reservedPortsToInspect.join(', ')}`
     );
   }
   for (const port of ports) {
@@ -375,11 +388,14 @@ const main = async () => {
       const command = listener.command || '';
       const normalizedCommand = command.toLowerCase();
       const isDefaultVitePort = port === desktopPort || port === webPort;
+      const isReservedProductionPort = RESERVED_PRODUCTION_PORTS.has(port);
       // Vite ports are reserved for our dev servers. If something is already listening there,
       // we almost always want to clear it. This avoids "Port is already in use" killing the
       // whole tmux dev stack (Vite strictPort + concurrently -k).
       const isSafeToKillOnVitePort =
         isDefaultVitePort && (normalizedCommand === 'node' || normalizedCommand === 'electron');
+      const isSafeToKillOnReservedDevPort =
+        isReservedProductionPort && isKnownDevProcess(commandLine);
       if (
         IS_WINDOWS &&
         (command.toLowerCase() === 'powershell.exe' ||
@@ -392,7 +408,12 @@ const main = async () => {
         );
         continue;
       }
-      if (!forceKillAll && !isSafeToKillOnVitePort && !isKnownDevProcess(commandLine)) {
+      if (
+        !forceKillAll &&
+        !isSafeToKillOnVitePort &&
+        !isSafeToKillOnReservedDevPort &&
+        !isKnownDevProcess(commandLine)
+      ) {
         console.log(
           `[dev-guard] Skipping ${listener.pid} (${command || 'unknown'}) on port ${port} (not recognized as dev process)`
         );
@@ -401,7 +422,13 @@ const main = async () => {
       await terminateProcess(
         listener.pid,
         `${command || 'process'} on port ${port}${
-          forceKillAll ? ' (forced)' : isSafeToKillOnVitePort ? ' (reserved Vite port)' : ''
+          forceKillAll
+            ? ' (forced)'
+            : isSafeToKillOnVitePort
+              ? ' (reserved Vite port)'
+              : isSafeToKillOnReservedDevPort
+                ? ' (stale dev listener on reserved prod port)'
+                : ''
         }`
       );
     }

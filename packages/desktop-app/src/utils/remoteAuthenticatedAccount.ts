@@ -1,4 +1,9 @@
-import { getRemoteUserAuthHeaders } from '../config/api';
+import {
+  getRemoteUserAuthHeaders,
+  isRemoteDesktopPagePath,
+  isRemotePublicChatPagePath,
+  isRemoteWorkspacePagePath,
+} from '../config/api';
 
 type RemoteMeResponse = {
   user?: {
@@ -25,6 +30,16 @@ const normalizeOptionalString = (value: unknown): string | null => {
 
 export async function fetchRemoteAuthenticatedAccountEmail(): Promise<string | null> {
   if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  if (
+    pathname.startsWith('/remote-access/') ||
+    isRemoteWorkspacePagePath(pathname) ||
+    isRemotePublicChatPagePath(pathname) ||
+    isRemoteDesktopPagePath(pathname)
+  ) {
     return null;
   }
 

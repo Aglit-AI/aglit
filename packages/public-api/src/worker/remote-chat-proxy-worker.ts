@@ -33,6 +33,7 @@ type DeviceRegistration = {
 };
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
+const LOCAL_DEV_WORKSPACE_TUNNEL_URL = 'http://localhost:49218';
 
 /**
  * User tunnel registration from KV.
@@ -112,6 +113,21 @@ const getEnabledDevices = (record: TunnelRegistration): DeviceRegistration[] => 
     ];
   }
   return [];
+};
+
+const isLocalDevRemoteChatEnv = (env: RemoteChatEnv): boolean => env.ENVIRONMENT === 'development';
+
+const buildLocalDevWorkspaceDevice = (): DeviceRegistration => {
+  const now = new Date().toISOString();
+  return {
+    deviceId: CANONICAL_HARDCODED_DEMO_MAC_DEVICE_ID,
+    deviceName: 'Demo Mac',
+    tunnelUrl: LOCAL_DEV_WORKSPACE_TUNNEL_URL,
+    enabled: true,
+    registeredAt: now,
+    lastUpdated: now,
+    lastSeen: now,
+  };
 };
 
 /**
@@ -199,13 +215,24 @@ const shouldForceRootAgentForXaiWorkspaceToolExecution = (
   );
 };
 
+const isRemotePublicChatDisabledForbidden = (response: Response, responseBody: string): boolean => {
+  if (response.status !== 403) {
+    return false;
+  }
+
+  const normalizedBody = responseBody.toLowerCase();
+  return (
+    normalizedBody.includes('remote_public_chat_disabled') ||
+    normalizedBody.includes('remote public chat access is not enabled for this agent')
+  );
+};
+
 const shouldRetryWorkspaceToolOnRootAgentAfterForbidden = (
-  requestUrl: URL,
   targetUrl: URL,
   response: Response,
   responseBody: string
 ): boolean => {
-  if (response.status !== 403) {
+  if (!isRemotePublicChatDisabledForbidden(response, responseBody)) {
     return false;
   }
   if (!/\/remote-access\/workspaces\/api\/tools\/execute$/.test(targetUrl.pathname)) {
@@ -215,16 +242,31 @@ const shouldRetryWorkspaceToolOnRootAgentAfterForbidden = (
     return false;
   }
 
-  const normalizedBody = responseBody.toLowerCase();
-  if (
-    !normalizedBody.includes('remote_public_chat_disabled') &&
-    !normalizedBody.includes('remote public chat access is not enabled for this agent')
-  ) {
+  return true;
+};
+
+const shouldRetryWorkspaceChatOnRootAgentAfterForbidden = (
+  targetUrl: URL,
+  response: Response,
+  responseBody: string
+): boolean => {
+  if (!isRemotePublicChatDisabledForbidden(response, responseBody)) {
     return false;
   }
 
-  const hostname = requestUrl.hostname.trim().toLowerCase();
-  return hostname.endsWith('.aglit.ai');
+  if (!/^\/remote-access\/workspaces\/api\/chats(?:\/|$)/.test(targetUrl.pathname)) {
+    return false;
+  }
+
+  if (/^\/remote-access\/workspaces\/api\/chats\/auth(?:\/|$)/.test(targetUrl.pathname)) {
+    return false;
+  }
+
+  if (targetUrl.searchParams.get('agentId')?.trim().toLowerCase() === 'root-agent') {
+    return false;
+  }
+
+  return true;
 };
 
 const normalizeLegacyToolExecuteBodyBuffer = (
@@ -315,11 +357,21 @@ const findDeviceById = (
   record: TunnelRegistration,
   deviceId: string
 ): DeviceRegistration | undefined => {
+  const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
+  if (candidateDeviceIds.length === 0) {
+    return undefined;
+  }
   if (record.devices) {
-    return (
-      selectPrimaryDevice(record.devices.filter(d => d.deviceId === deviceId && d.enabled)) ??
-      undefined
-    );
+    for (const candidateDeviceId of candidateDeviceIds) {
+      const exactMatches = record.devices.filter(
+        d => d.deviceId.trim() === candidateDeviceId && d.enabled !== false
+      );
+      const selectedExactMatch = selectPrimaryDevice(exactMatches);
+      if (selectedExactMatch) {
+        return selectedExactMatch;
+      }
+    }
+    return undefined;
   }
   return undefined;
 };
@@ -433,6 +485,25 @@ const isRemoteDeviceHealthy = (
 
 const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
 const AGLIT_REFERENCE_BY_ID_PREFIX = 'aglit-reference-by-id:';
+const LEGACY_HARDCODED_DEMO_MAC_DEVICE_ID = '8430af16469281ea';
+const CANONICAL_HARDCODED_DEMO_MAC_DEVICE_ID = 'vm-device:aglit.ai:demo_mac';
+
+const getRemoteDeviceIdAliases = (deviceId: string | null | undefined): string[] => {
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (!normalizedDeviceId) {
+    return [];
+  }
+  if (
+    normalizedDeviceId === LEGACY_HARDCODED_DEMO_MAC_DEVICE_ID ||
+    normalizedDeviceId === CANONICAL_HARDCODED_DEMO_MAC_DEVICE_ID
+  ) {
+    return [CANONICAL_HARDCODED_DEMO_MAC_DEVICE_ID, LEGACY_HARDCODED_DEMO_MAC_DEVICE_ID];
+  }
+  return [normalizedDeviceId];
+};
+
+const normalizeRequestedRemoteDeviceId = (deviceId: string | null | undefined): string | null =>
+  getRemoteDeviceIdAliases(deviceId)[0] ?? null;
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(deviceId.trim())}`;
@@ -767,28 +838,30 @@ const loadScopedSharedDeviceForUser = async (
     return null;
   }
 
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
+  const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
+  if (candidateDeviceIds.length === 0) {
     return null;
   }
 
   const memberships = await listCompanyMembershipsForUser(env, userId);
   const prefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
-  for (const prefix of prefixes) {
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`, {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any);
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-      if (parsed && parsed.enabled !== false) {
-        return parsed;
+  for (const normalizedDeviceId of candidateDeviceIds) {
+    for (const prefix of prefixes) {
+      const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`, {
+        type: 'text',
+        cacheTtlBypass: true,
+      } as any);
+      if (!raw) {
+        continue;
       }
-    } catch {
-      // Ignore malformed records and continue searching other accessible scopes.
+      try {
+        const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+        if (parsed && parsed.enabled !== false) {
+          return parsed;
+        }
+      } catch {
+        // Ignore malformed records and continue searching other accessible scopes.
+      }
     }
   }
 
@@ -803,30 +876,35 @@ const loadCompanyScopedSharedDeviceForEmailDomain = async (
   if (!env.SCOPED_REMOTE_DEVICES) {
     return null;
   }
-  const normalizedDeviceId = deviceId.trim();
+  const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
   const companyId = normalizeCompanyDomain(getEmailDomain(email));
-  if (!normalizedDeviceId || !companyId) {
+  if (candidateDeviceIds.length === 0 || !companyId) {
     return null;
   }
   if (!(await isCompanyDomainAllowed(env, companyId))) {
     return null;
   }
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(
-    `${scopedRemoteDeviceScopePrefix('company', companyId)}device:${normalizedDeviceId}`,
-    {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any
-  );
-  if (!raw) {
-    return null;
+  for (const normalizedDeviceId of candidateDeviceIds) {
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(
+      `${scopedRemoteDeviceScopePrefix('company', companyId)}device:${normalizedDeviceId}`,
+      {
+        type: 'text',
+        cacheTtlBypass: true,
+      } as any
+    );
+    if (!raw) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+      if (parsed && parsed.enabled !== false) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed records and continue searching aliases.
+    }
   }
-  try {
-    const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-    return parsed && parsed.enabled !== false ? parsed : null;
-  } catch {
-    return null;
-  }
+  return null;
 };
 
 const loadScopedSharedDeviceByDeviceId = async (
@@ -837,8 +915,8 @@ const loadScopedSharedDeviceByDeviceId = async (
     return null;
   }
 
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
+  const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
+  if (candidateDeviceIds.length === 0) {
     return null;
   }
 
@@ -847,24 +925,26 @@ const loadScopedSharedDeviceByDeviceId = async (
     limit: 500,
   });
 
-  for (const entry of listed.keys) {
-    if (!entry.name.endsWith(`device:${normalizedDeviceId}`)) {
-      continue;
-    }
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any);
-    if (!raw) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-      if (parsed && parsed.enabled !== false) {
-        return parsed;
+  for (const normalizedDeviceId of candidateDeviceIds) {
+    for (const entry of listed.keys) {
+      if (!entry.name.endsWith(`device:${normalizedDeviceId}`)) {
+        continue;
       }
-    } catch {
-      // Ignore malformed records and continue searching.
+      const raw = await env.SCOPED_REMOTE_DEVICES.get(entry.name, {
+        type: 'text',
+        cacheTtlBypass: true,
+      } as any);
+      if (!raw) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+        if (parsed && parsed.enabled !== false) {
+          return parsed;
+        }
+      } catch {
+        // Ignore malformed records and continue searching.
+      }
     }
   }
 
@@ -1001,25 +1081,30 @@ const loadGlobalDeviceRegistrationByDeviceId = async (
     return null;
   }
 
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
+  const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
+  if (candidateDeviceIds.length === 0) {
     return null;
   }
 
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(globalRemoteDeviceKey(normalizedDeviceId), {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
-  if (!raw) {
-    return null;
-  }
+  for (const normalizedDeviceId of candidateDeviceIds) {
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(globalRemoteDeviceKey(normalizedDeviceId), {
+      type: 'text',
+      cacheTtlBypass: true,
+    } as any);
+    if (!raw) {
+      continue;
+    }
 
-  try {
-    const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
-    return parsed && parsed.enabled !== false ? parsed : null;
-  } catch {
-    return null;
+    try {
+      const parsed = JSON.parse(raw) as ScopedRemoteDeviceRecord;
+      if (parsed && parsed.enabled !== false) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed records and continue searching aliases.
+    }
   }
+  return null;
 };
 
 const isSyntheticLegacyDeviceId = (deviceId: string | null | undefined): boolean =>
@@ -1094,12 +1179,16 @@ const resolvePreferredAnonymousWorkspaceDeviceId = async (
   workspaceId: string | null,
   requestedDeviceId: string | null
 ): Promise<string | null> => {
-  const normalizedRequestedDeviceId = requestedDeviceId?.trim() || '';
+  const normalizedRequestedDeviceId = getRemoteDeviceIdAliases(requestedDeviceId)[0] || '';
   // Explicit device selection must be sticky for workspace URLs.
   // Do not auto-hop to another "healthier" device when a concrete deviceId
   // is requested, or users will get redirected to stale ids.
   if (normalizedRequestedDeviceId) {
     return normalizedRequestedDeviceId;
+  }
+
+  if (isLocalDevRemoteChatEnv(env)) {
+    return CANONICAL_HARDCODED_DEMO_MAC_DEVICE_ID;
   }
 
   const publishedDevices = await listAvailablePublishedWorkspaceDevices(env, workspaceId);
@@ -1174,6 +1263,9 @@ const listAvailablePublishedWorkspaceDevices = async (
   workspaceId: string | null | undefined
 ): Promise<DeviceRegistration[]> => {
   const devices: DeviceRegistration[] = [];
+  if (isLocalDevRemoteChatEnv(env)) {
+    devices.push(buildLocalDevWorkspaceDevice());
+  }
   const scopedPreferred = await loadPreferredScopedWorkspaceDevice(env, workspaceId);
   if (scopedPreferred) {
     const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
@@ -1365,6 +1457,9 @@ const isAllowedEmailForPatterns = (
 
 export const buildWorkspaceBootstrapAuthFallback = (params: {
   hasApiKey: boolean;
+  hasRemoteSession: boolean;
+  hasSignedInUser: boolean;
+  allowSignedInUserBypass: boolean;
   signedInEmail?: string | null;
   remoteAccessAllowedEmailPatterns?: unknown;
   companyId?: string | null;
@@ -1376,7 +1471,9 @@ export const buildWorkspaceBootstrapAuthFallback = (params: {
   allowedEmailPatterns: string[];
   authenticatedEmail: string | null;
 } => {
-  const signedInEmail = trimOptionalString(params.signedInEmail) ?? null;
+  const signedInEmail = params.allowSignedInUserBypass
+    ? (trimOptionalString(params.signedInEmail) ?? null)
+    : null;
   const allowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
     params.remoteAccessAllowedEmailPatterns,
     params.companyId
@@ -1384,7 +1481,9 @@ export const buildWorkspaceBootstrapAuthFallback = (params: {
   const workspacePrefersEmail = allowedEmailPatterns.length > 0;
   const emailAuthenticated = isAllowedEmailForPatterns(signedInEmail, allowedEmailPatterns);
   const authenticated =
-    emailAuthenticated || (!workspacePrefersEmail && (params.hasApiKey || !!signedInEmail));
+    (params.allowSignedInUserBypass && params.hasSignedInUser) ||
+    emailAuthenticated ||
+    (!workspacePrefersEmail && (params.hasApiKey || params.hasRemoteSession));
 
   return {
     authenticated,
@@ -2107,8 +2206,9 @@ const attachDeviceInfoToAuthPayload = (
   if (payload._challengeDeviceId === undefined) {
     payload._challengeDeviceId = device.deviceId;
   }
-  if (device.deviceName && payload.deviceName === undefined) {
-    payload.deviceName = device.deviceName;
+  const publicDeviceName = typeof device.deviceName === 'string' ? device.deviceName.trim() : '';
+  if (publicDeviceName && payload.deviceName === undefined) {
+    payload.deviceName = publicDeviceName;
   }
 
   const challenge = payload.challenge;
@@ -2119,8 +2219,8 @@ const attachDeviceInfoToAuthPayload = (
     if (challenge._challengeDeviceId === undefined) {
       challenge._challengeDeviceId = device.deviceId;
     }
-    if (device.deviceName && challenge.deviceLabel === undefined) {
-      challenge.deviceLabel = device.deviceName;
+    if (publicDeviceName && challenge.deviceLabel === undefined) {
+      challenge.deviceLabel = publicDeviceName;
     }
   }
 
@@ -4344,14 +4444,6 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     };
   }
 
-  if (directTunnelInfo && findDeviceById(directTunnelInfo, requestedDeviceId)) {
-    return {
-      tunnelInfo: directTunnelInfo,
-      ownerUserId: userId,
-      sharedDevice: null,
-    };
-  }
-
   const sharedDevice =
     (await loadScopedSharedDeviceForUser(getRemoteEnv(c), userId, requestedDeviceId)) ??
     (viewerEmail
@@ -4362,6 +4454,10 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         )
       : null) ??
     (await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId));
+  const directPinnedDevice =
+    directTunnelInfo && requestedDeviceId
+      ? findDeviceById(directTunnelInfo, requestedDeviceId)
+      : undefined;
   const sharedOwnerUserId =
     typeof sharedDevice?.ownerUserId === 'string' ? sharedDevice.ownerUserId.trim() : '';
   const sharedDeviceTunnelUrl =
@@ -4392,11 +4488,15 @@ const resolveTunnelRegistrationForRequestedDevice = async (
             : {}),
         }
       : null;
+  if (directPinnedDevice && (!sharedOwnerUserId || sharedOwnerUserId === userId)) {
+    return {
+      tunnelInfo: directTunnelInfo,
+      ownerUserId: userId,
+      sharedDevice: null,
+    };
+  }
+
   if (!sharedOwnerUserId || sharedOwnerUserId === userId) {
-    const directPinnedDevice =
-      directTunnelInfo && requestedDeviceId
-        ? findDeviceById(directTunnelInfo, requestedDeviceId)
-        : undefined;
     const candidateDevices: DeviceRegistration[] = [];
     if (directPinnedDevice?.tunnelUrl && directPinnedDevice.enabled !== false) {
       candidateDevices.push(directPinnedDevice);
@@ -4431,10 +4531,45 @@ const resolveTunnelRegistrationForRequestedDevice = async (
   }
 
   const ownerTunnelInfo = await getTunnelRegistration(c, sharedOwnerUserId);
-  if (!ownerTunnelInfo || !findDeviceById(ownerTunnelInfo, requestedDeviceId)) {
+  const ownerPinnedDevice =
+    ownerTunnelInfo && requestedDeviceId
+      ? findDeviceById(ownerTunnelInfo, requestedDeviceId)
+      : undefined;
+  if (!ownerTunnelInfo || !ownerPinnedDevice) {
+    if (scopedSharedDeviceRegistration) {
+      return {
+        tunnelInfo: {
+          userId: sharedOwnerUserId,
+          enabled: true,
+          devices: [scopedSharedDeviceRegistration],
+        },
+        ownerUserId: sharedOwnerUserId,
+        sharedDevice,
+      };
+    }
     return {
       tunnelInfo: directTunnelInfo,
       ownerUserId: userId,
+      sharedDevice,
+    };
+  }
+
+  if (scopedSharedDeviceRegistration) {
+    const candidateDevices: DeviceRegistration[] = [scopedSharedDeviceRegistration];
+    if (
+      ownerPinnedDevice.tunnelUrl &&
+      ownerPinnedDevice.enabled !== false &&
+      ownerPinnedDevice.tunnelUrl !== scopedSharedDeviceRegistration.tunnelUrl
+    ) {
+      candidateDevices.push(ownerPinnedDevice);
+    }
+    return {
+      tunnelInfo: {
+        userId: sharedOwnerUserId,
+        enabled: true,
+        devices: orderDevicesForFallback(candidateDevices),
+      },
+      ownerUserId: sharedOwnerUserId,
       sharedDevice,
     };
   }
@@ -4468,6 +4603,24 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     workspaceId,
     requestedDeviceId
   );
+
+  if (
+    isLocalDevRemoteChatEnv(getRemoteEnv(c)) &&
+    effectiveRequestedDeviceId &&
+    getRemoteDeviceIdAliases(effectiveRequestedDeviceId).includes(
+      CANONICAL_HARDCODED_DEMO_MAC_DEVICE_ID
+    )
+  ) {
+    return {
+      tunnelInfo: {
+        userId: 'local-dev-demo-mac',
+        enabled: true,
+        devices: [buildLocalDevWorkspaceDevice()],
+      },
+      ownerUserId: 'local-dev-demo-mac',
+      sharedDevice: null,
+    };
+  }
 
   if (!effectiveRequestedDeviceId) {
     return {
@@ -4566,18 +4719,13 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     // Prefer the owner's current USER_TUNNELS mapping for the requested device.
     // Scoped shared-device records can lag behind quick-tunnel hostname rotations,
     // so using the owner tunnel first gives us autoheal behavior.
-    const candidateDevices: DeviceRegistration[] = [];
-    if (ownerPinnedDevice?.tunnelUrl && ownerPinnedDevice.enabled !== false) {
-      candidateDevices.push(ownerPinnedDevice);
-    }
+    const candidateDevices: DeviceRegistration[] = [scopedDeviceRegistration];
     if (
-      sharedDeviceTunnelUrl &&
-      (!ownerPinnedDevice?.tunnelUrl || ownerPinnedDevice.tunnelUrl !== sharedDeviceTunnelUrl)
+      ownerPinnedDevice?.tunnelUrl &&
+      ownerPinnedDevice.enabled !== false &&
+      ownerPinnedDevice.tunnelUrl !== sharedDeviceTunnelUrl
     ) {
-      candidateDevices.push(scopedDeviceRegistration);
-    }
-    if (candidateDevices.length === 0) {
-      candidateDevices.push(scopedDeviceRegistration);
+      candidateDevices.push(ownerPinnedDevice);
     }
     console.warn('[RemoteChatProxy] Anonymous workspace resolved via scoped device tunnel', {
       workspaceId,
@@ -4673,12 +4821,31 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
 
 const resolveWorkspaceTunnelBaseUrl = async (
   c: HonoRequestContext,
+  workspaceId: string | null,
   userId: string,
   requestedDeviceId: string | null,
   requestedDeviceSource: 'query' | 'agent' | 'cookie' | null,
   nonce: string,
   viewerEmail?: string | null
 ): Promise<string | Response> => {
+  if (workspaceId && requestedDeviceId) {
+    const workspaceTunnelBaseUrl = await resolveAnonymousWorkspaceTunnelBaseUrl(
+      c,
+      workspaceId,
+      requestedDeviceId,
+      requestedDeviceSource,
+      nonce
+    );
+    if (typeof workspaceTunnelBaseUrl === 'string') {
+      infoLog('[RemoteChatProxy] Authenticated workspace request resolved via shared device', {
+        workspaceId,
+        requestedDeviceId,
+        requestedDeviceSource,
+      });
+      return workspaceTunnelBaseUrl;
+    }
+  }
+
   const { tunnelInfo } = await resolveTunnelRegistrationForRequestedDevice(
     c,
     userId,
@@ -5057,7 +5224,11 @@ const createProxiedRequest = async (
   user: AuthenticatedUser | null,
   _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
-  options?: { stripRemoteSessionHeader?: boolean; remoteSessionOverride?: string | null }
+  options?: {
+    stripRemoteSessionHeader?: boolean;
+    remoteSessionOverride?: string | null;
+    suppressUserAuthHeaders?: boolean;
+  }
 ): Promise<Request> => {
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
@@ -5096,6 +5267,14 @@ const createProxiedRequest = async (
   if (explicitPublicChatSessionHeader && !headers.get('x-aglit-public-chat-session')) {
     headers.set('x-aglit-public-chat-session', explicitPublicChatSessionHeader);
   }
+  if (
+    explicitPublicChatSessionHeader &&
+    (targetUrlObj.pathname.startsWith('/remote-access/workspaces/api/') ||
+      targetUrlObj.pathname.startsWith('/remote-access/public/api/')) &&
+    !targetUrlObj.searchParams.has('publicChatSessionId')
+  ) {
+    targetUrlObj.searchParams.set('publicChatSessionId', explicitPublicChatSessionHeader);
+  }
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
   let forwardedCookies =
@@ -5112,7 +5291,7 @@ const createProxiedRequest = async (
   const normalizedAccept = originalAcceptHeader.toLowerCase();
   const wantsEventStream = normalizedAccept.includes('text/event-stream');
 
-  if (user) {
+  if (user && options?.suppressUserAuthHeaders !== true) {
     headers.set('cf-access-authenticated-user-email', user.email);
     headers.set('x-cloudflare-oauth-email', user.email);
     headers.set('x-aglit-user-email', user.email);
@@ -5222,7 +5401,7 @@ const createProxiedRequest = async (
     );
   }
 
-  return new Request(targetUrl, init);
+  return new Request(targetUrlObj.toString(), init);
 };
 
 const escapeForScript = (value: string): string =>
@@ -5387,7 +5566,7 @@ const serveStaticChatPage = async (
     : trimOptionalString(publishedWorkspaceAccessPayload?.companyLogoUrl) || null;
   let remoteBootstrap: PublicRemoteBootstrapPayload | null = null;
   if (scope === 'workspace' && workspaceId) {
-    const requestedDeviceId = trimOptionalString(deviceId);
+    const requestedDeviceId = normalizeRequestedRemoteDeviceId(trimOptionalString(deviceId));
     let availableWorkspaceDevices: DeviceRegistration[] = [];
     try {
       availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
@@ -5786,6 +5965,12 @@ const shouldAutoAppendAgentIdToProxyTarget = (forwardedPath: string, target: URL
 
   const normalizedPath = forwardedPath.trim();
   if (
+    normalizedPath === '/remote-access/workspaces/api/tools/execute' ||
+    normalizedPath.startsWith('/remote-access/workspaces/api/chats/')
+  ) {
+    return false;
+  }
+  if (
     normalizedPath.startsWith('/remote-access/workspaces/') &&
     !(
       normalizedPath === '/remote-access/workspaces/api/chats' ||
@@ -5951,7 +6136,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     typeof targetDeviceIdFromAgent === 'string' && targetDeviceIdFromAgent.trim().length > 0
       ? targetDeviceIdFromAgent.trim()
       : null;
-  const requestedDeviceIdFromQuery = url.searchParams.get('deviceId')?.trim() || null;
+  const requestedDeviceIdFromQuery = normalizeRequestedRemoteDeviceId(
+    url.searchParams.get('deviceId')
+  );
   if (requestedDeviceIdFromQuery && !url.pathname.startsWith('/remote-access/workspaces/')) {
     url.searchParams.delete('deviceId');
   }
@@ -5961,7 +6148,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // 3) sticky device cookie
   // This keeps first-time auth challenges pinned to the user-selected device.
   let requestedDeviceId =
-    requestedDeviceIdFromQuery || requestedDeviceIdFromComposite || deviceIdFromCookie || null;
+    requestedDeviceIdFromQuery ||
+    normalizeRequestedRemoteDeviceId(requestedDeviceIdFromComposite) ||
+    normalizeRequestedRemoteDeviceId(deviceIdFromCookie) ||
+    null;
   const requestedDeviceSource = requestedDeviceIdFromQuery
     ? 'query'
     : requestedDeviceIdFromComposite
@@ -6258,6 +6448,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (normalizedForwardedPath === '/remote-access/workspaces/api/chats/auth') {
       const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
         hasApiKey: Boolean(readApiKeyFromRequest(c.req.raw)),
+        hasRemoteSession,
+        hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
+        allowSignedInUserBypass: c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD',
         signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
         remoteAccessAllowedEmailPatterns: publishedWorkspaceAccess.remoteAccessAllowedEmailPatterns,
         companyId: trimOptionalString(publishedWorkspaceAccess.companyId),
@@ -6705,15 +6898,24 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     let devicesToTry = orderedDevices;
     const isDevCookie = hasDevOrigins(parseAllowedOrigins(env));
     let challengeDeviceId: string | null = null;
+    let parsedAuthBody: Record<string, unknown> | null = null;
     if (isVerifyRequest && authBodyBuffer) {
       try {
         const decoded = new TextDecoder().decode(authBodyBuffer);
-        const parsedBody = decoded ? JSON.parse(decoded) : null;
-        challengeDeviceId = extractChallengeIdFromAuthPayload(parsedBody);
+        parsedAuthBody =
+          decoded && decoded.trim().length > 0
+            ? (JSON.parse(decoded) as Record<string, unknown>)
+            : null;
+        challengeDeviceId = extractChallengeIdFromAuthPayload(parsedAuthBody);
       } catch (error) {
         console.warn('[RemoteChatProxy] Failed to parse auth body for challengeId', error);
       }
     }
+    const isExplicitWorkspaceEmailAuthSubmission =
+      scopeInfo?.scope === 'workspace' &&
+      isWorkspaceChatAuthRoute &&
+      isVerifyRequest &&
+      (parsedAuthBody?.requestCode === true || typeof parsedAuthBody?.code === 'string');
     if (!requestedDeviceId && isVerifyRequest && challengeDeviceId && user?.id) {
       const mappedDeviceId = await loadChallengeDeviceMapping(
         getRemoteEnv(c),
@@ -6736,12 +6938,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           scopeInfo?.scope === 'workspace' && !user
             ? orderDevicesByHealthAndRecency(availableWorkspaceDevices ?? enabledDevices)[0]
             : undefined;
-        const fallbackDevice =
-          anonymousWorkspaceFallbackCandidate &&
-          isRemoteDeviceHealthy(anonymousWorkspaceFallbackCandidate)
-            ? orderedDevices.find(
-                device => device.deviceId === anonymousWorkspaceFallbackCandidate.deviceId
+        const authenticatedWorkspaceFallbackCandidate =
+          scopeInfo?.scope === 'workspace' && user
+            ? orderDevicesByHealthAndRecency(availableWorkspaceDevices ?? enabledDevices).find(
+                device => device.deviceId !== requestedDeviceId && isRemoteDeviceHealthy(device)
               )
+            : undefined;
+        const fallbackDeviceCandidate =
+          anonymousWorkspaceFallbackCandidate ?? authenticatedWorkspaceFallbackCandidate;
+        const fallbackDevice =
+          fallbackDeviceCandidate && isRemoteDeviceHealthy(fallbackDeviceCandidate)
+            ? orderedDevices.find(device => device.deviceId === fallbackDeviceCandidate.deviceId)
             : undefined;
         if (fallbackDevice) {
           devicesToTry = [fallbackDevice];
@@ -6792,10 +6999,26 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           );
           devicesToTry = fallbackDevice ? [fallbackDevice] : requestedDevices;
         } else {
-          // Device was explicitly requested (query param or sticky cookie): never hop to another
-          // desktop implicitly, even on reconnect retries unless this is an anonymous published
-          // workspace request and the requested device is currently unhealthy.
-          devicesToTry = requestedDevices;
+          const authenticatedWorkspaceFallbackDevices =
+            scopeInfo?.scope === 'workspace' &&
+            user &&
+            requestedDeviceSource === 'query' &&
+            requestedDevice
+              ? orderDevicesByHealthAndRecency(availableWorkspaceDevices ?? enabledDevices).filter(
+                  device => device.deviceId !== requestedDevice.deviceId
+                )
+              : [];
+
+          // For authenticated workspace requests with an explicit query device, try that device
+          // first, then fall back to other active workspace devices.
+          if (authenticatedWorkspaceFallbackDevices.length > 0) {
+            devicesToTry = [requestedDevice, ...authenticatedWorkspaceFallbackDevices];
+          } else {
+            // Device was explicitly requested (query param or sticky cookie): never hop to another
+            // desktop implicitly, even on reconnect retries unless this is an anonymous published
+            // workspace request and the requested device is currently unhealthy.
+            devicesToTry = requestedDevices;
+          }
         }
       }
     }
@@ -6819,6 +7042,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             {
               stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
               remoteSessionOverride: remoteSessionHeaderOverride,
+              suppressUserAuthHeaders: isExplicitWorkspaceEmailAuthSubmission,
             }
           );
           const response = await fetch(proxyRequest);
@@ -6904,6 +7128,84 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       });
     }
 
+    if (scopeInfo?.scope === 'workspace' && isWorkspaceChatAuthRoute) {
+      const publishedWorkspaceAccess = await loadPublishedWorkspaceAccessPayload();
+      const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
+        hasApiKey: Boolean(readApiKeyFromRequest(c.req.raw)),
+        hasRemoteSession,
+        hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
+        allowSignedInUserBypass: c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD',
+        signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
+        remoteAccessAllowedEmailPatterns:
+          publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
+        companyId: trimOptionalString(publishedWorkspaceAccess?.companyId),
+      });
+      const authModeHint =
+        Array.isArray(publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns) &&
+        publishedWorkspaceAccess.remoteAccessAllowedEmailPatterns.length > 0
+          ? 'email'
+          : 'api_key';
+      const bootstrapDevicePool =
+        availableWorkspaceDevices ?? orderDevicesByHealthAndRecency(enabledDevices);
+      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(bootstrapDevicePool);
+      const now = Date.now();
+      const hasAnyHealthyBootstrapDevice = orderedBootstrapDevices.some(device =>
+        isRemoteDeviceHealthy(device, now)
+      );
+      const selectedBootstrapDevice =
+        (requestedDeviceId
+          ? orderedBootstrapDevices.find(
+              device =>
+                device.deviceId === requestedDeviceId &&
+                (!hasAnyHealthyBootstrapDevice || isRemoteDeviceHealthy(device, now))
+            )
+          : undefined) ?? selectPrimaryDevice(orderedBootstrapDevices);
+
+      let bootstrapPayload: Record<string, unknown> = buildPublicRemoteBootstrapPayload({
+        requestedDeviceId,
+        selectedDevice: selectedBootstrapDevice,
+        devices: orderedBootstrapDevices,
+        authModeHint,
+      }) as unknown as Record<string, unknown>;
+
+      if (publishedWorkspaceAccess) {
+        bootstrapPayload = {
+          ...bootstrapPayload,
+          aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccess),
+        };
+      }
+
+      bootstrapPayload = {
+        ...bootstrapPayload,
+        authenticated: fallbackAuth.authenticated,
+        requiresApiKey: fallbackAuth.requiresApiKey,
+        requiresEmail: fallbackAuth.requiresEmail,
+        authMode: fallbackAuth.authMode,
+        ...(fallbackAuth.requiresEmail
+          ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
+          : {}),
+        ...(fallbackAuth.authenticatedEmail
+          ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
+          : {}),
+        error: 'tunnel_unreachable',
+        message: 'We could not connect to any desktop device.',
+        hint: 'Ensure at least one desktop app is running with Anywhere Access enabled, then retry.',
+      };
+
+      const headers = new Headers();
+      headers.set('content-type', 'application/json; charset=UTF-8');
+      setDeviceContextCookie(
+        headers,
+        requestedDeviceId ?? selectedBootstrapDevice?.deviceId ?? null,
+        isDevCookie
+      );
+
+      return new Response(JSON.stringify(bootstrapPayload), {
+        status: fallbackAuth.authenticated ? 200 : 401,
+        headers,
+      });
+    }
+
     return respondWithError(
       c,
       {
@@ -6959,6 +7261,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       ? user
         ? await resolveWorkspaceTunnelBaseUrl(
             c,
+            requestedWorkspaceId,
             user.id,
             requestedDeviceId,
             requestedDeviceSource,
@@ -7457,6 +7760,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       target.searchParams.set('agentId', effectiveAgentIdForDesktop);
     }
     const targetUrl = target.toString();
+    const shouldRedirectWorkspaceFrameRequest =
+      scopeInfo?.scope === 'workspace' &&
+      method === 'GET' &&
+      /^\/remote-access\/workspaces\/api\/session-assets\/[^/]+\/live-streams\/frame\//.test(
+        targetForwardedPath
+      );
+    if (shouldRedirectWorkspaceFrameRequest) {
+      infoLog('[RemoteChatProxy] Redirecting workspace live-frame request to tunnel origin', {
+        targetUrl: urlForLog(targetUrl),
+      });
+      return Response.redirect(targetUrl, 302);
+    }
     const shouldRetryXaiToolOnRootAgent =
       shouldForceRootAgentForXaiWorkspaceToolExecution(url, target, requestedToolName) &&
       target.searchParams.get('agentId')?.trim().toLowerCase() !== 'root-agent';
@@ -7583,7 +7898,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         forbiddenBodyText = null;
       } else if (
         forbiddenBodyText &&
-        shouldRetryWorkspaceToolOnRootAgentAfterForbidden(url, target, response, forbiddenBodyText)
+        shouldRetryWorkspaceToolOnRootAgentAfterForbidden(target, response, forbiddenBodyText)
       ) {
         const fallbackTargetUrl = new URL(targetUrl);
         fallbackTargetUrl.searchParams.set('agentId', 'root-agent');
@@ -7593,6 +7908,23 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             requestPath: url.pathname,
             toolName: requestedToolName,
             workspaceId: fallbackTargetUrl.searchParams.get('workspaceId'),
+          }
+        );
+        await response.body?.cancel();
+        response = await executeFetch(fallbackTargetUrl.toString());
+        forbiddenBodyText = null;
+      } else if (
+        forbiddenBodyText &&
+        shouldRetryWorkspaceChatOnRootAgentAfterForbidden(target, response, forbiddenBodyText)
+      ) {
+        const fallbackTargetUrl = new URL(targetUrl);
+        fallbackTargetUrl.searchParams.set('agentId', 'root-agent');
+        console.warn(
+          '[RemoteChatProxy] Retrying workspace chat request with root-agent after public access 403',
+          {
+            requestPath: url.pathname,
+            workspaceId: fallbackTargetUrl.searchParams.get('workspaceId'),
+            sessionId: fallbackTargetUrl.searchParams.get('sessionId'),
           }
         );
         await response.body?.cancel();

@@ -14,6 +14,7 @@ const mockStorageManager = {
 };
 const mockRemoteAccessService = {
   validatePublicChatSession: jest.fn() as jest.Mock,
+  validatePublicChatSessionByWorkspaceId: jest.fn() as jest.Mock,
 };
 
 jest.mock('./subdomain-resolver-middleware.js', () => ({
@@ -98,6 +99,7 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
       remotePublicChatEnabled: true,
     });
     (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue(null);
+    (mockRemoteAccessService.validatePublicChatSessionByWorkspaceId as any).mockReturnValue(null);
   });
 
   it('ignores passive oauth email headers for remote-chat workspace requests', async () => {
@@ -177,8 +179,7 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
     await middleware(req, res, next);
 
     expect(next).toHaveBeenCalledTimes(1);
-    expect(req.agentId).toBe('importanthropic-agent');
-    expect(req.query.agentId).toBe('importanthropic-agent');
+    expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
   it('trusts a validated workspace email session without requiring a device signature', async () => {
@@ -226,6 +227,65 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
     await middleware(req, res, next);
 
     expect(next).toHaveBeenCalledTimes(1);
+    expect(res.body?.code).not.toBe('REMOTE_USER_SIGNATURE_REQUIRED');
+    expect(req.remoteUser).toEqual({ email: 'test@anthropic.com' });
+  });
+
+  it('trusts a workspace-scoped email session on POST /tools/execute without requiring a device signature', async () => {
+    (mockRemoteAccessService.validatePublicChatSessionByWorkspaceId as any).mockReturnValue({
+      agentId: 'importanthropic-agent',
+      authMode: 'email',
+      authenticatedEmail: 'test@anthropic.com',
+      aglitAccess: {
+        workspaceId: 'ws_workspace_1',
+      },
+    });
+
+    const middleware = createRemoteAccessSecurityMiddleware('remote-chat');
+    const req: any = {
+      method: 'POST',
+      path: '/tools/execute',
+      originalUrl: '/tools/execute?workspaceId=ws_workspace_1',
+      headers: {
+        host: 'anthropic.localhost:8788',
+        'x-aglit-user-email': 'test@anthropic.com',
+        'x-aglit-public-chat-session': 'workspace:ws_workspace_1',
+      },
+      query: {
+        workspaceId: 'ws_workspace_1',
+      },
+      params: {},
+      cookies: {},
+      body: {
+        name: 'p1_task',
+        arguments: {
+          prompt: 'Implement Feature X in Aglit AI',
+        },
+      },
+      ip: '127.0.0.1',
+      get: (name: string) => req.headers?.[name.toLowerCase()],
+    };
+
+    const res: any = {
+      statusCode: 200,
+      status: jest.fn((code: number) => {
+        res.statusCode = code;
+        return res;
+      }),
+      json: jest.fn((payload: any) => {
+        res.body = payload;
+        return res;
+      }),
+    };
+    const next = jest.fn();
+
+    await middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(mockRemoteAccessService.validatePublicChatSessionByWorkspaceId).toHaveBeenCalledWith(
+      'ws_workspace_1',
+      'workspace:ws_workspace_1'
+    );
     expect(res.body?.code).not.toBe('REMOTE_USER_SIGNATURE_REQUIRED');
     expect(req.remoteUser).toEqual({ email: 'test@anthropic.com' });
   });

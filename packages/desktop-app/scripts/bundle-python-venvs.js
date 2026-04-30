@@ -27,7 +27,7 @@ const { path7za } = require('7zip-bin');
 const ROOT = path.resolve(__dirname, '..');
 const VENV_BASE = path.join(ROOT, 'python-venvs');
 const BUNDLE_ROOT = path.join(ROOT, 'resources', 'python-venvs');
-const CACHE_VERSION = '4'; // Bump this to invalidate all caches (v4: fix BSD find -perm syntax)
+const CACHE_VERSION = '5'; // v5: signed macOS runtime venv archives for notarization
 const MIN_ARCHIVE_BYTES = 1024 * 1024; // Ignore obviously broken bundles (<1MB)
 const REQUIRED_VENVS = new Set(['whisper']);
 const ALLOW_STALE_VENV_ARCHIVES = process.env.AGLIT_ALLOW_STALE_VENV_ARCHIVES === '1';
@@ -690,12 +690,11 @@ async function compressVenvAsync(venvName, platform) {
     }
   }
 
-  // Runtime venv archives are downloaded and extracted outside the notarized app bundle.
-  // Re-signing every Mach-O in these archives is expensive and unnecessary by default.
-  // Opt in only when explicitly requested.
+  // On signed macOS builds these archives live inside the notarized app bundle, and Apple scans
+  // native binaries even when they are nested inside the tar.gz payload. Sign them before
+  // compression so notarization does not fail on extracted runtime artifacts.
   const requiresSigning =
     process.platform === 'darwin' &&
-    process.env.AGLIT_SIGN_RUNTIME_VENV_ARCHIVES === '1' &&
     process.env.SKIP_CODE_SIGNING !== '1' &&
     process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false';
 
@@ -725,9 +724,8 @@ async function compressVenvAsync(venvName, platform) {
   // Fix Python symlinks to use bundled Python (in the temp copy)
   fixVenvPythonSymlinks(tempVenvPath, platform);
 
-  // Sign native binaries only when explicitly requested.
   if (requiresSigning) {
-    // Sign all native binaries BEFORE compressing (required only for signed archive workflows).
+    // Sign all native binaries BEFORE compressing.
     signBinariesInVenv(tempVenvPath);
   }
 

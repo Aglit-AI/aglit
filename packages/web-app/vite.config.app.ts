@@ -7,10 +7,14 @@ import type { Plugin } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const localPublicApiTarget = process.env.PUBLIC_API_URL || 'http://localhost:8787';
+const localDesktopRuntimeTarget =
+  process.env.VITE_DESKTOP_RUNTIME_URL ||
+  `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49217'}`;
 const remoteAccessTarget =
   process.env.REMOTE_CHAT_URL ||
   process.env.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN ||
-  `http://localhost:${process.env.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'}`;
+  `http://127.0.0.1:${process.env.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'}`;
 
 function appHtmlPlugin(): Plugin {
   return {
@@ -23,8 +27,12 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/@') ||
           url.startsWith('/node_modules') ||
           url.startsWith('/api') ||
+          url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
-          url.startsWith('/remote-access') ||
+          url.startsWith('/remote-access/user') ||
+          url.startsWith('/remote-access/public') ||
+          url.startsWith('/remote-access/workspaces/api') ||
+          url.startsWith('/remote-access/assets') ||
           url.startsWith('/agents') ||
           url.startsWith('/chats') ||
           url.startsWith('/models') ||
@@ -103,20 +111,20 @@ export default defineConfig(({ mode }) => ({
       // Proxy API routes to local public-api worker (port 8787) in dev
       // Set PUBLIC_API_URL env var to override (e.g., https://app.aglit.ai for prod testing)
       '/api': {
-        target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         // Rewrite cookie domain from localhost:8787 to localhost:6173 for session cookies
         cookieDomainRewrite: { '*': '' },
       },
       '/auth': {
-        target: process.env.PUBLIC_API_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
       '/remote-access/user/api/session/sync': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
@@ -130,6 +138,22 @@ export default defineConfig(({ mode }) => ({
           'x-forwarded-host': 'localhost:8788',
           'x-original-host': 'localhost:8788',
         },
+      },
+      '^/devices/[^/]+/workspaces/[^/]+/(assets/.*|favicon\\.png|logo-icon\\.png|aglit-splash-screen\\.mp4)$':
+        {
+          target: localDesktopRuntimeTarget,
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+          cookieDomainRewrite: { '*': '' },
+          rewrite: path => path.replace(/^\/devices\/[^/]+\/workspaces\/[^/]+\//, '/'),
+        },
+      '/devices': {
+        target: localDesktopRuntimeTarget,
+        changeOrigin: true,
+        secure: false,
+        ws: true,
+        cookieDomainRewrite: { '*': '' },
       },
       // Proxy remote-access routes for Anywhere Access chat
       // Set REMOTE_CHAT_URL env var to override
@@ -148,23 +172,30 @@ export default defineConfig(({ mode }) => ({
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
-      '/remote-access/workspaces': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+      '/remote-access/workspaces/api': {
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
+      '/remote-access/assets': {
+        target: localDesktopRuntimeTarget,
+        changeOrigin: true,
+        secure: false,
+        cookieDomainRewrite: { '*': '' },
+        rewrite: path => path.replace(/^\/remote-access\/assets/, '/assets'),
+      },
       // Proxy /agents/* to worker - matches production behavior where worker serves chat pages directly
       '/agents': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
       // Proxy /chats/* to worker for chat API calls
       '/chats': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
         cookieDomainRewrite: { '*': '' },
@@ -172,7 +203,7 @@ export default defineConfig(({ mode }) => ({
       // Proxy /models/* to worker for avatar FBX animations
       // The worker proxies these to the desktop app's Vite server
       '/models': {
-        target: process.env.REMOTE_CHAT_URL || 'http://localhost:8787',
+        target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
       },
@@ -183,6 +214,10 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     extensions: ['.ts', '.tsx', '.mjs', '.js', '.mts', '.jsx', '.json'],
     alias: {
+      'micromark-util-symbol$': resolve(
+        __dirname,
+        '../../node_modules/micromark-util-symbol/lib/default.js'
+      ),
       '@': '/src',
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
       '@aglit-ai/types/generated/public-api-types': resolve(
@@ -217,7 +252,12 @@ export default defineConfig(({ mode }) => ({
     }),
   },
   optimizeDeps: {
-    exclude: ['@aglit-ai/types', '@aglit-ai/public-api-client'],
+    exclude: [
+      '@aglit-ai/types',
+      '@aglit-ai/public-api-client',
+      'micromark-factory-title',
+      'micromark-util-symbol',
+    ],
     force: true, // Always re-optimize deps to prevent stale cache issues
   },
 }));

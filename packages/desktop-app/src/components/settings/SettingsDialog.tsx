@@ -160,6 +160,14 @@ type CompanyOverviewResponse = {
   roles?: CompanyMembershipRow[];
 };
 
+type RemoteUserAccessStatusResponse = {
+  success?: boolean;
+  error?: string;
+  status?: {
+    deviceId?: string;
+  };
+};
+
 type SpoofStatusResponse = {
   success?: boolean;
   active?: boolean;
@@ -344,6 +352,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Local state
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+  const [remoteAccessDeviceId, setRemoteAccessDeviceId] = useState('');
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [systemBugReports, setSystemBugReports] = useState<SystemBugReportRow[]>([]);
   const [systemBugLoading, setSystemBugLoading] = useState(false);
@@ -1708,6 +1717,37 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   }, [checkAuth, fetchCompanyOverview, refreshSpoofStatus, selectedCompanyId, settingsTab]);
 
+  useEffect(() => {
+    if (!isOpen || !user || !developerModeEnabled) {
+      setRemoteAccessDeviceId('');
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await typedApi.call<RemoteUserAccessStatusResponse>({
+          method: 'GET',
+          path: '/system/remote-user-access',
+        });
+        if (cancelled) {
+          return;
+        }
+        const deviceId =
+          response?.success && typeof response.status?.deviceId === 'string'
+            ? response.status.deviceId.trim()
+            : '';
+        setRemoteAccessDeviceId(deviceId);
+      } catch {
+        if (!cancelled) {
+          setRemoteAccessDeviceId('');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [developerModeEnabled, isOpen, user]);
+
   const submitJoinRequest = useCallback(
     async (params: {
       scopeType: 'organization' | 'team';
@@ -1982,6 +2022,12 @@ export const SettingsDialog = memo(function SettingsDialog({
                     ? t('settingsDialog.subscriptionPlan', { plan: subscriptionPlanLabel })
                     : t('settingsDialog.signInToManage')}
                 </p>
+                {user && developerModeEnabled ? (
+                  <p className="text-[11px] text-slate-500">
+                    {user.email}
+                    {remoteAccessDeviceId ? ` · Device ID: ${remoteAccessDeviceId}` : ''}
+                  </p>
+                ) : null}
               </div>
             </div>
             <div className="mt-5 flex items-center gap-2">

@@ -988,13 +988,22 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       } else if (requiredType === 'public-chat' || requiredType === 'user-chat') {
         const hasPublicChat = agent?.remotePublicChatEnabled === true;
+        const publicChatSessionId = extractPublicChatSessionId(req);
+        const workspaceScopedPublicChatSession =
+          typeof publicChatSessionId === 'string' &&
+          publicChatSessionId.startsWith('workspace:') &&
+          publicChatSessionId.length > 'workspace:'.length;
+        const hasWorkspaceScopedContext =
+          Boolean(requestedWorkspaceId) || workspaceScopedPublicChatSession;
         const allowDemoPublicChatBypass = requiredType === 'public-chat' && usedDemoAgentFallback;
         const normalizedRequestPath = typeof req.path === 'string' ? req.path.trim() : '';
         const isWorkspaceBootstrapRoute =
           normalizedRequestPath === '/chats/init' ||
           normalizedRequestPath === '/init' ||
+          normalizedRequestPath === '/chats' ||
           normalizedRequestPath === '/chats/stream' ||
-          normalizedRequestPath === '/tools/execute';
+          normalizedRequestPath === '/tools/execute' ||
+          /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedRequestPath);
         const explicitWorkspaceAgentOverride =
           Boolean(requestedWorkspaceId) &&
           Boolean(resolvedWorkspaceAgentId) &&
@@ -1011,47 +1020,54 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           (explicitQueryAgentId === DEMO_AGENT_ID || explicitParamAgentId === DEMO_AGENT_ID);
         const allowWorkspaceScopedPublicChatBypass =
           requiredType === 'public-chat' &&
-          Boolean(requestedWorkspaceId) &&
+          hasWorkspaceScopedContext &&
           (resolvedWorkspaceScopedAgent ||
             (!explicitQueryAgentId && !explicitParamAgentId) ||
             explicitWorkspaceAgentOverride ||
             isWorkspaceScopedRootAgentOverride);
         let hasUserChat = false;
+        const remoteUserEmail = extractRemoteUserEmail(req);
 
-        // For user-chat, check the system-level enableAnywhereAccess setting
-        // But allow OAuth-authenticated requests from Cloudflare Worker through
-        if (requiredType === 'user-chat') {
-          const remoteUserEmail = extractRemoteUserEmail(req);
-          if (remoteUserEmail) {
-            // Check if this is an OAuth-authenticated request from the Cloudflare Worker
-            const cloudflareEmail =
-              (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-              (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-            const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+        // Anywhere Access is a device/user-level capability. Once the request is
+        // authenticated as a real user context, workspace-scoped routes should not
+        // also require per-agent remotePublicChatEnabled flags.
+        if (remoteUserEmail) {
+          const cloudflareEmail =
+            (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+            (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+          const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
 
-            if (cloudflareEmail && (authMode === 'oauth' || authMode === 'oauth-token')) {
-              // OAuth-authenticated users are always allowed for user-chat
-              hasUserChat = true;
-            } else {
-              try {
-                const systemSettingsService = container.resolve(SystemSettingsService);
-                hasUserChat = await systemSettingsService.isAnywhereAccessEnabled();
-              } catch (lookupError) {
-                console.warn(
-                  `⚠️ [RemoteAccessSec] [${requestId}] Failed to check system anywhere access for ${remoteUserEmail}:`,
-                  lookupError
-                );
-              }
+          if (
+            (cloudflareEmail &&
+              (authMode === 'oauth' || authMode === 'oauth-token' || authMode === 'api_key')) ||
+            authMode === 'api_key'
+          ) {
+            hasUserChat = true;
+          } else {
+            try {
+              const systemSettingsService = container.resolve(SystemSettingsService);
+              hasUserChat = await systemSettingsService.isAnywhereAccessEnabled();
+            } catch (lookupError) {
+              console.warn(
+                `⚠️ [RemoteAccessSec] [${requestId}] Failed to check system anywhere access for ${remoteUserEmail}:`,
+                lookupError
+              );
             }
           }
         }
+
+        const allowWorkspaceAnywhereAccessBypass =
+          requiredType === 'public-chat' && hasWorkspaceScopedContext && hasUserChat;
 
         let message = 'Remote chat access is not enabled for this agent';
         let code = 'REMOTE_CHAT_DISABLED';
 
         if (requiredType === 'public-chat') {
           isAuthorized =
-            hasPublicChat || allowDemoPublicChatBypass || allowWorkspaceScopedPublicChatBypass;
+            hasPublicChat ||
+            allowDemoPublicChatBypass ||
+            allowWorkspaceScopedPublicChatBypass ||
+            allowWorkspaceAnywhereAccessBypass;
           message = 'Remote public chat access is not enabled for this agent';
           code = 'REMOTE_PUBLIC_CHAT_DISABLED';
         } else if (requiredType === 'user-chat') {
@@ -1064,7 +1080,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
         if (!isAuthorized) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, demoFallback=${allowDemoPublicChatBypass}, workspaceScopedResolved=${resolvedWorkspaceScopedAgent}, workspaceScopedFallback=${allowWorkspaceScopedPublicChatBypass}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
+            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, demoFallback=${allowDemoPublicChatBypass}, workspaceScopedResolved=${resolvedWorkspaceScopedAgent}, workspaceScopedFallback=${allowWorkspaceScopedPublicChatBypass}, workspaceAnywhereAccess=${allowWorkspaceAnywhereAccessBypass}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
           );
           return res.status(403).json({
             error: 'Forbidden',
@@ -1086,9 +1102,27 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           : null;
       const publicChatSession =
         mode === 'remote-chat' && publicChatSessionAgentId && publicChatSessionId
-          ? container
-              .resolve(RemoteAccessService)
-              .validatePublicChatSession(publicChatSessionAgentId, publicChatSessionId)
+          ? (() => {
+              const remoteAccessService = container.resolve(RemoteAccessService);
+              const directSession = remoteAccessService.validatePublicChatSession(
+                publicChatSessionAgentId,
+                publicChatSessionId
+              );
+              if (directSession) {
+                return directSession;
+              }
+              if (!requestedWorkspaceId) {
+                return null;
+              }
+              const workspaceSession = remoteAccessService.validatePublicChatSessionByWorkspaceId(
+                requestedWorkspaceId,
+                publicChatSessionId
+              );
+              if (workspaceSession?.agentId) {
+                req.agentId = workspaceSession.agentId;
+              }
+              return workspaceSession;
+            })()
           : null;
       const sigInfo = getSignatureInfo(req);
 
@@ -1190,34 +1224,57 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               authMode,
             });
             if (!workerIdentityVerification.ok) {
-              const status =
-                workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
-                  ? 503
-                  : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
-                      workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
-                    ? 401
-                    : 403;
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid worker identity for ${cloudflareEmail}: ${workerIdentityVerification.message}`
-              );
-              return res.status(status).json({
-                error: status === 503 ? 'Service Unavailable' : 'Unauthorized',
-                message: workerIdentityVerification.message,
-                code: workerIdentityVerification.code,
-              });
+              const allowDevWorkerIdentityBypass =
+                workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING' &&
+                (process.env.AGLIT_RUNTIME_MODE === 'development' ||
+                  process.env.NODE_ENV === 'development');
+              if (allowDevWorkerIdentityBypass) {
+                console.warn(
+                  `⚠️ [RemoteAccessSec] [${requestId}] Missing worker identity public key in development runtime; trusting Cloudflare OAuth headers for ${cloudflareEmail}`
+                );
+                req.remoteUser = {
+                  email: cloudflareEmail,
+                  id:
+                    (req.headers['x-aglit-user-id'] as string | undefined) ||
+                    `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
+                };
+                (req.headers as Record<string, unknown>)['x-aglit-user-email'] = cloudflareEmail;
+                authenticatedViaOAuth = true;
+              } else {
+                const status =
+                  workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+                    ? 503
+                    : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
+                        workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
+                      ? 401
+                      : 403;
+                console.warn(
+                  `🚫 [RemoteAccessSec] [${requestId}] Invalid worker identity for ${cloudflareEmail}: ${workerIdentityVerification.message}`
+                );
+                return res.status(status).json({
+                  error: status === 503 ? 'Service Unavailable' : 'Unauthorized',
+                  message: workerIdentityVerification.message,
+                  code: workerIdentityVerification.code,
+                });
+              }
             }
-
-            req.remoteUser = {
-              email: cloudflareEmail,
-              id:
-                (req.headers['x-aglit-user-id'] as string | undefined) ||
-                `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
-            };
-            (req.headers as Record<string, unknown>)['x-aglit-user-email'] = cloudflareEmail;
-            authenticatedViaOAuth = true;
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
-            );
+            if (authenticatedViaOAuth) {
+              console.log(
+                `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
+              );
+            } else {
+              req.remoteUser = {
+                email: cloudflareEmail,
+                id:
+                  (req.headers['x-aglit-user-id'] as string | undefined) ||
+                  `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
+              };
+              (req.headers as Record<string, unknown>)['x-aglit-user-email'] = cloudflareEmail;
+              authenticatedViaOAuth = true;
+              console.log(
+                `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
+              );
+            }
           } else if (token) {
             const verifiedUser = preverifiedRemoteUser ?? (await verifyGoogleAccessToken(token));
             if (!verifiedUser) {

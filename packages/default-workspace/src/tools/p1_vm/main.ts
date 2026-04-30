@@ -1,10 +1,13 @@
 #!/usr/bin/env -S npx ts-node
-import { execFile } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 type VmAction = 'create' | 'stop' | 'delete' | 'sleep' | 'wakeup' | 'run_terminal';
 type VmOsType = 'windows' | 'linux' | 'macos';
-type VmProviderId = 'windows-hyperv';
+type VmProviderId = 'windows-hyperv' | 'macos-tart';
 
 type VmToolInput = {
   action: VmAction;
@@ -50,6 +53,9 @@ type VmToolOutput = {
 type RequiredVmNameInput = VmToolInput & { vmName: string };
 type RequiredCreateInput = RequiredVmNameInput & {
   sourceImagePath: string;
+};
+type RequiredWindowsCreateInput = RequiredCreateInput & {
+  sourceImagePath: string;
   imageStoreDir: string;
   differencingDiskPath: string;
   memoryStartupBytes: number;
@@ -83,6 +89,8 @@ type VmProvider = {
 
 const execFileAsync = promisify(execFile);
 const POWERSHELL = 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+const TART = 'tart';
+const TART_VM_DIR = path.join(homedir(), '.tart', 'vms');
 const DEFAULT_IMAGE_STORE_DIR = 'C:\\Users\\Allen\\Projects\\aglit-windows-images';
 const DEFAULT_SWITCH_NAME = 'Default Switch';
 const DEFAULT_MEMORY_STARTUP_BYTES = 8 * 1024 * 1024 * 1024;
@@ -159,13 +167,20 @@ const requireCreateInput = (input: VmToolInput): RequiredCreateInput => {
   if (!withName.sourceImagePath) {
     throw new Error('sourceImagePath is required for create.');
   }
+  return {
+    ...withName,
+    sourceImagePath: withName.sourceImagePath,
+  };
+};
+
+const requireWindowsCreateInput = (input: RequiredCreateInput): RequiredWindowsCreateInput => {
+  const withName = input;
   const imageStoreDir = withName.imageStoreDir || DEFAULT_IMAGE_STORE_DIR;
   const differencingDiskPath =
     withName.differencingDiskPath || `${imageStoreDir}\\${withName.vmName}.vhdx`;
 
   return {
     ...withName,
-    sourceImagePath: withName.sourceImagePath,
     imageStoreDir,
     differencingDiskPath,
     memoryStartupBytes: withName.memoryStartupBytes ?? DEFAULT_MEMORY_STARTUP_BYTES,
@@ -198,6 +213,72 @@ const requireRunTerminalInput = (input: VmToolInput): RequiredRunTerminalInput =
   };
 };
 
+const sleep = async (ms: number): Promise<void> =>
+  new Promise(resolve => {
+    setTimeout(resolve, ms);
+  });
+
+type SpawnResult = {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+};
+
+const spawnAndCapture = async (
+  command: string,
+  args: string[],
+  timeoutMs?: number
+): Promise<SpawnResult> =>
+  await new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let timedOut = false;
+    let timeoutHandle: NodeJS.Timeout | undefined;
+
+    if (timeoutMs && timeoutMs > 0) {
+      timeoutHandle = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGKILL');
+      }, timeoutMs);
+    }
+
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    child.stderr.on('data', (chunk: Buffer | string) => {
+      stderrChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    child.on('error', error => {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+      reject(error);
+    });
+    child.on('close', exitCode => {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8').trim();
+      const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+
+      if (timedOut) {
+        reject(new Error(`Command timed out after ${timeoutMs}ms.`));
+        return;
+      }
+
+      resolve({
+        stdout,
+        stderr,
+        exitCode: typeof exitCode === 'number' ? exitCode : 1,
+      });
+    });
+  });
+
 const runPsJson = async (script: string, timeoutMs?: number): Promise<VmToolOutput> => {
   const { stdout, stderr } = await execFileAsync(
     POWERSHELL,
@@ -217,7 +298,94 @@ const runPsJson = async (script: string, timeoutMs?: number): Promise<VmToolOutp
   return JSON.parse(stdout.trim()) as VmToolOutput;
 };
 
+const runTart = async (args: string[]): Promise<string> => {
+  const { stdout, stderr } = await execFileAsync(TART, args, {
+    maxBuffer: 8 * 1024 * 1024,
+  });
+
+  if (stderr && stderr.trim().length > 0) {
+    throw new Error(stderr.trim());
+  }
+
+  return stdout.trim();
+};
+
+type TartVmInfo = {
+  Disk?: number;
+  DiskFormat?: string;
+  Display?: string;
+  Memory?: number;
+  OS?: string;
+  Running?: boolean;
+  Size?: string | number;
+  State?: string;
+};
+
+const getTartVmInfo = async (vmName: string): Promise<TartVmInfo> => {
+  const stdout = await runTart(['get', vmName, '--format', 'json']);
+  return JSON.parse(stdout) as TartVmInfo;
+};
+
+const getTartDiskPath = async (vmName: string): Promise<string | undefined> => {
+  try {
+    return await realpath(path.join(TART_VM_DIR, vmName));
+  } catch {
+    return undefined;
+  }
+};
+
+const buildTartOutput = async (
+  action: VmAction,
+  vmName: string,
+  message: string,
+  info?: TartVmInfo,
+  overrides?: Partial<VmToolOutput>
+): Promise<VmToolOutput> => {
+  const resolvedInfo = info ?? (await getTartVmInfo(vmName));
+  const diskPath = overrides?.diskPath ?? (await getTartDiskPath(vmName));
+  return {
+    success: true,
+    action,
+    osType: 'macos',
+    provider: 'macos-tart',
+    platform: process.platform,
+    vmName,
+    state: overrides?.state ?? resolvedInfo.State ?? (resolvedInfo.Running ? 'running' : 'stopped'),
+    status: overrides?.status ?? (resolvedInfo.Running ? 'Running' : resolvedInfo.State),
+    diskPath,
+    message,
+  };
+};
+
+const waitForTartState = async (
+  vmName: string,
+  matcher: (info: TartVmInfo) => boolean,
+  timeoutMs = 30_000
+): Promise<TartVmInfo> => {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      const info = await getTartVmInfo(vmName);
+      if (matcher(info)) {
+        return info;
+      }
+    } catch (error) {
+      if (Date.now() - startedAt >= timeoutMs) {
+        throw error;
+      }
+    }
+    await sleep(1_000);
+  }
+
+  throw new Error(`Timed out waiting for Tart VM "${vmName}" state transition.`);
+};
+
 const createWindowsHyperVVm = async (input: RequiredCreateInput): Promise<VmToolOutput> =>
+  createWindowsHyperVVmFromResolvedInput(requireWindowsCreateInput(input));
+
+const createWindowsHyperVVmFromResolvedInput = async (
+  input: RequiredWindowsCreateInput
+): Promise<VmToolOutput> =>
   runPsJson(`
 $vmName='${escapePs(input.vmName)}'
 $sourceImagePath='${escapePs(input.sourceImagePath)}'
@@ -377,6 +545,108 @@ $result | ConvertTo-Json -Depth 6 -Compress
   );
 };
 
+const createMacosTartVm = async (input: RequiredCreateInput): Promise<VmToolOutput> => {
+  await runTart(['clone', input.sourceImagePath, input.vmName]);
+  return buildTartOutput('create', input.vmName, 'VM cloned from Tart source image.');
+};
+
+const stopMacosTartVm = async (input: RequiredVmNameInput): Promise<VmToolOutput> => {
+  await runTart(['stop', input.vmName]);
+  const info = await waitForTartState(input.vmName, vm => vm.Running === false);
+  return buildTartOutput('stop', input.vmName, 'VM stopped.', info);
+};
+
+const deleteMacosTartVm = async (
+  input: RequiredVmNameInput & { deleteDisks: boolean }
+): Promise<VmToolOutput> => {
+  const diskPath = await getTartDiskPath(input.vmName);
+  await runTart(['delete', input.vmName]);
+  return {
+    success: true,
+    action: 'delete',
+    osType: 'macos',
+    provider: 'macos-tart',
+    platform: process.platform,
+    vmName: input.vmName,
+    state: 'Deleted',
+    status: input.deleteDisks ? 'DeletedWithDisks' : 'Deleted',
+    diskPath,
+    message: 'VM deleted.',
+  };
+};
+
+const sleepMacosTartVm = async (input: RequiredVmNameInput): Promise<VmToolOutput> => {
+  await runTart(['suspend', input.vmName]);
+  const info = await waitForTartState(
+    input.vmName,
+    vm => typeof vm.State === 'string' && vm.State.toLowerCase() === 'suspended'
+  );
+  return buildTartOutput('sleep', input.vmName, 'VM suspended.', info, { status: 'Suspended' });
+};
+
+const wakeMacosTartVm = async (input: RequiredVmNameInput): Promise<VmToolOutput> => {
+  const child = spawn(TART, ['run', '--no-graphics', '--suspendable', input.vmName], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+  const info = await waitForTartState(input.vmName, vm => vm.Running === true);
+  return buildTartOutput('wakeup', input.vmName, 'VM started.', info);
+};
+
+const runMacosTartTerminal = async (_input: RequiredRunTerminalInput): Promise<VmToolOutput> => {
+  const metadataCommand =
+    'printf \'__AGLIT_REMOTE_USER__%s\\n\' "$(whoami)"; ' +
+    'printf \'__AGLIT_REMOTE_HOST__%s\\n\' "$(scutil --get ComputerName 2>/dev/null || hostname)"; ' +
+    "if id -Gn \"$(whoami)\" 2>/dev/null | tr ' ' '\\n' | grep -qx admin; then printf '__AGLIT_REMOTE_IS_ADMIN__true\\n'; else printf '__AGLIT_REMOTE_IS_ADMIN__false\\n'; fi";
+  const shellCommand = `${_input.command}; __aglit_exit_code=$?; ${metadataCommand}; exit $__aglit_exit_code`;
+  const result = await spawnAndCapture(
+    TART,
+    ['exec', _input.vmName, '/bin/sh', '-lc', shellCommand],
+    _input.timeoutMs
+  );
+
+  const stdoutLines = result.stdout.length > 0 ? result.stdout.split('\n') : [];
+  let remoteUserName: string | null = null;
+  let remoteComputerName: string | null = null;
+  let remoteIsAdmin: boolean | null = null;
+  const filteredStdoutLines: string[] = [];
+
+  for (const line of stdoutLines) {
+    if (line.startsWith('__AGLIT_REMOTE_USER__')) {
+      remoteUserName = line.slice('__AGLIT_REMOTE_USER__'.length).trim() || null;
+      continue;
+    }
+    if (line.startsWith('__AGLIT_REMOTE_HOST__')) {
+      remoteComputerName = line.slice('__AGLIT_REMOTE_HOST__'.length).trim() || null;
+      continue;
+    }
+    if (line.startsWith('__AGLIT_REMOTE_IS_ADMIN__')) {
+      remoteIsAdmin = line.slice('__AGLIT_REMOTE_IS_ADMIN__'.length).trim() === 'true';
+      continue;
+    }
+    filteredStdoutLines.push(line);
+  }
+
+  const success = result.exitCode === 0;
+  return {
+    success,
+    action: 'run_terminal',
+    osType: 'macos',
+    provider: 'macos-tart',
+    platform: process.platform,
+    vmName: _input.vmName,
+    stdout: filteredStdoutLines.join('\n').trim(),
+    stderr: result.stderr,
+    exitCode: result.exitCode,
+    remoteComputerName,
+    remoteUserName,
+    remoteIsAdmin,
+    message: success ? 'VM terminal command completed.' : 'Remote terminal command failed.',
+    error: success ? undefined : 'Remote terminal command failed.',
+  };
+};
+
 const WINDOWS_HYPERV_PROVIDER: VmProvider = {
   id: 'windows-hyperv',
   osType: 'windows',
@@ -388,8 +658,20 @@ const WINDOWS_HYPERV_PROVIDER: VmProvider = {
   runTerminal: runWindowsHyperVTerminal,
 };
 
+const MACOS_TART_PROVIDER: VmProvider = {
+  id: 'macos-tart',
+  osType: 'macos',
+  create: createMacosTartVm,
+  stop: stopMacosTartVm,
+  delete: deleteMacosTartVm,
+  sleep: sleepMacosTartVm,
+  wakeup: wakeMacosTartVm,
+  runTerminal: runMacosTartTerminal,
+};
+
 const PROVIDERS: Record<VmProviderId, VmProvider> = {
   'windows-hyperv': WINDOWS_HYPERV_PROVIDER,
+  'macos-tart': MACOS_TART_PROVIDER,
 };
 
 const resolveProvider = (input: VmToolInput): ResolvedVmContext => {
@@ -408,8 +690,9 @@ const resolveProvider = (input: VmToolInput): ResolvedVmContext => {
   switch (osType) {
     case 'windows':
       return { osType, providerId: WINDOWS_HYPERV_PROVIDER.id, provider: WINDOWS_HYPERV_PROVIDER };
-    case 'linux':
     case 'macos':
+      return { osType, providerId: MACOS_TART_PROVIDER.id, provider: MACOS_TART_PROVIDER };
+    case 'linux':
       throw new Error(`No VM provider is implemented yet for osType "${osType}".`);
     default:
       throw new Error(`Unsupported osType "${String(osType)}".`);

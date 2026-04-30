@@ -129,6 +129,55 @@ export const shouldIgnoreLocationPublicChatSessionId = (): boolean => {
   }
 };
 
+export interface ResolvedPublicAuthContext {
+  publicChatSessionId: string | null;
+  sessionOwnerToken: string | null;
+  auditToken: string | null;
+}
+
+export const getLocationPublicChatSessionId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    if (shouldIgnoreLocationPublicChatSessionId()) {
+      return null;
+    }
+    const params = new URLSearchParams(window.location.search);
+    return (
+      sanitizeToken(params.get('publicChatSessionId')) ??
+      sanitizeToken(params.get('public_chat_session_id'))
+    );
+  } catch {
+    return null;
+  }
+};
+
+export const getLocationSessionOwnerToken = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    return sanitizeToken(new URLSearchParams(window.location.search).get('sessionOwnerToken'));
+  } catch {
+    return null;
+  }
+};
+
+export const getLocationAuditToken = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    return sanitizeToken(new URLSearchParams(window.location.search).get('auditToken'));
+  } catch {
+    return null;
+  }
+};
+
 export const readMetaContent = (name: string): string | null => {
   if (typeof document === 'undefined') {
     return null;
@@ -198,6 +247,17 @@ const getScopedPublicChatAuthSessionStorageKey = (scope?: string | null): string
     return null;
   }
   return `${PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX}${normalizedScope}`;
+};
+
+const normalizePublicChatAuthSessionForScope = (
+  sessionId: string | null | undefined
+): string | null => {
+  const normalizedSessionId = sanitizeToken(sessionId);
+  if (!normalizedSessionId) {
+    return null;
+  }
+
+  return normalizedSessionId;
 };
 
 const getRemoteWorkspaceDeviceStorageScope = (): string | null => {
@@ -369,36 +429,76 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
     return;
   }
 
-  if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
-    const trimmed = sessionId.trim();
-    const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
+  const syncLocationSessionId = (nextSessionId: string | null): void => {
+    try {
+      const pathname =
+        typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+      if (!isRemoteWorkspacePagePath(pathname) && !isRemotePublicChatPagePath(pathname)) {
+        return;
+      }
+
+      const url = new URL(window.location.href);
+      const currentSessionId =
+        sanitizeToken(url.searchParams.get('publicChatSessionId')) ??
+        sanitizeToken(url.searchParams.get('public_chat_session_id'));
+
+      if (nextSessionId) {
+        if (currentSessionId === nextSessionId) {
+          return;
+        }
+        url.searchParams.set('publicChatSessionId', nextSessionId);
+        url.searchParams.delete('public_chat_session_id');
+      } else if (currentSessionId) {
+        url.searchParams.delete('publicChatSessionId');
+        url.searchParams.delete('public_chat_session_id');
+      } else {
+        return;
+      }
+
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // Ignore URL sync failures and preserve auth state in storage.
+    }
+  };
+
+  const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
+  const normalizedSessionId = normalizePublicChatAuthSessionForScope(sessionId);
+  if (normalizedSessionId) {
     if (scopedStorageKey) {
       const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
         string,
         string
       >;
-      sessionMap[scopedStorageKey] = trimmed;
+      sessionMap[scopedStorageKey] = normalizedSessionId;
     } else {
-      (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = trimmed;
+      (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = normalizedSessionId;
     }
     try {
       if (scopedStorageKey) {
-        window.localStorage.setItem(scopedStorageKey, trimmed);
+        window.localStorage.setItem(scopedStorageKey, normalizedSessionId);
       } else {
-        window.localStorage.setItem(PUBLIC_CHAT_AUTH_SESSION_KEY, trimmed);
+        window.localStorage.setItem(PUBLIC_CHAT_AUTH_SESSION_KEY, normalizedSessionId);
       }
     } catch (error) {
       console.warn('⚠️ Failed to persist public chat auth session ID:', error);
     }
+    syncLocationSessionId(normalizedSessionId);
     return;
   }
 
+  syncLocationSessionId(null);
   clearPublicChatAuthSessionId();
 };
 
 export const getPublicChatAuthSessionId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
+  }
+
+  const cookieSessionId = readCookieValue('aglit_public_chat_session');
+  if (cookieSessionId) {
+    setPublicChatAuthSessionId(cookieSessionId);
+    return cookieSessionId;
   }
 
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
@@ -441,20 +541,11 @@ export const getPublicChatAuthSessionId = (): string | null => {
     console.warn('⚠️ Failed to read public chat auth session ID from storage:', error);
   }
 
-  try {
-    if (shouldIgnoreLocationPublicChatSessionId()) {
-      return null;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const querySessionId =
-      sanitizeToken(params.get('publicChatSessionId')) ??
-      sanitizeToken(params.get('public_chat_session_id'));
-    if (querySessionId) {
-      setPublicChatAuthSessionId(querySessionId);
-      return querySessionId;
-    }
-  } catch {
-    /* ignore */
+  const querySessionId = getLocationPublicChatSessionId();
+  if (querySessionId) {
+    const normalizedQuerySessionId = normalizePublicChatAuthSessionForScope(querySessionId);
+    setPublicChatAuthSessionId(normalizedQuerySessionId);
+    return normalizedQuerySessionId;
   }
 
   return null;
@@ -624,18 +715,32 @@ export const getPublicChatSessionOwnerToken = (sessionId: string): string | null
     console.warn('⚠️ Failed to read public chat owner token from storage:', error);
   }
 
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const queryToken = sanitizeToken(params.get('sessionOwnerToken'));
-    if (queryToken) {
-      setPublicChatSessionOwnerToken(trimmedSessionId, queryToken);
-      return queryToken;
-    }
-  } catch {
-    /* ignore */
+  const queryToken = getLocationSessionOwnerToken();
+  if (queryToken) {
+    setPublicChatSessionOwnerToken(trimmedSessionId, queryToken);
+    return queryToken;
   }
 
   return null;
+};
+
+export const getResolvedPublicAuthContext = (
+  requestedSessionId?: string | null
+): ResolvedPublicAuthContext => {
+  const normalizedRequestedSessionId = sanitizeToken(requestedSessionId);
+  const resolvedSessionId =
+    normalizedRequestedSessionId ||
+    (typeof window !== 'undefined'
+      ? sanitizeToken(new URLSearchParams(window.location.search).get('sessionId'))
+      : null);
+
+  return {
+    publicChatSessionId: getPublicChatAuthSessionId() || getLocationPublicChatSessionId(),
+    sessionOwnerToken:
+      getLocationSessionOwnerToken() ||
+      (resolvedSessionId ? getPublicChatSessionOwnerToken(resolvedSessionId) : null),
+    auditToken: getLocationAuditToken(),
+  };
 };
 
 export const clearPublicChatSessionOwnerToken = (sessionId: string): void => {

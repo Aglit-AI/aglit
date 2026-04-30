@@ -88,7 +88,7 @@ export const P1_VM_TOOL: CustomToolRecordDef = {
     normalizedName: 'p1_vm',
     displayName: 'VM Manager',
     description:
-      'Manage local virtual machines through a provider interface. The current implementation targets Windows Hyper-V and supports lifecycle actions plus guest terminal execution.',
+      'Manage local virtual machines through a provider interface. The current implementation supports Windows Hyper-V lifecycle actions plus guest terminal execution, and macOS Tart lifecycle actions.',
     categories: ['System', 'Virtualization'],
     inputSchema: {
       type: 'object',
@@ -105,7 +105,7 @@ export const P1_VM_TOOL: CustomToolRecordDef = {
         },
         provider: {
           type: 'string',
-          enum: ['windows-hyperv'],
+          enum: ['windows-hyperv', 'macos-tart'],
         },
         vmName: { type: 'string' },
         sourceImagePath: { type: 'string' },

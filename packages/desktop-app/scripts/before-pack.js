@@ -44,17 +44,34 @@ module.exports = async function beforePack(context) {
     if (!fs.existsSync(syncScript)) {
       throw new Error(`sync-action-tools script missing at ${syncScript}`);
     }
-    const result = spawnSync('node', ['--experimental-strip-types', syncScript], {
-      cwd: projectRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    if (result.status !== 0) {
-      throw new Error(
-        `sync-action-tools failed (code=${result.status}).\n` +
-          `${(result.stdout || '').trim()}\n` +
-          `${(result.stderr || '').trim()}`
-      );
+    const maxAttempts = Number(process.env.AGLIT_SYNC_ACTION_TOOLS_RETRIES || '3');
+    let lastError = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const result = spawnSync('node', ['--experimental-strip-types', syncScript], {
+        cwd: projectRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      if (result.status === 0) {
+        lastError = null;
+        break;
+      }
+
+      const details =
+        `sync-action-tools failed (attempt ${attempt}/${maxAttempts}, code=${result.status}).\n` +
+        `${(result.stdout || '').trim()}\n` +
+        `${(result.stderr || '').trim()}`;
+      lastError = new Error(details);
+
+      if (attempt < maxAttempts) {
+        const delayMs = 5000 * attempt;
+        warn(`⚠️  ${details}`);
+        warn(`↻ Retrying sync-action-tools in ${Math.round(delayMs / 1000)}s...`);
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+    if (lastError) {
+      throw lastError;
     }
     endTimer('sync action tools');
   } catch (error) {

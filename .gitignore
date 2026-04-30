@@ -85,6 +85,9 @@ scripts/tmp_*.mjs
 # Local dev session lock files
 .dev-locks/
 /.dev-locks/*.lock.json
+.deploy-locks/
+.artifacts/
+tmp_*.png
 # Occasionally a stray template-expansion artifact ends up at repo root.
 *normalized.code*
 remote-access-scoped-chat-router.js

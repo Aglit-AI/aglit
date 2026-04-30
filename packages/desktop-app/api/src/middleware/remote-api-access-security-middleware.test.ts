@@ -12,6 +12,9 @@ const mockValidateAgentOrAglitApiKey = jest.fn() as jest.Mock;
 const mockStorageManager = {
   get: jest.fn() as jest.Mock,
 };
+const mockSystemSettingsService = {
+  isAnywhereAccessEnabled: jest.fn() as jest.Mock,
+};
 const mockRemoteAccessService = {
   validatePublicChatSession: jest.fn(() => null) as unknown as jest.Mock,
 };
@@ -59,6 +62,9 @@ jest.mock('tsyringe', () => ({
       }
       if (token?.name === 'StorageManager' || token === 'StorageManager') {
         return mockStorageManager;
+      }
+      if (token?.name === 'SystemSettingsService' || token === 'SystemSettingsService') {
+        return mockSystemSettingsService;
       }
       return {};
     }),
@@ -114,6 +120,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (mockStorageManager.get as any).mockResolvedValue(null);
+    (mockSystemSettingsService.isAnywhereAccessEnabled as any).mockResolvedValue(false);
     (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue(null);
     (mockValidateAgentOrAglitApiKey as any).mockResolvedValue({ valid: true, source: 'agent' });
     (mockAgentManagementService.getAgent as any).mockResolvedValue({
@@ -420,6 +427,31 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
+  it('allows workspace-scoped chat listing when only the workspace public chat session is present', async () => {
+    (mockGetResolvedAgentId as any).mockResolvedValue('aglit-lucas-agent');
+    (mockAgentManagementService.getAgent as any).mockResolvedValue({
+      id: 'aglit-lucas-agent',
+      remotePublicChatEnabled: false,
+    });
+
+    const { next, req, res } = await invoke({
+      path: '/chats',
+      originalUrl: '/chats?publicChatSessionId=workspace:ws_demo_123',
+      headers: {
+        host: 'localhost:49218',
+        'x-cloudflare-oauth-email': 'viewer@example.com',
+        'x-aglit-auth-mode': 'oauth',
+      },
+      query: {
+        publicChatSessionId: 'workspace:ws_demo_123',
+      },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('aglit-lucas-agent');
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 

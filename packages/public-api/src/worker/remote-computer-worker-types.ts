@@ -1,6 +1,8 @@
 export type DeviceRegistration = {
   deviceId: string;
   deviceName: string;
+  deviceMailboxEmail?: string;
+  aliasGroupEmail?: string;
   tunnelUrl: string;
   enabled: boolean;
   registeredAt: string;
@@ -19,6 +21,8 @@ export type UserTunnelRecord = {
 export type ScopedRemoteDeviceListRowLike = {
   deviceId: string;
   deviceName: string;
+  deviceMailboxEmail?: string;
+  aliasGroupEmail?: string;
   enabled?: boolean;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;

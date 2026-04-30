@@ -22,11 +22,11 @@ export function resolveAgentProviderSettings(
   const providerModelSettings = agentConfig?.providerModelSettings;
 
   const chatProvider =
-    normalizeSetting(providerModelSettings?.chatProvider) ??
-    normalizeSetting(providerSettings?.chatProvider);
+    normalizeSetting(providerSettings?.chatProvider) ??
+    normalizeSetting(providerModelSettings?.chatProvider);
   const chatModel =
-    normalizeSetting(providerModelSettings?.chatModel) ??
-    normalizeSetting(providerSettings?.chatModel);
+    normalizeSetting(providerSettings?.chatModel) ??
+    normalizeSetting(providerModelSettings?.chatModel);
   const visionProvider =
     normalizeSetting(providerSettings?.visionProvider) ??
     normalizeSetting(providerModelSettings?.visionProvider) ??

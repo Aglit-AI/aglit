@@ -229,5 +229,11 @@
   "src/pages/agent/components/tabs/PromptSetEvaluationsTable.tsx",
   "src/pages/aglits/WorkspacePage.tsx",
   "src/pages/company/CompanyDevicesPage.tsx",
-  "src/pages/tools/components/ToolDocumentationDialog.tsx"
+  "src/pages/tools/components/ToolDocumentationDialog.tsx",
+  "api/src/services/task/task-email-relay-service.test.ts",
+  "api/src/services/task/task-email-relay-service.ts",
+  "api/src/services/task/task-scheduler-service.test.ts",
+  "src/components/chat/live-stream/useWebRtcLiveStreamInteractions.ts",
+  "src/config/api-auth-storage.ts",
+  "src/pages/RemoteWorkspacePage.tsx"
 ]

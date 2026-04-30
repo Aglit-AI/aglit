@@ -21,6 +21,39 @@ function run(cmd, opts = {}) {
   }
 }
 
+function isRetryablePrebuildFailure(error) {
+  const message = String(error && error.message ? error.message : error || '');
+  return (
+    /\bexit 137\b/i.test(message) ||
+    /\bexit 9\b/i.test(message) ||
+    /\(signal SIGKILL\)/i.test(message) ||
+    /\bKilled:\s*9\b/i.test(message)
+  );
+}
+
+function runWithRetries(cmd, options = {}) {
+  const retries = Number.isInteger(options.retries) ? options.retries : 2;
+  const baseDelayMs = Number.isInteger(options.baseDelayMs) ? options.baseDelayMs : 10000;
+  const retryable = typeof options.retryable === 'function' ? options.retryable : () => false;
+
+  for (let attempt = 1; attempt <= retries + 1; attempt += 1) {
+    try {
+      run(cmd, options.runOptions || {});
+      return;
+    } catch (error) {
+      if (attempt > retries || !retryable(error)) {
+        throw error;
+      }
+      const waitMs = baseDelayMs * attempt;
+      log(`Retrying command after transient failure (attempt ${attempt}/${retries + 1}): ${cmd}`);
+      if (error && error.message) {
+        log(`Previous error: ${error.message}`);
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+    }
+  }
+}
+
 const nodeEnv = process.env.NODE_ENV || '';
 const serialOverride = process.env.AGLIT_SERIAL_PREBUILD;
 const serialByDefaultInProd = nodeEnv === 'production' && serialOverride !== '0';
@@ -41,7 +74,11 @@ run('pnpm run build:kokoro-tts-helper');
 
 if (serial) {
   // Serial mode avoids random SIGKILL (137) failures on 16GB machines under memory pressure.
-  run('pnpm run build:deps');
+  runWithRetries('pnpm run build:deps', {
+    retries: 2,
+    baseDelayMs: 15000,
+    retryable: isRetryablePrebuildFailure,
+  });
   run('pnpm run build:screen-capture-helper');
   run('pnpm run build:camera-capture-helper');
   run('pnpm run build:windows-audio-capture-helper');
@@ -53,7 +90,7 @@ if (serial) {
   run('pnpm run build:api');
   run('pnpm run sync:interfaces');
 } else {
-  run(
+  runWithRetries(
     'concurrently -g ' +
       '"pnpm run build:deps" ' +
       '"pnpm run build:screen-capture-helper" ' +
@@ -63,7 +100,12 @@ if (serial) {
       '"pnpm run build:home-assistant-helper" ' +
       '"pnpm run build:sdk-xpc-client" ' +
       '"pnpm run build:sdk-xpc-broker" ' +
-      '"pnpm run patch:gradient-string"'
+      '"pnpm run patch:gradient-string"',
+    {
+      retries: 1,
+      baseDelayMs: 15000,
+      retryable: isRetryablePrebuildFailure,
+    }
   );
   run('concurrently -g "pnpm run build:api" "pnpm run sync:interfaces"');
 }

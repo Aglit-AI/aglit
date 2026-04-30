@@ -72,6 +72,10 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     extensions: ['.ts', '.tsx', '.mjs', '.js', '.mts', '.jsx', '.json'],
     alias: {
+      'micromark-util-symbol$': resolve(
+        __dirname,
+        '../../node_modules/micromark-util-symbol/lib/default.js'
+      ),
       '@aglit-ai/types': resolve(__dirname, '../types/src/index.ts'),
       '@aglit-ai/types/generated/public-api-types': resolve(
         __dirname,
@@ -96,7 +100,13 @@ export default defineConfig(({ mode }) => ({
   },
   optimizeDeps: {
     // Exclude workspace packages from pre-bundling to enable HMR
-    exclude: ['@aglit-ai/types', '@aglit-ai/public-api-client', '@aglit-ai/shared-ui'],
+    exclude: [
+      '@aglit-ai/types',
+      '@aglit-ai/public-api-client',
+      '@aglit-ai/shared-ui',
+      'micromark-factory-title',
+      'micromark-util-symbol',
+    ],
     force: true, // Always re-optimize deps to prevent stale cache issues
   },
   esbuild: {

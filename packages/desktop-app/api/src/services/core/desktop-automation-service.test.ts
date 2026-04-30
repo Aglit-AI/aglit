@@ -62,12 +62,13 @@ describe('DesktopService recording persistence and janitor', () => {
     return service;
   };
 
-  it('rehydrates fresh persisted recordings on startup reconciliation', async () => {
+  it('stops and clears persisted recordings on startup reconciliation', async () => {
     const service = createService();
     const registryDir = path.join(tempRoot, 'desktop-recordings');
     fs.mkdirSync(registryDir, { recursive: true });
+    const registryPath = path.join(registryDir, 'active-recordings.json');
     fs.writeFileSync(
-      path.join(registryDir, 'active-recordings.json'),
+      registryPath,
       JSON.stringify([
         {
           sessionId: 'session-live',
@@ -83,15 +84,13 @@ describe('DesktopService recording persistence and janitor', () => {
     );
 
     jest.spyOn(service as any, 'isProcessAlive').mockReturnValue(true);
+    const processKillSpy = jest.spyOn(process, 'kill').mockImplementation(() => true as any);
 
     await DesktopService.prototype.reconcilePersistedRecordingsOnStartup.call(service);
 
-    expect(service.getRecording('session-live')).toMatchObject({
-      sessionId: 'session-live',
-      agentId: 'root-agent',
-      pid: 4242,
-      outputPath: '/tmp/live.mov',
-    });
+    expect(processKillSpy).toHaveBeenCalledWith(4242, 'SIGINT');
+    expect(service.getRecording('session-live')).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(registryPath, 'utf8'))).toEqual([]);
   });
 
   it('deletes stale orphaned macOS ScreenRecordings artifacts', async () => {
@@ -118,5 +117,40 @@ describe('DesktopService recording persistence and janitor', () => {
 
     expect(fs.existsSync(stalePath)).toBe(false);
     expect(fs.existsSync(recentPath)).toBe(true);
+  });
+
+  it('clears persisted registry entries during shutdown cleanup', async () => {
+    const service = createService();
+    const registryDir = path.join(tempRoot, 'desktop-recordings');
+    fs.mkdirSync(registryDir, { recursive: true });
+    const registryPath = path.join(registryDir, 'active-recordings.json');
+
+    service.registerRecording('session-cleanup', {
+      sessionId: 'session-cleanup',
+      agentId: 'root-agent',
+      pid: 5150,
+      outputPath: '/tmp/cleanup.mov',
+      startTime: Date.now(),
+      display: 1,
+    });
+
+    await service.persistActiveRecording({
+      sessionId: 'session-cleanup',
+      agentId: 'root-agent',
+      pid: 5150,
+      outputPath: '/tmp/cleanup.mov',
+      startTime: Date.now(),
+      display: 1,
+    });
+
+    const stopRecordingSpy = jest.spyOn(service, 'stopRecording').mockResolvedValue();
+
+    await service.cleanupAllRecordings();
+
+    expect(stopRecordingSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'session-cleanup', pid: 5150 })
+    );
+    expect(service.getRecording('session-cleanup')).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(registryPath, 'utf8'))).toEqual([]);
   });
 });

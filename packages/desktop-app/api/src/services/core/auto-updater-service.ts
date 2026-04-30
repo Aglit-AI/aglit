@@ -80,6 +80,7 @@ export class AutoUpdaterService extends EventEmitter {
   private hasRetriedFullDownload = false;
   private hasRetriedNetworkDownload = false;
   private autoInstallTimer: NodeJS.Timeout | null = null;
+  private startupAutoUpdateTriggered = false;
   private readonly installAttemptCooldownMs = 10 * 60 * 1000;
   private lastInstallAttemptAt = 0;
   private lastInstallAttemptVersion: string | null = null;
@@ -2048,10 +2049,42 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    // Wait a bit after startup to check for updates
+    // Wait a bit after startup to check for updates.
     setTimeout(() => {
-      void this.checkForUpdates();
+      void this.runStartupUpdateFlow();
     }, 10000); // Check after 10 seconds
+  }
+
+  private shouldAutoUpdateOnFreshOpen(): boolean {
+    const raw = (process.env.AGLIT_AUTO_UPDATE_ON_FRESH_OPEN || '').trim().toLowerCase();
+    if (raw === '0' || raw === 'false' || raw === 'no') {
+      return false;
+    }
+    return true;
+  }
+
+  private async runStartupUpdateFlow(): Promise<void> {
+    if (this.startupAutoUpdateTriggered) {
+      return;
+    }
+    this.startupAutoUpdateTriggered = true;
+
+    await this.checkForUpdates();
+
+    if (!this.shouldAutoUpdateOnFreshOpen()) {
+      return;
+    }
+
+    if (!this.availableUpdateInfo || this.updateDownloaded || this.isDownloadingUpdate) {
+      return;
+    }
+
+    // Fresh-open policy: auto-apply available update on launch.
+    this.autoInstallAfterDownload = true;
+    console.log(
+      `🚀 [AutoUpdater] Fresh-open auto-update enabled; downloading v${this.availableUpdateInfo.version} for automatic install.`
+    );
+    await this.downloadUpdate();
   }
 
   public enableAutoUpdater(): void {

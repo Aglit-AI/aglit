@@ -13,7 +13,6 @@ import {
 
 import {
   RuntimeApiEndpoint,
-  buildWorkspaceReferenceAssetPath,
   buildWorkspaceReferenceIconPath,
   requestRuntimeApi,
 } from '@aglit-ai/types';
@@ -343,7 +342,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       !trimmedRaw.startsWith('../')
     ) {
       return getScopedPackageResourceUrl(
-        buildWorkspaceReferenceAssetPath(normalizedWorkspaceId, trimmedRaw),
+        buildWorkspaceReferenceIconPath(normalizedWorkspaceId),
         normalizedWorkspaceId
       );
     }

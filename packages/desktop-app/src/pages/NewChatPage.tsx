@@ -53,7 +53,7 @@ import type {
 } from '@aglit-ai/types';
 import {
   HOME_PERSONALIZATION_SESSION_ID,
-  buildWorkspaceReferenceAssetPath,
+  buildWorkspaceReferenceIconPath,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
@@ -707,7 +707,7 @@ const resolveWorkspaceTaskIconUrl = (
   ) {
     return rawLogo;
   }
-  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceAssetPath(workspaceId, rawLogo));
+  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
 };
 
 const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType: string): File => {

@@ -4,7 +4,6 @@ import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
 import {
   getPublicChatAuthSessionId,
-  getPublicChatSessionOwnerToken,
   isRemotePublicChatPagePath,
   isRemoteWorkspacePagePath,
 } from '../../config/api';
@@ -239,6 +238,7 @@ class SessionEventsManager {
   private readonly MAX_EVENTS_PER_SESSION = 2500;
   private recentHistoryRefreshTimer: number | null = null;
   private recentEventSignatures: Map<string, { order: string[]; set: Set<string> }> = new Map();
+  private primedPublicSessions: Set<string> = new Set();
   private wakeWordPipeline = createConversationPipeline({
     isEnabled: () => true,
     getSessionId: async sessionIdOverride => sessionIdOverride ?? null,
@@ -548,6 +548,24 @@ class SessionEventsManager {
 
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Subscribing to session: ${sessionId}`);
 
+    const isPublicRemoteContext =
+      typeof window !== 'undefined' &&
+      (((window as any).__CHAT_MODE__ === 'public' ||
+        isRemotePublicChatPagePath(window.location.pathname) ||
+        isRemoteWorkspacePagePath(window.location.pathname)) ??
+        false);
+    if (isPublicRemoteContext && !this.primedPublicSessions.has(sessionId)) {
+      try {
+        await getRuntimeAPI().checkAuth(sessionId);
+        this.primedPublicSessions.add(sessionId);
+      } catch (error) {
+        sessionEventsDebugWarn(
+          '⚠️ [SessionEventsManager] Failed to prime public session auth before subscribe:',
+          error
+        );
+      }
+    }
+
     this.startToolWatchdog(sessionId, agentId);
 
     if (this.isElectron) {
@@ -749,26 +767,6 @@ class SessionEventsManager {
             isRemoteWorkspacePagePath(window.location.pathname)) ??
             false);
 
-        const ensurePublicOwnerToken = async (forceRefresh = false): Promise<void> => {
-          if (!isPublicRemoteContext) {
-            return;
-          }
-          const existingOwnerToken = getPublicChatSessionOwnerToken(sessionId);
-          if (!forceRefresh && existingOwnerToken) {
-            return;
-          }
-          try {
-            await getRuntimeAPI().checkAuth(sessionId);
-          } catch (error) {
-            sessionEventsDebugWarn(
-              '⚠️ [SessionEventsManager] Failed to refresh public session owner token:',
-              error
-            );
-          }
-        };
-
-        await ensurePublicOwnerToken(false);
-
         if (urlNeedsSigning(url)) {
           try {
             url = await signUrl(url);
@@ -796,15 +794,7 @@ class SessionEventsManager {
             },
           });
 
-        let response = await requestStream();
-        if (
-          (!response.ok || !response.body) &&
-          (response.status === 403 || response.status === 401) &&
-          isPublicRemoteContext
-        ) {
-          await ensurePublicOwnerToken(true);
-          response = await requestStream();
-        }
+        const response = await requestStream();
 
         if (ENABLE_SESSION_EVENTS_DEBUG_LOGS || ENABLE_TERMINAL_EVENT_LOGS) {
           console.log(

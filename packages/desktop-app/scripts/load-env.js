@@ -31,6 +31,38 @@ function parseEnvFile(filePath) {
   return vars;
 }
 
+function applyAppleSigningFallbackFromDevelopment({ envVars, loadedFiles, inferredPreset }) {
+  if (inferredPreset !== 'production') {
+    return;
+  }
+
+  const requiredAppleVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
+  const missingAppleVars = requiredAppleVars.filter(key => !envVars[key]);
+  if (missingAppleVars.length === 0 && envVars.CSC_NAME) {
+    return;
+  }
+
+  const devEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
+  if (!fs.existsSync(devEnvPath)) {
+    return;
+  }
+
+  const devEnvVars = parseEnvFile(devEnvPath);
+  const fallbackKeys = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_NAME'];
+  let usedFallback = false;
+
+  for (const key of fallbackKeys) {
+    if (!envVars[key] && devEnvVars[key]) {
+      envVars[key] = devEnvVars[key];
+      usedFallback = true;
+    }
+  }
+
+  if (usedFallback) {
+    loadedFiles.push('fallback root .env.development (Apple signing vars only)');
+  }
+}
+
 function loadEnvFile() {
   if (process.env.SKIP_CODE_SIGNING === '1') {
     console.log('⚠️  SKIP_CODE_SIGNING=1 - skipping code signing configuration');
@@ -87,6 +119,8 @@ function loadEnvFile() {
     Object.assign(envVars, parseEnvFile(localEnvPath));
     loadedFiles.push(`local ${localEnvName}`);
   }
+
+  applyAppleSigningFallbackFromDevelopment({ envVars, loadedFiles, inferredPreset });
 
   if (loadedFiles.length > 0) {
     console.log(`🔐 Loading code signing configuration from: ${loadedFiles.join(', ')}`);

@@ -544,6 +544,31 @@ describe('RuntimeAPI.getChat', () => {
     expect(headers['x-aglit-public-chat-session']).toBe('workspace:ws_demo_123');
     expect(headers['x-api-key']).toBe('sk_test_public');
   });
+
+  test('public-remote: workspace tool execution falls back to stable workspace header before auth bootstrap', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/remote-access/workspaces?workspaceId=ws_demo_123&deviceId=device_demo_123'
+    );
+    (getPublicChatAuthSessionId as jest.Mock).mockReturnValue(null);
+    (hasCryptoKey as jest.Mock).mockResolvedValue(false);
+    (isEncryptedPayload as jest.Mock).mockReturnValue(false);
+
+    const api = new RuntimeAPI({ context: 'public-remote', agentId: 'workspace-agent-1' });
+    const headers = await api.getRequestHeaders(
+      'POST',
+      { jsonrpc: '2.0' },
+      {
+        sessionId: 'session-123',
+        path: '/tools/execute',
+      }
+    );
+
+    expect(headers['x-aglit-public-chat-session']).toBe('workspace:ws_demo_123');
+    expect(headers['x-api-key']).toBe('sk_test_public');
+    expect(headers['x-aglit-session-owner']).toBeUndefined();
+  });
 });
 
 describe('RuntimeAPI stream URL routing', () => {

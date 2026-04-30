@@ -50,7 +50,6 @@ const EXPECTED_TOOL_IDS = [
   'p1_tool', // tool discovery/execution
   'p1_widget', // managed home widget runtime data
   'p1_video', // local video generation with optional start image
-
   // Terminal tools (1)
   'p1_terminal', // terminal operations
 ] as const;

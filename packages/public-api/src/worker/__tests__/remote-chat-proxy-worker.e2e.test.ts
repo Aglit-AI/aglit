@@ -1083,6 +1083,139 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('prefers the shared workspace device owner tunnel over the viewer direct tunnel for demo mac aliases', async () => {
+    authState.session = {
+      sessionId: 'session-email-workspace-demo-mac',
+      userId: 'email_user_workspace_demo_mac',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = true;
+
+    const env = await createEnvWithRemoteWorkerIdentity();
+    await env.USER_REGISTRY.put(
+      'user:email_user_workspace_demo_mac',
+      JSON.stringify({
+        id: 'email_user_workspace_demo_mac',
+        userId: 'public-email-user-workspace-demo-mac',
+        email: 'allen@aglit.ai',
+        firstName: 'Allen',
+        lastName: 'Workspace',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'email',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'email_user_workspace_demo_mac');
+    await env.USER_REGISTRY.put(
+      'company-membership-user:email_user_workspace_demo_mac:organization:__default__:member',
+      JSON.stringify({
+        id: 'membership-workspace-demo-mac',
+        userId: 'email_user_workspace_demo_mac',
+        userEmail: 'allen@aglit.ai',
+        scopeType: 'organization',
+        scopeId: '__default__',
+        companyId: 'aglit.ai',
+        organizationId: '__default__',
+        role: 'member',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        createdByUserId: 'email_user_workspace_demo_mac',
+        createdByEmail: 'allen@aglit.ai',
+      })
+    );
+    await env.USER_TUNNELS.put(
+      'email_user_workspace_demo_mac',
+      JSON.stringify({
+        userId: 'email_user_workspace_demo_mac',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'vm-device:aglit.ai:demo_mac',
+            deviceName: 'Demo Mac',
+            tunnelUrl: 'https://viewer-direct-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-04-29T07:18:45.454Z',
+          },
+        ],
+      })
+    );
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:vm-device:aglit.ai:demo_mac',
+      JSON.stringify({
+        deviceId: 'vm-device:aglit.ai:demo_mac',
+        deviceName: 'Demo Mac',
+        tunnelUrl: 'https://owner-tunnel.example.com',
+        enabled: true,
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        companyId: 'aglit.ai',
+        ownerUserId: 'google_owner_workspace_demo_mac',
+        ownerEmail: 'allen@aglit.ai',
+      })
+    );
+    await env.USER_TUNNELS.put(
+      'google_owner_workspace_demo_mac',
+      JSON.stringify({
+        userId: 'google_owner_workspace_demo_mac',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'vm-device:aglit.ai:demo_mac',
+            deviceName: 'Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-04-29T08:23:30.966Z',
+          },
+        ],
+      })
+    );
+
+    const proxiedAuthUrls: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.includes('/remote-access/workspaces/api/chats/auth')) {
+        proxiedAuthUrls.push(url);
+        return new Response(JSON.stringify({ authenticated: true, sessionId: 'workspace-demo' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/workspaces/api/chats/auth?deviceId=8430af16469281ea&workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Cookie: 'aglit_session_id=session-email-workspace-demo-mac',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(proxiedAuthUrls).toHaveLength(1);
+      expect(proxiedAuthUrls[0]).toContain('https://owner-tunnel.example.com');
+      expect(proxiedAuthUrls[0]).not.toContain('viewer-direct-tunnel.example.com');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('signs shared-device user runtime requests with worker identity headers', async () => {
     authState.session = {
       sessionId: 'session-email-2',
@@ -1895,7 +2028,193 @@ describe('Remote chat proxy session sync security', () => {
         id: 'tool:test',
         result: { content: [{ type: 'text', text: 'ok' }], isError: false },
       });
-      expect(seenAgentIds).toEqual(['xai-lucas-agent', 'root-agent']);
+      expect(seenAgentIds).toEqual(['', 'root-agent']);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('retries workspace chat listing with root-agent after REMOTE_PUBLIC_CHAT_DISABLED', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_TUNNELS.put(
+      'google_owner_3',
+      JSON.stringify({
+        userId: 'google_owner_3',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const seenAgentIds: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url.includes('/remote-access/workspaces/api/chats?')) {
+        const agentId = new URL(request.url).searchParams.get('agentId') ?? '';
+        seenAgentIds.push(agentId);
+        if (agentId === 'root-agent') {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              summaries: [],
+              conversations: [],
+              totalCount: 0,
+            }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            error: 'Forbidden',
+            message: 'Remote public chat access is not enabled for this agent',
+            code: 'REMOTE_PUBLIC_CHAT_DISABLED',
+          }),
+          {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/workspaces/api/chats?deviceId=device-shared&workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d&limit=10&offset=0&publicChatSessionId=workspace%3Aaglref_5c380cb04542b8c3a1d56ae108cd7c7d',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        success: true,
+        summaries: [],
+        conversations: [],
+        totalCount: 0,
+      });
+      expect(seenAgentIds).toEqual(['aglit-lucas-agent', 'root-agent']);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('retries aglit workspace UI tool execution with root-agent after REMOTE_PUBLIC_CHAT_DISABLED', async () => {
+    const env = createEnv();
+    await seedSharedWorkspaceDevice(env);
+    await env.USER_TUNNELS.put(
+      'google_owner_3',
+      JSON.stringify({
+        userId: 'google_owner_3',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-shared',
+            deviceName: 'Shared Demo Mac',
+            tunnelUrl: 'https://owner-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-03-30T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const seenAgentIds: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url.includes('/remote-access/workspaces/api/tools/execute?')) {
+        const agentId = new URL(request.url).searchParams.get('agentId') ?? '';
+        seenAgentIds.push(agentId);
+        if (agentId === 'root-agent') {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: 'tool:test',
+              result: { content: [{ type: 'text', text: 'ok' }], isError: false },
+            }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            error: 'Forbidden',
+            message: 'Remote public chat access is not enabled for this agent',
+            code: 'REMOTE_PUBLIC_CHAT_DISABLED',
+          }),
+          {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/workspaces/api/tools/execute?deviceId=device-shared&workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'tool:test',
+            params: {
+              name: 'p1_chat',
+              arguments: {
+                action: 'get',
+                sessionId: 'session-123',
+                agentId: 'aglit-lucas-agent',
+              },
+            },
+            context: {
+              sessionId: 'session-123',
+              agentId: 'aglit-lucas-agent',
+              userHidden: true,
+            },
+          }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        jsonrpc: '2.0',
+        id: 'tool:test',
+        result: { content: [{ type: 'text', text: 'ok' }], isError: false },
+      });
+      expect(seenAgentIds).toEqual(['', 'root-agent']);
     } finally {
       fetchSpy.mockRestore();
     }
@@ -2957,6 +3276,9 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
   it('returns email auth fallback for enterprise vanity workspace auth checks', () => {
     const payload = buildWorkspaceBootstrapAuthFallback({
       hasApiKey: false,
+      hasRemoteSession: false,
+      hasSignedInUser: false,
+      allowSignedInUserBypass: false,
       signedInEmail: null,
       remoteAccessAllowedEmailPatterns: ['*@meridian.ai'],
       companyId: 'meridian.ai',

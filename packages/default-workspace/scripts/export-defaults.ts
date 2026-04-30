@@ -27,18 +27,37 @@ async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Prom
 }
 
 async function resolveManifestModulePath(distDirName: string): Promise<string> {
-  const preferred = path.resolve(__dirname, `../${distDirName}/src/manifest.js`);
-  try {
-    await fs.access(preferred);
-    return preferred;
-  } catch {
-    if (distDirName !== 'dist') {
-      const fallback = path.resolve(__dirname, '../dist/src/manifest.js');
-      await fs.access(fallback);
-      return fallback;
+  const candidatePaths = [
+    path.resolve(__dirname, `../${distDirName}/src/manifest.js`),
+    path.resolve(__dirname, `../${distDirName}/manifest.js`),
+    ...(distDirName !== 'dist'
+      ? [
+          path.resolve(__dirname, '../dist/src/manifest.js'),
+          path.resolve(__dirname, '../dist/manifest.js'),
+        ]
+      : []),
+  ];
+
+  // Deploy/build pipelines can run overlapping workspace jobs. If another job
+  // briefly cleans/rebuilds dist, wait a short window before failing hard.
+  const maxAttempts = 10;
+  const delayMs = 500;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    for (const candidate of candidatePaths) {
+      try {
+        await fs.access(candidate);
+        return candidate;
+      } catch {
+        // continue
+      }
     }
-    throw new Error(`Missing compiled manifest at ${preferred}`);
+    if (attempt < maxAttempts) {
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
   }
+
+  throw new Error(`Missing compiled manifest. Checked: ${candidatePaths.join(', ')}`);
 }
 
 async function run(): Promise<void> {
@@ -49,9 +68,9 @@ async function run(): Promise<void> {
     ? path.resolve(process.cwd(), outputRootArg)
     : path.join(distRoot, 'defaults');
   const manifestModulePath = await resolveManifestModulePath(distDirName);
-  const { DEFAULT_WORKSPACE_PACKAGE } = (await import(manifestModulePath)) as typeof import(
-    '../dist/src/manifest.js'
-  );
+  const { DEFAULT_WORKSPACE_PACKAGE } = (await import(
+    manifestModulePath
+  )) as typeof import('../dist/src/manifest.js');
 
   const { resources } = DEFAULT_WORKSPACE_PACKAGE;
   const primaryAssistant = resources.agents.find(

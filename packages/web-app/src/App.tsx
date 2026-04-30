@@ -567,6 +567,14 @@ const isAppHost = (): boolean => {
   return (hostname === 'localhost' || hostname === '127.0.0.1') && port === '6173';
 };
 
+const resolveLocalDesktopRuntimeOrigin = (): string => {
+  if (typeof window === 'undefined') {
+    return 'http://127.0.0.1:5174';
+  }
+  const hostname = (window.location.hostname || '127.0.0.1').trim() || '127.0.0.1';
+  return `http://${hostname}:5174`;
+};
+
 const isWorkspaceVanityHost = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -594,6 +602,9 @@ const resolveWorkspaceRuntimeBridgeOrigin = (): string => {
   if (typeof window === 'undefined') {
     return APP_CANONICAL_BASE_URL;
   }
+  if (LOCAL_DEV_HOSTNAMES.has((window.location.hostname || '').trim().toLowerCase())) {
+    return resolveLocalDesktopRuntimeOrigin();
+  }
   if (isAppHost() || isWorkspaceVanityHost()) {
     return window.location.origin;
   }
@@ -602,6 +613,34 @@ const resolveWorkspaceRuntimeBridgeOrigin = (): string => {
 
 const resolveCurrentOrigin = (): string =>
   typeof window !== 'undefined' ? window.location.origin : APP_CANONICAL_BASE_URL;
+
+const VANITY_LOGIN_REDIRECT_GUARD_KEY = 'aglit_vanity_login_redirect_guard';
+
+const readVanityLoginRedirectGuard = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    return window.sessionStorage.getItem(VANITY_LOGIN_REDIRECT_GUARD_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const writeVanityLoginRedirectGuard = (value: string | null): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    if (!value) {
+      window.sessionStorage.removeItem(VANITY_LOGIN_REDIRECT_GUARD_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(VANITY_LOGIN_REDIRECT_GUARD_KEY, value);
+  } catch {
+    // Ignore storage failures.
+  }
+};
 
 const resolveWorkspaceBrandAssetUrl = (path: string): string => `${resolveCurrentOrigin()}${path}`;
 
@@ -683,6 +722,7 @@ function WorkspaceRuntimeBridge() {
     if (!workspaceId || !deviceId) {
       void resolveVanityWorkspaceTarget(location).then(targetUrl => {
         if (targetUrl) {
+          writeVanityLoginRedirectGuard(null);
           window.location.replace(targetUrl);
           return;
         }
@@ -694,16 +734,9 @@ function WorkspaceRuntimeBridge() {
       return;
     }
 
-    const targetPath =
-      workspaceId && deviceId
-        ? buildCanonicalWorkspacePath(deviceId, workspaceId)
-        : location.pathname.startsWith('/workspaces')
-          ? location.pathname
-          : '/workspaces';
-    if (workspaceId && deviceId) {
-      params.delete('workspaceId');
-      params.delete('deviceId');
-    }
+    const targetPath = location.pathname.startsWith('/remote-access/workspaces')
+      ? location.pathname
+      : '/remote-access/workspaces';
     const query = params.toString();
     const targetOrigin = resolveWorkspaceRuntimeBridgeOrigin();
     const targetUrl = `${targetOrigin}${targetPath}${query ? `?${query}` : ''}`;
@@ -729,6 +762,7 @@ function VanityWorkspaceBootstrap() {
 
     void resolveVanityWorkspaceTarget(location).then(targetUrl => {
       if (targetUrl) {
+        writeVanityLoginRedirectGuard(null);
         window.location.replace(targetUrl);
         return;
       }
@@ -755,6 +789,11 @@ function buildVanityWorkspaceLoginRedirectUrl(location: {
     `${location.pathname}${location.search}${location.hash ?? ''}`,
     window.location.origin
   );
+  const guardValue = `${currentUrl.pathname}${currentUrl.search}`;
+  if (readVanityLoginRedirectGuard() === guardValue) {
+    return null;
+  }
+  writeVanityLoginRedirectGuard(guardValue);
   const loginUrl = new URL('/', APP_CANONICAL_BASE_URL);
   loginUrl.searchParams.set('redirectTo', currentUrl.toString());
   loginUrl.searchParams.set('login', '1');

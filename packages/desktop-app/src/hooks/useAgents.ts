@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { executeTool } from './useToolsAPI';
+import { isRemoteWorkspacePagePath } from '../config/api';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 import { ensureAgentName } from '../utils/agentName';
 import { useAgentStore } from '../stores/agentStore';
@@ -95,6 +96,9 @@ export interface SuggestedPhrasesResponse {
 export async function fetchSuggestedPhrases(
   agentId: string
 ): Promise<SuggestedPhrasesResponse | null> {
+  if (typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location?.pathname ?? '')) {
+    return null;
+  }
   const result = await executeTool({
     toolName: 'p1_agent',
     args: { action: 'get_suggested_phrases', agentId },

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   getApiUrl,
+  getPublicChatAuthSessionId,
   getPublicRuntimeApiKey,
   getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
@@ -266,7 +267,7 @@ export function useTerminalStream({
           };
           if (isPublicRemoteTerminalSurface()) {
             const publicRuntimeApiKey = getPublicRuntimeApiKey();
-            if (publicRuntimeApiKey && !headers['x-api-key']) {
+            if (publicRuntimeApiKey && !getPublicChatAuthSessionId() && !headers['x-api-key']) {
               headers['x-api-key'] = publicRuntimeApiKey;
             }
             const ownerToken = getPublicChatSessionOwnerToken(sessionId);

@@ -649,12 +649,7 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
     Accept: 'application/json',
     ...getRemoteUserAuthHeaders(),
   };
-  const publicChatSessionId =
-    getPublicChatAuthSessionId() ??
-    (() => {
-      const workspaceId = getRemoteWorkspaceIdFromLocation();
-      return workspaceId ? `workspace:${workspaceId}` : null;
-    })();
+  const publicChatSessionId = getPublicChatAuthSessionId();
   if (publicChatSessionId) {
     headers['x-aglit-public-chat-session'] = publicChatSessionId;
   }
@@ -664,7 +659,7 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
   const runtime = getRemoteRuntime();
   if (runtime.scope === 'public' || runtime.scope === 'workspace') {
     const apiKey = getPublicRuntimeApiKey();
-    if (apiKey) {
+    if (apiKey && !publicChatSessionId) {
       headers['x-api-key'] = apiKey;
     }
     return headers;
@@ -884,11 +879,69 @@ const loadDirectRemoteCompanyRoles = async (): Promise<CompanyRoleRecord[] | nul
 export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const queryClient = useQueryClient();
   const remoteRuntime = getRemoteRuntime();
+  const scopedWorkspaceId = getRemoteWorkspaceIdFromLocation();
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const bootstrappedAccess = useMemo<ActiveWorkspaceAccess | null>(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const injected = (window as any).__AGLIT_ACCESS__;
+    if (!injected || typeof injected !== 'object') {
+      return null;
+    }
+    const workspaceId = toTrimmedString((injected as Record<string, unknown>).workspaceId);
+    const slug = toTrimmedString((injected as Record<string, unknown>).slug);
+    if (!workspaceId || !slug) {
+      return null;
+    }
+    return {
+      workspaceId,
+      slug,
+      displayName: toTrimmedString((injected as Record<string, unknown>).displayName),
+      companyId: toTrimmedString((injected as Record<string, unknown>).companyId),
+      organizationId: toTrimmedString((injected as Record<string, unknown>).organizationId),
+      teamId: toTrimmedString((injected as Record<string, unknown>).teamId),
+      companyName: toTrimmedString((injected as Record<string, unknown>).companyName),
+      organizationName: toTrimmedString((injected as Record<string, unknown>).organizationName),
+      teamName: toTrimmedString((injected as Record<string, unknown>).teamName),
+      companyLogoUrl: toTrimmedString((injected as Record<string, unknown>).companyLogoUrl),
+      documentIconUrl: toTrimmedString((injected as Record<string, unknown>).documentIconUrl),
+      remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+        (injected as Record<string, unknown>).remoteAccessAllowedEmailPatterns
+      ),
+      websiteBranding: normalizeWebsiteBranding(
+        (injected as Record<string, unknown>).websiteBranding
+      ),
+      primaryAssistantAgentId: toTrimmedString(
+        (injected as Record<string, unknown>).primaryAssistantAgentId
+      ),
+      primaryAssistantName: toTrimmedString(
+        (injected as Record<string, unknown>).primaryAssistantName
+      ),
+      primaryAssistantShortDescription: toTrimmedString(
+        (injected as Record<string, unknown>).primaryAssistantShortDescription
+      ),
+      primaryAssistantExamplePhrases: normalizePhraseList(
+        (injected as Record<string, unknown>).primaryAssistantExamplePhrases
+      ),
+      apiKeyId: toTrimmedString((injected as Record<string, unknown>).apiKeyId),
+      apiKeyName: toTrimmedString((injected as Record<string, unknown>).apiKeyName),
+      bootstrapResources: (injected as Record<string, unknown>).bootstrapResources,
+      activatedAt: 0,
+    };
+  }, []);
+  const effectiveActiveAccess = useMemo<ActiveWorkspaceAccess | null>(() => {
+    if (activeAccess?.workspaceId?.trim()) {
+      return activeAccess;
+    }
+    return bootstrappedAccess;
+  }, [activeAccess, bootstrappedAccess]);
   const activeAccessActivationToken =
-    typeof activeAccess?.activatedAt === 'number' ? activeAccess.activatedAt : null;
+    typeof effectiveActiveAccess?.activatedAt === 'number'
+      ? effectiveActiveAccess.activatedAt
+      : null;
   const selectedWorkspaceId = useSelectedWorkspaceStore(state => state.selectedWorkspaceId);
   const sourceMode = useSelectedWorkspaceStore(state => state.sourceMode);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
@@ -903,16 +956,16 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const shouldUseBootstrapOnlyReferences =
     remoteRuntime.enabled &&
     (remoteRuntime.scope === 'workspace' || remoteRuntime.scope === 'public') &&
-    Boolean(activeAccess?.workspaceId?.trim());
+    Boolean(effectiveActiveAccess?.workspaceId?.trim() || scopedWorkspaceId?.trim());
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     if (shouldUseBootstrapOnlyReferences) {
-      const bootstrapReferences = includeActiveAccessReference([], activeAccess);
+      const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
       return dedupeReferencesByIdForSourceMode(bootstrapReferences, sourceMode);
     }
     const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
     const applyAccessibleRoleFiltering = shouldApplyAccessibleRoleFiltering();
     const scopeFilters = applyScopeFilters
-      ? buildScopeFilterPayloadFromActiveAccess(activeAccess)
+      ? buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess)
       : {};
     const remoteReferences = await loadDirectRemoteReferences(scopeFilters);
     if (applyScopeFilters) {
@@ -939,11 +992,11 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     );
 
     return dedupeReferencesByIdForSourceMode(normalized, sourceMode);
-  }, [activeAccess, shouldUseBootstrapOnlyReferences, sourceMode]);
+  }, [effectiveActiveAccess, shouldUseBootstrapOnlyReferences, sourceMode]);
 
   const refreshWorkspaces = useCallback(async () => {
     if (shouldUseBootstrapOnlyReferences) {
-      const bootstrapReferences = includeActiveAccessReference([], activeAccess);
+      const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
       lastLoadedWorkspaceReferencesCache = bootstrapReferences;
       setReferences(bootstrapReferences);
       setHasLoadedReferences(true);
@@ -954,7 +1007,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     try {
       const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
       const scopeFilters = applyScopeFilters
-        ? buildScopeFilterPayloadFromActiveAccess(activeAccess)
+        ? buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess)
         : {};
       if (applyScopeFilters) {
         const synced = await syncDirectRemoteReferences(scopeFilters);
@@ -1023,7 +1076,13 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     } finally {
       setRefreshing(false);
     }
-  }, [activeAccess, loadReferences, queryClient, refreshAgents, shouldUseBootstrapOnlyReferences]);
+  }, [
+    effectiveActiveAccess,
+    loadReferences,
+    queryClient,
+    refreshAgents,
+    shouldUseBootstrapOnlyReferences,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1064,10 +1123,10 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     };
   }, [
     activeAccessActivationToken,
-    activeAccess?.workspaceId,
-    activeAccess?.companyId,
-    activeAccess?.organizationId,
-    activeAccess?.teamId,
+    effectiveActiveAccess?.workspaceId,
+    effectiveActiveAccess?.companyId,
+    effectiveActiveAccess?.organizationId,
+    effectiveActiveAccess?.teamId,
     hasLoadedReferences,
     loadReferences,
     options?.forcedReferenceId,
@@ -1080,26 +1139,29 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   );
 
   const shouldApplyActiveAccessReference = useMemo(() => {
-    if (!activeAccess) {
+    if (!effectiveActiveAccess) {
       return false;
     }
     if (options?.forcedReferenceId) {
       return true;
     }
     return shouldUseDirectRemoteReferenceFetch();
-  }, [activeAccess, options?.forcedReferenceId]);
+  }, [effectiveActiveAccess, options?.forcedReferenceId]);
 
   const resolvedReferences = useMemo(
     () =>
       shouldApplyActiveAccessReference
-        ? includeActiveAccessReference(references, activeAccess)
+        ? includeActiveAccessReference(references, effectiveActiveAccess)
         : [...references],
-    [activeAccess, references, shouldApplyActiveAccessReference]
+    [effectiveActiveAccess, references, shouldApplyActiveAccessReference]
   );
 
   const workspaces = useMemo(
-    () => buildAglitWorkspaces(resolvedReferences, agents, rootAgent, { activeAccess }),
-    [activeAccess, agents, resolvedReferences, rootAgent]
+    () =>
+      buildAglitWorkspaces(resolvedReferences, agents, rootAgent, {
+        activeAccess: effectiveActiveAccess,
+      }),
+    [effectiveActiveAccess, agents, resolvedReferences, rootAgent]
   );
   const forcedReferenceId = options?.forcedReferenceId?.trim() || null;
   const explicitlySelectedWorkspace = useMemo<AglitWorkspace | null>(() => {
@@ -1156,9 +1218,9 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const preferredWorkspaceId = useMemo(
     () =>
       getPreferredInitialAglitWorkspaceId(stabilizedWorkspaces, {
-        workspaceId: activeAccess?.workspaceId,
+        workspaceId: effectiveActiveAccess?.workspaceId,
       }),
-    [activeAccess?.workspaceId, stabilizedWorkspaces]
+    [effectiveActiveAccess?.workspaceId, stabilizedWorkspaces]
   );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
