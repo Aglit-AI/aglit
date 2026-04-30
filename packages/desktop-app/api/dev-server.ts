@@ -22,6 +22,7 @@ import { promisify } from 'util';
 import { WebSocketServer } from 'ws';
 import express, { type Express } from 'express';
 import chokidar from 'chokidar';
+import { container } from 'tsyringe';
 import {
   startLocalSdkServer,
   stopLocalSdkServer,
@@ -104,6 +105,22 @@ class RouterHotSwapRegistry {
 }
 
 const routerHotSwap = new RouterHotSwapRegistry();
+
+function resetHmrBootstrapState(reason: string): void {
+  try {
+    const { resetBootstrap } = require('./src/bootstrap');
+    if (typeof resetBootstrap === 'function') {
+      resetBootstrap();
+    }
+  } catch (error) {
+    console.warn(
+      `[HMR] Failed to reset bootstrap state before ${reason}:`,
+      error instanceof Error ? error.message : error
+    );
+  }
+
+  container.clearInstances();
+}
 
 function scheduleSttPrewarmRetry(): void {
   if (sttPrewarmRetryTimer) {
@@ -262,6 +279,7 @@ async function loadApp(isInitial: boolean = false) {
   try {
     if (isInitial) {
       console.log('[HMR] Bootstrapping services (first time only)...');
+      resetHmrBootstrapState('initial bootstrap');
       const { bootstrapServices } = require('./src/bootstrap');
       cachedServices = await bootstrapServices({ skipWarmup });
       console.log('[HMR] ✅ Services ready');
@@ -504,6 +522,7 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
   console.log(`[HMR] Cleared ${cleared} cached modules for service reload`);
 
   try {
+    resetHmrBootstrapState('service reload');
     const { bootstrapServices } = require('./src/bootstrap');
     cachedServices = await bootstrapServices({ skipWarmup });
 
@@ -569,6 +588,7 @@ async function reloadDefaultWorkspace(changedFiles: string[]): Promise<boolean> 
   }
 
   try {
+    resetHmrBootstrapState('default-workspace reload');
     const { bootstrapServices } = require('./src/bootstrap');
     cachedServices = await bootstrapServices({ skipWarmup });
 

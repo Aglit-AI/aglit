@@ -23,6 +23,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
+import { resolveCodexDefaultSettings } from './codex-config';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 
 function ensureFileWithContent(target: string, content: string) {
@@ -37,16 +38,6 @@ const shouldHideShellWarning = (): boolean => {
   }
   const normalized = raw.toLowerCase();
   return normalized === '1' || normalized === 'true';
-};
-
-type CodexReasoningEffort = 'low' | 'medium' | 'high';
-
-const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoningEffort => {
-  const value = (raw ?? '').trim().toLowerCase();
-  if (value === 'low' || value === 'medium' || value === 'high') {
-    return value;
-  }
-  return 'medium';
 };
 
 const stripNullBytes = (value: string): string => value.replace(/\u0000/g, '');
@@ -224,6 +215,12 @@ export class CodexAdapter implements ProviderAdapter {
       '-c',
       disableAllTools ? 'features.unified_exec=false' : 'features.unified_exec=true'
     );
+    // Keep legacy disable flags alongside canonical keys because the bundled Codex runtime still
+    // appears to consult some older built-in tool gates during startup/resource discovery.
+    sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
+    sanitizedProviderArgs.push('-c', 'tools.command=false');
+    sanitizedProviderArgs.push('-c', 'tools.exec=false');
+    sanitizedProviderArgs.push('-c', 'tools.bash=false');
     sanitizedProviderArgs.push('-c', 'web_search="disabled"');
     const enableProviderApplyPatch = enableNativeEditTools && !disableAllTools;
     sanitizedProviderArgs.push(
@@ -234,16 +231,30 @@ export class CodexAdapter implements ProviderAdapter {
       '-c',
       `include_apply_patch_tool=${enableProviderApplyPatch ? 'true' : 'false'}`
     );
+    if (disableAllTools) {
+      sanitizedProviderArgs.push('-c', 'features.view_image_tool=false');
+      sanitizedProviderArgs.push('-c', 'tools.view_image=false');
+    }
     sanitizedProviderArgs.push('-c', `tools_view_image=${disableAllTools ? 'false' : 'true'}`);
+    sanitizedProviderArgs.push('-c', 'exec_command.enabled=false');
+    sanitizedProviderArgs.push('-c', 'shell.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
     const hasReasoningEffortOverride = sanitizedProviderArgs.some(arg =>
       /model_reasoning_effort\s*=/i.test(arg)
     );
+    const defaultSettings = resolveCodexDefaultSettings({
+      AGLIT_CODEX_REASONING_EFFORT: process.env.AGLIT_CODEX_REASONING_EFFORT,
+      AGLIT_CODEX_SERVICE_TIER: process.env.AGLIT_CODEX_SERVICE_TIER,
+    });
     if (!hasReasoningEffortOverride) {
-      const defaultReasoningEffort = normalizeCodexReasoningEffort(
-        process.env.AGLIT_CODEX_REASONING_EFFORT
+      sanitizedProviderArgs.push(
+        '-c',
+        `model_reasoning_effort="${defaultSettings.reasoningEffort}"`
       );
-      sanitizedProviderArgs.push('-c', `model_reasoning_effort="${defaultReasoningEffort}"`);
+    }
+    const hasServiceTierOverride = sanitizedProviderArgs.some(arg => /service_tier\s*=/i.test(arg));
+    if (!hasServiceTierOverride) {
+      sanitizedProviderArgs.push('-c', `service_tier="${defaultSettings.serviceTier}"`);
     }
     if (bypassApprovals) {
       sanitizedProviderArgs.push(bypassFlag);
@@ -309,9 +320,12 @@ export class CodexAdapter implements ProviderAdapter {
 
     // Build environment section including model if specified
     const envEntries: [string, string | undefined][] = Object.entries(params.env || {});
-    const defaultReasoningEffort = normalizeCodexReasoningEffort(
-      params.env?.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT
-    );
+    const defaultSettings = resolveCodexDefaultSettings({
+      AGLIT_CODEX_REASONING_EFFORT:
+        params.env?.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
+      AGLIT_CODEX_SERVICE_TIER:
+        params.env?.AGLIT_CODEX_SERVICE_TIER ?? process.env.AGLIT_CODEX_SERVICE_TIER,
+    });
     const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
     const mcpArgs = [
       `"${escapedCommandPath}"`,
@@ -334,7 +348,9 @@ export class CodexAdapter implements ProviderAdapter {
 
     if (envSection) {
       return `${summaryComment}trust_level = "trusted"
-model_reasoning_effort = "${defaultReasoningEffort}"
+model_reasoning_effort = "${defaultSettings.reasoningEffort}"
+service_tier = "${defaultSettings.serviceTier}"
+experimental_use_exec_command_tool = false
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
@@ -343,6 +359,7 @@ tools_view_image = true
 apply_patch_freeform = false
 shell_tool = false
 unified_exec = true
+view_image_tool = true
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
@@ -351,6 +368,19 @@ tool_timeout_sec = ${toolTimeoutSec}
 
 [mcp_servers."${serverName}".env]
 ${envSection}
+
+[tools]
+command = false
+exec = false
+bash = false
+web_search = false
+view_image = true
+
+[exec_command]
+enabled = false
+
+[shell]
+enabled = false
 
 [shell_environment_policy]
 inherit = "none"
@@ -361,7 +391,9 @@ trust_level = "trusted"
     }
 
     return `${summaryComment}trust_level = "trusted"
-model_reasoning_effort = "${defaultReasoningEffort}"
+model_reasoning_effort = "${defaultSettings.reasoningEffort}"
+service_tier = "${defaultSettings.serviceTier}"
+experimental_use_exec_command_tool = false
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
@@ -370,11 +402,25 @@ tools_view_image = true
 apply_patch_freeform = false
 shell_tool = false
 unified_exec = true
+view_image_tool = true
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
 tool_timeout_sec = ${toolTimeoutSec}
+
+[tools]
+command = false
+exec = false
+bash = false
+web_search = false
+view_image = true
+
+[exec_command]
+enabled = false
+
+[shell]
+enabled = false
 
 [shell_environment_policy]
 inherit = "none"
@@ -898,6 +944,7 @@ class CodexInvocationRuntime {
           safeWrite({
             type: 'session_finalized',
             finalMessage: text,
+            finalMessageSource: 'provider_final_answer',
             hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });
@@ -915,6 +962,7 @@ class CodexInvocationRuntime {
           safeWrite({
             type: 'session_finalized',
             finalMessage: lastAgentMessage,
+            finalMessageSource: 'provider_final_answer',
             hiddenFromConversation: false,
             timestamp: new Date().toISOString(),
           });

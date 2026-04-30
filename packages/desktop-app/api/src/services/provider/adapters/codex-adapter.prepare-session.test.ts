@@ -93,8 +93,8 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('tools_view_image=false');
     expect(sanitized.cliArgs).toContain('include_apply_patch_tool=false');
     expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=false');
-    expect(sanitized.cliArgs).not.toContain('tools.command=false');
-    expect(sanitized.cliArgs).not.toContain('exec_command.enabled=false');
+    expect(sanitized.cliArgs).toContain('tools.command=false');
+    expect(sanitized.cliArgs).toContain('exec_command.enabled=false');
     expect(sanitized.cliArgs).not.toContain('--aglit-disable-tools');
   });
 
@@ -122,6 +122,13 @@ describe('CodexAdapter prepareSession', () => {
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
     expect(sanitized.cliArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
+  });
+
+  it('defaults Codex service tier to fast', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'hello');
+
+    expect(sanitized.cliArgs).toContain('service_tier="fast"');
   });
 
   it('includes p1_file guardrails only when p1_file is available', () => {
@@ -188,13 +195,94 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain('web_search = "disabled"');
+    expect(config).toContain('service_tier = "fast"');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('shell_tool = false');
     expect(config).toContain('unified_exec = true');
-    expect(config).not.toContain('experimental_use_exec_command_tool = false');
-    expect(config).not.toContain('[tools]');
-    expect(config).not.toContain('[exec_command]');
-    expect(config).not.toContain('[shell]');
+    expect(config).toContain('experimental_use_exec_command_tool = false');
+    expect(config).toContain('[tools]');
+    expect(config).toContain('[exec_command]');
+    expect(config).toContain('[shell]');
+  });
+
+  it('emits exactly one deterministic Aglit MCP server in generated config', () => {
+    const adapter = new CodexAdapter();
+    const config = adapter.buildConfig({
+      agentId: 'aglit-lucas-agent',
+      sessionId: 'chat-test-session',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        SERVER_PORT: '49217',
+        AGLIT_USER_DATA_PATH: '/tmp/user-data',
+      },
+    });
+
+    const mcpServerHeaders = Array.from(config.matchAll(/\[mcp_servers\."([^"]+)"\]/g)).map(
+      match => match[1]
+    );
+
+    expect(mcpServerHeaders).toEqual(['aglit-aglit-lucas-agent']);
+    expect(config).not.toContain('[mcp_servers."default"]');
+    expect(config).not.toContain('[mcp_servers."filesystem"]');
+    expect(config).toContain(
+      'args = ["/tmp/mcp-stdio-server.js", "--agent-id", "aglit-lucas-agent", "--session-id", "chat-test-session", "--use-desktop-approvals"]'
+    );
+  });
+
+  it('writes identical host config files without stray MCP server aliases', () => {
+    const adapter = new CodexAdapter();
+    const sessionPath = path.join(tempRoot, 'session');
+    const hostCodexDir = path.join(tempRoot, 'host-codex');
+    const hostXdgCodexDir = path.join(tempRoot, 'host-xdg-codex');
+
+    fs.mkdirSync(sessionPath, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(hostCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(hostXdgCodexDir, { recursive: true, mode: 0o700 });
+
+    adapter.writeConfigToHost({
+      agentId: 'aglit-lucas-agent',
+      sessionId: 'chat-test-session',
+      sessionPath,
+      mcpStandalonePath: '/tmp/mcp-stdio-server.js',
+      appPath: '/tmp/app',
+      hostHomeDir: tempRoot,
+      env: {
+        CODEX_HOME_DIR: hostCodexDir,
+        CODEX_XDG_CONFIG_DIR: hostXdgCodexDir,
+        SERVER_PORT: '49217',
+      },
+    });
+
+    const configToml = fs.readFileSync(path.join(hostCodexDir, 'config.toml'), 'utf8');
+    const xdgConfigToml = fs.readFileSync(path.join(hostXdgCodexDir, 'config.toml'), 'utf8');
+
+    expect(configToml).toBe(xdgConfigToml);
+    expect(configToml).toContain('[mcp_servers."aglit-aglit-lucas-agent"]');
+    expect(configToml).not.toContain('[mcp_servers."default"]');
+    expect(configToml).not.toContain('[mcp_servers."filesystem"]');
+    expect(configToml.match(/\[mcp_servers\."[^"]+"\]\s*$/gm)?.length ?? 0).toBe(1);
+  });
+
+  it('keeps Codex environment session-scoped and free of default MCP server aliases', () => {
+    const adapter = new CodexAdapter();
+    const sessionPath = path.join(tempRoot, 'session');
+    const env = adapter.buildEnvironment({
+      agentId: 'aglit-lucas-agent',
+      sessionId: 'chat-test-session',
+      sessionPath,
+      workingDirectory: '/tmp/project',
+      terminalProfileSummary: 'Environment policies:\n- Working directory: /tmp/project',
+    });
+
+    expect(env.CODEX_SESSION_ID).toBe('chat-test-session');
+    expect(env.CODEX_SESSION_PATH).toBe(sessionPath);
+    expect(env.CODEX_HOME).toContain(path.join('session', '.codex-home', '.codex'));
+    expect(env.CODEX_XDG_CONFIG_DIR).toContain(
+      path.join('session', '.codex-home', '.config', 'codex')
+    );
+    expect(Object.values(env).join('\n')).not.toContain('default');
+    expect(Object.values(env).join('\n')).not.toContain('filesystem');
   });
 
   it('returns the final direct assistant message on clean exit', () => {

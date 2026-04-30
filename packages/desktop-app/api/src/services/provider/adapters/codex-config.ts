@@ -1,0 +1,31 @@
+export type CodexReasoningEffort = 'low' | 'medium' | 'high';
+export type CodexServiceTier = 'fast' | 'flex';
+
+export type CodexDefaultSettings = {
+  reasoningEffort: CodexReasoningEffort;
+  serviceTier: CodexServiceTier;
+};
+
+export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoningEffort => {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === 'low' || value === 'medium' || value === 'high') {
+    return value;
+  }
+  return 'medium';
+};
+
+export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier => {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === 'fast' || value === 'flex') {
+    return value;
+  }
+  return 'fast';
+};
+
+export const resolveCodexDefaultSettings = (env?: {
+  AGLIT_CODEX_REASONING_EFFORT?: string | null;
+  AGLIT_CODEX_SERVICE_TIER?: string | null;
+}): CodexDefaultSettings => ({
+  reasoningEffort: normalizeCodexReasoningEffort(env?.AGLIT_CODEX_REASONING_EFFORT),
+  serviceTier: normalizeCodexServiceTier(env?.AGLIT_CODEX_SERVICE_TIER),
+});
