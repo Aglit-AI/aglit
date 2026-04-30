@@ -1163,4 +1163,31 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
+
+  it('does not rerun an already processed email after restart', async () => {
+    const service = createService();
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-email-router',
+        name: 'Default Email Router',
+        status: 'active',
+        trigger: [{ type: 'email', mailbox: 'lucas@aglit.ai' }],
+      } as any,
+    ]);
+    service.taskService.getProcessedEmailMessageIds.mockResolvedValue(['message-repeat-1']);
+    service.emailRelayService.listInboundMessages.mockResolvedValue([]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-repeat-1',
+      sessionId: 'session-repeat-1',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect(service.emailRelayService.listInboundMessages).toHaveBeenCalledWith(expect.anything(), [
+      'message-repeat-1',
+    ]);
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.markEmailMessageProcessed).not.toHaveBeenCalled();
+  });
 });

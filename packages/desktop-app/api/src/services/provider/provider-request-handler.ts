@@ -224,6 +224,9 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
 
+export const containsRecoveryScaffold = (value: string): boolean =>
+  RECOVERY_SCAFFOLD_MARKERS.some(marker => value.includes(marker));
+
 const stripRecoveryScaffoldInline = (value: string): string => {
   let output = value;
   for (const marker of RECOVERY_SCAFFOLD_MARKERS) {
@@ -1639,6 +1642,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!trimmedQuery) {
           return;
         }
+        if (containsRecoveryScaffold(trimmedQuery)) {
+          verboseLog(
+            `🛑 [ProviderInvocationRouter] Dropping recovery scaffold from follow-up queue for session ${targetSessionId}`
+          );
+          return;
+        }
         let deliveredToWaiter = false;
         try {
           deliveredToWaiter = pendingUserMessageService.tryDeliverToWaiter(
@@ -2661,6 +2670,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (status === 'completed') {
           let pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
           while (pendingFollowUp) {
+            if (containsRecoveryScaffold(pendingFollowUp)) {
+              verboseLog(
+                `🛑 [ChatQueue] Discarding recovery scaffold pending message for session ${actualSessionId}`
+              );
+              pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
+              continue;
+            }
             verboseLog(
               `ðŸ”„ [ChatQueue] Found unconsumed pending message for session ${actualSessionId}, sending as follow-up: "${pendingFollowUp.substring(0, 50)}..."`
             );

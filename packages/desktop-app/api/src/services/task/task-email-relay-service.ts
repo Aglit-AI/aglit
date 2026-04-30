@@ -17,7 +17,6 @@ import {
   getDeviceId,
 } from '../remote/remote-access-service';
 import { normalizePublicApiRefreshProvider } from '../../utils/public-api-client';
-import { EmailReplyLeaseService } from './email-reply-lease-service';
 
 const EMAIL_EVENT_TYPES = new Set([
   'email.received',
@@ -42,6 +41,7 @@ const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const APP_BASE_URL = 'https://app.aglit.ai';
 const UPGRADE_PLAN_URL = 'https://aglit.ai/#upgrade-plan';
 const EMAIL_EXAMPLE_PHRASE_LIMIT = 4;
+const EMAIL_HEADER_ICON_URL = 'https://app.aglit.ai/logo-icon.png';
 
 type WebhookEvent = {
   eventType: string;
@@ -122,9 +122,6 @@ export interface EmailSessionRelayTarget {
   subject: string;
   internetMessageId?: string;
   references: string[];
-  ownerDeviceId?: string;
-  replyLeaseToken?: string;
-  replyLeaseVersion?: number;
 }
 
 export interface EmailRelayAttachment {
@@ -161,13 +158,7 @@ export interface EmailPostOptions {
 
 export interface EmailPostResult {
   sent: boolean;
-  reason?:
-    | 'no_target'
-    | 'auth_missing'
-    | 'network_error'
-    | 'http_error'
-    | 'api_error'
-    | 'unauthorized_device';
+  reason?: 'no_target' | 'auth_missing' | 'network_error' | 'http_error' | 'api_error';
   statusCode?: number;
   error?: string;
 }
@@ -246,22 +237,9 @@ function matchesCompanyDomain(emailDomain: string, companyId: string): boolean {
 }
 
 function buildEmailHeaderBrandImage(agentLabel: string): string {
-  const normalizedAgentLabel = normalizeEmailAgentLabel(agentLabel).trim().toLowerCase();
-  if (normalizedAgentLabel === 'lucas') {
-    return '<img src="https://app.aglit.ai/models/aglit-extract/image_07_current.png" alt="Lucas" width="40" height="40" style="display:block;border-radius:999px;object-fit:cover;" />';
-  }
-
-  const inlineLogo = resolveInlineEmailLogoAsset();
-  if (inlineLogo) {
-    return `<span class="email-logo-wrap" style="display:inline-block;line-height:0;"><img src="cid:${inlineLogo.cid}" alt="Aglit" width="32" height="32" style="display:block;border-radius:8px;" /></span>`;
-  }
-
-  return [
-    '<span class="email-logo-wrap" style="display:inline-block;line-height:0;">',
-    '<img src="https://app.aglit.ai/logo-icon.png" alt="Aglit" width="32" height="32" class="email-logo email-logo-light" style="display:block;border-radius:8px;" />',
-    '<img src="https://app.aglit.ai/logo-icon-white.png" alt="Aglit" width="32" height="32" class="email-logo email-logo-dark" style="display:none;border-radius:8px;" />',
-    '</span>',
-  ].join('');
+  const normalizedAgentLabel = normalizeEmailAgentLabel(agentLabel);
+  const altText = sanitizeMimeHeaderValue(normalizedAgentLabel || 'Aglit');
+  return `<span class="email-logo-wrap" style="display:inline-block;line-height:0;"><img src="${EMAIL_HEADER_ICON_URL}" alt="${altText}" width="32" height="32" style="display:block;border-radius:8px;" /></span>`;
 }
 
 function normalizeEmailAgentLabel(value: unknown): string {
@@ -942,45 +920,6 @@ function quoteMimeParameter(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
-let cachedInlineEmailLogoAsset: InlineEmailAsset | null | undefined;
-
-function resolveInlineEmailLogoAsset(): InlineEmailAsset | null {
-  if (cachedInlineEmailLogoAsset !== undefined) {
-    return cachedInlineEmailLogoAsset;
-  }
-
-  const candidateRoots = new Set<string>();
-  candidateRoots.add(path.resolve(process.cwd(), 'public'));
-  candidateRoots.add(path.resolve(__dirname, '../../../../public'));
-  candidateRoots.add(path.resolve(__dirname, '../../../../../public'));
-
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath.trim().length > 0) {
-    candidateRoots.add(path.join(process.resourcesPath, 'public'));
-    candidateRoots.add(path.join(process.resourcesPath, 'app.asar', 'public'));
-    candidateRoots.add(path.join(process.resourcesPath, 'packages', 'desktop-app', 'public'));
-    candidateRoots.add(
-      path.join(process.resourcesPath, 'app.asar', 'packages', 'desktop-app', 'public')
-    );
-  }
-
-  for (const root of candidateRoots) {
-    const iconPath = path.join(root, 'logo-icon.png');
-    if (!fs.existsSync(iconPath)) {
-      continue;
-    }
-    cachedInlineEmailLogoAsset = {
-      cid: 'aglit-logo-icon',
-      filename: 'logo-icon.png',
-      mimeType: 'image/png',
-      contentBase64: fs.readFileSync(iconPath).toString('base64'),
-    };
-    return cachedInlineEmailLogoAsset;
-  }
-
-  cachedInlineEmailLogoAsset = null;
-  return cachedInlineEmailLogoAsset;
-}
-
 function normalizeEmailRelayAttachments(
   attachments: EmailPostOptions['attachments']
 ): EmailRelayAttachment[] {
@@ -1306,21 +1245,6 @@ export class TaskEmailRelayService {
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
-  private getReplyLeaseService(): EmailReplyLeaseService | null {
-    const userDataPath =
-      this.storageManager && typeof (this.storageManager as any).userDataPath === 'string'
-        ? ((this.storageManager as any).userDataPath as string)
-        : '';
-    if (!userDataPath) {
-      return null;
-    }
-    return new EmailReplyLeaseService(userDataPath);
-  }
-
-  private getCurrentDeviceId(): string {
-    return getDeviceId();
-  }
-
   private async getGooglePollAccessToken(): Promise<string> {
     const now = Date.now();
     if (
@@ -1585,17 +1509,6 @@ export class TaskEmailRelayService {
       return;
     }
     const existing = this.sessionTargets.get(trimmedSessionId);
-    const ownerDeviceId =
-      toNonEmptyString(target.ownerDeviceId) ??
-      toNonEmptyString(existing?.ownerDeviceId) ??
-      this.getCurrentDeviceId();
-    const replyLeaseVersion =
-      typeof target.replyLeaseVersion === 'number' && Number.isFinite(target.replyLeaseVersion)
-        ? target.replyLeaseVersion
-        : typeof existing?.replyLeaseVersion === 'number' &&
-            Number.isFinite(existing.replyLeaseVersion)
-          ? existing.replyLeaseVersion
-          : 1;
     const nextTarget: EmailSessionRelayTarget = {
       threadId: target.threadId,
       toEmail: target.toEmail,
@@ -1603,16 +1516,6 @@ export class TaskEmailRelayService {
       subject: target.subject || existing?.subject || '',
       internetMessageId: target.internetMessageId ?? existing?.internetMessageId,
       references: target.references.length > 0 ? target.references : (existing?.references ?? []),
-      ownerDeviceId,
-      replyLeaseVersion,
-      replyLeaseToken:
-        toNonEmptyString(target.replyLeaseToken) ??
-        this.getReplyLeaseService()?.createReplyLeaseToken({
-          sessionId: trimmedSessionId,
-          threadId: target.threadId,
-          deviceId: ownerDeviceId,
-          version: replyLeaseVersion,
-        }),
     };
     this.sessionTargets.set(trimmedSessionId, nextTarget);
     this.persistSessionRelayTarget(trimmedSessionId);
@@ -1779,14 +1682,6 @@ export class TaskEmailRelayService {
     if (!target) {
       return { sent: false, reason: 'no_target' };
     }
-    const leaseError = this.validateReplyLease(target, sessionId);
-    if (leaseError) {
-      return {
-        sent: false,
-        reason: 'unauthorized_device',
-        error: leaseError,
-      };
-    }
     return this.postMessage(target, markdown, options);
   }
 
@@ -1830,15 +1725,8 @@ export class TaskEmailRelayService {
       appendOutboundEmailTextSections(normalizedMarkdown, target, options)
     );
     const html = markdownToEmailHtml(finalMarkdown, target, options);
-    const inlineAssets =
-      senderDisplayName.toLowerCase() === 'lucas'
-        ? []
-        : [resolveInlineEmailLogoAsset()].filter((asset): asset is InlineEmailAsset =>
-            Boolean(asset)
-          );
     const boundary = `aglit-boundary-${Math.random().toString(36).slice(2, 10)}`;
     const alternativeBoundary = `aglit-alt-${Math.random().toString(36).slice(2, 10)}`;
-    const relatedBoundary = `aglit-related-${Math.random().toString(36).slice(2, 10)}`;
     const references = Array.from(
       new Set([
         ...(target.references ?? []),
@@ -1857,18 +1745,15 @@ export class TaskEmailRelayService {
         Boolean(gmailThreadId || target.internetMessageId || target.references.length > 0)
       )}`,
       'MIME-Version: 1.0',
-      `Content-Type: ${fileAttachments.length > 0 || inlineAssets.length > 0 ? 'multipart/mixed' : 'multipart/alternative'}; boundary="${boundary}"`,
+      `Content-Type: ${fileAttachments.length > 0 ? 'multipart/mixed' : 'multipart/alternative'}; boundary="${boundary}"`,
       ...(target.internetMessageId ? [`In-Reply-To: ${target.internetMessageId}`] : []),
       ...(references.length > 0 ? [`References: ${references.join(' ')}`] : []),
       '',
     ];
 
-    if (fileAttachments.length > 0 || inlineAssets.length > 0) {
+    if (fileAttachments.length > 0) {
       mimeLines.push(
         `--${boundary}`,
-        `Content-Type: ${inlineAssets.length > 0 ? 'multipart/related' : 'multipart/alternative'}; boundary="${inlineAssets.length > 0 ? relatedBoundary : alternativeBoundary}"`,
-        '',
-        `--${inlineAssets.length > 0 ? relatedBoundary : alternativeBoundary}`,
         `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`,
         '',
         `--${alternativeBoundary}`,
@@ -1886,23 +1771,6 @@ export class TaskEmailRelayService {
         `--${alternativeBoundary}--`,
         ''
       );
-
-      for (const inlineAsset of inlineAssets) {
-        mimeLines.push(
-          `--${relatedBoundary}`,
-          `Content-Type: ${inlineAsset.mimeType}; name=${quoteMimeParameter(inlineAsset.filename)}`,
-          'Content-Transfer-Encoding: base64',
-          `Content-ID: <${inlineAsset.cid}>`,
-          `Content-Disposition: inline; filename=${quoteMimeParameter(inlineAsset.filename)}`,
-          '',
-          wrapBase64(inlineAsset.contentBase64),
-          ''
-        );
-      }
-
-      if (inlineAssets.length > 0) {
-        mimeLines.push(`--${relatedBoundary}--`, '');
-      }
 
       for (const attachment of fileAttachments) {
         const filePath = attachment.localPath!;
@@ -2367,12 +2235,6 @@ export class TaskEmailRelayService {
         subject,
         internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
         references: coerceStringArray(parsed.references),
-        ownerDeviceId: toNonEmptyString(parsed.ownerDeviceId) ?? undefined,
-        replyLeaseToken: toNonEmptyString(parsed.replyLeaseToken) ?? undefined,
-        replyLeaseVersion:
-          typeof parsed.replyLeaseVersion === 'number' && Number.isFinite(parsed.replyLeaseVersion)
-            ? parsed.replyLeaseVersion
-            : undefined,
       };
     } catch {
       return null;
@@ -2435,13 +2297,6 @@ export class TaskEmailRelayService {
             subject: toNonEmptyString(parsed.subject) ?? '',
             internetMessageId: toNonEmptyString(parsed.internetMessageId) ?? undefined,
             references: coerceStringArray(parsed.references),
-            ownerDeviceId: toNonEmptyString(parsed.ownerDeviceId) ?? undefined,
-            replyLeaseToken: toNonEmptyString(parsed.replyLeaseToken) ?? undefined,
-            replyLeaseVersion:
-              typeof parsed.replyLeaseVersion === 'number' &&
-              Number.isFinite(parsed.replyLeaseVersion)
-                ? parsed.replyLeaseVersion
-                : undefined,
           };
           const mtimeMs = fs.statSync(filePath).mtimeMs;
           const existing = latestByThread.get(persistedThreadId);
@@ -2548,9 +2403,6 @@ export class TaskEmailRelayService {
         replyMailboxEmail: undefined,
         subject,
         references: [],
-        ownerDeviceId: undefined,
-        replyLeaseToken: undefined,
-        replyLeaseVersion: undefined,
       };
     } catch {
       return null;
@@ -2591,9 +2443,6 @@ export class TaskEmailRelayService {
         replyMailboxEmail: undefined,
         subject,
         references: [],
-        ownerDeviceId: undefined,
-        replyLeaseToken: undefined,
-        replyLeaseVersion: undefined,
       };
     } catch {
       return null;
@@ -2640,38 +2489,5 @@ export class TaskEmailRelayService {
       return null;
     }
     return path.join(userDataPath, 'security', EMAIL_AUDIT_SECRET_FILENAME);
-  }
-
-  private validateReplyLease(target: EmailSessionRelayTarget, sessionId: string): string | null {
-    const ownerDeviceId = toNonEmptyString(target.ownerDeviceId);
-    const replyLeaseToken = toNonEmptyString(target.replyLeaseToken);
-    const replyLeaseVersion =
-      typeof target.replyLeaseVersion === 'number' && Number.isFinite(target.replyLeaseVersion)
-        ? target.replyLeaseVersion
-        : 1;
-    if (!ownerDeviceId || !replyLeaseToken) {
-      this.setSessionRelayTarget(sessionId, {
-        ...target,
-        ownerDeviceId: this.getCurrentDeviceId(),
-        replyLeaseVersion,
-      });
-      return null;
-    }
-
-    const currentDeviceId = this.getCurrentDeviceId();
-    if (ownerDeviceId !== currentDeviceId) {
-      return `Reply lease is owned by device ${ownerDeviceId}, not ${currentDeviceId}.`;
-    }
-
-    return (
-      this.getReplyLeaseService()?.validateReplyLease({
-        ownerDeviceId,
-        replyLeaseToken,
-        replyLeaseVersion,
-        currentDeviceId,
-        sessionId,
-        threadId: target.threadId,
-      }) ?? null
-    );
   }
 }

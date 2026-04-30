@@ -244,7 +244,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Subject: Need approval');
     expect(rawMime).toContain('In-Reply-To: <message-1@example.com>');
     expect(rawMime).toContain('References: <parent@example.com> <message-1@example.com>');
-    expect(rawMime).toContain('https://app.aglit.ai/models/aglit-extract/image_07_current.png');
+    expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
     expect(rawMime).toContain('Interact with Computer');
     expect(rawMime).toContain(
       'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1'
@@ -280,13 +280,13 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Reply-To: "Lucas" <ops@example.com>');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime).toContain('class="email-card-inner"');
-    expect(
-      rawMime.indexOf('https://app.aglit.ai/models/aglit-extract/image_07_current.png')
-    ).toBeLessThan(rawMime.indexOf('class="email-content"'));
+    expect(rawMime.indexOf('https://app.aglit.ai/logo-icon.png')).toBeLessThan(
+      rawMime.indexOf('class="email-content"')
+    );
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(rawMime.indexOf('View Workspace'));
   });
 
-  it('embeds the aglit logo inline for non-Lucas email replies', async () => {
+  it('uses the hosted aglit logo for non-Lucas email replies', async () => {
     const service = new TaskEmailRelayService({} as any);
     jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
       ok: true,
@@ -328,14 +328,11 @@ describe('TaskEmailRelayService', () => {
     ];
     const body = JSON.parse(String(init?.body ?? '{}'));
     const rawMime = decodeBase64Url(body.raw);
-    expect(rawMime).toContain('Content-Type: multipart/mixed;');
-    expect(rawMime).toContain('Content-Type: multipart/related;');
-    expect(rawMime).toContain('Content-ID: <aglit-logo-icon>');
-    expect(rawMime).toContain('Content-Disposition: inline; filename=\"logo-icon.png\"');
-    expect(rawMime).toContain('src=\"cid:aglit-logo-icon\"');
-    expect(rawMime).not.toContain('https://app.aglit.ai/logo-icon.png');
+    expect(rawMime).toContain('Content-Type: multipart/alternative;');
+    expect(rawMime).toContain('src="https://app.aglit.ai/logo-icon.png"');
+    expect(rawMime).not.toContain('Content-ID: <aglit-logo-icon>');
     expect(rawMime).not.toContain('https://app.aglit.ai/logo-icon-white.png');
-    expect(rawMime).toContain('alt=\"Aglit\"');
+    expect(rawMime).toContain('alt="Myra"');
   });
 
   it('adds a sender display name when the active Gmail mailbox email is known', async () => {
@@ -457,7 +454,7 @@ describe('TaskEmailRelayService', () => {
     const rawMime = decodeBase64Url(body.raw);
     expect(rawMime).toContain('From: "Lucas" <allen@aglit.ai>');
     expect(rawMime).toContain('Reply-To: "Lucas" <lucas@aglit.ai>');
-    expect(rawMime).toContain('https://app.aglit.ai/models/aglit-extract/image_07_current.png');
+    expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
   });
 
   it('strips a leading subject line from the outbound email body', async () => {
@@ -611,57 +608,6 @@ describe('TaskEmailRelayService', () => {
     ];
     const body = JSON.parse(String(init?.body ?? '{}'));
     expect(body.threadId).toBe('thread-2');
-  });
-
-  it('rejects outbound replies when a different device tries to use a persisted relay target', async () => {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-email-relay-'));
-    fs.mkdirSync(path.join(tempRoot, 'agents', 'root-agent', 'sessions', 'session-lease-1'), {
-      recursive: true,
-    });
-
-    const firstService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
-    jest.spyOn(firstService as any, 'getCurrentDeviceId').mockReturnValue('device-alpha');
-    firstService.bindInboundToSession(
-      {
-        eventType: 'gmail.message_received',
-        messageId: 'msg-lease-1',
-        threadId: 'thread-lease-1',
-        subject: 'Lease test',
-        text: 'Please keep thread ownership scoped to one device.',
-        fromEmail: 'alex@example.com',
-        receivedAt: '2026-04-18T12:00:00.000Z',
-        toEmails: ['ops@example.com'],
-        ccEmails: [],
-        references: ['<parent@example.com>'],
-        internetMessageId: '<message-lease-1@example.com>',
-      },
-      'session-lease-1'
-    );
-
-    const secondService = new TaskEmailRelayService({ userDataPath: tempRoot } as any);
-    jest.spyOn(secondService as any, 'getCurrentDeviceId').mockReturnValue('device-bravo');
-    jest.spyOn(UserOAuthRouter, 'getGoogleAccessTokenForScopes').mockResolvedValue({
-      ok: true,
-      accessToken: 'ya29.test',
-      scopes: ['https://www.googleapis.com/auth/gmail.send'],
-    });
-
-    const fetchMock = jest.fn(async () => ({
-      ok: true,
-      json: async () => ({ id: 'sent-lease-1' }),
-    })) as unknown as typeof fetch;
-    global.fetch = fetchMock;
-
-    const result = await secondService.postSessionMessage('session-lease-1', 'Hello world');
-
-    expect(result).toEqual(
-      expect.objectContaining({
-        sent: false,
-        reason: 'unauthorized_device',
-      })
-    );
-    expect(String(result.error || '')).toContain('device-alpha');
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('resolves inbound follow-up emails back to the same session after a restart', () => {
@@ -1548,7 +1494,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('Try asking next');
     expect(rawMime).toContain('&quot;Show me the same data as a Google Sheet&quot;');
     expect(rawMime).toContain('mailto:ops@example.com?subject=Attachment+test');
-    expect(rawMime).toContain('https://app.aglit.ai/models/aglit-extract/image_07_current.png');
+    expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
     expect(rawMime).toContain('alt="Lucas"');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(
