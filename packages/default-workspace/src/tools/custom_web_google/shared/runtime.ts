@@ -4,7 +4,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { resolveToolInput } from './args.js';
+import { resolveToolInput } from './generated/args.js';
 
 // Minimal Local SDK IPC client for action-tools.
 // We intentionally keep this dependency-free (no @aglit-ai/sdk import) because action-tools are

@@ -9,7 +9,7 @@ import {
   resetWebToolRuntimeState,
   resolveBrowserSelectFilePathForTest,
   runTool,
-} from './runtime.js';
+} from './runtime';
 
 describe('web tool runtime wrapper', () => {
   const testUserDataPath = path.join(

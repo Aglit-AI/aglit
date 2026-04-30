@@ -77,6 +77,11 @@ temp-*
 .tmp-*
 .codex-temp-*
 .codex-tmp-*
+scripts/debug-workspace-email-flow.mjs
+scripts/e2e-demo-mac-flow.mjs
+scripts/probe-demo-mac.mjs
+scripts/test-logged-in-workspace.mjs
+scripts/tmp_*.mjs
 # Local dev session lock files
 .dev-locks/
 /.dev-locks/*.lock.json
@@ -195,6 +200,8 @@ release-staging-*/
 packages/desktop-app/src/generated/
 packages/desktop-app/api/src/generated/
 packages/types/src/generated/
+packages/default-workspace/src/tools/shared-runtime/generated/
+packages/default-workspace/src/tools/**/shared/generated/
 
 # Playwright browser staging (bundled during build, not source code)
 packages/desktop-app/resources/playwright-browsers/

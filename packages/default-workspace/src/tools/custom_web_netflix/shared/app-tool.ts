@@ -1,5 +1,5 @@
-import { resolveToolInput } from './args.js';
-import { runTool, sleep, unwrapToolResult } from './runtime';
+import { resolveToolInput } from './generated/args.js';
+import { runTool, sleep, unwrapToolResult } from './generated/runtime.js';
 
 export type AppToolConfig = {
   toolId: string;
