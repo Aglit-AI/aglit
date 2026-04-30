@@ -17,9 +17,9 @@ Options:
   --source-app <path>           Local packaged app bundle
                                 Default: release/mac-arm64/Aglit AI.app
   --target-app <path>           Remote canonical app path
-                                Default: /Users/aglit/Applications/Aglit AI.app
+                                Default: /Applications/Aglit AI.app
   --deploy-root <path>          Remote root for staged bundles and backups
-                                Default: /Users/aglit/Applications/.aglit-deploys
+                                Default: /Applications/.aglit-deploys
   --smoke-wait-seconds <n>      Seconds to wait for staged/canonical launch readiness
                                 Default: 45
   --device-id <stable-device-id>
@@ -27,7 +27,7 @@ Options:
   --workspace-auth-url <url>    Optional, repeatable vanity workspace auth URL to verify
                                 Requires --device-id
   --remote-port <port>          Remote access server port for verification
-                                Default: 49118
+                                Default: 49218
   --sign-identity <name>        macOS signing identity to use on remote host
                                 Default: Developer ID Application: Aglit AI, Inc. (8DVJD3J343)
   --no-sign                     Skip remote ad-hoc signing
@@ -42,13 +42,13 @@ EOF
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HOST=""
 SOURCE_APP="$ROOT_DIR/release/mac-arm64/Aglit AI.app"
-TARGET_APP="/Users/aglit/Applications/Aglit AI.app"
-DEPLOY_ROOT="/Users/aglit/Applications/.aglit-deploys"
+TARGET_APP="/Applications/Aglit AI.app"
+DEPLOY_ROOT="/Applications/.aglit-deploys"
 SMOKE_WAIT_SECONDS=45
 SIGN_STAGED_APP=1
 SIGN_IDENTITY="Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"
 DEVICE_ID=""
-REMOTE_PORT="49118"
+REMOTE_PORT="49218"
 WORKSPACE_AUTH_URLS=()
 
 while [[ $# -gt 0 ]]; do
@@ -149,7 +149,7 @@ ssh "$HOST" "mkdir -p '$DEPLOY_ROOT/backups' '$target_parent'"
 
 remote_smoke_check() {
   local app_path="$1"
-  ssh "$HOST" "python3 - <<'PY' '$app_path' '$SMOKE_WAIT_SECONDS'
+  ssh "$HOST" "python3 - <<'PY' '$app_path' '$SMOKE_WAIT_SECONDS' '$REMOTE_PORT'
 import json
 import os
 import socket
@@ -161,6 +161,8 @@ import urllib.request
 
 app_path = sys.argv[1]
 timeout_s = int(sys.argv[2])
+remote_port = int(sys.argv[3])
+health_port = remote_port - 1
 start = time.time()
 proc_pattern = f\"{app_path}/Contents/MacOS/Aglit AI\"
 
@@ -173,7 +175,7 @@ def has_process():
     return result.returncode == 0
 
 def check_health():
-    req = urllib.request.Request('http://127.0.0.1:49117/health')
+    req = urllib.request.Request(f'http://127.0.0.1:{health_port}/health')
     with urllib.request.urlopen(req, timeout=3) as response:
         body = response.read().decode()
         data = json.loads(body)
@@ -182,7 +184,7 @@ def check_health():
 
 def check_auth():
     url = (
-        'http://127.0.0.1:49118/remote-access/workspaces/api/chats/auth'
+        f'http://127.0.0.1:{remote_port}/remote-access/workspaces/api/chats/auth'
         '?workspaceId=aglref_probe&deviceId=probe-device&mode=chat'
     )
     req = urllib.request.Request(url, headers={'Accept': 'application/json'})
@@ -225,10 +227,11 @@ rollback_remote() {
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
+pkill -f 'screen-capture-helper' || true
 if [ -d '$remote_backup_app' ]; then
   rm -rf '$TARGET_APP'
   mv '$remote_backup_app' '$TARGET_APP'
-  open -a '$TARGET_APP' || true
+  open -na '$TARGET_APP' || true
 fi
 " >/dev/null 2>&1 || true
 }
@@ -287,6 +290,7 @@ remote_smoke_check "$remote_stage_app"
 ssh "$HOST" "
 set -e
 pkill -f '$remote_stage_app/Contents/MacOS/Aglit AI' || true
+pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
 pkill -f 'screen-capture-helper' || true
 " >/dev/null
@@ -304,7 +308,7 @@ if [ -d '$TARGET_APP' ]; then
 fi
 mv '$remote_stage_app' '$TARGET_APP'
 rmdir '$DEPLOY_ROOT/$deploy_id' || true
-open -a '$TARGET_APP'
+open -na '$TARGET_APP'
 " >/dev/null
 remote_smoke_check "$TARGET_APP"
 ssh "$HOST" "
