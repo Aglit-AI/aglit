@@ -165,6 +165,20 @@ export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
     return typeof injectedBase === 'string' && injectedBase.includes('/remote-access/workspaces');
   })();
 
+export const isRemoteWorkspaceAuthReady = (): boolean => {
+  if (typeof window === 'undefined') {
+    return true;
+  }
+
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  const scope = (window as any).__REMOTE_CHAT_SCOPE__ ?? (window as any).__CHAT_MODE__;
+  if (scope !== 'workspace' && !isRemoteWorkspacePagePath(pathname)) {
+    return true;
+  }
+
+  return (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
+};
+
 export const isRemotePublicChatPagePath = (pathname: string): boolean =>
   pathname === REMOTE_PUBLIC_CHATS_PATH_PREFIX ||
   pathname.startsWith(`${REMOTE_PUBLIC_CHATS_PATH_PREFIX}/`);
@@ -725,7 +739,6 @@ export const getApiUrl = (path: string = '') => {
 };
 
 export const getScopedPackageResourceUrl = (path: string, workspaceId?: string | null): string => {
-  const normalizedPath = normalizeRelativePath(normalizeLegacyWorkspaceApiPath(path));
   const baseUrl = getApiUrl(path);
   const normalizedReferenceId =
     typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : null;
@@ -735,22 +748,6 @@ export const getScopedPackageResourceUrl = (path: string, workspaceId?: string |
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   const isRemoteScopedSurface = isRemoteRuntimeSurfacePath(pathname);
-  if (
-    typeof console !== 'undefined' &&
-    normalizedPath.includes('/system/package-resources/references/') &&
-    normalizedPath.endsWith('/icon')
-  ) {
-    console.info('[WorkspaceIconDebug]', {
-      pathname,
-      chatMode: (window as any).__CHAT_MODE__ ?? null,
-      remoteScope: (window as any).__REMOTE_CHAT_SCOPE__ ?? null,
-      injectedApiBaseUrl: (window as any).__API_BASE_URL__ ?? null,
-      remoteRuntimeApiBasePath: (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ ?? null,
-      remoteChatBasePath: (window as any).__REMOTE_CHAT_BASE_PATH__ ?? null,
-      baseUrl,
-      isRemoteScopedSurface,
-    });
-  }
   if (!isRemoteScopedSurface) {
     return baseUrl;
   }

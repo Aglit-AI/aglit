@@ -556,7 +556,9 @@ class SessionEventsManager {
         false);
     if (isPublicRemoteContext && !this.primedPublicSessions.has(sessionId)) {
       try {
-        await getRuntimeAPI().checkAuth(sessionId);
+        await getRuntimeAPI().checkAuth(
+          isRemoteWorkspacePagePath(window.location.pathname) ? undefined : sessionId
+        );
         this.primedPublicSessions.add(sessionId);
       } catch (error) {
         sessionEventsDebugWarn(

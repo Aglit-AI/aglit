@@ -389,6 +389,11 @@ interface PublicRouteAuthResult {
   aglitAccess: AglitReferenceAccess | null;
 }
 
+type CachedPublicRouteAuthRequest = RemoteAccessRequest & {
+  __cachedPublicRouteAuthResolved?: boolean;
+  __cachedPublicRouteAuthResult?: PublicRouteAuthResult | null;
+};
+
 interface ScopedWorkspaceRouteContext {
   scopedReferenceId?: string;
   remoteAuth: NonNullable<SessionContext['remoteAuth']>;
@@ -1809,11 +1814,18 @@ const buildWorkspaceBrandingLogoFallbackUrl = (
 };
 
 const proxyDefaultAppLogo = async (res: Response): Promise<void> => {
-  const localLogoPath = path.resolve(process.cwd(), 'packages/desktop-app/public/logo.png');
-  if (fs.existsSync(localLogoPath)) {
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.sendFile(localLogoPath);
-    return;
+  const localLogoCandidates = [
+    path.resolve(__dirname, '../../../public/logo.png'),
+    path.resolve(process.cwd(), 'packages/desktop-app/public/logo.png'),
+    path.resolve(process.cwd(), 'public/logo.png'),
+  ];
+  for (const localLogoPath of localLogoCandidates) {
+    if (fs.existsSync(localLogoPath)) {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.type('png');
+      res.status(200).send(fs.readFileSync(localLogoPath));
+      return;
+    }
   }
 
   const response = await fetch(`${getMainServerUrl()}/logo.png`, {
@@ -2000,6 +2012,11 @@ const ensurePublicRouteAuth = async (
   chatConfig: RemoteAccessChatConfig | null | undefined,
   requestBody?: unknown
 ): Promise<PublicRouteAuthResult | null> => {
+  const cachedReq = req as CachedPublicRouteAuthRequest;
+  if (cachedReq.__cachedPublicRouteAuthResolved) {
+    return cachedReq.__cachedPublicRouteAuthResult ?? null;
+  }
+
   const initialAgentId = req.agentId!;
   const host = req.get('Host') ?? undefined;
   const expectedReferenceId = extractExpectedAglitReferenceId(req, requestBody ?? req.body);
@@ -2026,6 +2043,13 @@ const ensurePublicRouteAuth = async (
     sessionAglitAccess?.workspaceId ??
     referenceAccess?.workspaceId ??
     undefined;
+  const isWorkspaceRequest =
+    Boolean(expectedReferenceId) ||
+    (typeof req.baseUrl === 'string' && req.baseUrl.startsWith('/remote-access/workspaces/api'));
+
+  if (isWorkspaceRequest && authMode === 'api_key') {
+    authMode = 'email';
+  }
 
   let apiKey = initialApiKey;
   if (apiKey) {
@@ -2044,7 +2068,11 @@ const ensurePublicRouteAuth = async (
       apiKey,
       scopedReferenceIdForValidation
     );
-    if (!validation.isValid && !(requestApiKey && configuredAuthMode === 'email')) {
+    if (
+      !validation.isValid &&
+      !isWorkspaceRequest &&
+      !(requestApiKey && configuredAuthMode === 'email')
+    ) {
       console.warn('[PublicChat] Session-backed API key validation failed', {
         initialAgentId,
         resolvedAgentId,
@@ -2065,10 +2093,15 @@ const ensurePublicRouteAuth = async (
         requiresApiKey: true,
         authMode,
       });
+      cachedReq.__cachedPublicRouteAuthResolved = true;
+      cachedReq.__cachedPublicRouteAuthResult = null;
       return null;
     }
 
-    if (!validation.isValid && requestApiKey && configuredAuthMode === 'email') {
+    if (
+      !validation.isValid &&
+      (isWorkspaceRequest || (requestApiKey && configuredAuthMode === 'email'))
+    ) {
       console.warn('[PublicChat] Invalid API key in request; falling back to email auth', {
         initialAgentId,
         resolvedAgentId,
@@ -2083,7 +2116,7 @@ const ensurePublicRouteAuth = async (
     }
 
     if (validation.isValid) {
-      return {
+      const result: PublicRouteAuthResult = {
         authMode: 'api_key',
         apiKey,
         authenticatedEmail: null,
@@ -2091,7 +2124,25 @@ const ensurePublicRouteAuth = async (
         ...(keyHint ? { keyHint } : {}),
         aglitAccess: validation.aglitAccess ?? sessionAglitAccess ?? referenceAccess ?? null,
       };
+      cachedReq.__cachedPublicRouteAuthResolved = true;
+      cachedReq.__cachedPublicRouteAuthResult = result;
+      return result;
     }
+  }
+
+  if (isWorkspaceRequest && sessionAuthMode === 'email' && sessionId && authenticatedEmail) {
+    clearRequestApiKey(req);
+    req.headers['x-aglit-user-email'] = authenticatedEmail;
+    const result: PublicRouteAuthResult = {
+      authMode: 'email',
+      apiKey: null,
+      authenticatedEmail,
+      sessionId,
+      aglitAccess: sessionAglitAccess ?? referenceAccess ?? null,
+    };
+    cachedReq.__cachedPublicRouteAuthResolved = true;
+    cachedReq.__cachedPublicRouteAuthResult = result;
+    return result;
   }
 
   if (
@@ -2112,13 +2163,16 @@ const ensurePublicRouteAuth = async (
       RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
       clearRequestApiKey(req);
       req.headers['x-aglit-user-email'] = trustedOAuthEmail;
-      return {
+      const result: PublicRouteAuthResult = {
         authMode,
         apiKey: null,
         authenticatedEmail: trustedOAuthEmail,
         sessionId: created.sessionId,
         aglitAccess: referenceAccess,
       };
+      cachedReq.__cachedPublicRouteAuthResolved = true;
+      cachedReq.__cachedPublicRouteAuthResult = result;
+      return result;
     }
 
     const restoredLoginSession = await tryRestorePublicEmailSessionFromLoginLink(
@@ -2131,22 +2185,27 @@ const ensurePublicRouteAuth = async (
     if (restoredLoginSession) {
       clearRequestApiKey(req);
       req.headers['x-aglit-user-email'] = restoredLoginSession.authenticatedEmail;
-      return {
+      const result: PublicRouteAuthResult = {
         authMode,
         apiKey: null,
         authenticatedEmail: restoredLoginSession.authenticatedEmail,
         sessionId: restoredLoginSession.sessionId,
         aglitAccess: referenceAccess,
       };
+      cachedReq.__cachedPublicRouteAuthResolved = true;
+      cachedReq.__cachedPublicRouteAuthResult = result;
+      return result;
     }
 
-    if (authMode === 'api_key') {
+    if (!isWorkspaceRequest && authMode === 'api_key') {
       res.status(401).json({
         success: false,
         error: 'Authentication required',
         requiresApiKey: true,
         authMode,
       });
+      cachedReq.__cachedPublicRouteAuthResolved = true;
+      cachedReq.__cachedPublicRouteAuthResult = null;
       return null;
     }
 
@@ -2160,18 +2219,23 @@ const ensurePublicRouteAuth = async (
       requiresEmail: true,
       authMode,
     });
+    cachedReq.__cachedPublicRouteAuthResolved = true;
+    cachedReq.__cachedPublicRouteAuthResult = null;
     return null;
   }
 
   clearRequestApiKey(req);
   req.headers['x-aglit-user-email'] = authenticatedEmail;
-  return {
+  const result: PublicRouteAuthResult = {
     authMode,
     apiKey: null,
     authenticatedEmail,
     sessionId,
     aglitAccess: sessionAglitAccess ?? referenceAccess ?? null,
   };
+  cachedReq.__cachedPublicRouteAuthResolved = true;
+  cachedReq.__cachedPublicRouteAuthResult = result;
+  return result;
 };
 
 /**
@@ -2314,12 +2378,19 @@ export function createRemoteAccessScopedChatRouters(
     }
 
     const remoteReq = req as RemoteAccessRequest;
+    const expectedReferenceId = extractExpectedAglitReferenceId(remoteReq, req.body);
     const publicChatSessionId = getPublicChatSessionIdFromRequest(remoteReq);
     if (publicChatSessionId) {
-      const resolvedSessionAgentId = getRemoteAccessService().resolvePublicChatSessionAgentId(
-        remoteReq.agentId,
-        publicChatSessionId
-      );
+      const remoteAccessService = getRemoteAccessService();
+      const workspaceValidatedSession = expectedReferenceId
+        ? remoteAccessService.validatePublicChatSessionByWorkspaceId(
+            expectedReferenceId,
+            publicChatSessionId
+          )
+        : null;
+      const resolvedSessionAgentId =
+        workspaceValidatedSession?.agentId ??
+        remoteAccessService.resolvePublicChatSessionAgentId(remoteReq.agentId, publicChatSessionId);
       if (resolvedSessionAgentId) {
         remoteReq.agentId = resolvedSessionAgentId;
         if (
@@ -2336,7 +2407,6 @@ export function createRemoteAccessScopedChatRouters(
       return next();
     }
 
-    const expectedReferenceId = extractExpectedAglitReferenceId(remoteReq, req.body);
     if (!expectedReferenceId) {
       return next();
     }
@@ -2426,6 +2496,34 @@ export function createRemoteAccessScopedChatRouters(
   };
 
   apiRouter.use(normalizeWorkspacePublicAuthContext);
+
+  const preResolvePublicRouteAuth: RequestHandler = async (req, res, next) => {
+    const normalizedPath = req.path.startsWith('/') ? req.path : `/${req.path}`;
+    if (
+      normalizedPath === AUTH_ROUTE ||
+      normalizedPath === '/auth/email/request-code' ||
+      normalizedPath === '/auth/email/verify-code'
+    ) {
+      return next();
+    }
+
+    const remoteReq = req as RemoteAccessRequest;
+    try {
+      const requestHasApiKey = Boolean(readRequestApiKey(remoteReq));
+      const chatConfig = requestHasApiKey
+        ? null
+        : (await loadChatResourcesWithTimeout(remoteReq.agentId!)).chatConfig;
+      const authResult = await ensurePublicRouteAuth(remoteReq, res, chatConfig);
+      if (!authResult) {
+        return;
+      }
+      return next();
+    } catch (error) {
+      return next(error);
+    }
+  };
+
+  apiRouter.use(preResolvePublicRouteAuth);
 
   if (!PUBLIC_CHAT_ENABLED) {
     const unavailable = (_req: Request, res: Response) =>
@@ -2591,9 +2689,6 @@ export function createRemoteAccessScopedChatRouters(
     sessionId: string | null | undefined
   ): string | null => {
     const trimmedRequestedAgentId = requestedAgentId?.trim() || null;
-    if (trimmedRequestedAgentId === 'root-agent') {
-      return trimmedRequestedAgentId;
-    }
     return resolveScopedPublicSessionAgentId(trimmedRequestedAgentId, sessionId);
   };
 
@@ -2634,6 +2729,15 @@ export function createRemoteAccessScopedChatRouters(
             typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
           const normalizedCode = typeof body?.code === 'string' ? body.code.trim() : '';
           const isRequestCode = body?.requestCode === true;
+          const cookieSessionId = getPublicChatSessionIdFromRequest(req);
+          const existingSession =
+            cookieSessionId != null
+              ? validatePublicChatSessionForAuthRequest(req, agentId, cookieSessionId)
+              : null;
+          const existingEmailSessionMatches =
+            existingSession?.authMode === 'email' &&
+            typeof existingSession.authenticatedEmail === 'string' &&
+            existingSession.authenticatedEmail.trim().toLowerCase() === normalizedEmail;
           const trustedOAuthEmail = getTrustedOAuthEmail(req);
           if (
             !isRequestCode &&
@@ -2701,9 +2805,36 @@ export function createRemoteAccessScopedChatRouters(
             });
           }
 
+          if (existingEmailSessionMatches && cookieSessionId) {
+            RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
+            return res.status(200).json({
+              authenticated: true,
+              authMode,
+              requiresApiKey: false,
+              requiresEmail: false,
+              sessionId: cookieSessionId,
+              expiresAt: existingSession.expiresAt,
+              authenticatedEmail: normalizedEmail,
+              aglitAccess: existingSession.aglitAccess ?? referenceAccess,
+            });
+          }
+
           try {
             await verifyPublicApiEmailChallengeCode(normalizedEmail, normalizedCode);
           } catch (error) {
+            if (existingEmailSessionMatches && cookieSessionId) {
+              RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
+              return res.status(200).json({
+                authenticated: true,
+                authMode,
+                requiresApiKey: false,
+                requiresEmail: false,
+                sessionId: cookieSessionId,
+                expiresAt: existingSession.expiresAt,
+                authenticatedEmail: normalizedEmail,
+                aglitAccess: existingSession.aglitAccess ?? referenceAccess,
+              });
+            }
             return res.status(401).json({
               error: 'invalid_code',
               message:
@@ -2860,6 +2991,34 @@ export function createRemoteAccessScopedChatRouters(
             sessionOwnerToken: ownerToken,
           };
         };
+
+        const isWorkspaceAuthRequest =
+          Boolean(extractExpectedAglitReferenceId(req)) ||
+          (typeof req.baseUrl === 'string' &&
+            req.baseUrl.startsWith('/remote-access/workspaces/api'));
+        if (isWorkspaceAuthRequest) {
+          const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
+          if (!authResult) {
+            return;
+          }
+
+          const payload = await maybeAttachRequestedSessionOwnerToken(
+            {
+              authenticated: true,
+              authMode: authResult.authMode,
+              requiresApiKey: authResult.authMode === 'api_key',
+              requiresEmail: false,
+              ...(authResult.sessionId ? { sessionId: authResult.sessionId } : {}),
+              ...(authResult.authenticatedEmail
+                ? { authenticatedEmail: authResult.authenticatedEmail }
+                : {}),
+              ...(authResult.apiKey ? { cryptoEnabled: false } : {}),
+              aglitAccess: authResult.aglitAccess ?? referenceAccess ?? null,
+            },
+            authResult
+          );
+          return res.json(payload);
+        }
 
         const cookieSessionId = getPublicChatSessionIdFromRequest(req);
 
@@ -4556,11 +4715,6 @@ export function createRemoteAccessScopedChatRouters(
           return;
         }
 
-        if (fallbackContentType.includes('application/json')) {
-          const data = await fallbackResponse.json().catch(() => ({}));
-          res.status(fallbackResponse.status).json(data);
-          return;
-        }
         await proxyDefaultAppLogo(res);
       } catch (error) {
         console.error('❌ [PublicChat] Failed to proxy workspace icon:', error);
@@ -4619,7 +4773,9 @@ export function createRemoteAccessScopedChatRouters(
 
         const requestBody = withRemoteTaskRunFocusSuppressed(req.body);
         const executionAgentId =
-          getEffectiveScopedToolExecutionAgentId(agentId, requestBody) ?? agentId;
+          pageScope === 'workspace'
+            ? agentId
+            : (getEffectiveScopedToolExecutionAgentId(agentId, requestBody) ?? agentId);
         const requestBodyRecord =
           requestBody && typeof requestBody === 'object'
             ? (requestBody as Record<string, unknown>)
@@ -4906,10 +5062,10 @@ export function createRemoteAccessScopedChatRouters(
       try {
         const response = await fetch(targetUrl, {
           method: 'POST',
-          headers: {
+          headers: buildMainServerProxyHeaders(req, {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
-          },
+          }),
           body: JSON.stringify(proxiedBody),
         });
 
@@ -5629,16 +5785,6 @@ export function createRemoteAccessScopedChatRouters(
       const label = `Desktop #${resolvedDisplayId}`;
       const captureTarget = { type: 'display' as const, displayId: resolvedDisplayId };
       const desktopService = container.resolve(DesktopService);
-
-      await desktopService.ensureDesktopStreamStarted({
-        agentId: resolvedAgentId,
-        sessionId,
-        streamId,
-        label,
-        streamType: 'desktop',
-        captureTarget,
-        alwaysOn: true,
-      });
 
       const interactiveResult = await desktopService.startInteractiveCapture({
         agentId: resolvedAgentId,

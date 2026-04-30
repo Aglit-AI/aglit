@@ -20,7 +20,10 @@ import { useIntervalRotation } from '@/hooks/useIntervalRotation';
 import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
+import {
+  useWorkspaceBranding,
+  useWorkspaceDefaultBackgroundUrl,
+} from '@/hooks/useWorkspaceBranding';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import {
   DAILY_GLINT_SYSTEM_TASK_KEY,
@@ -1211,7 +1214,12 @@ export const NewChatPage = React.memo(function NewChatPage({
     () => (selectedWorkspace.kind === 'default' ? homePersonalization?.theme : undefined),
     [homePersonalization?.theme, selectedWorkspace.kind]
   );
-  const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
+  const defaultWorkspaceBackgroundUrl = useWorkspaceDefaultBackgroundUrl(
+    selectedWorkspace.kind === 'reference' && !selectedWorkspace.websiteBranding?.background?.path
+  );
+  const workspaceBranding = useWorkspaceBranding(selectedWorkspace, {
+    defaultBackgroundUrl: defaultWorkspaceBackgroundUrl,
+  });
   const themeSurfaceClassName = React.useMemo(() => {
     switch (theme?.accentPreset) {
       case 'ocean-mint':
@@ -2404,14 +2412,6 @@ export const NewChatPage = React.memo(function NewChatPage({
             void (async () => {
               try {
                 const launchRuntimeApi = runtimeAPI.instance;
-                if (!getPublicRuntimeApiKey()) {
-                  console.log('[NewChatPage] handleExamplePhraseClick:sendMessage:authPreflight', {
-                    sessionId: launchSessionId,
-                    agentId: targetAgentId,
-                    chatContext: launchRuntimeApi.getContext(),
-                  });
-                  await launchRuntimeApi.checkAuth(launchSessionId);
-                }
                 const sendResult = await launchRuntimeApi.sendMessage(
                   trimmedPhrase,
                   targetAgentId,
@@ -2571,14 +2571,6 @@ export const NewChatPage = React.memo(function NewChatPage({
                 attachmentCount: initialAttachments?.length ?? 0,
                 chatContext: launchRuntimeApi.getContext(),
               });
-              if (!getPublicRuntimeApiKey()) {
-                console.log('[NewChatPage] handleSubmit:sendMessage:authPreflight', {
-                  sessionId: resolvedSessionId,
-                  agentId,
-                  chatContext: launchRuntimeApi.getContext(),
-                });
-                await launchRuntimeApi.checkAuth(resolvedSessionId);
-              }
               const sendResult = await launchRuntimeApi.sendMessage(
                 trimmedDraft,
                 agentId,

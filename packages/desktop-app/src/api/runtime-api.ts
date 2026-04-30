@@ -135,66 +135,8 @@ function isWorkspaceScopedPublicRemote(): boolean {
   return isRemoteWorkspacePagePath(pathname);
 }
 
-function getStableWorkspaceScopedPublicSessionHeader(
-  context: ChatContext,
-  rawPath: string,
-  method: string
-): string | null {
-  if (context !== 'public-remote') {
-    return null;
-  }
-  const publicChatSessionId = getPublicChatAuthSessionId();
-  if (!publicChatSessionId || !isWorkspaceScopedPublicRemote()) {
-    return null;
-  }
-
-  try {
-    const parsed = new URL(rawPath, 'http://localhost');
-    const normalizedMethod = method.toUpperCase();
-    const normalizedPathname = parsed.pathname.replace(/^\/remote-access\/workspaces\/api/, '');
-    const isWorkspaceScopedChatCollectionPath =
-      normalizedMethod === 'GET' &&
-      (normalizedPathname === '/chats' || normalizedPathname === '/chats/search');
-    const isWorkspaceScopedToolExecutePath =
-      normalizedMethod === 'POST' && normalizedPathname === '/tools/execute';
-    const isWorkspaceScopedSessionPath = /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedPathname);
-    const isWorkspaceScopedSessionAssetPath =
-      normalizedMethod === 'GET' &&
-      /^\/session-assets\/[^/]+\/live-streams\/state\.json$/.test(normalizedPathname);
-    const isWorkspaceScopedFrameAssetPath =
-      normalizedMethod === 'GET' &&
-      /^\/session-assets\/[^/]+\/live-streams\/frame\/[^/]+$/.test(normalizedPathname);
-
-    if (
-      isWorkspaceScopedChatCollectionPath ||
-      isWorkspaceScopedSessionAssetPath ||
-      isWorkspaceScopedFrameAssetPath ||
-      isWorkspaceScopedToolExecutePath
-    ) {
-      return publicChatSessionId;
-    }
-
-    if (!isWorkspaceScopedSessionPath) {
-      return null;
-    }
-
-    if (normalizedMethod === 'GET' && /^\/chats\/[^/]+$/.test(normalizedPathname)) {
-      return publicChatSessionId;
-    }
-
-    if (
-      /^\/chats\/[^/]+\/(?:queue|events\/stream|live-streams\/desktop(?:\/(?:start|stop))?|remote-desktop\/webrtc(?:\/.*)?)$/.test(
-        normalizedPathname
-      )
-    ) {
-      return publicChatSessionId;
-    }
-
-    return null;
-  } catch {
-    return null;
-  }
-}
+const shouldUseWorkspaceScopedRouterAuth = (context: ChatContext): boolean =>
+  context === 'public-remote' && isWorkspaceScopedPublicRemote();
 
 import {
   clearPublicChatAuthSessionId,
@@ -699,7 +641,6 @@ const PUBLIC_AUTH_CACHE_TTL_MS = 10_000;
 const publicAuthCheckCache = new Map<string, { expiresAt: number; response: AuthCheckResponse }>();
 const publicAuthCheckInflight = new Map<string, Promise<AuthCheckResponse>>();
 const publicAuthRefreshInflight = new Map<string, Promise<boolean>>();
-const workspacePublicAuthPrimeInflight = new Map<string, Promise<boolean>>();
 
 const getPublicAuthCacheKey = (path: string): string => {
   try {
@@ -790,7 +731,7 @@ const buildScopedPublicAuthUrl = (requestPath?: string, sessionId?: string | nul
     if (scopedDeviceId && !parsed.searchParams.has('deviceId')) {
       parsed.searchParams.set('deviceId', scopedDeviceId);
     }
-    if (requestedSessionId && !parsed.searchParams.has('sessionId')) {
+    if (!isWorkspaceScoped && requestedSessionId && !parsed.searchParams.has('sessionId')) {
       parsed.searchParams.set('sessionId', requestedSessionId);
     }
     return parsed.toString();
@@ -802,7 +743,7 @@ const buildScopedPublicAuthUrl = (requestPath?: string, sessionId?: string | nul
     if (scopedDeviceId) {
       searchParams.set('deviceId', scopedDeviceId);
     }
-    if (requestedSessionId) {
+    if (!isWorkspaceScoped && requestedSessionId) {
       searchParams.set('sessionId', requestedSessionId);
     }
     const separator = authUrlBase.includes('?') ? '&' : '?';
@@ -853,6 +794,10 @@ const refreshPublicAuthSession = async (
   requestedOwnerSessionId?: string | null
 ): Promise<boolean> => {
   if (typeof window === 'undefined') {
+    return false;
+  }
+
+  if (isWorkspaceScopedPublicRemote()) {
     return false;
   }
 
@@ -988,93 +933,6 @@ const extractSessionIdFromRequestBody = (body: unknown): string | null => {
   return null;
 };
 
-const ensureWorkspaceScopedPublicAuthReady = async (
-  requestPath: string,
-  sessionId: string | null
-): Promise<boolean> => {
-  const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-  if (!normalizedSessionId || typeof window === 'undefined') {
-    return false;
-  }
-  const authUrl = appendQueryParamIfMissing(
-    buildScopedPublicAuthUrl(requestPath, normalizedSessionId),
-    'lightweight',
-    '1'
-  );
-  const cacheKey = getPublicAuthCacheKey(authUrl);
-  const inflight = workspacePublicAuthPrimeInflight.get(cacheKey);
-  if (inflight) {
-    return await inflight;
-  }
-
-  const primePromise = (async () => {
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      ...getRemoteUserAuthHeaders(),
-    };
-    const existingSessionId = getPublicChatAuthSessionId();
-    if (existingSessionId) {
-      headers['x-aglit-public-chat-session'] = existingSessionId;
-    } else {
-      const apiKey = getPublicRuntimeApiKey();
-      if (apiKey) {
-        headers['x-api-key'] = apiKey;
-      }
-    }
-
-    let response: Response;
-    try {
-      response = await fetch(authUrl, {
-        method: 'GET',
-        headers,
-        credentials: 'include',
-      });
-    } catch {
-      return false;
-    }
-
-    let payload: any = null;
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-    }
-
-    if (!response.ok) {
-      return false;
-    }
-
-    const authSessionId =
-      payload && typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
-        ? payload.sessionId.trim()
-        : null;
-    if (authSessionId) {
-      setPublicChatAuthSessionId(authSessionId);
-    }
-    if (
-      payload &&
-      typeof payload.sessionOwnerSessionId === 'string' &&
-      payload.sessionOwnerSessionId.trim().length > 0 &&
-      typeof payload.sessionOwnerToken === 'string' &&
-      payload.sessionOwnerToken.trim().length > 0
-    ) {
-      setPublicChatSessionOwnerToken(
-        payload.sessionOwnerSessionId.trim(),
-        payload.sessionOwnerToken.trim()
-      );
-    }
-
-    return Boolean(authSessionId || payload?.authenticated === true);
-  })();
-
-  workspacePublicAuthPrimeInflight.set(cacheKey, primePromise);
-  try {
-    return await primePromise;
-  } finally {
-    workspacePublicAuthPrimeInflight.delete(cacheKey);
-  }
-};
-
 const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<boolean> => {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
   if (!normalizedSessionId) {
@@ -1195,35 +1053,31 @@ const buildHeaders = async (
 
   // Add public chat API key
   if (context === 'public-remote') {
+    const isWorkspaceScopedRequest = shouldUseWorkspaceScopedRouterAuth(context);
+    if (isWorkspaceScopedRequest) {
+      return headers;
+    }
     const isAuthPath = isPublicAuthPath(_path);
     const sessionIdFromPath = extractSessionIdFromPath(_path);
     const sessionId = options?.sessionId?.trim() || sessionIdFromPath || null;
     const ownerToken = sessionId ? getPublicChatSessionOwnerToken(sessionId) : null;
-    const stableWorkspaceSessionId = getStableWorkspaceScopedPublicSessionHeader(
-      context,
-      _path,
-      _method
-    );
-    const isWorkspaceScopedRequest = stableWorkspaceSessionId !== null;
-    const authSessionId = isWorkspaceScopedRequest ? null : getPublicChatAuthSessionId();
+    const authSessionId = getPublicChatAuthSessionId();
     const hasSymmetricKey = authSessionId ? await hasCryptoKey(authSessionId) : false;
-    const shouldAttachApiKey = isWorkspaceScopedRequest
-      ? isAuthPath && !authSessionId
-      : !authSessionId && (!hasSymmetricKey || isAuthPath);
+    const shouldAttachApiKey = !authSessionId && (!hasSymmetricKey || isAuthPath);
     if (shouldAttachApiKey) {
       const apiKey = getPublicRuntimeApiKey();
       if (apiKey) {
         headers['x-api-key'] = apiKey;
       }
     }
-    if (ownerToken && !isWorkspaceScopedRequest) {
+    if (ownerToken) {
       headers['x-aglit-session-owner'] = ownerToken;
     }
     if (authSessionId) {
       headers['x-aglit-public-chat-session'] = authSessionId;
     }
 
-    if (authSessionId && hasSymmetricKey && !isWorkspaceScopedRequest) {
+    if (authSessionId && hasSymmetricKey) {
       const needsSignature = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(_method.toUpperCase());
       if (needsSignature) {
         try {
@@ -1298,27 +1152,13 @@ const makeRequest = async <T>(
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
     extractSessionIdFromRequestBody(body);
-  const stableWorkspaceSessionId = getStableWorkspaceScopedPublicSessionHeader(
-    context,
-    path,
-    method
-  );
+  const useWorkspaceScopedRouterAuth = shouldUseWorkspaceScopedRouterAuth(context);
   const shouldEncryptRemote = context === 'user-remote';
 
   if (
     context === 'public-remote' &&
-    isWorkspaceScopedPublicRemote() &&
     requestSessionId &&
-    !isPublicAuthPath(path)
-  ) {
-    await ensureWorkspaceScopedPublicAuthReady(path, requestSessionId);
-    publicAuthSessionId = getPublicChatAuthSessionId();
-  }
-
-  if (
-    context === 'public-remote' &&
-    requestSessionId &&
-    !stableWorkspaceSessionId &&
+    !useWorkspaceScopedRouterAuth &&
     !isPublicAuthPath(path) &&
     !getPublicChatSessionOwnerToken(requestSessionId)
   ) {
@@ -1335,7 +1175,7 @@ const makeRequest = async <T>(
     context === 'public-remote' &&
     publicAuthSessionId &&
     payload !== undefined &&
-    !stableWorkspaceSessionId
+    !useWorkspaceScopedRouterAuth
   ) {
     try {
       if (await hasCryptoKey(publicAuthSessionId)) {
@@ -1725,7 +1565,11 @@ export class RuntimeAPI {
     if (response.success && response.sessionId) {
       this.sessionId = response.sessionId;
       this.agentId = normalizedAgentId;
-      if (this.context === 'public-remote' && response.sessionOwnerToken) {
+      if (
+        this.context === 'public-remote' &&
+        !isWorkspaceScopedPublicRemote() &&
+        response.sessionOwnerToken
+      ) {
         setPublicChatSessionOwnerToken(response.sessionId, response.sessionOwnerToken);
       }
       if (this.context === 'public-remote') {
@@ -2072,6 +1916,9 @@ export class RuntimeAPI {
       if (this.context !== 'public-remote' || typeof window === 'undefined') {
         return path;
       }
+      if (isWorkspaceScopedPublicRemote()) {
+        return path;
+      }
       const sessionIdFromArg =
         typeof requestedSessionId === 'string' ? requestedSessionId.trim() : '';
       const sessionId =
@@ -2134,7 +1981,11 @@ export class RuntimeAPI {
             }
           }
         }
-        if (response.sessionOwnerSessionId && response.sessionOwnerToken) {
+        if (
+          !isWorkspaceScopedPublicRemote() &&
+          response.sessionOwnerSessionId &&
+          response.sessionOwnerToken
+        ) {
           setPublicChatSessionOwnerToken(
             response.sessionOwnerSessionId,
             response.sessionOwnerToken
@@ -2352,15 +2203,6 @@ export class RuntimeAPI {
     body?: any,
     options?: { agentId?: string; contentType?: string; sessionId?: string; path?: string }
   ): Promise<Record<string, string>> {
-    if (
-      this.context === 'public-remote' &&
-      isWorkspaceScopedPublicRemote() &&
-      options?.sessionId &&
-      options?.path &&
-      !isPublicAuthPath(options.path)
-    ) {
-      await ensureWorkspaceScopedPublicAuthReady(options.path, options.sessionId);
-    }
     const headers = await buildHeaders(this.context, options?.path ?? '', method, body, {
       sessionId: options?.sessionId,
     });

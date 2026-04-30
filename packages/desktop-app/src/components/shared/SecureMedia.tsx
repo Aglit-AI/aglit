@@ -36,6 +36,7 @@ import {
   getResolvedRemoteAccessScope,
   isRemotePublicChatPagePath,
   isRemoteUserChat,
+  isRemoteWorkspaceAuthReady,
   isRemoteWorkspacePagePath,
   readMetaContent,
 } from '../../config/api';
@@ -112,6 +113,8 @@ function getRemoteMediaScope(): RemoteMediaScope {
 }
 
 const isRemoteChatMode = (): boolean => getRemoteMediaScope() !== null;
+
+const isWorkspaceMediaAuthReady = (): boolean => isRemoteWorkspaceAuthReady();
 
 const getRemoteSessionAssetPrefix = (): string => {
   const scope = getRemoteMediaScope();
@@ -264,7 +267,7 @@ export function resolveScopedSecureMediaUrl(url: string | undefined): string | u
 
 const appendSessionOwnerTokenIfNeeded = (path: string): string => {
   const scope = getRemoteMediaScope();
-  if (scope !== 'public' && scope !== 'workspace') {
+  if (scope !== 'public') {
     return path;
   }
 
@@ -292,7 +295,7 @@ const appendSessionOwnerTokenIfNeeded = (path: string): string => {
 
 const appendPublicRuntimeApiKeyIfNeeded = (path: string): string => {
   const scope = getRemoteMediaScope();
-  if (scope !== 'public' && scope !== 'workspace') {
+  if (scope !== 'public') {
     return path;
   }
 
@@ -343,7 +346,11 @@ const parseSessionAssetUri = (uri: string): string | undefined => {
 
 async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promise<string | null> {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-  if (!normalizedSessionId || !isRemotePublicChat()) {
+  if (
+    !normalizedSessionId ||
+    getRemoteMediaScope() !== 'public' ||
+    getResolvedRemoteAccessScope() === 'workspace'
+  ) {
     return null;
   }
   const existingToken = getPublicChatSessionOwnerToken(normalizedSessionId);
@@ -664,6 +671,19 @@ export const resolveSessionAssetSrc = (
       return trimmed;
     }
 
+    if (!isWorkspaceMediaAuthReady()) {
+      const isRemoteAssetCandidate =
+        trimmed.startsWith('/session-assets/') ||
+        trimmed.startsWith('/api/session-assets/') ||
+        trimmed.startsWith('/remote-access/workspaces/session-assets/') ||
+        trimmed.startsWith('/remote-access/workspaces/api/session-assets/') ||
+        trimmed.startsWith(SESSION_ASSET_SCHEME_PROD) ||
+        trimmed.startsWith(SESSION_ASSET_SCHEME_DEV);
+      if (isRemoteAssetCandidate) {
+        continue;
+      }
+    }
+
     let resolved: string;
     if (/^https?:\/\//i.test(trimmed)) {
       resolved = rewriteForBrowserCsp(resolveSecureMediaRequestUrl(trimmed) ?? trimmed);
@@ -828,8 +848,9 @@ async function fetchWithSignedHeaders(
 ): Promise<string> {
   const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
   const shouldSign = isRemoteUserChat();
+  const mediaScope = getRemoteMediaScope();
   const publicRuntimeApiKey =
-    isRemotePublicChat() && !getPublicChatAuthSessionId() ? getPublicRuntimeApiKey() : null;
+    mediaScope === 'public' && !getPublicChatAuthSessionId() ? getPublicRuntimeApiKey() : null;
   const sessionToken = getRemoteSessionToken();
   const cacheKey = getAssetCacheKey(normalizedUrl, options?.assetId);
   const enableCache = urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
@@ -864,9 +885,8 @@ async function fetchWithSignedHeaders(
       ...authHeaders,
       ...(publicRuntimeApiKey ? { 'x-api-key': publicRuntimeApiKey } : {}),
     };
-    const publicOwnerSessionId = isRemotePublicChat()
-      ? extractSessionIdFromSessionAssetUrl(baseUrl)
-      : null;
+    const publicOwnerSessionId =
+      mediaScope === 'public' ? extractSessionIdFromSessionAssetUrl(baseUrl) : null;
     const publicOwnerToken = publicOwnerSessionId
       ? await ensurePublicOwnerTokenForSession(publicOwnerSessionId)
       : null;
@@ -942,8 +962,8 @@ async function fetchWithSignedHeaders(
         if (
           response.status === 401 &&
           !publicAuthRecovered &&
-          isRemotePublicChat() &&
-          (isRemoteWorkspacePagePath(window.location.pathname) || Boolean(getPublicRuntimeApiKey()))
+          mediaScope === 'public' &&
+          Boolean(getPublicRuntimeApiKey())
         ) {
           publicAuthRecovered = await refreshPublicAuthSession(targetUrl);
           if (publicAuthRecovered) {
@@ -1105,8 +1125,9 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   }
 
   const shouldSign = isRemoteUserChat();
+  const mediaScope = getRemoteMediaScope();
   const publicRuntimeApiKey =
-    isRemotePublicChat() && !getPublicChatAuthSessionId() ? getPublicRuntimeApiKey() : null;
+    mediaScope === 'public' && !getPublicChatAuthSessionId() ? getPublicRuntimeApiKey() : null;
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
@@ -1126,9 +1147,8 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     ...authHeaders,
     ...(publicRuntimeApiKey ? { 'x-api-key': publicRuntimeApiKey } : {}),
   };
-  const publicOwnerSessionId = isRemotePublicChat()
-    ? extractSessionIdFromSessionAssetUrl(baseUrl)
-    : null;
+  const publicOwnerSessionId =
+    mediaScope === 'public' ? extractSessionIdFromSessionAssetUrl(baseUrl) : null;
   const publicOwnerToken = publicOwnerSessionId
     ? await ensurePublicOwnerTokenForSession(publicOwnerSessionId)
     : null;
@@ -1720,6 +1740,15 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     currentUrlRef.current = resolvedSrc;
     currentAssetKeyRef.current = cacheKey;
 
+    if (!isWorkspaceMediaAuthReady()) {
+      setDataSrc(lastGoodSrcRef.current);
+      return () => {
+        if (retryTimeout !== null) {
+          window.clearTimeout(retryTimeout);
+        }
+      };
+    }
+
     // If we already have a cached data URL for this asset, reuse it immediately
     if (needsSecureFetch && cacheKey) {
       const cached = getCachedAssetDataUrl(cacheKey);
@@ -1856,6 +1885,13 @@ export const SecureVideo = memo(function SecureVideo({
       return;
     }
 
+    if (!isWorkspaceMediaAuthReady()) {
+      setIsLoading(false);
+      setDataSrc(undefined);
+      currentUrlRef.current = src;
+      return;
+    }
+
     if (!urlNeedsSecureFetch(src)) {
       setDataSrc(src);
       setIsLoading(false);
@@ -1967,6 +2003,13 @@ export const SecureAudio = memo(
       }
 
       if (src === currentUrlRef.current && dataSrc) {
+        return;
+      }
+
+      if (!isWorkspaceMediaAuthReady()) {
+        setIsLoading(false);
+        setDataSrc(undefined);
+        currentUrlRef.current = src;
         return;
       }
 

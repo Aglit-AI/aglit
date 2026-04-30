@@ -135,6 +135,30 @@ export interface ResolvedPublicAuthContext {
   auditToken: string | null;
 }
 
+const isSyntheticWorkspacePublicChatSessionId = (value: string | null | undefined): boolean => {
+  const normalized = sanitizeToken(value);
+  return Boolean(normalized && normalized.startsWith('workspace:'));
+};
+
+const shouldIgnoreSyntheticWorkspacePublicChatSessionId = (
+  sessionId: string | null | undefined
+): boolean => {
+  if (!isSyntheticWorkspacePublicChatSessionId(sessionId) || typeof window === 'undefined') {
+    return false;
+  }
+
+  try {
+    if (!isRemoteWorkspacePagePath(window.location.pathname)) {
+      return false;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const activeSessionId = sanitizeToken(params.get('sessionId'));
+    return Boolean(activeSessionId);
+  } catch {
+    return false;
+  }
+};
+
 export const getLocationPublicChatSessionId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -145,10 +169,10 @@ export const getLocationPublicChatSessionId = (): string | null => {
       return null;
     }
     const params = new URLSearchParams(window.location.search);
-    return (
+    const sessionId =
       sanitizeToken(params.get('publicChatSessionId')) ??
-      sanitizeToken(params.get('public_chat_session_id'))
-    );
+      sanitizeToken(params.get('public_chat_session_id'));
+    return shouldIgnoreSyntheticWorkspacePublicChatSessionId(sessionId) ? null : sessionId;
   } catch {
     return null;
   }
@@ -429,11 +453,30 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
     return;
   }
 
+  const isWorkspaceScopedRemote =
+    (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace' ||
+    isRemoteWorkspacePagePath(window.location?.pathname || '');
+
   const syncLocationSessionId = (nextSessionId: string | null): void => {
     try {
       const pathname =
         typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-      if (!isRemoteWorkspacePagePath(pathname) && !isRemotePublicChatPagePath(pathname)) {
+      if (pathname.startsWith('/remote-access/')) {
+        const url = new URL(window.location.href);
+        let mutated = false;
+        for (const key of ['publicChatSessionId', 'public_chat_session_id', 'sessionOwnerToken']) {
+          if (url.searchParams.has(key)) {
+            url.searchParams.delete(key);
+            mutated = true;
+          }
+        }
+        if (mutated) {
+          window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+        }
+        return;
+      }
+
+      if (!isRemotePublicChatPagePath(pathname)) {
         return;
       }
 
@@ -462,6 +505,11 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
   };
 
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
+  if (isWorkspaceScopedRemote) {
+    syncLocationSessionId(null);
+    clearPublicChatAuthSessionId();
+    return;
+  }
   const normalizedSessionId = normalizePublicChatAuthSessionForScope(sessionId);
   if (normalizedSessionId) {
     if (scopedStorageKey) {
@@ -495,10 +543,22 @@ export const getPublicChatAuthSessionId = (): string | null => {
     return null;
   }
 
+  const isWorkspaceScopedRemote =
+    (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace' ||
+    isRemoteWorkspacePagePath(window.location?.pathname || '');
+
   const cookieSessionId = readCookieValue('aglit_public_chat_session');
   if (cookieSessionId) {
+    if (isWorkspaceScopedRemote) {
+      return cookieSessionId;
+    }
     setPublicChatAuthSessionId(cookieSessionId);
     return cookieSessionId;
+  }
+
+  if (isWorkspaceScopedRemote) {
+    clearPublicChatAuthSessionId();
+    return null;
   }
 
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
@@ -508,12 +568,12 @@ export const getPublicChatAuthSessionId = (): string | null => {
       string
     >;
     const cachedScoped = sanitizeToken(sessionMap[scopedStorageKey]);
-    if (cachedScoped) {
+    if (cachedScoped && !shouldIgnoreSyntheticWorkspacePublicChatSessionId(cachedScoped)) {
       return cachedScoped;
     }
   } else {
     const cached = sanitizeToken((window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__);
-    if (cached) {
+    if (cached && !shouldIgnoreSyntheticWorkspacePublicChatSessionId(cached)) {
       return cached;
     }
   }
@@ -523,6 +583,10 @@ export const getPublicChatAuthSessionId = (): string | null => {
       const storedScoped = window.localStorage.getItem(scopedStorageKey);
       if (storedScoped && storedScoped.trim()) {
         const trimmed = storedScoped.trim();
+        if (shouldIgnoreSyntheticWorkspacePublicChatSessionId(trimmed)) {
+          window.localStorage.removeItem(scopedStorageKey);
+          return null;
+        }
         const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
           string,
           string
@@ -533,6 +597,10 @@ export const getPublicChatAuthSessionId = (): string | null => {
     } else {
       const stored = window.localStorage.getItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
       if (stored && stored.trim()) {
+        if (shouldIgnoreSyntheticWorkspacePublicChatSessionId(stored.trim())) {
+          window.localStorage.removeItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+          return null;
+        }
         (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = stored.trim();
         return stored.trim();
       }

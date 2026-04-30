@@ -1052,6 +1052,11 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const reconnectableAuthRetryRef = useRef(0);
   const validationInFlightRef = useRef(false);
   const validationLastStartedAtRef = useRef(0);
+  const lastSuccessfulWorkspaceValidationRef = useRef<{
+    sessionId: string | null;
+    publicAuthSessionId: string | null;
+    at: number;
+  } | null>(null);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
@@ -1792,6 +1797,14 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       // Update local state immediately
       setChatModeParam(newMode);
 
+      if (
+        typeof window !== 'undefined' &&
+        (isRemoteWorkspacePagePath(window.location.pathname) ||
+          (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace')
+      ) {
+        return;
+      }
+
       // Skip persistence if no agent ID
       if (!agentId) {
         return;
@@ -1955,9 +1968,9 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
       buildRemoteWorkspaceAuthQuery({
         workspaceId: scopedWorkspaceId,
         deviceId: getRemoteDeviceId(),
-        sessionId: params.get('sessionId')?.trim() || null,
+        sessionId: null,
         loginToken: params.get('loginToken')?.trim() || null,
-        apiKey: getPublicRuntimeApiKey(),
+        apiKey: null,
       })
     );
     authQuery.set('lightweight', '1');
@@ -1979,6 +1992,34 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
 
     return Boolean(getResolvedPublicAuthContext().publicChatSessionId);
   }, []);
+
+  const shouldPreserveRecentWorkspaceValidation = useCallback(
+    (validationSessionId?: string | null): boolean => {
+      if (!shouldPreserveVerifiedWorkspaceSession()) {
+        return false;
+      }
+
+      const lastSuccessfulValidation = lastSuccessfulWorkspaceValidationRef.current;
+      if (!lastSuccessfulValidation) {
+        return false;
+      }
+
+      if (Date.now() - lastSuccessfulValidation.at > 15000) {
+        return false;
+      }
+
+      const normalizedValidationSessionId =
+        typeof validationSessionId === 'string' && validationSessionId.trim().length > 0
+          ? validationSessionId.trim()
+          : null;
+      if (!normalizedValidationSessionId) {
+        return true;
+      }
+
+      return lastSuccessfulValidation.sessionId === normalizedValidationSessionId;
+    },
+    [shouldPreserveVerifiedWorkspaceSession]
+  );
 
   const [requestingNewCode, setRequestingNewCode] = useState(false);
   const twoFactorCodeInputId = useId();
@@ -2434,26 +2475,30 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
               ? sessionIdParam.trim()
               : null;
-          // Workspace/public chat auth requires API key on first handshake before cookie session exists.
           const scopedUrlApiKey = getPublicApiKeyFromUrl();
           activePublicApiKey = scopedUrlApiKey || getPublicRuntimeApiKey();
-          if (activePublicApiKey) {
+          const isWorkspaceScopedRoute =
+            typeof window !== 'undefined' &&
+            window.location.pathname.startsWith('/remote-access/workspaces');
+          if (activePublicApiKey && !isWorkspaceScopedRoute) {
             headers['x-api-key'] = activePublicApiKey;
             // Keep storage synchronized so subsequent API calls reuse the key.
             if (scopedUrlApiKey) {
               setPublicRuntimeApiKey(scopedUrlApiKey);
             }
           }
-          const ownerToken = validationSessionId
-            ? getPublicChatSessionOwnerToken(validationSessionId)
-            : null;
-          if (ownerToken) {
-            headers['x-aglit-session-owner'] = ownerToken;
-          }
-          const publicAuthSessionId =
-            getResolvedPublicAuthContext(validationSessionId).publicChatSessionId;
-          if (publicAuthSessionId) {
-            headers['x-aglit-public-chat-session'] = publicAuthSessionId;
+          if (!isWorkspaceScopedRoute) {
+            const ownerToken = validationSessionId
+              ? getPublicChatSessionOwnerToken(validationSessionId)
+              : null;
+            if (ownerToken) {
+              headers['x-aglit-session-owner'] = ownerToken;
+            }
+            const publicAuthSessionId =
+              getResolvedPublicAuthContext(validationSessionId).publicChatSessionId;
+            if (publicAuthSessionId && !publicAuthSessionId.startsWith('workspace:')) {
+              headers['x-aglit-public-chat-session'] = publicAuthSessionId;
+            }
           }
         }
 
@@ -2778,6 +2823,19 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         }
 
         if (payload?.authenticated) {
+          if (isPublicChat) {
+            lastSuccessfulWorkspaceValidationRef.current = {
+              sessionId:
+                typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+                  ? sessionIdParam.trim()
+                  : null,
+              publicAuthSessionId:
+                typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
+                  ? payload.sessionId.trim()
+                  : getResolvedPublicAuthContext().publicChatSessionId,
+              at: Date.now(),
+            };
+          }
           reconnectableAuthRetryRef.current = 0;
           const sessionTokenFromPayload =
             typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0
@@ -3214,7 +3272,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
             setShowLoginDialog(false);
             return;
           }
-          if (shouldPreserveVerifiedWorkspaceSession()) {
+          if (shouldPreserveRecentWorkspaceValidation(sessionIdParam)) {
             setError(null);
             setShowLoginDialog(false);
             setIsAuthenticated(true);
@@ -3235,7 +3293,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
           !getPublicApiKeyFromUrl()
         ) {
           clearRetryState();
-          if (shouldPreserveVerifiedWorkspaceSession()) {
+          if (shouldPreserveRecentWorkspaceValidation(sessionIdParam)) {
             setError(null);
             setShowLoginDialog(false);
             setIsAuthenticated(true);
@@ -4026,6 +4084,16 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         if (existing !== trimmed) {
           currentUrl.searchParams.set('sessionId', trimmed);
         }
+        const workspaceAuthSessionId = currentUrl.searchParams.get('publicChatSessionId')?.trim();
+        if (workspaceAuthSessionId?.startsWith('workspace:')) {
+          currentUrl.searchParams.delete('publicChatSessionId');
+        }
+        const legacyWorkspaceAuthSessionId = currentUrl.searchParams
+          .get('public_chat_session_id')
+          ?.trim();
+        if (legacyWorkspaceAuthSessionId?.startsWith('workspace:')) {
+          currentUrl.searchParams.delete('public_chat_session_id');
+        }
         if (hadScenarioParams) {
           currentUrl.searchParams.delete('scenarioId');
           currentUrl.searchParams.delete('scenario');
@@ -4631,9 +4699,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         const fallbackId =
           typeof queryId === 'string' && queryId.trim().length > 0 ? queryId.trim() : null;
         const workspaceFallbackAgentId =
-          isRemoteWorkspacePagePath(window.location.pathname) || searchParams.has('workspaceId')
-            ? (activeWorkspaceAccess?.primaryAssistantAgentId ?? '').trim()
-            : '';
+          (activeWorkspaceAccess?.primaryAssistantAgentId ?? '').trim() || null;
         const effectiveId = (
           injectedId ||
           derivedPathId ||
@@ -4644,9 +4710,6 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
         attemptedAgentId = effectiveId;
 
         if (!effectiveId) {
-          console.warn(
-            '[RemoteChat] Unable to resolve agent ID from injected config, path, or query params.'
-          );
           setIsInitializing(false);
           setError('Missing agent identifier in remote chat URL.');
           return;

@@ -817,20 +817,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           console.log(
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`
           );
-        } else if (mode === 'remote-chat' && requestedWorkspaceId) {
-          const workspaceAgentId =
-            resolvedWorkspaceAgentId ??
-            (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
-          resolvedWorkspaceAgentId = workspaceAgentId;
-          if (workspaceAgentId) {
-            agentId = workspaceAgentId;
-            if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-              (req.query as Record<string, unknown>).agentId = workspaceAgentId;
-            }
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Using workspace-scoped primary assistant agentId: ${workspaceAgentId}`
-            );
-          }
         }
         if (!agentId) {
           const apiKeyForWorkspaceResolution = normalizeHeaderValue(req.headers?.['x-api-key']);

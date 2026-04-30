@@ -2,12 +2,7 @@ import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { getRuntimeAPI } from '../api/runtime-api';
-import {
-  getPublicChatAuthSessionId,
-  getPublicRuntimeApiKey,
-  getRemoteUserAuthHeaders,
-  setPublicChatSessionOwnerToken,
-} from '../config/api';
+import { isRemoteWorkspaceAuthReady, setPublicChatSessionOwnerToken } from '../config/api';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 
@@ -80,18 +75,7 @@ const hasUsableRemoteWorkspaceAuth = (): boolean => {
   if (!pathname.includes('/remote-access/workspaces')) {
     return true;
   }
-  if (getPublicRuntimeApiKey()) {
-    return true;
-  }
-  if (Object.keys(getRemoteUserAuthHeaders()).length > 0) {
-    return true;
-  }
-  const publicChatSessionId = getPublicChatAuthSessionId();
-  return Boolean(
-    publicChatSessionId &&
-    !publicChatSessionId.startsWith('workspace:') &&
-    publicChatSessionId.trim().length > 0
-  );
+  return isRemoteWorkspaceAuthReady();
 };
 
 const isUnsupportedRemotePublicHistoryError = (error: unknown): boolean => {
@@ -205,25 +189,13 @@ const loadRecentConversationSummaries = async (
   limit: number,
   agentId?: string,
   offset?: number,
-  options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
+  _options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
 ): Promise<{
   summaries: P1ChatConversationSummary[];
   totalCount: number;
   lastScanTime: Date | null;
   hasMore: boolean;
 }> => {
-  if (
-    typeof window !== 'undefined' &&
-    window.location.pathname.includes('/remote-access/workspaces')
-  ) {
-    return {
-      summaries: [],
-      totalCount: 0,
-      lastScanTime: null,
-      hasMore: false,
-    };
-  }
-
   const workspaceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
   if (workspaceId && !hasUsableRemoteWorkspaceAuth()) {
     return {
@@ -234,15 +206,6 @@ const loadRecentConversationSummaries = async (
     };
   }
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
-  const remoteAuthApiKey =
-    typeof options?.remoteAuthApiKey === 'string' && options.remoteAuthApiKey.trim().length > 0
-      ? options.remoteAuthApiKey.trim()
-      : undefined;
-  const remoteAuthUserEmail =
-    typeof options?.remoteAuthUserEmail === 'string' &&
-    options.remoteAuthUserEmail.trim().length > 0
-      ? options.remoteAuthUserEmail.trim().toLowerCase()
-      : undefined;
   const normalizedOffset = Math.max(0, offset ?? 0);
   const query = new URLSearchParams({
     limit: String(limit),
@@ -250,8 +213,6 @@ const loadRecentConversationSummaries = async (
     ...(agentId ? { agentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
     ...(workspaceId ? { workspaceId } : {}),
-    ...(remoteAuthApiKey ? { authApiKey: remoteAuthApiKey } : {}),
-    ...(remoteAuthUserEmail ? { authUserEmail: remoteAuthUserEmail } : {}),
   });
   const data = (await getRuntimeAPI().fetchJson<{
     success?: boolean;
@@ -272,7 +233,7 @@ const loadRecentConversationSummaries = async (
       : Array.isArray(data.chats)
         ? data.chats
         : [];
-  if (isRemoteChatMode()) {
+  if (isRemoteChatMode() && !workspaceId) {
     for (const item of sourceItems) {
       const sessionId = typeof item?.id === 'string' ? item.id.trim() : '';
       const ownerToken =
@@ -303,27 +264,16 @@ const buildRecentConversationRequestKey = (
   limit: number,
   agentId?: string,
   offset?: number,
-  options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
+  _options?: { remoteAuthApiKey?: string; remoteAuthUserEmail?: string }
 ): string => {
   const workspaceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
-  const remoteAuthApiKey =
-    typeof options?.remoteAuthApiKey === 'string' && options.remoteAuthApiKey.trim().length > 0
-      ? options.remoteAuthApiKey.trim()
-      : null;
-  const remoteAuthUserEmail =
-    typeof options?.remoteAuthUserEmail === 'string' &&
-    options.remoteAuthUserEmail.trim().length > 0
-      ? options.remoteAuthUserEmail.trim().toLowerCase()
-      : null;
   return JSON.stringify({
     limit,
     offset: offset ?? 0,
     agentId: agentId ?? null,
     showHiddenChats,
     workspaceId: workspaceId ?? null,
-    remoteAuthApiKey,
-    remoteAuthUserEmail,
   });
 };
 
