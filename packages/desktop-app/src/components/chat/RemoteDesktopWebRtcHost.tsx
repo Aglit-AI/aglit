@@ -477,7 +477,7 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       if (activeSessionHealthy && isNewerEquivalentRequest) {
         console.log(
-          '[RemoteDesktopWebRtcHost] Replacing active WebRTC host with newer equivalent request',
+          '[RemoteDesktopWebRtcHost] Ignoring newer equivalent WebRTC request while active host is healthy',
           {
             currentWebRtcSessionId: lastHandledRequestRef.current,
             replacementWebRtcSessionId: request.webrtcSessionId,
@@ -487,6 +487,7 @@ export function RemoteDesktopWebRtcHostProvider({
             iceConnectionState: activePeer.iceConnectionState,
           }
         );
+        return false;
       }
       if (!canUseLocalMediaCapture() && !canUseFrameBackedWebRtcCapture()) {
         console.warn(

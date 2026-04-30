@@ -32,11 +32,6 @@ import {
 } from '../../../stores/liveStreamStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import {
-  getWebRtcLiveStreamKey,
-  requestWebRtcRetryForStream,
-} from '../live-stream/webRtcLiveStreamState';
-
-import {
   getPersistedLastLiveStreamId,
   isFreshPublicVisualStream,
   isPublicLiveStreamHoldActive,
@@ -248,9 +243,14 @@ export function useLiveStreamUI({
   const [pendingPublicPaneStream, setPendingPublicPaneStream] = useState<LiveStream | null>(null);
   const [desktopStreamPinned, setDesktopStreamPinned] = useState(false);
   const publicDesktopAutostartSessionRef = useRef<string | null>(null);
+  const publicDesktopStartedSessionRef = useRef<string | null>(null);
   const publicDesktopHydrationSessionRef = useRef<string | null>(null);
   const publicDesktopStopKeyRef = useRef<string | null>(null);
   const publicDesktopAuthPrimedSessionRef = useRef<string | null>(null);
+  const desktopStartInFlightRef = useRef<{
+    key: string;
+    promise: Promise<{ started: boolean; streamId: string | null }>;
+  } | null>(null);
   const manualPublicStreamSelectionRef = useRef(false);
   const pendingDesktopOpenRef = useRef(false);
   const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -258,6 +258,7 @@ export function useLiveStreamUI({
   const skipPersistedRestoreRef = useRef(false);
   const missingActiveStreamTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPublicPaneStreamRef = useRef<LiveStream | null>(null);
+  const previousStreamSelectionSessionIdRef = useRef<string | null>(null);
   const lastPersistedStreamRef = useRef<{ sessionId: string | null; streamId: string | null }>({
     sessionId: null,
     streamId: null,
@@ -324,8 +325,21 @@ export function useLiveStreamUI({
     }
   }, [initialActiveStreamId, isOpen, openStreamOrQueue]);
 
-  // Reset transient stream UI state when selected session changes.
+  // Reset transient stream UI state only when the selected session changes.
+  // Do not depend on pending stream placeholder updates here; those are part of
+  // the bootstrap flow and should not tear down the active viewer.
   useEffect(() => {
+    const previousStreamSelectionSessionId = previousStreamSelectionSessionIdRef.current;
+    previousStreamSelectionSessionIdRef.current = streamSelectionSessionId;
+    const preservePendingDesktopBootstrap =
+      previousStreamSelectionSessionId == null &&
+      streamSelectionSessionId != null &&
+      (pendingDesktopOpenRef.current ||
+        pendingPublicPaneStream?.sessionId === streamSelectionSessionId ||
+        publicDesktopStartedSessionRef.current === streamSelectionSessionId);
+    if (preservePendingDesktopBootstrap) {
+      return;
+    }
     pendingExpandedStreamRef.current = null;
     skipPersistedRestoreRef.current = false;
     suppressAutomaticPublicStreamSelectionRef.current = false;
@@ -340,6 +354,7 @@ export function useLiveStreamUI({
     setActiveStreamId(initialActiveStreamId ?? null);
     setExpandedStreamStartFrame(null);
     publicDesktopStopKeyRef.current = null;
+    publicDesktopStartedSessionRef.current = null;
   }, [initialActiveStreamId, streamSelectionSessionId]);
 
   useEffect(() => {
@@ -1098,84 +1113,89 @@ export function useLiveStreamUI({
         return { started: false, streamId: null };
       }
 
-      if (isPublicLayout) {
-        setStartingPublicDesktopStream(true);
-        setPublicDesktopStreamError(null);
-        if (publicDesktopAuthPrimedSessionRef.current !== targetSessionId) {
-          try {
-            await getRuntimeAPI().checkAuth(targetSessionId);
-            publicDesktopAuthPrimedSessionRef.current = targetSessionId;
-          } catch (error) {
-            console.warn('[useLiveStreamUI] Failed to prime workspace session auth:', error);
-          }
-        }
-        requestWebRtcRetryForStream(
-          getWebRtcLiveStreamKey(targetSessionId, desktopStream?.streamId ?? 'display-1')
-        );
+      const startKey = `${targetSessionId}:${isPublicLayout ? 'public' : 'private'}:desktop-start`;
+      if (desktopStartInFlightRef.current?.key === startKey) {
+        return desktopStartInFlightRef.current.promise;
       }
 
-      try {
-        const result = await apiClient.call<{
-          success?: boolean;
-          error?: string;
-          streamId?: string;
-        }>({
-          method: 'POST',
-          path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/start`,
-          body: {
-            displayId: 1,
-            // Prefer WebRTC for interactive remote desktop. The viewer already
-            // falls back to persisted frames if the low-latency path fails.
-            streamTransport: 'webrtc',
-            reason,
-            ...(!isPublicLayout && agentId ? { agentId } : {}),
-          },
-        });
+      const startPromise = (async (): Promise<{ started: boolean; streamId: string | null }> => {
+        if (isPublicLayout) {
+          setStartingPublicDesktopStream(true);
+          setPublicDesktopStreamError(null);
+          if (publicDesktopAuthPrimedSessionRef.current !== targetSessionId) {
+            try {
+              await getRuntimeAPI().checkAuth();
+              publicDesktopAuthPrimedSessionRef.current = targetSessionId;
+            } catch (error) {
+              console.warn('[useLiveStreamUI] Failed to prime workspace session auth:', error);
+            }
+          }
+        }
 
-        if (!result?.success) {
-          const message = result.error || streamMessages.unableStartDesktopStream;
+        try {
+          const result = await apiClient.call<{
+            success?: boolean;
+            error?: string;
+            streamId?: string;
+          }>({
+            method: 'POST',
+            path: `/chats/${encodeURIComponent(targetSessionId)}/live-streams/desktop/start`,
+            body: {
+              displayId: 1,
+              // Prefer WebRTC for interactive remote desktop. The viewer already
+              // falls back to persisted frames if the low-latency path fails.
+              streamTransport: 'webrtc',
+              reason,
+              ...(!isPublicLayout && agentId ? { agentId } : {}),
+            },
+          });
+
+          if (!result?.success) {
+            const message = result.error || streamMessages.unableStartDesktopStream;
+            if (isPublicLayout) {
+              setPublicDesktopStreamError(message);
+            }
+            if (announceErrors) {
+              showInfo(message);
+            }
+            return { started: false, streamId: null };
+          }
+
           if (isPublicLayout) {
-            setPublicDesktopStreamError(message);
+            setPublicDesktopStreamError(null);
+          }
+          return {
+            started: true,
+            streamId:
+              typeof result.streamId === 'string' && result.streamId.trim().length > 0
+                ? result.streamId.trim()
+                : null,
+          };
+        } catch (error) {
+          console.warn('[useLiveStreamUI] Failed to start desktop stream:', error);
+          if (isPublicLayout) {
+            setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
           }
           if (announceErrors) {
-            showInfo(message);
+            showInfo(streamMessages.unableStartDesktopStreamAskAgent);
           }
           return { started: false, streamId: null };
+        } finally {
+          if (desktopStartInFlightRef.current?.key === startKey) {
+            desktopStartInFlightRef.current = null;
+          }
+          if (isPublicLayout) {
+            setStartingPublicDesktopStream(false);
+          }
         }
+      })();
 
-        if (result.streamId) {
-          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, result.streamId));
-        }
-
-        if (isPublicLayout) {
-          setPublicDesktopStreamError(null);
-        }
-        return {
-          started: true,
-          streamId:
-            typeof result.streamId === 'string' && result.streamId.trim().length > 0
-              ? result.streamId.trim()
-              : null,
-        };
-      } catch (error) {
-        console.warn('[useLiveStreamUI] Failed to start desktop stream:', error);
-        if (isPublicLayout) {
-          setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
-        }
-        if (announceErrors) {
-          showInfo(streamMessages.unableStartDesktopStreamAskAgent);
-        }
-        return { started: false, streamId: null };
-      } finally {
-        if (isPublicLayout) {
-          setStartingPublicDesktopStream(false);
-        }
-      }
+      desktopStartInFlightRef.current = { key: startKey, promise: startPromise };
+      return startPromise;
     },
     [
       agentId,
       allowSessionActions,
-      desktopStream?.streamId,
       isPublicLayout,
       showInfo,
       isResolvedSessionId,
@@ -1297,6 +1317,9 @@ export function useLiveStreamUI({
         return;
       }
       const desktopStreamId = desktopStream?.streamId ?? null;
+      const desktopStreamIsReady = Boolean(
+        desktopStream && isStreamRunning(desktopStream) && getVisualFrames(desktopStream).length > 0
+      );
       const desktopStreamIsShowing = Boolean(
         desktopStreamId &&
         (activeStreamId === desktopStreamId ||
@@ -1305,15 +1328,25 @@ export function useLiveStreamUI({
       );
 
       if (desktopStreamIsShowing) {
-        suppressAutomaticPublicStreamSelectionRef.current = true;
-        pendingDesktopOpenRef.current = false;
-        if (pendingDesktopTimeoutRef.current) {
-          clearTimeout(pendingDesktopTimeoutRef.current);
-          pendingDesktopTimeoutRef.current = null;
+        if (isAutomaticOpen && !desktopStreamIsReady) {
+          // A placeholder desktop pane is already selected, but the real desktop
+          // capture has not started yet. Continue through the startup path.
+        } else {
+          suppressAutomaticPublicStreamSelectionRef.current = true;
+          pendingDesktopOpenRef.current = false;
+          if (pendingDesktopTimeoutRef.current) {
+            clearTimeout(pendingDesktopTimeoutRef.current);
+            pendingDesktopTimeoutRef.current = null;
+          }
+          setDesktopStreamPinned(false);
+          setExpandedStreamStartFrame(null);
+          setActiveStreamId(null);
+          return;
         }
-        setDesktopStreamPinned(false);
-        setExpandedStreamStartFrame(null);
-        setActiveStreamId(null);
+      }
+
+      if (desktopStreamIsShowing && isAutomaticOpen && desktopStreamIsReady) {
+        suppressAutomaticPublicStreamSelectionRef.current = true;
         return;
       }
 
@@ -1335,9 +1368,6 @@ export function useLiveStreamUI({
           setActiveStreamId(desktopStream.streamId);
           setPublicDesktopStreamError(null);
           forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
-          requestWebRtcRetryForStream(
-            getWebRtcLiveStreamKey(targetSessionId, desktopStream.streamId)
-          );
           return;
         }
 
@@ -1352,33 +1382,15 @@ export function useLiveStreamUI({
           showInfo(streamMessages.desktopStreamDidNotStart);
         }, PUBLIC_DESKTOP_STREAM_START_TIMEOUT_MS);
         publicDesktopAutostartSessionRef.current = targetSessionId;
-        const optimisticStreamId = desktopStream?.streamId ?? 'display-1';
         const now = Date.now();
         const displayId = 1;
-        setPendingPublicPaneStream({
-          streamId: optimisticStreamId,
-          appId: WELL_KNOWN_APP_IDS.DESKTOP,
-          appName: desktopStream?.appName ?? 'Desktop',
-          appIcon: desktopStream?.appIcon ?? null,
-          windowId: String(displayId),
-          windowName: `Desktop #${displayId}`,
-          timestamp: now,
-          createdAt: now,
-          updatedAt: now,
-          status: 'running',
-          frames: [],
-          annotations: [],
-          sessionId: targetSessionId,
-          agentId: agentId ?? urlAgentId ?? 'root-agent',
-        });
-        setActiveStreamId(optimisticStreamId);
-        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, optimisticStreamId));
         const { started, streamId } = await startDesktopStream({
           targetSessionId,
           reason: 'UI: Open computer stream',
           announceErrors: true,
         });
         if (started && streamId) {
+          publicDesktopStartedSessionRef.current = targetSessionId;
           setPendingPublicPaneStream({
             streamId,
             appId: WELL_KNOWN_APP_IDS.DESKTOP,
@@ -1402,7 +1414,6 @@ export function useLiveStreamUI({
             pendingDesktopTimeoutRef.current = null;
           }
           forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
-          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));
         }
         if (!started) {
           pendingDesktopOpenRef.current = false;
@@ -1418,9 +1429,6 @@ export function useLiveStreamUI({
 
       if (desktopStream?.streamId) {
         setActiveStreamId(desktopStream.streamId);
-        requestWebRtcRetryForStream(
-          getWebRtcLiveStreamKey(targetSessionId, desktopStream.streamId)
-        );
         return;
       }
       if (!allowSessionActions) {
@@ -1443,8 +1451,8 @@ export function useLiveStreamUI({
         announceErrors: true,
       });
       if (started && streamId) {
+        publicDesktopStartedSessionRef.current = targetSessionId;
         openStreamOrQueue(streamId);
-        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));
       }
       if (!started) {
         pendingDesktopOpenRef.current = false;
@@ -1506,13 +1514,24 @@ export function useLiveStreamUI({
     if (!targetSessionId) {
       return;
     }
-    const hasFreshVisualStream = Boolean(
-      activeStream ||
-      pendingPublicPaneStream ||
-      (publicSelectedVisualStream && isFreshPublicVisualStream(publicSelectedVisualStream))
+    const hasReadyCurrentDesktopStream = Boolean(
+      desktopStream &&
+      desktopStream.sessionId === targetSessionId &&
+      isDesktopStream(desktopStream) &&
+      isStreamRunning(desktopStream) &&
+      getVisualFrames(desktopStream).length > 0
     );
-    if (hasFreshVisualStream) {
+    const hasPendingCurrentDesktopPane = Boolean(
+      pendingPublicPaneStream &&
+      pendingPublicPaneStream.sessionId === targetSessionId &&
+      isDesktopStream(pendingPublicPaneStream)
+    );
+    if (hasReadyCurrentDesktopStream || hasPendingCurrentDesktopPane) {
       publicDesktopAutostartSessionRef.current = null;
+      publicDesktopStartedSessionRef.current = targetSessionId;
+      return;
+    }
+    if (publicDesktopStartedSessionRef.current === targetSessionId) {
       return;
     }
     if (publicDesktopAutostartSessionRef.current === targetSessionId) {
@@ -1525,11 +1544,11 @@ export function useLiveStreamUI({
     });
   }, [
     activeStream,
+    desktopStream,
     handleOpenComputer,
     enablePublicDesktopAutostart,
     isPublicLayout,
     pendingPublicPaneStream,
-    publicSelectedVisualStream,
     resolveStreamSessionId,
     startingPublicDesktopStream,
   ]);

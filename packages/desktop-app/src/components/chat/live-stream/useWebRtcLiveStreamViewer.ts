@@ -38,7 +38,6 @@ const WEBRTC_SIGNALING_POLL_MS = 80;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
-
 export const useWebRtcLiveStreamViewer = ({
   agentId,
   allowFrameFallback,
@@ -81,6 +80,7 @@ export const useWebRtcLiveStreamViewer = ({
   const stopWebRtcViewerRef = useRef<
     ((options?: { terminateRemoteSession?: boolean; reason?: string }) => void) | null
   >(null);
+  const webRtcStartTimerRef = useRef<number | null>(null);
   const viewerTargetKeyRef = useRef<string | null>(null);
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
@@ -207,6 +207,10 @@ export const useWebRtcLiveStreamViewer = ({
         window.clearTimeout(webRtcRestartTimerRef.current);
         webRtcRestartTimerRef.current = null;
       }
+      if (webRtcStartTimerRef.current != null) {
+        window.clearTimeout(webRtcStartTimerRef.current);
+        webRtcStartTimerRef.current = null;
+      }
       try {
         webRtcInputReliableChannelRef.current?.close();
       } catch {
@@ -221,6 +225,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcInputVolatileChannelRef.current = null;
       webRtcSessionIdRef.current = null;
       webRtcSinceRef.current = 0;
+      viewerStartAttemptKeyRef.current = null;
       // The browser/web path can rerender or reconnect without the underlying host
       // actually disappearing. Only delete the server-side signaling session when
       // explicitly requested; otherwise let TTL/heartbeat cleanup own session lifetime.
@@ -360,6 +365,7 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcStateKey,
     windowId,
     windowName,
+    webRtcStartTimerRef,
   ]);
 
   const startWebRtcViewer = useCallback(async () => {
@@ -414,12 +420,16 @@ export const useWebRtcLiveStreamViewer = ({
     };
 
     try {
-      if (isScopedRemoteChat() && viewerAuthPrimedSessionRef.current !== sessionId) {
+      if (
+        isScopedRemoteChat() &&
+        !isWorkspaceRemoteChat() &&
+        viewerAuthPrimedSessionRef.current !== sessionId
+      ) {
         try {
           await getRuntimeAPI().checkAuth(sessionId);
           viewerAuthPrimedSessionRef.current = sessionId;
         } catch (error) {
-          if (!isWorkspaceRemoteChat() && !getPublicChatSessionOwnerToken(sessionId)) {
+          if (!getPublicChatSessionOwnerToken(sessionId)) {
             console.warn(
               '[WebRTCLiveStreamWindow] Failed to prime scoped auth before WebRTC create:',
               error
@@ -1201,7 +1211,20 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcRemoteCryptoReady,
       allowFrameFallback,
     });
-    void startWebRtcViewer();
+    if (webRtcStartTimerRef.current != null) {
+      window.clearTimeout(webRtcStartTimerRef.current);
+      webRtcStartTimerRef.current = null;
+    }
+    webRtcStartTimerRef.current = window.setTimeout(() => {
+      webRtcStartTimerRef.current = null;
+      void startWebRtcViewer();
+    }, 0);
+    return () => {
+      if (webRtcStartTimerRef.current != null) {
+        window.clearTimeout(webRtcStartTimerRef.current);
+        webRtcStartTimerRef.current = null;
+      }
+    };
   }, [
     fallbackToFrames,
     browserInteractionWindowId,
@@ -1217,6 +1240,7 @@ export const useWebRtcLiveStreamViewer = ({
     streamType,
     webRtcRemoteCryptoReady,
     windowId,
+    webRtcStartTimerRef,
   ]);
 
   useEffect(() => {

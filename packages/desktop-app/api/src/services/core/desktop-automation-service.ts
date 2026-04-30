@@ -366,6 +366,10 @@ export class DesktopService {
   private readonly desktopStreamTransportModes = new Map<string, StreamTransportMode>();
   // Streams in interactive mode (bypass session-active checks for user interaction)
   private readonly interactiveStreams = new Set<string>();
+  private readonly interactiveStartInFlight = new Map<
+    string,
+    Promise<{ success: boolean; message?: string }>
+  >();
   // Per-stream capture interval override (key: streamKey, value: intervalMs)
   private readonly streamCaptureIntervals = new Map<string, number>();
   private readonly captureCache = new Map<
@@ -793,6 +797,7 @@ export class DesktopService {
     captureTarget?: DesktopStreamCaptureTarget;
     alwaysOn?: boolean;
     allowInactiveSession?: boolean;
+    startCaptureLoop?: boolean;
   }): Promise<void> {
     if (!this.liveStreamControllerService) {
       return;
@@ -808,6 +813,7 @@ export class DesktopService {
 
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
     const streamType = params.streamType ?? 'desktop';
+    const shouldStartCaptureLoop = params.startCaptureLoop !== false;
     if (params.alwaysOn) {
       this.alwaysOnDesktopStreams.add(key);
     }
@@ -899,7 +905,7 @@ export class DesktopService {
         await this.stopDesktopCaptureForStream(key);
       }
 
-      if (!wasActive || targetChanged) {
+      if (shouldStartCaptureLoop && (!wasActive || targetChanged)) {
         void this.seedStreamFromCache({
           agentId: params.agentId,
           sessionId: params.sessionId,
@@ -910,7 +916,7 @@ export class DesktopService {
         });
       }
 
-      if (targetChanged || !hasActiveCapture) {
+      if (shouldStartCaptureLoop && (targetChanged || !hasActiveCapture)) {
         void this.startDesktopStreamCaptureLoop({
           agentId: params.agentId,
           sessionId: params.sessionId,
@@ -1497,78 +1503,143 @@ export class DesktopService {
       (captureTarget.type === 'display'
         ? `Display ${captureTarget.displayId}`
         : (captureTarget.appId ?? 'App'));
+    const requestedTransport = params.streamTransport ?? 'frames';
+    const alreadyInteractiveWebRtc =
+      requestedTransport === 'webrtc' &&
+      this.activeDesktopStreams.has(key) &&
+      this.interactiveStreams.has(key) &&
+      this.desktopStreamTransportModes.get(key) === 'webrtc';
 
-    try {
-      // Interactive remote desktop must be able to revive an ended stream even
-      // after the underlying task session is no longer "active". Let the
-      // normal startup path republish the stream as running before we mark it
-      // interactive; pre-marking it active prevents ensureDesktopStreamStarted
-      // from recreating the live-stream snapshot.
-      await this.ensureDesktopStreamStarted({
-        agentId,
-        sessionId,
-        streamId,
-        label,
-        streamType,
-        captureTarget,
-        allowInactiveSession: true,
-      });
-      this.activeDesktopStreams.add(key);
-      this.interactiveStreams.add(key); // Interactive streams bypass session-active checks.
+    if (alreadyInteractiveWebRtc) {
+      this.streamLastActivity.set(key, Date.now());
       this.desktopStreamCaptureTargets.set(key, captureTarget);
       this.desktopStreamLabels.set(key, label);
-      this.streamLastActivity.set(key, Date.now());
+      this.liveStreamControllerService!.setInteractiveMode(agentId, sessionId, streamId, true);
+      console.log(
+        `[DesktopService] Reusing active interactive WebRTC transport for ${streamId} (${label})`
+      );
+      return { success: true };
+    }
 
-      // Set faster capture interval for interactive mode
-      const intervalMs =
-        (params.streamTransport ?? 'frames') === 'webrtc'
-          ? Math.max(100, params.intervalMs ?? 100)
-          : Math.max(
-              DesktopService.MIN_FRAME_CAPTURE_INTERVAL_MS,
-              params.intervalMs ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS
-            );
-      this.streamCaptureIntervals.set(key, intervalMs);
-      this.desktopStreamTransportModes.set(key, params.streamTransport ?? 'frames');
+    const existingStart = this.interactiveStartInFlight.get(key);
+    if (existingStart) {
+      return existingStart;
+    }
 
-      // Refresh app metadata if needed
-      if (captureTarget.type === 'app') {
-        await this.refreshAppCaptureTargetMetadata(captureTarget, { force: true });
-      }
+    const startPromise = (async (): Promise<{ success: boolean; message?: string }> => {
+      try {
+        if (requestedTransport !== 'webrtc') {
+          await this.preflightInteractiveCapture({
+            captureTarget,
+            label,
+            sessionId,
+          });
+        }
 
-      // Stop any existing capture loop before starting a new one.
-      // For WebRTC, keep only the live-stream state entry and interactive mode.
-      // Running the legacy frame loop in parallel causes capture contention and
-      // undermines the low-latency path we actually want.
-      await this.stopDesktopCaptureForStream(key);
-
-      if ((params.streamTransport ?? 'frames') !== 'webrtc') {
-        void this.startDesktopStreamCaptureLoop({
+        // Interactive remote desktop must be able to revive an ended stream even
+        // after the underlying task session is no longer "active". Let the
+        // normal startup path republish the stream as running before we mark it
+        // interactive; pre-marking it active prevents ensureDesktopStreamStarted
+        // from recreating the live-stream snapshot.
+        await this.ensureDesktopStreamStarted({
           agentId,
           sessionId,
           streamId,
-          streamType,
           label,
+          streamType,
+          captureTarget,
+          allowInactiveSession: true,
+          startCaptureLoop: requestedTransport !== 'webrtc',
         });
-      }
+        this.activeDesktopStreams.add(key);
+        this.interactiveStreams.add(key); // Interactive streams bypass session-active checks.
+        this.desktopStreamCaptureTargets.set(key, captureTarget);
+        this.desktopStreamLabels.set(key, label);
+        this.streamLastActivity.set(key, Date.now());
 
-      // Enable interactive mode for faster frame broadcasts
-      this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, true);
+        // Set faster capture interval for interactive mode
+        const intervalMs =
+          requestedTransport === 'webrtc'
+            ? Math.max(100, params.intervalMs ?? 100)
+            : Math.max(
+                DesktopService.MIN_FRAME_CAPTURE_INTERVAL_MS,
+                params.intervalMs ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS
+              );
+        this.streamCaptureIntervals.set(key, intervalMs);
+        this.desktopStreamTransportModes.set(key, requestedTransport);
 
-      if ((params.streamTransport ?? 'frames') === 'webrtc') {
+        // Refresh app metadata if needed
+        if (captureTarget.type === 'app') {
+          await this.refreshAppCaptureTargetMetadata(captureTarget, { force: true });
+        }
+
+        // Stop any existing capture loop before starting a new one.
+        // For WebRTC, keep only the live-stream state entry and interactive mode.
+        // Running the legacy frame loop in parallel causes capture contention and
+        // undermines the low-latency path we actually want.
+        await this.stopDesktopCaptureForStream(key);
+
+        if (requestedTransport !== 'webrtc') {
+          void this.startDesktopStreamCaptureLoop({
+            agentId,
+            sessionId,
+            streamId,
+            streamType,
+            label,
+          });
+        }
+
+        // Enable interactive mode for faster frame broadcasts
+        this.liveStreamControllerService!.setInteractiveMode(agentId, sessionId, streamId, true);
+
+        if (requestedTransport === 'webrtc') {
+          console.log(
+            `✅ [DesktopService] Started interactive WebRTC transport for ${streamId} with capture loop`
+          );
+          return { success: true };
+        }
+
         console.log(
-          `✅ [DesktopService] Started interactive WebRTC transport for ${streamId} with capture loop`
+          `✅ [DesktopService] Started interactive capture for ${streamId} (${intervalMs}ms interval)`
         );
         return { success: true };
+      } catch (error) {
+        console.error('❌ [DesktopService] Failed to start interactive capture:', error);
+        return {
+          success: false,
+          message: error instanceof Error ? error.message : 'Unknown error',
+        };
+      } finally {
+        this.interactiveStartInFlight.delete(key);
       }
+    })();
 
-      console.log(
-        `✅ [DesktopService] Started interactive capture for ${streamId} (${intervalMs}ms interval)`
-      );
-      return { success: true };
-    } catch (error) {
-      console.error('❌ [DesktopService] Failed to start interactive capture:', error);
-      return { success: false, message: error instanceof Error ? error.message : 'Unknown error' };
+    this.interactiveStartInFlight.set(key, startPromise);
+    return startPromise;
+  }
+
+  private async preflightInteractiveCapture(params: {
+    captureTarget: DesktopStreamCaptureTarget;
+    label: string;
+    sessionId: string;
+  }): Promise<void> {
+    if (!this.desktopCapturerService) {
+      throw new Error('Desktop capture service is not available');
     }
+
+    if (params.captureTarget.type !== 'display') {
+      return;
+    }
+
+    await this.desktopCapturerService.captureDisplayScreenshotBuffer(
+      params.captureTarget.displayId,
+      {
+        format: 'png',
+        width: 640,
+        height: 360,
+        sessionId: params.sessionId,
+      }
+    );
   }
 
   /**
