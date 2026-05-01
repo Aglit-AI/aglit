@@ -6747,7 +6747,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           };
         }
       }
-      if (isRecord(enriched) && shouldStripLoginMetadata) {
+      if (isRecord(enriched) && shouldStripLoginMetadata && scopeInfo?.scope !== 'workspace') {
         enriched = stripLoginDeviceMetadata(enriched);
       }
       if (userId && device?.deviceId && isRecord(parsed)) {
@@ -7119,7 +7119,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         devices: orderedBootstrapDevices,
         authModeHint,
       }) as unknown as Record<string, unknown>;
-      bootstrapPayload = stripLoginDeviceMetadata(bootstrapPayload);
       if (publishedWorkspaceAccessPayload) {
         bootstrapPayload = {
           ...bootstrapPayload,
