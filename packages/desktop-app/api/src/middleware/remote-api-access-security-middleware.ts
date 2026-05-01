@@ -452,6 +452,30 @@ async function resolveInstalledAgentId(agentId: string): Promise<string | null> 
   }
 }
 
+async function resolveWorkspaceScopedRequestAgentId(
+  agentId: string,
+  workspaceId: string | null
+): Promise<string> {
+  const trimmedAgentId = agentId.trim();
+  if (!trimmedAgentId) {
+    return agentId;
+  }
+
+  const installedAgentId = await resolveInstalledAgentId(trimmedAgentId);
+  if (installedAgentId) {
+    return installedAgentId;
+  }
+
+  if (workspaceId?.trim()) {
+    const workspaceResolvedAgentId = await resolveWorkspaceReferenceAgentId(workspaceId);
+    if (workspaceResolvedAgentId) {
+      return workspaceResolvedAgentId;
+    }
+  }
+
+  return trimmedAgentId;
+}
+
 async function resolveWorkspaceAgentFromApiKey(
   apiKey: string,
   expectedWorkspaceId: string | null
@@ -834,7 +858,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const mcpQueryAgentId = sanitizeAgentIdCandidate(rawQueryAgentId);
         const mcpParamAgentId = sanitizeAgentIdCandidate(req.params?.agentId);
         if (mcpQueryAgentId) {
-          agentId = mcpQueryAgentId;
+          agentId =
+            mode === 'remote-chat' && requestedWorkspaceId
+              ? await resolveWorkspaceScopedRequestAgentId(mcpQueryAgentId, requestedWorkspaceId)
+              : mcpQueryAgentId;
           if (
             (req.query as Record<string, unknown> | undefined) &&
             typeof rawQueryAgentId === 'string' &&
@@ -846,7 +873,10 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from query param: ${agentId}`
           );
         } else if (mcpParamAgentId) {
-          agentId = mcpParamAgentId;
+          agentId =
+            mode === 'remote-chat' && requestedWorkspaceId
+              ? await resolveWorkspaceScopedRequestAgentId(mcpParamAgentId, requestedWorkspaceId)
+              : mcpParamAgentId;
           if (
             (req.params as Record<string, unknown> | undefined) &&
             typeof req.params?.agentId === 'string' &&

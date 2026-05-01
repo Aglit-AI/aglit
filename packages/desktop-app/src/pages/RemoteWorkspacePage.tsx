@@ -474,6 +474,17 @@ const normalizeRemoteHeaderDeviceName = (value: string): string => {
   return trimmed;
 };
 
+const getRemoteHeaderDeviceTimestamp = (device: {
+  lastSeen?: string;
+  isHealthy?: boolean;
+}): number => {
+  if (typeof device.lastSeen !== 'string') {
+    return 0;
+  }
+  const parsed = Date.parse(device.lastSeen);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 const normalizeRemoteHeaderDevices = (payload: any): RemoteHeaderDeviceOption[] => {
   const devices = Array.isArray(payload?.availableDevices) ? payload.availableDevices : [];
   const normalized = devices
@@ -511,15 +522,15 @@ const normalizeRemoteHeaderDevices = (payload: any): RemoteHeaderDeviceOption[] 
       return entry !== null;
     });
 
-  const healthyDevices = normalized.filter(
-    (device: RemoteHeaderDeviceOption) => device.isHealthy === true
-  );
-  if (healthyDevices.length > 0) {
-    return healthyDevices;
-  }
-
   if (normalized.length > 0) {
-    return normalized;
+    return [...normalized].sort((left, right) => {
+      const leftHealthy = left.isHealthy === true;
+      const rightHealthy = right.isHealthy === true;
+      if (leftHealthy !== rightHealthy) {
+        return leftHealthy ? -1 : 1;
+      }
+      return getRemoteHeaderDeviceTimestamp(right) - getRemoteHeaderDeviceTimestamp(left);
+    });
   }
 
   const fallbackDeviceId = typeof payload?.deviceId === 'string' ? payload.deviceId.trim() : '';

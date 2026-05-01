@@ -160,6 +160,22 @@ const toFallbackDeviceLabel = (deviceId: string | null | undefined): string => {
   return normalized.replace(/\b\w/g, character => character.toUpperCase());
 };
 
+const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string | null => {
+  const parts: string[] = [];
+  if (device.isHealthy === true) {
+    parts.push('Healthy');
+  } else if (device.isHealthy === false) {
+    parts.push('Offline');
+  }
+
+  const rawTail = device.deviceId.split(':').pop()?.trim() || device.deviceId.trim();
+  if (rawTail) {
+    parts.push(rawTail.slice(-8));
+  }
+
+  return parts.length > 0 ? parts.join(' · ') : null;
+};
+
 export function RemoteWorkspaceDeviceSelector({
   devices,
   selectedDeviceId,
@@ -342,6 +358,11 @@ export function RemoteWorkspaceDeviceSelector({
                           <span className="block truncate text-[13px] font-semibold text-slate-50">
                             {device.deviceName}
                           </span>
+                          {toDeviceMetaLine(device) ? (
+                            <span className="block truncate text-[11px] text-slate-300/72">
+                              {toDeviceMetaLine(device)}
+                            </span>
+                          ) : null}
                         </span>
                         {isSelected ? <Check size={16} className="shrink-0 text-sky-200" /> : null}
                       </button>
