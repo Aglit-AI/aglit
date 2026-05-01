@@ -17,6 +17,7 @@ const mockSystemSettingsService = {
 };
 const mockRemoteAccessService = {
   validatePublicChatSession: jest.fn(() => null) as unknown as jest.Mock,
+  resolveWorkspacePublicChatSession: jest.fn(() => null) as unknown as jest.Mock,
 };
 
 jest.mock('./subdomain-resolver-middleware.js', () => ({
@@ -122,6 +123,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     (mockStorageManager.get as any).mockResolvedValue(null);
     (mockSystemSettingsService.isAnywhereAccessEnabled as any).mockResolvedValue(false);
     (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue(null);
+    (mockRemoteAccessService.resolveWorkspacePublicChatSession as any).mockReturnValue(null);
     (mockValidateAgentOrAglitApiKey as any).mockResolvedValue({ valid: true, source: 'agent' });
     (mockAgentManagementService.getAgent as any).mockResolvedValue({
       id: 'root-agent',
@@ -138,7 +140,8 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?workspaceId=ws_demo_123',
+      path: '/chats',
+      originalUrl: '/chats?workspaceId=ws_demo_123',
       headers: { host: 'u123456789ab.demo.aglit.ai' },
       query: { workspaceId: 'ws_demo_123' },
     });
@@ -157,7 +160,8 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?workspaceId=ws_demo_123',
+      path: '/chats',
+      originalUrl: '/chats?workspaceId=ws_demo_123',
       headers: {
         host: 'localhost:49218',
         'x-forwarded-host': 'localhost:49218',
@@ -181,7 +185,8 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?workspaceId=ws_demo_123',
+      path: '/chats',
+      originalUrl: '/chats?workspaceId=ws_demo_123',
       headers: {
         host: 'localhost:49218',
       },
@@ -216,9 +221,45 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
+  it('treats workspace follow-up requests as workspace-scoped when recovered from session state', async () => {
+    (mockRemoteAccessService.resolveWorkspacePublicChatSession as any).mockReturnValue({
+      agentId: 'longitude-labs-agent',
+      workspaceId: 'ws_demo_123',
+      authMode: 'email',
+      apiKey: null,
+      authenticatedEmail: 'test@example.com',
+      expiresAt: Date.now() + 60_000,
+      cryptoEnabled: false,
+      aglitAccess: {
+        workspaceId: 'ws_demo_123',
+      },
+    });
+    (mockAgentManagementService.getAgent as any).mockResolvedValue({
+      id: 'longitude-labs-agent',
+      remotePublicChatEnabled: false,
+    });
+
+    const { req, res, next } = await invoke({
+      method: 'POST',
+      path: '/tools/execute',
+      originalUrl: '/tools/execute',
+      headers: {
+        host: 'anthropic.localhost:8788',
+        'x-aglit-public-chat-session': 'workspace-session-1',
+      },
+      query: {},
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.query.workspaceId).toBe('ws_demo_123');
+    expect(req.agentId).toBe('longitude-labs-agent');
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
   it('still blocks unpublished agent when non-workspace agentId is explicitly provided', async () => {
     const { res, next } = await invoke({
-      originalUrl: '/?agentId=root-agent&workspaceId=ws_demo_123',
+      path: '/chats',
+      originalUrl: '/chats?agentId=root-agent&workspaceId=ws_demo_123',
       headers: { host: 'demo.aglit.ai' },
       query: {
         agentId: 'root-agent',
@@ -228,7 +269,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
 
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.body?.code).toBe('REMOTE_PUBLIC_CHAT_DISABLED');
+    expect(res.body?.code).toBe('REMOTE_WORKSPACE_CHAT_DISABLED');
   });
 
   it('allows workspace-scoped primary assistant agentId when explicitly provided', async () => {
@@ -239,7 +280,8 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, res, next } = await invoke({
-      originalUrl: '/?agentId=longitude-labs-agent&workspaceId=ws_demo_123',
+      path: '/chats',
+      originalUrl: '/chats?agentId=longitude-labs-agent&workspaceId=ws_demo_123',
       headers: { host: 'demo.aglit.ai' },
       query: {
         agentId: 'longitude-labs-agent',
@@ -339,7 +381,8 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     const { req, next } = await invoke({
-      originalUrl: '/?workspaceId=ws_demo_123',
+      path: '/chats',
+      originalUrl: '/chats?workspaceId=ws_demo_123',
       headers: { host: 'localhost:49218' },
       query: { workspaceId: 'ws_demo_123' },
     });

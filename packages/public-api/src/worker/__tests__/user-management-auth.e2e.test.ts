@@ -620,7 +620,7 @@ describe('User management auth routes', () => {
     expect(payload.companyName).toBe('meridian.ai');
   });
 
-  it('stores device mailbox and alias-group emails on personal device registration and list responses', async () => {
+  it('stores agent email boxes on personal device registration and list responses', async () => {
     const env = createEnv();
     authState.session = {
       sessionId: 'session-123',
@@ -657,8 +657,13 @@ describe('User management auth routes', () => {
         body: JSON.stringify({
           deviceId: 'device-demo-mac',
           deviceName: 'Demo Mac',
-          deviceMailboxEmail: 'Lucas-Device@aglit.ai',
-          aliasGroupEmail: 'lucas@aglit.ai',
+          agentEmailBoxes: [
+            {
+              agentId: 'aglit-lucas-agent',
+              actualEmail: 'Lucas-Device@aglit.ai',
+              emailAlias: 'lucas@aglit.ai',
+            },
+          ],
           tunnelUrl: 'https://device-demo-mac.example.test',
           enabled: true,
         }),
@@ -675,10 +680,17 @@ describe('User management auth routes', () => {
     expect(payload.deviceId).toBe('device-demo-mac');
 
     const stored = (await env.USER_TUNNELS.get('user-123', 'json')) as {
-      devices?: Array<{ deviceMailboxEmail?: string; aliasGroupEmail?: string }>;
+      devices?: Array<{
+        agentEmailBoxes?: Array<{ agentId?: string; actualEmail?: string; emailAlias?: string }>;
+      }>;
     } | null;
-    expect(stored?.devices?.[0]?.deviceMailboxEmail).toBe('lucas-device@aglit.ai');
-    expect(stored?.devices?.[0]?.aliasGroupEmail).toBe('lucas@aglit.ai');
+    expect(stored?.devices?.[0]?.agentEmailBoxes).toEqual([
+      {
+        agentId: 'aglit-lucas-agent',
+        actualEmail: 'lucas-device@aglit.ai',
+        emailAlias: 'lucas@aglit.ai',
+      },
+    ]);
 
     const listResponse = await app.request(
       '/me/devices',
@@ -693,17 +705,33 @@ describe('User management auth routes', () => {
 
     expect(listResponse.status).toBe(200);
     const listPayload = (await listResponse.json()) as {
-      devices?: Array<{ deviceMailboxEmail?: string; aliasGroupEmail?: string }>;
-      registrations?: Array<{ deviceMailboxEmail?: string; aliasGroupEmail?: string }>;
+      devices?: Array<{
+        agentEmailBoxes?: Array<{ agentId?: string; actualEmail?: string; emailAlias?: string }>;
+      }>;
+      registrations?: Array<{
+        agentEmailBoxes?: Array<{ agentId?: string; actualEmail?: string; emailAlias?: string }>;
+      }>;
     };
-    const listedDevice = listPayload.devices?.find(
-      device => device.deviceMailboxEmail === 'lucas-device@aglit.ai'
+    const listedDevice = listPayload.devices?.find(device =>
+      device.agentEmailBoxes?.some(box => box.actualEmail === 'lucas-device@aglit.ai')
     );
-    const listedRegistration = listPayload.registrations?.find(
-      registration => registration.deviceMailboxEmail === 'lucas-device@aglit.ai'
+    const listedRegistration = listPayload.registrations?.find(registration =>
+      registration.agentEmailBoxes?.some(box => box.actualEmail === 'lucas-device@aglit.ai')
     );
-    expect(listedDevice?.aliasGroupEmail).toBe('lucas@aglit.ai');
-    expect(listedRegistration?.aliasGroupEmail).toBe('lucas@aglit.ai');
+    expect(listedDevice?.agentEmailBoxes).toEqual([
+      {
+        agentId: 'aglit-lucas-agent',
+        actualEmail: 'lucas-device@aglit.ai',
+        emailAlias: 'lucas@aglit.ai',
+      },
+    ]);
+    expect(listedRegistration?.agentEmailBoxes).toEqual([
+      {
+        agentId: 'aglit-lucas-agent',
+        actualEmail: 'lucas-device@aglit.ai',
+        emailAlias: 'lucas@aglit.ai',
+      },
+    ]);
   });
 
   it('returns demo ineligible when the user email domain is not allow-listed', async () => {

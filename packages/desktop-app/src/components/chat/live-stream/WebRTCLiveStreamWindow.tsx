@@ -200,6 +200,15 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
       window: debugState,
     };
+    const nodeId = 'aglit-remote-desktop-viewer-debug';
+    let node = document.getElementById(nodeId) as HTMLScriptElement | null;
+    if (!node) {
+      node = document.createElement('script');
+      node.id = nodeId;
+      node.type = 'application/json';
+      document.body.appendChild(node);
+    }
+    node.textContent = JSON.stringify(debugState);
     console.log('[WebRTCLiveStreamWindow] Frame fallback state', debugState);
   }, [
     allowFrameFallback,

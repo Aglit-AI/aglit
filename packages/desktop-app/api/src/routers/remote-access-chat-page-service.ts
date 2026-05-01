@@ -715,7 +715,11 @@ export async function renderChatPage({
             return false;
           }
         })();
+        const isWorkspaceScopedChat = window.__CHAT_MODE__ === 'workspace';
         const publicApiKey = (function() {
+          if (isWorkspaceScopedChat) {
+            return null;
+          }
           try {
             const params = new URLSearchParams(window.location.search);
             const value = params.get('apiKey');
@@ -725,6 +729,9 @@ export async function renderChatPage({
           }
         })();
         const stablePublicChatSessionHeader = (function() {
+          if (isWorkspaceScopedChat) {
+            return null;
+          }
           if (!workspaceId) {
             return null;
           }

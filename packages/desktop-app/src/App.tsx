@@ -288,6 +288,8 @@ interface AppProps {
   remoteScoped?: boolean;
   initialView?: View;
   hideRemoteWorkspaceBanner?: boolean;
+  remoteAuthenticated?: boolean;
+  remoteAuthResolved?: boolean;
   remoteAccountLabel?: string | null;
   remoteAccountSecondaryLabel?: string | null;
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
@@ -306,6 +308,8 @@ export default function App({
   remoteScoped = false,
   initialView,
   hideRemoteWorkspaceBanner = false,
+  remoteAuthenticated = false,
+  remoteAuthResolved = false,
   remoteAccountLabel = null,
   remoteAccountSecondaryLabel = null,
   onRemoteAccountLogout = null,
@@ -317,7 +321,7 @@ export default function App({
   const { t } = useTypedTranslation();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
-  const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(false);
+  const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const { selectedWorkspace: shellWorkspace } = useWorkspace({
     forcedReferenceId: remoteScoped ? (activeWorkspaceAccess?.workspaceId ?? null) : null,
@@ -510,7 +514,13 @@ export default function App({
       : platformLower.startsWith('win') || platformLower.includes('windows');
 
   // Authentication state
-  const { user, isAuthenticated, isAuthResolved } = useAuth();
+  const {
+    user,
+    isAuthenticated: storeIsAuthenticated,
+    isAuthResolved: storeIsAuthResolved,
+  } = useAuth();
+  const isAuthenticated = remoteScoped ? remoteAuthenticated : storeIsAuthenticated;
+  const isAuthResolved = remoteScoped ? remoteAuthResolved : storeIsAuthResolved;
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
   const lastAglitSyncIdentityRef = useRef<string | null>(null);
 
@@ -555,11 +565,15 @@ export default function App({
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
   const isDesktop = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  const isWorkspaceRemoteContext =
+    typeof window !== 'undefined' &&
+    (((window as any).__CHAT_MODE__ === 'workspace' ||
+      isRemoteWorkspacePagePath(window.location.pathname)) ??
+      false);
   const isPublicRemoteContext =
     typeof window !== 'undefined' &&
     (((window as any).__CHAT_MODE__ === 'public' ||
-      isRemotePublicChatPagePath(window.location.pathname) ||
-      isRemoteWorkspacePagePath(window.location.pathname)) ??
+      isRemotePublicChatPagePath(window.location.pathname)) ??
       false);
   const isDemoComputer =
     typeof window !== 'undefined' && (window as any).__AGLIT_DEMO_COMPUTER__ === true;
@@ -602,6 +616,12 @@ export default function App({
   }, [currentView, initialView, remoteScoped, setCurrentView]);
 
   useEffect(() => {
+    if (remoteScoped) {
+      if (!hasMountedNewChatOnce) {
+        setHasMountedNewChatOnce(true);
+      }
+      return;
+    }
     if (currentView !== 'new-chat' || hasMountedNewChatOnce) {
       return;
     }
@@ -613,10 +633,54 @@ export default function App({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [currentView, hasMountedNewChatOnce]);
+  }, [currentView, hasMountedNewChatOnce, remoteScoped]);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      (window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1' &&
+        !window.location.hostname.endsWith('.localhost'))
+    ) {
+      return;
+    }
+    try {
+      const payload = {
+        remoteScoped,
+        initialView,
+        currentView,
+        hasMountedNewChatOnce,
+        isAuthenticated,
+        isAuthResolved,
+      };
+      const debugNodeId = 'aglit-app-debug';
+      const existingNode = document.getElementById(debugNodeId);
+      const serialized = JSON.stringify(payload);
+      if (existingNode) {
+        existingNode.textContent = serialized;
+      } else {
+        const node = document.createElement('script');
+        node.id = debugNodeId;
+        node.type = 'application/json';
+        node.textContent = serialized;
+        document.head?.appendChild(node);
+      }
+    } catch {
+      // best effort dev-only debug signal
+    }
+  }, [
+    currentView,
+    hasMountedNewChatOnce,
+    initialView,
+    isAuthenticated,
+    isAuthResolved,
+    remoteScoped,
+  ]);
 
   useActiveSessionsStream(
-    (isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved) && !isPublicRemoteContext
+    (isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved) &&
+      !isPublicRemoteContext &&
+      !isWorkspaceRemoteContext
   );
 
   // Subscription sync

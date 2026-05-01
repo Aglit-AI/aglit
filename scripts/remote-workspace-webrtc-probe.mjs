@@ -1,22 +1,40 @@
 import { chromium } from 'playwright';
+import fs from 'fs';
+import path from 'path';
 
 const targetUrl = process.env.TARGET_URL;
+const persistentContextDir = process.env.PERSISTENT_CONTEXT_DIR?.trim() || '';
+const keepOpen = process.env.KEEP_OPEN === '1';
+const headed = process.env.HEADLESS === '0';
+const verificationEmail = process.env.VERIFICATION_EMAIL?.trim() || '';
+const verificationCode = process.env.VERIFICATION_CODE?.trim() || '';
 
 if (!targetUrl) {
   console.error('TARGET_URL is required');
   process.exit(1);
 }
 
-const browser = await chromium.launch({
-  headless: true,
-  args: ['--use-fake-ui-for-media-stream'],
-});
+let browser = null;
+let context;
 
-const context = await browser.newContext({
-  viewport: { width: 1600, height: 1000 },
-});
+if (persistentContextDir) {
+  fs.mkdirSync(path.resolve(persistentContextDir), { recursive: true });
+  context = await chromium.launchPersistentContext(path.resolve(persistentContextDir), {
+    headless: !headed,
+    viewport: { width: 1600, height: 1000 },
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+} else {
+  browser = await chromium.launch({
+    headless: !headed,
+    args: ['--use-fake-ui-for-media-stream'],
+  });
+  context = await browser.newContext({
+    viewport: { width: 1600, height: 1000 },
+  });
+}
 
-const page = await context.newPage();
+const page = context.pages()[0] ?? (await context.newPage());
 const postInteractionRequests = [];
 let collectPostInteractionRequests = false;
 let finished = false;
@@ -25,7 +43,12 @@ const shutdown = async code => {
   if (finished) return;
   finished = true;
   try {
-    await browser.close();
+    if (!keepOpen) {
+      await context.close();
+      if (browser) {
+        await browser.close();
+      }
+    }
   } catch {}
   process.exit(code);
 };
@@ -69,8 +92,83 @@ page.on('response', response => {
   }
 });
 
+const parsedTargetUrl = new URL(targetUrl);
+const buildWorkspaceAuthApiUrl = () => {
+  const url = new URL('/remote-access/workspaces/api/chats/auth', parsedTargetUrl.origin);
+  const workspaceId = parsedTargetUrl.searchParams.get('workspaceId')?.trim();
+  const deviceId = parsedTargetUrl.searchParams.get('deviceId')?.trim();
+  if (workspaceId) {
+    url.searchParams.set('workspaceId', workspaceId);
+  }
+  if (deviceId) {
+    url.searchParams.set('deviceId', deviceId);
+  }
+  return url.toString();
+};
+
+const workspaceAuthApiUrl = buildWorkspaceAuthApiUrl();
+
+if (verificationEmail && !verificationCode) {
+  const requestResponse = await context.request.post(workspaceAuthApiUrl, {
+    data: {
+      email: verificationEmail,
+      requestCode: true,
+    },
+  });
+  console.log(`[auth] request-code ${requestResponse.status()} ${workspaceAuthApiUrl}`);
+}
+
+if (verificationEmail && verificationCode) {
+  const verifyResponse = await context.request.post(workspaceAuthApiUrl, {
+    data: {
+      email: verificationEmail,
+      code: verificationCode,
+    },
+  });
+  console.log(`[auth] verify-code ${verifyResponse.status()} ${workspaceAuthApiUrl}`);
+  if (!verifyResponse.ok()) {
+    let bodyText = '';
+    try {
+      bodyText = await verifyResponse.text();
+    } catch {}
+    console.error(`[auth] verify-code body ${bodyText}`);
+  }
+}
+
 await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 120000 });
 await page.waitForTimeout(8000);
+
+const pageText = await page.evaluate(() => document.body.innerText);
+if (pageText.includes('Email Verification')) {
+  if (verificationEmail) {
+    const emailInput = page.locator('input[type="email"]').first();
+    if ((await emailInput.count()) > 0) {
+      await emailInput.fill(verificationEmail);
+      const sendCodeButton = page.getByRole('button', { name: /send code|resend code/i }).first();
+      if ((await sendCodeButton.count()) > 0) {
+        await sendCodeButton.click();
+        await page
+          .locator('input[placeholder="123456"], input[inputmode="numeric"]')
+          .first()
+          .waitFor({ state: 'visible', timeout: 15000 })
+          .catch(() => {});
+        await page.waitForTimeout(500);
+      }
+    }
+  }
+
+  if (verificationCode) {
+    const codeInput = page.locator('input[placeholder="123456"], input[inputmode="numeric"]').first();
+    if ((await codeInput.count()) > 0) {
+      await codeInput.fill(verificationCode);
+      const verifyButton = page.getByRole('button', { name: /verify & access/i }).first();
+      if ((await verifyButton.count()) > 0) {
+        await verifyButton.click();
+        await page.waitForTimeout(6000);
+      }
+    }
+  }
+}
 
 const video = page.getByTestId('webrtc-live-stream-video');
 const surface = page.getByTestId('webrtc-live-stream-surface');

@@ -38,6 +38,9 @@ const WEBRTC_SIGNALING_POLL_MS = 80;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
+
+const sanitizeRemoteAnswerSdp = (sdp: string): string =>
+  sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
 export const useWebRtcLiveStreamViewer = ({
   agentId,
   allowFrameFallback,
@@ -85,6 +88,42 @@ export const useWebRtcLiveStreamViewer = ({
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
   const preferStableFrameFallback = allowFrameFallback && hasVisualFrames;
+  const recordViewerDebugStep = useCallback(
+    (step: string, extra?: Record<string, unknown>) => {
+      if (typeof window === 'undefined') {
+        return;
+      }
+      const nextEntry = {
+        ts: Date.now(),
+        step,
+        sessionId: sessionId ?? null,
+        streamId: streamId ?? null,
+        ...(extra ?? {}),
+      };
+      const current = ((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const previousSteps = Array.isArray(current.viewerSteps)
+        ? (current.viewerSteps as unknown[]).slice(-19)
+        : [];
+      const viewerSteps = [...previousSteps, nextEntry];
+      (window as any).__aglitRemoteDesktopWebRtcDebugState = {
+        ...current,
+        viewerSteps,
+      };
+      const nodeId = 'aglit-remote-desktop-viewer-steps';
+      let node = document.getElementById(nodeId) as HTMLScriptElement | null;
+      if (!node) {
+        node = document.createElement('script');
+        node.id = nodeId;
+        node.type = 'application/json';
+        document.body.appendChild(node);
+      }
+      node.textContent = JSON.stringify(viewerSteps);
+    },
+    [sessionId, streamId]
+  );
   const appendScopedAgentId = useCallback(
     (path: string): string => {
       if (!isScopedRemoteChat()) {
@@ -404,6 +443,11 @@ export const useWebRtcLiveStreamViewer = ({
       );
       return;
     }
+    recordViewerDebugStep('start-requested', {
+      fallbackToFrames,
+      shouldUseDedicatedWebRtc,
+      webRtcRemoteCryptoReady,
+    });
     stopWebRtcViewer();
     const instanceToken = webRtcInstanceTokenRef.current;
     webRtcStartingRef.current = true;
@@ -441,11 +485,13 @@ export const useWebRtcLiveStreamViewer = ({
         sessionId,
         streamId,
       });
+      recordViewerDebugStep('before-readiness-check');
       await assertLiveStreamReadyForWebRtc();
       console.log('[WebRTCLiveStreamWindow] Live stream readiness confirmed before WebRTC create', {
         sessionId,
         streamId,
       });
+      recordViewerDebugStep('after-readiness-check');
 
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
@@ -467,23 +513,12 @@ export const useWebRtcLiveStreamViewer = ({
       if (!webrtcSessionId) {
         throw new Error('viewer session id missing');
       }
-      if (instanceToken !== webRtcInstanceTokenRef.current) {
-        console.log(
-          '[WebRTCLiveStreamWindow] Aborting WebRTC viewer after session create because instance changed',
-          {
-            sessionId,
-            streamId,
-            webrtcSessionId,
-          }
-        );
-        clearStaleStartupLock();
-        return;
-      }
       console.log('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
         sessionId,
         streamId,
         webrtcSessionId,
       });
+      recordViewerDebugStep('after-session-create', { webrtcSessionId });
       webRtcSessionIdRef.current = webrtcSessionId;
       if (typeof window !== 'undefined' && !isRemoteUserChat() && !isScopedRemoteChat()) {
         const eventDetail = {
@@ -793,15 +828,11 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const offer = await peer.createOffer();
-      if (!isCurrentWebRtcInstance(instanceToken, peer)) {
-        console.log(
-          '[WebRTCLiveStreamWindow] Aborting WebRTC viewer before setLocalDescription because instance changed',
-          {
-            sessionId,
-            streamId,
-            webrtcSessionId,
-          }
-        );
+      recordViewerDebugStep('after-create-offer', {
+        webrtcSessionId,
+        hasOfferSdp: Boolean(offer?.sdp),
+      });
+      if (!isUsablePeerConnection(peer)) {
         clearStaleStartupLock();
         return;
       }
@@ -810,16 +841,13 @@ export const useWebRtcLiveStreamViewer = ({
         streamId,
         webrtcSessionId,
       });
+      recordViewerDebugStep('before-set-local-description', { webrtcSessionId });
       await peer.setLocalDescription(offer);
-      if (!isCurrentWebRtcInstance(instanceToken, peer)) {
-        console.log(
-          '[WebRTCLiveStreamWindow] Aborting WebRTC viewer after setLocalDescription because instance changed',
-          {
-            sessionId,
-            streamId,
-            webrtcSessionId,
-          }
-        );
+      recordViewerDebugStep('after-set-local-description', {
+        webrtcSessionId,
+        hasLocalDescription: Boolean(peer.localDescription?.sdp),
+      });
+      if (!isUsablePeerConnection(peer)) {
         clearStaleStartupLock();
         return;
       }
@@ -828,6 +856,10 @@ export const useWebRtcLiveStreamViewer = ({
       console.log('[WebRTCLiveStreamWindow] Submitting local WebRTC offer', {
         sessionId,
         streamId,
+        webrtcSessionId,
+        hasLocalDescription: Boolean(localOffer?.sdp ?? offer.sdp),
+      });
+      recordViewerDebugStep('before-offer-submit', {
         webrtcSessionId,
         hasLocalDescription: Boolean(localOffer?.sdp ?? offer.sdp),
       });
@@ -841,15 +873,8 @@ export const useWebRtcLiveStreamViewer = ({
           sdp: localOffer?.sdp ?? offer.sdp,
         },
       });
-      if (!isCurrentWebRtcInstance(instanceToken, peer)) {
-        console.log(
-          '[WebRTCLiveStreamWindow] Aborting WebRTC viewer after offer submit because instance changed',
-          {
-            sessionId,
-            streamId,
-            webrtcSessionId,
-          }
-        );
+      recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
+      if (!isUsablePeerConnection(peer)) {
         clearStaleStartupLock();
         return;
       }
@@ -932,9 +957,10 @@ export const useWebRtcLiveStreamViewer = ({
               !peer.currentRemoteDescription &&
               isCurrentWebRtcInstance(instanceToken, peer)
             ) {
+              const rawSdp = String((signalEvent as any).payload.sdp);
               await peer.setRemoteDescription({
                 type: 'answer',
-                sdp: String((signalEvent as any).payload.sdp),
+                sdp: sanitizeRemoteAnswerSdp(rawSdp),
               });
               await flushPendingRemoteIceCandidates();
             } else if (
@@ -1066,6 +1092,12 @@ export const useWebRtcLiveStreamViewer = ({
       if (instanceToken !== webRtcInstanceTokenRef.current) {
         return;
       }
+      recordViewerDebugStep('startup-error', {
+        error:
+          error instanceof Error
+            ? { name: error.name, message: error.message }
+            : { message: String(error) },
+      });
       webRtcStartingRef.current = false;
       console.warn('[WebRTCLiveStreamWindow] Failed to start WebRTC viewer:', error);
       setWebRtcBootstrapping(false);
@@ -1118,6 +1150,7 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcRemoteCryptoReady,
     webRtcSessionIdRef,
     webRtcSinceRef,
+    recordViewerDebugStep,
     webRtcSoftRetryCountRef,
     webRtcStartingRef,
     webRtcStateKey,

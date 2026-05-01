@@ -2770,6 +2770,7 @@ export class SystemToolsProvider {
         emitEventToSession(context.sessionId, {
           type: 'session_finalized',
           finalMessage: resolvedFinalMessage.trim(),
+          finalMessageSource: 'respond_to_user',
           summary,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           attachments:

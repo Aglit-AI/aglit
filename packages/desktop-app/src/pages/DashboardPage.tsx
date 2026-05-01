@@ -11,6 +11,7 @@ import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
+import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import {
   type Task as UITask,
@@ -22,7 +23,10 @@ import {
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { useWorkspaceBranding } from '@/hooks/useWorkspaceBranding';
+import {
+  useWorkspaceBranding,
+  useWorkspaceDefaultBackgroundUrl,
+} from '@/hooks/useWorkspaceBranding';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
@@ -464,6 +468,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   usePerformanceMonitor('DashboardPage');
   useWhyDidYouUpdate('DashboardPage', { onNavigateToAgents });
   const toast = useToast();
+  useActiveSessionsStream(true);
 
   const agentBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
@@ -618,7 +623,12 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       enabled: personalizationEnabled,
     });
   const theme = selectedWorkspace.kind === 'default' ? homePersonalization?.theme : undefined;
-  const workspaceBranding = useWorkspaceBranding(selectedWorkspace);
+  const defaultWorkspaceBackgroundUrl = useWorkspaceDefaultBackgroundUrl(
+    selectedWorkspace.kind === 'reference' && !selectedWorkspace.websiteBranding?.background?.path
+  );
+  const workspaceBranding = useWorkspaceBranding(selectedWorkspace, {
+    defaultBackgroundUrl: defaultWorkspaceBackgroundUrl,
+  });
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily || theme?.bodyFontFamily;
     const workspaceBackgroundLayer = workspaceBranding.backgroundLayer;

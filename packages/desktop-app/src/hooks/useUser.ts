@@ -178,7 +178,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
       // Skip subscription sync in remote chat modes (both public and user)
       // The oauth/user endpoint only exists on the desktop app, not in the proxy
       const chatMode = typeof window !== 'undefined' ? (window as any).__CHAT_MODE__ : null;
-      if (chatMode === 'public' || chatMode === 'user') {
+      if (chatMode === 'public' || chatMode === 'user' || chatMode === 'workspace') {
         set({ isLoading: false });
         return;
       }

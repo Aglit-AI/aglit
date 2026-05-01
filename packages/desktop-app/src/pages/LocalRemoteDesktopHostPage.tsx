@@ -1,6 +1,33 @@
+import { useEffect } from 'react';
+
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
+
 import { RemoteDesktopWebRtcHostProvider } from '../components/chat/RemoteDesktopWebRtcHost';
+import { getRemoteWorkspaceIdFromLocation } from '../config/api';
 
 export function LocalRemoteDesktopHostPage() {
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const workspaceId = getRemoteWorkspaceIdFromLocation();
+    if (!workspaceId) {
+      return;
+    }
+    (window as any).__CHAT_MODE__ = 'workspace';
+    (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
+    (window as any).__REMOTE_CHAT_BASE_PATH__ = REMOTE_ACCESS_PREFIXES.workspace.replace(
+      /\/api$/,
+      ''
+    );
+    (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ = REMOTE_ACCESS_PREFIXES.workspace;
+    (window as any).__API_BASE_URL__ = window.location.origin;
+    (window as any).__AGLIT_ACCESS__ = {
+      ...(((window as any).__AGLIT_ACCESS__ as Record<string, unknown> | undefined) ?? {}),
+      workspaceId,
+    };
+  }, []);
+
   return (
     <RemoteDesktopWebRtcHostProvider sessionId={null}>
       <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 py-10 text-slate-100">

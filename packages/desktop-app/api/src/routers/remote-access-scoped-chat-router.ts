@@ -10,6 +10,7 @@ import {
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import { DesktopService } from '../services/core/desktop-automation-service.js';
 import { FileStorageManager } from '../services/core/file-storage-manager.js';
+import { WindowRecordingService } from '../services/core/window/window-recording-service.js';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service.js';
 import {
   RemoteAccessService,
@@ -2723,6 +2724,12 @@ export function createRemoteAccessScopedChatRouters(
         const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
         let authMode = resolvedAuthMode;
         const requestedApiKey = apiKey;
+        const isWorkspaceRequest = Boolean(expectedReferenceId);
+        const requestedEmail =
+          typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+        const requestedCode = typeof body?.code === 'string' ? body.code.trim() : '';
+        const requestedEmailFlow =
+          body?.requestCode === true || requestedEmail.length > 0 || requestedCode.length > 0;
 
         const runEmailAuthFlow = async () => {
           const normalizedEmail =
@@ -2865,6 +2872,11 @@ export function createRemoteAccessScopedChatRouters(
             aglitAccess: referenceAccess,
           });
         };
+        if (isWorkspaceRequest && !apiKey) {
+          authMode = 'email';
+          return runEmailAuthFlow();
+        }
+
         if (authMode === 'email' && !apiKey) {
           return runEmailAuthFlow();
         }
@@ -2884,6 +2896,16 @@ export function createRemoteAccessScopedChatRouters(
 
         const validation = await validatePublicRuntimeApiKey(agentId, apiKey, expectedReferenceId);
         if (!validation.isValid) {
+          if (isWorkspaceRequest) {
+            return res.status(401).json({
+              authenticated: false,
+              authMode: 'email',
+              requiresApiKey: false,
+              requiresEmail: true,
+              ...(allowedEmailPatterns.length > 0 ? { allowedEmailPatterns } : {}),
+              ...(referenceAccess ? { aglitAccess: referenceAccess } : {}),
+            });
+          }
           if (
             requestedApiKey &&
             (configuredAuthMode === 'email' || allowedEmailPatterns.length > 0)
@@ -5060,6 +5082,54 @@ export function createRemoteAccessScopedChatRouters(
       const wantsSse = acceptHeader.toLowerCase().includes('text/event-stream');
 
       try {
+        if (!wantsSse && sessionIdFromBody) {
+          void (async () => {
+            try {
+              const response = await fetch(targetUrl, {
+                method: 'POST',
+                headers: buildMainServerProxyHeaders(req, {
+                  'Content-Type': 'application/json',
+                  Accept: 'text/event-stream',
+                }),
+                body: JSON.stringify(proxiedBody),
+              });
+
+              if (!response.ok) {
+                const errorText = await response.text().catch(() => 'Unknown error');
+                console.error(
+                  `❌ [PublicChat] Background provider stream upstream error: ${response.status} - ${errorText}`
+                );
+                return;
+              }
+
+              const reader = response.body?.getReader() ?? null;
+              if (!reader) {
+                console.warn('⚠️ [PublicChat] Background send stream body unavailable');
+                return;
+              }
+
+              try {
+                while (true) {
+                  const { done } = await reader.read();
+                  if (done) {
+                    break;
+                  }
+                }
+              } catch (error) {
+                console.warn('⚠️ [PublicChat] Background send stream drain stopped:', error);
+              }
+            } catch (error) {
+              console.error('❌ [PublicChat] Background provider stream proxy error:', error);
+            }
+          })();
+
+          res.json({
+            success: true,
+            sessionId: sessionIdFromBody,
+          });
+          return;
+        }
+
         const response = await fetch(targetUrl, {
           method: 'POST',
           headers: buildMainServerProxyHeaders(req, {
@@ -5228,8 +5298,12 @@ export function createRemoteAccessScopedChatRouters(
           }
 
           const trimmedSessionId = sessionId.trim();
+          const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
+          req.agentId = resolvedAgentId ?? agentId;
 
-          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(
+            resolvedAgentId ?? agentId
+          );
           const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
           if (!authResult) {
             return;
@@ -5246,7 +5320,6 @@ export function createRemoteAccessScopedChatRouters(
             return;
           }
 
-          const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
           const liveStreamControllerService = container.resolve(LiveStreamControllerService);
           const localState = liveStreamControllerService.getStreamState(
             resolvedAgentId ?? agentId,
@@ -5334,7 +5407,12 @@ export function createRemoteAccessScopedChatRouters(
           const trimmedSessionId = sessionId.trim();
           const trimmedStreamId = streamId.trim();
 
-          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
+          req.agentId = resolvedAgentId ?? agentId;
+
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(
+            resolvedAgentId ?? agentId
+          );
           const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
           if (!authResult) {
             return;
@@ -5348,7 +5426,6 @@ export function createRemoteAccessScopedChatRouters(
             return;
           }
 
-          const resolvedAgentId = resolveScopedPublicDesktopAgentId(agentId, trimmedSessionId);
           const liveStreamControllerService = container.resolve(LiveStreamControllerService);
           const storageManager = getStorageManager();
           let localState = liveStreamControllerService.getStreamState(
@@ -5366,35 +5443,66 @@ export function createRemoteAccessScopedChatRouters(
           // For desktop streams using WebRTC transport, we may temporarily have zero
           // persisted frame snapshots. Capture one on-demand fallback frame so
           // frame-based recovery can still work when WebRTC handshake is unstable.
+          let capturedFallbackFramePath: string | null = null;
+          let capturedFallbackFrameBuffer: Buffer | null = null;
+
           if (frames.length === 0) {
             const displayMatch = trimmedStreamId.match(/^display-(\d+)$/i);
             if (displayMatch) {
-              const desktopService = container.resolve(DesktopService);
               const displayId = displayMatch[1];
               try {
-                await Promise.race([
-                  desktopService.captureDesktopFrame({
-                    agentId: resolvedAgentId ?? agentId,
+                const windowRecordingService = container.resolve(WindowRecordingService);
+                const captureBuffer = await Promise.race([
+                  windowRecordingService.captureDisplayScreenshotBuffer(displayId, {
+                    format: 'png',
+                    quality: 100,
+                    width: 1280,
+                    height: 720,
                     sessionId: trimmedSessionId,
-                    streamId: trimmedStreamId,
-                    displayId,
-                    label: `Desktop #${displayId}`,
-                    metadata: {
-                      captureSource: 'remote_access_frame_fallback',
-                    },
                   }),
-                  new Promise((_, reject) =>
+                  new Promise<Buffer>((_, reject) =>
                     setTimeout(() => reject(new Error('capture_frame_timeout')), 4000)
                   ),
                 ]);
+                capturedFallbackFrameBuffer = captureBuffer;
               } catch (captureError) {
-                console.warn('⚠️ [PublicChat] Desktop fallback frame capture skipped', {
-                  sessionId: trimmedSessionId,
-                  streamId: trimmedStreamId,
-                  displayId,
-                  reason:
-                    captureError instanceof Error ? captureError.message : String(captureError),
-                });
+                try {
+                  const desktopService = container.resolve(DesktopService);
+                  const captureResult = await Promise.race([
+                    desktopService.captureDesktopFrame({
+                      agentId: resolvedAgentId ?? agentId,
+                      sessionId: trimmedSessionId,
+                      streamId: trimmedStreamId,
+                      displayId,
+                      label: `Desktop #${displayId}`,
+                      metadata: {
+                        captureSource: 'remote_access_frame_fallback',
+                      },
+                    }),
+                    new Promise((_, reject) =>
+                      setTimeout(() => reject(new Error('capture_frame_timeout')), 4000)
+                    ),
+                  ]);
+                  if (
+                    captureResult &&
+                    typeof captureResult === 'object' &&
+                    typeof (captureResult as { hostPath?: unknown }).hostPath === 'string'
+                  ) {
+                    capturedFallbackFramePath = (captureResult as { hostPath: string }).hostPath;
+                  }
+                } catch (desktopCaptureError) {
+                  console.warn('⚠️ [PublicChat] Desktop fallback frame capture skipped', {
+                    sessionId: trimmedSessionId,
+                    streamId: trimmedStreamId,
+                    displayId,
+                    reason:
+                      desktopCaptureError instanceof Error
+                        ? desktopCaptureError.message
+                        : String(desktopCaptureError),
+                    directCaptureReason:
+                      captureError instanceof Error ? captureError.message : String(captureError),
+                  });
+                }
               }
 
               localState = liveStreamControllerService.getStreamState(
@@ -5408,6 +5516,30 @@ export function createRemoteAccessScopedChatRouters(
               frames = Array.isArray(snapshot?.frames)
                 ? (snapshot?.frames as Array<Record<string, unknown>>)
                 : [];
+            }
+          }
+
+          if (frames.length === 0 && capturedFallbackFrameBuffer) {
+            res.setHeader('Cache-Control', 'no-store, max-age=0');
+            res.type('png');
+            return res.send(capturedFallbackFrameBuffer);
+          }
+
+          if (frames.length === 0 && capturedFallbackFramePath) {
+            try {
+              const stat = await fs.promises.stat(capturedFallbackFramePath);
+              if (stat.isFile()) {
+                res.setHeader('Cache-Control', 'no-store, max-age=0');
+                res.type(path.extname(capturedFallbackFramePath) || '.png');
+                return res.sendFile(capturedFallbackFramePath);
+              }
+            } catch (error) {
+              console.warn('⚠️ [PublicChat] Captured fallback frame path was not readable', {
+                sessionId: trimmedSessionId,
+                streamId: trimmedStreamId,
+                capturedFallbackFramePath,
+                error: error instanceof Error ? error.message : String(error),
+              });
             }
           }
 

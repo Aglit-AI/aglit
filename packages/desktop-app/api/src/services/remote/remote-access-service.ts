@@ -1851,6 +1851,69 @@ export class RemoteAccessService extends EventEmitter {
     return null;
   }
 
+  resolveWorkspacePublicChatSession(sessionId: string): {
+    agentId: string;
+    workspaceId: string;
+    authMode: PublicChatAuthMode;
+    apiKey: string | null;
+    authenticatedEmail: string | null;
+    expiresAt: number;
+    cryptoEnabled: boolean;
+    keyHint?: string;
+    aglitAccess?: AglitReferenceAccess | null;
+  } | null {
+    const trimmedSessionId = sessionId?.trim();
+
+    if (!trimmedSessionId) {
+      return null;
+    }
+
+    const resolveFromMaps = () => {
+      for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+        const session = sessionMap.get(trimmedSessionId);
+        if (!session) {
+          continue;
+        }
+        const workspaceId = session.aglitAccess?.workspaceId?.trim() || '';
+        if (!workspaceId) {
+          continue;
+        }
+        if (session.expiresAt <= Date.now()) {
+          sessionMap.delete(trimmedSessionId);
+          this.persistPublicChatSessionsToDisk();
+          return null;
+        }
+
+        const now = Date.now();
+        session.lastUsedAt = now;
+        if (session.authMode !== 'email') {
+          session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
+        }
+        this.persistPublicChatSessionsToDisk();
+        return {
+          agentId,
+          workspaceId,
+          authMode: session.authMode,
+          apiKey: session.apiKey ?? null,
+          authenticatedEmail: session.authenticatedEmail ?? null,
+          expiresAt: session.expiresAt,
+          cryptoEnabled: session.cryptoEnabled,
+          keyHint: session.keyHint,
+          aglitAccess: session.aglitAccess ?? null,
+        };
+      }
+      return null;
+    };
+
+    const inMemory = resolveFromMaps();
+    if (inMemory) {
+      return inMemory;
+    }
+
+    this.loadPersistedPublicChatSessionsFromDisk();
+    return resolveFromMaps();
+  }
+
   resolvePublicChatSessionAgentId(
     preferredAgentId: string | null | undefined,
     sessionId: string | null | undefined

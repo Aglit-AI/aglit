@@ -1,16 +1,22 @@
 import type { CSSProperties } from 'react';
 
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import {
   getDesktopLocalPackageResourceUrl,
   getScopedPackageResourceUrl,
   isRemoteDesktopPagePath,
   isRemotePublicChatPagePath,
+  isRemoteWorkspaceAuthReady,
   isRemoteWorkspacePagePath,
 } from '@/config/api';
+import type { LiveStreamFrameEntry } from '@aglit-ai/types';
 import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
 
 import { useEffect, useMemo, useState } from 'react';
+
+import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
+import { useLiveStreamStore } from '../stores/liveStreamStore';
 
 const DEFAULT_FONT_STACK = '"Sora", "Manrope", "Inter Tight", "Segoe UI", sans-serif';
 const FONT_FACE_PREFIX = 'AglitWorkspaceFont';
@@ -66,6 +72,9 @@ const resolveWorkspaceBrandingAssetUrl = (
 
   const path = buildWorkspaceReferenceAssetPath(workspaceId, normalizedPath);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
+  if (isRemoteSurfacePath(pathname) && !isRemoteWorkspaceAuthReady()) {
+    return undefined;
+  }
   return isRemoteSurfacePath(pathname)
     ? getScopedPackageResourceUrl(path, workspaceId)
     : getDesktopLocalPackageResourceUrl(path);
@@ -89,6 +98,9 @@ const resolveWorkspaceCompanyLogoUrl = (
 
   const path = buildWorkspaceReferenceIconPath(workspaceId);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
+  if (isRemoteSurfacePath(pathname) && !isRemoteWorkspaceAuthReady()) {
+    return undefined;
+  }
   return isRemoteSurfacePath(pathname)
     ? getScopedPackageResourceUrl(path, workspaceId)
     : getDesktopLocalPackageResourceUrl(path);
@@ -427,6 +439,123 @@ type WorkspaceBrandingOutput = {
   fontFamily?: string;
 };
 
+type WorkspaceBrandingOptions = {
+  defaultBackgroundUrl?: string;
+};
+
+const getFrameEntryPath = (frame: LiveStreamFrameEntry | null | undefined): string | undefined => {
+  if (!frame || typeof frame !== 'object') {
+    return undefined;
+  }
+  const candidate = (frame as { path?: unknown }).path;
+  return typeof candidate === 'string' && candidate.trim().length > 0
+    ? candidate.trim()
+    : undefined;
+};
+
+export const getLatestStreamFrameUrl = (
+  sessionStreams: Record<string, Record<string, { frames?: LiveStreamFrameEntry[] }>>
+): string | undefined => {
+  let bestTimestamp = 0;
+  let bestPath: string | undefined;
+
+  for (const streamMap of Object.values(sessionStreams)) {
+    for (const stream of Object.values(streamMap ?? {})) {
+      const frames = Array.isArray(stream?.frames) ? stream.frames : [];
+      for (let index = frames.length - 1; index >= 0; index -= 1) {
+        const frame = frames[index];
+        if (!frame || frame.type !== 'visual') {
+          continue;
+        }
+        const framePath = getFrameEntryPath(frame);
+        if (!framePath) {
+          continue;
+        }
+        const timestamp = typeof frame.timestamp === 'number' ? frame.timestamp : 0;
+        if (timestamp >= bestTimestamp) {
+          bestTimestamp = timestamp;
+          bestPath = framePath;
+        }
+        break;
+      }
+    }
+  }
+
+  return bestPath ? (resolveSessionAssetSrc([bestPath]) ?? bestPath) : undefined;
+};
+
+export const getLatestSummaryPreviewUrl = (
+  summaries: Array<{
+    lastActivity?: string | number | Date;
+    sessionContext?: Record<string, unknown> | null;
+  }>
+): string | undefined => {
+  let bestTimestamp = 0;
+  let bestPath: string | undefined;
+
+  for (const summary of summaries) {
+    const sessionContext =
+      summary.sessionContext && typeof summary.sessionContext === 'object'
+        ? summary.sessionContext
+        : null;
+    const candidate =
+      typeof sessionContext?.recentPreviewFramePath === 'string'
+        ? sessionContext.recentPreviewFramePath.trim()
+        : '';
+    if (!candidate) {
+      continue;
+    }
+    const timestamp = (() => {
+      if (typeof summary.lastActivity === 'number' && Number.isFinite(summary.lastActivity)) {
+        return summary.lastActivity;
+      }
+      if (summary.lastActivity instanceof Date) {
+        return summary.lastActivity.getTime();
+      }
+      if (typeof summary.lastActivity === 'string') {
+        const parsed = Date.parse(summary.lastActivity);
+        return Number.isNaN(parsed) ? 0 : parsed;
+      }
+      return 0;
+    })();
+    if (timestamp >= bestTimestamp) {
+      bestTimestamp = timestamp;
+      bestPath = candidate;
+    }
+  }
+
+  return bestPath ? (resolveSessionAssetSrc([bestPath]) ?? bestPath) : undefined;
+};
+
+export const useWorkspaceDefaultBackgroundUrl = (enabled: boolean = true): string | undefined => {
+  const sessionStreams = useLiveStreamStore(state => state.streams);
+  const summaries = useSessionHistoryStore(state => state.summaries);
+  const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const workspaceAuthReady = isRemoteWorkspaceAuthReady();
+
+  useEffect(() => {
+    if (!enabled || summaries.length > 0 || !workspaceAuthReady) {
+      return;
+    }
+    void loadRecentConversations(8);
+  }, [enabled, loadRecentConversations, summaries.length, workspaceAuthReady]);
+
+  return useMemo(() => {
+    if (!enabled || !workspaceAuthReady) {
+      return undefined;
+    }
+    return (
+      getLatestStreamFrameUrl(sessionStreams) ??
+      getLatestSummaryPreviewUrl(
+        summaries as Array<{
+          lastActivity?: string | number | Date;
+          sessionContext?: Record<string, unknown> | null;
+        }>
+      )
+    );
+  }, [enabled, sessionStreams, summaries, workspaceAuthReady]);
+};
+
 const buildWorkspaceThemeStyle = (palette: WorkspacePalette): CSSProperties =>
   ({
     '--aglit-theme-primary-rgb': palette.primaryRgb,
@@ -512,7 +641,8 @@ export const useWorkspaceBranding = (
     | 'companyName'
     | 'companyLogoUrl'
     | 'slug'
-  >
+  >,
+  options?: WorkspaceBrandingOptions
 ): WorkspaceBrandingOutput => {
   const logoPaletteUrl = useMemo(() => resolveWorkspaceCompanyLogoUrl(workspace), [workspace]);
   const workspaceBackgroundUrl = useMemo(() => {
@@ -521,6 +651,7 @@ export const useWorkspaceBranding = (
     }
     return resolveWorkspaceBrandingAssetUrl(workspace, workspace.websiteBranding?.background?.path);
   }, [workspace]);
+  const effectiveBackgroundUrl = workspaceBackgroundUrl ?? options?.defaultBackgroundUrl;
 
   const resolvedFonts = useMemo<ResolvedWorkspaceFont[]>(() => {
     const fonts = workspace.websiteBranding?.fonts || [];
@@ -685,8 +816,8 @@ export const useWorkspaceBranding = (
   }, [logoPaletteUrl, workspace]);
 
   return {
-    backgroundLayer: workspaceBackgroundUrl
-      ? `linear-gradient(180deg, rgba(2, 6, 23, 0.58), rgba(2, 6, 23, 0.78)), url("${workspaceBackgroundUrl.replace(/"/g, '\\"')}")`
+    backgroundLayer: effectiveBackgroundUrl
+      ? `linear-gradient(180deg, rgba(2, 6, 23, 0.58), rgba(2, 6, 23, 0.78)), radial-gradient(circle at top right, rgba(255,255,255,0.05), transparent 30%), url("${effectiveBackgroundUrl.replace(/"/g, '\\"')}")`
       : undefined,
     fontFamily:
       resolvedFonts.length > 0

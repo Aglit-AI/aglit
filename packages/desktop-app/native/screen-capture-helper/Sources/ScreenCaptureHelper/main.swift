@@ -172,6 +172,10 @@ final class FrameCollector: NSObject, SCStreamOutput {
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
 
+        if isLikelyBlackFrame(imageBuffer) {
+            return
+        }
+
         let ciImage = CIImage(cvPixelBuffer: imageBuffer)
         let rect = CGRect(origin: .zero, size: ciImage.extent.size)
 
@@ -331,6 +335,10 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
 
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
+
+        if isLikelyBlackFrame(imageBuffer) {
+            return nil
+        }
 
         let ciImage = CIImage(cvPixelBuffer: imageBuffer)
         let rect = CGRect(origin: .zero, size: ciImage.extent.size)

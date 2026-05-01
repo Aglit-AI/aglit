@@ -15,6 +15,7 @@ import {
   readRecentSessionTimelineEntries,
 } from '../../../../chat/session-timeline-log';
 import { resolveAgentProviderSettings } from '../../../../agent/agent-provider-settings';
+import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -120,9 +121,11 @@ import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import {
   ChatOrchestratorService,
+  emitEventToSession,
   getActiveProviderInvocations,
   isSessionActive,
   invokeSession,
+  markSessionAsFinalized,
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
   setSessionAutoApproveTools,
@@ -884,6 +887,7 @@ export class ChatTool extends ChatInvocationTool {
           focusDeepLinkUrl: focusResult.deepLinkUrl,
           focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
+          finalMessageSource: finalization.finalMessageSource,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
@@ -917,6 +921,13 @@ export class ChatTool extends ChatInvocationTool {
       const answer = this.resolveAwaitedResponseText({
         finalization,
         persistedAssistantMessage,
+      });
+      await this.maybePostEmailRelayFallback({
+        sessionId,
+        agentId,
+        responseText: answer,
+        finalMessage: finalization.finalMessage,
+        finalMessageSource: finalization.finalMessageSource,
       });
 
       return {
@@ -1175,6 +1186,13 @@ export class ChatTool extends ChatInvocationTool {
       finalization,
       persistedAssistantMessage,
     });
+    await this.maybePostEmailRelayFallback({
+      sessionId,
+      agentId,
+      responseText: answer,
+      finalMessage: finalization.finalMessage,
+      finalMessageSource: finalization.finalMessageSource,
+    });
 
     const summary = this.buildFollowUpSummary(sessionId, message, answer, attachments);
 
@@ -1193,6 +1211,7 @@ export class ChatTool extends ChatInvocationTool {
         focusDeepLinkUrl: focusResult.deepLinkUrl,
         focusError: focusResult.error,
         finalMessage: finalization.finalMessage,
+        finalMessageSource: finalization.finalMessageSource,
         awaitFinalMessage: true,
         awaitFinalMessageTimedOut: finalization.timedOut,
         awaitFinalMessagePartials: finalization.partials,
@@ -1291,6 +1310,7 @@ export class ChatTool extends ChatInvocationTool {
     finalization: {
       finalMessage?: string;
       lastAssistantMessage?: string;
+      finalMessageSource?: string;
     };
     persistedAssistantMessage?: string | null;
   }): string {
@@ -1300,6 +1320,86 @@ export class ChatTool extends ChatInvocationTool {
       options.persistedAssistantMessage ||
       'Timed out waiting for final response.'
     );
+  }
+
+  private getEmailRelayService(): TaskEmailRelayService | null {
+    try {
+      return container.resolve(TaskEmailRelayService);
+    } catch {
+      return null;
+    }
+  }
+
+  private async maybePostEmailRelayFallback(options: {
+    sessionId: string;
+    agentId: string;
+    responseText: string;
+    finalMessage?: string;
+    finalMessageSource?: string;
+  }): Promise<boolean> {
+    const responseText = options.responseText.trim();
+    const finalMessage =
+      typeof options.finalMessage === 'string' ? options.finalMessage.trim() : '';
+    const finalMessageSource =
+      typeof options.finalMessageSource === 'string' ? options.finalMessageSource.trim() : '';
+    console.log(
+      `[ChatTool] maybePostEmailRelayFallback session=${options.sessionId} finalMessagePresent=${finalMessage.length > 0} finalMessageSource=${finalMessageSource || 'none'} responseTextPresent=${responseText.length > 0}`
+    );
+    if (!responseText || (finalMessage && finalMessageSource === 'respond_to_user')) {
+      return false;
+    }
+
+    const emailRelayService = this.getEmailRelayService();
+    if (!emailRelayService?.getSessionRelayTarget(options.sessionId)) {
+      return false;
+    }
+
+    const agent = (await this.agentService.getAgent(options.agentId).catch(() => null)) as {
+      name?: string;
+      examplePhrases?: Array<string | { phrase?: string | null } | null>;
+    } | null;
+    const examplePhrases = Array.isArray(agent?.examplePhrases)
+      ? agent.examplePhrases
+          .map(entry => {
+            if (typeof entry === 'string') {
+              return entry.trim();
+            }
+            return typeof entry?.phrase === 'string' ? entry.phrase.trim() : '';
+          })
+          .filter(Boolean)
+      : [];
+    const workspaceLink = await emailRelayService
+      .createWorkspaceLink(options.agentId)
+      .catch(() => null);
+    const auditLink = await emailRelayService
+      .createAuditLink(options.agentId, options.sessionId, { workspaceUrl: workspaceLink })
+      .catch(() => null);
+    const result = await emailRelayService.postSessionMessage(options.sessionId, responseText, {
+      agentName: agent?.name ?? options.agentId,
+      examplePhrases,
+      workspaceLink,
+      auditLink,
+    });
+
+    if (!result.sent) {
+      console.warn(
+        `[ChatTool] Email relay fallback failed for session ${options.sessionId}: ${result.reason}${result.error ? ` (${result.error})` : ''}`
+      );
+      return false;
+    }
+
+    markSessionAsFinalized(options.sessionId);
+    emitEventToSession(options.sessionId, {
+      type: 'session_finalized',
+      finalMessage: responseText,
+      finalMessageSource: 'email_relay_fallback',
+      summary: responseText,
+      timestamp: new Date().toISOString(),
+    });
+    console.log(
+      `[ChatTool] Posted email relay fallback from assistant text for session ${options.sessionId}`
+    );
+    return true;
   }
 
   private resolveCompletionMode(
@@ -1350,12 +1450,14 @@ export class ChatTool extends ChatInvocationTool {
   }): Promise<{
     finalMessage?: string;
     lastAssistantMessage?: string;
+    finalMessageSource?: string;
     partials: FinalMessagePartial[];
     timedOut: boolean;
   }> {
     const partials: FinalMessagePartial[] = [];
     let finalMessage: string | undefined;
     let lastAssistantMessage: string | undefined;
+    let finalMessageSource: string | undefined;
     let timedOut = false;
 
     let resolveFinal: (() => void) | null = null;
@@ -1415,6 +1517,7 @@ export class ChatTool extends ChatInvocationTool {
         return false;
       }
       finalMessage = lastAssistantMessage;
+      finalMessageSource = 'assistant_message';
       resolveFinal?.();
       return true;
     };
@@ -1453,6 +1556,7 @@ export class ChatTool extends ChatInvocationTool {
       }
       lastAssistantMessage = timelineAssistantMessage;
       finalMessage = timelineAssistantMessage;
+      finalMessageSource = 'assistant_message';
       resolveFinal?.();
       return true;
     };
@@ -1507,6 +1611,10 @@ export class ChatTool extends ChatInvocationTool {
           typeof (event as { finalMessage?: string }).finalMessage === 'string'
             ? (event as { finalMessage?: string }).finalMessage
             : undefined;
+        finalMessageSource =
+          typeof (event as { finalMessageSource?: string }).finalMessageSource === 'string'
+            ? (event as { finalMessageSource?: string }).finalMessageSource
+            : finalMessageSource;
         if (finalMessage) {
           resolveFinal?.();
           return;
@@ -1632,7 +1740,7 @@ export class ChatTool extends ChatInvocationTool {
         clearTimeout(timeoutId);
       }
       unsubscribeFromGlobalSessionEvents(subscriber);
-      return { finalMessage, lastAssistantMessage, partials, timedOut: true };
+      return { finalMessage, lastAssistantMessage, finalMessageSource, partials, timedOut: true };
     }
 
     await finalPromise;
@@ -1651,6 +1759,7 @@ export class ChatTool extends ChatInvocationTool {
     return {
       finalMessage,
       lastAssistantMessage,
+      finalMessageSource,
       partials,
       timedOut,
     };

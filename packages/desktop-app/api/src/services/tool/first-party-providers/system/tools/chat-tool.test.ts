@@ -15,6 +15,9 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { ReadableStream } from 'node:stream/web';
+
+(globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
 
 const TEST_APP_DATA_PATH = path.join(os.tmpdir(), 'test-app-data');
 const TEST_USER_DATA_PATH = path.join(os.tmpdir(), 'test-user-data');
@@ -60,6 +63,12 @@ const mockSessionTodoService = {
 const mockSystemSettingsService = {
   getSettings: jest.fn().mockResolvedValue({}),
 };
+const mockEmailRelayService = {
+  getSessionRelayTarget: jest.fn(),
+  createWorkspaceLink: jest.fn(),
+  createAuditLink: jest.fn(),
+  postSessionMessage: jest.fn(),
+};
 
 // Mock tsyringe container
 jest.mock('tsyringe', () => ({
@@ -73,6 +82,9 @@ jest.mock('tsyringe', () => ({
       }
       if (token?.name === 'SessionTodoService' || token === 'SessionTodoService') {
         return mockSessionTodoService;
+      }
+      if (token?.name === 'TaskEmailRelayService' || token === 'TaskEmailRelayService') {
+        return mockEmailRelayService;
       }
       if (
         token?.name === 'LiveStreamControllerService' ||
@@ -89,6 +101,7 @@ jest.mock('tsyringe', () => ({
     registerSingleton: jest.fn(),
     isRegistered: jest.fn().mockReturnValue(false),
   },
+  delay: jest.fn((token: any) => token),
   injectable: () => (target: any) => target,
   singleton: () => (target: any) => target,
   inject: () => () => {},
@@ -128,6 +141,7 @@ jest.mock('../../../../../utils/path-manager', () => ({
     getAgentsPath: jest.fn(() => TEST_AGENTS_PATH),
     getLogsPath: jest.fn(() => TEST_LOGS_PATH),
     getToolsPath: jest.fn(() => TEST_TOOLS_PATH),
+    getCloudflaredBinaryCandidates: jest.fn(() => []),
   },
 }));
 
@@ -165,6 +179,9 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSessionHidden: (...args: unknown[]) => mockInvokeSessionHidden(...args),
   invokeSession: jest.fn().mockResolvedValue(true),
   getActiveProviderInvocations: jest.fn().mockReturnValue([]),
+  emitEventToSession: (sessionId: string, event: Record<string, unknown>) =>
+    emitGlobalSessionEvent(sessionId, undefined, event),
+  markSessionAsFinalized: jest.fn(),
   wasSessionFinalized: jest.fn().mockReturnValue(false),
   wasSessionClarificationRequested: jest.fn().mockReturnValue(false),
   wasSessionUserCancelled: jest.fn().mockReturnValue(false),
@@ -338,6 +355,14 @@ describe('ChatTool', () => {
     mockHasSessionTimelineEntries.mockReturnValue(false);
     mockSystemSettingsService.getSettings.mockResolvedValue({});
     mockSessionTodoService.checkCanFinalize.mockResolvedValue({ canFinalize: true });
+    mockEmailRelayService.getSessionRelayTarget.mockReset();
+    mockEmailRelayService.getSessionRelayTarget.mockReturnValue(null);
+    mockEmailRelayService.createWorkspaceLink.mockReset();
+    mockEmailRelayService.createWorkspaceLink.mockResolvedValue(null);
+    mockEmailRelayService.createAuditLink.mockReset();
+    mockEmailRelayService.createAuditLink.mockResolvedValue(null);
+    mockEmailRelayService.postSessionMessage.mockReset();
+    mockEmailRelayService.postSessionMessage.mockResolvedValue({ sent: true });
     const chatOrchestratorModule = await import('../../../../chat/chat-orchestrator-service');
     (chatOrchestratorModule.wasSessionFinalized as jest.Mock).mockReturnValue(false);
     (chatOrchestratorModule.wasSessionClarificationRequested as jest.Mock).mockReturnValue(false);
@@ -841,6 +866,100 @@ describe('ChatTool', () => {
 
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('should post an email relay fallback when a delegated session returns assistant text without respond_to_user', async () => {
+      const { loadConversationHistory } = await import('./chat-history-service');
+
+      const loadHistoryMock = loadConversationHistory as jest.Mock;
+      const previousLoadHistoryImpl = loadHistoryMock.getMockImplementation();
+      loadHistoryMock.mockReturnValue([
+        { role: 'assistant', content: 'Fallback email body from assistant text.' },
+      ]);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('followup-session')
+      );
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+        threadId: 'thread-1',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'lucas@aglit.ai',
+        subject: 'Smoke test',
+        references: [],
+      });
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Follow up message',
+          session_id: 'followup-session',
+          agent_id: 'test-agent',
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockEmailRelayService.postSessionMessage).toHaveBeenCalledWith(
+        'followup-session',
+        'Fallback email body from assistant text.',
+        expect.objectContaining({
+          agentName: 'Test Agent',
+        })
+      );
+
+      loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('should post an email relay fallback when provider finalizes with assistant text', async () => {
+      mockEmailRelayService.getSessionRelayTarget.mockReturnValue({
+        threadId: 'thread-1',
+        toEmail: 'allen@aglit.ai',
+        replyMailboxEmail: 'lucas@aglit.ai',
+        subject: 'Smoke test',
+        references: [],
+      });
+
+      const resultPromise = chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Follow up message',
+          session_id: 'followup-session',
+          agent_id: 'test-agent',
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('followup-session', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage: 'Fallback email body from assistant text.',
+          finalMessageSource: 'provider_final_answer',
+        });
+      }, 10);
+
+      const result: CallToolResult = await resultPromise;
+
+      expect(result.isError).toBe(false);
+      expect(result.content).toEqual([
+        { type: 'text', text: 'Fallback email body from assistant text.' },
+      ]);
+      expect(mockEmailRelayService.postSessionMessage).toHaveBeenCalledWith(
+        'followup-session',
+        'Fallback email body from assistant text.',
+        expect.objectContaining({
+          agentName: 'Test Agent',
+        })
+      );
     });
 
     it('should not include pending tool placeholders in follow-up prompt history', async () => {

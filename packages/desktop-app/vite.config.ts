@@ -42,7 +42,8 @@ export default defineConfig(async ({ mode }) => {
   // relative paths for file/asar delivery.
   const isBundledBuild = mode === 'production';
   const serverPort = env.SERVER_PORT || '49117';
-  const apiBaseUrl = env.VITE_API_BASE_URL || `http://localhost:${serverPort}`;
+  const loopbackHost = env.VITE_LOOPBACK_HOST || '127.0.0.1';
+  const apiBaseUrl = env.VITE_API_BASE_URL || `http://${loopbackHost}:${serverPort}`;
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
   const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
   const remoteAccessServerPort =
@@ -123,67 +124,67 @@ export default defineConfig(async ({ mode }) => {
       },
       proxy: {
         '/api': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/system': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/mcp': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/agents': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/domains': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/session-assets': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/public': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/user': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/session-live-streams': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/provider-invocations': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/oauth': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/terminal': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
         },
         '/voice': {
-          target: `http://localhost:${serverPort}`,
+          target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
           secure: false,
           ws: true, // Enable WebSocket proxying
@@ -194,25 +195,31 @@ export default defineConfig(async ({ mode }) => {
           secure: false,
         },
         '/remote-access/user': {
-          target: `http://localhost:${remoteAccessServerPort}`,
+          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
           changeOrigin: true,
           secure: false,
           ws: true,
         },
         '/remote-access/public': {
-          target: `http://localhost:${remoteAccessServerPort}`,
+          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
           changeOrigin: true,
           secure: false,
           ws: true,
         },
         '/remote-access/workspaces/api': {
-          target: `http://localhost:${remoteAccessServerPort}`,
+          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
           changeOrigin: true,
           secure: false,
           ws: true,
         },
         '/remote-access/workspaces/session-assets': {
-          target: `http://localhost:${remoteAccessServerPort}`,
+          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+        },
+        '/remote-desktop-host': {
+          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
           changeOrigin: true,
           secure: false,
           ws: true,

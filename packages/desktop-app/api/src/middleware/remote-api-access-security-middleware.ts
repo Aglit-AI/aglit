@@ -683,9 +683,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       requestHost.endsWith('.localhost') ||
       requestHost.includes('.localhost:');
 
-    const requiredType: 'mcp' | 'public-chat' | 'user-chat' =
-      mode === 'mcp-oauth' ? 'mcp' : mode === 'remote-chat' ? 'public-chat' : 'user-chat';
-
     const requireApiKey = mode === 'remote-chat' ? false : false;
     const allowNoApiKey = mode === 'mcp-oauth' || mode === 'remote-chat' || mode === 'user-chat';
     const allowBearerToken = mode !== 'remote-chat' || isLocalDevHost;
@@ -696,6 +693,15 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const normalizedUserChatPath = requestPath.startsWith('/remote-access/user/api')
       ? requestPath.slice('/remote-access/user/api'.length) || '/'
       : requestPath;
+    const clearRequestApiKey = () => {
+      delete req.headers['x-api-key'];
+      delete req.headers['X-Api-Key'];
+      const queryRecord = req.query as Record<string, unknown> | undefined;
+      if (queryRecord) {
+        delete queryRecord.apiKey;
+        delete queryRecord.api_key;
+      }
+    };
     const userChatAgentOptionalPaths = new Set([
       '/agents',
       '/chats',
@@ -715,6 +721,40 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
       let requestedWorkspaceId = extractRequestedWorkspaceId(req);
       let resolvedWorkspaceAgentId: string | null = null;
+      const publicChatSessionId = mode === 'remote-chat' ? extractPublicChatSessionId(req) : null;
+      const workspaceSessionContext =
+        mode === 'remote-chat' && publicChatSessionId
+          ? container
+              .resolve(RemoteAccessService)
+              .resolveWorkspacePublicChatSession(publicChatSessionId)
+          : null;
+
+      if (!requestedWorkspaceId && workspaceSessionContext?.workspaceId) {
+        requestedWorkspaceId = workspaceSessionContext.workspaceId;
+        if ((req.query as Record<string, unknown> | undefined) && !req.query?.workspaceId) {
+          (req.query as Record<string, unknown>).workspaceId = workspaceSessionContext.workspaceId;
+        }
+      }
+      if (!resolvedWorkspaceAgentId && workspaceSessionContext?.agentId) {
+        resolvedWorkspaceAgentId = workspaceSessionContext.agentId;
+      }
+
+      const isWorkspaceScopedRemoteChatRequest =
+        mode === 'remote-chat' &&
+        (Boolean(requestedWorkspaceId) ||
+          Boolean(workspaceSessionContext?.workspaceId) ||
+          (typeof req.baseUrl === 'string' &&
+            req.baseUrl.startsWith('/remote-access/workspaces/api')) ||
+          (typeof req.originalUrl === 'string' &&
+            req.originalUrl.startsWith('/remote-access/workspaces')));
+      const requiredType: 'mcp' | 'public-chat' | 'user-chat' | 'workspace-chat' =
+        mode === 'mcp-oauth'
+          ? 'mcp'
+          : mode === 'user-chat'
+            ? 'user-chat'
+            : isWorkspaceScopedRemoteChatRequest
+              ? 'workspace-chat'
+              : 'public-chat';
 
       if (mode === 'remote-chat' && requestedWorkspaceId) {
         allowRemoteUser = true;
@@ -844,51 +884,78 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           if (agentId) {
             // Resolved from API key scope.
           } else {
+            let subdomainResolveError: unknown = null;
+
             // Fall back to subdomain resolution
             try {
               agentId = await getResolvedAgentId(req);
             } catch (resolveError) {
-              if (!agentId && requestedWorkspaceId) {
-                const workspaceAgentId =
-                  resolvedWorkspaceAgentId ??
-                  (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
-                resolvedWorkspaceAgentId = workspaceAgentId;
-                if (workspaceAgentId) {
-                  agentId = workspaceAgentId;
-                  if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-                    (req.query as Record<string, unknown>).agentId = workspaceAgentId;
-                  }
-                  console.log(
-                    `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId: ${workspaceAgentId}`
-                  );
+              subdomainResolveError = resolveError;
+            }
+
+            if (!agentId && requestedWorkspaceId) {
+              const workspaceAgentId =
+                resolvedWorkspaceAgentId ??
+                (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
+              resolvedWorkspaceAgentId = workspaceAgentId;
+              if (workspaceAgentId) {
+                agentId = workspaceAgentId;
+                if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+                  (req.query as Record<string, unknown>).agentId = workspaceAgentId;
                 }
-              }
-              if (mode === 'remote-chat') {
-                const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
-                if (demoFallbackAgentId) {
-                  agentId = demoFallbackAgentId;
-                  usedDemoAgentFallback = true;
-                  if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
-                    (req.query as Record<string, unknown>).agentId = demoFallbackAgentId;
-                  }
-                  console.log(
-                    `✅ [RemoteAccessSec] [${requestId}] Using demo fallback agentId: ${demoFallbackAgentId}`
-                  );
-                }
-              }
-              if (!agentId) {
-                console.error(
-                  `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
-                  resolveError
+                console.log(
+                  `✅ [RemoteAccessSec] [${requestId}] Using workspace fallback agentId: ${workspaceAgentId}`
                 );
-                return res.status(400).json({
-                  error: 'Bad Request',
-                  message: 'Could not determine agent from subdomain',
-                  code: 'SUBDOMAIN_RESOLUTION_FAILED',
-                });
               }
             }
+
+            if (!agentId && mode === 'remote-chat') {
+              const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
+              if (demoFallbackAgentId) {
+                agentId = demoFallbackAgentId;
+                usedDemoAgentFallback = true;
+                if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+                  (req.query as Record<string, unknown>).agentId = demoFallbackAgentId;
+                }
+                console.log(
+                  `✅ [RemoteAccessSec] [${requestId}] Using demo fallback agentId: ${demoFallbackAgentId}`
+                );
+              }
+            }
+
+            if (!agentId) {
+              console.error(
+                `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
+                subdomainResolveError
+              );
+              return res.status(400).json({
+                error: 'Bad Request',
+                message: 'Could not determine agent from subdomain',
+                code: 'SUBDOMAIN_RESOLUTION_FAILED',
+              });
+            }
           }
+        }
+      }
+
+      if (
+        mode === 'remote-chat' &&
+        requestedWorkspaceId &&
+        !explicitQueryAgentId &&
+        !explicitParamAgentId
+      ) {
+        const workspaceAgentId =
+          resolvedWorkspaceAgentId ??
+          (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
+        resolvedWorkspaceAgentId = workspaceAgentId;
+        if (workspaceAgentId && agentId !== workspaceAgentId) {
+          agentId = workspaceAgentId;
+          if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+            (req.query as Record<string, unknown>).agentId = workspaceAgentId;
+          }
+          console.log(
+            `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped agentId: ${workspaceAgentId}`
+          );
         }
       }
 
@@ -972,15 +1039,22 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             code: 'REMOTE_MCP_DISABLED',
           });
         }
-      } else if (requiredType === 'public-chat' || requiredType === 'user-chat') {
+      } else if (
+        requiredType === 'public-chat' ||
+        requiredType === 'workspace-chat' ||
+        requiredType === 'user-chat'
+      ) {
         const hasPublicChat = agent?.remotePublicChatEnabled === true;
-        const publicChatSessionId = extractPublicChatSessionId(req);
         const workspaceScopedPublicChatSession =
           typeof publicChatSessionId === 'string' &&
           publicChatSessionId.startsWith('workspace:') &&
           publicChatSessionId.length > 'workspace:'.length;
         const hasWorkspaceScopedContext =
-          Boolean(requestedWorkspaceId) || workspaceScopedPublicChatSession;
+          Boolean(requestedWorkspaceId) ||
+          workspaceScopedPublicChatSession ||
+          (mode === 'remote-chat' &&
+            typeof publicChatSessionId === 'string' &&
+            publicChatSessionId.trim().length > 0);
         const allowDemoPublicChatBypass = requiredType === 'public-chat' && usedDemoAgentFallback;
         const normalizedRequestPath = typeof req.path === 'string' ? req.path.trim() : '';
         const isWorkspaceBootstrapRoute =
@@ -999,15 +1073,21 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           Boolean(requestedWorkspaceId) &&
           Boolean(resolvedWorkspaceAgentId) &&
           agentId === resolvedWorkspaceAgentId;
+        const resolvedWorkspaceScopedSessionAgent =
+          Boolean(requestedWorkspaceId) &&
+          Boolean(workspaceSessionContext?.agentId) &&
+          workspaceSessionContext?.workspaceId === requestedWorkspaceId &&
+          agentId === workspaceSessionContext.agentId;
         const isWorkspaceScopedRootAgentOverride =
           Boolean(requestedWorkspaceId) &&
           isWorkspaceBootstrapRoute &&
           agentId === DEMO_AGENT_ID &&
           (explicitQueryAgentId === DEMO_AGENT_ID || explicitParamAgentId === DEMO_AGENT_ID);
         const allowWorkspaceScopedPublicChatBypass =
-          requiredType === 'public-chat' &&
+          (requiredType === 'public-chat' || requiredType === 'workspace-chat') &&
           hasWorkspaceScopedContext &&
           (resolvedWorkspaceScopedAgent ||
+            resolvedWorkspaceScopedSessionAgent ||
             (!explicitQueryAgentId && !explicitParamAgentId) ||
             explicitWorkspaceAgentOverride ||
             isWorkspaceScopedRootAgentOverride);
@@ -1048,7 +1128,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         let message = 'Remote chat access is not enabled for this agent';
         let code = 'REMOTE_CHAT_DISABLED';
 
-        if (requiredType === 'public-chat') {
+        if (requiredType === 'workspace-chat') {
+          isAuthorized = allowWorkspaceScopedPublicChatBypass;
+          message = 'Remote workspace chat access is not enabled for this workspace';
+          code = 'REMOTE_WORKSPACE_CHAT_DISABLED';
+        } else if (requiredType === 'public-chat') {
           isAuthorized =
             hasPublicChat ||
             allowDemoPublicChatBypass ||
@@ -1080,7 +1164,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       const remoteSessionToken =
         (req.headers?.['x-aglit-remote-session'] as string | undefined)?.trim() ||
         ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
-      const publicChatSessionId = mode === 'remote-chat' ? extractPublicChatSessionId(req) : null;
       const publicChatSessionAgentId =
         mode === 'remote-chat'
           ? agentId ||
@@ -1515,14 +1598,21 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const isValid = await validateApiKeyForRequest(agentId, apiKey);
 
           if (!isValid) {
-            console.warn(
-              `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
-            );
-            return res.status(401).json({
-              error: 'Unauthorized',
-              message: 'Invalid API key',
-              code: 'INVALID_API_KEY',
-            });
+            if (mode === 'remote-chat' && requestedWorkspaceId) {
+              console.warn(
+                `⚠️ [RemoteAccessSec] [${requestId}] Ignoring invalid workspace API key and deferring to downstream auth flow for workspace ${requestedWorkspaceId}`
+              );
+              clearRequestApiKey();
+            } else {
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+              );
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Invalid API key',
+                code: 'INVALID_API_KEY',
+              });
+            }
           }
 
           console.log(
@@ -1550,14 +1640,21 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             const isValid = await validateApiKeyForRequest(agentId, apiKey);
 
             if (!isValid) {
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
-              );
-              return res.status(401).json({
-                error: 'Unauthorized',
-                message: 'Invalid API key',
-                code: 'INVALID_API_KEY',
-              });
+              if (mode === 'remote-chat' && requestedWorkspaceId) {
+                console.warn(
+                  `⚠️ [RemoteAccessSec] [${requestId}] Ignoring invalid workspace API key and deferring to downstream auth flow for workspace ${requestedWorkspaceId}`
+                );
+                clearRequestApiKey();
+              } else {
+                console.warn(
+                  `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+                );
+                return res.status(401).json({
+                  error: 'Unauthorized',
+                  message: 'Invalid API key',
+                  code: 'INVALID_API_KEY',
+                });
+              }
             }
 
             console.log(

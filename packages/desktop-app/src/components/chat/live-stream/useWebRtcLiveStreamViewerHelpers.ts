@@ -81,13 +81,16 @@ export const buildWebRtcViewerTargetKey = ({
     return null;
   }
 
+  // Key the viewer to the actual remote stream identity only.
+  // Browser/window metadata can settle later during bootstrap and must not
+  // tear down an in-flight viewer for the same stream.
+  void browserInteractionWindowId;
+  void browserTabId;
+  void windowId;
   return [
     sessionId,
     streamId,
     streamType,
-    windowId ?? '',
-    browserInteractionWindowId ?? '',
-    browserTabId != null ? String(browserTabId) : '',
     desktopDisplayId != null ? String(desktopDisplayId) : '',
   ].join('::');
 };

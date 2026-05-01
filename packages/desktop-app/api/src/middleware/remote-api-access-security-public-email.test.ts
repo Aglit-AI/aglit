@@ -15,6 +15,7 @@ const mockStorageManager = {
 const mockRemoteAccessService = {
   validatePublicChatSession: jest.fn() as jest.Mock,
   validatePublicChatSessionByWorkspaceId: jest.fn() as jest.Mock,
+  resolveWorkspacePublicChatSession: jest.fn() as jest.Mock,
 };
 
 jest.mock('./subdomain-resolver-middleware.js', () => ({
@@ -100,6 +101,7 @@ describe('remote-api-access-security-middleware public workspace email auth', ()
     });
     (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue(null);
     (mockRemoteAccessService.validatePublicChatSessionByWorkspaceId as any).mockReturnValue(null);
+    (mockRemoteAccessService.resolveWorkspacePublicChatSession as any).mockReturnValue(null);
   });
 
   it('ignores passive oauth email headers for remote-chat workspace requests', async () => {

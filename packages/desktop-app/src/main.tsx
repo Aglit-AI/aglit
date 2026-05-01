@@ -1,6 +1,7 @@
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 import '@fontsource/manrope/300.css';
 import '@fontsource/manrope/400.css';
 import '@fontsource/manrope/500.css';
@@ -14,6 +15,7 @@ import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import App from './App';
+import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 import {
   getRemoteWorkspaceIdFromLocation,
@@ -21,6 +23,7 @@ import {
   isRemoteDesktopPagePath,
   isRemotePublicChatPagePath,
   isRemoteWorkspacePagePath,
+  resolveRemoteRuntimeApiBaseUrl,
 } from './config/api';
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
@@ -48,8 +51,10 @@ const startupPathname = window.location.pathname || '';
 const isHostRemoteDesktopPath = startupPathname.startsWith('/host-remote-desktop');
 const isRemoteDesktopMode = isRemoteDesktopPagePath(startupPathname);
 const isWorkspaceScopedPath = isRemoteWorkspacePagePath(startupPathname);
+const isWorkspaceHostRuntime = isHostRemoteDesktopPath && hasWorkspaceReferenceId;
 const isRemoteWorkspaceMode =
   !isRemoteDesktopMode &&
+  !isHostRemoteDesktopPath &&
   (initialRemoteAccessScope === 'workspace' ||
     isWorkspaceScopedPath ||
     ((startupSearchParams.get('surface')?.trim().toLowerCase() === 'home' ||
@@ -66,6 +71,27 @@ if (isRemoteWorkspaceMode && !chatMode) {
   (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
   chatMode = 'workspace';
 }
+if (isWorkspaceHostRuntime) {
+  const existingAccess =
+    (window as any).__AGLIT_ACCESS__ && typeof (window as any).__AGLIT_ACCESS__ === 'object'
+      ? { ...(window as any).__AGLIT_ACCESS__ }
+      : {};
+  (window as any).__CHAT_MODE__ = 'workspace';
+  (window as any).__REMOTE_CHAT_SCOPE__ = 'workspace';
+  (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ = REMOTE_ACCESS_PREFIXES.workspace;
+  (window as any).__REMOTE_CHAT_BASE_PATH__ = REMOTE_ACCESS_PREFIXES.workspace.replace(
+    /\/api$/,
+    ''
+  );
+  (window as any).__API_BASE_URL__ = resolveRemoteRuntimeApiBaseUrl(
+    REMOTE_ACCESS_PREFIXES.workspace
+  );
+  (window as any).__AGLIT_ACCESS__ = {
+    ...existingAccess,
+    workspaceId: getRemoteWorkspaceIdFromLocation(),
+  };
+  chatMode = 'workspace';
+}
 const shouldTreatAsRemoteChat =
   chatMode === 'public' ||
   chatMode === 'workspace' ||
@@ -75,6 +101,70 @@ const shouldTreatAsRemoteChat =
   window.location.pathname.startsWith('/public-') ||
   (window.location.pathname.includes('/remote-access') && !isHostRemoteDesktopPath) ||
   /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
+
+if (
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname.endsWith('.localhost'))
+) {
+  const existingErrors = Array.isArray((window as any).__AGLIT_ERROR_LOG__)
+    ? ((window as any).__AGLIT_ERROR_LOG__ as unknown[])
+    : [];
+  (window as any).__AGLIT_ERROR_LOG__ = existingErrors;
+  if (!(window as any).__AGLIT_ERROR_LOG_LISTENERS_INSTALLED__) {
+    (window as any).__AGLIT_ERROR_LOG_LISTENERS_INSTALLED__ = true;
+    window.addEventListener('error', event => {
+      existingErrors.push({
+        type: 'error',
+        message: event.message,
+        filename: event.filename,
+        lineno: event.lineno,
+        colno: event.colno,
+      });
+    });
+    window.addEventListener('unhandledrejection', event => {
+      const reason =
+        typeof event.reason === 'string'
+          ? event.reason
+          : event.reason && typeof event.reason === 'object' && 'message' in event.reason
+            ? String((event.reason as { message?: unknown }).message)
+            : String(event.reason);
+      existingErrors.push({
+        type: 'unhandledrejection',
+        reason,
+      });
+    });
+  }
+  (window as any).__AGLIT_MAIN_DEBUG__ = {
+    startupPathname,
+    startupSearch: window.location.search,
+    initialRemoteAccessScope,
+    hasWorkspaceReferenceId,
+    isHostRemoteDesktopPath,
+    isRemoteDesktopMode,
+    isWorkspaceScopedPath,
+    isRemoteWorkspaceMode,
+    shouldTreatAsRemoteChat,
+    chatMode: chatMode ?? null,
+  };
+  try {
+    const debugNodeId = 'aglit-main-debug';
+    const existingNode = document.getElementById(debugNodeId);
+    const payload = JSON.stringify((window as any).__AGLIT_MAIN_DEBUG__);
+    if (existingNode) {
+      existingNode.textContent = payload;
+    } else {
+      const node = document.createElement('script');
+      node.id = debugNodeId;
+      node.type = 'application/json';
+      node.textContent = payload;
+      document.head?.appendChild(node);
+    }
+  } catch {
+    // best effort dev-only debug signal
+  }
+}
 if (
   !isRemoteDesktopMode &&
   !isRemoteWorkspaceMode &&
@@ -216,25 +306,31 @@ root.render(
         </Routes>
       </BrowserRouter>
     ) : isRemoteDesktopMode ? (
-      <BrowserRouter>
-        <Routes>
-          <Route path="*" element={<RemoteDesktopPage />} />
-        </Routes>
-      </BrowserRouter>
-    ) : isRemoteWorkspaceMode ? (
-      <BrowserRouter>
-        <Routes>
-          <Route path="*" element={<RemoteWorkspacePage />} />
-        </Routes>
-      </BrowserRouter>
+      <RemoteDesktopWebRtcHostProvider sessionId={null}>
+        <BrowserRouter>
+          <Routes>
+            <Route path="*" element={<RemoteDesktopPage />} />
+          </Routes>
+        </BrowserRouter>
+      </RemoteDesktopWebRtcHostProvider>
     ) : isLocalRemoteDesktopHostMode ? (
       <LocalRemoteDesktopHostPage />
+    ) : isRemoteWorkspaceMode ? (
+      <RemoteDesktopWebRtcHostProvider sessionId={null}>
+        <BrowserRouter>
+          <Routes>
+            <Route path="*" element={<RemoteWorkspacePage />} />
+          </Routes>
+        </BrowserRouter>
+      </RemoteDesktopWebRtcHostProvider>
     ) : isRemoteChatMode ? (
-      <BrowserRouter>
-        <Routes>
-          <Route path="*" element={<RemoteChatPage />} />
-        </Routes>
-      </BrowserRouter>
+      <RemoteDesktopWebRtcHostProvider sessionId={null}>
+        <BrowserRouter>
+          <Routes>
+            <Route path="*" element={<RemoteChatPage />} />
+          </Routes>
+        </BrowserRouter>
+      </RemoteDesktopWebRtcHostProvider>
     ) : isAvatarTestMode ? (
       <AvatarTestPage />
     ) : isWebRtcLiveStreamE2EMode ? (

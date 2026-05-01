@@ -222,7 +222,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     })
   );
 
-  const isDev = process.env.NODE_ENV !== 'production';
+  const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
   const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
 
   // Proxy remote chat pages to Vite dev server in development for rapid iteration

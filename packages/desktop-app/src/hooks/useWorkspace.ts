@@ -645,19 +645,22 @@ const buildRemotePublicApiCandidateUrls = (path: string): string[] => {
 };
 
 const getDirectRemoteFetchHeaders = (): Record<string, string> => {
+  const runtime = getRemoteRuntime();
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...getRemoteUserAuthHeaders(),
   };
+  if (typeof window === 'undefined') {
+    return headers;
+  }
+  if (runtime.scope === 'workspace') {
+    return headers;
+  }
   const publicChatSessionId = getPublicChatAuthSessionId();
   if (publicChatSessionId) {
     headers['x-aglit-public-chat-session'] = publicChatSessionId;
   }
-  if (typeof window === 'undefined') {
-    return headers;
-  }
-  const runtime = getRemoteRuntime();
-  if (runtime.scope === 'public' || runtime.scope === 'workspace') {
+  if (runtime.scope === 'public') {
     const apiKey = getPublicRuntimeApiKey();
     if (apiKey && !publicChatSessionId) {
       headers['x-api-key'] = apiKey;

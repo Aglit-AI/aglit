@@ -48,9 +48,9 @@ interface RemoteDesktopWebRtcSession {
 }
 
 // Keep sessions alive long enough for slow host startup, transient polling
-// gaps, and remote-task idle periods without tearing down active viewers.
-// The desktop host/viewer both heartbeat through getEventsSince(), so truly
-// abandoned sessions will still age out.
+// gaps, dev-server restarts, and remote-task idle periods without tearing
+// down active viewers. The desktop host/viewer both heartbeat through
+// getEventsSince(), so truly abandoned sessions will still age out.
 const SESSION_TTL_MS = 10 * 60 * 1000;
 const SESSION_CREATE_DEDUPE_WINDOW_MS = 5 * 1000;
 const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
@@ -187,20 +187,15 @@ export class RemoteDesktopWebRtcService {
         return new Map();
       }
       const parsed = JSON.parse(raw) as Partial<PersistedRemoteDesktopWebRtcState>;
-      const ownerPid =
-        typeof parsed?.ownerPid === 'number' && Number.isFinite(parsed.ownerPid)
-          ? parsed.ownerPid
-          : null;
-      const persistedProcessStartedAt =
-        typeof parsed?.processStartedAt === 'number' && Number.isFinite(parsed.processStartedAt)
-          ? parsed.processStartedAt
-          : null;
-      const isCurrentRuntimeGeneration =
-        ownerPid === process.pid && persistedProcessStartedAt === this.processStartedAt;
-      if (!isCurrentRuntimeGeneration) {
+      if (
+        parsed.version !== 2 ||
+        typeof parsed.ownerPid !== 'number' ||
+        typeof parsed.processStartedAt !== 'number' ||
+        parsed.ownerPid !== process.pid ||
+        parsed.processStartedAt !== this.processStartedAt
+      ) {
         return new Map();
       }
-
       const entries =
         parsed &&
         typeof parsed === 'object' &&

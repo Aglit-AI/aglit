@@ -66,6 +66,7 @@ import {
 } from './middleware/default-deny-auth-policy';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import {
+  type AgentEmailBox,
   type DeviceRegistration,
   type ProxyAttemptRawResult,
   type ProxyAttemptResult,
@@ -238,8 +239,7 @@ type RemoteDeviceRegistrationListRow = {
   registrationType: 'personal' | 'scoped';
   deviceId: string;
   deviceName: string;
-  deviceMailboxEmail?: string;
-  aliasGroupEmail?: string;
+  agentEmailBoxes?: AgentEmailBox[];
   enabled: boolean;
   shared: boolean;
   registeredAt?: string;
@@ -294,6 +294,40 @@ const normalizeDeviceMailboxEmail = (value: unknown): string | undefined => {
 
 const normalizeAliasGroupEmail = (value: unknown): string | undefined =>
   normalizeDeviceMailboxEmail(value);
+
+const normalizeAgentId = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const normalized = value.trim();
+  return normalized.length > 0 ? normalized : undefined;
+};
+
+const normalizeAgentEmailBoxes = (value: unknown): AgentEmailBox[] | undefined => {
+  const normalized = Array.isArray(value)
+    ? value
+        .map(entry => {
+          if (!entry || typeof entry !== 'object') {
+            return null;
+          }
+          const record = entry as Record<string, unknown>;
+          const agentId = normalizeAgentId(record.agentId);
+          const actualEmail = normalizeDeviceMailboxEmail(record.actualEmail);
+          const emailAlias = normalizeAliasGroupEmail(record.emailAlias);
+          if (!agentId && !actualEmail && !emailAlias) {
+            return null;
+          }
+          return {
+            ...(agentId ? { agentId } : {}),
+            ...(actualEmail ? { actualEmail } : {}),
+            ...(emailAlias ? { emailAlias } : {}),
+          } satisfies AgentEmailBox;
+        })
+        .filter((entry): entry is AgentEmailBox => !!entry)
+    : [];
+
+  return normalized.length > 0 ? normalized : undefined;
+};
 
 const DEMO_ACCOUNT_HASH_LENGTH = 12;
 const EXPERIMENTAL_PERSISTENT_WORKSPACE_COMPANIES = Object.freeze([
@@ -450,8 +484,7 @@ const syncDemoSubdomainRegistration = async (
 type ScopedRemoteDeviceListRow = {
   deviceId: string;
   deviceName: string;
-  deviceMailboxEmail?: string;
-  aliasGroupEmail?: string;
+  agentEmailBoxes?: AgentEmailBox[];
   tunnelUrl?: string;
   enabled?: boolean;
   registeredAt?: string;
@@ -600,8 +633,7 @@ const normalizeScopedRemoteDeviceListRow = (
       ? record.deviceId.trim()
       : keyMetadata.deviceId || '';
   const deviceName = typeof record.deviceName === 'string' ? record.deviceName.trim() : '';
-  const deviceMailboxEmail = normalizeDeviceMailboxEmail(record.deviceMailboxEmail);
-  const aliasGroupEmail = normalizeAliasGroupEmail(record.aliasGroupEmail);
+  const agentEmailBoxes = normalizeAgentEmailBoxes(record.agentEmailBoxes);
   if (!deviceId || !deviceName) {
     return null;
   }
@@ -636,8 +668,7 @@ const normalizeScopedRemoteDeviceListRow = (
   return {
     deviceId,
     deviceName,
-    ...(deviceMailboxEmail ? { deviceMailboxEmail } : {}),
-    ...(aliasGroupEmail ? { aliasGroupEmail } : {}),
+    ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
     tunnelUrl:
       typeof record.tunnelUrl === 'string' && record.tunnelUrl.trim().length > 0
         ? record.tunnelUrl.trim()
@@ -692,6 +723,13 @@ const WORKSPACE_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:work
 const LEGACY_COMPANY_DYNAMIC_WORKSPACE_DEVICE_CONFIG_PREFIX = 'workspace-device-config:company:';
 const HARDCODED_DEMO_OWNER_USER_ID = 'google_100000000000000000002';
 const HARDCODED_DEMO_OWNER_EMAIL = 'allen@aglit.ai';
+const HARDCODED_DEMO_AGENT_EMAIL_BOXES: AgentEmailBox[] = [
+  {
+    agentId: 'aglit-lucas-agent',
+    actualEmail: 'allen@aglit.ai',
+    emailAlias: 'lucas@aglit.ai',
+  },
+];
 const HARDCODED_DEMO_WINDOWS_VM_DEVICE_ID =
   'vm-device:aglit.ai:10b23f2f_c1bc_450c_a744_dfaf96af7aa7';
 const HARDCODED_LOCALHOST_TUNNEL_URL = 'http://localhost:49218';
@@ -750,8 +788,7 @@ const upsertGlobalRemoteDevice = async (
     DeviceRegistration,
     | 'deviceId'
     | 'deviceName'
-    | 'deviceMailboxEmail'
-    | 'aliasGroupEmail'
+    | 'agentEmailBoxes'
     | 'tunnelUrl'
     | 'enabled'
     | 'registeredAt'
@@ -765,8 +802,7 @@ const upsertGlobalRemoteDevice = async (
 
   const normalizedDeviceId = device.deviceId.trim();
   const normalizedDeviceName = device.deviceName.trim();
-  const normalizedDeviceMailboxEmail = normalizeDeviceMailboxEmail(device.deviceMailboxEmail);
-  const normalizedAliasGroupEmail = normalizeAliasGroupEmail(device.aliasGroupEmail);
+  const agentEmailBoxes = normalizeAgentEmailBoxes(device.agentEmailBoxes);
   const normalizedTunnel = normalizeTunnelOrigin(device.tunnelUrl, env);
   if (!normalizedDeviceId || !normalizedDeviceName || !normalizedTunnel.origin) {
     return;
@@ -777,8 +813,7 @@ const upsertGlobalRemoteDevice = async (
     JSON.stringify({
       deviceId: normalizedDeviceId,
       deviceName: normalizedDeviceName,
-      ...(normalizedDeviceMailboxEmail ? { deviceMailboxEmail: normalizedDeviceMailboxEmail } : {}),
-      ...(normalizedAliasGroupEmail ? { aliasGroupEmail: normalizedAliasGroupEmail } : {}),
+      ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
       tunnelUrl: normalizedTunnel.origin,
       enabled: device.enabled ?? true,
       registeredAt: device.registeredAt,
@@ -816,8 +851,7 @@ const toPersonalDeviceRegistrationRow = (
     DeviceRegistration,
     | 'deviceId'
     | 'deviceName'
-    | 'deviceMailboxEmail'
-    | 'aliasGroupEmail'
+    | 'agentEmailBoxes'
     | 'enabled'
     | 'registeredAt'
     | 'lastSeen'
@@ -827,11 +861,8 @@ const toPersonalDeviceRegistrationRow = (
   registrationType: 'personal',
   deviceId: device.deviceId,
   deviceName: device.deviceName,
-  ...(normalizeDeviceMailboxEmail(device.deviceMailboxEmail)
-    ? { deviceMailboxEmail: normalizeDeviceMailboxEmail(device.deviceMailboxEmail) }
-    : {}),
-  ...(normalizeAliasGroupEmail(device.aliasGroupEmail)
-    ? { aliasGroupEmail: normalizeAliasGroupEmail(device.aliasGroupEmail) }
+  ...(normalizeAgentEmailBoxes(device.agentEmailBoxes)
+    ? { agentEmailBoxes: normalizeAgentEmailBoxes(device.agentEmailBoxes) }
     : {}),
   enabled: device.enabled !== false,
   shared: false,
@@ -848,11 +879,8 @@ const toScopedDeviceRegistrationRow = (
   registrationType: 'scoped',
   deviceId: device.deviceId,
   deviceName: device.deviceName,
-  ...(normalizeDeviceMailboxEmail(device.deviceMailboxEmail)
-    ? { deviceMailboxEmail: normalizeDeviceMailboxEmail(device.deviceMailboxEmail) }
-    : {}),
-  ...(normalizeAliasGroupEmail(device.aliasGroupEmail)
-    ? { aliasGroupEmail: normalizeAliasGroupEmail(device.aliasGroupEmail) }
+  ...(normalizeAgentEmailBoxes(device.agentEmailBoxes)
+    ? { agentEmailBoxes: normalizeAgentEmailBoxes(device.agentEmailBoxes) }
     : {}),
   enabled: device.enabled !== false,
   shared: true,
@@ -3667,6 +3695,7 @@ const buildHardcodedCompanyVmRows = (
   return getHardcodedCompanyVmDevices(env).map(device => ({
     deviceId: device.deviceId,
     deviceName: device.deviceName,
+    agentEmailBoxes: HARDCODED_DEMO_AGENT_EMAIL_BOXES,
     enabled: true,
     scopeType: 'company',
     scopeId,
@@ -3700,6 +3729,7 @@ const getHardcodedCompanyVmRowByDeviceId = (
   return {
     deviceId: match.deviceId,
     deviceName: match.deviceName,
+    agentEmailBoxes: HARDCODED_DEMO_AGENT_EMAIL_BOXES,
     enabled: true,
     scopeType: 'company',
     scopeId,
@@ -3756,8 +3786,7 @@ const upsertScopedRemoteDevice = async (
       DeviceRegistration,
       | 'deviceId'
       | 'deviceName'
-      | 'deviceMailboxEmail'
-      | 'aliasGroupEmail'
+      | 'agentEmailBoxes'
       | 'tunnelUrl'
       | 'enabled'
       | 'registeredAt'
@@ -3773,10 +3802,7 @@ const upsertScopedRemoteDevice = async (
 
   const normalizedDeviceId =
     typeof params.device.deviceId === 'string' ? params.device.deviceId.trim() : '';
-  const normalizedDeviceMailboxEmail = normalizeDeviceMailboxEmail(
-    params.device.deviceMailboxEmail
-  );
-  const normalizedAliasGroupEmail = normalizeAliasGroupEmail(params.device.aliasGroupEmail);
+  const agentEmailBoxes = normalizeAgentEmailBoxes(params.device.agentEmailBoxes);
   if (!normalizedDeviceId) {
     return;
   }
@@ -3799,8 +3825,7 @@ const upsertScopedRemoteDevice = async (
     JSON.stringify({
       deviceId: normalizedDeviceId,
       deviceName: params.device.deviceName,
-      ...(normalizedDeviceMailboxEmail ? { deviceMailboxEmail: normalizedDeviceMailboxEmail } : {}),
-      ...(normalizedAliasGroupEmail ? { aliasGroupEmail: normalizedAliasGroupEmail } : {}),
+      ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
       tunnelUrl: params.device.tunnelUrl,
       enabled: true,
       registeredAt: params.device.registeredAt,
@@ -9522,8 +9547,7 @@ app.post('/me/devices', requireAuth, async c => {
       );
     }
 
-    const { deviceId, deviceName, deviceMailboxEmail, aliasGroupEmail, tunnelUrl, enabled } =
-      await c.req.json();
+    const { deviceId, deviceName, agentEmailBoxes, tunnelUrl, enabled } = await c.req.json();
 
     if (!deviceId || typeof deviceId !== 'string') {
       return c.json(
@@ -9604,29 +9628,18 @@ app.post('/me/devices', requireAuth, async c => {
     // Find existing device or create new one
     const existingIndex = record.devices.findIndex(d => d.deviceId === deviceId);
     const now = new Date().toISOString();
-    const normalizedDeviceMailboxEmail = normalizeDeviceMailboxEmail(deviceMailboxEmail);
-    const normalizedAliasGroupEmail = normalizeAliasGroupEmail(aliasGroupEmail);
+    const normalizedAgentEmailBoxes = normalizeAgentEmailBoxes(agentEmailBoxes);
 
     const newDevice: DeviceRegistration = {
       deviceId,
       deviceName,
-      ...(normalizedDeviceMailboxEmail
-        ? { deviceMailboxEmail: normalizedDeviceMailboxEmail }
+      ...(normalizedAgentEmailBoxes
+        ? { agentEmailBoxes: normalizedAgentEmailBoxes }
         : existingIndex >= 0 &&
-            normalizeDeviceMailboxEmail(record.devices[existingIndex].deviceMailboxEmail)
+            normalizeAgentEmailBoxes(record.devices[existingIndex].agentEmailBoxes)
           ? {
-              deviceMailboxEmail: normalizeDeviceMailboxEmail(
-                record.devices[existingIndex].deviceMailboxEmail
-              ),
-            }
-          : {}),
-      ...(normalizedAliasGroupEmail
-        ? { aliasGroupEmail: normalizedAliasGroupEmail }
-        : existingIndex >= 0 &&
-            normalizeAliasGroupEmail(record.devices[existingIndex].aliasGroupEmail)
-          ? {
-              aliasGroupEmail: normalizeAliasGroupEmail(
-                record.devices[existingIndex].aliasGroupEmail
+              agentEmailBoxes: normalizeAgentEmailBoxes(
+                record.devices[existingIndex].agentEmailBoxes
               ),
             }
           : {}),
@@ -9690,8 +9703,7 @@ const handleRegisterScopedRemoteDevice = async (c: WorkerContext) => {
     const body = await c.req.json<{
       deviceId?: string;
       deviceName?: string;
-      deviceMailboxEmail?: string;
-      aliasGroupEmail?: string;
+      agentEmailBoxes?: AgentEmailBox[];
       tunnelUrl?: string;
       enabled?: boolean;
       scopeType?: 'company' | 'organization' | 'team';
@@ -9767,11 +9779,8 @@ const handleRegisterScopedRemoteDevice = async (c: WorkerContext) => {
       device: {
         deviceId: body.deviceId.trim(),
         deviceName: body.deviceName.trim(),
-        ...(normalizeDeviceMailboxEmail(body.deviceMailboxEmail)
-          ? { deviceMailboxEmail: normalizeDeviceMailboxEmail(body.deviceMailboxEmail) }
-          : {}),
-        ...(normalizeAliasGroupEmail(body.aliasGroupEmail)
-          ? { aliasGroupEmail: normalizeAliasGroupEmail(body.aliasGroupEmail) }
+        ...(normalizeAgentEmailBoxes(body.agentEmailBoxes)
+          ? { agentEmailBoxes: normalizeAgentEmailBoxes(body.agentEmailBoxes) }
           : {}),
         tunnelUrl: normalizedTunnel.origin,
         enabled: body.enabled ?? true,
@@ -10416,8 +10425,7 @@ app.get('/me/devices', requireAuth, async c => {
       {
         deviceId: string;
         deviceName: string;
-        deviceMailboxEmail?: string;
-        aliasGroupEmail?: string;
+        agentEmailBoxes?: AgentEmailBox[];
         enabled: boolean;
         shared: boolean;
         registeredAt?: string;
@@ -10430,8 +10438,7 @@ app.get('/me/devices', requireAuth, async c => {
       devicesById.set(device.deviceId, {
         deviceId: device.deviceId,
         deviceName: device.deviceName,
-        deviceMailboxEmail: normalizeDeviceMailboxEmail(device.deviceMailboxEmail),
-        aliasGroupEmail: normalizeAliasGroupEmail(device.aliasGroupEmail),
+        agentEmailBoxes: normalizeAgentEmailBoxes(device.agentEmailBoxes),
         enabled: device.enabled,
         shared: false,
         registeredAt: device.registeredAt,
@@ -10446,10 +10453,8 @@ app.get('/me/devices', requireAuth, async c => {
         devicesById.set(device.deviceId, {
           ...existing,
           deviceName: device.deviceName || existing.deviceName,
-          deviceMailboxEmail:
-            normalizeDeviceMailboxEmail(device.deviceMailboxEmail) ?? existing.deviceMailboxEmail,
-          aliasGroupEmail:
-            normalizeAliasGroupEmail(device.aliasGroupEmail) ?? existing.aliasGroupEmail,
+          agentEmailBoxes:
+            normalizeAgentEmailBoxes(device.agentEmailBoxes) ?? existing.agentEmailBoxes,
           enabled: existing.enabled || device.enabled !== false,
           shared: true,
           registeredAt: existing.registeredAt || device.registeredAt,
@@ -10467,8 +10472,7 @@ app.get('/me/devices', requireAuth, async c => {
       devicesById.set(device.deviceId, {
         deviceId: device.deviceId,
         deviceName: device.deviceName,
-        deviceMailboxEmail: normalizeDeviceMailboxEmail(device.deviceMailboxEmail),
-        aliasGroupEmail: normalizeAliasGroupEmail(device.aliasGroupEmail),
+        agentEmailBoxes: normalizeAgentEmailBoxes(device.agentEmailBoxes),
         enabled: device.enabled !== false,
         shared: true,
         registeredAt: device.registeredAt,
@@ -10486,8 +10490,7 @@ app.get('/me/devices', requireAuth, async c => {
       devices: devices.map(d => ({
         deviceId: d.deviceId,
         deviceName: d.deviceName,
-        deviceMailboxEmail: d.deviceMailboxEmail,
-        aliasGroupEmail: d.aliasGroupEmail,
+        agentEmailBoxes: d.agentEmailBoxes,
         enabled: d.enabled,
         shared: d.shared,
         registeredAt: d.registeredAt,
@@ -10499,8 +10502,7 @@ app.get('/me/devices', requireAuth, async c => {
         registrationType: registration.registrationType,
         deviceId: registration.deviceId,
         deviceName: registration.deviceName,
-        deviceMailboxEmail: registration.deviceMailboxEmail,
-        aliasGroupEmail: registration.aliasGroupEmail,
+        agentEmailBoxes: registration.agentEmailBoxes,
         enabled: registration.enabled,
         shared: registration.shared,
         registeredAt: registration.registeredAt,

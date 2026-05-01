@@ -22,6 +22,7 @@ import analyticsService from '../analytics';
 import {
   clearPublicRuntimeApiKey,
   clearRemoteUserEmail,
+  getPublicChatAuthSessionId,
   getPublicRuntimeApiKey,
   getRemoteDeviceId,
   getRemoteUserAuthHeaders,
@@ -131,6 +132,25 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   const verificationCodeInputId = useId();
   const syncRemoteSessionUrl = useCallback((nextSessionId: string | null | undefined) => {
     if (typeof window === 'undefined') {
+      return;
+    }
+    if (window.location.pathname.startsWith('/remote-access/')) {
+      try {
+        const url = new URL(window.location.href);
+        let mutated = false;
+        for (const key of ['publicChatSessionId', 'public_chat_session_id', 'sessionOwnerToken']) {
+          if (url.searchParams.has(key)) {
+            url.searchParams.delete(key);
+            mutated = true;
+          }
+        }
+        if (mutated) {
+          window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+          window.dispatchEvent(new CustomEvent('aglit:remote-url-changed'));
+        }
+      } catch {
+        // Best effort only.
+      }
       return;
     }
     const normalizedSessionId =
@@ -710,9 +730,17 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         return;
       }
 
-      if (payload?.sessionId && typeof payload.sessionId === 'string') {
-        setPublicChatAuthSessionId(payload.sessionId);
-        syncRemoteSessionUrl(payload.sessionId);
+      const resolvedAuthSessionId =
+        typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
+          ? payload.sessionId.trim()
+          : getPublicChatAuthSessionId();
+      if (
+        resolvedAuthSessionId &&
+        typeof resolvedAuthSessionId === 'string' &&
+        !resolvedAuthSessionId.startsWith('workspace:')
+      ) {
+        setPublicChatAuthSessionId(resolvedAuthSessionId);
+        syncRemoteSessionUrl(resolvedAuthSessionId);
       }
       clearPublicRuntimeApiKey();
       setRemoteUserEmail(normalizedEmail);

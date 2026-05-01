@@ -27,10 +27,21 @@
           workspaceReference === 'aglref_46fb942c6f30c888a746928b04a33b7a';
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
         var isRemoteWorkspace = hasWorkspaceReference || workspaceSurface === 'home';
+        var isWorkspaceRuntimePath =
+          path.indexOf('/remote-access/workspaces') === 0 || path.indexOf('/host-remote-desktop') === 0;
         var isMobileEmbedded =
           search.indexOf('client=mobile') !== -1 ||
           search.indexOf('client%3Dmobile') !== -1 ||
           /Aglit-Mobile/i.test(navigator.userAgent || '');
+        if (isWorkspaceRuntimePath && hasWorkspaceReference) {
+          window.__CHAT_MODE__ = 'workspace';
+          window.__REMOTE_CHAT_SCOPE__ = 'workspace';
+          window.__REMOTE_CHAT_BASE_PATH__ = '/remote-access/workspaces';
+          window.__REMOTE_RUNTIME_API_BASE_PATH__ = '/remote-access/workspaces/api';
+          window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, {
+            workspaceId: workspaceReference.trim(),
+          });
+        }
         if (isRemoteChat) {
           document.documentElement.classList.add('remote-chat-mode');
         }

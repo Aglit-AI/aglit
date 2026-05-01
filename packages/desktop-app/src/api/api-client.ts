@@ -49,52 +49,6 @@ class ApiClient {
   private static readonly PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
   private static readonly TUNNEL_RETRY_MAX_ATTEMPTS = 4;
   private static readonly TUNNEL_RETRY_DELAY_MS = 1200;
-  private getStableWorkspaceScopedPublicSessionHeader(resolvedPath: string): string | null {
-    if (typeof window === 'undefined' || !isRemoteWorkspacePagePath(window.location.pathname)) {
-      return null;
-    }
-    const publicChatSessionId = getPublicChatAuthSessionId();
-    if (!publicChatSessionId) {
-      return null;
-    }
-
-    try {
-      const parsed = new URL(resolvedPath, 'http://localhost');
-      const normalizedPathname = parsed.pathname.replace(/^\/remote-access\/workspaces\/api/, '');
-      const isWorkspaceScopedChatCollectionPath =
-        normalizedPathname === '/chats' || normalizedPathname === '/chats/search';
-      const isWorkspaceScopedSessionPath = /^\/chats\/[^/]+(?:\/.*)?$/.test(normalizedPathname);
-      const isWorkspaceScopedSessionAssetPath =
-        /^\/session-assets\/[^/]+\/live-streams\/state\.json$/.test(normalizedPathname);
-      const isWorkspaceScopedFrameAssetPath =
-        /^\/session-assets\/[^/]+\/live-streams\/frame\/[^/]+$/.test(normalizedPathname);
-      if (isWorkspaceScopedChatCollectionPath) {
-        return publicChatSessionId;
-      }
-      if (isWorkspaceScopedSessionAssetPath) {
-        return publicChatSessionId;
-      }
-      if (isWorkspaceScopedFrameAssetPath) {
-        return publicChatSessionId;
-      }
-      if (!isWorkspaceScopedSessionPath) {
-        return null;
-      }
-      if (
-        /^\/chats\/[^/]+$/.test(normalizedPathname) ||
-        /^\/chats\/[^/]+\/(?:queue|events\/stream|live-streams\/desktop(?:\/(?:start|stop))?|remote-desktop\/webrtc(?:\/.*)?)$/.test(
-          normalizedPathname
-        )
-      ) {
-        return publicChatSessionId;
-      }
-    } catch {
-      return null;
-    }
-
-    return null;
-  }
-
   private async refreshPublicSessionOwnerToken(
     sessionId: string,
     requestHeaders?: Record<string, string>,
@@ -531,15 +485,13 @@ class ApiClient {
           !isWorkspaceRemotePath &&
           !normalizedResolvedPath.startsWith('/remote-access/workspaces')) ||
           normalizedResolvedPath.startsWith('/remote-access/public'));
-      const isApiKeyRemoteMode = isPublicChatMode || isWorkspaceScopedPublicMode;
+      const isPublicShareRemoteMode = isPublicChatMode;
+      const isPublicRemoteMode = isPublicShareRemoteMode || isWorkspaceScopedPublicMode;
       const publicRuntimeApiKey = getPublicRuntimeApiKey();
       const publicChatSessionId = getPublicChatAuthSessionId();
-      const stableWorkspacePublicSessionHeader =
-        this.getStableWorkspaceScopedPublicSessionHeader(normalizedResolvedPath);
-      const effectivePublicChatSessionId =
-        publicChatSessionId ?? stableWorkspacePublicSessionHeader ?? null;
+      const effectivePublicChatSessionId = isWorkspaceScopedPublicMode ? null : publicChatSessionId;
       const hasPublicSymmetricKey =
-        isApiKeyRemoteMode && effectivePublicChatSessionId && !stableWorkspacePublicSessionHeader
+        isPublicShareRemoteMode && effectivePublicChatSessionId
           ? await hasCryptoKey(effectivePublicChatSessionId)
           : false;
       const isPublicAuthPath =
@@ -553,15 +505,16 @@ class ApiClient {
       const shouldAttachKeyHeader =
         !effectivePublicChatSessionId || isPublicAuthPath || !ownerTokenForSession;
       if (
-        isApiKeyRemoteMode &&
+        isPublicShareRemoteMode &&
+        !isWorkspaceScopedPublicMode &&
         publicRuntimeApiKey &&
-        (isWorkspaceScopedPublicMode || shouldAttachKeyHeader) &&
+        shouldAttachKeyHeader &&
         this.shouldAttachPublicChatKey(resolvedPath) &&
         !hasHeader(headers, 'x-api-key')
       ) {
         headers['x-api-key'] = publicRuntimeApiKey;
       }
-      if (isApiKeyRemoteMode) {
+      if (isPublicShareRemoteMode) {
         if (
           effectivePublicChatSessionId &&
           !hasHeader(headers, ApiClient.PUBLIC_CHAT_SESSION_HEADER) &&
@@ -571,9 +524,9 @@ class ApiClient {
         }
         if (
           chatSessionId &&
-          !stableWorkspacePublicSessionHeader &&
+          !isWorkspaceScopedPublicMode &&
           !hasHeader(headers, 'x-aglit-session-owner') &&
-          (isPublicChatMode || isWorkspaceScopedPublicMode)
+          isPublicChatMode
         ) {
           if (ownerTokenForSession) {
             headers['x-aglit-session-owner'] = ownerTokenForSession;
@@ -594,14 +547,16 @@ class ApiClient {
       const shouldSignRemoteRequests =
         !request.isFormData &&
         (isUserRemoteChat ||
-          (isApiKeyRemoteMode &&
+          (isPublicShareRemoteMode &&
             Boolean(effectivePublicChatSessionId) &&
             hasPublicSymmetricKey &&
             isMutatingRequest));
       const shouldEncryptRemoteRequests =
         !request.isFormData &&
         (isUserRemoteChat ||
-          (isApiKeyRemoteMode && Boolean(effectivePublicChatSessionId) && hasPublicSymmetricKey));
+          (isPublicShareRemoteMode &&
+            Boolean(effectivePublicChatSessionId) &&
+            hasPublicSymmetricKey));
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
         shouldSignRemoteRequests &&
@@ -611,7 +566,7 @@ class ApiClient {
 
       if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
         try {
-          if (isApiKeyRemoteMode && effectivePublicChatSessionId && hasPublicSymmetricKey) {
+          if (isPublicShareRemoteMode && effectivePublicChatSessionId && hasPublicSymmetricKey) {
             payloadToSend = await encryptSymmetricBody(effectivePublicChatSessionId, payloadToSend);
           } else {
             payloadToSend = await encryptPayload(payloadToSend);
@@ -655,7 +610,7 @@ class ApiClient {
                 ? canonicalBody
                 : {};
           const signingHeaders =
-            isApiKeyRemoteMode && effectivePublicChatSessionId && hasPublicSymmetricKey
+            isPublicShareRemoteMode && effectivePublicChatSessionId && hasPublicSymmetricKey
               ? await getSymmetricSigningHeaders(effectivePublicChatSessionId, signingTarget ?? {})
               : await getSigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
@@ -722,7 +677,7 @@ class ApiClient {
           }
 
           if (isEncryptedResponse) {
-            if (isApiKeyRemoteMode) {
+            if (isPublicShareRemoteMode) {
               const publicSessionId = getPublicChatAuthSessionId();
               if (!publicSessionId) {
                 throw new Error('Public chat session is missing for encrypted response');
@@ -774,10 +729,11 @@ class ApiClient {
         }
 
         const shouldRetryWithPublicAuth =
-          isApiKeyRemoteMode &&
+          isPublicRemoteMode &&
+          !isWorkspaceScopedPublicMode &&
           request.publicAuthRecoveryAttempted !== true &&
           response.status === 401 &&
-          (isWorkspaceScopedPublicMode || isPublicAuthRecoveryError(errorBody));
+          isPublicAuthRecoveryError(errorBody);
         if (shouldRetryWithPublicAuth) {
           const refreshed = await refreshPublicAuthSession(normalizedResolvedPath);
           if (refreshed) {

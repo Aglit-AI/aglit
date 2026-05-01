@@ -106,24 +106,26 @@ const isRemotePublicChatPagePath = (pathname: string): boolean =>
   pathname === REMOTE_PUBLIC_CHATS_PATH_PREFIX ||
   pathname.startsWith(`${REMOTE_PUBLIC_CHATS_PATH_PREFIX}/`);
 
+const isWorkspaceScopedRemoteContext = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return (
+    isRemoteWorkspacePagePath(window.location?.pathname || '') ||
+    (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace'
+  );
+};
+
 export const shouldIgnoreLocationPublicChatSessionId = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
 
   try {
-    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-    if (!isRemoteWorkspacePagePath(pathname)) {
+    if (!isWorkspaceScopedRemoteContext()) {
       return false;
     }
-
-    const params = new URLSearchParams(window.location.search);
-    const sessionId = sanitizeToken(params.get('sessionId'));
-    if (sessionId) {
-      return false;
-    }
-
-    return params.get('surface')?.trim().toLowerCase() === 'new-chat';
+    return true;
   } catch {
     return false;
   }
@@ -338,6 +340,10 @@ export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void 
   if (typeof window === 'undefined') {
     return;
   }
+  if (isWorkspaceScopedRemoteContext()) {
+    clearPublicRuntimeApiKey();
+    return;
+  }
 
   if (typeof apiKey === 'string' && apiKey.trim().length > 0) {
     const trimmed = apiKey.trim();
@@ -363,6 +369,10 @@ export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void 
 
 export const getPublicRuntimeApiKey = (): string | null => {
   if (typeof window === 'undefined') {
+    return null;
+  }
+  if (isWorkspaceScopedRemoteContext()) {
+    clearPublicRuntimeApiKey();
     return null;
   }
 
@@ -505,12 +515,33 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
   };
 
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
+  const normalizedSessionId = normalizePublicChatAuthSessionForScope(sessionId);
   if (isWorkspaceScopedRemote) {
     syncLocationSessionId(null);
+    if (normalizedSessionId) {
+      if (scopedStorageKey) {
+        const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
+          string,
+          string
+        >;
+        sessionMap[scopedStorageKey] = normalizedSessionId;
+      } else {
+        (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = normalizedSessionId;
+      }
+      try {
+        if (scopedStorageKey) {
+          window.localStorage.setItem(scopedStorageKey, normalizedSessionId);
+        } else {
+          window.localStorage.setItem(PUBLIC_CHAT_AUTH_SESSION_KEY, normalizedSessionId);
+        }
+      } catch (error) {
+        console.warn('⚠️ Failed to persist workspace auth session ID:', error);
+      }
+      return;
+    }
     clearPublicChatAuthSessionId();
     return;
   }
-  const normalizedSessionId = normalizePublicChatAuthSessionForScope(sessionId);
   if (normalizedSessionId) {
     if (scopedStorageKey) {
       const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
@@ -543,22 +574,10 @@ export const getPublicChatAuthSessionId = (): string | null => {
     return null;
   }
 
-  const isWorkspaceScopedRemote =
-    (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace' ||
-    isRemoteWorkspacePagePath(window.location?.pathname || '');
-
   const cookieSessionId = readCookieValue('aglit_public_chat_session');
   if (cookieSessionId) {
-    if (isWorkspaceScopedRemote) {
-      return cookieSessionId;
-    }
     setPublicChatAuthSessionId(cookieSessionId);
     return cookieSessionId;
-  }
-
-  if (isWorkspaceScopedRemote) {
-    clearPublicChatAuthSessionId();
-    return null;
   }
 
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
@@ -801,9 +820,12 @@ export const getResolvedPublicAuthContext = (
     (typeof window !== 'undefined'
       ? sanitizeToken(new URLSearchParams(window.location.search).get('sessionId'))
       : null);
+  const workspaceScoped = isWorkspaceScopedRemoteContext();
 
   return {
-    publicChatSessionId: getPublicChatAuthSessionId() || getLocationPublicChatSessionId(),
+    publicChatSessionId: workspaceScoped
+      ? null
+      : getPublicChatAuthSessionId() || getLocationPublicChatSessionId(),
     sessionOwnerToken:
       getLocationSessionOwnerToken() ||
       (resolvedSessionId ? getPublicChatSessionOwnerToken(resolvedSessionId) : null),

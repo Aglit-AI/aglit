@@ -145,6 +145,21 @@ const DefaultWorkspaceIcon = ({ className }: { className: string }) => (
   />
 );
 
+const toFallbackDeviceLabel = (deviceId: string | null | undefined): string => {
+  const trimmed = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (!trimmed) {
+    return 'Device';
+  }
+
+  const rawTail = trimmed.split(':').pop()?.trim() || trimmed;
+  const normalized = rawTail.replace(/[_-]+/g, ' ').trim();
+  if (!normalized) {
+    return 'Device';
+  }
+
+  return normalized.replace(/\b\w/g, character => character.toUpperCase());
+};
+
 export function RemoteWorkspaceDeviceSelector({
   devices,
   selectedDeviceId,
@@ -211,6 +226,7 @@ export function RemoteWorkspaceDeviceSelector({
 
   const selectedDevice =
     normalizedDevices.find(device => device.deviceId === selectedDeviceId) ?? normalizedDevices[0];
+  const selectedDeviceLabel = selectedDevice?.deviceName ?? toFallbackDeviceLabel(selectedDeviceId);
   const selectedWorkspace =
     workspaces.find(workspace => workspace.id === selectedWorkspaceId) ?? workspaces[0];
   const selectedWorkspaceIconSrc = selectedWorkspace
@@ -242,7 +258,7 @@ export function RemoteWorkspaceDeviceSelector({
         <MonitorSmartphone className="h-[16px] w-[16px] shrink-0 text-white" />
         <span className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden">
           <span className="truncate text-[11px] font-semibold text-sky-400">
-            {selectedDevice ? selectedDevice.deviceName : 'Device'}
+            {selectedDeviceLabel}
           </span>
           <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
           <span className="min-w-0 flex items-center gap-1.5 overflow-hidden">

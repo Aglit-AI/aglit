@@ -4386,19 +4386,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     forceHydrateLiveStreams?.(autostartSessionId, agentId ?? null);
-
-    if (publicSplitPaneAutostartTimeoutRef.current) {
-      clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
-    }
-
-    publicSplitPaneAutostartTimeoutRef.current = setTimeout(() => {
-      publicSplitPaneAutostartTimeoutRef.current = null;
-      publicSplitPaneAutostartSessionRef.current = autostartSessionId;
-      void handleOpenComputerWithSplitReveal({ auto: true }).catch(error => {
-        console.warn('[ChatDialog] Failed to auto-start public desktop stream:', error);
-        publicSplitPaneAutostartSessionRef.current = null;
-      });
-    }, 2_500);
+    // The public desktop auto-start lives in useLiveStreamUI. Keep split-layout
+    // hydration here, but do not start the same desktop stream a second time
+    // from ChatDialog while the first handshake is still establishing.
+    publicSplitPaneAutostartSessionRef.current = autostartSessionId;
 
     return () => {
       if (publicSplitPaneAutostartTimeoutRef.current) {
@@ -4409,7 +4400,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     agentId,
     forceHydrateLiveStreams,
-    handleOpenComputerWithSplitReveal,
     isPublicLayout,
     publicPaneStream,
     sessionForTimeline.id,

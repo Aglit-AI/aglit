@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef } from 'react';
 
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
+
 import apiClient from '../../api/api-client';
 import {
   getPublicRuntimeApiKey,
   getRemoteDeviceId,
   getRemoteWorkspaceIdFromLocation,
+  getResolvedRemoteAccessScope,
 } from '../../config/api';
 import { buildLoopbackHostWebRtcPath } from './live-stream/remoteDesktopWebRtcHostPath';
 import {
@@ -177,14 +180,139 @@ const getElectronInvoke = (): ((channel: string, ...args: any[]) => Promise<unkn
   ) => Promise<unknown>;
 };
 
+const buildBrowserFrameCaptureUrl = (sessionId: string, streamId: string): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const pathname = window.location.pathname || '';
+  const inferredScope =
+    getResolvedRemoteAccessScope() ||
+    (pathname.startsWith('/host-remote-desktop')
+      ? getRemoteWorkspaceIdFromLocation()
+        ? 'workspace'
+        : 'public'
+      : null);
+  const scope = inferredScope;
+  let prefix: string | null = null;
+  if (scope === 'workspace') {
+    prefix = '/remote-access/workspaces/api';
+  } else if (scope === 'public') {
+    prefix = '/remote-access/public/api';
+  } else if (scope === 'user') {
+    prefix = '/remote-access/user/api';
+  }
+
+  if (!prefix) {
+    return null;
+  }
+
+  const url = new URL(
+    `${prefix}/session-assets/${encodeURIComponent(sessionId)}/live-streams/frame/${encodeURIComponent(streamId)}`,
+    window.location.origin
+  );
+  const locationParams = new URLSearchParams(window.location.search);
+  const workspaceId = getRemoteWorkspaceIdFromLocation();
+  const deviceId = getRemoteDeviceId();
+  const surface = locationParams.get('surface')?.trim();
+  const mode = locationParams.get('mode')?.trim();
+
+  if (workspaceId && !url.searchParams.has('workspaceId')) {
+    url.searchParams.set('workspaceId', workspaceId);
+  }
+  if (deviceId && !url.searchParams.has('deviceId')) {
+    url.searchParams.set('deviceId', deviceId);
+  }
+  if (sessionId && !url.searchParams.has('sessionId')) {
+    url.searchParams.set('sessionId', sessionId);
+  }
+  if (surface && !url.searchParams.has('surface')) {
+    url.searchParams.set('surface', surface);
+  }
+  if (mode && !url.searchParams.has('mode')) {
+    url.searchParams.set('mode', mode);
+  }
+
+  return buildHostWebRtcPath(`${url.pathname}${url.search}`);
+};
+
+const captureFrameOverHttp = async (
+  sessionId: string,
+  streamId: string
+): Promise<LocalWebRtcCapturedFrameResult | null> => {
+  const targetUrl = buildBrowserFrameCaptureUrl(sessionId, streamId);
+  if (!targetUrl) {
+    return null;
+  }
+
+  const response = await apiClient.call<Response>({
+    method: 'GET',
+    path: targetUrl,
+    rawResponse: true,
+    skipCache: true,
+  });
+
+  if (!response.ok) {
+    let message = `Frame capture HTTP ${response.status}`;
+    try {
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('application/json')) {
+        const payload = (await response.json()) as { error?: string };
+        if (typeof payload?.error === 'string' && payload.error.trim().length > 0) {
+          message = payload.error.trim();
+        }
+      }
+    } catch {
+      // Ignore response parsing failures and preserve the status-based message.
+    }
+    throw new Error(message);
+  }
+
+  const blob = await response.blob();
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const binary = Array.from(bytes, byte => String.fromCharCode(byte)).join('');
+  return {
+    success: true,
+    mimeType: blob.type || 'image/png',
+    dataBase64: btoa(binary),
+  };
+};
+
 const buildHostWebRtcPath = (path: string): string => {
+  const isWebRtcRoute = path.startsWith('/chats/');
+  const shouldUseLoopbackHostProxy = isWebRtcRoute && isLoopbackBrowserHostPage();
+
+  if (shouldUseLoopbackHostProxy) {
+    return buildLoopbackHostWebRtcPath({
+      path,
+      pageSearch: typeof window !== 'undefined' ? window.location.search : '',
+      workspaceId: getRemoteWorkspaceIdFromLocation(),
+      deviceId: getRemoteDeviceId(),
+      apiKey: getPublicRuntimeApiKey(),
+    });
+  }
+
   if (!isLoopbackBrowserHostPage()) {
     return path;
+  }
+  const workspaceId = getRemoteWorkspaceIdFromLocation();
+  if (workspaceId && typeof window !== 'undefined') {
+    const target = new URL(path, window.location.origin);
+    target.pathname = `${REMOTE_ACCESS_PREFIXES.workspace}${target.pathname}`;
+    if (!target.searchParams.has('workspaceId')) {
+      target.searchParams.set('workspaceId', workspaceId);
+    }
+    const deviceId = getRemoteDeviceId();
+    if (deviceId && !target.searchParams.has('deviceId')) {
+      target.searchParams.set('deviceId', deviceId);
+    }
+    return `${target.pathname}${target.search}`;
   }
   return buildLoopbackHostWebRtcPath({
     path,
     pageSearch: typeof window !== 'undefined' ? window.location.search : '',
-    workspaceId: getRemoteWorkspaceIdFromLocation(),
+    workspaceId,
     deviceId: getRemoteDeviceId(),
     apiKey: getPublicRuntimeApiKey(),
   });
@@ -676,27 +804,26 @@ export function RemoteDesktopWebRtcHostProvider({
             }
           };
           const captureNextFrame = async () => {
-            if (captureStopped || captureInFlight || !window.electronAPI?.invoke) {
+            if (captureStopped || captureInFlight) {
               return;
             }
             captureInFlight = true;
             const startedAt = Date.now();
             let shouldScheduleNextCapture = true;
             try {
-              const frame = (await window.electronAPI.invoke(
-                'remote-desktop:webrtc-capture-frame',
-                {
-                  sessionId: currentSessionId,
-                  streamType: request.streamType ?? 'desktop',
-                  displayId: request.displayId ?? null,
-                  windowId: request.windowId,
-                  windowTitle: request.windowTitle,
-                  appId: request.appId,
-                  appName: request.appName,
-                  width: 1280,
-                  height: 720,
-                }
-              )) as LocalWebRtcCapturedFrameResult | null;
+              const frame = window.electronAPI?.invoke
+                ? ((await window.electronAPI.invoke('remote-desktop:webrtc-capture-frame', {
+                    sessionId: currentSessionId,
+                    streamType: request.streamType ?? 'desktop',
+                    displayId: request.displayId ?? null,
+                    windowId: request.windowId,
+                    windowTitle: request.windowTitle,
+                    appId: request.appId,
+                    appName: request.appName,
+                    width: 1280,
+                    height: 720,
+                  })) as LocalWebRtcCapturedFrameResult | null)
+                : await captureFrameOverHttp(currentSessionId, request.streamId);
               if (!frame?.success || typeof frame.dataBase64 !== 'string') {
                 throw new Error(frame?.error || 'Frame capture failed');
               }
@@ -1403,6 +1530,42 @@ export function RemoteDesktopWebRtcHostProvider({
       stopPendingSessionPolling();
     };
   }, [cleanupPeer, stopPendingSessionPolling]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+
+    const nodeId = 'aglit-remote-desktop-host-debug';
+    let node = document.getElementById(nodeId) as HTMLScriptElement | null;
+    if (!node) {
+      node = document.createElement('script');
+      node.id = nodeId;
+      node.type = 'application/json';
+      document.body.appendChild(node);
+    }
+
+    const writeDebugState = () => {
+      if (!node) {
+        return;
+      }
+      node.textContent = JSON.stringify({
+        hostEligible: canRunLocalWebRtcHost(),
+        isLoopbackBrowserHostPage: isLoopbackBrowserHostPage(),
+        sessionId: sessionIdRef.current,
+        activeRequest: activeRequestRef.current,
+        seenPendingSessionIds: Array.from(seenPendingSessionIdsRef.current),
+        discoverySince: discoverySinceRef.current,
+        pendingPollScheduled: pendingSessionPollTimerRef.current != null,
+      });
+    };
+
+    writeDebugState();
+    const interval = window.setInterval(writeDebugState, 500);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, []);
 
   return <>{children}</>;
 }

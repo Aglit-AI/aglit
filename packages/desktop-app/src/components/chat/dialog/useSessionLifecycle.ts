@@ -500,7 +500,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           !primedRuntimeHistorySessionsRef.current.has(targetSessionId)
         ) {
           try {
-            await getRuntimeAPI().checkAuth(targetSessionId);
+            const workspaceScopedRemote =
+              typeof window !== 'undefined' &&
+              window.location.pathname.includes('/remote-access/workspaces');
+            await getRuntimeAPI().checkAuth(workspaceScopedRemote ? undefined : targetSessionId);
             primedRuntimeHistorySessionsRef.current.add(targetSessionId);
           } catch (error) {
             console.warn('⚠️ Failed to prime runtime chat history auth:', error);

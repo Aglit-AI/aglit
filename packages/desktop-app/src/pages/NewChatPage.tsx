@@ -13,7 +13,11 @@ import {
   createSketchCanvasId,
 } from '@/components/chat/sketch/sketchConstants';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getDesktopLocalPackageResourceUrl, getRemoteWorkspaceIdFromLocation } from '@/config/api';
+import {
+  getDesktopLocalPackageResourceUrl,
+  getRemoteWorkspaceIdFromLocation,
+  isRemoteWorkspacePagePath,
+} from '@/config/api';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
@@ -762,6 +766,32 @@ export const NewChatPage = React.memo(function NewChatPage({
   onSelectRemoteHeaderDevice = null,
   onSelectRemoteHeaderWorkspace = null,
 }: NewChatPageProps) {
+  const writeDevNewChatDebug = React.useCallback((payload: unknown) => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const hostname = window.location.hostname || '';
+    if (hostname !== 'localhost' && hostname !== '127.0.0.1' && !hostname.endsWith('.localhost')) {
+      return;
+    }
+    try {
+      const debugNodeId = 'aglit-new-chat-debug';
+      const serialized = JSON.stringify(payload);
+      const existingNode = document.getElementById(debugNodeId);
+      if (existingNode) {
+        existingNode.textContent = serialized;
+      } else {
+        const node = document.createElement('script');
+        node.id = debugNodeId;
+        node.type = 'application/json';
+        node.textContent = serialized;
+        document.head?.appendChild(node);
+      }
+    } catch {
+      // best effort dev-only debug signal
+    }
+  }, []);
+
   const { error: showError, success: showSuccess } = useToast();
   const shouldStreamActiveChats = React.useMemo(() => {
     if (typeof window === 'undefined') {
@@ -770,7 +800,8 @@ export const NewChatPage = React.memo(function NewChatPage({
     if (!isRemoteScopedLocation()) {
       return true;
     }
-    return (window as any).__CHAT_MODE__ !== 'public';
+    const chatMode = (window as any).__CHAT_MODE__;
+    return chatMode !== 'public' && chatMode !== 'workspace';
   }, []);
   useActiveSessionsStream(shouldStreamActiveChats);
   const agents = useAgentStore(state => state.agents);
@@ -2014,8 +2045,26 @@ export const NewChatPage = React.memo(function NewChatPage({
       autoApproveTools?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
     }): Promise<string> => {
+      writeDevNewChatDebug({
+        stage: 'createSessionStart',
+        options: options ?? null,
+        chatContext: runtimeAPI.getContext(),
+        remoteScoped: isRemoteScopedLocation(),
+        workspaceId:
+          forcedReferenceId ||
+          (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
+      });
       const isRemoteScoped = isRemoteScopedLocation();
-      if (isRemoteScoped && !getPublicRuntimeApiKey()) {
+      const isWorkspaceScopedRemote =
+        typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname);
+      const isWorkspaceAuthReady =
+        typeof window !== 'undefined' && (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
+      if (
+        isRemoteScoped &&
+        !isWorkspaceScopedRemote &&
+        !isWorkspaceAuthReady &&
+        !getPublicRuntimeApiKey()
+      ) {
         await runtimeAPI.checkAuth();
       }
       const resolvedAutoApproveTools =
@@ -2049,12 +2098,19 @@ export const NewChatPage = React.memo(function NewChatPage({
         model: result.model,
         chatContext: runtimeAPI.getContext(),
       });
+      writeDevNewChatDebug({
+        stage: 'initSession',
+        agentId,
+        result,
+        chatContext: runtimeAPI.getContext(),
+        remoteScoped: isRemoteScopedLocation(),
+      });
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
       }
       return result.sessionId.trim();
     },
-    [agentId, forcedReferenceId, selectedWorkspace]
+    [agentId, forcedReferenceId, selectedWorkspace, writeDevNewChatDebug]
   );
 
   const createSessionForAgent = React.useCallback(
@@ -2066,7 +2122,16 @@ export const NewChatPage = React.memo(function NewChatPage({
       }
     ): Promise<string> => {
       const isRemoteScoped = isRemoteScopedLocation();
-      if (isRemoteScoped && !getPublicRuntimeApiKey()) {
+      const isWorkspaceScopedRemote =
+        typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname);
+      const isWorkspaceAuthReady =
+        typeof window !== 'undefined' && (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
+      if (
+        isRemoteScoped &&
+        !isWorkspaceScopedRemote &&
+        !isWorkspaceAuthReady &&
+        !getPublicRuntimeApiKey()
+      ) {
         await runtimeAPI.checkAuth();
       }
       const resolvedAutoApproveTools =
@@ -2100,12 +2165,19 @@ export const NewChatPage = React.memo(function NewChatPage({
         model: result.model,
         chatContext: runtimeAPI.getContext(),
       });
+      writeDevNewChatDebug({
+        stage: 'initSessionForAgent',
+        targetAgentId,
+        result,
+        chatContext: runtimeAPI.getContext(),
+        remoteScoped: isRemoteScopedLocation(),
+      });
       if (!result.success || !result.sessionId?.trim()) {
         throw new Error(result.error || 'Failed to initialize chat session');
       }
       return result.sessionId.trim();
     },
-    [forcedReferenceId, selectedWorkspace]
+    [forcedReferenceId, selectedWorkspace, writeDevNewChatDebug]
   );
 
   const buildAttachmentPayloadFromPending = React.useCallback(
@@ -2515,6 +2587,21 @@ export const NewChatPage = React.memo(function NewChatPage({
   const handleSubmit = React.useCallback(async () => {
     const hasLaunchContent =
       draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
+    writeDevNewChatDebug({
+      stage: 'handleSubmitStart',
+      hasLaunchContent,
+      draftLength: draft.trim().length,
+      hasPendingAttachment: Boolean(pendingAttachment),
+      queuedMessageCount: queuedMessages.length,
+      canUseWindowedOverlay,
+      agentId,
+      draftSessionId,
+      chatContext: runtimeAPI.getContext(),
+      remoteScoped: isRemoteScopedLocation(),
+      workspaceId:
+        forcedReferenceId ||
+        (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
+    });
     console.log('[NewChatPage] handleSubmit:start', {
       hasLaunchContent,
       draftLength: draft.trim().length,
@@ -2550,59 +2637,43 @@ export const NewChatPage = React.memo(function NewChatPage({
         console.log('[NewChatPage] handleSubmit:createSession:done', {
           resolvedSessionId,
         });
+        const optimisticClientMessageId = null;
+        markOptimisticRemoteSessionActive(resolvedSessionId, agentId, agentDisplayName);
+        if (trimmedDraft.length > 0) {
+          const launchRuntimeApi = runtimeAPI.instance;
+          console.log('[NewChatPage] handleSubmit:sendMessage:start', {
+            sessionId: resolvedSessionId,
+            agentId,
+            draftLength: trimmedDraft.length,
+            attachmentCount: initialAttachments?.length ?? 0,
+            chatContext: launchRuntimeApi.getContext(),
+          });
+          const sendResult = await launchRuntimeApi.sendMessage(
+            trimmedDraft,
+            agentId,
+            resolvedSessionId,
+            {
+              attachments: initialAttachments,
+            }
+          );
+          console.log('[NewChatPage] handleSubmit:sendMessage:result', {
+            sessionId: resolvedSessionId,
+            agentId,
+            sendResult,
+          });
+          if (!sendResult?.success) {
+            throw new Error('Failed to send message');
+          }
+          markOptimisticRemoteUserMessageSent(resolvedSessionId, optimisticClientMessageId);
+        }
+        setDraft('');
+        setQueuedMessages([]);
+        setDraftSessionId(null);
         console.log('[NewChatPage] handleSubmit:navigate', {
           sessionId: resolvedSessionId,
           mode: 'text',
         });
-        const optimisticClientMessageId = null;
-        markOptimisticRemoteSessionActive(resolvedSessionId, agentId, agentDisplayName);
-        setDraft('');
-        setQueuedMessages([]);
-        setDraftSessionId(null);
         openChatViewForSession(resolvedSessionId, { mode: 'text' });
-        if (trimmedDraft.length > 0) {
-          void (async () => {
-            try {
-              const launchRuntimeApi = runtimeAPI.instance;
-              console.log('[NewChatPage] handleSubmit:sendMessage:start', {
-                sessionId: resolvedSessionId,
-                agentId,
-                draftLength: trimmedDraft.length,
-                attachmentCount: initialAttachments?.length ?? 0,
-                chatContext: launchRuntimeApi.getContext(),
-              });
-              const sendResult = await launchRuntimeApi.sendMessage(
-                trimmedDraft,
-                agentId,
-                resolvedSessionId,
-                {
-                  attachments: initialAttachments,
-                }
-              );
-              console.log('[NewChatPage] handleSubmit:sendMessage:result', {
-                sessionId: resolvedSessionId,
-                agentId,
-                sendResult,
-              });
-              if (!sendResult?.success) {
-                throw new Error('Failed to send message');
-              }
-              markOptimisticRemoteUserMessageSent(resolvedSessionId, optimisticClientMessageId);
-            } catch (error) {
-              const failureMessage = finalizeOptimisticRemoteSessionFailure(
-                resolvedSessionId,
-                optimisticClientMessageId,
-                error
-              );
-              console.error('[NewChatPage] handleSubmit:sendMessage:backgroundError', {
-                sessionId: resolvedSessionId,
-                agentId,
-                error: toErrorLog(error),
-              });
-              showError(failureMessage);
-            }
-          })();
-        }
       } catch (error) {
         console.error('[NewChatPage] Failed to launch scoped remote chat:', {
           agentId,
@@ -2613,6 +2684,12 @@ export const NewChatPage = React.memo(function NewChatPage({
           chatContext: runtimeAPI.getContext(),
           remoteScoped: isRemoteScopedLocation(),
           error: toErrorLog(error),
+        });
+        writeDevNewChatDebug({
+          stage: 'handleSubmitError',
+          error: toErrorLog(error),
+          chatContext: runtimeAPI.getContext(),
+          remoteScoped: isRemoteScopedLocation(),
         });
         showError('Failed to start a new chat session.');
       } finally {

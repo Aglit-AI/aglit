@@ -112,7 +112,7 @@ const extractPublicChatSessionId = (req: any): string | null =>
 type LoopbackHostRemoteContext = {
   workspaceId: string;
   deviceId: string | null;
-  apiKey: string;
+  apiKey: string | null;
   remoteOrigin: string;
   updatedAt: number;
 };
@@ -805,6 +805,18 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return `https://${host}`;
     }
 
+    const loopbackHost =
+      typeof req?.headers?.host === 'string'
+        ? req.headers.host.trim()
+        : Array.isArray(req?.headers?.host) && typeof req.headers.host[0] === 'string'
+          ? req.headers.host[0].trim()
+          : '';
+    if (loopbackHost) {
+      const protocol =
+        typeof req?.protocol === 'string' && req.protocol.trim().length > 0 ? req.protocol : 'http';
+      return `${protocol}://${loopbackHost}`;
+    }
+
     return null;
   };
 
@@ -812,14 +824,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const workspaceId = extractExpectedAglitReferenceId(req)?.trim();
     const trimmedApiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
     const remoteOrigin = extractRemoteWorkspaceOrigin(req);
-    if (!workspaceId || !trimmedApiKey || !remoteOrigin) {
+    if (!workspaceId || !remoteOrigin) {
       return;
     }
 
     latestLoopbackHostRemoteContext = {
       workspaceId,
       deviceId: extractRequestedDeviceId(req),
-      apiKey: trimmedApiKey,
+      apiKey: trimmedApiKey || null,
       remoteOrigin,
       updatedAt: Date.now(),
     };
@@ -845,14 +857,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const workspaceId = extractExpectedAglitReferenceId(req)?.trim();
     const apiKey = extractLoopbackApiKey(req)?.trim();
     const remoteOrigin = extractRemoteWorkspaceOrigin(req);
-    if (!workspaceId || !apiKey || !remoteOrigin) {
+    if (!workspaceId || !remoteOrigin) {
       return null;
     }
 
     return {
       workspaceId,
       deviceId: extractRequestedDeviceId(req),
-      apiKey,
+      apiKey: apiKey || null,
       remoteOrigin,
       updatedAt: Date.now(),
     };
@@ -1259,6 +1271,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       req.method === 'GET' &&
       typeof req.path === 'string' &&
       /\/system\/package-resources\/references\/[^/]+\/icon$/.test(req.path);
+    const isWorkspaceScopeRequest =
+      typeof req.baseUrl === 'string' &&
+      (req.baseUrl.startsWith('/remote-access/workspaces/api') ||
+        req.baseUrl.startsWith('/remote-access/workspace/api'));
 
     if (
       isPublicWorkspaceIconRoute &&
@@ -1406,9 +1422,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const authMode =
       requestedApiKey && requestedApiKey.length > 0
         ? 'api_key'
-        : referenceAllowedPatterns.length > 0
+        : isWorkspaceScopeRequest
           ? 'email'
-          : normalizeAuthMode(mapping);
+          : referenceAllowedPatterns.length > 0
+            ? 'email'
+            : normalizeAuthMode(mapping);
     const allowedPatterns =
       authMode === 'email'
         ? referenceAllowedPatterns.length > 0
@@ -1555,6 +1573,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         return next();
       }
 
+      if (isWorkspaceScopeRequest && trustedEmail) {
+        req.headers['x-aglit-user-email'] = trustedEmail;
+        req.aglitAccess = referenceAccess ?? sessionAglitAccess ?? null;
+        rememberLoopbackHostRemoteContext(req, apiKey);
+        return next();
+      }
+
       if (sessionIdFromCookie) {
         console.warn('[RemoteAccess] Email session rejected in requireApiKey', {
           instanceId: getRemoteAccessService().getDebugInstanceId(),
@@ -1680,7 +1705,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         method: options?.method ?? req.method,
         headers: {
           Accept: 'application/json',
-          'x-api-key': context.apiKey,
+          ...(context.apiKey ? { 'x-api-key': context.apiKey } : {}),
+          ...(typeof req.headers?.cookie === 'string' && req.headers.cookie.trim().length > 0
+            ? { cookie: req.headers.cookie }
+            : {}),
           ...(options?.body ? { 'Content-Type': 'application/json' } : {}),
         },
         body: options?.body ? JSON.stringify(options.body) : undefined,
@@ -2333,8 +2361,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     })
   );
 
-  // Detect if we're in development mode
-  const isDev = process.env.NODE_ENV !== 'production';
+  // Packaged runtimes should never proxy public remote-access pages to Vite,
+  // even if NODE_ENV is unset in the launch context.
+  const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
   const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
 
   // Proxy remote chat pages to Vite dev server in development for rapid iteration
@@ -2965,7 +2994,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           method: req.method,
           headers: {
             Accept: String(req.headers?.accept || '*/*'),
-            'X-Api-Key': context.apiKey,
+            ...(context.apiKey ? { 'X-Api-Key': context.apiKey } : {}),
+            ...(typeof req.headers?.cookie === 'string' && req.headers.cookie.trim().length > 0
+              ? { cookie: req.headers.cookie }
+              : {}),
           },
         });
 
@@ -4585,7 +4617,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     });
   } catch (error) {
     // In production, fail hard. In development, log a warning.
-    const isDev = process.env.NODE_ENV !== 'production';
+    const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
     if (isDev) {
       console.warn('⚠️ [RemoteAccess] Route validation warning (dev mode):');
       console.warn(error instanceof Error ? error.message : error);

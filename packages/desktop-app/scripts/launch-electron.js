@@ -44,7 +44,7 @@ if (!env.AGLIT_RUNTIME_ASSET_VERSION && !env.AGLIT_APP_VERSION) {
   }
 }
 
-if (process.platform === 'darwin') {
+if (process.platform === 'darwin' && !isDevMode) {
   const aglitTeamId = '8DVJD3J343';
   const allowNonAglitTeamId = env.AGLIT_SDK_ALLOW_NON_AGLIT_TEAM_ID === '1';
   const configuredTeamId = (env.AGLIT_SDK_ALLOWED_TEAM_ID || '').trim();
@@ -77,12 +77,12 @@ if (process.platform === 'darwin') {
     if (distPath) {
       electronBin = path.join(distPath, `${appName}.app`, 'Contents', 'MacOS', 'Electron');
       if (updated) {
-        console.log(`✅ Prepared Electron dev bundle name: ${appName}`);
+        console.log(`✅ Prepared Electron app bundle name: ${appName}`);
       }
     }
   } catch (error) {
     console.warn(
-      '⚠️ Failed to prepare custom Electron dev bundle; continuing with default.',
+      '⚠️ Failed to prepare custom Electron app bundle; continuing with default.',
       error
     );
   }
@@ -90,6 +90,12 @@ if (process.platform === 'darwin') {
 
 if (isDevMode) {
   try {
+    if (process.platform === 'darwin') {
+      const appName = env.AGLIT_DEV_ELECTRON_NAME || 'Aglit AI (Dev)';
+      const bundleId = env.AGLIT_DEV_BUNDLE_ID || 'ai.aglit-dev.desktop';
+      env.AGLIT_DEV_BUNDLE_ID = bundleId;
+      prepareDevElectronDist({ appName, bundleId });
+    }
     const result = prepareDevRuntimeEmulationRoot();
     env.AGLIT_RUNTIME_ROOT = result.runtimeRoot;
     env.AGLIT_AI_PATH = result.resourcesRoot;

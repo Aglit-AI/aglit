@@ -90,6 +90,7 @@ export const useChatDialogViewState = ({
   const lastProviderErrorSignatureRef = useRef<Record<string, string>>({});
   const dismissProviderQuotaDialog = useCallback(() => {
     setProviderQuotaDialogOpen(false);
+    setProviderQuotaDialog(null);
   }, []);
 
   const openProviderQuotaDialog = useCallback(() => {

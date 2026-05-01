@@ -5236,6 +5236,16 @@ const createProxiedRequest = async (
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
   const explicitPublicChatSessionHeader = readPublicChatSessionIdFromRequest(original);
+  const cookiePublicChatSessionId = parseCookieValue(
+    originalCookieHeader,
+    'aglit_public_chat_session'
+  );
+  const normalizedPublicChatSessionHeader =
+    explicitPublicChatSessionHeader?.startsWith('workspace:') &&
+    cookiePublicChatSessionId &&
+    !cookiePublicChatSessionId.startsWith('workspace:')
+      ? cookiePublicChatSessionId
+      : explicitPublicChatSessionHeader;
   const remoteSessionCookie =
     parseCookieValue(originalCookieHeader, 'aglit_remote_session') ??
     parseCookieValue(originalCookieHeader, 'aglit_remote_session_token');
@@ -5264,16 +5274,24 @@ const createProxiedRequest = async (
   if (requestScopedApiKey && !headers.get('x-api-key')) {
     headers.set('x-api-key', requestScopedApiKey);
   }
-  if (explicitPublicChatSessionHeader && !headers.get('x-aglit-public-chat-session')) {
-    headers.set('x-aglit-public-chat-session', explicitPublicChatSessionHeader);
+  if (normalizedPublicChatSessionHeader && !headers.get('x-aglit-public-chat-session')) {
+    headers.set('x-aglit-public-chat-session', normalizedPublicChatSessionHeader);
   }
   if (
-    explicitPublicChatSessionHeader &&
+    explicitPublicChatSessionHeader?.startsWith('workspace:') &&
+    normalizedPublicChatSessionHeader &&
+    normalizedPublicChatSessionHeader !== explicitPublicChatSessionHeader
+  ) {
+    targetUrlObj.searchParams.delete('publicChatSessionId');
+    targetUrlObj.searchParams.delete('public_chat_session_id');
+  }
+  if (
+    normalizedPublicChatSessionHeader &&
     (targetUrlObj.pathname.startsWith('/remote-access/workspaces/api/') ||
       targetUrlObj.pathname.startsWith('/remote-access/public/api/')) &&
     !targetUrlObj.searchParams.has('publicChatSessionId')
   ) {
-    targetUrlObj.searchParams.set('publicChatSessionId', explicitPublicChatSessionHeader);
+    targetUrlObj.searchParams.set('publicChatSessionId', normalizedPublicChatSessionHeader);
   }
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
@@ -5284,7 +5302,7 @@ const createProxiedRequest = async (
   if (originalUrl.pathname.startsWith('/remote-access/workspaces/')) {
     forwardedCookies = removeCookiesByName(forwardedCookies, new Set([AGENT_ID_COOKIE]));
   }
-  if (explicitPublicChatSessionHeader?.trim()) {
+  if (normalizedPublicChatSessionHeader?.trim()) {
     forwardedCookies = removeCookiesByName(forwardedCookies, PUBLIC_CHAT_SESSION_COOKIE_NAMES);
     forwardedCookies = removeCookiesByName(forwardedCookies, new Set([AGENT_ID_COOKIE]));
   }

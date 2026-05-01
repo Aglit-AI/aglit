@@ -170,7 +170,7 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
   if (typeof window === 'undefined') {
     return false;
   }
-  const apiKey = getPublicRuntimeApiKey();
+  const configuredApiKey = getPublicRuntimeApiKey();
 
   const extractAgentIdFromPath = (candidatePath?: string): string | null => {
     if (!candidatePath || typeof candidatePath !== 'string') {
@@ -248,11 +248,12 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
     return `/chats/auth${search ? `?${search}` : ''}`;
   })();
   try {
+    const useCookieBackedWorkspaceRefresh = workspaceContext.isWorkspaceScoped;
+    const apiKey = useCookieBackedWorkspaceRefresh ? null : configuredApiKey;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...getRemoteUserAuthHeaders(),
     };
-    const useCookieBackedWorkspaceRefresh = workspaceContext.isWorkspaceScoped && !apiKey;
     if (apiKey) {
       headers['x-api-key'] = apiKey;
     }

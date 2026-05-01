@@ -143,11 +143,19 @@ for (const pattern of requiredRuntimeKeepPatterns) {
 }
 
 if (!shouldBundleRuntimePython && Array.isArray(config.extraResources)) {
-  config.extraResources = config.extraResources.filter(entry => {
+  config.extraResources = config.extraResources.map(entry => {
     const from = typeof entry?.from === 'string' ? entry.from : '';
-    return from !== 'resources/python-venvs' && from !== 'resources/python-standalone-packaged';
+    if (from === 'resources/python-venvs') {
+      return {
+        ...entry,
+        filter: ['**/manifest.json'],
+      };
+    }
+    return entry;
   });
-  console.log('[electron-builder] Runtime Python externalized (python-standalone + python-venvs manifest excluded)');
+  console.log(
+    '[electron-builder] Runtime Python archives externalized (keeping python-venvs manifest + bundled standalone Python)'
+  );
 }
 
 if (!shouldBundleDistModels) {

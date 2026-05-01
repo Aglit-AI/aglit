@@ -18,6 +18,7 @@ const ROOT_NODE_MODULES = path.resolve(PACKAGE_DIR, '..', '..', 'node_modules');
 
 const getAppBundleName = appName => `${appName}.app`;
 const getAppBundlePath = appName => path.join(DEV_ELECTRON_DIST_DIR, getAppBundleName(appName));
+const getElectronCompatBundlePath = () => path.join(DEV_ELECTRON_DIST_DIR, 'Electron.app');
 const getResourcesPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Resources');
 const getMacExecutablePath = appName =>
   path.join(getAppBundlePath(appName), 'Contents', 'MacOS', appName);
@@ -25,6 +26,11 @@ const getFrameworksPath = appName => path.join(getAppBundlePath(appName), 'Conte
 
 function ensureDirectory(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function replaceDirectory(sourcePath, destinationPath) {
+  fs.rmSync(destinationPath, { recursive: true, force: true });
+  fs.renameSync(sourcePath, destinationPath);
 }
 
 function replaceWithSymlink(targetPath, linkPath) {
@@ -52,6 +58,17 @@ function ensureRelativeSymlink(linkPath, targetRelativePath, type) {
 
   fs.rmSync(linkPath, { recursive: true, force: true });
   fs.symlinkSync(targetRelativePath, linkPath, type);
+}
+
+function ensureElectronCompatBundleAlias(appName) {
+  const appBundlePath = getAppBundlePath(appName);
+  const compatBundlePath = getElectronCompatBundlePath();
+  if (!fs.existsSync(appBundlePath)) {
+    return;
+  }
+
+  const relativeTarget = path.relative(DEV_ELECTRON_DIST_DIR, appBundlePath);
+  ensureRelativeSymlink(compatBundlePath, relativeTarget, 'dir');
 }
 
 function ensureFrameworkLayout(appName) {
@@ -111,6 +128,8 @@ function ensureFrameworkLayout(appName) {
 function ensureDevRuntimeLayout(appName) {
   const resourcesPath = getResourcesPath(appName);
   ensureDirectory(resourcesPath);
+  const appDir = path.join(resourcesPath, 'app');
+  ensureDirectory(appDir);
 
   const unpackedRoot = path.join(resourcesPath, 'app.asar.unpacked');
   ensureDirectory(unpackedRoot);
@@ -146,6 +165,14 @@ function ensureDevRuntimeLayout(appName) {
     }
     replaceWithSymlink(targetPath, linkPath);
   }
+
+  const entryPackageJsonPath = path.join(appDir, 'package.json');
+  const entryPackageJson = {
+    name: 'aglit-ai-dev-electron-entry',
+    private: true,
+    main: '../app.asar.unpacked/dist-electron/desktop-app/electron/main.js',
+  };
+  fs.writeFileSync(entryPackageJsonPath, JSON.stringify(entryPackageJson, null, 2), 'utf8');
 }
 
 const readElectronVersion = () => {
@@ -340,6 +367,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
   const electronVersion = readElectronVersion();
   if (shouldReuseDist(electronVersion, appName, bundleId)) {
     ensureFrameworkLayout(appName);
+    ensureElectronCompatBundleAlias(appName);
     const infoPlistPath = path.join(getAppBundlePath(appName), 'Contents', 'Info.plist');
     if (fs.existsSync(infoPlistPath)) {
       updateDevInfoPlist({ infoPlistPath, appName, bundleId });
@@ -348,12 +376,26 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
     return { distPath: DEV_ELECTRON_DIST_DIR, updated: false };
   }
 
-  fs.rmSync(DEV_ELECTRON_DIST_DIR, { recursive: true, force: true });
-  fs.mkdirSync(DEV_ELECTRON_DIST_DIR, { recursive: true });
   const electronDistDir = getElectronDistDir();
+  ensureDirectory(path.dirname(DEV_ELECTRON_DIST_DIR));
+  const tempDistDir = fs.mkdtempSync(`${DEV_ELECTRON_DIST_DIR}-tmp-`);
   // Use ditto for macOS bundle copies. Node's fs.cpSync has historically produced
   // absolute symlinks in some environments, which breaks framework resource lookup.
-  execFileSync('/usr/bin/ditto', [electronDistDir, DEV_ELECTRON_DIST_DIR]);
+  // Build into a fresh temp directory first, then swap it into place so stale
+  // framework contents cannot poison the next local Electron restart.
+  try {
+    execFileSync('/usr/bin/ditto', [electronDistDir, tempDistDir]);
+  } catch (error) {
+    fs.rmSync(tempDistDir, { recursive: true, force: true });
+    ensureDirectory(tempDistDir);
+    fs.cpSync(electronDistDir, tempDistDir, {
+      recursive: true,
+      dereference: false,
+      force: true,
+      errorOnExist: false,
+    });
+  }
+  replaceDirectory(tempDistDir, DEV_ELECTRON_DIST_DIR);
 
   const electronAppPath = path.join(DEV_ELECTRON_DIST_DIR, 'Electron.app');
   const appBundlePath = getAppBundlePath(appName);
@@ -363,6 +405,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
   }
 
   ensureFrameworkLayout(appName);
+  ensureElectronCompatBundleAlias(appName);
 
   const infoPlistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
   const { iconName } = updateDevInfoPlist({ infoPlistPath, appName, bundleId });

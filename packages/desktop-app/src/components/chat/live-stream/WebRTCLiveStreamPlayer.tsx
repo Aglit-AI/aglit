@@ -323,7 +323,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
 
     return (
-      <img
+      <SecureImage
         src={lastVisibleFrameSrc}
         alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
         className="absolute inset-0 h-full w-full object-contain"

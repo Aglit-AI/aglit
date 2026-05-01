@@ -14,8 +14,8 @@ export const AGLIT_LUCAS_AGENT: AgentConfig = {
   toolIds: LUCAS_TOOL_IDS,
   baseAgentId: ROOT_AGENT_ID,
   providerModelSettings: {
-    chatProvider: 'gemini',
-    chatModel: 'default',
+    chatProvider: 'codex',
+    chatModel: 'gpt-5.4',
   },
   providerSettings: {
     avatarModel: 'avatar-sample-c',

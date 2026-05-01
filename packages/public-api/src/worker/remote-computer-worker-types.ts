@@ -1,8 +1,13 @@
+export type AgentEmailBox = {
+  agentId?: string;
+  actualEmail?: string;
+  emailAlias?: string;
+};
+
 export type DeviceRegistration = {
   deviceId: string;
   deviceName: string;
-  deviceMailboxEmail?: string;
-  aliasGroupEmail?: string;
+  agentEmailBoxes?: AgentEmailBox[];
   tunnelUrl: string;
   enabled: boolean;
   registeredAt: string;
@@ -21,8 +26,7 @@ export type UserTunnelRecord = {
 export type ScopedRemoteDeviceListRowLike = {
   deviceId: string;
   deviceName: string;
-  deviceMailboxEmail?: string;
-  aliasGroupEmail?: string;
+  agentEmailBoxes?: AgentEmailBox[];
   enabled?: boolean;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;
