@@ -357,10 +357,12 @@ describe('CodexAdapter prepareSession', () => {
     );
   });
 
-  it('treats assistant messages without a phase as final output for current codex exec JSON', () => {
+  it('buffers assistant messages without a phase until process exit', () => {
     const adapter = new CodexAdapter();
     const safeWrite = jest.fn();
     const logAssistantMessage = jest.fn();
+    const appendAssistantOutput = jest.fn();
+    const verboseLog = jest.fn();
     const context = {
       agentId: 'agent-test',
       sessionId: 'session-test',
@@ -368,10 +370,10 @@ describe('CodexAdapter prepareSession', () => {
       toolUseDir: path.join(tempRoot, 'tool-use'),
       safeWrite,
       logAssistantMessage,
-      appendAssistantOutput: jest.fn(),
+      appendAssistantOutput,
       getAssistantOutput: () => '',
       requestAbortDueToToolError: jest.fn(),
-      verboseLog: jest.fn(),
+      verboseLog,
       runtimeState: {},
     } as any;
 
@@ -386,13 +388,17 @@ describe('CodexAdapter prepareSession', () => {
       context
     );
 
-    expect(logAssistantMessage).toHaveBeenCalledWith('The Berlin Wall fell in 1989.');
-    expect(safeWrite).toHaveBeenCalledWith(
+    expect(logAssistantMessage).not.toHaveBeenCalled();
+    expect(safeWrite).not.toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'session_finalized',
-        finalMessage: 'The Berlin Wall fell in 1989.',
-        hiddenFromConversation: false,
       })
+    );
+    expect(verboseLog).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Buffered assistant text item without final phase; deferring visibility until process exit.'
+      ),
+      expect.any(Object)
     );
     expect(adapter.handleProcessExit(context)).toEqual({
       assistantResponse: 'The Berlin Wall fell in 1989.',

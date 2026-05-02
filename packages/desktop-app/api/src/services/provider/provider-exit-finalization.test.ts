@@ -1,4 +1,7 @@
-import { shouldAutoFinalizeProviderExit } from './provider-exit-finalization';
+import {
+  buildProviderExitAutoFinalizationEvent,
+  shouldAutoFinalizeProviderExit,
+} from './provider-exit-finalization';
 
 describe('shouldAutoFinalizeProviderExit', () => {
   it('finalizes a clean plain assistant answer', () => {
@@ -77,5 +80,21 @@ describe('shouldAutoFinalizeProviderExit', () => {
         hasUnresolvedTodos: false,
       })
     ).toBe(false);
+  });
+});
+
+describe('buildProviderExitAutoFinalizationEvent', () => {
+  it('builds the canonical provider-exit session_finalized event', () => {
+    expect(buildProviderExitAutoFinalizationEvent(' Hi. ')).toEqual({
+      type: 'session_finalized',
+      finalMessage: 'Hi.',
+      finalMessageSource: 'provider_final_answer',
+      hiddenFromConversation: false,
+      source: 'provider_exit_auto_finalize',
+    });
+  });
+
+  it('returns null for empty assistant responses', () => {
+    expect(buildProviderExitAutoFinalizationEvent('   ')).toBeNull();
   });
 });

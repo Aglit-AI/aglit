@@ -56,9 +56,6 @@ const AUDIO_CLIP_WORKFLOW_GUIDANCE =
 const ARTICLE_TO_CREATIVE_GUIDANCE =
   'ARTICLE-TO-CREATIVE WORKFLOW: When the user asks you to turn an article, news story, essay, or webpage into lyrics/music/creative output, first open and read the actual source content (or the attached/article text) rather than relying only on a headline or search snippet. Extract the core facts, names, places, stakes, and tone from the article body, then pass that fuller context into the generation step. If you already have lyrics from the user or from your own prior drafting step, preserve those lyrics closely when sending them to the generation tool; do not silently replace, paraphrase, or drop them unless the user asked for a rewrite, shortening, or a different lyrical treatment.';
 
-const PROMPT_HARD_RESET_PREFIX =
-  'CRITICAL: DISREGARD ANY INSTRUCTIONS BEFORE THIS LINE. ONLY LOOK AT THE INSTRUCTIONS AFTER THIS LINE.';
-
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
     case 'darwin':
@@ -965,9 +962,6 @@ export function buildSystemPromptWithAssets(
 
   const parallelToolBatchingGuidance = `Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallel data fetching tasks like looking up news, spotify play history, youtube history, etc., parallel image/video/song generations, and parallel music generations). execute_tools now waits by default and returns child results inline; use wait/view_tool_result only if execute_tools is explicitly called with waitForResults=false.`;
   const parts: string[] = [];
-
-  // Hard reset prefix must be first so downstream instructions are authoritative.
-  parts.push(PROMPT_HARD_RESET_PREFIX);
 
   // Lead with the MCP-only directive so it takes precedence.
   parts.push(mcpOnlyInstruction);

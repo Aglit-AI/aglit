@@ -31,3 +31,28 @@ export function shouldAutoFinalizeProviderExit(
   const assistantResponse = input.assistantResponse?.trim();
   return Boolean(assistantResponse);
 }
+
+export interface ProviderExitAutoFinalizationEvent extends Record<string, unknown> {
+  type: 'session_finalized';
+  finalMessage: string;
+  finalMessageSource: 'provider_final_answer';
+  hiddenFromConversation: false;
+  source: 'provider_exit_auto_finalize';
+}
+
+export function buildProviderExitAutoFinalizationEvent(
+  assistantResponse?: string | null
+): ProviderExitAutoFinalizationEvent | null {
+  const finalMessage = assistantResponse?.trim();
+  if (!finalMessage) {
+    return null;
+  }
+
+  return {
+    type: 'session_finalized',
+    finalMessage,
+    finalMessageSource: 'provider_final_answer',
+    hiddenFromConversation: false,
+    source: 'provider_exit_auto_finalize',
+  };
+}

@@ -1145,7 +1145,7 @@ class CodexInvocationRuntime {
 
       if (isAssistantMessage && typeof item.text === 'string') {
         const itemPhase = typeof item.phase === 'string' ? item.phase.trim().toLowerCase() : '';
-        const isFinalAnswer = itemPhase === 'final_answer' || itemPhase.length === 0;
+        const isFinalAnswer = itemPhase === 'final_answer';
         if (
           this.hasSpecificTurnFailureMessage &&
           item.text.trim().toLowerCase() === 'sorry, something went wrong. please try again later.'
@@ -1156,6 +1156,17 @@ class CodexInvocationRuntime {
           return { handled: true };
         }
         if (!isFinalAnswer) {
+          if (itemPhase.length === 0) {
+            this.hasEmittedAssistantMessage = true;
+            this.lastAssistantMessageText = item.text;
+            this.context.verboseLog(
+              'ℹ️ [CodexAdapter] Buffered assistant text item without final phase; deferring visibility until process exit.',
+              {
+                preview: item.text.slice(0, 160),
+              }
+            );
+            return { handled: true };
+          }
           this.context.verboseLog('ℹ️ [CodexAdapter] Suppressed non-final assistant text item.', {
             phase: itemPhase || 'unknown',
             preview: item.text.slice(0, 160),
