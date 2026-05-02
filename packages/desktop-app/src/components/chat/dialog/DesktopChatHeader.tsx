@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { useTypedTranslation } from '../../../i18n';
 import { type Agent as LocalAgent, useAgentStore } from '../../../stores/agentStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
@@ -736,10 +737,7 @@ export function DesktopChatHeader({
       return;
     }
 
-    const isRemoteScoped =
-      (window as any).__CHAT_MODE__ === 'public' ||
-      (window as any).__CHAT_MODE__ === 'user' ||
-      window.location?.pathname?.includes('/remote-access/');
+    const isRemoteScoped = getRemoteRuntime().enabled;
 
     if (!isRemoteScoped) {
       return;

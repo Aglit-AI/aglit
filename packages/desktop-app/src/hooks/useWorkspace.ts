@@ -3,6 +3,7 @@ import {
   buildAglitWorkspaces,
   createDefaultWorkspace,
   getPreferredInitialAglitWorkspaceId,
+  normalizePrimaryAssistantAgentId,
   type AglitReferenceSummary,
   type AglitWebsiteBranding,
   type AglitWebsiteBrandingFont,
@@ -10,6 +11,7 @@ import {
 } from '@/components/aglit/aglitWorkspaceModel';
 import {
   getApiUrl,
+  getDesktopLocalPackageResourceUrl,
   getDesktopDirectUrl,
   getPublicChatAuthSessionId,
   getPublicRuntimeApiKey,
@@ -17,6 +19,7 @@ import {
   getRemoteUserAuthHeaders,
 } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
+import { hasRemoteWorkspaceContext, isPublicRemoteRuntime } from '@/config/remote-runtime';
 import { agentKeys } from '@/hooks/useAgents';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
@@ -419,6 +422,9 @@ const buildReferenceFromActiveAccess = (
   }
 
   const scope = resolveScopeFromActiveAccess(access);
+  const normalizedPrimaryAssistantAgentId = normalizePrimaryAssistantAgentId(
+    toTrimmedString(access.primaryAssistantAgentId)
+  );
   return {
     id: workspaceId,
     slug,
@@ -436,7 +442,7 @@ const buildReferenceFromActiveAccess = (
       access.remoteAccessAllowedEmailPatterns
     ),
     websiteBranding: access.websiteBranding,
-    primaryAssistantAgentId: toTrimmedString(access.primaryAssistantAgentId),
+    primaryAssistantAgentId: normalizedPrimaryAssistantAgentId,
     primaryAssistantName: toTrimmedString(access.primaryAssistantName),
     primaryAssistantShortDescription: toTrimmedString(access.primaryAssistantShortDescription),
     primaryAssistantExamplePhrases: normalizePhraseList(access.primaryAssistantExamplePhrases),
@@ -456,7 +462,9 @@ const mergeReferenceWithActiveAccess = (
   const accessOrganizationName = toTrimmedString(access.organizationName);
   const accessTeamName = toTrimmedString(access.teamName);
   const accessCompanyLogoUrl = toTrimmedString(access.companyLogoUrl);
-  const accessPrimaryAssistantAgentId = toTrimmedString(access.primaryAssistantAgentId);
+  const accessPrimaryAssistantAgentId = normalizePrimaryAssistantAgentId(
+    toTrimmedString(access.primaryAssistantAgentId)
+  );
   const accessPrimaryAssistantName = toTrimmedString(access.primaryAssistantName);
   const accessPrimaryAssistantShortDescription = toTrimmedString(
     access.primaryAssistantShortDescription
@@ -484,14 +492,15 @@ const mergeReferenceWithActiveAccess = (
         ? accessRemoteAccessAllowedEmailPatterns
         : reference.remoteAccessAllowedEmailPatterns,
     websiteBranding: access.websiteBranding ?? reference.websiteBranding,
-    primaryAssistantAgentId: accessPrimaryAssistantAgentId || reference.primaryAssistantAgentId,
-    primaryAssistantName: accessPrimaryAssistantName || reference.primaryAssistantName,
+    primaryAssistantAgentId:
+      normalizePrimaryAssistantAgentId(reference.primaryAssistantAgentId) ||
+      accessPrimaryAssistantAgentId,
+    primaryAssistantName: reference.primaryAssistantName || accessPrimaryAssistantName,
     primaryAssistantShortDescription:
-      accessPrimaryAssistantShortDescription || reference.primaryAssistantShortDescription,
-    primaryAssistantExamplePhrases:
-      accessPrimaryAssistantExamplePhrases.length > 0
-        ? accessPrimaryAssistantExamplePhrases
-        : reference.primaryAssistantExamplePhrases,
+      reference.primaryAssistantShortDescription || accessPrimaryAssistantShortDescription,
+    primaryAssistantExamplePhrases: reference.primaryAssistantExamplePhrases?.length
+      ? reference.primaryAssistantExamplePhrases
+      : accessPrimaryAssistantExamplePhrases,
   };
 };
 
@@ -512,8 +521,23 @@ const includeActiveAccessReference = (
   const existingIndex = references.findIndex(
     reference => reference.id.trim().toLowerCase() === normalizedActiveReferenceId
   );
+  const activeScopeIdentity = buildReferenceScopeIdentity(activeReference);
+  const scopeMatchIndex =
+    existingIndex >= 0 || !activeScopeIdentity
+      ? -1
+      : references.findIndex(
+          reference => buildReferenceScopeIdentity(reference) === activeScopeIdentity
+        );
 
   if (existingIndex < 0) {
+    if (scopeMatchIndex >= 0) {
+      const merged = [...references];
+      merged[scopeMatchIndex] = mergeReferenceWithActiveAccess(
+        merged[scopeMatchIndex],
+        activeAccess
+      );
+      return merged;
+    }
     return [...references, activeReference];
   }
 
@@ -527,6 +551,10 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
     return false;
   }
   const runtime = getRemoteRuntime();
+  const pathname = window.location.pathname || '';
+  if (runtime.enabled && !runtime.workspaceId && pathname.startsWith('/devices/')) {
+    return false;
+  }
   if (runtime.enabled) {
     return true;
   }
@@ -535,25 +563,53 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   const workspaceReferenceId = params.get('workspaceId');
   const hasWorkspaceReferenceId =
     typeof workspaceReferenceId === 'string' && workspaceReferenceId.trim().length > 0;
-  const chatMode = (window as any).__CHAT_MODE__;
-  if (hasWorkspaceReferenceId && (chatMode === 'public' || chatMode === 'user')) {
-    return true;
-  }
-  if (chatMode === 'user' || chatMode === 'two-factor') {
-    return true;
-  }
-
   const remoteApiBasePath = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
+  const remoteBasePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
+
+  if (
+    hasWorkspaceReferenceId &&
+    (typeof remoteApiBasePath === 'string' || typeof remoteBasePath === 'string')
+  ) {
+    return true;
+  }
   if (typeof remoteApiBasePath === 'string' && remoteApiBasePath.trim().length > 0) {
     return true;
   }
 
-  const remoteBasePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
   if (typeof remoteBasePath === 'string' && remoteBasePath.trim().length > 0) {
     return true;
   }
 
-  return window.location.pathname.includes('/remote-access/');
+  return getRemoteRuntime().enabled;
+};
+
+const shouldUseBareDeviceLocalWorkspaceFetch = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const runtime = getRemoteRuntime();
+  const pathname = window.location.pathname || '';
+  return runtime.enabled && !runtime.workspaceId && pathname.startsWith('/devices/');
+};
+
+const shouldUseLocalDevWorkspaceReferenceFetch = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const runtime = getRemoteRuntime();
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  return (
+    runtime.enabled &&
+    (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost'))
+  );
+};
+
+const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const runtime = getRemoteRuntime();
+  return runtime.enabled && Boolean(runtime.workspaceId || getRemoteWorkspaceIdFromLocation());
 };
 
 const shouldApplyAccessibleRoleFiltering = (): boolean => {
@@ -563,21 +619,13 @@ const shouldApplyAccessibleRoleFiltering = (): boolean => {
 
   const runtime = getRemoteRuntime();
   if (runtime.enabled) {
-    if (runtime.scope === 'workspace' || runtime.scope === 'public') {
+    if (hasRemoteWorkspaceContext(runtime) || isPublicRemoteRuntime(runtime)) {
       return Object.keys(getRemoteUserAuthHeaders()).length > 0;
     }
     return true;
   }
 
-  const chatMode = (window as any).__CHAT_MODE__;
-  if (chatMode === 'workspace' || chatMode === 'public') {
-    return Object.keys(getRemoteUserAuthHeaders()).length > 0;
-  }
-  if (chatMode === 'public' || chatMode === 'user' || chatMode === 'two-factor') {
-    return true;
-  }
-
-  return window.location.pathname.includes('/remote-access/');
+  return getRemoteRuntime().enabled;
 };
 
 const buildRemoteApiCandidateUrls = (path: string): string[] => {
@@ -653,14 +701,14 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
   if (typeof window === 'undefined') {
     return headers;
   }
-  if (runtime.scope === 'workspace') {
+  if (hasRemoteWorkspaceContext(runtime)) {
     return headers;
   }
   const publicChatSessionId = getPublicChatAuthSessionId();
   if (publicChatSessionId) {
     headers['x-aglit-public-chat-session'] = publicChatSessionId;
   }
-  if (runtime.scope === 'public') {
+  if (isPublicRemoteRuntime(runtime)) {
     const apiKey = getPublicRuntimeApiKey();
     if (apiKey && !publicChatSessionId) {
       headers['x-api-key'] = apiKey;
@@ -699,6 +747,33 @@ const appendScopeFilterSearchParams = (
   if (filters.teamId) {
     searchParams.set('teamId', filters.teamId);
   }
+};
+
+const matchesScopeFilterPayload = (
+  reference: AglitReferenceSummary,
+  filters: ReferenceScopeFilterPayload
+): boolean => {
+  const normalize = (value?: string | null): string => (value || '').trim().toLowerCase();
+  if (filters.teamId) {
+    return normalize(reference.teamId) === normalize(filters.teamId);
+  }
+  if (filters.organizationId) {
+    return normalize(reference.organizationId) === normalize(filters.organizationId);
+  }
+  if (filters.companyId) {
+    return normalize(reference.companyId) === normalize(filters.companyId);
+  }
+  return true;
+};
+
+const applyScopeFiltersToReferences = (
+  references: AglitReferenceSummary[],
+  filters: ReferenceScopeFilterPayload
+): AglitReferenceSummary[] => {
+  if (!filters.companyId && !filters.organizationId && !filters.teamId) {
+    return references;
+  }
+  return references.filter(reference => matchesScopeFilterPayload(reference, filters));
 };
 
 const isTunnelBootstrapResponse = async (response: Response): Promise<boolean> => {
@@ -749,6 +824,32 @@ const fetchDirectRemoteJsonWithRetry = async (
         await waitForRemoteTunnelRetry(attempt + 1);
         return fetchDirectRemoteJsonWithRetry(targetUrl, options, attempt + 1);
       }
+      return null;
+    }
+    return response.json().catch(() => null);
+  } catch {
+    return null;
+  }
+};
+
+const fetchDirectLocalJson = async (
+  path: string,
+  options: RequestInit = {}
+): Promise<unknown | null> => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const targetUrl = getDesktopLocalPackageResourceUrl(path);
+  try {
+    const response = await fetch(targetUrl, {
+      ...options,
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        ...(options.headers ?? {}),
+      },
+    });
+    if (!response.ok) {
       return null;
     }
     return response.json().catch(() => null);
@@ -920,15 +1021,6 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       primaryAssistantAgentId: toTrimmedString(
         (injected as Record<string, unknown>).primaryAssistantAgentId
       ),
-      primaryAssistantName: toTrimmedString(
-        (injected as Record<string, unknown>).primaryAssistantName
-      ),
-      primaryAssistantShortDescription: toTrimmedString(
-        (injected as Record<string, unknown>).primaryAssistantShortDescription
-      ),
-      primaryAssistantExamplePhrases: normalizePhraseList(
-        (injected as Record<string, unknown>).primaryAssistantExamplePhrases
-      ),
       apiKeyId: toTrimmedString((injected as Record<string, unknown>).apiKeyId),
       apiKeyName: toTrimmedString((injected as Record<string, unknown>).apiKeyName),
       bootstrapResources: (injected as Record<string, unknown>).bootstrapResources,
@@ -958,12 +1050,36 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   );
   const shouldUseBootstrapOnlyReferences =
     remoteRuntime.enabled &&
-    (remoteRuntime.scope === 'workspace' || remoteRuntime.scope === 'public') &&
+    !remoteRuntime.authReady &&
+    !shouldUseLocalDevWorkspaceReferenceFetch() &&
     Boolean(effectiveActiveAccess?.workspaceId?.trim() || scopedWorkspaceId?.trim());
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     if (shouldUseBootstrapOnlyReferences) {
       const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
       return dedupeReferencesByIdForSourceMode(bootstrapReferences, sourceMode);
+    }
+    if (shouldUseBareDeviceLocalWorkspaceFetch()) {
+      const searchParams = new URLSearchParams();
+      searchParams.set('includeInternal', '1');
+      const payload = (await fetchDirectLocalJson(
+        `/system/package-resources/references?${searchParams.toString()}`
+      )) as AglitReferencesResponse | null;
+      return dedupeReferencesByIdForSourceMode(
+        normalizeReferences(payload?.references),
+        sourceMode
+      );
+    }
+    if (shouldUseLocalDevWorkspaceReferenceFetch()) {
+      const scopeFilters = buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess);
+      const searchParams = new URLSearchParams();
+      searchParams.set('includeInternal', '1');
+      const payload = (await fetchDirectLocalJson(
+        `/system/package-resources/references?${searchParams.toString()}`
+      )) as AglitReferencesResponse | null;
+      return dedupeReferencesByIdForSourceMode(
+        applyScopeFiltersToReferences(normalizeReferences(payload?.references), scopeFilters),
+        sourceMode
+      );
     }
     const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
     const applyAccessibleRoleFiltering = shouldApplyAccessibleRoleFiltering();
@@ -1008,6 +1124,24 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     setRefreshing(true);
 
     try {
+      if (shouldUseBareDeviceLocalWorkspaceFetch()) {
+        const localRefreshResponse = (await fetchDirectLocalJson(
+          '/system/package-resources/references/refresh',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              all: true,
+              applyUpdates: true,
+            }),
+          }
+        )) as AglitReferenceSyncResponse | null;
+        if (localRefreshResponse?.success === false) {
+          throw new Error(localRefreshResponse.error || 'Failed to refresh local workspaces.');
+        }
+      }
       const applyScopeFilters = shouldUseDirectRemoteReferenceFetch();
       const scopeFilters = applyScopeFilters
         ? buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess)
@@ -1017,7 +1151,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
         if (!synced) {
           throw new Error('Failed to sync remote workspaces.');
         }
-      } else {
+      } else if (!shouldUseBareDeviceLocalWorkspaceFetch()) {
         const localRefreshResponse = await typedApi.call<AglitReferenceSyncResponse>({
           method: 'POST',
           path: '/system/package-resources/references/refresh',
@@ -1042,7 +1176,9 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
 
       const [referencesResult, agentsResult] = await Promise.allSettled([
         loadReferences(),
-        refreshAgents(),
+        shouldSkipAgentRefreshForRemoteWorkspaceBootstrap()
+          ? Promise.resolve(undefined)
+          : refreshAgents(),
       ]);
 
       if (referencesResult.status === 'fulfilled') {
@@ -1099,13 +1235,15 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
           lastLoadedWorkspaceReferencesCache = nextReferences;
           setReferences(nextReferences);
         }
-        try {
-          await refreshAgents();
-        } catch (error) {
-          console.warn(
-            '[useWorkspace] Failed to refresh agents after loading workspace references:',
-            error
-          );
+        if (!shouldSkipAgentRefreshForRemoteWorkspaceBootstrap()) {
+          try {
+            await refreshAgents();
+          } catch (error) {
+            console.warn(
+              '[useWorkspace] Failed to refresh agents after loading workspace references:',
+              error
+            );
+          }
         }
       } catch {
         if (!cancelled) {

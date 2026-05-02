@@ -109,7 +109,7 @@ async function fetchProviderSettingsSafe(): Promise<{
   providerSettings: ProviderModelSettings | null;
 }> {
   const runtime = getRemoteRuntime();
-  if (runtime.enabled && !runtime.capabilities.canReadUserSettings) {
+  if (runtime.enabled && !runtime.authReady) {
     return {
       providerSettings: null,
     };
@@ -202,7 +202,7 @@ async function fetchProviderSettingsSafe(): Promise<{
 
 async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
   const runtime = getRemoteRuntime();
-  if (runtime.enabled && !runtime.capabilities.canReadCliAuthStatus) {
+  if (runtime.enabled && !runtime.authReady) {
     return {
       claudeCodeLoggedIn: false,
       codexLoggedIn: false,
@@ -250,7 +250,7 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
 
 export async function fetchDependencySetupStatus(): Promise<DependencySetupStatus> {
   const runtime = getRemoteRuntime();
-  if (runtime.enabled && !runtime.capabilities.canReadDependencySetup) {
+  if (runtime.enabled && !runtime.authReady) {
     return {
       dependencies: [],
       summary: {

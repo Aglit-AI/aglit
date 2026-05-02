@@ -4,6 +4,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { getRuntimeAPI, runtimeAPI } from '../../../api/runtime-api';
 import { getPublicChatAuthSessionId } from '../../../config/api';
+import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { typedApi } from '../../../api/desktop-api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -298,7 +299,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     if (sessionApiConfig) {
       return true;
     }
-    return Boolean(getPublicChatAuthSessionId());
+    return Boolean(getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId);
   }, [sessionApiConfig]);
   const hydrateRecentToolWindow = useCallback(
     async (targetSessionId: string, targetAgentId: string, { force }: { force?: boolean } = {}) => {
@@ -333,28 +334,43 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           targetAgentId,
           force: force === true,
         });
-        const toolResult = await p1_chatTools.chat(
-          {
-            action: 'get',
-            sessionId: targetSessionId,
-            agentId: targetAgentId,
-            includeMessages: false,
-            includeToolExecutions: true,
-            includeFullToolData: false,
-            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-            toolExecutionOffset: 0,
-          },
-          'UI: Hydrate recent tool history',
-          {
-            agentId: 'root-agent',
-            sessionId: targetSessionId,
-          }
-        );
-        if (!toolResult.success || !toolResult.data) {
+        const useRuntimeChatHistory = shouldUseRuntimeChatHistory();
+        const toolResult = useRuntimeChatHistory
+          ? await getRuntimeAPI().getChat(targetSessionId, targetAgentId, {
+              includeMessages: false,
+              includeToolExecutions: true,
+              includeFullToolData: false,
+              toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+              toolExecutionOffset: 0,
+            })
+          : await p1_chatTools.chat(
+              {
+                action: 'get',
+                sessionId: targetSessionId,
+                agentId: targetAgentId,
+                includeMessages: false,
+                includeToolExecutions: true,
+                includeFullToolData: false,
+                toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                toolExecutionOffset: 0,
+              },
+              'UI: Hydrate recent tool history',
+              {
+                agentId: 'root-agent',
+                sessionId: targetSessionId,
+              }
+            );
+        if (
+          (useRuntimeChatHistory && (toolResult as any)?.success === false) ||
+          (!useRuntimeChatHistory && (!(toolResult as any)?.success || !(toolResult as any)?.data))
+        ) {
           return;
         }
 
-        const toolChunk = (toolResult.data as any).conversation as SessionConversation | undefined;
+        const toolChunk = useRuntimeChatHistory
+          ? (((toolResult as any)?.conversation as SessionConversation | undefined) ?? undefined)
+          : (((toolResult as any)?.data?.conversation as SessionConversation | undefined) ??
+            undefined);
         if (!toolChunk) {
           return;
         }
@@ -495,15 +511,14 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // reopening any session (including historical ones).
 
       try {
+        const workspaceScopedRemote = Boolean(getRemoteRuntime().workspaceId);
         if (
           useRuntimeChatHistory &&
+          !workspaceScopedRemote &&
           !primedRuntimeHistorySessionsRef.current.has(targetSessionId)
         ) {
           try {
-            const workspaceScopedRemote =
-              typeof window !== 'undefined' &&
-              window.location.pathname.includes('/remote-access/workspaces');
-            await getRuntimeAPI().checkAuth(workspaceScopedRemote ? undefined : targetSessionId);
+            await getRuntimeAPI().checkAuth(targetSessionId);
             primedRuntimeHistorySessionsRef.current.add(targetSessionId);
           } catch (error) {
             console.warn('⚠️ Failed to prime runtime chat history auth:', error);

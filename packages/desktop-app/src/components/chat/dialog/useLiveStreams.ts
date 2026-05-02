@@ -184,7 +184,7 @@ export const useLiveStreams = ({
 
       let hydrationSucceeded = false;
       try {
-        const isPublicRemote = runtimeAPI.getContext() === 'public-remote';
+        const isPublicRemote = runtimeAPI.isSharedRemoteContext();
         const requestedAgentIds = isPublicRemote
           ? [targetAgentId]
           : Array.from(

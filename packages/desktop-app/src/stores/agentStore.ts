@@ -234,51 +234,15 @@ const isRemoteChatEnv = (): boolean => {
     return false;
   }
   const runtime = getRemoteRuntime();
-  if (runtime.enabled) {
-    const params = new URLSearchParams(window.location?.search ?? '');
-    const surfaceParam = params.get('surface');
-    if (typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home') {
-      return false;
-    }
-    return true;
-  }
-  const search = window.location?.search ?? '';
-  const params = new URLSearchParams(search);
-  const surfaceParam = params.get('surface');
-  const workspaceReferenceIdParam = params.get('workspaceId');
-  const hasWorkspaceReferenceId =
-    typeof workspaceReferenceIdParam === 'string' && workspaceReferenceIdParam.trim().length > 0;
-  const chatMode = (window as any).__CHAT_MODE__;
   const pathname = window.location?.pathname ?? '';
-  const remoteApiBasePath = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
-  const remoteBasePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
-  const isScopedRemoteWorkspace =
-    hasWorkspaceReferenceId &&
-    (chatMode === 'public' ||
-      chatMode === 'user' ||
-      pathname.includes('/remote-access/') ||
-      (typeof remoteApiBasePath === 'string' && remoteApiBasePath.trim().length > 0) ||
-      (typeof remoteBasePath === 'string' && remoteBasePath.trim().length > 0));
+  const params = new URLSearchParams(window.location?.search ?? '');
+  const surfaceParam = params.get('surface');
   if (typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home') {
     return false;
   }
-  if (isScopedRemoteWorkspace) {
-    return true;
-  }
-  if (chatMode === 'public' || chatMode === 'user') {
-    return true;
-  }
-  const host = window.location?.host ?? '';
   const isAvatarTestMode =
     pathname === '/avatar-test' || Boolean((window as any).__AGLIT_AVATAR_TEST_MODE__);
-  if (isAvatarTestMode) {
-    return true;
-  }
-  return (
-    /public-chats|remote-access\/user\/(chat|chats)|remote-access\/public/i.test(pathname) ||
-    /trycloudflare\.com/i.test(host) ||
-    (window.location?.search || '').includes('remoteAccessToken')
-  );
+  return runtime.enabled || isAvatarTestMode;
 };
 
 const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
@@ -286,14 +250,13 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
     return [];
   }
 
-  const chatMode = (window as any).__CHAT_MODE__;
-  const isUserRemote = chatMode === 'user';
-  const isPublicRemote = chatMode === 'public';
+  const runtime = getRemoteRuntime();
+  const isUserRemote = runtime.enabled && runtime.authReady;
   const candidateUrls = isUserRemote ? [getApiUrl('/agents')] : [getApiUrl('/chat-config')];
 
   for (const url of candidateUrls) {
     try {
-      const publicApiKey = isPublicRemote ? getPublicRuntimeApiKey() : null;
+      const publicApiKey = runtime.enabled && !runtime.authReady ? getPublicRuntimeApiKey() : null;
       const response = await fetch(url, {
         method: 'GET',
         headers: {
@@ -337,7 +300,7 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
 // Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
   const runtime = getRemoteRuntime();
-  if (runtime.enabled && !runtime.capabilities.canBootstrapAgentStore) {
+  if (runtime.enabled && !runtime.authReady) {
     return [];
   }
   if (isRemoteChatEnv()) {

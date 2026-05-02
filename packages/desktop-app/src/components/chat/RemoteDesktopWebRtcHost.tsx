@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
-
 import apiClient from '../../api/api-client';
-import {
-  getPublicRuntimeApiKey,
-  getRemoteDeviceId,
-  getRemoteWorkspaceIdFromLocation,
-  getResolvedRemoteAccessScope,
-} from '../../config/api';
-import { buildLoopbackHostWebRtcPath } from './live-stream/remoteDesktopWebRtcHostPath';
+import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '../../config/api';
+import { getRemoteRuntime } from '../../config/remote-runtime';
 import {
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
@@ -88,12 +81,8 @@ const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 12;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 250;
 const HOST_CAPTURE_FAILURE_ABORT_THRESHOLD = 3;
 
-const isLoopbackBrowserHostPage = (): boolean =>
-  typeof window !== 'undefined' && window.location.pathname.startsWith('/host-remote-desktop');
-
 const canRunLocalWebRtcHost = (): boolean =>
-  typeof window !== 'undefined' &&
-  (Boolean((window as any).electronAPI?.invoke) || isLoopbackBrowserHostPage());
+  typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
 
 const canUseFrameBackedWebRtcCapture = (): boolean =>
   typeof window !== 'undefined' &&
@@ -107,9 +96,7 @@ const canUseLocalMediaCapture = (): boolean =>
     typeof navigator.mediaDevices.getDisplayMedia === 'function');
 
 const canUseElectronWebRtcSignalingBridge = (): boolean =>
-  typeof window !== 'undefined' &&
-  Boolean((window as any).electronAPI?.invoke) &&
-  !isLoopbackBrowserHostPage();
+  typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
 
 const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraints =>
   ({
@@ -120,10 +107,6 @@ const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraint
         chromeMediaSourceId: sourceId,
         minFrameRate: 24,
         maxFrameRate: 60,
-        minWidth: 1280,
-        maxWidth: 2560,
-        minHeight: 720,
-        maxHeight: 1440,
       },
     },
   }) as MediaStreamConstraints;
@@ -185,24 +168,7 @@ const buildBrowserFrameCaptureUrl = (sessionId: string, streamId: string): strin
     return null;
   }
 
-  const pathname = window.location.pathname || '';
-  const inferredScope =
-    getResolvedRemoteAccessScope() ||
-    (pathname.startsWith('/host-remote-desktop')
-      ? getRemoteWorkspaceIdFromLocation()
-        ? 'workspace'
-        : 'public'
-      : null);
-  const scope = inferredScope;
-  let prefix: string | null = null;
-  if (scope === 'workspace') {
-    prefix = '/remote-access/workspaces/api';
-  } else if (scope === 'public') {
-    prefix = '/remote-access/public/api';
-  } else if (scope === 'user') {
-    prefix = '/remote-access/user/api';
-  }
-
+  const prefix = getRemoteRuntime().apiBasePath;
   if (!prefix) {
     return null;
   }
@@ -280,42 +246,7 @@ const captureFrameOverHttp = async (
 };
 
 const buildHostWebRtcPath = (path: string): string => {
-  const isWebRtcRoute = path.startsWith('/chats/');
-  const shouldUseLoopbackHostProxy = isWebRtcRoute && isLoopbackBrowserHostPage();
-
-  if (shouldUseLoopbackHostProxy) {
-    return buildLoopbackHostWebRtcPath({
-      path,
-      pageSearch: typeof window !== 'undefined' ? window.location.search : '',
-      workspaceId: getRemoteWorkspaceIdFromLocation(),
-      deviceId: getRemoteDeviceId(),
-      apiKey: getPublicRuntimeApiKey(),
-    });
-  }
-
-  if (!isLoopbackBrowserHostPage()) {
-    return path;
-  }
-  const workspaceId = getRemoteWorkspaceIdFromLocation();
-  if (workspaceId && typeof window !== 'undefined') {
-    const target = new URL(path, window.location.origin);
-    target.pathname = `${REMOTE_ACCESS_PREFIXES.workspace}${target.pathname}`;
-    if (!target.searchParams.has('workspaceId')) {
-      target.searchParams.set('workspaceId', workspaceId);
-    }
-    const deviceId = getRemoteDeviceId();
-    if (deviceId && !target.searchParams.has('deviceId')) {
-      target.searchParams.set('deviceId', deviceId);
-    }
-    return `${target.pathname}${target.search}`;
-  }
-  return buildLoopbackHostWebRtcPath({
-    path,
-    pageSearch: typeof window !== 'undefined' ? window.location.search : '',
-    workspaceId,
-    deviceId: getRemoteDeviceId(),
-    apiKey: getPublicRuntimeApiKey(),
-  });
+  return path;
 };
 
 const getErrorSummary = (error: unknown): Record<string, unknown> => {
@@ -758,8 +689,8 @@ export function RemoteDesktopWebRtcHostProvider({
           }
 
           const captureCanvas = document.createElement('canvas');
-          captureCanvas.width = 1280;
-          captureCanvas.height = 720;
+          captureCanvas.width = 1;
+          captureCanvas.height = 1;
           const captureContext = captureCanvas.getContext('2d', { alpha: false });
           if (!captureContext) {
             throw new Error('Unable to create WebRTC capture canvas');
@@ -820,8 +751,6 @@ export function RemoteDesktopWebRtcHostProvider({
                     windowTitle: request.windowTitle,
                     appId: request.appId,
                     appName: request.appName,
-                    width: 1280,
-                    height: 720,
                   })) as LocalWebRtcCapturedFrameResult | null)
                 : await captureFrameOverHttp(currentSessionId, request.streamId);
               if (!frame?.success || typeof frame.dataBase64 !== 'string') {
@@ -834,6 +763,18 @@ export function RemoteDesktopWebRtcHostProvider({
                 bytes,
                 frame.mimeType || 'image/jpeg'
               );
+              const sourceWidth =
+                'width' in imageSource && typeof imageSource.width === 'number'
+                  ? Math.max(1, Math.round(imageSource.width))
+                  : captureCanvas.width;
+              const sourceHeight =
+                'height' in imageSource && typeof imageSource.height === 'number'
+                  ? Math.max(1, Math.round(imageSource.height))
+                  : captureCanvas.height;
+              if (captureCanvas.width !== sourceWidth || captureCanvas.height !== sourceHeight) {
+                captureCanvas.width = sourceWidth;
+                captureCanvas.height = sourceHeight;
+              }
               captureContext.fillStyle = '#000';
               captureContext.fillRect(0, 0, captureCanvas.width, captureCanvas.height);
               captureContext.drawImage(
@@ -1551,7 +1492,6 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       node.textContent = JSON.stringify({
         hostEligible: canRunLocalWebRtcHost(),
-        isLoopbackBrowserHostPage: isLoopbackBrowserHostPage(),
         sessionId: sessionIdRef.current,
         activeRequest: activeRequestRef.current,
         seenPendingSessionIds: Array.from(seenPendingSessionIdsRef.current),

@@ -10,7 +10,7 @@ import type {
   SessionMessage,
 } from '@aglit-ai/types';
 import { AVATAR_MODELS, getAvatarModel, normalizeProviderInput } from '@aglit-ai/types';
-import { Loader2, X } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
@@ -4341,6 +4341,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ? isDesktopStreamVisibleInPublicPane || startingPublicDesktopStream
       : Boolean(startingPublicDesktopStream || desktopStream?.streamId)
     : false;
+  const isExpandedDesktopStreamActive = Boolean(
+    activeStream &&
+    activeStream.appId === 'desktop' &&
+    (!isSplitLayoutEnabled || !isSplitWideViewport)
+  );
+  const effectivePublicComputerButtonActive =
+    isPublicComputerButtonActive || isExpandedDesktopStreamActive;
   const publicSplitPaneAutostartSessionRef = useRef<string | null>(null);
   const publicSplitPaneAutostartTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -5283,26 +5290,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const publicStreamPane = (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setIsSplitStreamPaneCollapsed(true)}
-        className={`absolute right-3 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full transition hover:text-white ${
-          workspaceThemeActive
-            ? 'chat-dialog-action-theme'
-            : 'border border-slate-700/70 bg-slate-950/70 text-slate-200 hover:border-slate-500 hover:bg-slate-900'
-        }`}
-        aria-label="Collapse live stream"
-        title="Collapse live stream"
-      >
-        <X className="h-4 w-4" />
-      </button>
       {publicPaneStream ? (
         <LiveStreamWindow
           event={publicPaneStream}
           interactionBlocked={liveStreamInteractionBlocked}
           attachmentSessionId={attachmentSessionId ?? undefined}
           variant="full"
-          showControls={true}
+          showControls={false}
           borderless={false}
           className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
           onClose={() => setIsSplitStreamPaneCollapsed(true)}
@@ -5376,7 +5370,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onCloseWindow={windowed ? resetAndClose : undefined}
       onOpenComputer={isPublicLayout ? handleOpenComputerWithSplitReveal : undefined}
       computerDisabled={!canOpenComputerControl}
-      computerActive={isPublicComputerButtonActive}
+      computerActive={effectivePublicComputerButtonActive}
       onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
       terminalDisabled={!allowSessionActions}
     />

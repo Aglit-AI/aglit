@@ -120,12 +120,73 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
       };
 
       const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
-      const alreadyInEvents = existingEvents.some(
-        (eventEntry: any) =>
-          eventEntry.kind === 'message' &&
-          hasFinalAssistantMessage([eventEntry.message], trimmedFinal)
-      );
+      const existingAssistantEventIndex = existingEvents.findIndex((eventEntry: any) => {
+        if (eventEntry.kind !== 'message') {
+          return false;
+        }
+        const eventMessage = eventEntry.message as SessionMessage | undefined;
+        return (
+          eventMessage?.role === 'assistant' &&
+          typeof eventMessage.content === 'string' &&
+          eventMessage.content.trim() === trimmedFinal
+        );
+      });
+      const alreadyInEvents =
+        existingAssistantEventIndex >= 0 &&
+        hasFinalAssistantMessage(
+          [existingEvents[existingAssistantEventIndex]?.message as SessionMessage],
+          trimmedFinal
+        );
       const alreadyInSession = hasFinalAssistantMessage(currentSession?.messages, trimmedFinal);
+      const promoteExistingAssistantMessage = (message: SessionMessage | undefined | null) => {
+        if (!message || message.role !== 'assistant') {
+          return message;
+        }
+        if (typeof message.content !== 'string' || message.content.trim() !== trimmedFinal) {
+          return message;
+        }
+        const metadata = asRecord(message.metadata);
+        return {
+          ...message,
+          timestamp: finalTimestamp,
+          messageType: 'message',
+          ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
+          metadata: {
+            ...(metadata ?? {}),
+            messageType: 'message',
+            fromRespondToUserTool: true,
+          },
+        } satisfies SessionMessage;
+      };
+
+      if (existingAssistantEventIndex >= 0 && !alreadyInEvents) {
+        const updatedEvents = [...existingEvents];
+        updatedEvents[existingAssistantEventIndex] = {
+          ...updatedEvents[existingAssistantEventIndex],
+          timestamp: finalTimestamp,
+          message: promoteExistingAssistantMessage(
+            updatedEvents[existingAssistantEventIndex]?.message as SessionMessage
+          ),
+        };
+        sessionEventsRef.current[trackedSessionId] = updatedEvents;
+        if (sessionContextRef.current[trackedSessionId]) {
+          rebuildConversationFromEvents(trackedSessionId);
+          return;
+        }
+
+        setCurrentSession((prev: any) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: (prev.messages ?? []).map((message: SessionMessage) =>
+              promoteExistingAssistantMessage(message)
+            ),
+            lastActivity: new Date(),
+          };
+        });
+        return;
+      }
+
       if (alreadyInEvents || alreadyInSession) {
         return;
       }
@@ -233,7 +294,12 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
           prewarmExamplePhrases: [],
         });
         updateAwaitingUserMessageState(trackedSessionId);
-        markSessionEnded(trackedSessionId);
+        markSessionActive(trackedSessionId, {
+          lastActivity: Date.now(),
+          isStreaming: false,
+          hasPendingApproval: false,
+          pausedAction: null,
+        });
         setSlowTextFillerPending(false);
         setSlowTextFillerText('');
         setStreamingOutput('');

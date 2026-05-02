@@ -1,4 +1,5 @@
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { hasRemoteWorkspaceContext } from '../config/remote-runtime';
 
 export const isTaskBackedSessionId = (value?: string | null): boolean =>
   typeof value === 'string' && value.trim().toLowerCase().startsWith('task-');
@@ -22,6 +23,16 @@ const normalizeSessionAgentName = (agentId: string, agentName?: string | null): 
   }
 
   if (/\blucas agent\b/i.test(normalizedName)) {
+    return 'Lucas';
+  }
+
+  if (
+    normalizedAgentId === 'root-agent' &&
+    hasRemoteWorkspaceContext() &&
+    (!normalizedName ||
+      normalizedName === normalizedAgentId ||
+      /^root(?:\s+agent)?$/i.test(normalizedName))
+  ) {
     return 'Lucas';
   }
 

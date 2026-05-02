@@ -33,13 +33,13 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
-  getResolvedRemoteAccessScope,
   isRemotePublicChatPagePath,
   isRemoteUserChat,
   isRemoteWorkspaceAuthReady,
   isRemoteWorkspacePagePath,
   readMetaContent,
 } from '../../config/api';
+import { getRemoteRuntime } from '../../config/remote-runtime';
 import {
   type EncryptedPayloadEnvelope,
   decryptPayload,
@@ -91,34 +91,68 @@ function isRemotePublicChat(): boolean {
     return false;
   }
   const pathname = window.location?.pathname || '';
-  const chatMode = (window as any).__CHAT_MODE__;
   return (
-    chatMode === 'public' ||
+    (getRemoteRuntime().enabled && !getRemoteRuntime().authReady) ||
     isRemotePublicChatPagePath(pathname) ||
     isRemoteWorkspacePagePath(pathname)
   );
 }
 
-type RemoteMediaScope = 'public' | 'workspace' | 'user' | null;
 type SessionAssetHostFileContext = {
   agentId?: string | null;
   sessionId?: string | null;
 };
 
-function getRemoteMediaScope(): RemoteMediaScope {
+type RemoteMediaRouting = {
+  apiPrefix: string | null;
+  pagePrefix: string | null;
+  isWorkspace: boolean;
+  isShared: boolean;
+};
+
+function getRemoteMediaRouting(): RemoteMediaRouting {
   if (isDesktopLocalShell()) {
-    return null;
+    return {
+      apiPrefix: null,
+      pagePrefix: null,
+      isWorkspace: false,
+      isShared: false,
+    };
   }
-  return getResolvedRemoteAccessScope();
+  const runtime = getRemoteRuntime();
+  if (runtime.enabled) {
+    return {
+      apiPrefix: runtime.apiBasePath,
+      pagePrefix:
+        runtime.pageBasePath ??
+        (runtime.apiBasePath ? runtime.apiBasePath.replace(/\/api$/, '') : null),
+      isWorkspace: Boolean(runtime.workspaceId),
+      isShared: !runtime.authReady,
+    };
+  }
+  const pathname = typeof window !== 'undefined' ? window.location?.pathname || '' : '';
+  if (isRemoteWorkspacePagePath(pathname) || isRemotePublicChatPagePath(pathname)) {
+    return {
+      apiPrefix: REMOTE_ACCESS_PREFIXES.remote,
+      pagePrefix: REMOTE_ACCESS_PREFIXES.remote.replace(/\/api$/, ''),
+      isWorkspace: isRemoteWorkspacePagePath(pathname),
+      isShared: true,
+    };
+  }
+  return {
+    apiPrefix: null,
+    pagePrefix: null,
+    isWorkspace: false,
+    isShared: false,
+  };
 }
 
-const isRemoteChatMode = (): boolean => getRemoteMediaScope() !== null;
+const isRemoteChatMode = (): boolean => Boolean(getRemoteMediaRouting().pagePrefix);
 
 const isWorkspaceMediaAuthReady = (): boolean => isRemoteWorkspaceAuthReady();
 
 const getRemoteSessionAssetPrefix = (): string => {
-  const scope = getRemoteMediaScope();
-  return scope ? REMOTE_ACCESS_PREFIXES[scope] : '';
+  return getRemoteMediaRouting().pagePrefix ?? '';
 };
 
 export const isAnySessionAssetUri = (uri: string): boolean =>
@@ -190,7 +224,7 @@ const rescopeRemoteSessionAssetAgent = (value: string): string => {
     decodedSourceAgentId = sourceAgentId;
   }
 
-  if (getRemoteMediaScope() === 'workspace') {
+  if (getRemoteMediaRouting().isWorkspace) {
     const looksLikeAgentId =
       decodedSourceAgentId === 'root-agent' ||
       decodedSourceAgentId.includes('agent') ||
@@ -225,13 +259,12 @@ export function resolveScopedSecureMediaUrl(url: string | undefined): string | u
     return url;
   }
 
-  const scope = getRemoteMediaScope();
-  if (!scope) {
+  const routing = getRemoteMediaRouting();
+  if (!routing.pagePrefix || !routing.apiPrefix) {
     return url;
   }
-
-  const apiPrefix = REMOTE_ACCESS_PREFIXES[scope];
-  const pagePrefix = apiPrefix.replace(/\/api$/, '');
+  const apiPrefix = routing.apiPrefix;
+  const pagePrefix = routing.pagePrefix;
 
   const rewritePath = (pathname: string): string => {
     if (/^\/remote-access\/(?:public|workspaces?|user)\/api\/session-assets\//.test(pathname)) {
@@ -266,8 +299,8 @@ export function resolveScopedSecureMediaUrl(url: string | undefined): string | u
 }
 
 const appendSessionOwnerTokenIfNeeded = (path: string): string => {
-  const scope = getRemoteMediaScope();
-  if (scope !== 'public') {
+  const routing = getRemoteMediaRouting();
+  if (!routing.isShared || routing.isWorkspace) {
     return path;
   }
 
@@ -294,8 +327,8 @@ const appendSessionOwnerTokenIfNeeded = (path: string): string => {
 };
 
 const appendPublicRuntimeApiKeyIfNeeded = (path: string): string => {
-  const scope = getRemoteMediaScope();
-  if (scope !== 'public') {
+  const routing = getRemoteMediaRouting();
+  if (!routing.isShared || routing.isWorkspace) {
     return path;
   }
 
@@ -348,8 +381,8 @@ async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promi
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
   if (
     !normalizedSessionId ||
-    getRemoteMediaScope() !== 'public' ||
-    getResolvedRemoteAccessScope() === 'workspace'
+    !getRemoteMediaRouting().isShared ||
+    Boolean(getRemoteRuntime().workspaceId)
   ) {
     return null;
   }
@@ -405,12 +438,8 @@ function extractSessionIdFromSessionAssetUrl(url: string): string | null {
 
 const normalizeCandidate = (candidate: string): string => {
   if (
-    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
-    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
-    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`) ||
-    candidate.startsWith('/remote-access/public/session-assets/') ||
-    candidate.startsWith('/remote-access/workspaces/session-assets/') ||
-    candidate.startsWith('/remote-access/user/session-assets/') ||
+    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.remote}/session-assets/`) ||
+    candidate.startsWith('/remote-access/api/session-assets/') ||
     candidate.startsWith('/api/session-assets/') ||
     candidate.startsWith('/session-assets/')
   ) {
@@ -473,12 +502,8 @@ export function buildSessionAssetUrl(
   if (
     effectiveCandidate.startsWith('/session-assets/') ||
     effectiveCandidate.startsWith('/api/session-assets/') ||
-    effectiveCandidate.startsWith('/remote-access/public/session-assets/') ||
-    effectiveCandidate.startsWith('/remote-access/workspaces/session-assets/') ||
-    effectiveCandidate.startsWith('/remote-access/user/session-assets/') ||
-    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
-    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
-    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`)
+    effectiveCandidate.startsWith('/remote-access/api/session-assets/') ||
+    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.remote}/session-assets/`)
   ) {
     const scoped = resolveScopedSecureMediaUrl(effectiveCandidate) ?? effectiveCandidate;
     return appendPublicRuntimeApiKeyIfNeeded(
@@ -568,12 +593,8 @@ const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
   const startsWithSessionAsset =
     path.startsWith('/session-assets/') ||
     path.startsWith('/api/session-assets/') ||
-    path.startsWith('/remote-access/public/session-assets/') ||
-    path.startsWith('/remote-access/workspaces/session-assets/') ||
-    path.startsWith('/remote-access/user/session-assets/') ||
-    path.startsWith(`${REMOTE_ACCESS_PREFIXES.public}/session-assets/`) ||
-    path.startsWith(`${REMOTE_ACCESS_PREFIXES.workspace}/session-assets/`) ||
-    path.startsWith(`${REMOTE_ACCESS_PREFIXES.user}/session-assets/`);
+    path.startsWith('/remote-access/api/session-assets/') ||
+    path.startsWith(`${REMOTE_ACCESS_PREFIXES.remote}/session-assets/`);
   if (!startsWithSessionAsset) {
     return false;
   }
@@ -675,8 +696,6 @@ export const resolveSessionAssetSrc = (
       const isRemoteAssetCandidate =
         trimmed.startsWith('/session-assets/') ||
         trimmed.startsWith('/api/session-assets/') ||
-        trimmed.startsWith('/remote-access/workspaces/session-assets/') ||
-        trimmed.startsWith('/remote-access/workspaces/api/session-assets/') ||
         trimmed.startsWith(SESSION_ASSET_SCHEME_PROD) ||
         trimmed.startsWith(SESSION_ASSET_SCHEME_DEV);
       if (isRemoteAssetCandidate) {
@@ -755,7 +774,7 @@ function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): st
     }
     let pathname = parsed.pathname || '';
     // Strip remote-access prefixes to stabilize the cache key
-    pathname = pathname.replace(/^\/remote-access\/(public|workspaces?|user)\//, '/');
+    pathname = pathname.replace(/^\/remote-access\/[^/]+\//, '/');
     const sessionIndex = pathname.indexOf('/session-assets/');
     if (sessionIndex >= 0) {
       pathname = pathname.slice(sessionIndex);
@@ -848,9 +867,11 @@ async function fetchWithSignedHeaders(
 ): Promise<string> {
   const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
   const shouldSign = isRemoteUserChat();
-  const mediaScope = getRemoteMediaScope();
+  const mediaRouting = getRemoteMediaRouting();
   const publicRuntimeApiKey =
-    mediaScope === 'public' && !getPublicChatAuthSessionId() ? getPublicRuntimeApiKey() : null;
+    mediaRouting.isShared && !mediaRouting.isWorkspace && !getPublicChatAuthSessionId()
+      ? getPublicRuntimeApiKey()
+      : null;
   const sessionToken = getRemoteSessionToken();
   const cacheKey = getAssetCacheKey(normalizedUrl, options?.assetId);
   const enableCache = urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
@@ -886,7 +907,9 @@ async function fetchWithSignedHeaders(
       ...(publicRuntimeApiKey ? { 'x-api-key': publicRuntimeApiKey } : {}),
     };
     const publicOwnerSessionId =
-      mediaScope === 'public' ? extractSessionIdFromSessionAssetUrl(baseUrl) : null;
+      mediaRouting.isShared && !mediaRouting.isWorkspace
+        ? extractSessionIdFromSessionAssetUrl(baseUrl)
+        : null;
     const publicOwnerToken = publicOwnerSessionId
       ? await ensurePublicOwnerTokenForSession(publicOwnerSessionId)
       : null;
@@ -962,7 +985,8 @@ async function fetchWithSignedHeaders(
         if (
           response.status === 401 &&
           !publicAuthRecovered &&
-          mediaScope === 'public' &&
+          mediaRouting.isShared &&
+          !mediaRouting.isWorkspace &&
           Boolean(getPublicRuntimeApiKey())
         ) {
           publicAuthRecovered = await refreshPublicAuthSession(targetUrl);
@@ -1125,9 +1149,11 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   }
 
   const shouldSign = isRemoteUserChat();
-  const mediaScope = getRemoteMediaScope();
+  const mediaRouting = getRemoteMediaRouting();
   const publicRuntimeApiKey =
-    mediaScope === 'public' && !getPublicChatAuthSessionId() ? getPublicRuntimeApiKey() : null;
+    mediaRouting.isShared && !mediaRouting.isWorkspace && !getPublicChatAuthSessionId()
+      ? getPublicRuntimeApiKey()
+      : null;
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
@@ -1148,7 +1174,9 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     ...(publicRuntimeApiKey ? { 'x-api-key': publicRuntimeApiKey } : {}),
   };
   const publicOwnerSessionId =
-    mediaScope === 'public' ? extractSessionIdFromSessionAssetUrl(baseUrl) : null;
+    mediaRouting.isShared && !mediaRouting.isWorkspace
+      ? extractSessionIdFromSessionAssetUrl(baseUrl)
+      : null;
   const publicOwnerToken = publicOwnerSessionId
     ? await ensurePublicOwnerTokenForSession(publicOwnerSessionId)
     : null;

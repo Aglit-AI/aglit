@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { getResolvedRemoteAccessScope } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
@@ -760,16 +760,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const isRemoteWorkspaceContext = React.useMemo(() => {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    return window.location.pathname.includes('/remote-access/');
+    return getRemoteRuntime().enabled;
   }, []);
   const isSharedRemoteWorkspaceContext = React.useMemo(() => {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    return getResolvedRemoteAccessScope() === 'workspace';
+    return Boolean(getRemoteRuntime().workspaceId);
   }, []);
   const disableRemoteWorkspacePreviewAssets = isSharedRemoteWorkspaceContext;
   const [remoteAuthApiKeyFilterInput] = React.useState('');

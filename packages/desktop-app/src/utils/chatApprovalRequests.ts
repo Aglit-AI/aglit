@@ -1,4 +1,5 @@
 import { runtimeAPI } from '../api/runtime-api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { executeTool, type ToolExecutionResult } from '../hooks/useToolsAPI';
 
 type ApprovePendingToolOptions = {
@@ -23,18 +24,8 @@ type ApproveAllPendingToolsOptions = {
 
 const isRemoteApprovalContext = (): boolean => {
   if (typeof window !== 'undefined') {
-    const chatMode = (window as any).__CHAT_MODE__;
-    const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
-    const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-    if (
-      chatMode === 'public' ||
-      chatMode === 'user' ||
-      chatMode === 'two-factor' ||
-      remoteScope === 'public' ||
-      remoteScope === 'user' ||
-      remoteScope === 'workspace' ||
-      pathname.startsWith('/remote-access/')
-    ) {
+    const runtime = getRemoteRuntime();
+    if (runtime.enabled) {
       return true;
     }
   }

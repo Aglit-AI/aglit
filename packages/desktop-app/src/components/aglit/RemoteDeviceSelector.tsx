@@ -7,6 +7,16 @@ import { Check, ChevronDown, MonitorSmartphone } from 'lucide-react';
 export interface RemoteHeaderDeviceOption {
   deviceId: string;
   deviceName: string;
+  platform?: 'mac' | 'win' | 'linux';
+  specs?: {
+    architecture?: string;
+    osVersion?: string;
+    cpuModel?: string;
+    cpuCores?: number;
+    memoryGb?: number;
+    storageGb?: number;
+    isVirtualMachine?: boolean;
+  };
   isHealthy?: boolean;
   lastSeen?: string;
 }

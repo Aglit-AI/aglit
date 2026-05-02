@@ -3,6 +3,7 @@ import { create } from 'zustand';
 
 import { getRuntimeAPI } from '../api/runtime-api';
 import { isRemoteWorkspaceAuthReady, setPublicChatSessionOwnerToken } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 
@@ -56,23 +57,14 @@ type RemoteSummaryLike = {
 };
 
 const isRemoteChatMode = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const chatMode = (window as any).__CHAT_MODE__;
-  return (
-    chatMode === 'public' ||
-    chatMode === 'user' ||
-    window.location.pathname.includes('/remote-access/')
-  );
+  return typeof window !== 'undefined' && getRemoteRuntime().enabled;
 };
 
 const hasUsableRemoteWorkspaceAuth = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  const pathname = window.location.pathname || '';
-  if (!pathname.includes('/remote-access/workspaces')) {
+  if (!getRemoteRuntime().workspaceId) {
     return true;
   }
   return isRemoteWorkspaceAuthReady();
@@ -87,6 +79,18 @@ const isUnsupportedRemotePublicHistoryError = (error: unknown): boolean => {
     normalized.includes('remote public chat access is not enabled for this agent') ||
     normalized.includes('remote public chat access is not enabled')
   );
+};
+
+const shouldSuppressRemoteHistory = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const runtime = getRemoteRuntime();
+  if (!runtime.enabled) {
+    return false;
+  }
+  const pathname = window.location.pathname || '';
+  return !runtime.workspaceId && pathname.startsWith('/devices/');
 };
 
 const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary | null => {
@@ -196,6 +200,14 @@ const loadRecentConversationSummaries = async (
   lastScanTime: Date | null;
   hasMore: boolean;
 }> => {
+  if (shouldSuppressRemoteHistory()) {
+    return {
+      summaries: [],
+      totalCount: 0,
+      lastScanTime: null,
+      hasMore: false,
+    };
+  }
   const workspaceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
   if (workspaceId && !hasUsableRemoteWorkspaceAuth()) {
     return {
@@ -344,8 +356,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           };
         });
       } catch (error) {
-        const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
-        const isWorkspaceRemote = pathname.includes('/remote-access/workspaces');
+        const isWorkspaceRemote = Boolean(getRemoteRuntime().workspaceId);
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
           set(state => ({
             summaries: normalizedOffset > 0 ? state.summaries : [],
@@ -356,6 +367,15 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           return;
         }
         if (isWorkspaceRemote) {
+          set(state => ({
+            summaries: normalizedOffset > 0 ? state.summaries : [],
+            totalCount: normalizedOffset > 0 ? state.totalCount : 0,
+            hasMore: false,
+            loading: false,
+          }));
+          return;
+        }
+        if (shouldSuppressRemoteHistory()) {
           set(state => ({
             summaries: normalizedOffset > 0 ? state.summaries : [],
             totalCount: normalizedOffset > 0 ? state.totalCount : 0,

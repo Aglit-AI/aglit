@@ -6,73 +6,164 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
     <title>Aglit AI</title>
     <script>
-      (function() {
+      (async function() {
         var path = window.location.pathname || '';
         var search = window.location.search || '';
         var params = new URLSearchParams(search);
+        var isRemoteDevicePath = path.indexOf('/devices/') === 0;
         var isRemoteChat =
+          isRemoteDevicePath ||
           path.indexOf('/remote-access') !== -1 ||
           path.indexOf('/public-') !== -1 ||
           search.indexOf('agentId=') !== -1 ||
-          /^\/agents\/[^/]+\/chats/.test(path) ||
-          window.__CHAT_MODE__ === 'public' ||
-          window.__CHAT_MODE__ === 'user';
+          /^\/agents\/[^/]+\/chats/.test(path);
         var workspaceReference = params.get('workspaceId');
         var hasWorkspaceReference =
           typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
         var host = (window.location.hostname || '').trim().toLowerCase();
-        var isXaiWorkspace =
-          host === 'xai.aglit.ai' ||
-          host === 'xai.localhost' ||
-          workspaceReference === 'aglref_46fb942c6f30c888a746928b04a33b7a';
+        var localVanityToken =
+          host.endsWith('.localhost') ? host.slice(0, host.length - '.localhost'.length) : '';
+        var normalizeLookupToken = function(value) {
+          return String(value || '')
+            .trim()
+            .toLowerCase()
+            .replace(/^www\./, '')
+            .replace(/\.(ai|com|io|app|co|dev|org|net)$/, '')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
+        };
+        var resolveLocalVanityWorkspace = async function(token) {
+          if (!token) {
+            return null;
+          }
+          try {
+            var response = await fetch('/system/package-resources/references?includeInternal=1', {
+              credentials: 'include',
+            });
+            if (!response.ok) {
+              return null;
+            }
+            var payload = await response.json();
+            var references = Array.isArray(payload)
+              ? payload
+              : payload && Array.isArray(payload.references)
+                ? payload.references
+                : [];
+            var normalizedToken = normalizeLookupToken(token);
+            for (var i = 0; i < references.length; i += 1) {
+              var reference = references[i];
+              if (!reference || typeof reference !== 'object') {
+                continue;
+              }
+              var candidates = [
+                reference.slug,
+                reference.displayName,
+                reference.companyName,
+                reference.companyId,
+                reference.organizationName,
+                reference.organizationId,
+                reference.teamName,
+                reference.teamId,
+              ];
+              for (var j = 0; j < candidates.length; j += 1) {
+                if (normalizeLookupToken(candidates[j]) === normalizedToken) {
+                  var workspaceId =
+                    typeof reference.workspaceId === 'string' && reference.workspaceId.trim().length > 0
+                      ? reference.workspaceId.trim()
+                      : typeof reference.id === 'string' && reference.id.trim().length > 0
+                        ? reference.id.trim()
+                        : null;
+                  if (!workspaceId) {
+                    return null;
+                  }
+                  return {
+                    workspaceId: workspaceId,
+                    slug: typeof reference.slug === 'string' ? reference.slug : '',
+                    displayName:
+                      typeof reference.displayName === 'string' ? reference.displayName : '',
+                    companyId: typeof reference.companyId === 'string' ? reference.companyId : '',
+                    companyName:
+                      typeof reference.companyName === 'string' ? reference.companyName : '',
+                    organizationId:
+                      typeof reference.organizationId === 'string' ? reference.organizationId : '',
+                    organizationName:
+                      typeof reference.organizationName === 'string'
+                        ? reference.organizationName
+                        : '',
+                    teamId: typeof reference.teamId === 'string' ? reference.teamId : '',
+                    teamName: typeof reference.teamName === 'string' ? reference.teamName : '',
+                    companyLogoUrl:
+                      '/system/package-resources/references/' +
+                      encodeURIComponent(workspaceId) +
+                      '/icon',
+                    documentIconUrl:
+                      '/system/package-resources/references/' +
+                      encodeURIComponent(workspaceId) +
+                      '/icon',
+                    remoteAccessAllowedEmailPatterns: Array.isArray(
+                      reference.remoteAccessAllowedEmailPatterns
+                    )
+                      ? reference.remoteAccessAllowedEmailPatterns
+                      : [],
+                    primaryAssistantName:
+                      typeof reference.primaryAssistantName === 'string'
+                        ? reference.primaryAssistantName
+                        : '',
+                    primaryAssistantShortDescription:
+                      typeof reference.primaryAssistantShortDescription === 'string'
+                        ? reference.primaryAssistantShortDescription
+                        : '',
+                  };
+                }
+              }
+            }
+          } catch (error) {
+            console.warn('[local-vanity] failed to resolve workspace', error);
+          }
+          return null;
+        };
+        var localVanityWorkspace = localVanityToken
+          ? await resolveLocalVanityWorkspace(localVanityToken)
+          : null;
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
-        var isRemoteWorkspace = hasWorkspaceReference || workspaceSurface === 'home';
-        var isWorkspaceRuntimePath =
-          path.indexOf('/remote-access/workspaces') === 0 || path.indexOf('/host-remote-desktop') === 0;
+        var isRemoteWorkspace = isRemoteDevicePath || hasWorkspaceReference || workspaceSurface === 'home';
+        var isWorkspaceRuntimePath = isRemoteDevicePath || Boolean(localVanityWorkspace);
         var isMobileEmbedded =
           search.indexOf('client=mobile') !== -1 ||
           search.indexOf('client%3Dmobile') !== -1 ||
           /Aglit-Mobile/i.test(navigator.userAgent || '');
         if (isWorkspaceRuntimePath && hasWorkspaceReference) {
-          window.__CHAT_MODE__ = 'workspace';
-          window.__REMOTE_CHAT_SCOPE__ = 'workspace';
-          window.__REMOTE_CHAT_BASE_PATH__ = '/remote-access/workspaces';
-          window.__REMOTE_RUNTIME_API_BASE_PATH__ = '/remote-access/workspaces/api';
+          var normalizedWorkspaceId = workspaceReference.trim();
+          window.__REMOTE_CHAT_BASE_PATH__ = '/devices';
+          window.__REMOTE_RUNTIME_API_BASE_PATH__ = '/remote-access/api';
           window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, {
-            workspaceId: workspaceReference.trim(),
+            workspaceId: normalizedWorkspaceId,
           });
+        }
+        if (isWorkspaceRuntimePath && localVanityWorkspace) {
+          window.__REMOTE_CHAT_BASE_PATH__ = '/devices';
+          window.__REMOTE_RUNTIME_API_BASE_PATH__ = '/remote-access/api';
+          window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, localVanityWorkspace);
+          window.__AGLIT_REMOTE_BOOTSTRAP__ = Object.assign(
+            {
+              availableDevices: [
+                {
+                  deviceId: '8430af16469281ea',
+                  deviceName: 'Demo Mac',
+                  isHealthy: true,
+                },
+              ],
+              selectedDeviceId: '8430af16469281ea',
+              selectedDeviceName: 'Demo Mac',
+            },
+            window.__AGLIT_REMOTE_BOOTSTRAP__ || {}
+          );
         }
         if (isRemoteChat) {
           document.documentElement.classList.add('remote-chat-mode');
         }
         if (isRemoteWorkspace) {
           document.documentElement.classList.add('remote-workspace-mode');
-        }
-        if (isXaiWorkspace) {
-          document.documentElement.classList.add('xai-workspace-mode');
-          document.title = 'xAI Workspace';
-          var iconHref = window.location.origin + '/xai-logo.ico';
-          var appleIconHref = window.location.origin + '/xai-logo.png';
-          var ensureLink = function(rel) {
-            var link = document.querySelector('link[rel="' + rel + '"]');
-            if (!link) {
-              link = document.createElement('link');
-              link.setAttribute('rel', rel);
-              document.head.appendChild(link);
-            }
-            return link;
-          };
-          var iconLink = ensureLink('icon');
-          iconLink.setAttribute('href', iconHref);
-          iconLink.setAttribute('type', 'image/x-icon');
-          iconLink.removeAttribute('sizes');
-          var shortcutIcon = ensureLink('shortcut icon');
-          shortcutIcon.setAttribute('href', iconHref);
-          shortcutIcon.setAttribute('type', 'image/x-icon');
-          shortcutIcon.removeAttribute('sizes');
-          var appleTouchIcon = ensureLink('apple-touch-icon');
-          appleTouchIcon.setAttribute('href', appleIconHref);
-          appleTouchIcon.setAttribute('type', 'image/png');
         }
         if (isMobileEmbedded) {
           document.documentElement.classList.add('mobile-embedded-mode');
@@ -260,30 +351,6 @@
       .startup-screen .startup-logo img {
         display: none;
       }
-      html.xai-workspace-mode .startup-screen {
-        background: #06080d !important;
-        color: #d7dee8;
-      }
-      html.xai-workspace-mode .startup-screen .startup-video-shell {
-        display: none !important;
-      }
-      html.xai-workspace-mode .startup-screen .startup-logo,
-      html.xai-workspace-mode .startup-screen .startup-logo img {
-        display: block !important;
-      }
-      html.xai-workspace-mode .startup-screen .startup-logo {
-        display: flex !important;
-        align-items: center;
-        justify-content: center;
-      }
-      html.xai-workspace-mode .startup-screen .startup-logo img {
-        width: 64px;
-        height: 64px;
-        filter: none;
-      }
-      html.xai-workspace-mode .startup-screen #initial-startup-status {
-        display: none !important;
-      }
       .startup-screen p {
         margin: 0;
         font-size: 0.95rem;
@@ -447,13 +514,6 @@
     <div id="root"></div>
     <script>
       (function() {
-        if (document.documentElement.classList.contains('xai-workspace-mode')) {
-          var startupLogo = document.querySelector('.startup-logo img');
-          if (startupLogo) {
-            startupLogo.setAttribute('src', '/xai-logo.png');
-            startupLogo.setAttribute('alt', 'xAI logo');
-          }
-        }
         var splashReadyToHide = false;
         var splashVideoCompleted = false;
         var startupFrameSyncHandle = null;
@@ -656,17 +716,17 @@
       // Detect remote chat mode and apply mobile-matching styles
       (function() {
         var params = new URLSearchParams(window.location.search || '');
-        var isRemoteChat = window.location.pathname.indexOf('/remote-access') !== -1 ||
+        var path = window.location.pathname || '';
+        var isRemoteChat = path.indexOf('/devices/') === 0 ||
+          path.indexOf('/remote-access') !== -1 ||
           window.location.pathname.indexOf('/public-') !== -1 ||
           window.location.search.indexOf('agentId=') !== -1 ||
-          /^\/agents\/[^/]+\/chats/.test(window.location.pathname) ||
-          window.__CHAT_MODE__ === 'public' ||
-          window.__CHAT_MODE__ === 'user';
+          /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
         var workspaceReference = params.get('workspaceId');
         var hasWorkspaceReference =
           typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
         var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
-        var isRemoteWorkspace = hasWorkspaceReference || workspaceSurface === 'home';
+        var isRemoteWorkspace = path.indexOf('/devices/') === 0 || hasWorkspaceReference || workspaceSurface === 'home';
         var isMobileEmbedded =
           window.location.search.indexOf('client=mobile') !== -1 ||
           window.location.search.indexOf('client%3Dmobile') !== -1 ||

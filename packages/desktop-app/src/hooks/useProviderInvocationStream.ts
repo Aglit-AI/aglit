@@ -4,6 +4,7 @@ import {
   isRemoteUserChat,
   isRemoteWorkspacePagePath,
 } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import {
   decryptPayload,
   encryptPayload,
@@ -163,9 +164,8 @@ export async function streamProviderInvocation(
     const isUserRemote = isRemoteUserChat();
     const publicAuthSessionId = getPublicChatAuthSessionId();
     const isWorkspaceScopedPublicRemote =
-      typeof window !== 'undefined' &&
-      (((window as any).__REMOTE_CHAT_SCOPE__ as string | undefined) === 'workspace' ||
-        isRemoteWorkspacePagePath(window.location.pathname));
+      Boolean(getRemoteRuntime().workspaceId) ||
+      (typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname));
 
     // Encrypt request body for remote sessions (required by server middleware)
     if (

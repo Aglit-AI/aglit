@@ -685,7 +685,7 @@ class SSESubscriptionManager {
       return;
     }
 
-    if (runtimeAPI.getContext() === 'public-remote') {
+    if (runtimeAPI.isSharedRemoteContext()) {
       // Public/workspace remote surfaces do not expose active-chats global SSE.
       this.updateConnectionState('disconnected');
       return;

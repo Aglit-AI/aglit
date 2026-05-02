@@ -13,9 +13,8 @@ import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit
 
 import { getRuntimeAPI } from '../api/runtime-api';
 import { typedApi } from '../api/desktop-api';
-import { isRemotePublicChatPagePath, isRemoteWorkspacePagePath } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { maybeRecoverMacOSPermissionFromToolError } from '../utils/desktopPermissionRecovery';
-import { shouldUseRootAgentForRemoteUiBootstrap } from './useToolsApiRemoteBootstrap';
 
 // =============================================================================
 // Tool Execution Types
@@ -32,6 +31,22 @@ export interface ToolExecutionResult<T = unknown> {
   deferred?: boolean;
   raw?: unknown;
 }
+
+const normalizeExecutionAgentId = (value: string | null | undefined): string | null => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed === 'root-agent') {
+    return trimmed;
+  }
+  const scopedMatch = /^ws_[a-z0-9_]+-(.+)$/i.exec(trimmed);
+  if (scopedMatch?.[1]) {
+    const normalized = scopedMatch[1].trim();
+    return normalized || null;
+  }
+  return trimmed;
+};
 
 const DEFERRED_TOOL_TIMEOUT_PATTERN =
   /did not finish within \d+s and is still running in the background/i;
@@ -208,53 +223,15 @@ export async function executeTool<
   const isRemoteChatMode =
     typeof window !== 'undefined' &&
     (() => {
-      const chatMode = (window as any).__CHAT_MODE__;
-      const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
-      const pathname =
-        typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-      const hasRemoteModeHint =
-        chatMode === 'public' ||
-        chatMode === 'workspace' ||
-        chatMode === 'user' ||
-        remoteScope === 'public' ||
-        remoteScope === 'workspace' ||
-        remoteScope === 'user';
-      const hasRemoteRoute =
-        pathname.startsWith('/remote-access/') ||
-        isRemotePublicChatPagePath(pathname) ||
-        isRemoteWorkspacePagePath(pathname);
+      const runtime = getRemoteRuntime();
       const hasRemoteBaseHint =
         typeof (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ === 'string' ||
         typeof (window as any).__REMOTE_CHAT_BASE_PATH__ === 'string';
-      return hasRemoteModeHint && (hasRemoteRoute || hasRemoteBaseHint);
+      return runtime.enabled || hasRemoteBaseHint;
     })();
-  const resolvedAgentId =
-    typeof window !== 'undefined'
-      ? (() => {
-          const explicitAgentId =
-            typeof (window as any).__AGENT_ID__ === 'string'
-              ? ((window as any).__AGENT_ID__ as string).trim()
-              : '';
-          if (explicitAgentId) {
-            return explicitAgentId;
-          }
-          const workspacePrimaryAssistantAgentId =
-            typeof (window as any).__AGLIT_ACCESS__?.primaryAssistantAgentId === 'string'
-              ? ((window as any).__AGLIT_ACCESS__.primaryAssistantAgentId as string).trim()
-              : '';
-          return workspacePrimaryAssistantAgentId || null;
-        })()
-      : null;
-
-  // For remote chat: ALWAYS use server-resolved agent ID (prevents injection attacks)
-  // For desktop: default to root-agent (custom agents don't have system tools)
-  // Note: providedAgentId is intentionally ignored in remote mode for security
-  const agentId =
-    isRemoteChatMode && shouldUseRootAgentForRemoteUiBootstrap(toolName)
-      ? 'root-agent'
-      : isRemoteChatMode && resolvedAgentId
-        ? resolvedAgentId
-        : _providedAgentId?.trim() || 'root-agent';
+  // In remote chat, use the current session/workspace agent when provided so
+  // session-scoped tool execution and stream state stay aligned with the chat.
+  const agentId = normalizeExecutionAgentId(_providedAgentId) || 'root-agent';
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 

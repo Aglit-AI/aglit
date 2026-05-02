@@ -67,8 +67,7 @@ const requestMobileMicrophonePermission = async (): Promise<boolean> => {
 
 const syncServerEncryptionKey = async (): Promise<boolean> => {
   try {
-    const context = runtimeAPI.getContext();
-    if (context !== 'user-remote') {
+    if (!runtimeAPI.isUserRemoteContext()) {
       return true;
     }
 
@@ -924,11 +923,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           case 'error':
             if ((msg as { code?: string }).code === 'e2e_decrypt_failed') {
-              const context = runtimeAPI.getContext();
-              if (
-                typeof window !== 'undefined' &&
-                (context === 'user-remote' || context === 'public-remote')
-              ) {
+              if (typeof window !== 'undefined' && runtimeAPI.isRemote()) {
                 window.dispatchEvent(
                   new CustomEvent('remoteSessionAuthRequired', {
                     detail: { source: 'audio-recorder', reason: 'e2e_decrypt_failed' },
@@ -952,17 +947,14 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
   // Get WebSocket URL based on context
   const getWebSocketUrl = useCallback(async (): Promise<string> => {
-    const context = runtimeAPI.getContext();
-
     // Build the WebSocket path based on context
     const wsPath = '/voice/ws';
 
-    // Use runtimeAPI.getStreamUrl() which handles all contexts properly
-    // (including public-remote where getActiveSessionsStreamUrl() would throw)
+    // Use runtimeAPI.getStreamUrl() which handles remote/local routing properly.
     const httpUrl = runtimeAPI.getStreamUrl(wsPath);
     const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
     const baseUrl = new URL(httpUrl, baseOrigin);
-    if (context === 'user-remote' || context === 'public-remote') {
+    if (runtimeAPI.isRemote()) {
       // Add agentId for routing
       if (agentId) {
         baseUrl.searchParams.set('agentId', agentId);
@@ -985,7 +977,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         baseUrl.searchParams.set('e2e', '1');
       }
 
-      if (context === 'user-remote') {
+      if (runtimeAPI.isUserRemoteContext()) {
         const clientInstanceId = getRemoteSessionClientId();
         if (clientInstanceId) {
           baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
@@ -994,7 +986,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     }
 
     const unsignedUrl = baseUrl.toString();
-    const signedUrl = context === 'user-remote' ? await signUrl(unsignedUrl) : unsignedUrl;
+    const signedUrl = runtimeAPI.isUserRemoteContext() ? await signUrl(unsignedUrl) : unsignedUrl;
     return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
   }, [agentId]);
 
@@ -1036,9 +1028,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       log('Connecting WebSocket...');
 
       // Check if E2E encryption is available for remote contexts
-      const context = runtimeAPI.getContext();
-      if (context === 'user-remote' || context === 'public-remote') {
-        if (context === 'user-remote') {
+      if (runtimeAPI.isRemote()) {
+        if (runtimeAPI.isUserRemoteContext()) {
           const syncSuccess = await syncServerEncryptionKey();
           if (!syncSuccess) {
             if (typeof window !== 'undefined') {
@@ -1158,11 +1149,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         setIsWebSocketConnected(false);
 
         if (event.code === 4402) {
-          const context = runtimeAPI.getContext();
-          if (
-            typeof window !== 'undefined' &&
-            (context === 'user-remote' || context === 'public-remote')
-          ) {
+          if (typeof window !== 'undefined' && runtimeAPI.isRemote()) {
             window.dispatchEvent(
               new CustomEvent('remoteSessionAuthRequired', {
                 detail: { source: 'audio-recorder', reason: 'e2e_decrypt_failed' },

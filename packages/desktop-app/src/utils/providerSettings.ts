@@ -35,7 +35,7 @@ type ProviderSettings = ProviderModelSettings & {
   voiceBasedApprovalsEnabled?: boolean;
 };
 
-const DEFAULT_PROVIDER: Provider = 'codex';
+const DEFAULT_PROVIDER: Provider = 'aglit';
 export const DEFAULT_MODEL_SELECTION = PROVIDER_DEFAULT_MODEL_SELECTION;
 
 export function getDefaultModelForProvider(provider?: Provider | null): string | undefined {
@@ -125,7 +125,7 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
 
 export async function fetchProviderSettings(): Promise<ProviderSettings> {
   const runtime = getRemoteRuntime();
-  if (runtime.enabled && !runtime.capabilities.canReadUserSettings) {
+  if (runtime.enabled && !runtime.authReady) {
     return buildDefaultProviderSettings();
   }
 

@@ -11,6 +11,7 @@ interface AglitPageHeaderProps {
   refreshingWorkspaces?: boolean;
   canShowWorkspaceSelector?: boolean;
   showWorkspaceSelector?: boolean;
+  showSingleWorkspaceSelection?: boolean;
   showIcon?: boolean;
   iconSrc?: string;
   whiteIcon?: boolean;
@@ -34,6 +35,7 @@ export function AglitPageHeader({
   refreshingWorkspaces = false,
   canShowWorkspaceSelector,
   showWorkspaceSelector = true,
+  showSingleWorkspaceSelection = false,
   showIcon = true,
   iconSrc = '/logo-icon.png',
   whiteIcon = false,
@@ -78,6 +80,7 @@ export function AglitPageHeader({
             onChange={onSelectWorkspace}
             onRefresh={onRefreshWorkspaces}
             refreshing={refreshingWorkspaces}
+            showSingleSelection={showSingleWorkspaceSelection}
           />
         </div>
       ) : null}
@@ -137,6 +140,7 @@ export function AglitPageHeader({
           onChange={onSelectWorkspace}
           onRefresh={onRefreshWorkspaces}
           refreshing={refreshingWorkspaces}
+          showSingleSelection={showSingleWorkspaceSelection}
         />
       ) : null}
     </div>

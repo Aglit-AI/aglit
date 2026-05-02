@@ -4206,7 +4206,8 @@ export const en = {
       companyDevices: {
         title: 'Company Devices',
         consoleTitle: 'Admin Console',
-        enterpriseDescription: 'Company Devices is available to allow-listed company accounts only.',
+        enterpriseDescription:
+          'Company Devices is available to allow-listed company accounts only.',
         enterpriseBody:
           'This page is shown when your account is allowed by the backend company allow-list. Shared-device changes remain restricted to the company, organization, and team scopes you administer.',
         loadingDescription: 'Loading the scopes and shared devices you can manage.',
@@ -4214,8 +4215,7 @@ export const en = {
           'Only company, organization, or team admins can manage shared-device overrides.',
         restrictedBody:
           'This page is restricted because it can publish another computer hash into a shared company, organization, or team scope.',
-        pageDescription:
-          'Managing {{scopeCount}} scopes across {{companyCount}} companies.',
+        pageDescription: 'Managing {{scopeCount}} scopes across {{companyCount}} companies.',
         searchPlaceholder: 'Search shared devices across scopes',
         emptyStateTitle: 'No shared devices yet',
         emptyStateDescriptionManaged:
@@ -4225,11 +4225,9 @@ export const en = {
         emptyStateDescriptionNoScopes:
           'No manageable company, organization, or team scopes were found for this account.',
         noResultsTitle: 'No matching devices',
-        noResultsDescription:
-          'Try another device id, owner email, registration email, or scope.',
+        noResultsDescription: 'Try another device id, owner email, registration email, or scope.',
         selectDeviceTitle: 'Select a shared device',
-        selectDeviceDescription:
-          'Choose a device override to inspect details or revoke the share.',
+        selectDeviceDescription: 'Choose a device override to inspect details or revoke the share.',
         sharedDeviceFallback: 'Shared device',
         sharedDeviceDescription: 'Shared device override',
         all: 'All',
@@ -4288,8 +4286,7 @@ export const en = {
         sharedOverrideDescription:
           'This is the exact shared-device registration stored for this scope.',
         timelineTitle: 'Timeline',
-        timelineDescription:
-          'When this override was registered and when it was last seen.',
+        timelineDescription: 'When this override was registered and when it was last seen.',
         overviewDetails: 'Override details',
         scope: 'Scope',
         company: 'Company',
@@ -6062,7 +6059,7 @@ export const en = {
           downloadWindows: 'Download for Windows',
         },
         legal: {
-          prefix: 'By downloading, you agree to our',
+          prefix: 'By using this site, you agree to our',
           terms: 'Terms of Service',
           privacy: 'Privacy Policy',
           suffix: 'and consent to analytics tracking.',
@@ -6073,9 +6070,9 @@ export const en = {
           dataControl: 'Your accounts and data stay under your control.',
         },
         heroProofPoints: {
-          freeForPersonalUse: 'Free for personal use',
-          noCreditCardRequired: 'No credit card required',
-          localFirstControl: 'Local-first control',
+          custodialManagedDevices: 'Custodial management of customer-owned devices',
+          secureApprovedAccess: 'Secure remote access for approved users',
+          deviceRetrievalFee: 'Device retrieval available for an additional fee',
         },
         showcase: {
           controlTerminal: {
@@ -6163,11 +6160,11 @@ export const en = {
           lastUpdated: 'Last Updated: {{date}}',
           title: 'Terms of Service',
           subtitle:
-            'By using Aglit AI you agree to these terms, which are designed to set expectations and protect the safety of your systems when working with powerful AI agents.',
+            'By accessing or using Aglit AI, including our managed device services, you agree to these terms, which are designed to set expectations and protect the safety of your systems when working with powerful AI agents.',
           sections: {
             acceptance: {
               title: '1. Acceptance of Terms',
-              body: 'By downloading, installing, or using Aglit AI you agree to be bound by these Terms of Service. If you do not agree, you must not use the software.',
+              body: 'By accessing, downloading, installing, or using Aglit AI, including any managed services we provide for customer-owned devices, you agree to be bound by these Terms of Service. If you do not agree, you must not use the site, software, or managed service.',
             },
             criticalWarnings: {
               title: 'Critical Warnings',
@@ -6250,12 +6247,12 @@ export const en = {
           lastUpdated: 'Last Updated: {{date}}',
           title: 'Privacy Policy',
           subtitle:
-            'We are committed to safeguarding your information while delivering a powerful AI agent experience. This policy explains what we collect, how it is used, and the choices you have.',
+            'We are committed to safeguarding your information while delivering Aglit AI software and managed device services. This policy explains what we collect, how it is used, and the choices you have.',
           sections: {
             collect: {
               title: '1. Information We Collect',
               intro:
-                'We collect the minimum data necessary to operate and continually improve Aglit AI:',
+                'We collect the data necessary to operate, secure, support, and improve Aglit AI, including managed services provided on customer-owned devices:',
               items: {
                 usageData: 'Usage data and interactions with AI agents',
                 systemInfo: 'System information and performance metrics',
@@ -6304,11 +6301,11 @@ export const en = {
               websiteLabel: 'Website:',
               websiteBody:
                 'Analytics is disabled by default on our website. We only enable tracking after you explicitly opt in via our cookie consent dialog in compliance with GDPR.',
-              desktopLabel: 'Desktop App:',
+              desktopLabel: 'Desktop App & Managed Device Software:',
               desktopBody:
-                'By downloading and installing the Aglit AI desktop application, you consent to analytics tracking as stated in the download notice. The desktop app collects usage analytics to help us improve the product.',
+                'If you download and install the Aglit AI desktop application, or if we operate Aglit AI software as part of a managed service for a customer-owned device, we may collect usage analytics and diagnostic information to operate, secure, support, and improve the product.',
               preferencesBody:
-                "You can change your website preference at any time by clearing your browser's local storage. For the desktop app, you can disable analytics in the application settings or contact us.",
+                "You can change your website preference at any time by clearing your browser's local storage. For the desktop app or managed device deployments, you can disable analytics where settings permit or contact us to discuss available controls.",
             },
             rights: {
               title: '5. Your Choices & Rights',

@@ -11,6 +11,7 @@ import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
+import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import {
@@ -492,11 +493,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       return null;
     }
 
-    const chatMode = (window as any).__CHAT_MODE__;
-    const isRemoteSurface =
-      chatMode === 'public' ||
-      chatMode === 'user' ||
-      window.location.pathname.includes('/remote-access');
+    const isRemoteSurface = getRemoteRuntime().enabled;
     if (!isRemoteSurface) {
       return null;
     }
@@ -714,6 +711,10 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
       missingWorkspaceAgentsRefreshRef.current = null;
       return;
     }
+    if (isScopedRemoteWorkspace) {
+      missingWorkspaceAgentsRefreshRef.current = null;
+      return;
+    }
     if (scopedAgents.length > 0) {
       missingWorkspaceAgentsRefreshRef.current = null;
       return;
@@ -725,7 +726,13 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     void refreshAgents().catch(error => {
       console.warn('[DashboardPage] Failed to refresh missing workspace agents:', error);
     });
-  }, [refreshAgents, scopedAgents.length, selectedWorkspace.id, selectedWorkspace.kind]);
+  }, [
+    isScopedRemoteWorkspace,
+    refreshAgents,
+    scopedAgents.length,
+    selectedWorkspace.id,
+    selectedWorkspace.kind,
+  ]);
 
   useEffect(() => {
     if (isRemoteScopedLocation() || selectedWorkspace.kind !== 'default') {
@@ -1132,8 +1139,11 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   ]);
 
   useEffect(() => {
+    if (isScopedRemoteWorkspace) {
+      return;
+    }
     void refreshAgents();
-  }, [refreshAgents, selectedWorkspace.workspaceId]);
+  }, [isScopedRemoteWorkspace, refreshAgents, selectedWorkspace.workspaceId]);
 
   useEffect(() => {
     // Defer the provider fetch to not block initial render
@@ -1596,7 +1606,9 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
             </div>
           ) : null}
 
-          <HomeAglitWidgetsRow scopeFilter={homeWidgetScopeFilter} />
+          {!isScopedRemoteWorkspace ? (
+            <HomeAglitWidgetsRow scopeFilter={homeWidgetScopeFilter} />
+          ) : null}
 
           {homeTaskEntries.length > 0 && (
             <section className="mb-3 sm:mb-4">

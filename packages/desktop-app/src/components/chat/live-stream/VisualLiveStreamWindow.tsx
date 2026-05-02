@@ -23,7 +23,7 @@ import type {
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
-import { Keyboard, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
@@ -367,6 +367,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   );
 
   const isPreview = variant === 'preview';
+  const hideWindowChrome = !isPreview && streamType === 'desktop';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   // In borderless mode, use a smaller fixed height with no header/footer overhead
@@ -429,11 +430,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, []);
 
   const [zoom, setZoom] = useState(1);
-  const [showTypePanel, setShowTypePanel] = useState(false);
-  const [typeInput, setTypeInput] = useState('');
-  const [pendingModifier, setPendingModifier] = useState<string | null>(null);
   const zoomRef = useRef(1);
-  const typeInputRef = useRef<HTMLInputElement | null>(null);
   const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
   const suppressNextClickRef = useRef(false);
 
@@ -877,6 +874,16 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const hasContent = frameSrc != null && !displayedFrameFailed;
   const hasAnnotations = annotations && annotations.length > 0;
   const hasOnlyEmptyVisualFrames = rawVisualFrameCount > 0 && visualFrames.length === 0;
+  const renderSurfaceWidth =
+    currentFrame?.captureWidth ??
+    (frameImageNaturalSize.width > 0 ? frameImageNaturalSize.width : null);
+  const renderSurfaceHeight =
+    currentFrame?.captureHeight ??
+    (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : null);
+  const renderSurfaceAspectRatio =
+    renderSurfaceWidth && renderSurfaceHeight && renderSurfaceWidth > 0 && renderSurfaceHeight > 0
+      ? `${renderSurfaceWidth} / ${renderSurfaceHeight}`
+      : undefined;
 
   useEffect(() => {
     if (!isRemoteUserChat() || !sessionId || !agentId || !streamId || status !== 'running') {
@@ -1502,102 +1509,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     [isInteractive, interaction, onKeyEvent, platformModifierKeys]
   );
 
-  const handleTypeSubmit = useCallback(() => {
-    const value = typeInput;
-    if (!value || !interaction.isReady) {
-      return;
-    }
-    if (pendingModifier) {
-      if (value.length === 1) {
-        void interaction.key({
-          key: value,
-          reason: 'User type from live stream key panel',
-          modifiers: {
-            command: pendingModifier === 'command' || undefined,
-            option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
-            control: pendingModifier === 'control' || undefined,
-            shift: pendingModifier === 'shift' || undefined,
-          },
-        });
-      } else {
-        void interaction.type({
-          text: value,
-          reason: `User type from live stream key panel (${pendingModifier})`,
-        });
-      }
-      setTypeInput('');
-      setPendingModifier(null);
-      window.setTimeout(() => {
-        typeInputRef.current?.focus();
-      }, 0);
-      return;
-    }
-    void interaction.type({
-      text: value,
-      reason: 'User type from live stream key panel',
-    });
-    setTypeInput('');
-    window.setTimeout(() => {
-      typeInputRef.current?.focus();
-    }, 0);
-  }, [interaction, pendingModifier, typeInput]);
-
-  const handleReturnKeySubmit = useCallback(() => {
-    if (!interaction.isReady) {
-      return;
-    }
-
-    void interaction.key({
-      key: 'enter',
-      reason: 'User return key from live stream key panel',
-      modifiers: {
-        command: pendingModifier === 'command' || undefined,
-        option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
-        control: pendingModifier === 'control' || undefined,
-        shift: pendingModifier === 'shift' || undefined,
-      },
-    });
-    setPendingModifier(null);
-    window.setTimeout(() => {
-      typeInputRef.current?.focus();
-    }, 0);
-  }, [interaction, pendingModifier]);
-
-  useEffect(() => {
-    if (!showTypePanel) {
-      return;
-    }
-    const focusTimer = window.setTimeout(() => {
-      typeInputRef.current?.focus();
-      typeInputRef.current?.select();
-    }, 0);
-    return () => {
-      window.clearTimeout(focusTimer);
-    };
-  }, [showTypePanel]);
-
-  const handleFixedKey = useCallback(
-    (key: string) => {
-      if (!interaction.isReady) return;
-      if (['command', 'control', 'option', 'alt', 'shift', 'fn'].includes(key)) {
-        setPendingModifier(key);
-        return;
-      }
-      void interaction.key({
-        key,
-        reason: 'User fixed key from live stream key panel',
-        modifiers: {
-          command: pendingModifier === 'command' || undefined,
-          option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
-          control: pendingModifier === 'control' || undefined,
-          shift: pendingModifier === 'shift' || undefined,
-        },
-      });
-      setPendingModifier(null);
-    },
-    [interaction, pendingModifier]
-  );
-
   // Focus the interactive container when entering interact mode
   useEffect(() => {
     if (isInteractive && interactiveContainerRef.current) {
@@ -1765,119 +1676,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Determine if focus button should be shown
   // Only show for app streams (not desktop/display-level streams)
   const canFocusWindow = Boolean(appId && sessionId && agentId);
-  const keyPanelRows = useMemo(() => {
-    const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
-    return fixedDesktopModifierKeyRows(platform);
-  }, []);
-  const modifierPanelRows = useMemo(
-    () => keyPanelRows.filter(item => item.key !== 'escape'),
-    [keyPanelRows]
-  );
-  const pendingModifierLabel = useMemo(() => {
-    if (!pendingModifier) return null;
-    return keyPanelRows.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
-  }, [keyPanelRows, pendingModifier]);
-  const sendPreviewLabel = useMemo(() => {
-    if (!pendingModifierLabel) return t('common.action.send');
-    return t('liveStream.visualWindow.sendWithModifier', {
-      modifier: pendingModifierLabel,
-      text: typeInput || '...',
-    });
-  }, [pendingModifierLabel, t, typeInput]);
-  const keyboardActionControl =
-    !isPreview && isInteractive ? (
-      <div className="relative flex items-center gap-1">
-        <button
-          onClick={() => setShowTypePanel(value => !value)}
-          className="stream-window-icon-button-plain rounded p-1 text-xs font-semibold"
-          title={t('liveStream.visualWindow.typeAndKeysTitle')}
-        >
-          <Keyboard className="h-4 w-4" />
-        </button>
-        {showTypePanel ? (
-          <div className="stream-window-panel absolute left-0 top-8 z-40 w-[24rem] rounded-lg p-2 shadow-2xl">
-            <div className="mb-2 grid grid-cols-[repeat(16,minmax(0,1fr))] gap-1">
-              <button
-                onClick={() => handleFixedKey('escape')}
-                className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[9px]"
-              >
-                Esc
-              </button>
-              {FUNCTION_KEYS.map(fnKey => (
-                <button
-                  key={fnKey}
-                  onClick={() => handleFixedKey(fnKey.toLowerCase())}
-                  className="stream-window-control-button rounded px-1 py-1 text-[9px]"
-                >
-                  {fnKey}
-                </button>
-              ))}
-              <button
-                onClick={() => handleFixedKey('delete')}
-                className="stream-window-control-button col-span-2 rounded px-2 py-1 text-[9px]"
-              >
-                Del
-              </button>
-            </div>
-            <div className="flex gap-2">
-              {pendingModifierLabel ? (
-                <span className="stream-window-panel inline-flex items-center rounded px-2 py-1 text-[11px]">
-                  {pendingModifierLabel}+
-                </span>
-              ) : null}
-              <input
-                ref={typeInputRef}
-                value={typeInput}
-                onChange={e => setTypeInput(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleTypeSubmit();
-                  }
-                }}
-                placeholder={
-                  pendingModifierLabel
-                    ? t('liveStream.visualWindow.typeWithModifierPlaceholder', {
-                        modifier: pendingModifierLabel,
-                      })
-                    : t('liveStream.visualWindow.typeTextPlaceholder')
-                }
-                className="aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-xs text-slate-100 outline-none"
-              />
-              <button
-                onClick={handleTypeSubmit}
-                className="stream-window-control-button rounded px-2 py-1 text-xs"
-              >
-                {sendPreviewLabel}
-              </button>
-              <button
-                onClick={handleReturnKeySubmit}
-                className="stream-window-control-button rounded px-2 py-1 text-xs"
-              >
-                Return
-              </button>
-            </div>
-            <div className="mt-2 grid grid-cols-5 gap-1">
-              {modifierPanelRows.map(item => (
-                <button
-                  key={item.key}
-                  onClick={() => handleFixedKey(item.key)}
-                  className={`rounded border px-2 py-1 text-[11px] ${
-                    pendingModifier === item.key
-                      ? 'stream-window-panel'
-                      : 'stream-window-control-button'
-                  }`}
-                  title={item.key}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-      </div>
-    ) : undefined;
-  const headerRightContent = keyboardActionControl;
+  const headerRightContent = undefined;
 
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
@@ -2016,7 +1815,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       }}
     >
       {/* Header - hidden in borderless mode */}
-      {!borderless && (
+      {!borderless && !hideWindowChrome && (
         <LiveStreamWindowHeader
           title={title}
           browserProfileId={browserProfileId}
@@ -2037,7 +1836,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       {/* Visual content body */}
       <div
         ref={interactiveContainerRef}
-        className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[420px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={{
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive ? { touchAction: 'none' as const } : {}),
@@ -2061,13 +1860,35 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         {hasContent ? (
           <>
             {/* Main image display */}
-            <div className="relative flex h-full w-full items-center justify-center p-2">
+            <div className="relative flex h-full w-full items-center justify-center p-0">
+              {hideWindowChrome && !displayedFrameFailed && frameSrc ? (
+                <div className="absolute inset-0 overflow-hidden">
+                  <SecureImage
+                    src={frameSrc}
+                    assetId={displayedFramePath ?? undefined}
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl"
+                    draggable={false}
+                  />
+                </div>
+              ) : null}
               <div
                 ref={mediaContainerRef}
-                className={`relative inline-flex max-h-full max-w-full items-center justify-center ${
+                className={`relative flex items-center justify-center ${
                   isInteractive ? 'cursor-crosshair' : ''
                 }`}
-                style={isInteractive ? { touchAction: 'none' as const } : undefined}
+                style={{
+                  ...(isInteractive ? { touchAction: 'none' as const } : null),
+                  ...(renderSurfaceAspectRatio
+                    ? {
+                        aspectRatio: renderSurfaceAspectRatio,
+                        width: '100%',
+                        maxWidth: '100%',
+                        maxHeight: '100%',
+                      }
+                    : { height: '100%', width: '100%' }),
+                }}
                 onClick={isInteractive ? handleClick : undefined}
                 onPointerDown={
                   isInteractive ? () => interactiveContainerRef.current?.focus() : undefined
@@ -2085,7 +1906,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   src={displayedFrameFailed ? undefined : frameSrc}
                   assetId={displayedFramePath ?? undefined}
                   alt={title}
-                  className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                  className="h-auto w-auto max-h-full max-w-full select-none object-contain transition-opacity duration-150"
                   style={
                     zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}
                   }
@@ -2379,7 +2200,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       )}
 
       {/* Footer with annotation - hidden in borderless mode */}
-      {!borderless && <LiveStreamWindowFooter text={footerText} variant={variant} />}
+      {!borderless && !hideWindowChrome && (
+        <LiveStreamWindowFooter text={footerText} variant={variant} />
+      )}
     </div>
   );
 });

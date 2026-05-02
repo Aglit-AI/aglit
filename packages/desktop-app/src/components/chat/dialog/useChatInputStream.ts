@@ -110,7 +110,7 @@ export const useChatInputStream = (
 
       const activeSessionId =
         sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
-      const isPublicRemoteContext = runtimeAPI.getContext() === 'public-remote';
+      const isPublicRemoteContext = runtimeAPI.isSharedRemoteContext();
       const awaitingUserMessage = activeSessionId
         ? awaitingUserMessageRef.current[activeSessionId] ||
           hiddenUntilUserMessageRef.current[activeSessionId]

@@ -558,7 +558,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   // Refresh setup status
   const refreshSetupStatus = useCallback(async () => {
     const runtime = getRemoteRuntime();
-    if (runtime.enabled && !runtime.capabilities.canReadSystemSettings) {
+    if (runtime.enabled && !runtime.authReady) {
       return;
     }
     try {
@@ -578,7 +578,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   // Fetch user settings on mount
   useEffect(() => {
     const runtime = getRemoteRuntime();
-    if (runtime.enabled && !runtime.capabilities.canReadSystemSettings) {
+    if (runtime.enabled && !runtime.authReady) {
       return;
     }
 

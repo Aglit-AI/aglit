@@ -4802,13 +4802,13 @@ const registerAppLevelIpcHandlers = () => {
         const width =
           typeof payload?.width === 'number' && Number.isFinite(payload.width) && payload.width > 0
             ? Math.round(payload.width)
-            : 1280;
+            : undefined;
         const height =
           typeof payload?.height === 'number' &&
           Number.isFinite(payload.height) &&
           payload.height > 0
             ? Math.round(payload.height)
-            : 720;
+            : undefined;
         const sessionId =
           typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
             ? payload.sessionId.trim()
@@ -4822,7 +4822,7 @@ const registerAppLevelIpcHandlers = () => {
               : 1;
           buffer = await windowRecordingService.captureDisplayScreenshotBuffer(displayId, {
             format: 'jpeg',
-            quality: 80,
+            quality: 90,
             width,
             height,
             sessionId,
@@ -4844,7 +4844,7 @@ const registerAppLevelIpcHandlers = () => {
             },
             {
               format: 'jpeg',
-              quality: 80,
+              quality: 90,
               width,
               height,
               sessionId,

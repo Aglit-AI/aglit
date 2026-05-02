@@ -3,6 +3,7 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatAuthSessionId } from '../../../config/api';
+import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_chatTools } from '../../../generated/tool-client';
 import {
   mergeSessionContext,
@@ -153,7 +154,7 @@ export const useSessionHistory = ({
 
     try {
       let olderChunk: SessionConversation | undefined;
-      if (getPublicChatAuthSessionId()) {
+      if (getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId) {
         const runtimeResult = await getRuntimeAPI().getChat(targetSessionId, targetAgentId, {
           includeMessages: shouldLoadMessages,
           includeToolExecutions: shouldLoadTools,

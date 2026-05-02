@@ -35,6 +35,18 @@ interface WorkspaceAccessState {
   clearActiveAccess: () => void;
 }
 
+const sanitizePersistedAccess = (access: ActiveWorkspaceAccess): ActiveWorkspaceAccess => {
+  const {
+    primaryAssistantAgentId: _primaryAssistantAgentId,
+    primaryAssistantName: _primaryAssistantName,
+    primaryAssistantShortDescription: _primaryAssistantShortDescription,
+    primaryAssistantExamplePhrases: _primaryAssistantExamplePhrases,
+    bootstrapResources: _bootstrapResources,
+    ...rest
+  } = access;
+  return rest;
+};
+
 const readInitialAccess = (): ActiveWorkspaceAccess | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -54,7 +66,11 @@ const readInitialAccess = (): ActiveWorkspaceAccess | null => {
     if (typeof parsed.slug !== 'string' || parsed.slug.trim().length === 0) {
       return null;
     }
-    return parsed;
+    const sanitized = sanitizePersistedAccess(parsed);
+    if (JSON.stringify(sanitized) !== JSON.stringify(parsed)) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
+    }
+    return sanitized;
   } catch {
     return null;
   }
@@ -69,7 +85,7 @@ const persistAccess = (access: ActiveWorkspaceAccess | null) => {
       window.localStorage.removeItem(STORAGE_KEY);
       return;
     }
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(access));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizePersistedAccess(access)));
   } catch {
     // Ignore storage failures.
   }

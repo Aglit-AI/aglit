@@ -1,45 +1,18 @@
-import { isRemoteWorkspacePagePath } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 
-/**
- * Get the remote chat mode scope prefix.
- * Returns the prefix for remote-access paths, or null if not in remote mode.
- */
-function getRemoteScopePrefix(): string | null {
-  if (typeof window === 'undefined') return null;
+function isRemoteAssetSurface(): boolean {
+  if (typeof window === 'undefined') return false;
 
   const pathname = window.location?.pathname || '';
-  if (pathname.startsWith('/chats')) {
-    return '/chats';
-  }
-  if (isRemoteWorkspacePagePath(pathname)) {
-    return '/workspaces';
-  }
-  if (pathname.startsWith('/remote-access/user')) {
-    return '/remote-access/user';
-  }
-
-  const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
-  if (remoteScope === 'workspace') {
-    return '/workspaces';
-  }
-
-  const chatMode = (window as any).__CHAT_MODE__;
-  if (chatMode === 'user') {
-    return '/remote-access/user';
-  }
-  if (chatMode === 'public') {
-    return '/chats';
-  }
-
-  return null;
+  return (
+    getRemoteRuntime().enabled || pathname.startsWith('/chats') || pathname.startsWith('/devices/')
+  );
 }
 
 export function getAssetPath(fileName: string): string {
-  const remotePrefix = getRemoteScopePrefix();
-
   // Bundled frontend assets should stay root-relative on remote surfaces so they can be served
   // directly from the public app origin/CDN instead of flowing through scoped API routes.
-  if (remotePrefix) {
+  if (isRemoteAssetSurface()) {
     if (!fileName) {
       return '/';
     }

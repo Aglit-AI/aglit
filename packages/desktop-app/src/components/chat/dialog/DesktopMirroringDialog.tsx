@@ -182,7 +182,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     <div
       className={`${
         useUniversalWindowedSizing ? 'absolute inset-0' : 'fixed inset-0'
-      } z-50 flex items-center justify-center bg-slate-950/78 backdrop-blur-[6px] pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pointer-events-auto`}
+      } z-50 flex items-center justify-center bg-slate-950/78 backdrop-blur-[6px] pointer-events-auto`}
       onClick={onClose}
       onMouseDown={onClose}
     >
@@ -190,9 +190,9 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         className={`relative w-full ${
           useUniversalWindowedSizing
             ? isPublicLayout
-              ? 'h-full max-h-[calc(100vh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem)] m-2 rounded-[28px]'
+              ? 'h-full max-h-full m-0 rounded-none'
               : 'h-full max-h-full m-0 rounded-none'
-            : 'w-[min(92vw,1040px)] h-[min(78vh,720px)] m-4'
+            : 'w-full h-full m-0'
         } pointer-events-auto`}
         onClick={event => event.stopPropagation()}
         onMouseDown={event => event.stopPropagation()}
@@ -219,7 +219,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               attachmentSessionId={attachmentSessionId ?? undefined}
               variant="full"
               onClose={onClose}
-              showControls={true}
+              showControls={false}
               className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
               onOpenStream={onOpenStream}
               availableVisualStreams={visualStreams}

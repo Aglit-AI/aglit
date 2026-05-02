@@ -507,8 +507,13 @@ export const MessageItem = memo(function MessageItem({
     (messageType === 'message' ||
       metadataMessageType === 'message' ||
       messageMetadata?.fromRespondToUserTool === true);
+  const isExplicitThought =
+    isAssistantMessage &&
+    (messageType === 'thought' ||
+      metadataMessageType === 'thought' ||
+      messageMetadata?.isReasoning === true);
   const suppressThinkingStyle = isAssistantMessage && isLatestAssistant && hasPendingRespondToUser;
-  const isThought = isAssistantMessage && !isFinalMessage && !suppressThinkingStyle;
+  const isThought = isExplicitThought && !isFinalMessage && !suppressThinkingStyle;
   const isActiveThinkingAssistant = Boolean(
     isThought && isLatestAssistant && isSessionActive && !wasSessionManuallyStopped
   );

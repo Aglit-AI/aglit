@@ -103,6 +103,14 @@ type LineChartLabelMode = 'axis' | 'tooltip';
 const syntheticWindowPointPattern = /^last_(\d+)([hd])_total$/i;
 const homeWidgetSnapshotCache = new Map<string, HomeWidgetItem[]>();
 
+const shouldUseLocalVanityDirectHomeWidgetsFetch = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+};
+
 const getHomeWidgetScopeCacheKey = (scopeFilter?: HomeWidgetsScopeFilter): string => {
   const kind = scopeFilter?.kind ?? 'all';
   const scopeId = typeof scopeFilter?.scopeId === 'string' ? scopeFilter.scopeId.trim() : '';
@@ -1165,12 +1173,24 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         if (scopedWorkspaceId) {
           searchParams.set('workspaceId', scopedWorkspaceId);
         }
-        const response = await typedApi.call<HomeWidgetsResponse>({
-          method: 'GET',
-          path: buildWorkspaceHomeWidgetsPath(
-            Object.fromEntries(searchParams.entries()) as Record<string, string>
-          ),
-        });
+        const requestPath = buildWorkspaceHomeWidgetsPath(
+          Object.fromEntries(searchParams.entries()) as Record<string, string>
+        );
+        const response = shouldUseLocalVanityDirectHomeWidgetsFetch()
+          ? await fetch(getDesktopLocalPackageResourceUrl(requestPath), {
+              method: 'GET',
+              credentials: 'include',
+              headers: { Accept: 'application/json' },
+            }).then(async result => {
+              if (!result.ok) {
+                throw new Error(t('home.widgets.loadError'));
+              }
+              return (await result.json()) as HomeWidgetsResponse;
+            })
+          : await typedApi.call<HomeWidgetsResponse>({
+              method: 'GET',
+              path: requestPath,
+            });
         if (!response?.success) {
           throw new Error(t('home.widgets.loadError'));
         }

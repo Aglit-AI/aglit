@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { runtimeAPI } from '../api/runtime-api';
-import { isRemoteWorkspacePagePath } from '../config/api';
+import { hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { executeTool } from './useToolsAPI';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
@@ -121,12 +121,7 @@ const isPublicWorkspaceLaunchContext = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  const remoteScope = (window as any).__REMOTE_CHAT_SCOPE__;
-  if (remoteScope === 'workspace') {
-    return true;
-  }
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  return isRemoteWorkspacePagePath(pathname) || pathname.startsWith('/remote-access/workspaces');
+  return hasRemoteWorkspaceContext();
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

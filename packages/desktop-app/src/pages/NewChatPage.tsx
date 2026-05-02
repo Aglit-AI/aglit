@@ -4,6 +4,7 @@ import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitC
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
+import { normalizePrimaryAssistantAgentId } from '@/components/aglit/aglitWorkspaceModel';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
@@ -18,6 +19,7 @@ import {
   getRemoteWorkspaceIdFromLocation,
   isRemoteWorkspacePagePath,
 } from '@/config/api';
+import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
@@ -101,6 +103,7 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import type { ApiAgent } from '../types/api';
 import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
@@ -127,34 +130,57 @@ type WorkspaceAssistantOption = {
   examplePhrases?: ExamplePhraseWithTags[];
 };
 
-const toWorkspaceAssistantExamplePhrases = (
-  phrases: readonly string[] | undefined
-): ExamplePhraseWithTags[] =>
-  Array.isArray(phrases)
-    ? phrases
-        .map(phrase => phrase.trim())
-        .filter(Boolean)
-        .map(phrase => ({ phrase }))
-    : [];
+const toWorkspaceAssistantExamplePhrases = (phrases: unknown): ExamplePhraseWithTags[] =>
+  normalizeExamplePhraseList(
+    (() => {
+      if (!Array.isArray(phrases)) {
+        return [];
+      }
+      const normalized: ExamplePhraseWithTags[] = [];
+      for (const entry of phrases) {
+        if (typeof entry === 'string') {
+          const phrase = entry.trim();
+          if (phrase) {
+            normalized.push({ phrase });
+          }
+          continue;
+        }
+        if (
+          entry &&
+          typeof entry === 'object' &&
+          'phrase' in entry &&
+          typeof (entry as { phrase?: unknown }).phrase === 'string'
+        ) {
+          const phrase = (entry as { phrase: string }).phrase.trim();
+          if (!phrase) {
+            continue;
+          }
+          const tags = Array.isArray((entry as { tags?: unknown }).tags)
+            ? ((entry as { tags?: unknown }).tags as unknown[]).filter(
+                (tag): tag is string => typeof tag === 'string' && tag.trim().length > 0
+              )
+            : undefined;
+          normalized.push({
+            phrase,
+            ...(tags && tags.length > 0 ? { tags } : {}),
+          });
+        }
+      }
+      return normalized;
+    })()
+  );
 
 const matchesPrimaryAssistantAgentId = (
   expectedAgentId: string,
   agent: Pick<WorkspaceAssistantOption, 'id'>
 ): boolean => {
-  const normalizedExpected = expectedAgentId.trim().toLowerCase();
+  const normalizedExpected = normalizePrimaryAssistantAgentId(expectedAgentId)?.toLowerCase();
   if (!normalizedExpected) {
     return false;
   }
 
-  const normalizedAgentId = agent.id?.trim().toLowerCase();
-  if (normalizedAgentId === normalizedExpected) {
-    return true;
-  }
-  return Boolean(
-    normalizedAgentId &&
-    normalizedAgentId.length > normalizedExpected.length + 1 &&
-    normalizedAgentId.endsWith(`_${normalizedExpected}`)
-  );
+  const normalizedAgentId = normalizePrimaryAssistantAgentId(agent.id)?.toLowerCase();
+  return normalizedAgentId === normalizedExpected;
 };
 
 const extractTaskPreviewMetadata = (
@@ -800,8 +826,7 @@ export const NewChatPage = React.memo(function NewChatPage({
     if (!isRemoteScopedLocation()) {
       return true;
     }
-    const chatMode = (window as any).__CHAT_MODE__;
-    return chatMode !== 'public' && chatMode !== 'workspace';
+    return !getRemoteRuntime().enabled || getRemoteRuntime().authReady;
   }, []);
   useActiveSessionsStream(shouldStreamActiveChats);
   const agents = useAgentStore(state => state.agents);
@@ -809,12 +834,18 @@ export const NewChatPage = React.memo(function NewChatPage({
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const routeWorkspaceId = React.useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    return getRemoteWorkspaceIdFromLocation();
+  }, []);
   const forcedReferenceId = React.useMemo(() => {
     const activeReferenceId = activeWorkspaceAccess?.workspaceId?.trim();
     if (activeReferenceId) {
       return activeReferenceId;
     }
-    if (typeof window === 'undefined') {
+    if (typeof window === 'undefined' || isRemoteScopedLocation()) {
       return null;
     }
     return getRemoteWorkspaceIdFromLocation();
@@ -831,16 +862,33 @@ export const NewChatPage = React.memo(function NewChatPage({
   const remoteHeaderWorkspaces = React.useMemo(
     () =>
       isRemoteScopedLocation()
-        ? workspaces.filter(workspace => workspace.kind !== 'default')
+        ? workspaces.filter(
+            workspace =>
+              workspace.kind !== 'default' &&
+              workspace.slug?.trim().toLowerCase() !== 'default-workspace'
+          )
         : workspaces,
     [workspaces]
   );
+  const isRemoteScopedPage = isRemoteScopedLocation();
   const selectedRemoteHeaderWorkspaceId = React.useMemo(() => {
     const matchingWorkspace = remoteHeaderWorkspaces.find(
       workspace => workspace.id === selectedWorkspace.id
     );
     return matchingWorkspace?.id ?? remoteHeaderWorkspaces[0]?.id ?? selectedWorkspace.id;
   }, [remoteHeaderWorkspaces, selectedWorkspace.id]);
+  React.useEffect(() => {
+    if (!isRemoteScopedLocation() || !routeWorkspaceId) {
+      return;
+    }
+    const matchingWorkspace = workspaces.find(
+      workspace => workspace.kind === 'reference' && workspace.workspaceId === routeWorkspaceId
+    );
+    if (!matchingWorkspace || matchingWorkspace.id === selectedWorkspace.id) {
+      return;
+    }
+    setSelectedWorkspaceId(matchingWorkspace.id, { selectionMode: 'auto' });
+  }, [routeWorkspaceId, selectedWorkspace.id, setSelectedWorkspaceId, workspaces]);
   const showRemoteHeaderInfoTooltip = isRemoteScopedLocation();
   const shouldLoadPersonalTasks = !isRemoteScopedLocation() && selectedWorkspace.kind === 'default';
   const { data: tasks = [] } = useTasks({ enabled: shouldLoadPersonalTasks });
@@ -853,22 +901,82 @@ export const NewChatPage = React.memo(function NewChatPage({
       : null
   );
   const primaryAssistantId = React.useMemo(() => {
+    const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
+      selectedWorkspace.primaryAssistantAgentId
+    );
     if (selectedWorkspace.kind === 'reference') {
-      return selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
+      return normalizedPrimaryAssistantId || ROOT_AGENT_ID;
     }
-    return selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
+    return normalizedPrimaryAssistantId || ROOT_AGENT_ID;
   }, [selectedWorkspace]);
+  const [remotePrimaryAssistant, setRemotePrimaryAssistant] = React.useState<ApiAgent | null>(null);
+  React.useEffect(() => {
+    if (!isRemoteScopedLocation() || selectedWorkspace.kind !== 'reference') {
+      setRemotePrimaryAssistant(null);
+      return;
+    }
+    setRemotePrimaryAssistant(null);
+  }, [selectedWorkspace.kind, selectedWorkspace.id]);
   const workspaceAgents = React.useMemo<WorkspaceAssistantOption[]>(() => {
     if (selectedWorkspace.kind === 'reference') {
-      const resourceAgents = workspaceReferenceResources.agents.map(resource => ({
-        id: resource.id,
-        name: resource.name,
-        ...(resource.description ? { shortDescription: resource.description } : {}),
-        ...(resource.description ? { description: resource.description } : {}),
-        ...(resource.examplePhrases
-          ? { examplePhrases: toWorkspaceAssistantExamplePhrases(resource.examplePhrases) }
-          : {}),
-      }));
+      const resourceAgents = workspaceReferenceResources.agents.map(resource => {
+        const isPrimaryAssistant = matchesPrimaryAssistantAgentId(primaryAssistantId, {
+          id: resource.id,
+        });
+        const description = isPrimaryAssistant
+          ? selectedWorkspace.primaryAssistantShortDescription?.trim() ||
+            remotePrimaryAssistant?.shortDescription?.trim() ||
+            remotePrimaryAssistant?.description?.trim() ||
+            resource.description
+          : resource.description;
+        const examplePhrases = isPrimaryAssistant
+          ? selectedWorkspace.primaryAssistantExamplePhrases?.length
+            ? selectedWorkspace.primaryAssistantExamplePhrases
+            : remotePrimaryAssistant?.examplePhrases || resource.examplePhrases
+          : resource.examplePhrases;
+        return {
+          id: resource.id,
+          name:
+            (isPrimaryAssistant ? selectedWorkspace.primaryAssistantName?.trim() : null) ||
+            (isPrimaryAssistant ? remotePrimaryAssistant?.name?.trim() : null) ||
+            resource.name,
+          ...(description ? { shortDescription: description, description } : {}),
+          ...(examplePhrases
+            ? { examplePhrases: toWorkspaceAssistantExamplePhrases(examplePhrases) }
+            : {}),
+        };
+      });
+      if (
+        remotePrimaryAssistant &&
+        resourceAgents.length === 0 &&
+        primaryAssistantId.trim().length > 0
+      ) {
+        const description =
+          selectedWorkspace.primaryAssistantShortDescription?.trim() ||
+          remotePrimaryAssistant.shortDescription?.trim() ||
+          remotePrimaryAssistant.description?.trim();
+        resourceAgents.push({
+          id: primaryAssistantId,
+          name:
+            selectedWorkspace.primaryAssistantName?.trim() ||
+            remotePrimaryAssistant.name?.trim() ||
+            'Lucas',
+          ...(description ? { shortDescription: description, description } : {}),
+          ...((
+            selectedWorkspace.primaryAssistantExamplePhrases?.length
+              ? selectedWorkspace.primaryAssistantExamplePhrases
+              : remotePrimaryAssistant.examplePhrases
+          )
+            ? {
+                examplePhrases: toWorkspaceAssistantExamplePhrases(
+                  selectedWorkspace.primaryAssistantExamplePhrases?.length
+                    ? selectedWorkspace.primaryAssistantExamplePhrases
+                    : remotePrimaryAssistant.examplePhrases
+                ),
+              }
+            : {}),
+        });
+      }
       const primaryAgent =
         resourceAgents.find(agent => matchesPrimaryAssistantAgentId(primaryAssistantId, agent)) ||
         null;
@@ -929,6 +1037,7 @@ export const NewChatPage = React.memo(function NewChatPage({
     agents,
     primaryAssistantId,
     referencesBySlug,
+    remotePrimaryAssistant,
     selectedWorkspace,
     workspaceReferenceResources.agents,
   ]);
@@ -962,24 +1071,84 @@ export const NewChatPage = React.memo(function NewChatPage({
     () => workspaceAgents.find(agent => agent.id === selectedAssistantId) || null,
     [selectedAssistantId, workspaceAgents]
   );
-  const agentId = selectedAssistant?.id || selectedAssistantId || ROOT_AGENT_ID;
+  const canCycleAssistants = workspaceAgents.length > 1;
+  const handleSelectPreviousAssistant = React.useCallback(() => {
+    if (workspaceAgents.length <= 1) {
+      return;
+    }
+    const currentIndex = workspaceAgents.findIndex(agent => agent.id === selectedAssistantId);
+    const nextIndex = currentIndex <= 0 ? workspaceAgents.length - 1 : currentIndex - 1;
+    const nextAssistant = workspaceAgents[nextIndex];
+    if (nextAssistant) {
+      setSelectedAssistantId(nextAssistant.id);
+    }
+  }, [selectedAssistantId, workspaceAgents]);
+  const handleSelectNextAssistant = React.useCallback(() => {
+    if (workspaceAgents.length <= 1) {
+      return;
+    }
+    const currentIndex = workspaceAgents.findIndex(agent => agent.id === selectedAssistantId);
+    const nextIndex =
+      currentIndex < 0 || currentIndex >= workspaceAgents.length - 1 ? 0 : currentIndex + 1;
+    const nextAssistant = workspaceAgents[nextIndex];
+    if (nextAssistant) {
+      setSelectedAssistantId(nextAssistant.id);
+    }
+  }, [selectedAssistantId, workspaceAgents]);
+  const agentId =
+    selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_AGENT_ID;
+  const sessionLaunchAgentId = agentId;
   const selectedAgentRecord = React.useMemo(
     () => agents.find(candidate => candidate.id === agentId) || null,
     [agentId, agents]
   );
-  const referencePrimaryAgentName =
-    selectedWorkspace.kind === 'reference'
-      ? workspaceReferenceResources.agents[0]?.name
-      : undefined;
+  const referencePrimaryAgent = React.useMemo(
+    () =>
+      selectedWorkspace.kind === 'reference'
+        ? (workspaceReferenceResources.agents.find(agent =>
+            matchesPrimaryAssistantAgentId(primaryAssistantId, { id: agent.id })
+          ) ?? null)
+        : null,
+    [primaryAssistantId, selectedWorkspace.kind, workspaceReferenceResources.agents]
+  );
+  const referencePrimaryAgentName = referencePrimaryAgent?.name;
+  const isRemoteReferenceWorkspace =
+    isRemoteScopedLocation() && selectedWorkspace.kind === 'reference';
   const agentDisplayName =
     (selectedWorkspace.kind === 'reference'
-      ? stripTrailingWorkspaceSuffix(selectedAssistant?.name?.trim()) ||
+      ? stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
+        stripTrailingWorkspaceSuffix(remotePrimaryAssistant?.name?.trim()) ||
         stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
-        stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName)
+        'Lucas'
       : selectedAssistant?.name?.trim()) ||
     stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
+  const chatTitle = `Chat with ${agentDisplayName}`;
+  const agentDescription = React.useMemo(() => {
+    const workspaceDescription = selectedWorkspace.primaryAssistantShortDescription?.trim();
+    const referencePrimaryAgentDescription = referencePrimaryAgent?.description?.trim();
+    const selectedAssistantDescription =
+      selectedAssistant?.shortDescription?.trim() || selectedAssistant?.description?.trim();
+    const remoteAssistantDescription =
+      remotePrimaryAssistant?.shortDescription?.trim() ||
+      remotePrimaryAssistant?.description?.trim();
+    return (
+      workspaceDescription ||
+      remoteAssistantDescription ||
+      selectedAssistantDescription ||
+      referencePrimaryAgentDescription ||
+      ''
+    );
+  }, [
+    referencePrimaryAgent?.description,
+    remotePrimaryAssistant?.description,
+    remotePrimaryAssistant?.name,
+    remotePrimaryAssistant?.shortDescription,
+    selectedAssistant?.description,
+    selectedAssistant?.shortDescription,
+    selectedWorkspace.primaryAssistantShortDescription,
+  ]);
   const fallbackWorkspaceExamplePhrases =
     selectedWorkspace.kind === 'reference'
       ? selectedWorkspace.primaryAssistantExamplePhrases
@@ -993,42 +1162,30 @@ export const NewChatPage = React.memo(function NewChatPage({
   const [detectedCliExamplePhrases, setDetectedCliExamplePhrases] = React.useState<string[]>([]);
   const agentExamplePhrases = React.useMemo(
     () =>
-      agentId === ROOT_AGENT_ID
-        ? collectExamplePhraseStrings(
-            undefined,
-            selectedAssistant?.examplePhrases,
-            fallbackWorkspaceExamplePhrases,
-            detectedCliExamplePhrases
-          )
-        : collectExamplePhraseStrings(
-            undefined,
-            selectedAssistant?.examplePhrases,
-            fallbackWorkspaceExamplePhrases,
-            detectedCliExamplePhrases
-          ),
-    [
-      fallbackWorkspaceExamplePhrases,
-      agentId,
-      detectedCliExamplePhrases,
-      selectedAssistant?.examplePhrases,
-    ]
+      collectExamplePhraseStrings(
+        undefined,
+        selectedAssistant?.examplePhrases,
+        fallbackWorkspaceExamplePhrases,
+        detectedCliExamplePhrases
+      ),
+    [fallbackWorkspaceExamplePhrases, detectedCliExamplePhrases, selectedAssistant?.examplePhrases]
   );
-  const rotatingComposerExamplePhrases = React.useMemo(
-    () =>
-      agentId === ROOT_AGENT_ID
-        ? collectExamplePhraseStrings(
-            { tagFilter: 'hero' },
-            selectedAssistant?.examplePhrases,
-            fallbackWorkspaceExamplePhrases
-          )
-        : agentExamplePhrases,
-    [
-      agentExamplePhrases,
-      agentId,
-      fallbackWorkspaceExamplePhrases,
+  const rotatingComposerExamplePhrases = React.useMemo(() => {
+    if (agentId !== ROOT_AGENT_ID) {
+      return agentExamplePhrases;
+    }
+    const heroPhrases = collectExamplePhraseStrings(
+      { tagFilter: 'hero' },
       selectedAssistant?.examplePhrases,
-    ]
-  );
+      fallbackWorkspaceExamplePhrases
+    );
+    return heroPhrases.length > 0 ? heroPhrases : agentExamplePhrases;
+  }, [
+    agentExamplePhrases,
+    agentId,
+    fallbackWorkspaceExamplePhrases,
+    selectedAssistant?.examplePhrases,
+  ]);
   const rotatingComposerExamplePhrase = useIntervalRotation(
     rotatingComposerExamplePhrases,
     EXAMPLE_PHRASE_ROTATION_INTERVAL_MS
@@ -1043,33 +1200,7 @@ export const NewChatPage = React.memo(function NewChatPage({
     }
     return `Message ${agentDisplayName}`;
   }, [agentDisplayName, rotatingComposerExamplePhrase]);
-  const agentDescription =
-    selectedAssistant?.shortDescription?.trim() ||
-    selectedAssistant?.description?.trim() ||
-    selectedWorkspace.primaryAssistantShortDescription;
-  const chatTitle = `Chat with ${agentDisplayName}`;
-  const selectedAssistantIndex = React.useMemo(
-    () => workspaceAgents.findIndex(agent => agent.id === agentId),
-    [agentId, workspaceAgents]
-  );
-  const canCycleWorkspaceAgents = workspaceAgents.length > 1;
   const missingWorkspaceAgentsRefreshRef = React.useRef<string | null>(null);
-  const cycleWorkspaceAgent = React.useCallback(
-    (direction: -1 | 1) => {
-      if (workspaceAgents.length <= 1) {
-        return;
-      }
-      const currentIndex = selectedAssistantIndex >= 0 ? selectedAssistantIndex : 0;
-      const nextIndex =
-        (currentIndex + direction + workspaceAgents.length) % workspaceAgents.length;
-      const nextAgentId = workspaceAgents[nextIndex]?.id;
-      if (nextAgentId) {
-        autoSelectedAssistantFallbackRef.current = false;
-        setSelectedAssistantId(nextAgentId);
-      }
-    },
-    [selectedAssistantIndex, workspaceAgents]
-  );
   React.useEffect(() => {
     if (selectedWorkspace.kind !== 'reference') {
       missingWorkspaceAgentsRefreshRef.current = null;
@@ -1262,7 +1393,6 @@ export const NewChatPage = React.memo(function NewChatPage({
         return "before:absolute before:inset-0 before:bg-[radial-gradient(circle_at_top_right,rgba(59,130,246,0.18),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(56,189,248,0.14),transparent_28%)] before:content-['']";
     }
   }, [theme?.accentPreset]);
-  const useScriptTitle = theme?.titleFontFamily ? false : theme?.titleFont === 'script';
   const bodyFontStyle = React.useMemo<React.CSSProperties | undefined>(() => {
     if (theme?.bodyFontFamily) {
       return { fontFamily: theme.bodyFontFamily };
@@ -1275,41 +1405,6 @@ export const NewChatPage = React.memo(function NewChatPage({
     }
     return undefined;
   }, [theme?.bodyFont, theme?.bodyFontFamily]);
-  const titleStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    return {
-      ...(theme?.titleFontFamily ? { fontFamily: theme.titleFontFamily } : {}),
-      color: '#ffffff',
-      textShadow: '0 10px 30px rgba(2, 6, 23, 0.78)',
-    };
-  }, [theme?.titleFontFamily]);
-  const descriptionStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    return {
-      ...(theme?.bodyFontFamily ? { fontFamily: theme.bodyFontFamily } : {}),
-      color: 'rgba(241, 245, 249, 0.92)',
-      textShadow: '0 8px 24px rgba(2, 6, 23, 0.72)',
-    };
-  }, [theme?.bodyFontFamily]);
-  const agentSwitchButtonClassName =
-    'inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-400/10 bg-slate-900/15 text-slate-400 transition-colors hover:bg-slate-900/30 hover:text-slate-200 disabled:cursor-default disabled:opacity-0';
-  const agentNavigationButton = React.useCallback(
-    (direction: -1 | 1) => (
-      <button
-        type="button"
-        onClick={() => cycleWorkspaceAgent(direction)}
-        disabled={!canCycleWorkspaceAgents}
-        className={agentSwitchButtonClassName}
-        aria-label={direction < 0 ? 'View previous agent' : 'View next agent'}
-        title={direction < 0 ? 'Previous agent' : 'Next agent'}
-      >
-        {direction < 0 ? (
-          <ChevronLeft className="h-[15px] w-[15px]" />
-        ) : (
-          <ChevronRight className="h-[15px] w-[15px]" />
-        )}
-      </button>
-    ),
-    [canCycleWorkspaceAgents, cycleWorkspaceAgent]
-  );
   const pageSurfaceStyle = React.useMemo<React.CSSProperties | undefined>(() => {
     const baseFontFamily = workspaceBranding.fontFamily;
     const workspaceBackgroundLayer = workspaceBranding.backgroundLayer;
@@ -1613,7 +1708,7 @@ export const NewChatPage = React.memo(function NewChatPage({
               agentId: resource.id,
               examplePhrases: resource.examplePhrases,
               fallbackPhrases:
-                resource.id === primaryAssistantId
+                !isRemoteReferenceWorkspace && resource.id === primaryAssistantId
                   ? selectedWorkspace.primaryAssistantExamplePhrases
                   : undefined,
             }))
@@ -1624,7 +1719,7 @@ export const NewChatPage = React.memo(function NewChatPage({
               agentId: workspaceAgent.id,
               examplePhrases: workspaceAgent.examplePhrases,
               fallbackPhrases:
-                workspaceAgent.id === primaryAssistantId
+                !isRemoteReferenceWorkspace && workspaceAgent.id === primaryAssistantId
                   ? selectedWorkspace.primaryAssistantExamplePhrases
                   : undefined,
             }))
@@ -1632,7 +1727,9 @@ export const NewChatPage = React.memo(function NewChatPage({
               {
                 agentId: primaryAssistantId || selectedAssistantId || ROOT_AGENT_ID,
                 examplePhrases: undefined,
-                fallbackPhrases: selectedWorkspace.primaryAssistantExamplePhrases,
+                fallbackPhrases: isRemoteReferenceWorkspace
+                  ? undefined
+                  : selectedWorkspace.primaryAssistantExamplePhrases,
               },
               ...unresolvedResourcePhraseSources,
             ];
@@ -1706,6 +1803,7 @@ export const NewChatPage = React.memo(function NewChatPage({
     agentId,
     detectedCliExamplePhrases,
     primaryAssistantId,
+    isRemoteReferenceWorkspace,
     selectedAssistant,
     selectedWorkspace,
     workspaceAgents,
@@ -2079,7 +2177,7 @@ export const NewChatPage = React.memo(function NewChatPage({
         remoteScoped: isRemoteScopedLocation(),
       });
       const result = await runtimeAPI.initSession({
-        agentId,
+        agentId: sessionLaunchAgentId,
         workspaceId:
           forcedReferenceId ||
           (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
@@ -2090,7 +2188,7 @@ export const NewChatPage = React.memo(function NewChatPage({
         ...(options?.provider ? { provider: options.provider } : {}),
       });
       console.log('[NewChatPage] initSession:result', {
-        agentId,
+        agentId: sessionLaunchAgentId,
         success: result.success,
         sessionId: result.sessionId,
         error: result.error,
@@ -2100,7 +2198,7 @@ export const NewChatPage = React.memo(function NewChatPage({
       });
       writeDevNewChatDebug({
         stage: 'initSession',
-        agentId,
+        agentId: sessionLaunchAgentId,
         result,
         chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
@@ -2110,7 +2208,7 @@ export const NewChatPage = React.memo(function NewChatPage({
       }
       return result.sessionId.trim();
     },
-    [agentId, forcedReferenceId, selectedWorkspace, writeDevNewChatDebug]
+    [forcedReferenceId, selectedWorkspace, sessionLaunchAgentId, writeDevNewChatDebug]
   );
 
   const createSessionForAgent = React.useCallback(
@@ -2643,14 +2741,14 @@ export const NewChatPage = React.memo(function NewChatPage({
           const launchRuntimeApi = runtimeAPI.instance;
           console.log('[NewChatPage] handleSubmit:sendMessage:start', {
             sessionId: resolvedSessionId,
-            agentId,
+            agentId: sessionLaunchAgentId,
             draftLength: trimmedDraft.length,
             attachmentCount: initialAttachments?.length ?? 0,
             chatContext: launchRuntimeApi.getContext(),
           });
           const sendResult = await launchRuntimeApi.sendMessage(
             trimmedDraft,
-            agentId,
+            sessionLaunchAgentId,
             resolvedSessionId,
             {
               attachments: initialAttachments,
@@ -2658,7 +2756,7 @@ export const NewChatPage = React.memo(function NewChatPage({
           );
           console.log('[NewChatPage] handleSubmit:sendMessage:result', {
             sessionId: resolvedSessionId,
-            agentId,
+            agentId: sessionLaunchAgentId,
             sendResult,
           });
           if (!sendResult?.success) {
@@ -2676,7 +2774,7 @@ export const NewChatPage = React.memo(function NewChatPage({
         openChatViewForSession(resolvedSessionId, { mode: 'text' });
       } catch (error) {
         console.error('[NewChatPage] Failed to launch scoped remote chat:', {
-          agentId,
+          agentId: sessionLaunchAgentId,
           draftLength: draft.trim().length,
           hasPendingAttachment: Boolean(pendingAttachment),
           queuedMessageCount: queuedMessages.length,
@@ -2725,6 +2823,7 @@ export const NewChatPage = React.memo(function NewChatPage({
     }
   }, [
     canUseWindowedOverlay,
+    sessionLaunchAgentId,
     draft,
     buildAttachmentPayloadFromPending,
     createSession,
@@ -2954,10 +3053,9 @@ export const NewChatPage = React.memo(function NewChatPage({
         (isRemoteScopedLocation() && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ? (
           <div className="mb-3 flex items-center justify-end gap-3">
             {((remoteHeaderSelectedDeviceId && remoteHeaderDevices.length > 0) ||
-              ((canShowWorkspaceSelector || remoteHeaderWorkspaces.length > 0) &&
-                selectedRemoteHeaderWorkspaceId)) &&
-            remoteHeaderSelectedDeviceId &&
-            selectedRemoteHeaderWorkspaceId ? (
+              canShowWorkspaceSelector ||
+              remoteHeaderWorkspaces.length > 0) &&
+            remoteHeaderSelectedDeviceId ? (
               <RemoteWorkspaceDeviceSelector
                 devices={remoteHeaderDevices}
                 selectedDeviceId={remoteHeaderSelectedDeviceId}
@@ -3024,18 +3122,39 @@ export const NewChatPage = React.memo(function NewChatPage({
             onSelectWorkspace={setSelectedWorkspaceId}
             onRefreshWorkspaces={refreshWorkspaces}
             refreshingWorkspaces={refreshingWorkspaces}
-            showWorkspaceSelector={false}
+            canShowWorkspaceSelector={canShowWorkspaceSelector}
+            showWorkspaceSelector={!isRemoteScopedPage}
             showIcon={false}
             whiteIcon={false}
             centerText={true}
-            compactText={true}
-            useCursiveTitle={useScriptTitle}
-            titleStyle={titleStyle}
-            descriptionStyle={descriptionStyle}
-            titleLeadingContent={agentNavigationButton(-1)}
-            titleTrailingContent={agentNavigationButton(1)}
+            compactText={isRemoteScopedPage}
+            titleLeadingContent={
+              canCycleAssistants ? (
+                <button
+                  type="button"
+                  onClick={handleSelectPreviousAssistant}
+                  className={NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME}
+                  aria-label="Select previous assistant"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              ) : null
+            }
+            titleTrailingContent={
+              canCycleAssistants ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSelectNextAssistant}
+                    className={NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME}
+                    aria-label="Select next assistant"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : null
+            }
           />
-
           <NewChatComposer
             agentDisplayName={agentDisplayName}
             placeholderText={composerPlaceholder}

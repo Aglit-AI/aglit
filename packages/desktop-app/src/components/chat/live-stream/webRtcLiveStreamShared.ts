@@ -1,6 +1,6 @@
 import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 
-import { isRemoteWorkspacePagePath } from '../../../config/api';
+import { hasRemoteWorkspaceContext, isPublicRemoteRuntime } from '../../../config/remote-runtime';
 
 export const CHROME_APP_ID = 'com.google.Chrome';
 const ICE_GATHERING_TIMEOUT_MS = 1500;
@@ -71,15 +71,10 @@ export const isMacPlatform = (): boolean => {
 };
 
 export const isPublicRemoteChat = (): boolean =>
-  typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
+  typeof window !== 'undefined' && isPublicRemoteRuntime();
 
 export const isWorkspaceRemoteChat = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  const scope = (window as any).__REMOTE_CHAT_SCOPE__;
-  return scope === 'workspace' || isRemoteWorkspacePagePath(pathname);
+  return typeof window !== 'undefined' && hasRemoteWorkspaceContext();
 };
 
 export const isScopedRemoteChat = (): boolean => isPublicRemoteChat() || isWorkspaceRemoteChat();

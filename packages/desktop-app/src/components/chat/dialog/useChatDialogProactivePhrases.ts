@@ -7,6 +7,7 @@ import {
   normalizeExamplePhraseList,
 } from '@aglit-ai/types';
 import { runtimeAPI } from '../../../api/runtime-api';
+import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { fetchSuggestedPhrases, type SuggestedPhrasesResponse } from '../../../hooks/useAgents';
 
 type CachedProactivePhraseEntry = {
@@ -70,10 +71,8 @@ export const useChatDialogProactivePhrases = ({
     }
     if (
       typeof window !== 'undefined' &&
-      ((window as any).__CHAT_MODE__ === 'public' ||
-        /public-chats|remote-access\/user\/chat|remote-access\/public/i.test(
-          window.location?.pathname ?? ''
-        ))
+      getRemoteRuntime().enabled &&
+      !getRemoteRuntime().authReady
     ) {
       return;
     }

@@ -5,7 +5,6 @@ import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import {
   getDesktopLocalPackageResourceUrl,
   getScopedPackageResourceUrl,
-  isRemoteDesktopPagePath,
   isRemotePublicChatPagePath,
   isRemoteWorkspaceAuthReady,
   isRemoteWorkspacePagePath,
@@ -50,12 +49,25 @@ const normalizeReferenceAssetRelativePath = (value: string | undefined): string 
 };
 
 const isRemoteSurfacePath = (pathname: string): boolean =>
-  pathname.startsWith('/remote-access/') ||
-  pathname.startsWith('/public-') ||
-  isRemoteWorkspacePagePath(pathname) ||
-  isRemotePublicChatPagePath(pathname) ||
-  isRemoteDesktopPagePath(pathname) ||
-  /^\/agents\/[^/]+\/chats/.test(pathname);
+  isRemoteWorkspacePagePath(pathname) || isRemotePublicChatPagePath(pathname);
+
+const shouldUseLocalWorkspaceBrandingAsset = (pathname: string): boolean => {
+  if (!isRemoteSurfacePath(pathname)) {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return true;
+  }
+  const runtime = (window as any).__REMOTE_RUNTIME__;
+  if (!runtime || typeof runtime !== 'object') {
+    return false;
+  }
+  const workspaceId =
+    typeof (runtime as { workspaceId?: unknown }).workspaceId === 'string'
+      ? (runtime as { workspaceId: string }).workspaceId.trim()
+      : '';
+  return workspaceId.length === 0;
+};
 
 const resolveWorkspaceBrandingAssetUrl = (
   workspace: Pick<AglitWorkspace, 'kind' | 'workspaceId'>,
@@ -72,12 +84,16 @@ const resolveWorkspaceBrandingAssetUrl = (
 
   const path = buildWorkspaceReferenceAssetPath(workspaceId, normalizedPath);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
-  if (isRemoteSurfacePath(pathname) && !isRemoteWorkspaceAuthReady()) {
+  if (
+    isRemoteSurfacePath(pathname) &&
+    !shouldUseLocalWorkspaceBrandingAsset(pathname) &&
+    !isRemoteWorkspaceAuthReady()
+  ) {
     return undefined;
   }
-  return isRemoteSurfacePath(pathname)
-    ? getScopedPackageResourceUrl(path, workspaceId)
-    : getDesktopLocalPackageResourceUrl(path);
+  return shouldUseLocalWorkspaceBrandingAsset(pathname)
+    ? getDesktopLocalPackageResourceUrl(path)
+    : getScopedPackageResourceUrl(path, workspaceId);
 };
 
 const resolveWorkspaceCompanyLogoUrl = (
@@ -98,12 +114,16 @@ const resolveWorkspaceCompanyLogoUrl = (
 
   const path = buildWorkspaceReferenceIconPath(workspaceId);
   const pathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
-  if (isRemoteSurfacePath(pathname) && !isRemoteWorkspaceAuthReady()) {
+  if (
+    isRemoteSurfacePath(pathname) &&
+    !shouldUseLocalWorkspaceBrandingAsset(pathname) &&
+    !isRemoteWorkspaceAuthReady()
+  ) {
     return undefined;
   }
-  return isRemoteSurfacePath(pathname)
-    ? getScopedPackageResourceUrl(path, workspaceId)
-    : getDesktopLocalPackageResourceUrl(path);
+  return shouldUseLocalWorkspaceBrandingAsset(pathname)
+    ? getDesktopLocalPackageResourceUrl(path)
+    : getScopedPackageResourceUrl(path, workspaceId);
 };
 
 const lookupKnownWorkspacePalette = (

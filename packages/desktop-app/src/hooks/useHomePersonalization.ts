@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { HomePersonalization } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../api/runtime-api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 
 const LIVE_HOME_PERSONALIZATION_POLL_MS = 1500;
 
@@ -11,10 +12,7 @@ const shouldSkipRemoteChatSurfacePersonalization = (): boolean => {
     return false;
   }
 
-  const isRemoteScoped =
-    (window as any).__CHAT_MODE__ === 'public' ||
-    (window as any).__CHAT_MODE__ === 'user' ||
-    window.location?.pathname?.includes('/remote-access/');
+  const isRemoteScoped = getRemoteRuntime().enabled;
   if (!isRemoteScoped) {
     return false;
   }

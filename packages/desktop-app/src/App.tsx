@@ -9,7 +9,6 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
   type TranslationKey,
-  buildWorkspaceReferenceIconPath,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
 
@@ -25,19 +24,13 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { preloadVRM } from './components/chat/voice';
-import { RemoteDesktopDownloadActions } from './components/remote/RemoteDesktopDownloadActions';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
-import { SecureImage } from './components/shared/SecureMedia';
-import {
-  getApiBaseUrl,
-  getDesktopLocalPackageResourceUrl,
-  isRemotePublicChatPagePath,
-  isRemoteWorkspacePagePath,
-} from './config/api';
+import { getApiBaseUrl } from './config/api';
+import { getRemoteRuntime, hasRemoteWorkspaceContext } from './config/remote-runtime';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -70,21 +63,16 @@ import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
+import { parseRemoteRouteFromWindow, useRemoteRouteStore } from './stores/remoteRouteStore';
 import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
-import { useWorkspaceAccessStore } from './stores/workspaceAccessStore';
 import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { type SetupStepKey } from './utils/setupChecks';
-import {
-  getUserTierFromPlan,
-  isCompanyPlan,
-  isPaidPlan,
-  toPlanCardId,
-} from './utils/subscriptionPlans';
+import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -192,38 +180,6 @@ const getDependencyLabel = (dependencyId: string | null | undefined, t: TypedTFu
   return normalized.replace(/[-_]+/g, ' ');
 };
 
-const resolveWorkspaceLogoSrc = (
-  workspaceId?: string,
-  companyLogoUrl?: string,
-  documentIconUrl?: string
-): string | null => {
-  const rawLogo =
-    (typeof documentIconUrl === 'string' && documentIconUrl.trim()) ||
-    (typeof companyLogoUrl === 'string' && companyLogoUrl.trim()) ||
-    '';
-  if (!rawLogo) {
-    return null;
-  }
-  if (
-    /^https?:\/\//i.test(rawLogo) ||
-    rawLogo.startsWith('/') ||
-    rawLogo.startsWith('./') ||
-    rawLogo.startsWith('../')
-  ) {
-    return rawLogo;
-  }
-  const normalizedReferenceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
-  if (!normalizedReferenceId) {
-    return null;
-  }
-  if (!rawLogo.startsWith('./') && !rawLogo.startsWith('../')) {
-    return getDesktopLocalPackageResourceUrl(
-      buildWorkspaceReferenceIconPath(normalizedReferenceId)
-    );
-  }
-  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(normalizedReferenceId));
-};
-
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'AGLIT_SIDEBAR_COLLAPSED';
 
 const DEVELOPER_ONLY_VIEWS: View[] = [
@@ -267,8 +223,12 @@ const canAccessView = (
     canAccessWorkspacePage: boolean;
     canAccessCompanyDevicesPage: boolean;
     canAccessRemoteSessionsPage: boolean;
+    remoteScoped?: boolean;
   }
 ): boolean => {
+  if (view === 'container' && options.remoteScoped) {
+    return true;
+  }
   if (view === 'aglits') {
     return options.canAccessWorkspacePage;
   }
@@ -287,7 +247,6 @@ const canAccessView = (
 interface AppProps {
   remoteScoped?: boolean;
   initialView?: View;
-  hideRemoteWorkspaceBanner?: boolean;
   remoteAuthenticated?: boolean;
   remoteAuthResolved?: boolean;
   remoteAccountLabel?: string | null;
@@ -307,7 +266,6 @@ interface AppProps {
 export default function App({
   remoteScoped = false,
   initialView,
-  hideRemoteWorkspaceBanner = false,
   remoteAuthenticated = false,
   remoteAuthResolved = false,
   remoteAccountLabel = null,
@@ -321,11 +279,9 @@ export default function App({
   const { t } = useTypedTranslation();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const remoteRouteView = useRemoteRouteStore(state => state.view);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
-  const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
-  const { selectedWorkspace: shellWorkspace } = useWorkspace({
-    forcedReferenceId: remoteScoped ? (activeWorkspaceAccess?.workspaceId ?? null) : null,
-  });
+  const { selectedWorkspace: shellWorkspace } = useWorkspace();
   const shellWorkspaceThemeStyle = useWorkspaceThemeStyle(shellWorkspace);
   const shellWorkspaceBranding = useWorkspaceBranding(shellWorkspace);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -356,15 +312,14 @@ export default function App({
       return;
     }
     const pathname = window.location?.pathname || '';
+    const isLocalVanityRemoteSurface = window.location.hostname.endsWith('.localhost');
     const isRemoteRuntimeSurface =
-      isRemotePublicChatPagePath(pathname) ||
-      isRemoteWorkspacePagePath(pathname) ||
-      pathname.startsWith('/remote-access/');
+      pathname.startsWith('/devices/') ||
+      pathname.startsWith('/chats') ||
+      isLocalVanityRemoteSurface;
     if (isRemoteRuntimeSurface) {
       return;
     }
-    delete (window as any).__CHAT_MODE__;
-    delete (window as any).__REMOTE_CHAT_SCOPE__;
     delete (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
     delete (window as any).__REMOTE_CHAT_BASE_PATH__;
     const injectedBaseUrl =
@@ -565,18 +520,21 @@ export default function App({
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
   const isDesktop = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
   const isWorkspaceRemoteContext =
     typeof window !== 'undefined' &&
-    (((window as any).__CHAT_MODE__ === 'workspace' ||
-      isRemoteWorkspacePagePath(window.location.pathname)) ??
-      false);
+    Boolean(
+      hasRemoteWorkspaceContext(remoteRuntime ?? undefined) ||
+      window.location.pathname.startsWith('/devices/') ||
+      window.location.hostname.endsWith('.localhost')
+    );
   const isPublicRemoteContext =
     typeof window !== 'undefined' &&
-    (((window as any).__CHAT_MODE__ === 'public' ||
-      isRemotePublicChatPagePath(window.location.pathname)) ??
-      false);
-  const isDemoComputer =
-    typeof window !== 'undefined' && (window as any).__AGLIT_DEMO_COMPUTER__ === true;
+    Boolean(
+      remoteRuntime?.enabled &&
+      !hasRemoteWorkspaceContext(remoteRuntime ?? undefined) &&
+      window.location.pathname.startsWith('/chats')
+    );
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
   const interactiveLearningEnabled = providerSettingsStore(
@@ -678,7 +636,8 @@ export default function App({
   ]);
 
   useActiveSessionsStream(
-    (isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved) &&
+    !remoteScoped &&
+      (isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved) &&
       !isPublicRemoteContext &&
       !isWorkspaceRemoteContext
   );
@@ -1954,10 +1913,12 @@ export default function App({
   // are available immediately instead of waiting for the background auto-refresh window.
   useEffect(() => {
     const pathname = typeof window !== 'undefined' ? (window.location.pathname ?? '') : '';
+    const isLocalVanityRemoteSurface =
+      typeof window !== 'undefined' && window.location.hostname.endsWith('.localhost');
     const isRemoteRuntimeSurface =
-      pathname.startsWith('/remote-access/') ||
-      isRemoteWorkspacePagePath(pathname) ||
-      isRemotePublicChatPagePath(pathname);
+      pathname.startsWith('/devices/') ||
+      pathname.startsWith('/chats') ||
+      isLocalVanityRemoteSurface;
     if (!isAuthResolved || !isAuthenticated || !user) {
       lastAglitSyncIdentityRef.current = null;
       return;
@@ -2440,6 +2401,7 @@ export default function App({
           canAccessWorkspacePage,
           canAccessCompanyDevicesPage: hasCompanyDevicesPage,
           canAccessRemoteSessionsPage: hasRemoteSessionsPage,
+          remoteScoped,
         })
       ) {
         setCurrentView('new-chat');
@@ -2458,6 +2420,13 @@ export default function App({
         useAgentStore.getState().setCurrentAgent(null);
       }
       setCurrentView(view);
+      if (remoteScoped && view === 'container') {
+        useRemoteRouteStore.getState().replaceRoute({
+          view: 'container',
+          sessionId: null,
+          agentId: null,
+        });
+      }
     },
     [
       canAccessWorkspacePage,
@@ -2466,6 +2435,7 @@ export default function App({
       hasCompanyDevicesPage,
       hasRemoteSessionsPage,
       hasUnsavedChanges,
+      remoteScoped,
       setCurrentView,
     ]
   );
@@ -2481,6 +2451,7 @@ export default function App({
         canAccessWorkspacePage,
         canAccessCompanyDevicesPage: hasCompanyDevicesPage,
         canAccessRemoteSessionsPage: hasRemoteSessionsPage,
+        remoteScoped,
       })
     ) {
       setCurrentView('new-chat');
@@ -2492,6 +2463,13 @@ export default function App({
       useAgentStore.getState().setCurrentAgent(null);
     }
     setCurrentView(pendingNavigationView);
+    if (remoteScoped && pendingNavigationView === 'container') {
+      useRemoteRouteStore.getState().replaceRoute({
+        view: 'container',
+        sessionId: null,
+        agentId: null,
+      });
+    }
     setPendingNavigationView(null);
   }, [
     canAccessWorkspacePage,
@@ -2499,6 +2477,7 @@ export default function App({
     hasCompanyDevicesPage,
     hasRemoteSessionsPage,
     pendingNavigationView,
+    remoteScoped,
     setCurrentView,
   ]);
 
@@ -2509,6 +2488,7 @@ export default function App({
         canAccessWorkspacePage,
         canAccessCompanyDevicesPage: hasCompanyDevicesPage,
         canAccessRemoteSessionsPage: hasRemoteSessionsPage,
+        remoteScoped,
       })
     ) {
       setCurrentView('new-chat');
@@ -2519,6 +2499,7 @@ export default function App({
     developerModeEnabled,
     hasCompanyDevicesPage,
     hasRemoteSessionsPage,
+    remoteScoped,
     setCurrentView,
   ]);
 
@@ -2526,7 +2507,14 @@ export default function App({
     if (!remoteScoped) {
       return;
     }
-    if (currentView !== 'new-chat' && currentView !== 'home' && currentView !== 'chat') {
+    if (
+      currentView !== 'new-chat' &&
+      currentView !== 'home' &&
+      currentView !== 'chat' &&
+      currentView !== 'container' &&
+      currentView !== 'agents' &&
+      currentView !== 'tasks'
+    ) {
       setCurrentView('new-chat');
     }
   }, [currentView, remoteScoped, setCurrentView]);
@@ -2542,52 +2530,21 @@ export default function App({
     hasSyncedRemoteScopedUrlRef.current = true;
   }, [currentView, initialView, remoteScoped]);
 
-  const resolveRemoteScopedViewFromUrl = useCallback((): View | null => {
-    if (!remoteScoped || typeof window === 'undefined') {
-      return null;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const hasSessionId = Boolean(params.get('sessionId')?.trim());
-    if (hasSessionId) {
-      return 'chat';
-    }
-    const surface = params.get('surface')?.trim().toLowerCase();
-    if (surface === 'home') {
-      return 'home';
-    }
-    if (surface === 'new-chat') {
-      return 'new-chat';
-    }
-    if (surface === 'chat') {
-      return hasSessionId ? 'chat' : 'new-chat';
-    }
-    return null;
-  }, [remoteScoped]);
-
   useEffect(() => {
-    if (!remoteScoped || typeof window === 'undefined') {
+    if (!remoteScoped) {
       return;
     }
-
-    const applyUrlScopedView = () => {
-      const urlView = resolveRemoteScopedViewFromUrl();
-      if (!urlView) {
-        return;
-      }
-      if (urlView !== currentView) {
-        setCurrentView(urlView);
-      }
-    };
-
-    applyUrlScopedView();
-    window.addEventListener('popstate', applyUrlScopedView);
-    window.addEventListener('aglit:remote-url-changed', applyUrlScopedView as EventListener);
-
-    return () => {
-      window.removeEventListener('popstate', applyUrlScopedView);
-      window.removeEventListener('aglit:remote-url-changed', applyUrlScopedView as EventListener);
-    };
-  }, [currentView, remoteScoped, resolveRemoteScopedViewFromUrl, setCurrentView]);
+    if (currentView === 'container' || currentView === 'agents' || currentView === 'tasks') {
+      return;
+    }
+    const locationRouteView = parseRemoteRouteFromWindow().view;
+    if (locationRouteView === currentView) {
+      return;
+    }
+    if (remoteRouteView !== currentView) {
+      setCurrentView(remoteRouteView);
+    }
+  }, [currentView, remoteRouteView, remoteScoped, setCurrentView]);
 
   // Memoized callbacks to prevent unnecessary re-renders
   const handleToggleSidebarCollapse = useCallback(() => {
@@ -2607,45 +2564,6 @@ export default function App({
       // Ignore localStorage failures.
     }
   }, [sidebarCollapsed]);
-  const activeWorkspaceBannerText = useMemo(() => {
-    if (!activeWorkspaceAccess) {
-      return null;
-    }
-    const companyLabel = activeWorkspaceAccess.companyName || activeWorkspaceAccess.companyId;
-    if (companyLabel) {
-      return companyLabel;
-    }
-    return activeWorkspaceAccess.displayName || activeWorkspaceAccess.slug;
-  }, [activeWorkspaceAccess]);
-  const activeWorkspaceLogoSrc = useMemo(
-    () =>
-      resolveWorkspaceLogoSrc(
-        activeWorkspaceAccess?.workspaceId,
-        activeWorkspaceAccess?.companyLogoUrl,
-        activeWorkspaceAccess?.documentIconUrl
-      ),
-    [
-      activeWorkspaceAccess?.companyLogoUrl,
-      activeWorkspaceAccess?.documentIconUrl,
-      activeWorkspaceAccess?.workspaceId,
-    ]
-  );
-  const activeWorkspaceBannerTitle = useMemo(() => {
-    const label = activeWorkspaceBannerText?.trim();
-    if (!label) {
-      return null;
-    }
-    return isDemoComputer ? `${label} Demo Workspace` : `${label} Workspace`;
-  }, [activeWorkspaceBannerText, isDemoComputer]);
-  const showWorkspaceBanner =
-    !remoteScoped &&
-    Boolean(activeWorkspaceAccess && activeWorkspaceBannerTitle) &&
-    !hideRemoteWorkspaceBanner &&
-    (currentView === 'new-chat' || currentView === 'home');
-  const currentWorkspacePlan = useMemo(() => toPlanCardId(subscription.plan), [subscription.plan]);
-  const showWorkspacePlanUpgradeHint =
-    remoteScoped && isPublicRemoteContext && !isCompanyPlan(currentWorkspacePlan);
-  const showWorkspaceInfoTooltip = remoteScoped && isPublicRemoteContext;
   const appShellStyle = useMemo<React.CSSProperties>(
     () => ({
       WebkitAppRegion: remoteScoped ? 'no-drag' : 'drag',
@@ -2824,127 +2742,8 @@ export default function App({
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
-                    {showWorkspaceBanner ? (
-                      <>
-                        {isDemoComputer ? (
-                          <div className="absolute top-1 right-4 z-30">
-                            <RemoteDesktopDownloadActions
-                              layout="inline"
-                              surface="demo_workspace_banner"
-                              className="justify-end"
-                            />
-                          </div>
-                        ) : null}
-                        <div
-                          className="absolute inset-x-0 top-0 z-20 border-b px-4 py-2 pr-[21rem]"
-                          style={{
-                            borderBottomColor:
-                              'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35)',
-                            background: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12)',
-                          }}
-                        >
-                          <div className="flex min-w-0 max-w-full items-center gap-2">
-                            {activeWorkspaceLogoSrc ? (
-                              <SecureImage
-                                src={activeWorkspaceLogoSrc}
-                                alt={activeWorkspaceBannerTitle ?? undefined}
-                                className="h-5 w-5 flex-shrink-0 object-contain"
-                              />
-                            ) : null}
-                            <div className="max-w-[13rem] truncate text-sm font-semibold tracking-[0.01em] text-slate-50">
-                              {activeWorkspaceBannerTitle ?? ''}
-                            </div>
-                            {showWorkspaceInfoTooltip ? (
-                              <details className="relative flex-shrink-0">
-                                <summary
-                                  aria-label={
-                                    isDemoComputer
-                                      ? 'Show shared demo workspace details'
-                                      : 'Show workspace details'
-                                  }
-                                  className="flex h-5 w-5 cursor-pointer list-none items-center justify-center rounded-full border border-white/14 bg-white/6 text-[11px] font-semibold text-slate-100/88 transition hover:border-white/22 hover:bg-white/10 hover:text-white [&::-webkit-details-marker]:hidden"
-                                >
-                                  ?
-                                </summary>
-                                <div className="absolute left-1/2 top-[calc(100%+0.5rem)] z-40 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-slate-800/90 bg-slate-950/96 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] backdrop-blur-xl">
-                                  {isDemoComputer ? (
-                                    <>
-                                      <p>
-                                        You are on a shared demo computer. Do not enter sensitive
-                                        info on the demo computer.
-                                      </p>
-                                      <p className="mt-1.5">
-                                        You can also share docs or email{' '}
-                                        <a
-                                          href="mailto:lucas@aglit.ai"
-                                          className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                                        >
-                                          lucas@aglit.ai
-                                        </a>{' '}
-                                        if you have attachments.
-                                      </p>
-                                      <p className="mt-1.5">
-                                        <a
-                                          href="/pricing"
-                                          onClick={event => {
-                                            event.preventDefault();
-                                            setShowWorkspacePlanUpgradeDialog(true);
-                                          }}
-                                          className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                                        >
-                                          Upgrade your company plan
-                                        </a>{' '}
-                                        and download the app locally for isolation, security, and
-                                        custom workspaces.
-                                      </p>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <p>
-                                        This workspace is company-branded and access is gated by
-                                        your signed-in account.
-                                      </p>
-                                      <p className="mt-1.5">
-                                        You can also share docs or email{' '}
-                                        <a
-                                          href="mailto:lucas@aglit.ai"
-                                          className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                                        >
-                                          lucas@aglit.ai
-                                        </a>{' '}
-                                        if you have attachments or need to share resources.
-                                      </p>
-                                      {showWorkspacePlanUpgradeHint ? (
-                                        <p className="mt-1.5">
-                                          <a
-                                            href="/pricing"
-                                            onClick={event => {
-                                              event.preventDefault();
-                                              setShowWorkspacePlanUpgradeDialog(true);
-                                            }}
-                                            className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                                          >
-                                            Upgrade your company plan
-                                          </a>{' '}
-                                          to unlock local installs, isolated workspaces, and
-                                          additional enterprise controls.
-                                        </p>
-                                      ) : null}
-                                    </>
-                                  )}
-                                </div>
-                              </details>
-                            ) : null}
-                          </div>
-                        </div>
-                      </>
-                    ) : null}
                     {currentView === 'new-chat' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         {!hasMountedNewChatOnce ? (
                           <div className="flex h-full w-full items-center justify-center px-6">
                             <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-950/35 px-5 py-6 text-center shadow-[0_18px_60px_-34px_rgba(15,23,42,0.9)] backdrop-blur-md">
@@ -2965,182 +2764,102 @@ export default function App({
                       </div>
                     )}
                     {currentView === 'home' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <DashboardPage onNavigateToAgents={handleNavigateToAgents} />
                       </div>
                     )}
                     {currentView === 'chat' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
-                        <RemoteChatPage embedded={true} />
+                      <div className="absolute inset-0 animate-page-transition">
+                        <RemoteChatPage />
                       </div>
                     )}
                     {currentView === 'aglits' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <WorkspacePage />
                       </div>
                     )}
                     {currentView === 'agents' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <AgentsPage />
                       </div>
                     )}
                     {currentView === 'tasks' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <TasksPage />
                       </div>
                     )}
                     {currentView === 'tools-builtin' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <BuiltInToolsPage />
                       </div>
                     )}
                     {currentView === 'tools-custom' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <CustomToolsPage />
                       </div>
                     )}
                     {currentView === 'tools-mcp' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <McpToolsPage />
                       </div>
                     )}
                     {currentView === 'skills' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <SkillsPage />
                       </div>
                     )}
                     {currentView === 'devices' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <DevicesPage />
                       </div>
                     )}
                     {currentView === 'devices-tv' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <DevicesTvPage />
                       </div>
                     )}
                     {currentView === 'devices-printers' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <DevicesPrintersPage />
                       </div>
                     )}
                     {currentView === 'devices-smart-home' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <DevicesSmartHomePage />
                       </div>
                     )}
                     {currentView === 'company-devices' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <CompanyDevicesPage canAccessCompanyDevicesPage={hasCompanyDevicesPage} />
                       </div>
                     )}
                     {currentView === 'admin-console' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <AdminConsolePage />
                       </div>
                     )}
                     {currentView === 'security-sessions' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <SecuritySessionsPage />
                       </div>
                     )}
                     {currentView === 'widgets' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <WidgetsPage />
                       </div>
                     )}
                     {currentView === 'apps' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <AppsPage />
                       </div>
                     )}
                     {currentView === 'browser' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <BrowserPage />
                       </div>
                     )}
                     {currentView === 'container' && (
-                      <div
-                        className={`absolute inset-0 animate-page-transition ${
-                          showWorkspaceBanner ? 'pt-10' : ''
-                        }`}
-                      >
+                      <div className="absolute inset-0 animate-page-transition">
                         <ContainersPage />
                       </div>
                     )}

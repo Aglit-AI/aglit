@@ -645,7 +645,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         // Update local state immediately for responsiveness
         set({ preferredUIMode: mode });
 
-        if (runtime.enabled && !runtime.capabilities.canReadUserSettings) {
+        if (runtime.enabled && !runtime.authReady) {
           return;
         }
 

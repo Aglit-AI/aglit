@@ -30,6 +30,7 @@ import {
   Home,
   LayoutGrid,
   LogOut,
+  Monitor,
   Plus,
   Puzzle,
   Settings,
@@ -41,15 +42,20 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
+import { getRuntimeAPI } from '../api/runtime-api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
 import { useUserContext } from '../hooks/useUser';
+import { useWorkspace } from '../hooks/useWorkspace';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
+import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { findManagedAgentByIdentity } from '../utils/aglitWorkspace';
 import { openExternalUrl } from '../utils/externalLinks';
@@ -109,6 +115,7 @@ export const Sidebar = memo(function Sidebar({
   });
 
   const { agents } = useAgentStore();
+  const { selectedWorkspace } = useWorkspace();
   const { subscription } = useUserContext();
   const {
     user,
@@ -338,6 +345,63 @@ export const Sidebar = memo(function Sidebar({
     [agents, onNavigate, remoteScoped]
   );
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
+  const remoteNavEnabled = remoteScoped || getRemoteRuntime().enabled;
+  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const recentSummaries = useSessionHistoryStore(state => state.summaries);
+  const openRemoteComputer = React.useCallback(async () => {
+    const activeSessionEntries = Object.entries(activeSessions).sort(([, left], [, right]) => {
+      return (
+        (right.lastActivity ?? right.startedAt ?? 0) - (left.lastActivity ?? left.startedAt ?? 0)
+      );
+    });
+    const preferredActive = activeSessionEntries.find(([, session]) => session.status !== 'ended');
+    const activeSessionId = preferredActive?.[0]?.trim();
+    const activeAgentId = preferredActive?.[1]?.agentId?.trim() || undefined;
+    if (remoteNavEnabled && activeSessionId) {
+      navigateToRemoteScopedChatSession(activeSessionId, { mode: 'text', agentId: activeAgentId });
+      onNavigate?.('chat');
+      return;
+    }
+
+    const fallbackSummary = [...recentSummaries].sort((left, right) => {
+      return new Date(right.lastActivity).getTime() - new Date(left.lastActivity).getTime();
+    })[0];
+    if (remoteNavEnabled && fallbackSummary?.id?.trim()) {
+      navigateToRemoteScopedChatSession(fallbackSummary.id, {
+        mode: 'text',
+        agentId: fallbackSummary.agentId?.trim() || undefined,
+      });
+      onNavigate?.('chat');
+      return;
+    }
+
+    const primaryAgentId = selectedWorkspace?.primaryAssistantAgentId?.trim() || '';
+    if (!remoteNavEnabled || !primaryAgentId) {
+      onNavigate?.('new-chat');
+      return;
+    }
+
+    try {
+      const runtimeApi = getRuntimeAPI();
+      const initResult = await runtimeApi.initSession({
+        agentId: primaryAgentId,
+        ...(selectedWorkspace?.id ? { workspaceId: selectedWorkspace.id } : {}),
+      });
+      if (initResult?.success && initResult.sessionId?.trim()) {
+        navigateToRemoteScopedChatSession(initResult.sessionId.trim(), {
+          mode: 'text',
+          agentId: primaryAgentId,
+        });
+        onNavigate?.('chat');
+        return;
+      }
+      console.error('[Sidebar] Failed to initialize remote computer session:', initResult);
+    } catch (error) {
+      console.error('[Sidebar] Failed to create remote computer session:', error);
+    }
+
+    onNavigate?.('new-chat');
+  }, [activeSessions, onNavigate, recentSummaries, remoteNavEnabled, selectedWorkspace]);
   const handleOpenWorkspacePage = React.useCallback(() => {
     onNavigate?.('aglits');
   }, [onNavigate]);
@@ -919,6 +983,23 @@ export const Sidebar = memo(function Sidebar({
       title: 'Dashboard',
     },
     {
+      key: 'computer',
+      view: 'chat',
+      label: 'Computer',
+      Icon: Monitor,
+      active: isActiveView('chat'),
+      title: 'Computer',
+      onClick: remoteNavEnabled ? openRemoteComputer : undefined,
+    },
+    {
+      key: 'terminal',
+      view: 'container',
+      label: 'Terminal',
+      Icon: Terminal,
+      active: isActiveView('container'),
+      title: 'Terminal',
+    },
+    {
       key: 'agents',
       view: 'agents',
       label: t('common.nav.agents'),
@@ -989,8 +1070,8 @@ export const Sidebar = memo(function Sidebar({
     if (item.key === 'new-chat' || item.key === 'home') {
       return true;
     }
-    if (remoteScoped) {
-      return false;
+    if (remoteNavEnabled) {
+      return item.key === 'computer' || item.key === 'terminal';
     }
     if (item.key === 'aglits') {
       return canAccessWorkspacePage;
@@ -1050,7 +1131,9 @@ export const Sidebar = memo(function Sidebar({
                         className="hover:-translate-y-[1px]"
                         badge={item.badge}
                       />
-                      {item.key === 'home' ? <div className="mx-2 my-2 h-px bg-white/10" /> : null}
+                      {!remoteNavEnabled && item.key === 'home' ? (
+                        <div className="mx-2 my-2 h-px bg-white/10" />
+                      ) : null}
                     </React.Fragment>
                   ))}
                 </div>
@@ -1080,7 +1163,7 @@ export const Sidebar = memo(function Sidebar({
                         </span>
                         <span className="min-w-0 truncate text-left">{item.label}</span>
                       </button>
-                      {item.key === 'home' ? (
+                      {!remoteNavEnabled && item.key === 'home' ? (
                         <div className="mx-1 my-2.5 h-px bg-white/10" />
                       ) : null}
                     </React.Fragment>

@@ -562,7 +562,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     />
   );
 
-  const headerRightContent = keyboardActionControl;
+  const headerRightContent = <div className="hidden">{keyboardActionControl}</div>;
 
   const containerClasses = isPreview
     ? `stream-window-shell ${

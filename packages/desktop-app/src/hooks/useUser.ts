@@ -4,6 +4,7 @@ import type { Plan, UserSubscriptionData } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { typedApi } from '../api/desktop-api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { MCPTool } from '../types/toolTypes';
 import { executeTool } from './useToolsAPI';
 
@@ -177,8 +178,8 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
     try {
       // Skip subscription sync in remote chat modes (both public and user)
       // The oauth/user endpoint only exists on the desktop app, not in the proxy
-      const chatMode = typeof window !== 'undefined' ? (window as any).__CHAT_MODE__ : null;
-      if (chatMode === 'public' || chatMode === 'user' || chatMode === 'workspace') {
+      const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
+      if (remoteRuntime?.enabled) {
         set({ isLoading: false });
         return;
       }

@@ -92,6 +92,23 @@ const firstNonEmptyString = (...values: Array<string | null | undefined>): strin
   return undefined;
 };
 
+export const normalizePrimaryAssistantAgentId = (
+  value: string | null | undefined
+): string | undefined => {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed === ROOT_AGENT_ID) {
+    return ROOT_AGENT_ID;
+  }
+  const scopedMatch = /^ws_[a-z0-9_]+-(.+)$/i.exec(trimmed);
+  if (scopedMatch?.[1]) {
+    return scopedMatch[1].trim() || undefined;
+  }
+  return trimmed;
+};
+
 const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
   const normalized = value?.trim().toLowerCase() || '';
   return (
@@ -222,27 +239,24 @@ const matchesPrimaryAssistantAgentId = (
     referencesBySlug?: Map<string, AglitReferenceSummary>;
   }
 ): boolean => {
-  const normalizedExpected = expectedAgentId.trim().toLowerCase();
+  const normalizedExpected = normalizePrimaryAssistantAgentId(expectedAgentId)?.toLowerCase();
   if (!normalizedExpected) {
     return false;
   }
 
-  const normalizedAgentId = agent.id?.trim().toLowerCase();
+  const normalizedAgentId = normalizePrimaryAssistantAgentId(agent.id)?.toLowerCase();
   if (normalizedAgentId === normalizedExpected) {
     return true;
   }
 
   const managedSource = resolveManagedAgentSource(agent, options);
-  const normalizedResourceId = managedSource?.resourceId?.trim().toLowerCase();
+  const normalizedResourceId = normalizePrimaryAssistantAgentId(
+    managedSource?.resourceId
+  )?.toLowerCase();
   if (normalizedResourceId === normalizedExpected) {
     return true;
   }
-
-  return Boolean(
-    normalizedAgentId &&
-    normalizedAgentId.length > normalizedExpected.length + 1 &&
-    normalizedAgentId.endsWith(`_${normalizedExpected}`)
-  );
+  return false;
 };
 
 const resolvePrimaryAssistant = (
@@ -260,7 +274,7 @@ const resolvePrimaryAssistant = (
   | 'primaryAssistantShortDescription'
   | 'primaryAssistantExamplePhrases'
 > => {
-  const explicitAgentId = reference.primaryAssistantAgentId?.trim();
+  const explicitAgentId = normalizePrimaryAssistantAgentId(reference.primaryAssistantAgentId);
   const scopedAgents = agents.filter(agent =>
     matchesWorkspace(resolveManagedAgentSource(agent, options), {
       id: reference.id,
@@ -336,10 +350,14 @@ export const createReferenceWorkspaces = (
         activeAccess: options?.activeAccess,
         referencesBySlug,
       });
+      const workspaceLabel =
+        buildWorkspaceHierarchyLabel(reference) ||
+        firstNonEmptyString(reference.displayName, reference.companyName, reference.slug) ||
+        'Workspace';
       return {
         id: reference.id,
         kind: 'reference' as const,
-        label: buildWorkspaceHierarchyLabel(reference),
+        label: workspaceLabel,
         workspaceId: reference.id,
         slug: reference.slug,
         scopeType: reference.scopeType,

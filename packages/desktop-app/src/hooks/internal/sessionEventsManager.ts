@@ -2,11 +2,8 @@ import { runtimeAPI, getRuntimeAPI } from '../../api/runtime-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
-import {
-  getPublicChatAuthSessionId,
-  isRemotePublicChatPagePath,
-  isRemoteWorkspacePagePath,
-} from '../../config/api';
+import { getPublicChatAuthSessionId, isRemoteWorkspacePagePath } from '../../config/api';
+import { getRemoteRuntime, isUserRemoteRuntime } from '../../config/remote-runtime';
 import { createConversationPipeline } from '../useConversationPipeline';
 import {
   decryptPayload,
@@ -550,10 +547,8 @@ class SessionEventsManager {
 
     const isPublicRemoteContext =
       typeof window !== 'undefined' &&
-      (((window as any).__CHAT_MODE__ === 'public' ||
-        isRemotePublicChatPagePath(window.location.pathname) ||
-        isRemoteWorkspacePagePath(window.location.pathname)) ??
-        false);
+      getRemoteRuntime().enabled &&
+      !isUserRemoteRuntime(getRemoteRuntime());
     if (isPublicRemoteContext && !this.primedPublicSessions.has(sessionId)) {
       try {
         await getRuntimeAPI().checkAuth(
@@ -764,10 +759,8 @@ class SessionEventsManager {
         let url = runtimeAPI.getSessionEventsStreamUrl(sessionId, resolvedAgentId ?? undefined);
         const isPublicRemoteContext =
           typeof window !== 'undefined' &&
-          (((window as any).__CHAT_MODE__ === 'public' ||
-            isRemotePublicChatPagePath(window.location.pathname) ||
-            isRemoteWorkspacePagePath(window.location.pathname)) ??
-            false);
+          getRemoteRuntime().enabled &&
+          !isUserRemoteRuntime(getRemoteRuntime());
 
         if (urlNeedsSigning(url)) {
           try {

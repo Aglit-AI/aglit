@@ -212,10 +212,9 @@ export function useRemoteCameraCapture({
       // Notify server that camera started
       const deviceLabel = stream.getVideoTracks()[0]?.label ?? 'Camera';
       deviceLabelRef.current = deviceLabel;
-      const startEndpoint =
-        runtimeAPI.getContext() === 'public-remote'
-          ? RuntimeApiEndpoint.START_REMOTE_CAMERA_PUBLIC
-          : RuntimeApiEndpoint.START_REMOTE_CAMERA;
+      const startEndpoint = runtimeAPI.isSharedRemoteContext()
+        ? RuntimeApiEndpoint.START_REMOTE_CAMERA_PUBLIC
+        : RuntimeApiEndpoint.START_REMOTE_CAMERA;
       await runtimeAPI.requestEndpoint(startEndpoint, {
         method: 'POST',
         params: { sessionId },
@@ -270,10 +269,9 @@ export function useRemoteCameraCapture({
       // Notify server about permission denied
       if (sessionId && request.streamId) {
         try {
-          const stopEndpoint =
-            runtimeAPI.getContext() === 'public-remote'
-              ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-              : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
+          const stopEndpoint = runtimeAPI.isSharedRemoteContext()
+            ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
+            : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
           await runtimeAPI.requestEndpoint(stopEndpoint, {
             method: 'POST',
             params: { sessionId },
@@ -320,10 +318,9 @@ export function useRemoteCameraCapture({
         const frameTimestamp = Date.now();
 
         // Send frame to server using JSON with base64-encoded data
-        const uploadEndpoint =
-          runtimeAPI.getContext() === 'public-remote'
-            ? RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME_PUBLIC
-            : RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME;
+        const uploadEndpoint = runtimeAPI.isSharedRemoteContext()
+          ? RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME_PUBLIC
+          : RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME;
         const uploadResponse = await runtimeAPI.requestEndpoint<{
           success?: boolean;
           frameId?: string;
@@ -414,10 +411,9 @@ export function useRemoteCameraCapture({
       // Notify server
       if (sessionId && streamId) {
         try {
-          const stopEndpoint =
-            runtimeAPI.getContext() === 'public-remote'
-              ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-              : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
+          const stopEndpoint = runtimeAPI.isSharedRemoteContext()
+            ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
+            : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
           await runtimeAPI.requestEndpoint(stopEndpoint, {
             method: 'POST',
             params: { sessionId },
@@ -473,10 +469,9 @@ export function useRemoteCameraCapture({
       const currentStreamId =
         stateRef.current.streamId ?? pendingRequestRef.current?.streamId ?? null;
       if (currentSessionId && currentStreamId) {
-        const stopEndpoint =
-          runtimeAPI.getContext() === 'public-remote'
-            ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-            : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
+        const stopEndpoint = runtimeAPI.isSharedRemoteContext()
+          ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
+          : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
         runtimeAPI
           .requestEndpoint(stopEndpoint, {
             method: 'POST',

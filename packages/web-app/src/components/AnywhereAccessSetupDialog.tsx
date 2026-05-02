@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { APP_CHAT_BASE_URL } from '../config';
 import { useTypedTranslation } from '../i18n';
-import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
+import { getWebSpoofToken } from '../lib/spoofing';
+import { trackEvent } from '../utils/analytics';
 import {
   getPinnedRemoteDeviceId,
   getRemoteSessionId,
@@ -11,7 +12,6 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../utils/remoteSessionApi';
-import { getWebSpoofToken } from '../lib/spoofing';
 import {
   generateEncryptionKeyPair,
   hasEncryptionKey,
@@ -173,14 +173,6 @@ export function AnywhereAccessSetupDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isRequestingNewCode, setIsRequestingNewCode] = useState(false);
-  const desktopDownloadUrl = useMemo(
-    () =>
-      buildTrackedExternalUrl('https://aglit.ai/download', {
-        campaign: 'desktop_download',
-        content: 'anywhere_access_dialog',
-      }),
-    []
-  );
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
   const pinnedDeviceIdRef = useRef<string | null>(getPinnedRemoteDeviceId());
   const clientInstanceId = useMemo(() => getClientInstanceId(), []);
@@ -755,12 +747,16 @@ export function AnywhereAccessSetupDialog({
                   )}
                 </div>
 
-                <div className="flex flex-row gap-3">
+                <div className="space-y-3">
+                  <p className="text-sm text-slate-400">
+                    Managed computers are provisioned by Aglit AI. If this device is missing,
+                    contact your administrator to have it enrolled.
+                  </p>
                   <button
                     type="button"
                     onClick={requestChallenge}
                     disabled={isLoading}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-3 text-sm font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-3 text-sm font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isLoading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -769,25 +765,6 @@ export function AnywhereAccessSetupDialog({
                     )}
                     Try Again
                   </button>
-                  <a
-                    href={desktopDownloadUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      trackEvent('download_click', {
-                        platform: 'desktop',
-                        surface: 'anywhere_access_dialog',
-                        asset_type: 'desktop_app',
-                      });
-                      trackLinkClick('download_navigate', desktopDownloadUrl, {
-                        platform: 'desktop',
-                        source: 'download_landing_page',
-                      });
-                    }}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-3 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
-                  >
-                    Download App
-                  </a>
                 </div>
               </>
             )}

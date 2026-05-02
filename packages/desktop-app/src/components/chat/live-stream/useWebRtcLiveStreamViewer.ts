@@ -137,6 +137,25 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [agentId]
   );
+  const buildScopedWebRtcPath = useCallback(
+    (path: string): string => {
+      const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+      if (!isScopedRemoteChat()) {
+        return appendScopedAgentId(normalizedPath);
+      }
+
+      const runtimeApiBasePath =
+        typeof window !== 'undefined' &&
+        typeof (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ === 'string'
+          ? (window as any).__REMOTE_RUNTIME_API_BASE_PATH__.trim().replace(/\/$/, '')
+          : '';
+      const scopedPath = runtimeApiBasePath
+        ? `${runtimeApiBasePath}${normalizedPath}`
+        : normalizedPath;
+      return appendScopedAgentId(scopedPath);
+    },
+    [appendScopedAgentId]
+  );
   const getLiveStreamStateEntry = useCallback(
     (streamState: Record<string, any>): Record<string, unknown> | null => {
       if (!streamId) {
@@ -272,7 +291,7 @@ export const useWebRtcLiveStreamViewer = ({
         void apiClient
           .call({
             method: 'DELETE',
-            path: appendScopedAgentId(
+            path: buildScopedWebRtcPath(
               `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions/${encodeURIComponent(nextSessionId)}`
             ),
           })
@@ -308,7 +327,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcSinceRef,
       webRtcStartingRef,
       sessionId,
-      appendScopedAgentId,
+      buildScopedWebRtcPath,
     ]
   );
 
@@ -495,7 +514,7 @@ export const useWebRtcLiveStreamViewer = ({
 
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
-        path: appendScopedAgentId(sessionPathBase),
+        path: buildScopedWebRtcPath(sessionPathBase),
         body: {
           streamId,
           streamType,
@@ -811,7 +830,7 @@ export const useWebRtcLiveStreamViewer = ({
         void apiClient
           .call({
             method: 'POST',
-            path: appendScopedAgentId(
+            path: buildScopedWebRtcPath(
               `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/ice`
             ),
             body: {
@@ -865,7 +884,7 @@ export const useWebRtcLiveStreamViewer = ({
       });
       await apiClient.call({
         method: 'POST',
-        path: appendScopedAgentId(
+        path: buildScopedWebRtcPath(
           `${sessionPathBase}/${encodeURIComponent(webrtcSessionId)}/offer`
         ),
         body: {
@@ -937,7 +956,7 @@ export const useWebRtcLiveStreamViewer = ({
         try {
           const payload = await apiClient.call<{ events?: unknown[] }>({
             method: 'GET',
-            path: appendScopedAgentId(
+            path: buildScopedWebRtcPath(
               `${sessionPathBase}/${encodeURIComponent(webRtcSessionIdRef.current)}/events?role=viewer&since=${webRtcSinceRef.current}`
             ),
             skipCache: true,
@@ -1139,7 +1158,7 @@ export const useWebRtcLiveStreamViewer = ({
     stopWebRtcViewer,
     streamId,
     streamType,
-    appendScopedAgentId,
+    buildScopedWebRtcPath,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcInputReliableChannelRef,

@@ -206,8 +206,7 @@ const buildConfigPayload = (
   wakeWords: string[]
 ): Record<string, unknown> => {
   const isWakeWordSummonListener = primarySub.agentId === 'wake-word-summon-listener';
-  const context = runtimeAPI.getContext();
-  const isRemoteContext = context === 'user-remote' || context === 'public-remote';
+  const isRemoteContext = runtimeAPI.isRemote();
   const shouldDisableWakeWord =
     !isRemoteContext &&
     !isWakeWordSummonListener &&
@@ -699,17 +698,14 @@ function computePcmEnergy(pcmData: Int16Array): number {
 }
 
 async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<string> {
-  const context = runtimeAPI.getContext();
-
   // Build the WebSocket path based on context
   const wsPath = '/voice/ws';
 
-  // Use runtimeAPI.getStreamUrl() which handles all contexts properly
-  // (including public-remote where getActiveSessionsStreamUrl() would throw)
+  // Use runtimeAPI.getStreamUrl() which handles remote/local routing properly.
   const httpUrl = runtimeAPI.getStreamUrl(wsPath);
   const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
   const baseUrl = new URL(httpUrl, baseOrigin);
-  if (context === 'user-remote' || context === 'public-remote') {
+  if (runtimeAPI.isRemote()) {
     const sessionToken = getRemoteSessionToken();
     if (sessionToken) {
       baseUrl.searchParams.set('remoteSession', sessionToken);
@@ -723,7 +719,7 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
     if (options?.e2eEnabled) {
       baseUrl.searchParams.set('e2e', '1');
     }
-    if (context === 'user-remote') {
+    if (runtimeAPI.isUserRemoteContext()) {
       const clientInstanceId = getRemoteSessionClientId();
       if (clientInstanceId) {
         baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
@@ -732,7 +728,7 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
   }
 
   const unsignedUrl = baseUrl.toString();
-  const signedUrl = context === 'user-remote' ? await signUrl(unsignedUrl) : unsignedUrl;
+  const signedUrl = runtimeAPI.isUserRemoteContext() ? await signUrl(unsignedUrl) : unsignedUrl;
   return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
 }
 
@@ -748,9 +744,8 @@ function normalizeWakeWord(value: string): string {
 async function syncServerEncryptionKey(): Promise<boolean> {
   try {
     // Build auth URL similar to RemoteChatPage
-    const context = runtimeAPI.getContext();
-    if (context !== 'user-remote') {
-      // Only user-remote context needs server key sync
+    if (!runtimeAPI.isUserRemoteContext()) {
+      // Only remote sessions with end-to-end keys need server key sync.
       return true;
     }
 
@@ -1035,8 +1030,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       try {
         // Check E2E encryption
-        const context = runtimeAPI.getContext();
-        const isRemoteContext = context === 'user-remote' || context === 'public-remote';
+        const isRemoteContext = runtimeAPI.isRemote();
         let e2eEnabled = false;
         if (isRemoteContext) {
           const sessionToken = getRemoteSessionToken();
@@ -1272,11 +1266,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           });
 
           if (event.code === 4402) {
-            const context = runtimeAPI.getContext();
-            if (
-              typeof window !== 'undefined' &&
-              (context === 'user-remote' || context === 'public-remote')
-            ) {
+            if (typeof window !== 'undefined' && runtimeAPI.isRemote()) {
               window.dispatchEvent(
                 new CustomEvent('remoteSessionAuthRequired', {
                   detail: { source: 'voice-service', reason: 'e2e_decrypt_failed' },
@@ -2598,11 +2588,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
           const code = (msg as { code?: string }).code;
           if (code === 'e2e_decrypt_failed') {
-            const context = runtimeAPI.getContext();
-            if (
-              typeof window !== 'undefined' &&
-              (context === 'user-remote' || context === 'public-remote')
-            ) {
+            if (typeof window !== 'undefined' && runtimeAPI.isRemote()) {
               window.dispatchEvent(
                 new CustomEvent('remoteSessionAuthRequired', {
                   detail: { source: 'voice-service', reason: 'e2e_decrypt_failed' },
