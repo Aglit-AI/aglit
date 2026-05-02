@@ -16,7 +16,10 @@ import {
   RemoteAccessService,
   getDeviceId,
 } from '../remote/remote-access-service';
-import { normalizePublicApiRefreshProvider } from '../../utils/public-api-client';
+import {
+  createDesktopPublicApiClient,
+  normalizePublicApiRefreshProvider,
+} from '../../utils/public-api-client';
 
 const EMAIL_EVENT_TYPES = new Set([
   'email.received',
@@ -163,6 +166,29 @@ export interface EmailPostResult {
   error?: string;
 }
 
+type EmailTriggerAllowPolicy =
+  | 'match_only'
+  | 'registered_company'
+  | 'registered_company_or_allowed_sender';
+
+type DeniedTemplateId = 'request_access_v1' | 'request_access_v2' | 'request_access_v3';
+
+type EmailAccessPolicyResult =
+  | {
+      allowed: true;
+      reason: 'matched' | 'registered_company' | 'allowed_sender_override';
+      companyDomain?: string | null;
+      companyId?: string | null;
+      companyName?: string | null;
+    }
+  | {
+      allowed: false;
+      reason: 'invalid_sender' | 'unregistered_company';
+      companyDomain?: string | null;
+      companyId?: string | null;
+      companyName?: string | null;
+    };
+
 type GmailSendRequestBody = {
   raw: string;
   threadId?: string;
@@ -293,6 +319,24 @@ function matchesAnyEmailPattern(emails: string[], patterns: string[]): boolean {
     return true;
   }
   return emails.some(email => patterns.some(pattern => matchesEmailPattern(email, pattern)));
+}
+
+function normalizeEmailTriggerAllowPolicy(value: unknown): EmailTriggerAllowPolicy {
+  if (
+    value === 'registered_company' ||
+    value === 'registered_company_or_allowed_sender' ||
+    value === 'match_only'
+  ) {
+    return value;
+  }
+  return 'match_only';
+}
+
+function normalizeDeniedTemplateId(value: unknown): DeniedTemplateId {
+  if (value === 'request_access_v2' || value === 'request_access_v3') {
+    return value;
+  }
+  return 'request_access_v1';
 }
 
 export function matchesInboundEmailTrigger(
@@ -1568,6 +1612,180 @@ export class TaskEmailRelayService {
     }
 
     this.setSessionRelayTarget(targetSessionId, target);
+  }
+
+  public resolveMailboxIdentity(
+    trigger: Pick<EmailTrigger, 'mailbox' | 'to'>,
+    inbound?: Pick<EmailInboundMessage, 'toEmails' | 'ccEmails'>
+  ): string {
+    const triggerMailbox = normalizeEmailAddress(trigger.mailbox);
+    if (triggerMailbox) {
+      return triggerMailbox;
+    }
+    const triggerRecipient = normalizeEmailAddress(trigger.to);
+    if (triggerRecipient) {
+      return triggerRecipient;
+    }
+    const inboundRecipient =
+      normalizeEmailAddress(inbound?.toEmails?.[0]) ??
+      normalizeEmailAddress(inbound?.ccEmails?.[0]);
+    return inboundRecipient ?? 'default';
+  }
+
+  public async evaluateAccessPolicyForInbound(
+    inbound: Pick<EmailInboundMessage, 'fromEmail'>,
+    trigger: Pick<EmailTrigger, 'allowPolicy' | 'allowedFromEmailPatterns'>
+  ): Promise<EmailAccessPolicyResult> {
+    const normalizedFromEmail = normalizeEmailAddress(inbound.fromEmail);
+    if (!normalizedFromEmail) {
+      return { allowed: false, reason: 'invalid_sender', companyDomain: null };
+    }
+
+    const allowPolicy = normalizeEmailTriggerAllowPolicy(trigger.allowPolicy);
+    if (allowPolicy === 'match_only') {
+      return {
+        allowed: true,
+        reason: 'matched',
+        companyDomain: getEmailDomain(normalizedFromEmail),
+      };
+    }
+
+    const allowedFromPatterns = normalizeEmailPatternList(trigger.allowedFromEmailPatterns);
+    if (
+      allowPolicy === 'registered_company_or_allowed_sender' &&
+      matchesAnyEmailPattern([normalizedFromEmail], allowedFromPatterns)
+    ) {
+      return {
+        allowed: true,
+        reason: 'allowed_sender_override',
+        companyDomain: getEmailDomain(normalizedFromEmail),
+      };
+    }
+
+    const publicApiClient = createDesktopPublicApiClient() as unknown as {
+      request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
+    };
+    const response = await publicApiClient.request(
+      '/auth/email/demo-eligibility',
+      { email: normalizedFromEmail },
+      {
+        ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? { signal: AbortSignal.timeout(10_000) }
+          : {}),
+      }
+    );
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '');
+      throw new Error(
+        `Email access policy request failed with ${response.status}${errorText ? `: ${errorText}` : ''}`
+      );
+    }
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      eligible?: boolean;
+      companyDomain?: string | null;
+      companyId?: string | null;
+      companyName?: string | null;
+    };
+
+    if (payload.eligible) {
+      return {
+        allowed: true,
+        reason: 'registered_company',
+        companyDomain: payload.companyDomain ?? null,
+        companyId: payload.companyId ?? null,
+        companyName: payload.companyName ?? null,
+      };
+    }
+
+    return {
+      allowed: false,
+      reason: 'unregistered_company',
+      companyDomain: payload.companyDomain ?? getEmailDomain(normalizedFromEmail),
+      companyId: payload.companyId ?? null,
+      companyName: payload.companyName ?? null,
+    };
+  }
+
+  public buildDeniedAccessReplyMarkdown(
+    templateId: DeniedTemplateId,
+    _inbound: Pick<EmailInboundMessage, 'fromEmail' | 'subject'>
+  ): string {
+    switch (normalizeDeniedTemplateId(templateId)) {
+      case 'request_access_v2':
+        return [
+          "Hi - Lucas is only available to approved organizations right now, so I can't complete this request from this email address.",
+          '',
+          'If your team wants access, reply from your company email with:',
+          '- your company name',
+          '- how many AI employees you want',
+          "- how much you're willing to spend",
+          '',
+          'Do not send sensitive or confidential information to this demo account.',
+          '',
+          'Best,',
+          'Lucas',
+          'Aglit AI',
+        ].join('\n');
+      case 'request_access_v3':
+        return [
+          "Thanks for the note. This mailbox is not enabled for your account yet, so I'm not able to act on this request.",
+          '',
+          'To request access, reply from your company email and include:',
+          '- your company name',
+          '- how many AI employees you want',
+          "- how much you're willing to spend",
+          '',
+          'This is a demo mailbox, so please avoid sending any sensitive information.',
+          '',
+          'Best,',
+          'Lucas',
+          'Aglit AI',
+        ].join('\n');
+      case 'request_access_v1':
+      default:
+        return [
+          'Hi - thanks for reaching out to Lucas.',
+          '',
+          "I can't respond to this request from this email address.",
+          '',
+          'If you want to request access, please reply from your company email and include:',
+          '- your company name',
+          '- how many AI employees you want',
+          "- how much you're willing to spend",
+          '',
+          'Please do not send passwords, financial account details, regulated data, or other sensitive information to this demo mailbox.',
+          '',
+          'Best,',
+          'Lucas',
+          'Aglit AI',
+        ].join('\n');
+    }
+  }
+
+  public async postDeniedAccessReply(
+    inbound: EmailInboundMessage,
+    templateId?: string | null
+  ): Promise<EmailPostResult> {
+    const markdown = this.buildDeniedAccessReplyMarkdown(
+      normalizeDeniedTemplateId(templateId),
+      inbound
+    );
+    return this.postMessage(
+      {
+        threadId: inbound.threadId,
+        toEmail: inbound.replyToEmail ?? inbound.fromEmail,
+        replyMailboxEmail: toNonEmptyString(inbound.toEmails[0]) ?? undefined,
+        subject: inbound.subject,
+        internetMessageId: inbound.internetMessageId,
+        references: inbound.references,
+      },
+      markdown,
+      {
+        agentName: 'Lucas',
+      }
+    );
   }
 
   public async resolvePreferredAgentIdForInbound(

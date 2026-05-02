@@ -855,7 +855,9 @@ export class TaskTool extends BaseTool {
     if (cleanUpdates.systemTaskKey !== undefined)
       updateRequest.systemTaskKey = parseOptionalNonEmptyString(cleanUpdates.systemTaskKey);
     if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
-    if (cleanUpdates.trigger !== undefined) updateRequest.trigger = cleanUpdates.trigger;
+    if (cleanUpdates.trigger !== undefined) {
+      updateRequest.trigger = cleanUpdates.trigger as UpdateTaskRequest['trigger'];
+    }
     if (cleanUpdates.sequence !== undefined) updateRequest.sequence = cleanUpdates.sequence;
     if (Object.prototype.hasOwnProperty.call(cleanUpdates, 'imageUrl')) {
       const imageUrl = parseOptionalNonEmptyString(cleanUpdates.imageUrl);

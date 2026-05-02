@@ -92,6 +92,9 @@ p1_task:
               - gmail
             default: gmail
             description: Email provider.
+          mailbox:
+            type: string
+            description: Optional mailbox alias or identity used for routing and message consumption.
           from:
             type: string
             description: Optional sender email filter.
@@ -114,6 +117,36 @@ p1_task:
           query:
             type: string
             description: Optional raw Gmail search query appended to the generated filters.
+          allowPolicy:
+            type: string
+            enum:
+              - match_only
+              - registered_company
+              - registered_company_or_allowed_sender
+            default: match_only
+            description: Optional post-match access policy for sender eligibility.
+          onDenied:
+            type: object
+            additionalProperties: false
+            required:
+              - action
+            properties:
+              action:
+                type: string
+                enum:
+                  - ignore
+                  - reply_and_stop
+                description: Action to take when allowPolicy denies the inbound email.
+              templateId:
+                type: string
+                enum:
+                  - request_access_v1
+                  - request_access_v2
+                  - request_access_v3
+                description: Optional canned reply template used when action is reply_and_stop.
+          consumeMessage:
+            type: boolean
+            description: When true, consumed inbound emails should not be processed by later email-trigger tasks.
       ScenarioTrigger:
         type: object
         additionalProperties: false

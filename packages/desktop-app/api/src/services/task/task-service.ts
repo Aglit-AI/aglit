@@ -47,6 +47,7 @@ const MANAGED_TASK_RUNTIME_DATABASE = 'managed-task-runtime';
 const MANAGED_TASK_RUNTIME_KEY_PREFIX = 'runtime:';
 const EMAIL_TRIGGER_RUNTIME_DATABASE = 'task-email-runtime';
 const EMAIL_TRIGGER_RUNTIME_KEY_PREFIX = 'email:';
+const EMAIL_MESSAGE_CONSUMPTION_KEY_PREFIX = 'consumed:';
 const MAX_PROCESSED_EMAIL_MESSAGE_IDS = 200;
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
@@ -257,6 +258,10 @@ export class TaskService {
 
   private getEmailTriggerRuntimeKey(taskId: string): string {
     return `${EMAIL_TRIGGER_RUNTIME_KEY_PREFIX}${taskId}`;
+  }
+
+  private getConsumedEmailMessageKey(mailboxIdentity: string): string {
+    return `${EMAIL_MESSAGE_CONSUMPTION_KEY_PREFIX}${normalizeOriginToken(mailboxIdentity)}`;
   }
 
   private getStableEmailTriggerRuntimeToken(task: Task | null): string | null {
@@ -943,6 +948,52 @@ export class TaskService {
         updatedAt: new Date().toISOString(),
       }
     );
+  }
+
+  async getConsumedEmailMessageIds(mailboxIdentity: string): Promise<string[]> {
+    const normalizedMailboxIdentity = normalizeOriginToken(mailboxIdentity);
+    if (!normalizedMailboxIdentity) {
+      return [];
+    }
+    const runtime = await this.storageManager.get<EmailTriggerRuntimeState>(
+      EMAIL_TRIGGER_RUNTIME_DATABASE,
+      this.getConsumedEmailMessageKey(normalizedMailboxIdentity)
+    );
+    if (!runtime || !Array.isArray(runtime.processedMessageIds)) {
+      return [];
+    }
+    return runtime.processedMessageIds
+      .filter((messageId): messageId is string => typeof messageId === 'string')
+      .map(messageId => messageId.trim())
+      .filter(Boolean);
+  }
+
+  async markEmailMessageConsumed(mailboxIdentity: string, messageId: string): Promise<void> {
+    const normalizedMailboxIdentity = normalizeOriginToken(mailboxIdentity);
+    const trimmedMessageId = messageId.trim();
+    if (!normalizedMailboxIdentity || !trimmedMessageId) {
+      return;
+    }
+
+    const key = this.getConsumedEmailMessageKey(normalizedMailboxIdentity);
+    const runtime = await this.storageManager.get<EmailTriggerRuntimeState>(
+      EMAIL_TRIGGER_RUNTIME_DATABASE,
+      key
+    );
+    const existing =
+      runtime?.processedMessageIds
+        ?.filter((id): id is string => typeof id === 'string')
+        .map(id => id.trim())
+        .filter(Boolean) ?? [];
+    const next = [trimmedMessageId, ...existing.filter(id => id !== trimmedMessageId)].slice(
+      0,
+      MAX_PROCESSED_EMAIL_MESSAGE_IDS
+    );
+
+    await this.storageManager.put<EmailTriggerRuntimeState>(EMAIL_TRIGGER_RUNTIME_DATABASE, key, {
+      processedMessageIds: next,
+      updatedAt: new Date().toISOString(),
+    });
   }
 
   async listTaskRuns(taskId: string): Promise<TaskRun[]> {

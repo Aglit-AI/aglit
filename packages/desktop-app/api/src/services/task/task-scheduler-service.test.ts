@@ -30,7 +30,9 @@ type PrivateTaskSchedulerService = TaskSchedulerService & {
     updateTask: jest.Mock<Promise<any>, [string, Record<string, unknown>]>;
     recordTaskRun: jest.Mock<Promise<any>, [string, Record<string, unknown>]>;
     getProcessedEmailMessageIds: jest.Mock<Promise<string[]>, [string]>;
+    getConsumedEmailMessageIds: jest.Mock<Promise<string[]>, [string]>;
     markEmailMessageProcessed: jest.Mock<Promise<void>, [string, string]>;
+    markEmailMessageConsumed: jest.Mock<Promise<void>, [string, string]>;
   };
   pendingUserMessageService: {
     hasWaiter: jest.Mock<boolean, [string]>;
@@ -54,6 +56,9 @@ type PrivateTaskSchedulerService = TaskSchedulerService & {
     buildChatPromptForInbound: jest.Mock<string, [any, string | null | undefined]>;
     listInboundMessages: jest.Mock<Promise<any[]>, [any, string[]]>;
     toWebhookEvent: jest.Mock<any, [any]>;
+    resolveMailboxIdentity: jest.Mock<string, [any, any?]>;
+    evaluateAccessPolicyForInbound: jest.Mock<Promise<any>, [any, any]>;
+    postDeniedAccessReply: jest.Mock<Promise<any>, [any, (string | null | undefined)?]>;
   };
   appendLog: jest.Mock<void, [unknown, string, string, (Record<string, unknown> | undefined)?]>;
   ensureNotCancelled(taskId: string): void;
@@ -70,7 +75,9 @@ const createService = (): PrivateTaskSchedulerService => {
     updateTask: jest.fn(async (_taskId, updates) => updates),
     recordTaskRun: jest.fn(async (_taskId, run) => run),
     getProcessedEmailMessageIds: jest.fn(async () => []),
+    getConsumedEmailMessageIds: jest.fn(async () => []),
     markEmailMessageProcessed: jest.fn(async () => {}),
+    markEmailMessageConsumed: jest.fn(async () => {}),
   };
   service.pendingUserMessageService = {
     hasWaiter: jest.fn(() => false),
@@ -95,6 +102,12 @@ const createService = (): PrivateTaskSchedulerService => {
     ),
     listInboundMessages: jest.fn(async () => []),
     toWebhookEvent: jest.fn(inbound => inbound),
+    resolveMailboxIdentity: jest.fn(trigger => trigger.mailbox ?? trigger.to ?? 'default'),
+    evaluateAccessPolicyForInbound: jest.fn(async () => ({
+      allowed: true,
+      reason: 'matched',
+    })),
+    postDeniedAccessReply: jest.fn(async () => ({ sent: true })),
   };
   (service as any).runningTaskCounts = new Map<string, number>();
   (service as any).runningTaskKeyCounts = new Map<string, number>();
@@ -113,7 +126,9 @@ const createConstructedService = (): TaskSchedulerService =>
       updateTask: jest.fn(async (_taskId, updates) => updates),
       recordTaskRun: jest.fn(async (_taskId, run) => run),
       getProcessedEmailMessageIds: jest.fn(async () => []),
+      getConsumedEmailMessageIds: jest.fn(async () => []),
       markEmailMessageProcessed: jest.fn(async () => {}),
+      markEmailMessageConsumed: jest.fn(async () => {}),
     } as any,
     { executeTool: jest.fn() } as any,
     {} as any,
@@ -136,6 +151,12 @@ const createConstructedService = (): TaskSchedulerService =>
       buildChatPromptForInbound: jest.fn(),
       listInboundMessages: jest.fn(async () => []),
       toWebhookEvent: jest.fn(),
+      resolveMailboxIdentity: jest.fn(trigger => trigger.mailbox ?? trigger.to ?? 'default'),
+      evaluateAccessPolicyForInbound: jest.fn(async () => ({
+        allowed: true,
+        reason: 'matched',
+      })),
+      postDeniedAccessReply: jest.fn(async () => ({ sent: true })),
     } as any
   );
 
@@ -1189,5 +1210,118 @@ describe('TaskSchedulerService chat task session routing', () => {
     ]);
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
     expect(service.taskService.markEmailMessageProcessed).not.toHaveBeenCalled();
+  });
+
+  it('replies and stops when an inbound email fails the registered-company allow policy', async () => {
+    const service = createService();
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-email-router',
+        name: 'Default Email Router',
+        status: 'active',
+        trigger: [
+          {
+            type: 'email',
+            mailbox: 'lucas@aglit.ai',
+            allowPolicy: 'registered_company',
+            onDenied: {
+              action: 'reply_and_stop',
+              templateId: 'request_access_v2',
+            },
+            consumeMessage: true,
+          },
+        ],
+      } as any,
+    ]);
+    service.emailRelayService.listInboundMessages.mockResolvedValue([
+      {
+        eventType: 'email.received',
+        text: 'Can you do this for me?',
+        threadId: 'thread-denied-1',
+        messageId: 'message-denied-1',
+        fromEmail: 'allen@aglit.ai',
+        toEmails: ['lucas@aglit.ai'],
+        ccEmails: [],
+        subject: 'Need help',
+        receivedAt: new Date().toISOString(),
+        references: [],
+      },
+    ]);
+    service.emailRelayService.evaluateAccessPolicyForInbound.mockResolvedValue({
+      allowed: false,
+      reason: 'unregistered_company',
+    });
+    (service as any).startTaskExecution = jest.fn();
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect(service.emailRelayService.postDeniedAccessReply).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'message-denied-1' }),
+      'request_access_v2'
+    );
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.markEmailMessageProcessed).toHaveBeenCalledWith(
+      'task-email-router',
+      'message-denied-1'
+    );
+    expect(service.taskService.markEmailMessageConsumed).toHaveBeenCalledWith(
+      'lucas@aglit.ai',
+      'message-denied-1'
+    );
+  });
+
+  it('uses consumed mailbox message ids to prevent duplicate handling across email tasks', async () => {
+    const service = createService();
+    service.taskService.listTasks.mockResolvedValue([
+      {
+        id: 'task-email-router-a',
+        name: 'Router A',
+        status: 'active',
+        trigger: [{ type: 'email', mailbox: 'lucas@aglit.ai', consumeMessage: true }],
+      } as any,
+      {
+        id: 'task-email-router-b',
+        name: 'Router B',
+        status: 'active',
+        trigger: [{ type: 'email', mailbox: 'lucas@aglit.ai', consumeMessage: true }],
+      } as any,
+    ]);
+    service.emailRelayService.listInboundMessages
+      .mockResolvedValueOnce([
+        {
+          eventType: 'email.received',
+          text: 'Handle once',
+          threadId: 'thread-consume-1',
+          messageId: 'message-consume-1',
+          fromEmail: 'person@aglit.ai',
+          toEmails: ['lucas@aglit.ai'],
+          ccEmails: [],
+          subject: 'Consume',
+          receivedAt: new Date().toISOString(),
+          references: [],
+        },
+      ])
+      .mockResolvedValueOnce([]);
+    service.taskService.getConsumedEmailMessageIds
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(['message-consume-1']);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-consume-1',
+      sessionId: 'session-consume-1',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).processEmailTriggers(await service.taskService.listTasks());
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
+    expect(service.taskService.markEmailMessageConsumed).toHaveBeenCalledWith(
+      'lucas@aglit.ai',
+      'message-consume-1'
+    );
+    expect(service.emailRelayService.listInboundMessages).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      ['message-consume-1']
+    );
   });
 });

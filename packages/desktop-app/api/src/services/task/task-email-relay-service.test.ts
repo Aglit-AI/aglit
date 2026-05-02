@@ -1730,4 +1730,73 @@ describe('TaskEmailRelayService', () => {
     expect(auditLink?.url).toContain('audit=1');
     expect(auditLink?.url).toContain('loginToken=login-token-aglit');
   });
+
+  it('evaluates registered-company allow policy through public-api eligibility', async () => {
+    const service = new TaskEmailRelayService({} as any);
+    global.fetch = jest.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            eligible: false,
+            companyDomain: 'gmail.com',
+          }),
+          text: async () =>
+            JSON.stringify({
+              success: true,
+              eligible: false,
+              companyDomain: 'gmail.com',
+            }),
+        }) as any
+    ) as any;
+
+    const result = await service.evaluateAccessPolicyForInbound(
+      { fromEmail: 'allen@aglit.ai' },
+      { allowPolicy: 'registered_company' } as any
+    );
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        allowed: false,
+        reason: 'unregistered_company',
+        companyDomain: 'gmail.com',
+      })
+    );
+  });
+
+  it('builds a deterministic denied access reply without invoking the model', async () => {
+    const service = new TaskEmailRelayService({} as any);
+    const postMessageSpy = jest
+      .spyOn(service, 'postMessage')
+      .mockResolvedValue({ sent: true } as any);
+
+    await service.postDeniedAccessReply(
+      {
+        eventType: 'email.received',
+        messageId: 'msg-denied-1',
+        threadId: 'thread-denied-1',
+        subject: 'Need access',
+        text: 'Please help',
+        fromEmail: 'allen@aglit.ai',
+        toEmails: ['lucas@aglit.ai'],
+        ccEmails: [],
+        receivedAt: '2026-04-18T12:00:00.000Z',
+        references: [],
+      },
+      'request_access_v3'
+    );
+
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thread-denied-1',
+        toEmail: 'allen@aglit.ai',
+      }),
+      expect.stringContaining('This mailbox is not enabled for your account yet'),
+      expect.objectContaining({
+        agentName: 'Lucas',
+      })
+    );
+  });
 });

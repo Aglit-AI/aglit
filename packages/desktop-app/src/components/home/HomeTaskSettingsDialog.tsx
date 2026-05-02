@@ -1,4 +1,4 @@
-import type { Task, UpdateTaskRequest } from '@/hooks/useTasks';
+import type { Task, TaskTrigger, UpdateTaskRequest } from '@/hooks/useTasks';
 import { useUpdateTask } from '@/hooks/useTasks';
 import { useToast } from '@/hooks/useToast';
 import { useTypedTranslation } from '@/i18n';
@@ -8,7 +8,6 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import type {
   TaskSequenceGraph,
-  TaskTrigger,
   TimeBasedTaskFrequency,
   TimeBasedTrigger,
   ToolActionNode,
@@ -61,6 +60,9 @@ const sectionItems: SettingsSectionShellItem[] = [
 
 const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles';
 
+type UpdateTaskTrigger = NonNullable<UpdateTaskRequest['trigger']>[number];
+type UpdateTaskEmailTrigger = Extract<UpdateTaskTrigger, { type: 'email' }>;
+
 const createDefaultTimeTrigger = (): TimeBasedTrigger => ({
   type: 'time',
   frequency: 'daily',
@@ -98,6 +100,37 @@ const parseActionMode = (task: Task | null): ActionMode => {
   }
   return 'call_tool';
 };
+
+const normalizePreservedEmailTriggers = (triggers: TaskTrigger[]): UpdateTaskEmailTrigger[] =>
+  triggers
+    .filter(
+      (trigger): trigger is Extract<TaskTrigger, { type: 'email' }> => trigger.type === 'email'
+    )
+    .map(trigger => {
+      const normalized = {
+        type: 'email',
+        provider: 'gmail',
+        ...(typeof trigger.mailbox === 'string' ? { mailbox: trigger.mailbox } : {}),
+        ...(typeof trigger.from === 'string' ? { from: trigger.from } : {}),
+        ...(typeof trigger.to === 'string' ? { to: trigger.to } : {}),
+        ...(Array.isArray(trigger.allowedFromEmailPatterns)
+          ? { allowedFromEmailPatterns: trigger.allowedFromEmailPatterns }
+          : {}),
+        ...(Array.isArray(trigger.allowedToEmailPatterns)
+          ? { allowedToEmailPatterns: trigger.allowedToEmailPatterns }
+          : {}),
+        ...(typeof trigger.subjectIncludes === 'string'
+          ? { subjectIncludes: trigger.subjectIncludes }
+          : {}),
+        ...(typeof trigger.query === 'string' ? { query: trigger.query } : {}),
+        allowPolicy: trigger.allowPolicy ?? 'match_only',
+        ...(trigger.onDenied ? { onDenied: trigger.onDenied } : {}),
+        ...(typeof trigger.consumeMessage === 'boolean'
+          ? { consumeMessage: trigger.consumeMessage }
+          : {}),
+      } as UpdateTaskEmailTrigger;
+      return normalized;
+    });
 
 function HomeDialogActions({
   onClose,
@@ -254,7 +287,7 @@ export function HomeTaskSettingsDialog({ task, isOpen, onClose }: HomeTaskSettin
     }
 
     try {
-      const nextTriggers: TaskTrigger[] = [];
+      const nextTriggers: UpdateTaskTrigger[] = [...normalizePreservedEmailTriggers(task.trigger)];
       if (timeTriggerEnabled) {
         nextTriggers.push({
           type: 'time',

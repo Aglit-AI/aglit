@@ -371,6 +371,7 @@ const normalizeEmailTriggers = (triggers: EmailTrigger[]): EmailTrigger[] =>
   triggers.map(trigger => ({
     type: 'email',
     provider: 'gmail',
+    ...(trigger.mailbox?.trim() ? { mailbox: trigger.mailbox.trim() } : {}),
     ...(trigger.from?.trim() ? { from: trigger.from.trim() } : {}),
     ...(trigger.to?.trim() ? { to: trigger.to.trim() } : {}),
     ...(Array.isArray(trigger.allowedFromEmailPatterns) &&
@@ -391,6 +392,21 @@ const normalizeEmailTriggers = (triggers: EmailTrigger[]): EmailTrigger[] =>
       : {}),
     ...(trigger.subjectIncludes?.trim() ? { subjectIncludes: trigger.subjectIncludes.trim() } : {}),
     ...(trigger.query?.trim() ? { query: trigger.query.trim() } : {}),
+    allowPolicy: trigger.allowPolicy ?? 'match_only',
+    ...(trigger.onDenied?.action
+      ? {
+          onDenied:
+            trigger.onDenied.action === 'reply_and_stop'
+              ? {
+                  action: 'reply_and_stop' as const,
+                  ...(trigger.onDenied.templateId
+                    ? { templateId: trigger.onDenied.templateId }
+                    : {}),
+                }
+              : { action: 'ignore' as const },
+        }
+      : {}),
+    ...(trigger.consumeMessage ? { consumeMessage: true } : {}),
   }));
 
 const GOOGLE_MONITORED_MAILBOX_SCOPES = [
@@ -1292,6 +1308,26 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Allow policy
+                    </label>
+                    <select
+                      value={trigger.allowPolicy ?? 'match_only'}
+                      onChange={e =>
+                        onUpdateEmailTrigger(index, {
+                          allowPolicy: e.target.value as EmailTrigger['allowPolicy'],
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
+                    >
+                      <option value="match_only">Match only</option>
+                      <option value="registered_company">Registered company only</option>
+                      <option value="registered_company_or_allowed_sender">
+                        Registered company or allowed sender
+                      </option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
                       Allowed recipient patterns
                     </label>
                     <input
@@ -1319,6 +1355,67 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                     />
                   </div>
                 </div>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      On denied
+                    </label>
+                    <select
+                      value={trigger.onDenied?.action ?? 'ignore'}
+                      onChange={e =>
+                        onUpdateEmailTrigger(index, {
+                          onDenied:
+                            e.target.value === 'reply_and_stop'
+                              ? {
+                                  action: 'reply_and_stop',
+                                  templateId: trigger.onDenied?.templateId ?? 'request_access_v1',
+                                }
+                              : { action: 'ignore' },
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
+                    >
+                      <option value="ignore">Ignore</option>
+                      <option value="reply_and_stop">Reply and stop</option>
+                    </select>
+                  </div>
+                  {trigger.onDenied?.action === 'reply_and_stop' ? (
+                    <div>
+                      <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                        Denied reply template
+                      </label>
+                      <select
+                        value={trigger.onDenied.templateId ?? 'request_access_v1'}
+                        onChange={e =>
+                          onUpdateEmailTrigger(index, {
+                            onDenied: {
+                              action: 'reply_and_stop',
+                              templateId: e.target.value as NonNullable<
+                                EmailTrigger['onDenied']
+                              >['templateId'],
+                            },
+                          })
+                        }
+                        className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
+                      >
+                        <option value="request_access_v1">Access request v1</option>
+                        <option value="request_access_v2">Access request v2</option>
+                        <option value="request_access_v3">Access request v3</option>
+                      </select>
+                    </div>
+                  ) : null}
+                </div>
+                <label className="mt-4 flex items-center gap-2 text-sm text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={trigger.consumeMessage === true}
+                    onChange={e =>
+                      onUpdateEmailTrigger(index, { consumeMessage: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded border border-slate-600 bg-slate-950 text-sky-400 focus:ring-sky-400"
+                  />
+                  Consume this message after handling it
+                </label>
                 <div className="mt-4">
                   <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
                     Gmail query
@@ -3091,6 +3188,7 @@ export function TasksPage() {
       {
         type: 'email',
         provider: 'gmail',
+        allowPolicy: 'match_only',
       },
     ]);
   }, [isManagedTaskSelected]);

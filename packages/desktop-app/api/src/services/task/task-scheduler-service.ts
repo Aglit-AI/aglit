@@ -426,6 +426,12 @@ function getEmailTriggers(
   >;
 }
 
+function getEmailTriggerDeniedAction(
+  trigger: Extract<TaskTrigger, { type: 'email' }>
+): 'ignore' | 'reply_and_stop' {
+  return trigger.onDenied?.action === 'reply_and_stop' ? 'reply_and_stop' : 'ignore';
+}
+
 function matchesWebhookTrigger(
   triggers: TaskTrigger[] | null | undefined,
   event: WebhookEvent
@@ -1068,6 +1074,11 @@ export class TaskSchedulerService {
       const seenThisTick = new Set<string>();
 
       for (const trigger of getEmailTriggers(task.trigger)) {
+        const mailboxIdentity = this.emailRelayService.resolveMailboxIdentity(trigger);
+        const consumedMessageIds =
+          mailboxIdentity !== 'default'
+            ? await this.taskService.getConsumedEmailMessageIds(mailboxIdentity)
+            : [];
         const pollStartedAt = Date.now();
         let inboundMessages = [] as Awaited<
           ReturnType<TaskEmailRelayService['listInboundMessages']>
@@ -1075,6 +1086,7 @@ export class TaskSchedulerService {
         try {
           inboundMessages = await this.emailRelayService.listInboundMessages(trigger, [
             ...processedMessageIds,
+            ...consumedMessageIds,
             ...seenThisTick,
           ]);
         } catch (error) {
@@ -1094,6 +1106,9 @@ export class TaskSchedulerService {
           if (backlogMessages.length > 0) {
             for (const backlog of backlogMessages) {
               await this.taskService.markEmailMessageProcessed(task.id, backlog.messageId);
+              if (mailboxIdentity !== 'default') {
+                await this.taskService.markEmailMessageConsumed(mailboxIdentity, backlog.messageId);
+              }
               seenThisTick.add(backlog.messageId);
             }
             console.log(
@@ -1113,6 +1128,37 @@ export class TaskSchedulerService {
             `📨 [TaskScheduler] Processing inbound email for task ${task.id}: messageId=${inbound.messageId} threadId=${inbound.threadId} from=${inbound.fromEmail} subject=${JSON.stringify(inbound.subject)} pickupLatencyMs=${pickupLatencyMs ?? 'unknown'}`
           );
 
+          try {
+            const accessPolicy = await this.emailRelayService.evaluateAccessPolicyForInbound(
+              inbound,
+              trigger
+            );
+            if (!accessPolicy.allowed) {
+              const deniedAction = getEmailTriggerDeniedAction(trigger);
+              if (deniedAction === 'reply_and_stop') {
+                await this.emailRelayService.postDeniedAccessReply(
+                  inbound,
+                  trigger.onDenied?.templateId
+                );
+              }
+              await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              if (mailboxIdentity !== 'default') {
+                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+              }
+              seenThisTick.add(inbound.messageId);
+              console.log(
+                `📨 [TaskScheduler] Denied inbound email ${inbound.messageId} for task ${task.id}; action=${deniedAction} reason=${accessPolicy.reason}`
+              );
+              continue;
+            }
+          } catch (error) {
+            console.warn(
+              `⚠️ [TaskScheduler] Failed access-policy evaluation for task ${task.id} message ${inbound.messageId}:`,
+              error
+            );
+            continue;
+          }
+
           const mappedSessionId = this.emailRelayService.resolveSessionForInbound(inbound);
           if (mappedSessionId) {
             const hasWaiter = this.pendingUserMessageService.hasWaiter(mappedSessionId);
@@ -1122,6 +1168,9 @@ export class TaskSchedulerService {
               });
               this.emailRelayService.bindInboundToSession(inbound, mappedSessionId);
               await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
+                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+              }
               seenThisTick.add(inbound.messageId);
               console.log(
                 `📨 [TaskScheduler] Routed inbound email ${inbound.messageId} to waiting session ${mappedSessionId}`
@@ -1137,6 +1186,9 @@ export class TaskSchedulerService {
               });
               this.emailRelayService.bindInboundToSession(inbound, mappedSessionId);
               await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+              if (trigger.consumeMessage && mailboxIdentity !== 'default') {
+                await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+              }
               seenThisTick.add(inbound.messageId);
               console.log(
                 `📨 [TaskScheduler] Resumed paused session ${mappedSessionId} for inbound email ${inbound.messageId}`
@@ -1158,6 +1210,9 @@ export class TaskSchedulerService {
             emailInbound: inbound,
           });
           await this.taskService.markEmailMessageProcessed(task.id, inbound.messageId);
+          if (trigger.consumeMessage && mailboxIdentity !== 'default') {
+            await this.taskService.markEmailMessageConsumed(mailboxIdentity, inbound.messageId);
+          }
           seenThisTick.add(inbound.messageId);
           console.log(
             `🚀 [TaskScheduler] Started email-triggered task ${task.id} runId=${execution.runId} sessionId=${execution.sessionId} for messageId=${inbound.messageId} launchMs=${Date.now() - executionStartedAt}`
