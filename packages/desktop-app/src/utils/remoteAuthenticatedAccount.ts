@@ -1,6 +1,5 @@
 import {
   getRemoteUserAuthHeaders,
-  isRemoteDesktopPagePath,
   isRemotePublicChatPagePath,
   isRemoteWorkspacePagePath,
 } from '../config/api';
@@ -34,12 +33,7 @@ export async function fetchRemoteAuthenticatedAccountEmail(): Promise<string | n
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (
-    pathname.startsWith('/remote-access/') ||
-    isRemoteWorkspacePagePath(pathname) ||
-    isRemotePublicChatPagePath(pathname) ||
-    isRemoteDesktopPagePath(pathname)
-  ) {
+  if (isRemoteWorkspacePagePath(pathname) || isRemotePublicChatPagePath(pathname)) {
     return null;
   }
 

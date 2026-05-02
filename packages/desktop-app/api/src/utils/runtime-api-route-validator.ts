@@ -6,43 +6,27 @@
  */
 
 import type { Router } from 'express';
-import {
-  PUBLIC_ROUTES,
-  USER_ROUTES,
-  WORKSPACE_ROUTES,
-} from '@aglit-ai/types/generated/runtime-api-types';
+import { REMOTE_ROUTES } from '@aglit-ai/types';
 
 interface RouteInfo {
   method: string;
   path: string;
 }
 
-type Context = 'user' | 'public' | 'workspace';
+type Context = 'remote';
 
 const getAllowedRoutes = (context: Context): Set<string> => {
-  const routes =
-    context === 'user' ? USER_ROUTES : context === 'public' ? PUBLIC_ROUTES : WORKSPACE_ROUTES;
-  return new Set(routes.map(route => `${route.method} ${route.path}`));
+  return new Set(
+    REMOTE_ROUTES.map((route: { method: string; path: string }) => `${route.method} ${route.path}`)
+  );
 };
 
 const getContextDisplayName = (context: Context): string => {
-  if (context === 'user') {
-    return 'User Remote';
-  }
-  if (context === 'public') {
-    return 'Public';
-  }
-  return 'Workspace';
+  return context === 'remote' ? 'Remote' : context;
 };
 
 const getSchemaNameForContext = (context: Context): string => {
-  if (context === 'user') {
-    return 'remote-user-api.openapi.yaml';
-  }
-  if (context === 'public') {
-    return 'remote-public-api.openapi.yaml';
-  }
-  return 'remote-workspace-api.openapi.yaml';
+  return context === 'remote' ? 'remote-api.openapi.yaml' : 'remote-api.openapi.yaml';
 };
 
 const normalizePathPattern = (value: string): string => {

@@ -34,7 +34,7 @@ export {
   createRemoteAccessMcpRouter,
   getMCPRouterManager,
 } from './routers/remote-access-mcp-router';
-export { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router';
+export { createRemoteAccessScopedChatRouters } from './routers/remote-access-scoped-chat-router';
 export { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 export { createPackageResourcesRouter } from './routers/package-resources-router';

@@ -407,7 +407,10 @@ export class BaseRouter {
     }
 
     const normalizePrefixedPath = (value: string): string =>
-      value.replace(/^\/remote-access\/(?:user|public|workspace|workspaces)\/api(?=\/|$)/, '');
+      value.replace(
+        /^\/remote-access\/(?:(?:user|public|workspace|workspaces)\/api|api)(?=\/|$)/,
+        ''
+      );
 
     try {
       if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {

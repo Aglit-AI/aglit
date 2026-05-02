@@ -160,7 +160,7 @@ jest.mock('tsyringe', () => ({
   delay: (factory: any) => factory,
 }));
 
-import { createRemoteAccessPublicChatRouters } from './remote-access-public-chat-router';
+import { createRemoteAccessScopedChatRouters } from './remote-access-scoped-chat-router';
 
 describe('remote-access-public-chat-router email login (e2e)', () => {
   beforeEach(() => {
@@ -184,7 +184,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
   it('delegates email verification request and verify to public api', async () => {
     const app = express();
     app.use(express.json());
-    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
     const requestCodeResponse = await request(app).post('/api/chats/auth').send({
@@ -249,7 +249,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
 
     const app = express();
     app.use(express.json());
-    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
     const authCheckResponse = await request(app).get('/api/chats/auth?workspaceId=ws_workspace_1');
@@ -302,7 +302,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
 
     const app = express();
     app.use(express.json());
-    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
     const authCheckResponse = await request(app).get(
@@ -337,7 +337,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
 
     const app = express();
     app.use(express.json());
-    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
     const response = await request(app).post('/api/chats/auth?workspaceId=ws_workspace_1').send({
@@ -371,7 +371,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
 
     const app = express();
     app.use(express.json());
-    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
     const authCheckResponse = await request(app).get(
@@ -409,7 +409,7 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
 
     const app = express();
     app.use(express.json());
-    const { apiRouter } = createRemoteAccessPublicChatRouters();
+    const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
     const response = await request(app).get(

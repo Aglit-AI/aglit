@@ -49,6 +49,8 @@ export interface RemoteAccessRequest extends SubdomainRequest {
   encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
 }
 
+const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
+
 /**
  * Agent config cache to reduce database load
  * TTL: 30 seconds (balance between performance and security)
@@ -767,10 +769,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         mode === 'remote-chat' &&
         (Boolean(requestedWorkspaceId) ||
           Boolean(workspaceSessionContext?.workspaceId) ||
-          (typeof req.baseUrl === 'string' &&
-            req.baseUrl.startsWith('/remote-access/workspaces/api')) ||
+          (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX)) ||
           (typeof req.originalUrl === 'string' &&
-            req.originalUrl.startsWith('/remote-access/workspaces')));
+            req.originalUrl.startsWith(REMOTE_ACCESS_API_PREFIX)));
       const requiredType: 'mcp' | 'public-chat' | 'user-chat' | 'workspace-chat' =
         mode === 'mcp-oauth'
           ? 'mcp'
@@ -1312,6 +1313,35 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
             (req.headers['cf-access-authenticated-user-email'] as string | undefined);
           const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+          if (remoteUserEmail.length > 0 && authMode === 'email') {
+            const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
+              email: remoteUserEmail,
+              userId: null,
+              authMode: 'email',
+            });
+            if (!workerIdentityVerification.ok) {
+              const status =
+                workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+                  ? 503
+                  : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
+                      workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
+                    ? 401
+                    : 403;
+              return res.status(status).json({
+                error: status === 503 ? 'Service Unavailable' : 'Unauthorized',
+                message: workerIdentityVerification.message,
+                code: workerIdentityVerification.code,
+              });
+            }
+            req.remoteUser = {
+              email: remoteUserEmail,
+            };
+            (req.headers as Record<string, unknown>)['x-aglit-user-email'] = remoteUserEmail;
+            authenticatedViaOAuth = true;
+            console.log(
+              `✅ [RemoteAccessSec] [${requestId}] Trusting signed worker email auth for ${remoteUserEmail}`
+            );
+          }
           if (
             cloudflareEmail &&
             (authMode === 'oauth' || authMode === 'oauth-token') &&

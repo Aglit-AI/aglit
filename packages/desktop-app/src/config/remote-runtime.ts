@@ -1,82 +1,85 @@
-import { getRemoteWorkspaceIdFromLocation, getResolvedRemoteAccessScope } from './api';
+import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
-export type RemoteRuntimeScope = 'public' | 'workspace' | 'user' | null;
-
-export interface RemoteRuntimeCapabilities {
-  canBootstrapAgentStore: boolean;
-  canReadSystemSettings: boolean;
-  canReadUserSettings: boolean;
-  canReadCliAuthStatus: boolean;
-  canReadDependencySetup: boolean;
-  canReadWorkspaceReferenceResources: boolean;
-  canReadHomeWidgets: boolean;
-  canListWorkspaceReferences: boolean;
-}
+import {
+  getRemoteWorkspaceIdFromLocation,
+  isRemoteWorkspacePagePath,
+  resolveRemoteRuntimeApiBaseUrl,
+} from './api';
 
 export interface RemoteRuntimeState {
   enabled: boolean;
-  scope: RemoteRuntimeScope;
-  chatMode: string | null;
   workspaceId: string | null;
   pageBasePath: string | null;
   apiBasePath: string | null;
-  capabilities: RemoteRuntimeCapabilities;
+  authReady: boolean;
 }
 
-const defaultCapabilitiesForScope = (scope: RemoteRuntimeScope): RemoteRuntimeCapabilities => {
-  if (scope === 'user') {
-    return {
-      canBootstrapAgentStore: true,
-      canReadSystemSettings: true,
-      canReadUserSettings: true,
-      canReadCliAuthStatus: true,
-      canReadDependencySetup: true,
-      canReadWorkspaceReferenceResources: true,
-      canReadHomeWidgets: true,
-      canListWorkspaceReferences: true,
-    };
-  }
-
-  if (scope === 'workspace') {
-    return {
-      canBootstrapAgentStore: false,
-      canReadSystemSettings: false,
-      canReadUserSettings: false,
-      canReadCliAuthStatus: false,
-      canReadDependencySetup: false,
-      canReadWorkspaceReferenceResources: true,
-      canReadHomeWidgets: true,
-      canListWorkspaceReferences: true,
-    };
-  }
-
-  if (scope === 'public') {
-    return {
-      canBootstrapAgentStore: false,
-      canReadSystemSettings: false,
-      canReadUserSettings: false,
-      canReadCliAuthStatus: false,
-      canReadDependencySetup: false,
-      canReadWorkspaceReferenceResources: false,
-      canReadHomeWidgets: false,
-      canListWorkspaceReferences: false,
-    };
-  }
-
-  return {
-    canBootstrapAgentStore: false,
-    canReadSystemSettings: false,
-    canReadUserSettings: false,
-    canReadCliAuthStatus: false,
-    canReadDependencySetup: false,
-    canReadWorkspaceReferenceResources: false,
-    canReadHomeWidgets: false,
-    canListWorkspaceReferences: false,
-  };
-};
+export interface ApplyRemoteRuntimeStateOptions {
+  workspaceId?: string | null;
+  pageBasePath?: string | null;
+  apiBasePath?: string | null;
+  apiBaseUrl?: string | null;
+  enabled?: boolean;
+  authReady?: boolean;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const normalizeText = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const getInjectedWorkspaceId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const injected = (window as any).__AGLIT_ACCESS__;
+  if (!isRecord(injected)) {
+    return null;
+  }
+  return normalizeText(injected.workspaceId);
+};
+
+const derivePageBasePath = (
+  apiBasePath: string | null,
+  workspaceId: string | null
+): string | null => {
+  if (apiBasePath) {
+    return apiBasePath.replace(/\/api$/, '');
+  }
+  if (workspaceId) {
+    return REMOTE_ACCESS_PREFIXES.remote.replace(/\/api$/, '');
+  }
+  return null;
+};
+
+const deriveAuthReady = (workspaceId: string | null): boolean => {
+  if (typeof window === 'undefined') {
+    return workspaceId ? false : true;
+  }
+  if (!workspaceId) {
+    return true;
+  }
+  return (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
+};
+
+const inferRemoteApiBasePathFromLocation = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const pathname = window.location.pathname || '';
+  const workspaceId = getRemoteWorkspaceIdFromLocation() ?? getInjectedWorkspaceId();
+
+  if (workspaceId || isRemoteWorkspacePagePath(pathname) || pathname.startsWith('/devices/')) {
+    return REMOTE_ACCESS_PREFIXES.remote;
+  }
+  return null;
+};
 
 const readInjectedRuntime = (): RemoteRuntimeState | null => {
   if (typeof window === 'undefined') {
@@ -88,54 +91,17 @@ const readInjectedRuntime = (): RemoteRuntimeState | null => {
     return null;
   }
 
-  const scope =
-    injected.scope === 'public' || injected.scope === 'workspace' || injected.scope === 'user'
-      ? injected.scope
-      : null;
-  const defaultCapabilities = defaultCapabilitiesForScope(scope);
-  const rawCapabilities = isRecord(injected.capabilities) ? injected.capabilities : {};
+  const workspaceId = normalizeText(injected.workspaceId);
+  const apiBasePath = normalizeText(injected.apiBasePath);
+  const pageBasePath = normalizeText(injected.pageBasePath);
+  const rawAuthReady = injected.authReady;
 
   return {
-    enabled: injected.enabled !== false && scope !== null,
-    scope,
-    chatMode: typeof injected.chatMode === 'string' ? injected.chatMode : null,
-    workspaceId: typeof injected.workspaceId === 'string' ? injected.workspaceId : null,
-    pageBasePath: typeof injected.pageBasePath === 'string' ? injected.pageBasePath : null,
-    apiBasePath: typeof injected.apiBasePath === 'string' ? injected.apiBasePath : null,
-    capabilities: {
-      canBootstrapAgentStore:
-        typeof rawCapabilities.canBootstrapAgentStore === 'boolean'
-          ? rawCapabilities.canBootstrapAgentStore
-          : defaultCapabilities.canBootstrapAgentStore,
-      canReadSystemSettings:
-        typeof rawCapabilities.canReadSystemSettings === 'boolean'
-          ? rawCapabilities.canReadSystemSettings
-          : defaultCapabilities.canReadSystemSettings,
-      canReadUserSettings:
-        typeof rawCapabilities.canReadUserSettings === 'boolean'
-          ? rawCapabilities.canReadUserSettings
-          : defaultCapabilities.canReadUserSettings,
-      canReadCliAuthStatus:
-        typeof rawCapabilities.canReadCliAuthStatus === 'boolean'
-          ? rawCapabilities.canReadCliAuthStatus
-          : defaultCapabilities.canReadCliAuthStatus,
-      canReadDependencySetup:
-        typeof rawCapabilities.canReadDependencySetup === 'boolean'
-          ? rawCapabilities.canReadDependencySetup
-          : defaultCapabilities.canReadDependencySetup,
-      canReadWorkspaceReferenceResources:
-        typeof rawCapabilities.canReadWorkspaceReferenceResources === 'boolean'
-          ? rawCapabilities.canReadWorkspaceReferenceResources
-          : defaultCapabilities.canReadWorkspaceReferenceResources,
-      canReadHomeWidgets:
-        typeof rawCapabilities.canReadHomeWidgets === 'boolean'
-          ? rawCapabilities.canReadHomeWidgets
-          : defaultCapabilities.canReadHomeWidgets,
-      canListWorkspaceReferences:
-        typeof rawCapabilities.canListWorkspaceReferences === 'boolean'
-          ? rawCapabilities.canListWorkspaceReferences
-          : defaultCapabilities.canListWorkspaceReferences,
-    },
+    enabled: injected.enabled !== false,
+    workspaceId,
+    pageBasePath,
+    apiBasePath,
+    authReady: typeof rawAuthReady === 'boolean' ? rawAuthReady : deriveAuthReady(workspaceId),
   };
 };
 
@@ -145,26 +111,77 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
     return injected;
   }
 
-  const scope = getResolvedRemoteAccessScope();
+  const workspaceId = getRemoteWorkspaceIdFromLocation() ?? getInjectedWorkspaceId();
+  const apiBasePath =
+    typeof window !== 'undefined'
+      ? (normalizeText((window as any).__REMOTE_RUNTIME_API_BASE_PATH__) ??
+        inferRemoteApiBasePathFromLocation())
+      : null;
+  const enabled = Boolean(apiBasePath);
+
   return {
-    enabled: scope !== null,
-    scope,
-    chatMode: typeof window !== 'undefined' ? ((window as any).__CHAT_MODE__ ?? null) : null,
-    workspaceId: getRemoteWorkspaceIdFromLocation(),
+    enabled,
+    workspaceId,
+    apiBasePath,
+    authReady: deriveAuthReady(workspaceId),
     pageBasePath:
-      typeof window !== 'undefined' && typeof (window as any).__REMOTE_CHAT_BASE_PATH__ === 'string'
-        ? (window as any).__REMOTE_CHAT_BASE_PATH__
+      typeof window !== 'undefined'
+        ? (normalizeText((window as any).__REMOTE_CHAT_BASE_PATH__) ??
+          derivePageBasePath(apiBasePath, workspaceId))
         : null,
-    apiBasePath:
-      typeof window !== 'undefined' &&
-      typeof (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ === 'string'
-        ? (window as any).__REMOTE_RUNTIME_API_BASE_PATH__
-        : null,
-    capabilities: defaultCapabilitiesForScope(scope),
   };
 };
 
 export const isRemoteRuntimeEnabled = (): boolean => getRemoteRuntime().enabled;
 
-export const hasRemoteRuntimeCapability = (capability: keyof RemoteRuntimeCapabilities): boolean =>
-  getRemoteRuntime().capabilities[capability];
+export const hasRemoteWorkspaceContext = (
+  runtime: RemoteRuntimeState = getRemoteRuntime()
+): boolean =>
+  runtime.enabled &&
+  typeof runtime.workspaceId === 'string' &&
+  runtime.workspaceId.trim().length > 0;
+
+export const isUserRemoteRuntime = (runtime: RemoteRuntimeState = getRemoteRuntime()): boolean =>
+  runtime.enabled && runtime.authReady;
+
+export const isPublicRemoteRuntime = (runtime: RemoteRuntimeState = getRemoteRuntime()): boolean =>
+  runtime.enabled && !runtime.authReady;
+
+export const applyRemoteRuntimeWindowState = (options: ApplyRemoteRuntimeStateOptions): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const workspaceId = normalizeText(options.workspaceId);
+  const apiBasePath = normalizeText(options.apiBasePath) ?? inferRemoteApiBasePathFromLocation();
+  const pageBasePath =
+    normalizeText(options.pageBasePath) ?? derivePageBasePath(apiBasePath, workspaceId);
+  const apiBaseUrl =
+    typeof options.apiBaseUrl === 'string' && options.apiBaseUrl.trim().length > 0
+      ? options.apiBaseUrl.trim()
+      : apiBasePath
+        ? resolveRemoteRuntimeApiBaseUrl(apiBasePath)
+        : null;
+  const runtime: RemoteRuntimeState = {
+    enabled: options.enabled !== false && Boolean(apiBasePath),
+    workspaceId,
+    apiBasePath,
+    pageBasePath,
+    authReady:
+      typeof options.authReady === 'boolean' ? options.authReady : deriveAuthReady(workspaceId),
+  };
+
+  (window as any).__REMOTE_CHAT_BASE_PATH__ = pageBasePath;
+  (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ = apiBasePath;
+  if (apiBaseUrl) {
+    (window as any).__API_BASE_URL__ = apiBaseUrl;
+  }
+  (window as any).__REMOTE_RUNTIME__ = runtime;
+
+  if (workspaceId) {
+    (window as any).__AGLIT_ACCESS__ = {
+      ...(((window as any).__AGLIT_ACCESS__ as Record<string, unknown> | undefined) ?? {}),
+      workspaceId,
+    };
+  }
+};

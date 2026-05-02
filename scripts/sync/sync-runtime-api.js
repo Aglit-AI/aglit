@@ -10,8 +10,7 @@
  *
  * Schemas:
  *   - runtime-api.openapi.yaml (base)
- *   - remote-user-api.openapi.yaml (extends base with user-only routes)
- *   - remote-public-api.openapi.yaml (subset for public access)
+ *   - remote-api.openapi.yaml (unified browser remote access)
  */
 
 const fs = require('fs');
@@ -25,9 +24,7 @@ const typeOutputPath = path.join(rootDir, 'packages/types/src/generated/runtime-
 // Schema files
 const apiSchemaPath = path.join(schemaDir, 'api.openapi.yaml');
 const baseSchemaPath = path.join(schemaDir, 'runtime-api.openapi.yaml');
-const userSchemaPath = path.join(schemaDir, 'remote-user-api.openapi.yaml');
-const publicSchemaPath = path.join(schemaDir, 'remote-public-api.openapi.yaml');
-const workspaceSchemaPath = path.join(schemaDir, 'remote-workspace-api.openapi.yaml');
+const remoteSchemaPath = path.join(schemaDir, 'remote-api.openapi.yaml');
 
 const optional = (property, schema) => !((schema.required || []).includes(property));
 
@@ -56,9 +53,7 @@ const resolveRef = (ref, schemas, allSpecs) => {
     // Get the referenced spec
     let targetSpec = allSpecs.base;
     if (specName === 'runtime-api') targetSpec = allSpecs.base;
-    else if (specName === 'remote-user-api') targetSpec = allSpecs.user;
-    else if (specName === 'remote-public-api') targetSpec = allSpecs.public;
-    else if (specName === 'remote-workspace-api') targetSpec = allSpecs.workspace;
+    else if (specName === 'remote-api') targetSpec = allSpecs.remote;
     else if (specName === 'api') targetSpec = allSpecs.api;
 
     if (!targetSpec) return null;
@@ -439,7 +434,7 @@ const extractParams = (path) => {
   return matches.map(m => m.slice(1, -1));
 };
 
-const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
+const buildContextRoutes = (baseOps, remoteOps) => {
   const lines = [];
 
   lines.push('');
@@ -450,14 +445,14 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('/** Base path for all remote access routes */');
   lines.push("export const REMOTE_ACCESS_BASE_PATH = '/remote-access';");
   lines.push('');
-  lines.push('/** Prefixes for each remote access context */');
+  lines.push('/** Prefix for browser remote access routes */');
+  lines.push("export const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';");
+  lines.push('');
   lines.push('export const REMOTE_ACCESS_PREFIXES = {');
-  lines.push("  user: '/remote-access/user/api',");
-  lines.push("  public: '/remote-access/public/api',");
-  lines.push("  workspace: '/remote-access/workspaces/api',");
+  lines.push("  remote: REMOTE_ACCESS_API_PREFIX,");
   lines.push('} as const;');
   lines.push('');
-  lines.push('export type RemoteAccessContext = keyof typeof REMOTE_ACCESS_PREFIXES;');
+  lines.push("export type RemoteAccessContext = 'remote';");
   lines.push('');
 
   lines.push('// =============================================================================');
@@ -474,28 +469,9 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('];');
   lines.push('');
 
-  // User routes (base + user-only)
-  lines.push('/** Routes available in the User Remote API (OAuth + 2FA) */');
-  lines.push('export const USER_ROUTES: Array<{ method: string; path: string }> = [');
-  for (const op of userOps) {
-    lines.push(`  { method: '${op.method}', path: '${op.path}' },`);
-  }
-  lines.push('];');
-  lines.push('');
-
-  // Public routes (subset)
-  lines.push('/** Routes available in the Public Remote API (API key) */');
-  lines.push('export const PUBLIC_ROUTES: Array<{ method: string; path: string }> = [');
-  for (const op of publicOps) {
-    lines.push(`  { method: '${op.method}', path: '${op.path}' },`);
-  }
-  lines.push('];');
-  lines.push('');
-
-  // Workspace routes (resource-scoped subset)
-  lines.push('/** Routes available in the Remote Workspace API */');
-  lines.push('export const WORKSPACE_ROUTES: Array<{ method: string; path: string }> = [');
-  for (const op of workspaceOps) {
+  lines.push('/** Routes available in the browser Remote API */');
+  lines.push('export const REMOTE_ROUTES: Array<{ method: string; path: string }> = [');
+  for (const op of remoteOps) {
     lines.push(`  { method: '${op.method}', path: '${op.path}' },`);
   }
   lines.push('];');
@@ -508,13 +484,11 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('');
 
   // Create user ops map for checking availability
-  const userOpIds = new Set(userOps.map(o => o.operationId));
-  const publicOpIds = new Set(publicOps.map(o => o.operationId));
-  const workspaceOpIds = new Set(workspaceOps.map(o => o.operationId));
+  const remoteOpIds = new Set(remoteOps.map(o => o.operationId));
 
   // Combine all unique operations
   const uniqueOps = new Map();
-  for (const op of [...baseOps, ...userOps, ...publicOps, ...workspaceOps]) {
+  for (const op of [...baseOps, ...remoteOps]) {
     if (!uniqueOps.has(op.operationId)) {
       uniqueOps.set(op.operationId, op);
     }
@@ -528,12 +502,8 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('  expressPath: string;');
   lines.push('  /** Path parameter names */');
   lines.push('  params: readonly string[];');
-  lines.push('  /** Full path for user remote access context */');
-  lines.push('  userPath: string | null;');
-  lines.push('  /** Full path for public remote access context */');
-  lines.push('  publicPath: string | null;');
-  lines.push('  /** Full path for workspace remote access context */');
-  lines.push('  workspacePath: string | null;');
+  lines.push('  /** Full path for browser remote access */');
+  lines.push('  remotePath: string | null;');
   lines.push('}');
   lines.push('');
 
@@ -543,20 +513,14 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   for (const [opId, op] of uniqueOps) {
     const expressPath = toExpressPath(op.path);
     const params = extractParams(op.path);
-    const inUser = userOpIds.has(opId);
-    const inPublic = publicOpIds.has(opId);
-    const inWorkspace = workspaceOpIds.has(opId);
+    const inRemote = remoteOpIds.has(opId);
 
     lines.push(`  ${opId}: {`);
     lines.push(`    method: '${op.method}',`);
     lines.push(`    openApiPath: '${op.path}',`);
     lines.push(`    expressPath: '${expressPath}',`);
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
-    lines.push(`    userPath: ${inUser ? `REMOTE_ACCESS_PREFIXES.user + '${expressPath}'` : 'null'},`);
-    lines.push(`    publicPath: ${inPublic ? `REMOTE_ACCESS_PREFIXES.public + '${expressPath}'` : 'null'},`);
-    lines.push(
-      `    workspacePath: ${inWorkspace ? `REMOTE_ACCESS_PREFIXES.workspace + '${expressPath}'` : 'null'},`
-    );
+    lines.push(`    remotePath: ${inRemote ? `REMOTE_ACCESS_API_PREFIX + '${expressPath}'` : 'null'},`);
     lines.push('  },');
   }
 
@@ -652,7 +616,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push(' * Build a path for a Runtime API endpoint with type-safe parameters.');
   lines.push(' * @param operationId - The operation ID from RuntimeApiEndpoint');
   lines.push(' * @param params - Path parameters (type-checked per operation)');
-  lines.push(' * @param context - Optional context for remote access paths');
+  lines.push(' * @param context - Optional browser remote context');
   lines.push(' * @returns The built path with parameters substituted');
   lines.push(' */');
   lines.push('export function buildRuntimeApiPath<K extends RuntimeApiEndpointType>(');
@@ -668,9 +632,8 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('    path = path.replace(`:${key}`, encodeURIComponent(String(value)));');
   lines.push('  }');
   lines.push('');
-  lines.push('  // Add prefix for remote contexts');
-  lines.push('  if (context) {');
-  lines.push('    return REMOTE_ACCESS_PREFIXES[context] + path;');
+  lines.push("  if (context === 'remote') {");
+  lines.push('    return REMOTE_ACCESS_API_PREFIX + path;');
   lines.push('  }');
   lines.push('');
   lines.push('  return path;');
@@ -874,7 +837,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('  path: string,');
   lines.push('  context?: RemoteAccessContext');
   lines.push('): { operationId: RuntimeApiEndpointType; params: Record<string, string> } | null {');
-  lines.push('  const prefix = context ? REMOTE_ACCESS_PREFIXES[context] : \'\';');
+  lines.push("  const prefix = context === 'remote' ? REMOTE_ACCESS_API_PREFIX : '';");
   lines.push('  const pathWithoutPrefix = prefix && path.startsWith(prefix)');
   lines.push('    ? path.slice(prefix.length)');
   lines.push('    : path;');
@@ -918,9 +881,7 @@ const buildContextRoutes = (baseOps, userOps, publicOps, workspaceOps) => {
   lines.push('    }).filter((r): r is NonNullable<typeof r> => r !== null);');
   lines.push('  }');
   lines.push('');
-  lines.push(
-    "  const routes = context === 'workspace' ? WORKSPACE_ROUTES : context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;"
-  );
+  lines.push('  const routes = REMOTE_ROUTES;');
   lines.push('  return routes.map(r => {');
   lines.push('    const op = Object.entries(RUNTIME_API_ROUTE_DEFS).find(');
   lines.push('      ([_, def]) => def.method === r.method && def.openApiPath === r.path');
@@ -947,21 +908,13 @@ const main = () => {
   const apiSpec = fs.existsSync(apiSchemaPath)
     ? yaml.parse(fs.readFileSync(apiSchemaPath, 'utf-8'))
     : null;
-  const userSpec = fs.existsSync(userSchemaPath)
-    ? yaml.parse(fs.readFileSync(userSchemaPath, 'utf-8'))
-    : null;
-  const publicSpec = fs.existsSync(publicSchemaPath)
-    ? yaml.parse(fs.readFileSync(publicSchemaPath, 'utf-8'))
-    : null;
-  const workspaceSpec = fs.existsSync(workspaceSchemaPath)
-    ? yaml.parse(fs.readFileSync(workspaceSchemaPath, 'utf-8'))
+  const remoteSpec = fs.existsSync(remoteSchemaPath)
+    ? yaml.parse(fs.readFileSync(remoteSchemaPath, 'utf-8'))
     : null;
 
   const allSpecs = {
     base: baseSpec,
-    user: userSpec,
-    public: publicSpec,
-    workspace: workspaceSpec,
+    remote: remoteSpec,
     api: apiSpec,
   };
 
@@ -970,23 +923,8 @@ const main = () => {
     ...(apiSpec?.components?.schemas ?? {}),
     ...(baseSpec.components?.schemas ?? {}),
   };
-  if (userSpec?.components?.schemas) {
-    for (const [name, schema] of Object.entries(userSpec.components.schemas)) {
-      // Skip $ref schemas that just point to base
-      if (!schema.$ref) {
-        schemas[name] = schema;
-      }
-    }
-  }
-  if (publicSpec?.components?.schemas) {
-    for (const [name, schema] of Object.entries(publicSpec.components.schemas)) {
-      if (!schema.$ref) {
-        schemas[name] = schema;
-      }
-    }
-  }
-  if (workspaceSpec?.components?.schemas) {
-    for (const [name, schema] of Object.entries(workspaceSpec.components.schemas)) {
+  if (remoteSpec?.components?.schemas) {
+    for (const [name, schema] of Object.entries(remoteSpec.components.schemas)) {
       if (!schema.$ref) {
         schemas[name] = schema;
       }
@@ -995,14 +933,12 @@ const main = () => {
 
   // Extract operations from each context
   const baseOps = extractOperations(baseSpec.paths || {}, allSpecs, 'base');
-  const userOps = userSpec ? extractOperations(userSpec.paths || {}, allSpecs, 'user') : [];
-  const publicOps = publicSpec ? extractOperations(publicSpec.paths || {}, allSpecs, 'public') : [];
-  const workspaceOps = workspaceSpec
-    ? extractOperations(workspaceSpec.paths || {}, allSpecs, 'workspace')
+  const remoteOps = remoteSpec
+    ? extractOperations(remoteSpec.paths || {}, allSpecs, 'remote')
     : [];
 
   // Combine all operations
-  const allOperations = [...baseOps, ...userOps, ...publicOps, ...workspaceOps];
+  const allOperations = [...baseOps, ...remoteOps];
 
   const output = [];
 
@@ -1010,9 +946,7 @@ const main = () => {
   output.push('// AUTO-GENERATED FILE - DO NOT EDIT');
   output.push('// Generated from:');
   output.push('//   - packages/types/schema/runtime-api.openapi.yaml (base)');
-  output.push('//   - packages/types/schema/remote-user-api.openapi.yaml (user)');
-  output.push('//   - packages/types/schema/remote-public-api.openapi.yaml (public)');
-  output.push('//   - packages/types/schema/remote-workspace-api.openapi.yaml (workspace)');
+  output.push('//   - packages/types/schema/remote-api.openapi.yaml (remote)');
   output.push('// Run: node scripts/sync/sync-runtime-api.js');
   output.push('// =============================================================================');
   output.push('');
@@ -1061,7 +995,7 @@ const main = () => {
   output.push(buildEndpointEnum(allOperations));
 
   // Generate context-specific route lists
-  output.push(buildContextRoutes(baseOps, userOps, publicOps, workspaceOps));
+  output.push(buildContextRoutes(baseOps, remoteOps));
 
   // Write output
   const outputDir = path.dirname(typeOutputPath);
@@ -1073,9 +1007,7 @@ const main = () => {
   console.log(`[sync-runtime-api] Generated types at: ${typeOutputPath}`);
   console.log(`[sync-runtime-api] Schemas: ${Object.keys(schemas).length}`);
   console.log(`[sync-runtime-api] Base operations: ${baseOps.length}`);
-  console.log(`[sync-runtime-api] User operations: ${userOps.length}`);
-  console.log(`[sync-runtime-api] Public operations: ${publicOps.length}`);
-  console.log(`[sync-runtime-api] Workspace operations: ${workspaceOps.length}`);
+  console.log(`[sync-runtime-api] Remote operations: ${remoteOps.length}`);
 };
 
 main();

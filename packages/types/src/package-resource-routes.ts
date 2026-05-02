@@ -9,7 +9,7 @@ import {
   type ListWorkspaceHomeWidgetsInput,
   type ListWorkspacePackageReferencesInput,
 } from './generated/runtime-api-types';
-const workspaceRuntimeApiClient = createRuntimeApiClient({ context: 'workspace' });
+const workspaceRuntimeApiClient = createRuntimeApiClient({ context: 'remote' });
 
 export const buildWorkspacePackageReferencesPath = (
   input: ListWorkspacePackageReferencesInput = {}

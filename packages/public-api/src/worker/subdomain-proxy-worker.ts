@@ -347,10 +347,9 @@ const shouldInjectWorkspaceScope = (pathname: string): boolean => {
   }
   return (
     pathname === '/remote-access/workspace-branding/logo' ||
-    pathname === '/remote-access/public' ||
-    pathname.startsWith('/remote-access/public/') ||
-    pathname === '/remote-access/workspaces' ||
-    pathname.startsWith('/remote-access/workspaces/')
+    pathname.startsWith('/devices/') ||
+    pathname === '/remote-access/api' ||
+    pathname.startsWith('/remote-access/api/')
   );
 };
 
@@ -358,8 +357,8 @@ const shouldProxyWorkspaceSubdomainViaPublicApi = (pathname: string): boolean =>
   return (
     pathname === '/remote-access/workspace-branding/logo' ||
     pathname.startsWith('/devices/') ||
-    pathname === '/remote-access/workspaces' ||
-    pathname.startsWith('/remote-access/workspaces/') ||
+    pathname === '/remote-access/api' ||
+    pathname.startsWith('/remote-access/api/') ||
     pathname === '/api' ||
     pathname.startsWith('/api/') ||
     pathname === '/auth' ||
@@ -375,9 +374,7 @@ const shouldProxyWorkspaceSubdomainViaPublicApi = (pathname: string): boolean =>
     pathname === '/subdomains' ||
     pathname.startsWith('/subdomains/') ||
     pathname === '/push' ||
-    pathname.startsWith('/push/') ||
-    pathname === '/remote-access/public/api' ||
-    pathname.startsWith('/remote-access/public/api/')
+    pathname.startsWith('/push/')
   );
 };
 
@@ -417,22 +414,7 @@ const extractWorkspaceScopeFromPath = (
       workspaceId: decodePathSegment(deviceWorkspaceMatch[2]),
     };
   }
-
-  if (pathname !== '/workspaces' && !pathname.startsWith('/workspaces/')) {
-    return null;
-  }
-  const suffix = pathname.slice('/workspaces'.length).replace(/^\/+/, '');
-  if (!suffix) {
-    return {
-      workspaceId: null,
-      deviceId: null,
-    };
-  }
-  const workspaceId = suffix.split('/')[0]?.trim() || '';
-  return {
-    workspaceId: workspaceId ? decodeURIComponent(workspaceId) : null,
-    deviceId: null,
-  };
+  return null;
 };
 
 const resolveWorkspaceRuntimeContext = (
@@ -499,10 +481,7 @@ const shouldProxyDemoRequestViaAppHost = (pathname: string): boolean => {
   return (
     pathname.startsWith('/api') ||
     pathname.startsWith('/auth') ||
-    pathname.startsWith('/remote-access/public') ||
-    pathname.startsWith('/remote-access/workspaces') ||
-    pathname.startsWith('/remote-access/user/desktop') ||
-    pathname === '/remote-access/user/api/session/sync' ||
+    pathname.startsWith('/remote-access/api') ||
     pathname.startsWith('/agents') ||
     pathname.startsWith('/chats') ||
     pathname.startsWith('/models')
@@ -537,8 +516,8 @@ const shouldProxyWorkspaceRequestViaLocalPublicApi = (pathname: string): boolean
     pathname === '/api' ||
     pathname.startsWith('/auth/') ||
     pathname === '/auth' ||
-    pathname.startsWith('/remote-access/workspaces/') ||
-    pathname === '/remote-access/workspaces' ||
+    pathname.startsWith('/remote-access/api/') ||
+    pathname === '/remote-access/api' ||
     pathname.startsWith('/companies/') ||
     pathname === '/companies' ||
     pathname.startsWith('/users/') ||
@@ -557,12 +536,7 @@ const shouldProxyWorkspaceRequestViaLocalPublicApi = (pathname: string): boolean
 const shouldPreferWorkspaceHostFallback = (pathname: string): boolean => {
   return (
     pathname === '/' ||
-    pathname === '/workspaces' ||
-    pathname.startsWith('/workspaces/') ||
     pathname.startsWith('/devices/') ||
-    pathname === '/remote-access/workspaces' ||
-    pathname.startsWith('/remote-access/workspaces/') ||
-    pathname.startsWith('/remote-access/user/') ||
     shouldProxyWorkspaceRequestViaLocalPublicApi(pathname) ||
     shouldProxyWorkspaceSubdomainViaPublicApi(pathname) ||
     pathname.startsWith('/assets/') ||
@@ -572,53 +546,25 @@ const shouldPreferWorkspaceHostFallback = (pathname: string): boolean => {
 };
 
 const buildWorkspaceProxyUrl = (url: URL, env: Env, headers: Headers): URL => {
-  if (
-    env.ENVIRONMENT !== 'production' &&
-    (url.pathname === '/remote-access/user/api/session/sync' ||
-      url.pathname === '/remote-access/public/api/session/sync' ||
-      url.pathname === '/session/sync')
-  ) {
-    const proxyUrl = new URL(`${getLocalPublicApiOrigin()}${url.pathname}`);
-    proxyUrl.search = url.search;
-    const workspaceContext = resolveWorkspaceRuntimeContext(url, headers);
-    if (workspaceContext.deviceId && !proxyUrl.searchParams.has('deviceId')) {
-      proxyUrl.searchParams.set('deviceId', workspaceContext.deviceId);
-    }
-    return proxyUrl;
-  }
-
   const pathScope = extractWorkspaceScopeFromPath(url.pathname);
-  const targetPath =
-    url.pathname === '/' ||
-    url.pathname === '/workspaces' ||
-    url.pathname.startsWith('/workspaces/') ||
-    url.pathname.startsWith('/devices/')
-      ? '/remote-access/workspaces'
-      : url.pathname;
-  const isWorkspacePagePath = targetPath === '/workspaces' || targetPath.startsWith('/workspaces/');
+  const targetPath = url.pathname;
+  const isWorkspacePagePath = targetPath.startsWith('/devices/');
   const isRemoteWorkspaceApiPath =
-    targetPath === '/remote-access/workspaces' ||
-    targetPath.startsWith('/remote-access/workspaces/');
-  const isRemoteWorkspaceRuntimePath =
-    isRemoteWorkspaceApiPath || targetPath.startsWith('/remote-access/user/');
+    targetPath === '/remote-access/api' || targetPath.startsWith('/remote-access/api/');
   const proxyOrigin =
     env.ENVIRONMENT !== 'production' && shouldProxyWorkspaceRequestViaLocalPublicApi(targetPath)
       ? getLocalPublicApiOrigin()
       : env.ENVIRONMENT !== 'production' && isWorkspacePagePath
         ? getLocalDesktopViteOrigin()
-        : env.ENVIRONMENT !== 'production' && isRemoteWorkspaceRuntimePath
-          ? getLocalRemoteWorkspaceRuntimeOrigin()
-          : env.ENVIRONMENT !== 'production' &&
-              (targetPath.startsWith('/remote-access/public') ||
-                targetPath.startsWith('/remote-access/public/'))
-            ? getLocalPublicApiOrigin()
-            : env.ENVIRONMENT !== 'production' && shouldProxyDemoRequestViaDesktopVite(targetPath)
-              ? getLocalDesktopViteOrigin()
-              : getAppHostOrigin(env);
+        : env.ENVIRONMENT !== 'production' && isRemoteWorkspaceApiPath
+          ? getLocalPublicApiOrigin()
+          : env.ENVIRONMENT !== 'production' && shouldProxyDemoRequestViaDesktopVite(targetPath)
+            ? getLocalDesktopViteOrigin()
+            : getAppHostOrigin(env);
   const proxyUrl = new URL(`${proxyOrigin}${targetPath}`);
   proxyUrl.search = url.search;
   const workspaceContext = resolveWorkspaceRuntimeContext(url, headers);
-  if (shouldInjectWorkspaceScope(targetPath) || targetPath.startsWith('/workspaces/')) {
+  if (shouldInjectWorkspaceScope(targetPath)) {
     const effectiveWorkspaceId = workspaceContext.workspaceId || pathScope?.workspaceId || null;
     if (effectiveWorkspaceId && !proxyUrl.searchParams.has('workspaceId')) {
       proxyUrl.searchParams.set('workspaceId', effectiveWorkspaceId);
@@ -632,28 +578,15 @@ const buildWorkspaceProxyUrl = (url: URL, env: Env, headers: Headers): URL => {
 };
 
 const buildDemoAppProxyUrl = (url: URL, env: Env, headers: Headers): URL => {
-  if (
-    env.ENVIRONMENT !== 'production' &&
-    (url.pathname === '/remote-access/user/api/session/sync' ||
-      url.pathname === '/remote-access/public/api/session/sync' ||
-      url.pathname === '/session/sync')
-  ) {
-    const proxyUrl = new URL(`${getLocalPublicApiOrigin()}${url.pathname}`);
-    proxyUrl.search = url.search;
-    return proxyUrl;
-  }
-
   const proxyOrigin =
-    env.ENVIRONMENT !== 'production' &&
-    (url.pathname === '/remote-access/workspaces' ||
-      url.pathname.startsWith('/remote-access/workspaces/'))
+    env.ENVIRONMENT !== 'production' && shouldProxyWorkspaceRequestViaLocalPublicApi(url.pathname)
       ? getLocalPublicApiOrigin()
-      : env.ENVIRONMENT !== 'production' && url.pathname.startsWith('/workspaces')
+      : env.ENVIRONMENT !== 'production' && url.pathname.startsWith('/devices/')
         ? getLocalDesktopViteOrigin()
         : getAppHostOrigin(env);
   const proxyUrl = new URL(`${proxyOrigin}${url.pathname}`);
   proxyUrl.search = url.search;
-  if (url.pathname.startsWith('/remote-access/workspaces/')) {
+  if (shouldInjectWorkspaceScope(url.pathname)) {
     const workspaceContext = resolveWorkspaceRuntimeContext(url, headers);
     if (workspaceContext.workspaceId && !proxyUrl.searchParams.has('workspaceId')) {
       proxyUrl.searchParams.set('workspaceId', workspaceContext.workspaceId);
@@ -676,11 +609,7 @@ const isLocalWorkspaceRuntimeFallbackEligible = (_url: URL, env: Env): boolean =
     return false;
   }
 
-  return (
-    _url.pathname === '/workspaces' ||
-    _url.pathname.startsWith('/workspaces/') ||
-    _url.pathname.startsWith('/devices/')
-  );
+  return _url.pathname.startsWith('/devices/');
 };
 
 const buildLocalWorkspaceRuntimeProxyUrl = (url: URL): URL => {

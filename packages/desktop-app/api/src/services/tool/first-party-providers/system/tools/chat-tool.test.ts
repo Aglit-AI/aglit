@@ -1562,6 +1562,37 @@ describe('ChatTool', () => {
       scheduleSpy.mockRestore();
     });
 
+    it('should default to aglit when no system provider is configured', async () => {
+      mockAgentService.getAgent.mockResolvedValueOnce({
+        ...mockAgentConfig,
+        id: 'root-agent',
+        providerSettings: {},
+      });
+      mockSystemSettingsService.getSettings.mockResolvedValueOnce({
+        providerSettings: {},
+      });
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute({
+        action: 'send_message',
+        message: 'Use default aglit provider',
+        agent_id: 'root-agent',
+        await_response: false,
+      } as any);
+
+      expect(result.isError).toBe(false);
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'aglit',
+        })
+      );
+
+      scheduleSpy.mockRestore();
+    });
+
     it('should delegate history actions to ChatHistoryTool', async () => {
       const result: CallToolResult = await chatTool.execute(
         { action: 'list', agentId: 'test-agent' } as any,

@@ -75,13 +75,14 @@ import {
   getActiveProviderInvocations,
   getActiveToolCount,
   getProviderInvocationEntry,
-  markSessionAsFinalized,
+  markSessionAsDegradedFinalized,
   ProviderInvocationHandle,
   resumePausedSession,
   registerProviderInvocation,
   setSessionHiddenUntilUserMessage,
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
+  wasSessionClarificationRequested,
   wasSessionFinalized,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
@@ -105,6 +106,10 @@ import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 import { resolveAglitProviderCandidates, type AglitResolvedCandidate } from './aglit-routing';
 import { getProviderCliStatusSnapshot } from './provider-auth-status';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
+import {
+  buildProviderExitAutoFinalizationEvent,
+  shouldAutoFinalizeProviderExit,
+} from './provider-exit-finalization';
 import { shouldBypassCodexPrewarmResume } from './prewarm-resume-policy';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -1011,7 +1016,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   // NOTE: No caching - always read fresh settings so provider changes take effect immediately
   const getSystemDefaults = async (): Promise<SystemDefaults> => {
     if (!systemSettingsService) {
-      return { model: null, provider: null, visionModel: null, visionProvider: null };
+      return { model: null, provider: 'aglit', visionModel: null, visionProvider: 'aglit' };
     }
     try {
       const settings = await systemSettingsService.getSettings();
@@ -1021,20 +1026,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           typeof providerSettings?.chatModel === 'string' && providerSettings.chatModel.length > 0
             ? providerSettings.chatModel
             : null,
-        provider: normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? null,
+        provider: normalizeProvider(providerSettings?.chatProvider ?? undefined) ?? 'aglit',
         visionModel:
           typeof providerSettings?.visionModel === 'string' &&
           providerSettings.visionModel.length > 0
             ? providerSettings.visionModel
             : null,
-        visionProvider: normalizeProvider(providerSettings?.visionProvider ?? undefined) ?? null,
+        visionProvider:
+          normalizeProvider(providerSettings?.visionProvider ?? undefined) ??
+          normalizeProvider(providerSettings?.chatProvider ?? undefined) ??
+          'aglit',
       };
     } catch (error) {
       console.warn(
         'âš ï¸ [ProviderInvocationRouter] Failed to load system defaults:',
         error instanceof Error ? error.message : error
       );
-      return { model: null, provider: null, visionModel: null, visionProvider: null };
+      return { model: null, provider: 'aglit', visionModel: null, visionProvider: 'aglit' };
     }
   };
 
@@ -2295,6 +2303,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         !aglitAttemptProducedAssistantOutput &&
         !wasSessionUserCancelled(actualSessionId);
 
+      let observedProviderSessionFinalized = false;
+      let observedProviderClarificationRequested = false;
+
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
         const eventType = typeof event?.type === 'string' ? event.type : undefined;
@@ -2338,7 +2349,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           (toolNameCandidate.toLowerCase() === 'p1_system' ||
             toolIdCandidate.toLowerCase() === 'p1_system') &&
           toolAction === 'respond_to_user';
+        const isRequestClarificationTool =
+          (toolNameCandidate.toLowerCase() === 'p1_system' ||
+            toolIdCandidate.toLowerCase() === 'p1_system') &&
+          toolAction === 'request_clarification';
         const isToolErrorPayload = event.isError === true || eventData?.isError === true;
+        if (eventType === 'session_finalized') {
+          observedProviderSessionFinalized = true;
+        }
+        if (isRequestClarificationTool && eventType === 'tool_complete' && !isToolErrorPayload) {
+          observedProviderClarificationRequested = true;
+        }
         if (eventType === 'message_added') {
           const messagePayload = event.message;
           if (
@@ -3662,9 +3683,10 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
       };
 
       const endBuildPrefill = timeStart('buildConversationPrefill');
-      const conversationPrefill = hasConversationHistory
-        ? buildConversationPrefill(effectiveProviderForAgent === 'claude' ? 'Claude' : 'Codex')
-        : null;
+      const conversationPrefill =
+        hasConversationHistory && !isRecoverySession
+          ? buildConversationPrefill(effectiveProviderForAgent === 'claude' ? 'Claude' : 'Codex')
+          : null;
       endBuildPrefill();
       if (!conversationPrefill && hasConversationHistory) {
         perfLog('[PERF] Conversation prefill skipped (no content)');
@@ -4566,7 +4588,17 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   }
                 }
 
-                if (trimmedAssistantResponse && trimmedAssistantResponse.trim()) {
+                const providerAlreadyHandedOff =
+                  observedProviderSessionFinalized ||
+                  wasSessionFinalized(actualSessionId) ||
+                  observedProviderClarificationRequested ||
+                  wasSessionClarificationRequested(actualSessionId);
+
+                if (
+                  trimmedAssistantResponse &&
+                  trimmedAssistantResponse.trim() &&
+                  !providerAlreadyHandedOff
+                ) {
                   const providerEventType = providerEventPayload?.type;
                   const providerEventMetadata: Record<string, unknown> = {
                     messageType: 'message',
@@ -4591,8 +4623,21 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                       role: 'assistant',
                       content: trimmedAssistantResponse,
                       timestamp: new Date(),
+                      messageType: 'message',
+                      metadata: {
+                        ...providerEventMetadata,
+                        fromProviderFinalAnswer: true,
+                      },
                     },
                   });
+                } else if (
+                  trimmedAssistantResponse &&
+                  trimmedAssistantResponse.trim() &&
+                  providerAlreadyHandedOff
+                ) {
+                  verboseLog(
+                    `⏭️ [ProviderInvocationRouter] Suppressing late assistantResponse after terminal handoff for session ${actualSessionId}`
+                  );
                 }
 
                 // Only show error if:
@@ -4695,6 +4740,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   if (
                     !trimmedAssistantResponse &&
                     !shouldSuppressAssistantFallback &&
+                    !providerAlreadyHandedOff &&
                     providerEventPayload.message.trim().length > 0
                   ) {
                     const fallbackMessage = sanitizeRecoveryScaffoldContent(
@@ -4716,9 +4762,44 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                           role: 'assistant',
                           content: fallbackMessage,
                           timestamp: new Date(),
+                          messageType: 'message',
+                          metadata: {
+                            providerEventType: providerEventPayload.type,
+                            messageType: 'message',
+                            fromProviderFinalAnswer: true,
+                          },
                         },
                       });
                     }
+                  }
+                }
+
+                const hasUnresolvedTodos = currentTodos.some(todo => {
+                  const status =
+                    typeof todo.status === 'string' ? todo.status.trim().toLowerCase() : '';
+                  return status !== 'completed' && status !== 'cancelled';
+                });
+                const shouldAutoFinalize = shouldAutoFinalizeProviderExit({
+                  success,
+                  assistantResponse: trimmedAssistantResponse,
+                  providerEventType: providerEventPayload?.type ?? null,
+                  alreadyFinalized:
+                    observedProviderSessionFinalized || wasSessionFinalized(actualSessionId),
+                  clarificationRequested:
+                    observedProviderClarificationRequested ||
+                    wasSessionClarificationRequested(actualSessionId),
+                  hasUnresolvedTodos,
+                });
+                if (shouldAutoFinalize) {
+                  const autoFinalizeEvent =
+                    buildProviderExitAutoFinalizationEvent(trimmedAssistantResponse);
+                  if (autoFinalizeEvent) {
+                    observedProviderSessionFinalized = true;
+                    markSessionAsDegradedFinalized(actualSessionId);
+                    verboseLog(
+                      `✅ [ProviderInvocationRouter] Auto-finalizing provider exit for ${effectiveProviderForAgent} session ${actualSessionId}`
+                    );
+                    safeWrite(autoFinalizeEvent);
                   }
                 }
 

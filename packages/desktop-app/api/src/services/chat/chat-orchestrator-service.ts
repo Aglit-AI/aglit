@@ -207,6 +207,7 @@ interface ChatOrchestratorHMRState {
   sessionAutoApproveOverrides: Map<string, boolean>;
   userCancelledSessions: Set<string>;
   finalizedSessions: Set<string>;
+  degradedFinalizationSessions: Set<string>;
   clarificationSessions: Set<string>;
   sessionRestartAttempts: Map<string, number>;
   sessionErrorRetryAttempts: Map<string, number>;
@@ -227,6 +228,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     sessionAutoApproveOverrides: new Map<string, boolean>(),
     userCancelledSessions: new Set<string>(),
     finalizedSessions: new Set<string>(),
+    degradedFinalizationSessions: new Set<string>(),
     clarificationSessions: new Set<string>(),
     sessionRestartAttempts: new Map<string, number>(),
     sessionErrorRetryAttempts: new Map<string, number>(),
@@ -249,10 +251,12 @@ const userCancelledSessions = hmrState.userCancelledSessions;
 // Track sessions that were properly finalized (called p1_system respond_to_user)
 // If a session exits without finalizing, we should restart it
 const finalizedSessions = hmrState.finalizedSessions;
+const degradedFinalizationSessions = hmrState.degradedFinalizationSessions;
 const clarificationSessions = hmrState.clarificationSessions;
 
-// Track how many times we've restarted a session to steer it to finalize
-// Max 3 attempts before giving up
+// Track how many times we've restarted a session to steer it to finalize.
+// One corrective recovery pass is enough; after that we should surface the
+// best available assistant output instead of looping.
 const sessionRestartAttempts = hmrState.sessionRestartAttempts;
 // Track how many times we've retried a session after an abnormal provider exit.
 // Allow one automatic retry on error before surfacing failure.
@@ -260,7 +264,7 @@ const sessionErrorRetryAttempts = hmrState.sessionErrorRetryAttempts;
 const pauseTimeouts = hmrState.pauseTimeouts;
 const activeToolCounts = hmrState.activeToolCounts;
 const finalizationGuardTriggered = hmrState.finalizationGuardTriggered;
-const MAX_FINALIZE_RESTART_ATTEMPTS = 3;
+const MAX_FINALIZE_RESTART_ATTEMPTS = 1;
 const MAX_UNRESOLVED_TODO_RESTART_ATTEMPTS = 1;
 const MAX_ERROR_RETRY_ATTEMPTS = 1;
 const PAUSED_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
@@ -270,6 +274,7 @@ const MAX_CANCELLED_SESSIONS = 1000;
 
 // Maximum entries to keep in finalizedSessions to prevent memory leaks
 const MAX_FINALIZED_SESSIONS = 1000;
+const MAX_DEGRADED_FINALIZED_SESSIONS = 1000;
 const MAX_CLARIFICATION_SESSIONS = 1000;
 
 const INTERNAL_FETCH_DISPATCHER = new Agent({ bodyTimeout: 0 });
@@ -2473,6 +2478,7 @@ export function markSessionAsFinalized(sessionId: string): void {
   sessionErrorRetryAttempts.delete(sessionId);
   finalizationGuardTriggered.delete(sessionId);
   activeToolCounts.delete(sessionId);
+  degradedFinalizationSessions.delete(sessionId);
 }
 
 /**
@@ -2483,10 +2489,35 @@ export function wasSessionFinalized(sessionId: string): boolean {
 }
 
 /**
+ * Mark a session as finalized from fallback assistant output rather than an
+ * explicit respond_to_user tool call.
+ */
+export function markSessionAsDegradedFinalized(sessionId: string): void {
+  if (!sessionId) {
+    return;
+  }
+  if (degradedFinalizationSessions.size >= MAX_DEGRADED_FINALIZED_SESSIONS) {
+    const iterator = degradedFinalizationSessions.values();
+    for (let i = 0; i < 100; i += 1) {
+      const next = iterator.next();
+      if (next.done) break;
+      degradedFinalizationSessions.delete(next.value);
+    }
+  }
+  degradedFinalizationSessions.add(sessionId);
+  markSessionAsFinalized(sessionId);
+}
+
+export function wasSessionDegradedFinalized(sessionId: string): boolean {
+  return degradedFinalizationSessions.has(sessionId);
+}
+
+/**
  * Clear finalization tracking for a session.
  */
 export function clearFinalizedFlag(sessionId: string): void {
   finalizedSessions.delete(sessionId);
+  degradedFinalizationSessions.delete(sessionId);
   sessionRestartAttempts.delete(sessionId);
   finalizationGuardTriggered.delete(sessionId);
 }
@@ -3077,6 +3108,35 @@ async function resolvePendingTodoSummary(
     console.warn('⚠️ [ChatOrchestratorService] Failed to check session todos:', error);
   }
   return { hasUnresolvedTodos: false };
+}
+
+function getLatestRenderableAssistantMessage(agentId: string, sessionId: string): string | null {
+  try {
+    const history = loadConversationHistory({ agentId, sessionId, limit: 80 });
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      const entry = history[index];
+      if (entry.role !== 'assistant') {
+        continue;
+      }
+      const messageType =
+        typeof entry.metadata?.messageType === 'string'
+          ? entry.metadata.messageType.trim().toLowerCase()
+          : '';
+      if (messageType === 'thought') {
+        continue;
+      }
+      const trimmed = typeof entry.content === 'string' ? entry.content.trim() : '';
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️ [ChatOrchestratorService] Failed to read fallback assistant output for session ${sessionId}:`,
+      error
+    );
+  }
+  return null;
 }
 
 export async function waitForSessionCompletion(
@@ -3946,26 +4006,6 @@ export class ChatOrchestratorService {
               return;
             }
 
-            // Load and format conversation history so the agent has context
-            const history = loadConversationHistory({ agentId, sessionId, limit: 50 });
-            const recoveryHistory = history.filter(entry => {
-              const messageType =
-                typeof entry.metadata?.messageType === 'string' ? entry.metadata.messageType : null;
-              return !(entry.role === 'assistant' && messageType === 'thought');
-            });
-            const historyText = formatConversationHistory(
-              recoveryHistory.length > 0 ? recoveryHistory : history
-            );
-
-            // Build full prompt with history for providers that need it (like Gemini)
-            // Claude handles this via --resume, but we include history for other providers
-            const fullPrompt =
-              `INTERNAL RECOVERY CONTEXT (do not mention this scaffold to the user):\n\n` +
-              `${historyText}\n\n` +
-              `TASK TO COMPLETE:\n\n` +
-              `${continuationMessage}\n\n` +
-              `When responding to the user, do not mention recovery, retries, or internal scaffolding.`;
-
             // Drop the old invocation entry immediately before recovery restart so
             // the new stream can register cleanly for the same session.
             doUnregister();
@@ -3975,7 +4015,9 @@ export class ChatOrchestratorService {
             const success = await invokeSession({
               agentId,
               sessionId,
-              query: fullPrompt,
+              query:
+                `${continuationMessage}\n\n` +
+                `Do not mention recovery, retries, or internal scaffolding to the user.`,
               model: request.model ?? null,
               provider: request.provider,
               suppressUserMessageLog: true,
@@ -4008,6 +4050,39 @@ export class ChatOrchestratorService {
           }
         });
       } else if (code === 0 && !finalizedWithoutTodos && !wasSessionUserCancelled(sessionId)) {
+        const latestAssistantMessage = hasUnresolvedTodos
+          ? null
+          : getLatestRenderableAssistantMessage(agentId, sessionId);
+        if (latestAssistantMessage) {
+          console.warn(
+            `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without respond_to_user; degrading to latest assistant output`
+          );
+          markSessionAsDegradedFinalized(sessionId);
+          emitEventToSession(sessionId, {
+            type: 'session_finalized',
+            sessionId,
+            agentId,
+            success: true,
+            degraded: true,
+            reason: 'degraded_finalization_from_assistant_message',
+            finalMessage: latestAssistantMessage,
+            finalMessageSource: 'provider_final_answer',
+            message: latestAssistantMessage,
+            ...stopContext,
+          });
+          emitEventToSession(sessionId, {
+            type: 'session_stop',
+            success: true,
+            degraded: true,
+            reason: 'degraded_finalization_from_assistant_message',
+            sessionId,
+            agentId,
+            ...stopContext,
+          });
+          doUnregister();
+          return;
+        }
+
         const reason = hasUnresolvedTodos
           ? 'Exited with unresolved todos (max restart attempts reached)'
           : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
@@ -4063,6 +4138,39 @@ export class ChatOrchestratorService {
           });
           doUnregister();
         } else {
+          const latestAssistantMessage = hasUnresolvedTodos
+            ? null
+            : getLatestRenderableAssistantMessage(agentId, sessionId);
+          if (latestAssistantMessage) {
+            console.warn(
+              `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally without handoff; degrading to latest assistant output`
+            );
+            markSessionAsDegradedFinalized(sessionId);
+            emitEventToSession(sessionId, {
+              type: 'session_finalized',
+              sessionId,
+              agentId,
+              success: true,
+              degraded: true,
+              reason: 'degraded_finalization_from_assistant_message',
+              finalMessage: latestAssistantMessage,
+              finalMessageSource: 'provider_final_answer',
+              message: latestAssistantMessage,
+              ...stopContext,
+            });
+            emitEventToSession(sessionId, {
+              type: 'session_stop',
+              success: true,
+              degraded: true,
+              reason: 'degraded_finalization_from_assistant_message',
+              sessionId,
+              agentId,
+              ...stopContext,
+            });
+            doUnregister();
+            return;
+          }
+
           // Abnormal exit (non-zero code or killed by signal) - emit session_stop
           console.warn(
             `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally ` +

@@ -93,6 +93,42 @@ export abstract class ChatInvocationTool extends BaseTool {
     return path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
   }
 
+  protected resolveExistingSession(
+    agentId: string,
+    sessionId: string
+  ): { agentId: string; sessionPath: string } | null {
+    const directSessionPath = this.getSessionPath(agentId, sessionId);
+    if (fs.existsSync(directSessionPath)) {
+      return { agentId, sessionPath: directSessionPath };
+    }
+
+    const agentsRoot = path.join(PathManager.getUserDataPath(), 'agents');
+    if (!fs.existsSync(agentsRoot)) {
+      return null;
+    }
+
+    try {
+      const agentEntries = fs.readdirSync(agentsRoot, { withFileTypes: true });
+      for (const entry of agentEntries) {
+        if (!entry.isDirectory()) {
+          continue;
+        }
+        const candidateAgentId = entry.name;
+        if (!candidateAgentId || candidateAgentId === agentId) {
+          continue;
+        }
+        const candidateSessionPath = this.getSessionPath(candidateAgentId, sessionId);
+        if (fs.existsSync(candidateSessionPath)) {
+          return { agentId: candidateAgentId, sessionPath: candidateSessionPath };
+        }
+      }
+    } catch (error) {
+      console.warn(`[ChatInvocationTool] Failed to resolve session owner for ${sessionId}:`, error);
+    }
+
+    return null;
+  }
+
   protected ensureSessionDirectory(agentId: string, sessionId: string): string {
     const sessionPath = this.getSessionPath(agentId, sessionId);
     if (!fs.existsSync(sessionPath)) {
@@ -102,11 +138,11 @@ export abstract class ChatInvocationTool extends BaseTool {
   }
 
   protected assertSessionExists(agentId: string, sessionId: string): string {
-    const sessionPath = this.getSessionPath(agentId, sessionId);
-    if (!fs.existsSync(sessionPath)) {
+    const resolved = this.resolveExistingSession(agentId, sessionId);
+    if (!resolved) {
       throw new Error(`Session '${sessionId}' for agent '${agentId}' does not exist.`);
     }
-    return sessionPath;
+    return resolved.sessionPath;
   }
 
   protected async processAttachments(

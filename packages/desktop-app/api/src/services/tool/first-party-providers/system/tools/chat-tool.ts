@@ -275,7 +275,11 @@ export class ChatTool extends ChatInvocationTool {
     if (!sessionId) {
       return this.createErrorResult('session_id is required for queue_message action.');
     }
-    const agentId = this.resolveAgentId(args.agent_id, context);
+    const requestedAgentId = this.resolveAgentId(args.agent_id, context);
+    const resolvedSession = requestedAgentId
+      ? this.resolveExistingSession(requestedAgentId, sessionId)
+      : null;
+    const agentId = resolvedSession?.agentId ?? requestedAgentId;
 
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
@@ -296,13 +300,8 @@ export class ChatTool extends ChatInvocationTool {
 
           if (allowInactiveResume && !hasRunningInvocation && !manuallyStopped) {
             const agentConfig = await this.agentService.getAgent(agentId);
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              agentId,
-              'sessions',
-              sessionId
-            );
+            const sessionPath =
+              resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
             const hasConversationHistory = this.sessionExists(sessionPath);
             const sessionConfig = readSessionConfig(sessionPath);
             const sessionProvider = normalizeProviderInput(
@@ -373,13 +372,8 @@ export class ChatTool extends ChatInvocationTool {
       }
       if (agentId) {
         try {
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            agentId,
-            'sessions',
-            sessionId
-          );
+          const sessionPath =
+            resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
           await updateSessionPrewarmState(sessionPath, {
             hiddenUntilUserMessage: false,
             awaitingUserMessage: false,
@@ -487,8 +481,11 @@ export class ChatTool extends ChatInvocationTool {
       explicitSessionId ??
       explicitCreateSessionId ??
       (contextSessionId && contextSessionId !== 'hidden' ? contextSessionId : null);
+    const resolvedExistingSession =
+      sessionId && sessionId !== 'hidden' ? this.resolveExistingSession(agentId, sessionId) : null;
     const sessionPathForProvider =
-      sessionId && sessionId !== 'hidden' ? this.getSessionPath(agentId, sessionId) : null;
+      resolvedExistingSession?.sessionPath ??
+      (sessionId && sessionId !== 'hidden' ? this.getSessionPath(agentId, sessionId) : null);
     const provider = await this.resolveChatProvider({
       requestedProvider: args.provider,
       agentConfig,
@@ -525,7 +522,9 @@ export class ChatTool extends ChatInvocationTool {
     // Route to follow-up only when a real chat history already exists.
     // Context session IDs may be pre-seeded for tool execution before any chat messages are sent.
     if (sessionId) {
-      const sessionPath = this.getSessionPath(agentId, sessionId);
+      const resolvedAgentId = resolvedExistingSession?.agentId ?? agentId;
+      const sessionPath =
+        resolvedExistingSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
       const hasConversationHistory = this.sessionExists(sessionPath);
 
       if (!hasConversationHistory && explicitSessionId) {
@@ -551,13 +550,9 @@ export class ChatTool extends ChatInvocationTool {
 
       return this.sendFollowUp(
         args as SendMessageTextInput,
-        agentId,
+        resolvedAgentId,
         sessionId,
-        this.resolveInvocationAgentConfig(
-          agentConfig,
-          this.getSessionPath(agentId, sessionId),
-          explicitToolIds
-        ),
+        this.resolveInvocationAgentConfig(agentConfig, sessionPath, explicitToolIds),
         provider,
         context,
         awaitFinalMessage,
@@ -624,11 +619,15 @@ export class ChatTool extends ChatInvocationTool {
       explicitSessionId ??
       explicitCreateSessionId ??
       (contextSessionId && contextSessionId !== 'hidden' ? contextSessionId : null);
+    const resolvedExistingSession =
+      sessionId && sessionId !== 'hidden' ? this.resolveExistingSession(agentId, sessionId) : null;
     let sessionPath: string;
     let createdSessionId = sessionId;
     let createdNewSession = false;
+    let effectiveAgentId = agentId;
     if (sessionId) {
-      const existingSessionPath = this.getSessionPath(agentId, sessionId);
+      const existingSessionPath =
+        resolvedExistingSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
       const hasConversationHistory = this.sessionExists(existingSessionPath);
 
       if (!hasConversationHistory && explicitSessionId) {
@@ -638,7 +637,8 @@ export class ChatTool extends ChatInvocationTool {
       }
 
       if (hasConversationHistory) {
-        sessionPath = this.assertSessionExists(agentId, sessionId);
+        effectiveAgentId = resolvedExistingSession?.agentId ?? agentId;
+        sessionPath = this.assertSessionExists(effectiveAgentId, sessionId);
       } else {
         const created = await this.createNewSession(
           agentId,
@@ -712,8 +712,8 @@ export class ChatTool extends ChatInvocationTool {
     const result = await this.runVoiceWebSocketConversation({
       sessionId: runSessionId,
       sessionPath,
-      agentId,
-      agentName: agentConfig.name ?? agentId,
+      agentId: effectiveAgentId,
+      agentName: agentConfig.name ?? effectiveAgentId,
       audioPath: resolvedPath,
       wakeWords,
       recordConversationAudio,
@@ -734,7 +734,7 @@ export class ChatTool extends ChatInvocationTool {
       content: [{ type: 'text', text: summarySource || summary }],
       isError: false,
       _meta: {
-        agentId,
+        agentId: effectiveAgentId,
         sessionId: createdSessionId ?? undefined,
         provider,
         transcript: result.transcript,
@@ -1830,9 +1830,9 @@ export class ChatTool extends ChatInvocationTool {
         settings.providerSettings.chatModel.trim().length > 0
           ? settings.providerSettings.chatModel.trim()
           : null;
-      return { provider, model };
+      return { provider: provider ?? 'aglit', model };
     } catch {
-      return { provider: null, model: null };
+      return { provider: 'aglit', model: null };
     }
   }
 
@@ -1983,30 +1983,25 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('Session ID is required to view chat history.');
     }
 
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
-    if (!this.sessionExists(sessionPath)) {
+    const resolvedSession = this.resolveExistingSession(agentId, sessionId);
+    if (!resolvedSession) {
       return this.createErrorResult(
         `Session '${sessionId}' does not exist for agent '${agentId}'.`
       );
     }
+    const { agentId: resolvedAgentId, sessionPath } = resolvedSession;
 
     const limit =
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 200)
         : 20;
-    const history = loadConversationHistory({ agentId, sessionId, limit });
+    const history = loadConversationHistory({ agentId: resolvedAgentId, sessionId, limit });
 
     if (history.length === 0) {
       return {
         content: [{ type: 'text', text: `No chat history recorded yet for session ${sessionId}.` }],
         isError: false,
-        _meta: { agentId, sessionId, entries: [] },
+        _meta: { agentId: resolvedAgentId, sessionId, entries: [] },
       };
     }
 
@@ -2022,7 +2017,7 @@ export class ChatTool extends ChatInvocationTool {
       content: [{ type: 'text', text: summary }],
       isError: false,
       _meta: {
-        agentId,
+        agentId: resolvedAgentId,
         sessionId,
         entries: formattedList,
       },
@@ -2842,19 +2837,13 @@ export class ChatTool extends ChatInvocationTool {
 
     const autoApprove = args.autoApproveTools === true;
 
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
-
-    if (!this.sessionExists(sessionPath)) {
+    const resolvedSession = this.resolveExistingSession(agentId, sessionId);
+    if (!resolvedSession) {
       return this.createErrorResult(
         `Session '${sessionId}' does not exist for agent '${agentId}'.`
       );
     }
+    const { sessionPath } = resolvedSession;
 
     try {
       setSessionAutoApproveTools(sessionId, autoApprove);
@@ -2894,19 +2883,13 @@ export class ChatTool extends ChatInvocationTool {
 
     const voiceMode = args.voiceMode === true;
 
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
-
-    if (!this.sessionExists(sessionPath)) {
+    const resolvedSession = this.resolveExistingSession(agentId, sessionId);
+    if (!resolvedSession) {
       return this.createErrorResult(
         `Session '${sessionId}' does not exist for agent '${agentId}'.`
       );
     }
+    const { sessionPath } = resolvedSession;
 
     try {
       await updateSessionVoiceMode(sessionPath, voiceMode);
@@ -2985,19 +2968,13 @@ export class ChatTool extends ChatInvocationTool {
       visionModel: normalizeModelValue(updates.visionModel) ?? undefined,
     };
 
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
-
-    if (!this.sessionExists(sessionPath)) {
+    const resolvedSession = this.resolveExistingSession(agentId, sessionId);
+    if (!resolvedSession) {
       return this.createErrorResult(
         `Session '${sessionId}' does not exist for agent '${agentId}'.`
       );
     }
+    const { sessionPath } = resolvedSession;
 
     try {
       await updateSessionProviderSettings(sessionPath, cleanedSettings);

@@ -63,6 +63,7 @@ const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
 const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
 const REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT = 500;
+const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 
 // Nonce tracking for replay prevention
 const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
@@ -1250,8 +1251,8 @@ const isWorkspaceScopedRequest = (req: RemoteAccessRequest): boolean => {
   return (
     baseUrl.startsWith('/workspaces') ||
     originalUrl.startsWith('/workspaces') ||
-    baseUrl.startsWith('/remote-access/workspaces') ||
-    originalUrl.startsWith('/remote-access/workspaces')
+    baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX) ||
+    originalUrl.startsWith(REMOTE_ACCESS_API_PREFIX)
   );
 };
 
@@ -2046,7 +2047,7 @@ const ensurePublicRouteAuth = async (
     undefined;
   const isWorkspaceRequest =
     Boolean(expectedReferenceId) ||
-    (typeof req.baseUrl === 'string' && req.baseUrl.startsWith('/remote-access/workspaces/api'));
+    (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
 
   if (isWorkspaceRequest && authMode === 'api_key') {
     authMode = 'email';
@@ -2511,9 +2512,9 @@ export function createRemoteAccessScopedChatRouters(
     const remoteReq = req as RemoteAccessRequest;
     try {
       const requestHasApiKey = Boolean(readRequestApiKey(remoteReq));
-      const chatConfig = requestHasApiKey
-        ? null
-        : (await loadChatResourcesWithTimeout(remoteReq.agentId!)).chatConfig;
+      const chatConfig = shouldLoadChatConfigForRequest(remoteReq, requestHasApiKey)
+        ? (await loadChatResourcesWithTimeout(remoteReq.agentId!)).chatConfig
+        : null;
       const authResult = await ensurePublicRouteAuth(remoteReq, res, chatConfig);
       if (!authResult) {
         return;
@@ -2549,6 +2550,16 @@ export function createRemoteAccessScopedChatRouters(
   const getStatusClass = (status: number): string => `${Math.floor(status / 100)}xx`;
   const isCreateChatRoute = (route: string): boolean =>
     route === '/chats/init' || route.endsWith('/chats/init');
+  const shouldLoadChatConfigForRequest = (
+    req: RemoteAccessRequest,
+    requestHasApiKey: boolean,
+    requestBody?: unknown
+  ): boolean => {
+    if (requestHasApiKey) {
+      return false;
+    }
+    return !extractExpectedAglitReferenceId(req, requestBody ?? req.body);
+  };
   const buildMetricTags = (params: {
     method: string;
     route: string;
@@ -2640,7 +2651,7 @@ export function createRemoteAccessScopedChatRouters(
   ): boolean => {
     const isWorkspaceRequest =
       pageScope === 'workspace' ||
-      (typeof req.baseUrl === 'string' && req.baseUrl.startsWith('/remote-access/workspaces/api'));
+      (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
     if (isWorkspaceRequest) {
       return true;
     }
@@ -2725,6 +2736,14 @@ export function createRemoteAccessScopedChatRouters(
         let authMode = resolvedAuthMode;
         const requestedApiKey = apiKey;
         const isWorkspaceRequest = Boolean(expectedReferenceId);
+        const normalizedHost = (req.get('host') || req.hostname || '').trim().toLowerCase();
+        const isLocalDevHost =
+          normalizedHost === 'localhost' ||
+          normalizedHost.startsWith('localhost:') ||
+          normalizedHost === '127.0.0.1' ||
+          normalizedHost.startsWith('127.0.0.1:') ||
+          normalizedHost.endsWith('.localhost') ||
+          normalizedHost.includes('.localhost:');
         const requestedEmail =
           typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
         const requestedCode = typeof body?.code === 'string' ? body.code.trim() : '';
@@ -2872,6 +2891,33 @@ export function createRemoteAccessScopedChatRouters(
             aglitAccess: referenceAccess,
           });
         };
+
+        if (isWorkspaceRequest && isLocalDevHost) {
+          const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
+          const localDevEmail =
+            allowedDomain && allowedDomain.trim().length > 0
+              ? `local-dev@${allowedDomain.trim().toLowerCase()}`
+              : 'local-dev@example.com';
+          const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
+            agentId,
+            localDevEmail,
+            {
+              aglitAccess: referenceAccess,
+            }
+          );
+          RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
+          return res.status(201).json({
+            authenticated: true,
+            authMode: 'email',
+            requiresApiKey: false,
+            requiresEmail: false,
+            sessionId,
+            expiresAt,
+            authenticatedEmail: localDevEmail,
+            aglitAccess: referenceAccess,
+          });
+        }
+
         if (isWorkspaceRequest && !apiKey) {
           authMode = 'email';
           return runEmailAuthFlow();
@@ -3016,9 +3062,52 @@ export function createRemoteAccessScopedChatRouters(
 
         const isWorkspaceAuthRequest =
           Boolean(extractExpectedAglitReferenceId(req)) ||
-          (typeof req.baseUrl === 'string' &&
-            req.baseUrl.startsWith('/remote-access/workspaces/api'));
+          (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
         if (isWorkspaceAuthRequest) {
+          const normalizedHost = (req.get('host') || req.hostname || '').trim().toLowerCase();
+          const isLocalDevHost =
+            normalizedHost === 'localhost' ||
+            normalizedHost.startsWith('localhost:') ||
+            normalizedHost === '127.0.0.1' ||
+            normalizedHost.startsWith('127.0.0.1:') ||
+            normalizedHost.endsWith('.localhost') ||
+            normalizedHost.includes('.localhost:');
+          if (isLocalDevHost) {
+            const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
+            const localDevEmail =
+              allowedDomain && allowedDomain.trim().length > 0
+                ? `local-dev@${allowedDomain.trim().toLowerCase()}`
+                : 'local-dev@example.com';
+            const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
+              agentId,
+              localDevEmail,
+              {
+                aglitAccess: referenceAccess,
+              }
+            );
+            RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
+            const payload = await maybeAttachRequestedSessionOwnerToken(
+              {
+                authenticated: true,
+                authMode: 'email',
+                requiresApiKey: false,
+                requiresEmail: false,
+                sessionId,
+                expiresAt,
+                authenticatedEmail: localDevEmail,
+                aglitAccess: referenceAccess ?? null,
+              },
+              {
+                authMode: 'email',
+                apiKey: null,
+                authenticatedEmail: localDevEmail,
+                sessionId,
+                aglitAccess: referenceAccess ?? null,
+              }
+            );
+            return res.json(payload);
+          }
+
           const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
           if (!authResult) {
             return;
@@ -3505,11 +3594,11 @@ export function createRemoteAccessScopedChatRouters(
           });
         }
 
-        const requestHasApiKey = Boolean(readRequestApiKey(req));
-        const chatConfig = requestHasApiKey
-          ? null
-          : (await loadChatResourcesWithTimeout(agentId)).chatConfig;
         const expectedReferenceId = extractExpectedAglitReferenceId(req, req.body);
+        const requestHasApiKey = Boolean(readRequestApiKey(req));
+        const chatConfig = shouldLoadChatConfigForRequest(req, requestHasApiKey, req.body)
+          ? (await loadChatResourcesWithTimeout(agentId)).chatConfig
+          : null;
         const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
         if (!authResult) {
           return;
@@ -4033,8 +4122,7 @@ export function createRemoteAccessScopedChatRouters(
 
       const isWorkspaceRequest =
         pageScope === 'workspace' ||
-        (typeof req.baseUrl === 'string' &&
-          req.baseUrl.startsWith('/remote-access/workspaces/api'));
+        (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
       if (!isWorkspaceRequest && !requireSessionOwnerForScope(req, res, sessionId.trim())) {
         return;
       }
@@ -5022,9 +5110,9 @@ export function createRemoteAccessScopedChatRouters(
       }
 
       const requestHasApiKey = Boolean(readRequestApiKey(req));
-      const chatConfig = requestHasApiKey
-        ? null
-        : (await RemoteAccessChatPageService.loadChatResources(agentId)).chatConfig;
+      const chatConfig = shouldLoadChatConfigForRequest(req, requestHasApiKey, req.body)
+        ? (await RemoteAccessChatPageService.loadChatResources(agentId)).chatConfig
+        : null;
       const authResult = await ensurePublicRouteAuth(req, res, chatConfig);
       if (!authResult) {
         return;
@@ -5311,8 +5399,7 @@ export function createRemoteAccessScopedChatRouters(
 
           const isWorkspaceSessionLiveStreamsRequest =
             pageScope === 'workspace' ||
-            (typeof req.baseUrl === 'string' &&
-              req.baseUrl.startsWith('/remote-access/workspaces/api'));
+            (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
           if (
             !isWorkspaceSessionLiveStreamsRequest &&
             !requireSessionOwnerForScope(req, res, trimmedSessionId)
@@ -5420,8 +5507,7 @@ export function createRemoteAccessScopedChatRouters(
 
           const isWorkspaceRequest =
             pageScope === 'workspace' ||
-            (typeof req.baseUrl === 'string' &&
-              req.baseUrl.startsWith('/remote-access/workspaces/api'));
+            (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
           if (!isWorkspaceRequest && !requireSessionOwnerForScope(req, res, trimmedSessionId)) {
             return;
           }
@@ -5753,8 +5839,7 @@ export function createRemoteAccessScopedChatRouters(
 
           const isWorkspaceRequest =
             pageScope === 'workspace' ||
-            (typeof req.baseUrl === 'string' &&
-              req.baseUrl.startsWith('/remote-access/workspaces/api'));
+            (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
           if (!isWorkspaceRequest && !requireSessionOwnerForScope(req, res, trimmedSessionId)) {
             return;
           }
@@ -5805,7 +5890,7 @@ export function createRemoteAccessScopedChatRouters(
                     query.set(key, value);
                   }
                 }
-                const canonicalFramePath = `/remote-access/workspaces/api/session-assets/${encodeURIComponent(
+                const canonicalFramePath = `${REMOTE_ACCESS_API_PREFIX}/session-assets/${encodeURIComponent(
                   trimmedSessionId
                 )}/live-streams/frame/${encodeURIComponent(streamId)}`;
                 const redirectTarget = query.toString()

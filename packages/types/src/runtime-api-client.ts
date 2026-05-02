@@ -11,7 +11,7 @@ export interface RuntimeApiUrlOptions<K extends RuntimeApiEndpointType> {
   endpoint: K;
   params: RouteParams[K];
   query?: Record<string, string | number | boolean | null | undefined>;
-  context?: RemoteAccessContext;
+  context?: RemoteAccessContext | 'base';
 }
 
 export interface RuntimeApiRequestOptions<
@@ -28,7 +28,7 @@ export function buildRuntimeApiUrl<K extends RuntimeApiEndpointType>(
   options: RuntimeApiUrlOptions<K>
 ): string {
   const { baseUrl, endpoint, params, query, context } = options;
-  const path = buildRuntimeApiPath(endpoint, params, context);
+  const path = buildRuntimeApiPath(endpoint, params, context === 'base' ? undefined : context);
   const url = new URL(path, baseUrl);
 
   if (query) {

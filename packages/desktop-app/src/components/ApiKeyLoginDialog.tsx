@@ -27,15 +27,14 @@ import {
   getRemoteDeviceId,
   getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
-  getResolvedRemoteAccessScope,
   getScopedPackageResourceUrl,
-  isRemoteWorkspacePagePath,
   resolveRemoteRuntimeApiBaseUrl,
   setDesktopDirectUrl,
   setPublicChatAuthSessionId,
   setPublicRuntimeApiKey,
   setRemoteUserEmail,
 } from '../config/api';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { ApiKeyGenerator } from '../pages/agent/components/shared/ApiKeyGenerator';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
 import { storeApiKey } from '../utils/symmetricCrypto';
@@ -196,60 +195,34 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   }, []);
 
   const isWorkspaceSurface = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    const pathname = window.location.pathname || '';
-    return (
-      getResolvedRemoteAccessScope() === 'workspace' ||
-      pathname.startsWith('/remote-access/workspaces') ||
-      isRemoteWorkspacePagePath(pathname)
-    );
+    const runtime = getRemoteRuntime();
+    return Boolean(runtime.workspaceId);
   }, []);
 
   const remoteRuntimeApiBasePath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return isWorkspaceSurface ? '/remote-access/workspaces/api' : '/remote-access/public/api';
+      return '/remote-access/api';
     }
     const injected = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
-    return isWorkspaceSurface ? '/remote-access/workspaces/api' : '/remote-access/public/api';
+    return '/remote-access/api';
   }, [isWorkspaceSurface]);
 
   const isApiKeyRemoteMode = useMemo(() => {
     if (typeof window === 'undefined') {
       return true;
     }
-    return (
-      (window as any).__CHAT_MODE__ === 'public' ||
-      (window as any).__CHAT_MODE__ === 'workspace' ||
-      isRemoteWorkspacePagePath(window.location.pathname || '')
-    );
+    const runtime = getRemoteRuntime();
+    return runtime.enabled && !runtime.authReady;
   }, []);
 
   const routeScope = useMemo<'workspace' | 'public'>(() => {
-    if (typeof window === 'undefined') {
-      return 'public';
-    }
-    const pathname = window.location.pathname || '';
-    if (
-      getResolvedRemoteAccessScope() === 'workspace' ||
-      pathname.startsWith('/remote-access/workspaces') ||
-      isRemoteWorkspacePagePath(pathname)
-    ) {
-      return 'workspace';
-    }
-    return 'public';
-  }, []);
+    return isWorkspaceSurface ? 'workspace' : 'public';
+  }, [isWorkspaceSurface]);
 
-  const remoteContext = useMemo<'workspace' | 'public' | 'user'>(() => {
-    if (!isApiKeyRemoteMode) {
-      return 'user';
-    }
-    return routeScope;
-  }, [isApiKeyRemoteMode, routeScope]);
+  const remoteContext = useMemo<'remote'>(() => 'remote', []);
 
   const workspaceId = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -500,11 +473,9 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
                 }
               : undefined,
           headers:
-            routeScope === 'workspace'
+            routeScope === 'workspace' || !isApiKeyRemoteMode
               ? { ...getRemoteUserAuthHeaders() }
-              : isApiKeyRemoteMode
-                ? {}
-                : { ...getRemoteUserAuthHeaders() },
+              : {},
           body: { apiKey: trimmedKey, cryptoEnabled: false },
           credentials: 'include',
         });

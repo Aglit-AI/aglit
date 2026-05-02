@@ -12,8 +12,7 @@ import {
   userChatSecurity,
 } from './middleware/remote-api-access-security-middleware.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
-import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
-import { createRemoteAccessWorkspaceChatRouters } from './routers/remote-access-workspace-chat-router.js';
+import { createRemoteAccessScopedChatRouters } from './routers/remote-access-scoped-chat-router.js';
 import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router.js';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { FileStorageManager } from './services/core/file-storage-manager.js';
@@ -131,6 +130,54 @@ const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
     avatarPath: resolveText(base.avatarPath ?? base.avatar_path) ?? null,
     examplePhrases,
     allowDownloads,
+  };
+};
+
+const buildWorkspaceScopedAgentMetadata = (
+  aglitAccess: any,
+  requestedAgentId: string
+): Record<string, unknown> | null => {
+  if (!aglitAccess || typeof aglitAccess !== 'object') {
+    return null;
+  }
+
+  const trimmedRequestedAgentId = requestedAgentId.trim();
+  if (!trimmedRequestedAgentId) {
+    return null;
+  }
+
+  const primaryAssistantAgentId =
+    typeof aglitAccess.primaryAssistantAgentId === 'string'
+      ? aglitAccess.primaryAssistantAgentId.trim()
+      : '';
+  if (
+    trimmedRequestedAgentId !== 'root-agent' &&
+    (!primaryAssistantAgentId || primaryAssistantAgentId !== trimmedRequestedAgentId)
+  ) {
+    return null;
+  }
+
+  const primaryAssistantName =
+    typeof aglitAccess.primaryAssistantName === 'string'
+      ? aglitAccess.primaryAssistantName.trim()
+      : '';
+  const primaryAssistantShortDescription =
+    typeof aglitAccess.primaryAssistantShortDescription === 'string'
+      ? aglitAccess.primaryAssistantShortDescription.trim()
+      : '';
+  const primaryAssistantExamplePhrases = Array.isArray(aglitAccess.primaryAssistantExamplePhrases)
+    ? aglitAccess.primaryAssistantExamplePhrases
+        .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
+        .filter(Boolean)
+        .map((phrase: string) => ({ phrase }))
+    : [];
+
+  return {
+    ...(primaryAssistantName ? { name: primaryAssistantName } : {}),
+    ...(primaryAssistantShortDescription ? { description: primaryAssistantShortDescription } : {}),
+    ...(primaryAssistantExamplePhrases.length > 0
+      ? { examplePhrases: primaryAssistantExamplePhrases }
+      : {}),
   };
 };
 
@@ -291,15 +338,15 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       },
     } satisfies Parameters<typeof express.static>[1];
 
-    ['/chats/assets', '/remote-access/user/assets', '/workspaces/assets'].forEach(mountPoint => {
+    ['/chats/assets', '/remote-access/user/assets', '/devices/assets'].forEach(mountPoint => {
       app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
     });
   }
 
   const { staticRouter: publicChatStaticRouter, apiRouter: publicRuntimeApiRouter } =
-    createRemoteAccessPublicChatRouters();
+    createRemoteAccessScopedChatRouters({ scope: 'public' });
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
-    createRemoteAccessWorkspaceChatRouters();
+    createRemoteAccessScopedChatRouters({ scope: 'workspace' });
   const { staticRouter: userChatStaticRouter, apiRouter: userRuntimeApiRouter } =
     createRemoteAccessUserChatRouters();
 
@@ -331,8 +378,8 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.get('/chats', remoteChatSecurity, servePublicChatPage);
   app.get('/chats/:sessionId', remoteChatSecurity, servePublicChatPage);
 
-  app.use('/remote-access/workspaces/api', workspaceRuntimeApiRouter);
-  app.use('/workspaces', workspaceChatStaticRouter);
+  app.use('/remote-access/api', workspaceRuntimeApiRouter);
+  app.use('/devices', workspaceChatStaticRouter);
   app.use('/remote-access/user/api', userRuntimeApiRouter);
   app.use('/remote-access/user', userChatStaticRouter);
 
@@ -450,7 +497,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   };
 
   proxyApprovalRoute('/remote-access/public/api');
-  proxyApprovalRoute('/remote-access/workspaces/api');
+  proxyApprovalRoute('/remote-access/api');
   proxyApprovalRoute('/remote-access/user/api');
 
   const attachAgentContextFromParams = (req: any, _res: any, next: NextFunction) => {
@@ -493,11 +540,21 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     app.get(path, attachAgentContextFromParams, securityMiddleware, async (req, res) => {
       try {
         const { agentId } = req.params;
-        let agentRecord = await getAgentManagementService()
+        let agentRecord: any = await getAgentManagementService()
           .getAgent(agentId)
           .catch(() => null);
         if (!agentRecord) {
           agentRecord = await fetchAgentFromMainServer(agentId);
+        }
+        const workspaceScopedMetadata = buildWorkspaceScopedAgentMetadata(
+          (req as any).aglitAccess,
+          agentId
+        );
+        if (workspaceScopedMetadata) {
+          agentRecord = {
+            ...(agentRecord ?? { id: agentId }),
+            ...workspaceScopedMetadata,
+          };
         }
         if (!agentRecord) {
           console.warn(`⚠️ [RemoteChat] Agent metadata not found for ${agentId}`);

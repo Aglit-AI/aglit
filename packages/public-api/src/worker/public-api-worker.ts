@@ -393,12 +393,22 @@ type DemoRequestRecord = {
   lastRequestedAt: string;
   requestCount: number;
   source: string;
+  maxAnnualCommitUsd?: number;
+  computerCount?: number;
 };
 
 app.post('/api/demo-requests', async c => {
-  let payload: { email?: string } | null = null;
+  let payload: {
+    email?: string;
+    maxAnnualCommitUsd?: unknown;
+    computerCount?: unknown;
+  } | null = null;
   try {
-    payload = (await c.req.json()) as { email?: string };
+    payload = (await c.req.json()) as {
+      email?: string;
+      maxAnnualCommitUsd?: unknown;
+      computerCount?: unknown;
+    };
   } catch {
     return c.json(
       {
@@ -415,6 +425,39 @@ app.post('/api/demo-requests', async c => {
       {
         error: 'Bad Request',
         message: 'A valid email address is required.',
+      },
+      400
+    );
+  }
+
+  const normalizePositiveInteger = (value: unknown): number | null => {
+    if (value === undefined || value === null || value === '') {
+      return null;
+    }
+    if (typeof value !== 'number' && typeof value !== 'string') {
+      return Number.NaN;
+    }
+    const parsed = typeof value === 'number' ? value : Number.parseInt(String(value).trim(), 10);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : Number.NaN;
+  };
+
+  const maxAnnualCommitUsd = normalizePositiveInteger(payload?.maxAnnualCommitUsd);
+  if (Number.isNaN(maxAnnualCommitUsd)) {
+    return c.json(
+      {
+        error: 'Bad Request',
+        message: 'maxAnnualCommitUsd must be a positive integer when provided.',
+      },
+      400
+    );
+  }
+
+  const computerCount = normalizePositiveInteger(payload?.computerCount);
+  if (Number.isNaN(computerCount)) {
+    return c.json(
+      {
+        error: 'Bad Request',
+        message: 'computerCount must be a positive integer when provided.',
       },
       400
     );
@@ -441,6 +484,8 @@ app.post('/api/demo-requests', async c => {
         ? Math.max(1, existingRecord.requestCount + 1)
         : 1,
     source,
+    ...(typeof maxAnnualCommitUsd === 'number' ? { maxAnnualCommitUsd } : {}),
+    ...(typeof computerCount === 'number' ? { computerCount } : {}),
   };
 
   await c.env.DEMO_REQUESTS.put(key, JSON.stringify(record));

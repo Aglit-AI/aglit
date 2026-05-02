@@ -115,7 +115,6 @@ export type {
   StopChatOutput,
   UpdateChatTitleInput,
   UpdateChatTitleOutput,
-  ProviderStreamInput,
   ProviderStreamPublicInput,
   SessionEventsStreamInput,
   ListChatsInput,
@@ -141,9 +140,7 @@ export {
   RuntimeApiEndpoint,
   RUNTIME_API_ENDPOINTS,
   BASE_ROUTES,
-  USER_ROUTES,
-  PUBLIC_ROUTES,
-  WORKSPACE_ROUTES,
+  REMOTE_ROUTES,
 } from './generated/runtime-api-types';
 // Re-export Runtime API types under namespace for full access
 export * as RuntimeApi from './generated/runtime-api-types';
@@ -319,6 +316,7 @@ export * from './subdomain-types';
 // Remote access routes (generated from OpenAPI schemas)
 export {
   REMOTE_ACCESS_BASE_PATH,
+  REMOTE_ACCESS_API_PREFIX,
   REMOTE_ACCESS_PREFIXES,
   RUNTIME_API_ROUTE_DEFS,
   buildRuntimeApiPath,

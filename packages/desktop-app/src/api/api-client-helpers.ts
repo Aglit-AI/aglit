@@ -205,8 +205,7 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
       const parsed = new URL(candidatePath, 'http://localhost');
       const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || fallbackWorkspaceId;
       const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
-      const isWorkspaceScoped =
-        parsed.pathname.startsWith('/remote-access/workspaces') || Boolean(workspaceId);
+      const isWorkspaceScoped = parsed.pathname.startsWith('/devices/') || Boolean(workspaceId);
       return {
         workspaceId: workspaceId || null,
         deviceId: deviceId || null,
@@ -243,7 +242,7 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
     searchParams.set('lightweight', '1');
     const search = searchParams.toString();
     if (workspaceContext.isWorkspaceScoped) {
-      return `/remote-access/workspaces/api/chats/auth${search ? `?${search}` : ''}`;
+      return `/remote-access/api/chats/auth${search ? `?${search}` : ''}`;
     }
     return `/chats/auth${search ? `?${search}` : ''}`;
   })();

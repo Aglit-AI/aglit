@@ -1,9 +1,8 @@
 /// <reference types="jest" />
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Hono } from 'hono';
-import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
 
-const SESSION_SYNC_PATH = `${REMOTE_ACCESS_PREFIXES.public}/session/sync`;
+const SESSION_SYNC_PATH = '/remote-access/public/api/session/sync';
 import {
   applyRemoteChatRoutes,
   buildWorkspaceBootstrapAuthFallback,

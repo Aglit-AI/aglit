@@ -9,9 +9,7 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
-  isRemotePublicChatPagePath,
   isRemoteUserChat,
-  isRemoteWorkspacePagePath,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { getSigningHeaders } from '../utils/requestSigning';
@@ -49,6 +47,18 @@ class ApiClient {
   private static readonly PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
   private static readonly TUNNEL_RETRY_MAX_ATTEMPTS = 4;
   private static readonly TUNNEL_RETRY_DELAY_MS = 1200;
+  private shouldUseLocalDesktopApiForRemoteRuntime(): boolean {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    const runtime = getRemoteRuntime();
+    if (!runtime.enabled) {
+      return false;
+    }
+    const hostname = (window.location.hostname || '').trim().toLowerCase();
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+  }
+
   private async refreshPublicSessionOwnerToken(
     sessionId: string,
     requestHeaders?: Record<string, string>,
@@ -97,8 +107,7 @@ class ApiClient {
         const parsed = new URL(candidatePath, 'http://localhost');
         const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || fallbackWorkspaceId;
         const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
-        const isWorkspaceScoped =
-          parsed.pathname.startsWith('/remote-access/workspaces') || Boolean(workspaceId);
+        const isWorkspaceScoped = parsed.pathname.startsWith('/devices/') || Boolean(workspaceId);
         return {
           workspaceId: workspaceId || null,
           deviceId: deviceId || null,
@@ -127,7 +136,7 @@ class ApiClient {
       }
       const search = searchParams.toString();
       if (workspaceContext.isWorkspaceScoped) {
-        return `/remote-access/workspaces/api/chats/auth?${search}`;
+        return `/remote-access/api/chats/auth?${search}`;
       }
       return `/chats/auth?${search}`;
     })();
@@ -228,15 +237,14 @@ class ApiClient {
     if (request.method !== 'GET') {
       return false;
     }
-    if (getRemoteRuntime().scope !== 'workspace') {
+    const runtime = getRemoteRuntime();
+    if (!runtime.enabled || !runtime.workspaceId) {
       return false;
     }
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
     const isWorkspaceBootstrapPath =
       normalizedPath.startsWith('/system/package-resources/references') ||
-      normalizedPath.startsWith(
-        '/remote-access/workspaces/api/system/package-resources/references'
-      );
+      normalizedPath.startsWith('/remote-access/api/system/package-resources/references');
     if (!isWorkspaceBootstrapPath) {
       return false;
     }
@@ -262,28 +270,26 @@ class ApiClient {
   }
 
   private shouldAttachPublicChatKey(resolvedPath: string): boolean {
+    if (this.shouldUseLocalDesktopApiForRemoteRuntime()) {
+      return false;
+    }
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
     const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+    const runtime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
+    const isRemoteShared = Boolean(runtime?.enabled && !runtime.authReady);
+    const isWorkspaceApiKeyMode = Boolean(runtime?.workspaceId) || pathname.startsWith('/devices/');
     const isPublicChatMode =
-      typeof window !== 'undefined' &&
-      (((window as any).__CHAT_MODE__ === 'public' &&
-        !isRemoteWorkspacePagePath(window.location.pathname)) ||
-        isRemotePublicChatPagePath(pathname));
-    const isWorkspaceApiKeyMode =
-      typeof window !== 'undefined' &&
-      (((window as any).__CHAT_MODE__ === 'workspace' && isRemoteWorkspacePagePath(pathname)) ||
-        isRemoteWorkspacePagePath(pathname));
+      isRemoteShared &&
+      !runtime?.workspaceId &&
+      !pathname.startsWith('/devices/') &&
+      pathname.startsWith('/chats');
     if (isPublicChatMode && !normalized.startsWith('/remote-access/user')) {
       return true;
     }
     if (isWorkspaceApiKeyMode && !normalized.startsWith('/remote-access/user')) {
       return true;
     }
-    return (
-      normalized.startsWith('/remote-access/public') ||
-      normalized.startsWith('/remote-access/workspace') ||
-      normalized.startsWith('/remote-access/workspaces')
-    );
+    return normalized.startsWith('/chats') || normalized.startsWith('/remote-access/api');
   }
 
   private extractChatSessionIdFromPath(path: string): string | null {
@@ -303,6 +309,9 @@ class ApiClient {
   }
 
   private getApiUrl(path: string): string {
+    if (this.shouldUseLocalDesktopApiForRemoteRuntime()) {
+      return getApiUrl(path);
+    }
     // Use the centralized getApiUrl which handles context detection via window globals
     // This properly handles: desktop (Electron), local dev (Vite), and remote contexts
     return getApiUrl(path);
@@ -316,8 +325,9 @@ class ApiClient {
     // In remote/public chat, suppress agent list fetch spam (simple flag)
     if (
       typeof window !== 'undefined' &&
-      ((window as any).__CHAT_MODE__ === 'public' ||
-        (window as any).__CHAT_MODE__ === 'workspace') &&
+      getRemoteRuntime().enabled &&
+      !this.shouldUseLocalDesktopApiForRemoteRuntime() &&
+      !getRemoteRuntime().authReady &&
       request.method?.toUpperCase() === 'GET' &&
       request.path?.startsWith('/agents')
     ) {
@@ -459,8 +469,8 @@ class ApiClient {
 
       const isPublicRemotePath =
         typeof window !== 'undefined' &&
-        (isRemotePublicChatPagePath(window.location.pathname) ||
-          isRemoteWorkspacePagePath(window.location.pathname));
+        (window.location.pathname.startsWith('/chats') ||
+          window.location.pathname.startsWith('/devices/'));
       const isUserRemoteChat = !isPublicRemotePath && isRemoteUserChat();
       if (isUserRemoteChat) {
         const clientInstanceId = getRemoteSessionClientId();
@@ -470,21 +480,25 @@ class ApiClient {
       }
 
       const isWorkspaceRemotePath =
-        typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname);
+        typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
+      const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
+      const useLocalDesktopRemote = this.shouldUseLocalDesktopApiForRemoteRuntime();
       const normalizedResolvedPath = resolvedPath.startsWith('/')
         ? resolvedPath
         : `/${resolvedPath}`;
       const isWorkspaceScopedPublicMode =
+        !useLocalDesktopRemote &&
         typeof window !== 'undefined' &&
-        (((window as any).__CHAT_MODE__ === 'workspace' && isWorkspaceRemotePath) ||
-          isWorkspaceRemotePath ||
-          normalizedResolvedPath.startsWith('/remote-access/workspaces'));
+        ((remoteRuntime?.enabled && Boolean(remoteRuntime.workspaceId) && isWorkspaceRemotePath) ||
+          isWorkspaceRemotePath);
       const isPublicChatMode =
+        !useLocalDesktopRemote &&
         typeof window !== 'undefined' &&
-        (((window as any).__CHAT_MODE__ === 'public' &&
-          !isWorkspaceRemotePath &&
-          !normalizedResolvedPath.startsWith('/remote-access/workspaces')) ||
-          normalizedResolvedPath.startsWith('/remote-access/public'));
+        ((remoteRuntime?.enabled &&
+          !remoteRuntime.authReady &&
+          !remoteRuntime.workspaceId &&
+          !isWorkspaceRemotePath) ||
+          normalizedResolvedPath.startsWith('/chats'));
       const isPublicShareRemoteMode = isPublicChatMode;
       const isPublicRemoteMode = isPublicShareRemoteMode || isWorkspaceScopedPublicMode;
       const publicRuntimeApiKey = getPublicRuntimeApiKey();
@@ -496,8 +510,7 @@ class ApiClient {
           : false;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
-        normalizedResolvedPath === '/remote-access/public/api/chats/auth' ||
-        normalizedResolvedPath === '/remote-access/workspaces/api/chats/auth';
+        normalizedResolvedPath === '/remote-access/api/chats/auth';
       const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
       const ownerTokenForSession = chatSessionId
         ? getPublicChatSessionOwnerToken(chatSessionId)

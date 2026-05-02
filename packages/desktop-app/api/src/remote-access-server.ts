@@ -27,8 +27,7 @@ import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-s
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
 import { userChatSecurity } from './middleware/remote-api-access-security-middleware.js';
-import { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router.js';
-import { createRemoteAccessWorkspaceChatRouters } from './routers/remote-access-workspace-chat-router.js';
+import { createRemoteAccessScopedChatRouters } from './routers/remote-access-scoped-chat-router.js';
 import { createChatsRouter } from './routers/chats-router.js';
 import {
   createRemoteAccessUserChatRouters,
@@ -71,8 +70,7 @@ import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator.js
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
 
-const REMOTE_ACCESS_WORKSPACE_API_PREFIX =
-  (REMOTE_ACCESS_PREFIXES as Record<string, string>).workspace ?? '/remote-access/workspaces/api';
+const REMOTE_ACCESS_WORKSPACE_API_PREFIX = REMOTE_ACCESS_PREFIXES.remote;
 const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
 const LOOPBACK_HOST_WEBRTC_PROXY_PREFIX = '/remote-desktop-host';
@@ -1242,7 +1240,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const isPublicChatAuthRoute =
       typeof req.baseUrl === 'string' &&
       (req.baseUrl.startsWith('/remote-access/public/api') ||
-        req.baseUrl.startsWith('/remote-access/workspaces/api')) &&
+        req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX)) &&
       typeof req.path === 'string' &&
       req.path.startsWith('/chats/auth');
 
@@ -1272,9 +1270,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       typeof req.path === 'string' &&
       /\/system\/package-resources\/references\/[^/]+\/icon$/.test(req.path);
     const isWorkspaceScopeRequest =
-      typeof req.baseUrl === 'string' &&
-      (req.baseUrl.startsWith('/remote-access/workspaces/api') ||
-        req.baseUrl.startsWith('/remote-access/workspace/api'));
+      typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
 
     if (
       isPublicWorkspaceIconRoute &&
@@ -1663,9 +1659,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   const { staticRouter: publicChatStaticRouter, apiRouter: publicRuntimeApiRouter } =
-    createRemoteAccessPublicChatRouters();
+    createRemoteAccessScopedChatRouters({ scope: 'public' });
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
-    createRemoteAccessWorkspaceChatRouters();
+    createRemoteAccessScopedChatRouters({ scope: 'workspace' });
   const { staticRouter: userChatStaticRouter, apiRouter: userRuntimeApiRouter } =
     createRemoteAccessUserChatRouters();
   const loopbackChatsRouter = createChatsRouter();
@@ -1829,8 +1825,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const isChatConfig = req.originalUrl.endsWith('/chat-config');
       // Use type-safe path builder from generated OpenAPI types
-      const isPublicRoute = req.originalUrl.includes('/remote-access/public/');
-      const context = isPublicRoute ? 'public' : 'user';
+      const context = 'remote';
       const targetPath = isChatConfig
         ? buildRuntimeApiPath('getAgentChatConfig', { agentId }, context)
         : buildRuntimeApiPath('getAgent', { agentId }, context);
@@ -1909,7 +1904,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   // NOTE: /remote-access/public/api/agents/:agentId and /agents/:agentId/chat-config
-  // are now handled by remote-access-public-chat-router.ts
+  // are now handled by the scoped remote chat router
 
   // Provider settings endpoints for remote access
   const getSystemSettingsService = (): SystemSettingsService | null => {
@@ -2052,9 +2047,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       [
         '/assets',
         '/chats/assets',
-        '/workspaces/assets',
         '/remote-access/assets',
         '/remote-access/user/assets',
+        '/devices/assets',
       ].forEach(mountPoint => {
         app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
       });
@@ -2107,10 +2102,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/remote-access/public/api', requireApiKey, publicRuntimeApiRouter);
 
   // Workspace Runtime API - dedicated workspace context and path
-  app.use('/remote-access/workspaces/api', requireApiKey, workspaceRuntimeApiRouter);
-  app.use('/remote-access/workspace/api', requireApiKey, workspaceRuntimeApiRouter);
+  app.use('/remote-access/api', requireApiKey, workspaceRuntimeApiRouter);
   // Static workspace chat pages should render before auth so the login UI can be shown.
-  app.use('/workspaces', workspaceChatStaticRouter);
+  app.use('/devices', workspaceChatStaticRouter);
 
   app.use(createRemoteAccessWebhookRouter());
 
@@ -2403,8 +2397,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         )
           return false;
         // Don't proxy API routes (handled by Express routers)
-        if (path.startsWith(REMOTE_ACCESS_PREFIXES.user)) return false;
-        if (path.startsWith(REMOTE_ACCESS_PREFIXES.public)) return false;
+        if (path.startsWith('/remote-access/api')) return false;
+        if (path.startsWith('/remote-access/user/api')) return false;
+        if (path.startsWith('/remote-access/public/api')) return false;
         if (path.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX)) return false;
         // Don't proxy static assets - they're served by express.static from dist/assets
         if (path.startsWith('/chats/assets/')) return false;
@@ -2459,13 +2454,31 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
   const getMainServerUrl = () => `http://${getMainServerHost()}:${getMainServerPort()}`;
 
-  const RUNTIME_API_PREFIXES = [
-    REMOTE_ACCESS_PREFIXES.public,
-    REMOTE_ACCESS_WORKSPACE_API_PREFIX,
-    REMOTE_ACCESS_PREFIXES.user,
-  ];
+  const REMOTE_ROUTE_VARIANTS = [
+    {
+      prefix: '/remote-access/public/api',
+      middlewares: [requireApiKey] as RequestHandler[],
+      isShared: true,
+    },
+    {
+      prefix: REMOTE_ACCESS_WORKSPACE_API_PREFIX,
+      middlewares: [requireApiKey] as RequestHandler[],
+      isShared: true,
+    },
+    {
+      prefix: '/remote-access/user/api',
+      middlewares: [userChatSecurity, requireTwoFactorSession] as RequestHandler[],
+      isShared: false,
+    },
+  ] as const;
+  const RUNTIME_API_PREFIXES = REMOTE_ROUTE_VARIANTS.map(variant => variant.prefix);
   const withRuntimeApiPrefixes = (register: (prefix: string) => void) => {
     RUNTIME_API_PREFIXES.forEach(register);
+  };
+  const withRemoteRouteVariants = (
+    register: (variant: (typeof REMOTE_ROUTE_VARIANTS)[number]) => void
+  ) => {
+    REMOTE_ROUTE_VARIANTS.forEach(register);
   };
 
   /**
@@ -2488,17 +2501,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     routePath: string,
     handler: (req: any, res: any) => Promise<void> | void
   ) => {
-    // Public chat - API key or public access
-    app[method](`${REMOTE_ACCESS_PREFIXES.public}${routePath}`, requireApiKey, handler);
-    // Workspace chat - API key scoped workspace access
-    app[method](`${REMOTE_ACCESS_WORKSPACE_API_PREFIX}${routePath}`, requireApiKey, handler);
-    // User chat - OAuth/remote session validation + 2FA
-    app[method](
-      `${REMOTE_ACCESS_PREFIXES.user}${routePath}`,
-      userChatSecurity,
-      requireTwoFactorSession,
-      handler
-    );
+    withRemoteRouteVariants(({ prefix, middlewares }) => {
+      app[method](`${prefix}${routePath}`, ...middlewares, handler);
+    });
   };
 
   const proxyRequestToMainServer = async (req: any, res: any) => {
@@ -3023,7 +3028,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const isPublicScope =
-        typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
+        typeof req.baseUrl === 'string' && req.baseUrl.startsWith('/remote-access/public/api');
       const isWorkspaceScope =
         typeof req.baseUrl === 'string' &&
         req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
@@ -3322,34 +3327,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
   // Register session-assets routes with proper middleware for each scope
-  app.use(`${REMOTE_ACCESS_PREFIXES.public}/session-assets`, requireApiKey, sessionAssetsHandler);
-  app.use(
-    `${REMOTE_ACCESS_PREFIXES.public}/api/session-assets`,
-    requireApiKey,
-    sessionAssetsHandler
-  );
-  app.use(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/session-assets`,
-    requireApiKey,
-    sessionAssetsHandler
-  );
-  app.use(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/api/session-assets`,
-    requireApiKey,
-    sessionAssetsHandler
-  );
-  app.use(
-    `${REMOTE_ACCESS_PREFIXES.user}/session-assets`,
-    userChatSecurity,
-    requireTwoFactorSession,
-    sessionAssetsHandler
-  );
-  app.use(
-    `${REMOTE_ACCESS_PREFIXES.user}/api/session-assets`,
-    userChatSecurity,
-    requireTwoFactorSession,
-    sessionAssetsHandler
-  );
+  withRemoteRouteVariants(({ prefix, middlewares }) => {
+    app.use(`${prefix}/session-assets`, ...middlewares, sessionAssetsHandler);
+    app.use(`${prefix}/api/session-assets`, ...middlewares, sessionAssetsHandler);
+  });
   app.use(LOOPBACK_SESSION_ASSETS_PROXY_PREFIX, requireLoopbackHost, sessionAssetsHandler);
 
   // Proxy session live stream requests to the main server
@@ -3395,7 +3376,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const isPublicScope =
-        typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
+        typeof req.baseUrl === 'string' && req.baseUrl.startsWith('/remote-access/public/api');
       const isWorkspaceScope =
         typeof req.baseUrl === 'string' &&
         req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
@@ -3526,43 +3507,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Explicit OPTIONS handler to ensure browser preflights succeed even if upstream/proxy behavior changes.
   // Some clients attach custom headers (signing / remote auth) which triggers preflight.
   // Note: Using {*splat} syntax for path-to-regexp v8+ compatibility (/* is no longer valid)
-  app.options(
-    `${REMOTE_ACCESS_PREFIXES.public}/session-live-streams{/*splat}`,
-    (req: any, res: any) => {
+  withRemoteRouteVariants(({ prefix, middlewares }) => {
+    app.options(`${prefix}/session-live-streams{/*splat}`, (req: any, res: any) => {
       applyBrowserCorsHeaders(req, res);
       res.sendStatus(200);
-    }
-  );
-  app.options(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/session-live-streams{/*splat}`,
-    (req: any, res: any) => {
-      applyBrowserCorsHeaders(req, res);
-      res.sendStatus(200);
-    }
-  );
-  app.options(
-    `${REMOTE_ACCESS_PREFIXES.user}/session-live-streams{/*splat}`,
-    (req: any, res: any) => {
-      applyBrowserCorsHeaders(req, res);
-      res.sendStatus(200);
-    }
-  );
-  app.use(
-    `${REMOTE_ACCESS_PREFIXES.public}/session-live-streams`,
-    requireApiKey,
-    sessionLiveStreamsHandler
-  );
-  app.use(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/session-live-streams`,
-    requireApiKey,
-    sessionLiveStreamsHandler
-  );
-  app.use(
-    `${REMOTE_ACCESS_PREFIXES.user}/session-live-streams`,
-    userChatSecurity,
-    requireTwoFactorSession,
-    sessionLiveStreamsHandler
-  );
+    });
+    app.use(`${prefix}/session-live-streams`, ...middlewares, sessionLiveStreamsHandler);
+  });
 
   // session-layout routes removed (no longer exposed)
   // live-stream-interactions routes now go through /chats/live-streams/* via the main chats proxy
@@ -3574,7 +3525,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
       const isPublicScope =
-        typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_PREFIXES.public);
+        typeof req.baseUrl === 'string' && req.baseUrl.startsWith('/remote-access/public/api');
 
       if (isPublicScope) {
         const requestedSessionId =
@@ -3721,32 +3672,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
   // Register terminal routes with proper middleware for each scope
-  app.use(`${REMOTE_ACCESS_PREFIXES.public}/terminal`, requireApiKey, terminalProxyHandler);
-  app.use(`${REMOTE_ACCESS_PREFIXES.public}/api/terminal`, requireApiKey, terminalProxyHandler);
-  app.use(`${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/terminal`, requireApiKey, terminalProxyHandler);
-  app.use(
-    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/api/terminal`,
-    requireApiKey,
-    terminalProxyHandler
-  );
-  app.use(
-    `${REMOTE_ACCESS_PREFIXES.user}/terminal`,
-    userChatSecurity,
-    requireTwoFactorSession,
-    terminalProxyHandler
-  );
-  app.use(
-    `${REMOTE_ACCESS_PREFIXES.user}/api/terminal`,
-    userChatSecurity,
-    requireTwoFactorSession,
-    terminalProxyHandler
-  );
+  withRemoteRouteVariants(({ prefix, middlewares }) => {
+    app.use(`${prefix}/terminal`, ...middlewares, terminalProxyHandler);
+    app.use(`${prefix}/api/terminal`, ...middlewares, terminalProxyHandler);
+  });
 
   // Proxy /chats/* provider stream endpoints (agent ID derived from subdomain)
   // Requires API key authentication
   withRuntimeApiPrefixes(prefix => {
     if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
-      // Workspace mode uses the dedicated workspace API router; do not mount
+      // Workspace routes use the scoped router directly; do not mount
       // legacy invocation proxies under /remote-access/workspaces/api.
       return;
     }
@@ -3902,7 +3837,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     };
 
     // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
-    const isPublicPrefix = prefix === REMOTE_ACCESS_PREFIXES.public;
+    const isPublicPrefix = prefix === '/remote-access/public/api';
     const middlewares: any[] = isPublicPrefix
       ? [requireApiKey]
       : [userChatSecurity, requireTwoFactorSession];
@@ -4110,12 +4045,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
   withRuntimeApiPrefixes(prefix => {
     if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
-      // Workspace mode uses the dedicated workspace API router; do not mount
+      // Workspace routes use the scoped router directly; do not mount
       // legacy session proxy routes under /remote-access/workspaces/api.
       return;
     }
 
-    const isPublicPrefix = prefix === REMOTE_ACCESS_PREFIXES.public;
+    const isPublicPrefix = prefix === '/remote-access/public/api';
     app.use(`${prefix}/chats`, (req: any, res: any, next: NextFunction) => {
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
@@ -4315,13 +4250,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  // Tool approval routes - public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
-  withRuntimeApiPrefixes(prefix => {
-    const isPublicPrefix =
-      prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
-    const middlewares: any[] = isPublicPrefix
-      ? [requireApiKey]
-      : [userChatSecurity, requireTwoFactorSession];
+  // Tool approval routes - shared remote routes use API key/session ownership, user routes use
+  // authenticated remote session middleware.
+  withRemoteRouteVariants(({ prefix, middlewares }) => {
     app.post(
       `${prefix}/tools/approval/:toolExecutionId/approve`,
       ...middlewares,
@@ -4329,14 +4260,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         await handleToolApproval(req, res, 'approve');
       }
     );
-  });
-
-  withRuntimeApiPrefixes(prefix => {
-    const isPublicPrefix =
-      prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
-    const middlewares: any[] = isPublicPrefix
-      ? [requireApiKey]
-      : [userChatSecurity, requireTwoFactorSession];
     app.post(
       `${prefix}/tools/approval/:toolExecutionId/reject`,
       ...middlewares,
@@ -4344,14 +4267,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         await handleToolApproval(req, res, 'reject');
       }
     );
-  });
-
-  withRuntimeApiPrefixes(prefix => {
-    const isPublicPrefix =
-      prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
-    const middlewares: any[] = isPublicPrefix
-      ? [requireApiKey]
-      : [userChatSecurity, requireTwoFactorSession];
     app.post(`${prefix}/tools/approval/approve-all`, ...middlewares, async (req: any, res: any) => {
       await handleToolApproval(req, res, 'approve_all');
     });
@@ -4368,7 +4283,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // NOTE: /agents/:agentId/tools/execute is now handled by the dedicated routers:
   // - User: remote-access-user-chat-router.ts (POST /agents/:agentId/tools/execute)
-  // - Public: remote-access-public-chat-router.ts (POST /tools/execute - no agentId)
+  // - Shared remote routes: scoped remote chat router (POST /tools/execute - no agentId)
 
   // Proxy agent-mode (auto-approve) toggle to main server
   registerChatRoute('patch', '/chats/:sessionId/agent-mode', async (req: any, res: any) => {
@@ -4408,14 +4323,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   });
 
-  // Proxy session hydration endpoint with agent context
-  // Public chat uses requireApiKey, user chat uses userChatSecurity + 2FA
-  withRuntimeApiPrefixes(prefix => {
-    const isPublicPrefix =
-      prefix === REMOTE_ACCESS_PREFIXES.public || prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX;
-    const middlewares: any[] = isPublicPrefix
-      ? [requireApiKey]
-      : [userChatSecurity, requireTwoFactorSession];
+  // Proxy session hydration endpoint with agent context.
+  withRemoteRouteVariants(({ prefix, middlewares }) => {
     app.get(`${prefix}/remote-session/:sessionId`, ...middlewares, async (req: any, res: any) => {
       const agentId = req.resolvedAgent?.agentId;
       const { sessionId } = req.params;
@@ -4607,12 +4516,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Validate that all registered routes are documented in the OpenAPI schema
   // This fails at startup if there are undocumented routes
   try {
-    validateRuntimeApiRoutes(userRuntimeApiRouter, 'user');
-    validateRuntimeApiRoutes(publicRuntimeApiRouter, 'public');
-    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'workspace', {
+    validateRuntimeApiRoutes(userRuntimeApiRouter, 'remote');
+    validateRuntimeApiRoutes(publicRuntimeApiRouter, 'remote');
+    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'remote', {
       onlyPathPrefixes: workspaceRoutePrefixes,
     });
-    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'public', {
+    validateRuntimeApiRoutes(workspaceRuntimeApiRouter, 'remote', {
       skipPathPrefixes: workspaceRoutePrefixes,
     });
   } catch (error) {
@@ -4688,7 +4597,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
           pathname === '/voice/ws' ||
           pathname.startsWith('/remote-access/user/api/voice/ws') ||
           pathname.startsWith('/remote-access/public/api/voice/ws') ||
-          pathname.startsWith('/remote-access/workspaces/api/voice/ws')
+          pathname.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX + '/voice/ws')
         ) {
           // For remote access paths, validate the remote session token
           const isRemotePath = pathname.startsWith('/remote-access/');

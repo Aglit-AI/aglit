@@ -1,0 +1,3478 @@
+openapi: 3.1.0
+info:
+  title: Aglit Remote API
+  version: 1.0.0
+  description: Unified browser remote API for device access.
+servers:
+  - url: http://127.0.0.1:{port}/remote-access/api
+    description: Remote Access
+    variables:
+      port:
+        default: "49218"
+tags:
+  - name: Session
+    description: Chat session lifecycle (from base)
+  - name: Messaging
+    description: Sending and receiving messages (from base)
+  - name: Streaming
+    description: SSE streams for real-time updates
+  - name: Voice
+    description: Voice session (client audio capture, server processing)
+  - name: Agents
+    description: Agent listing and metadata (user-only)
+  - name: Auth
+    description: Authentication (from base)
+  - name: Evaluations
+    description: Agent evaluation aggregates
+  - name: Scenarios
+    description: Agent scenarios and custom-tool bundles
+  - name: Management
+    description: Chat management (user-only)
+  - name: Workspace
+    description: Workspace package resources
+security:
+  - apiKey: []
+  - oauth: []
+  - oauth: []
+    twoFactor: []
+components:
+  securitySchemes:
+    oauth:
+      type: http
+      scheme: bearer
+      description: OAuth token from Cloudflare Access
+    apiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: API key for public workspace access
+    twoFactor:
+      type: apiKey
+      in: header
+      name: X-Aglit-Remote-Session
+      description: 2FA session token
+    requestSigning:
+      type: apiKey
+      in: header
+      name: X-Aglit-Request-Signature
+      description: HMAC signature for request integrity
+  schemas:
+    AgentId:
+      $ref: runtime-api.openapi.yaml#/components/schemas/AgentId
+    SessionId:
+      $ref: runtime-api.openapi.yaml#/components/schemas/SessionId
+    Error:
+      $ref: runtime-api.openapi.yaml#/components/schemas/Error
+    InitSessionRequest:
+      $ref: runtime-api.openapi.yaml#/components/schemas/InitSessionRequest
+    InitSessionResponse:
+      $ref: runtime-api.openapi.yaml#/components/schemas/InitSessionResponse
+    Chat:
+      $ref: runtime-api.openapi.yaml#/components/schemas/Chat
+    Message:
+      $ref: runtime-api.openapi.yaml#/components/schemas/Message
+    ToolCall:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        arguments:
+          type: object
+        result:
+          type: object
+        status:
+          type: string
+          enum:
+            - pending
+            - running
+            - completed
+            - error
+      required:
+        - id
+        - name
+    GetChatResponse:
+      $ref: runtime-api.openapi.yaml#/components/schemas/GetChatResponse
+    Agent:
+      $ref: runtime-api.openapi.yaml#/components/schemas/Agent
+    AgentScenario:
+      type: object
+      description: Scripted demo scenario that executes tools via the published SDK.
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        toolId:
+          type: string
+          description: Backing custom tool ID to execute first when this scenario is
+            launched.
+        createChatMessage:
+          type: string
+          description: Optional user chat message sent only after toolId execution
+            completes (typically used to ask the model to summarize/continue
+            using tool-generated context).
+        variables:
+          type: object
+          additionalProperties:
+            type: string
+          description: Static variables injected into the scenario environment.
+    AgentChatConfig:
+      $ref: runtime-api.openapi.yaml#/components/schemas/AgentChatConfig
+    SessionEvent:
+      $ref: runtime-api.openapi.yaml#/components/schemas/SessionEvent
+    RemoteCameraRequestEvent:
+      type: object
+      description: Event requesting remote camera capture from client
+      properties:
+        streamId:
+          type: string
+          description: Unique stream ID for this camera session
+        fps:
+          type: integer
+          description: Requested frames per second
+          minimum: 1
+          maximum: 30
+        width:
+          type: integer
+          description: Requested capture width
+        height:
+          type: integer
+          description: Requested capture height
+        label:
+          type: string
+          description: Display label for the camera stream
+        facingMode:
+          type: string
+          enum:
+            - user
+            - environment
+          description: Preferred camera (user=front, environment=back)
+      required:
+        - streamId
+    LiveStreamEvent:
+      type: object
+      properties:
+        streamId:
+          type: string
+        type:
+          type: string
+          enum:
+            - browser
+            - terminal
+            - desktop
+            - annotation
+        frame:
+          type: object
+          description: Visual, terminal, or file frame data
+        metadata:
+          type: object
+    DailyEvaluationAggregate:
+      type: object
+      additionalProperties: false
+      required:
+        - date
+        - agentId
+        - agentVersion
+        - source
+        - anonymized
+        - sessions
+        - conversations
+        - messages
+        - toolRuns
+        - successCount
+        - failureCount
+      properties:
+        date:
+          type: string
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+          description: UTC date for the aggregate (YYYY-MM-DD)
+        agentId:
+          type: string
+          maxLength: 128
+        agentVersion:
+          type: string
+          maxLength: 64
+        desktopBuild:
+          type: string
+          maxLength: 32
+          description: Desktop build identifier submitting the aggregate
+        source:
+          type: string
+          enum:
+            - desktop
+        anonymized:
+          const: true
+        sessions:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        conversations:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        messages:
+          type: integer
+          minimum: 0
+          maximum: 5000000
+        toolRuns:
+          type: integer
+          minimum: 0
+          maximum: 5000000
+        successCount:
+          type: integer
+          minimum: 0
+          maximum: 5000000
+        failureCount:
+          type: integer
+          minimum: 0
+          maximum: 5000000
+        resolutionRate:
+          type: number
+          minimum: 0
+          maximum: 1
+        escalationCount:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        ratings:
+          type: object
+          additionalProperties: false
+          properties:
+            "1":
+              type: integer
+              minimum: 0
+              maximum: 1000000
+            "2":
+              type: integer
+              minimum: 0
+              maximum: 1000000
+            "3":
+              type: integer
+              minimum: 0
+              maximum: 1000000
+            "4":
+              type: integer
+              minimum: 0
+              maximum: 1000000
+            "5":
+              type: integer
+              minimum: 0
+              maximum: 1000000
+        latencyMs:
+          type: object
+          additionalProperties: false
+          properties:
+            p50E2E:
+              type: integer
+              minimum: 0
+              maximum: 600000
+            p95E2E:
+              type: integer
+              minimum: 0
+              maximum: 600000
+            p50FirstToken:
+              type: integer
+              minimum: 0
+              maximum: 600000
+            p95FirstToken:
+              type: integer
+              minimum: 0
+              maximum: 600000
+        toolStats:
+          type: array
+          maxItems: 256
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - toolId
+              - success
+              - failure
+            properties:
+              toolId:
+                type: string
+                maxLength: 64
+              success:
+                type: integer
+                minimum: 0
+                maximum: 1000000
+              failure:
+                type: integer
+                minimum: 0
+                maximum: 1000000
+        scenarioStats:
+          type: array
+          maxItems: 256
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - scenarioId
+              - runs
+              - success
+              - failure
+            properties:
+              scenarioId:
+                type: string
+                maxLength: 64
+              runs:
+                type: integer
+                minimum: 0
+                maximum: 1000000
+              success:
+                type: integer
+                minimum: 0
+                maximum: 1000000
+              failure:
+                type: integer
+                minimum: 0
+                maximum: 1000000
+    ScenarioManifest:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          maxLength: 64
+        name:
+          type: string
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1024
+        toolId:
+          type: string
+          maxLength: 64
+        createChatMessage:
+          type: string
+          maxLength: 1024
+        version:
+          type: string
+          maxLength: 64
+        hash:
+          type: string
+          maxLength: 128
+        envDefaults:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 1024
+        variables:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 1024
+        tags:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            maxLength: 32
+    ListAgentsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/Agent"
+      required:
+        - success
+        - agents
+    GetAgentResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        agent:
+          $ref: "#/components/schemas/Agent"
+      required:
+        - success
+    ListChatsResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Chat"
+        total:
+          type: integer
+      required:
+        - success
+        - sessions
+paths:
+  /chats/init:
+    post:
+      operationId: initSession
+      summary: Initialize a new chat session
+      tags:
+        - Session
+      parameters:
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provider:
+                  type: string
+                  description: LLM provider (claude, openai, etc.)
+                model:
+                  type: string
+                  description: Model ID
+                forkSessionId:
+                  type: string
+                  description: Session ID to fork from
+                context:
+                  type: string
+                  description: Initial context/instructions
+                userInitiated:
+                  type: boolean
+                  description: True when the session was initiated directly by a user in the UI
+                focus:
+                  type: boolean
+                  description: If true, open/focus the created session in the desktop app via deep
+                    link
+      responses:
+        "200":
+          description: Session initialized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessionId:
+                    type: string
+                    format: uuid
+                    description: Chat session identifier
+                  provider:
+                    type: string
+                  model:
+                    type: string
+                  agentVersion:
+                    type: integer
+                  sessionOwnerToken:
+                    type: string
+                  error:
+                    type: string
+                required:
+                  - success
+                  - sessionId
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                  code:
+                    type: string
+                required:
+                  - error
+  /chats/{sessionId}:
+    get:
+      operationId: getChat
+      summary: Get chat history and details
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: agentId
+          in: query
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+      responses:
+        "200":
+          description: Chat details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  chat:
+                    type: object
+                    properties:
+                      sessionId:
+                        type: string
+                        format: uuid
+                        description: Chat session identifier
+                      agentId:
+                        type: string
+                        description: Agent identifier
+                        example: root-agent
+                      title:
+                        type: string
+                      createdAt:
+                        type: string
+                        format: date-time
+                      updatedAt:
+                        type: string
+                        format: date-time
+                      messageCount:
+                        type: integer
+                      status:
+                        type: string
+                        enum:
+                          - active
+                          - stopped
+                          - completed
+                          - error
+                    required:
+                      - sessionId
+                      - agentId
+                  messages:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        role:
+                          type: string
+                          enum:
+                            - user
+                            - assistant
+                            - system
+                            - tool
+                        content:
+                          type: string
+                        timestamp:
+                          type: string
+                          format: date-time
+                        toolCalls:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                              name:
+                                type: string
+                              arguments:
+                                type: object
+                              result:
+                                type: object
+                              status:
+                                type: string
+                                enum:
+                                  - pending
+                                  - running
+                                  - completed
+                                  - error
+                            required:
+                              - id
+                              - name
+                      required:
+                        - id
+                        - role
+                        - content
+                  sessionId:
+                    type: string
+                    format: uuid
+                    description: Chat session identifier
+                required:
+                  - sessionId
+        "404":
+          description: Session not found
+    delete:
+      operationId: deleteChat
+      summary: Delete a chat session
+      tags:
+        - Management
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        "200":
+          description: Chat deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /chats/{sessionId}/stop:
+    post:
+      operationId: stopChat
+      summary: Stop a running chat session
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        "200":
+          description: Session stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /chats/{agentId}/{sessionId}/voice-mode:
+    post:
+      operationId: updateVoiceMode
+      summary: Update voice mode for a session
+      tags:
+        - Session
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                voiceMode:
+                  type: boolean
+              required:
+                - voiceMode
+      responses:
+        "200":
+          description: Voice mode updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /chats/{sessionId}/pending-message:
+    get:
+      operationId: getPendingMessage
+      summary: Get pending user message for a session
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        "200":
+          description: Pending message status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  hasPendingMessage:
+                    type: boolean
+        "404":
+          description: Pending message not found
+    post:
+      operationId: queuePendingMessage
+      summary: Queue a pending user message for a session
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+              required:
+                - message
+      responses:
+        "200":
+          description: Pending message queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessionId:
+                    type: string
+                    format: uuid
+                    description: Chat session identifier
+                  queued:
+                    type: boolean
+  /chats/{sessionId}/avatar/mimic-data:
+    post:
+      operationId: sendAvatarMimicData
+      summary: Send avatar mimic tracking frame
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                recordingId:
+                  type: string
+                frame:
+                  type: object
+              required:
+                - streamId
+                - frame
+      responses:
+        "200":
+          description: Frame received
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /chats/{sessionId}/avatar/mimic-record/start:
+    post:
+      operationId: startAvatarMimicRecord
+      summary: Start avatar mimic recording
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recordingId:
+                  type: string
+                name:
+                  type: string
+                fps:
+                  type: integer
+                trackFace:
+                  type: boolean
+                trackPose:
+                  type: boolean
+                trackHands:
+                  type: boolean
+      responses:
+        "200":
+          description: Recording started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  recordingId:
+                    type: string
+                  name:
+                    type: string
+  /chats/{sessionId}/avatar/mimic-record/stop:
+    post:
+      operationId: stopAvatarMimicRecord
+      summary: Stop avatar mimic recording
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recordingId:
+                  type: string
+              required:
+                - recordingId
+      responses:
+        "200":
+          description: Recording stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  recording:
+                    type: object
+  /chats/{sessionId}/avatar/mimic-record/cancel:
+    post:
+      operationId: cancelAvatarMimicRecord
+      summary: Cancel avatar mimic recording
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recordingId:
+                  type: string
+              required:
+                - recordingId
+      responses:
+        "200":
+          description: Recording cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  cancelled:
+                    type: boolean
+  /chats/send:
+    post:
+      operationId: sendMessagePublic
+      summary: Send a message (agent determined by API key)
+      description: |
+        Send a message to the chat session. The target agent is determined
+        by the API key, not specified in the request. This prevents public
+        users from accessing arbitrary agents.
+      tags:
+        - Messaging
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                sessionId:
+                  type: string
+                  format: uuid
+                  description: Chat session identifier
+              required:
+                - message
+      responses:
+        "200":
+          description: Message sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessionId:
+                    type: string
+                    format: uuid
+                    description: Chat session identifier
+  /chats/{sessionId}/queue:
+    get:
+      operationId: getSessionQueue
+      summary: Get pending messages and approvals for a session
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        "200":
+          description: Queue state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pendingMessages:
+                    type: array
+                    items:
+                      type: object
+                  pendingApprovals:
+                    type: array
+                    items:
+                      type: object
+  /tools/approval/{toolExecutionId}/approve:
+    post:
+      operationId: approveToolPublic
+      summary: Approve a pending tool execution
+      tags:
+        - Session
+      parameters:
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Approval result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /tools/approval/{toolExecutionId}/reject:
+    post:
+      operationId: rejectToolPublic
+      summary: Reject a pending tool execution
+      tags:
+        - Session
+      parameters:
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: Rejection result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /tools/approval/approve-all:
+    post:
+      operationId: approveAllToolsPublic
+      summary: Approve all pending tool executions for the session
+      tags:
+        - Session
+      responses:
+        "200":
+          description: Bulk approval result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /chats/{sessionId}/events/stream:
+    get:
+      operationId: sessionEventsStream
+      summary: SSE stream for session events
+      description: >
+        Server-Sent Events stream for real-time session updates.
+
+        Events include messages, tool executions, live streams, and status
+        changes.
+      tags:
+        - Streaming
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        "200":
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+                description: SSE event from session events stream
+                properties:
+                  type:
+                    type: string
+                    enum:
+                      - message_added
+                      - message_stream_end
+                      - tool_start
+                      - tool_complete
+                      - tool_error
+                      - live_stream_event
+                      - session_stop
+                      - session_finalized
+                      - provider_error
+                      - queued_messages_updated
+                      - todos_updated
+                      - remote_camera_request
+                  sessionId:
+                    type: string
+                    format: uuid
+                    description: Chat session identifier
+                  data:
+                    type: object
+                required:
+                  - type
+                  - sessionId
+  /chats/stream:
+    post:
+      operationId: providerStreamPublic
+      summary: SSE stream for LLM provider responses (agent determined by API key)
+      description: >
+        Server-Sent Events stream for LLM provider responses.
+
+        The target agent is determined by the API key, not specified in the
+        request.
+
+        Uses POST to include session context in the request body.
+      tags:
+        - Streaming
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sessionId:
+                  type: string
+                  description: The chat session ID
+                voiceMode:
+                  type: boolean
+                  description: Whether the session is running in voice mode
+      responses:
+        "200":
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+  /chat-config:
+    get:
+      operationId: getChatConfigPublic
+      summary: Get chat configuration (agent determined by API key)
+      description: |
+        Get the chat configuration for the agent associated with this API key.
+        The agent is determined by the API key, not specified in the request.
+      tags:
+        - Agents
+      responses:
+        "200":
+          description: Chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  agentId:
+                    type: string
+                    description: Agent identifier
+                    example: root-agent
+                  chatConfig:
+                    type: object
+                    properties:
+                      activeSessionId:
+                        type: string
+                        format: uuid
+                        description: Chat session identifier
+                      welcomeMessage:
+                        type: string
+                      suggestedPrompts:
+                        type: array
+                        items:
+                          type: string
+  /system/package-resources/home-widgets:
+    get:
+      operationId: listWorkspaceHomeWidgets
+      summary: List workspace home widgets
+      tags:
+        - Workspace
+      parameters:
+        - name: workspaceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: includeData
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Workspace home widgets payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  widgets:
+                    type: array
+                    items:
+                      type: object
+                required:
+                  - success
+  /system/package-resources/references:
+    get:
+      operationId: listWorkspacePackageReferences
+      summary: List workspace package references
+      tags:
+        - Workspace
+      parameters:
+        - name: workspaceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: includeInternal
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Workspace package reference payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  references:
+                    type: array
+                    items:
+                      type: object
+                required:
+                  - success
+  /tools/execute:
+    post:
+      operationId: executeToolPublic
+      summary: Execute a tool (agent determined by API key)
+      description: >
+        Execute a tool using MCP (Model Context Protocol) format.
+
+        The target agent is determined by the API key, not specified in the
+        request.
+      tags:
+        - Session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                method:
+                  type: string
+                  enum:
+                    - tools/call
+                params:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    arguments:
+                      type: object
+                  required:
+                    - name
+              required:
+                - method
+                - params
+      responses:
+        "200":
+          description: Tool execution result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: array
+                    items:
+                      type: object
+                  isError:
+                    type: boolean
+  /chats/auth:
+    get:
+      operationId: checkAuth
+      summary: Check authentication status
+      tags:
+        - Auth
+      responses:
+        "200":
+          description: Auth status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  requiresTwoFactor:
+                    type: boolean
+                  requiresApiKey:
+                    type: boolean
+                  sessionId:
+                    type: string
+                  cryptoEnabled:
+                    type: boolean
+                    description: Whether symmetric encryption is enabled for public chat sessions
+                  keyHint:
+                    type: string
+                    description: Hint for the encryption key (when crypto is enabled)
+    post:
+      operationId: authenticate
+      summary: Authenticate with 2FA code or API key
+      tags:
+        - Auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                challengeId:
+                  type: string
+                code:
+                  type: string
+                apiKey:
+                  type: string
+                cryptoEnabled:
+                  type: boolean
+                  description: Enable symmetric encryption for public chat sessions
+                signingPublicKey:
+                  type: string
+                  description: Base64-encoded public key for request signing
+                signingKeyAlgorithm:
+                  type: string
+                  enum:
+                    - Ed25519
+                    - RSA-SHA256
+                  description: Signing key algorithm for request signing
+                encryptionPublicKey:
+                  type: string
+                  description: Base64-encoded ECDH P-256 public key for E2E encryption
+      responses:
+        "200":
+          description: Authentication result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  sessionId:
+                    type: string
+                  sessionToken:
+                    type: string
+                  challenge:
+                    type: object
+                  requiresApiKey:
+                    type: boolean
+                  expiresAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  cryptoEnabled:
+                    type: boolean
+                    description: Whether symmetric encryption is enabled for public chat sessions
+                  keyHint:
+                    type: string
+                    description: Hint for the encryption key (when crypto is enabled)
+  /desktop-sessions: {}
+  /desktop-sessions/capture-window: {}
+  /desktop-sessions/running-applications: {}
+  /session-assets/{sessionId}/live-streams/state.json:
+    get:
+      operationId: getLiveStreamStatePublic
+      summary: Get live stream state for a session (agent determined by API key)
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        "200":
+          description: Live stream state
+          content:
+            application/json:
+              schema:
+                type: object
+  /session-assets/{sessionId}/{assetPath}:
+    get:
+      operationId: getSessionAssetPublic
+      summary: Get a session asset (agent determined by API key)
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: assetPath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Asset file
+  /session-assets/{sessionId}/terminal-assets/{filename}:
+    get:
+      operationId: getTerminalAssetPublic
+      summary: Get terminal output asset file (.ansi)
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Terminal asset file
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Asset not found
+  /session-assets/{sessionId}/browser-assets/{filename}:
+    get:
+      operationId: getBrowserAssetPublic
+      summary: Get browser screenshot or recording asset
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Browser asset file
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Asset not found
+  /chats/{sessionId}/remote-camera/start:
+    post:
+      operationId: startRemoteCameraPublic
+      summary: Start remote camera capture (agent determined by API key)
+      description: >
+        Called by the remote client after receiving a remote_camera_request
+        event
+
+        and successfully obtaining camera permission from the user.
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID from the remote_camera_request event
+                deviceLabel:
+                  type: string
+                  description: User-friendly name of the selected camera device
+                fps:
+                  type: integer
+                  description: Actual FPS being captured
+                  minimum: 1
+                  maximum: 30
+                width:
+                  type: integer
+                  description: Actual capture width
+                height:
+                  type: integer
+                  description: Actual capture height
+              required:
+                - streamId
+      responses:
+        "200":
+          description: Remote camera started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  streamId:
+                    type: string
+  /chats/{sessionId}/remote-camera/frames:
+    post:
+      operationId: uploadRemoteCameraFramePublic
+      summary: Upload a captured frame from remote camera (agent determined by API key)
+      description: >
+        Called periodically by the remote client to upload captured camera
+        frames.
+
+        Frames are validated for image content type and size limits.
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID for this camera stream
+                frame:
+                  type: string
+                  format: binary
+                  description: Image file (JPEG, PNG, or WebP)
+                timestamp:
+                  type: integer
+                  description: Capture timestamp (ms since epoch)
+                width:
+                  type: integer
+                  description: Frame width in pixels
+                height:
+                  type: integer
+                  description: Frame height in pixels
+              required:
+                - streamId
+                - frame
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID for this camera stream
+                frame:
+                  type: string
+                  description: Base64-encoded image data (JPEG, PNG, or WebP)
+                timestamp:
+                  type: integer
+                  description: Capture timestamp (ms since epoch)
+                width:
+                  type: integer
+                  description: Frame width in pixels
+                height:
+                  type: integer
+                  description: Frame height in pixels
+              required:
+                - streamId
+                - frame
+      responses:
+        "200":
+          description: Frame uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  frameId:
+                    type: string
+        "400":
+          description: Invalid frame data
+        "413":
+          description: Frame too large
+  /chats/{sessionId}/remote-camera/stop:
+    post:
+      operationId: stopRemoteCameraPublic
+      summary: Stop remote camera capture (agent determined by API key)
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Stream ID to stop
+                reason:
+                  type: string
+                  enum:
+                    - user_stopped
+                    - permission_denied
+                    - device_disconnected
+                    - error
+                  description: Reason for stopping
+              required:
+                - streamId
+      responses:
+        "200":
+          description: Remote camera stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /chats/{sessionId}/live-streams/desktop/stop:
+    post:
+      operationId: stopDesktopLiveStream
+      summary: Stop desktop live stream
+      description: |
+        Stop a running desktop display stream when the client intentionally
+        switches to a more specific app/window stream.
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                  description: Desktop stream ID to stop
+                reason:
+                  type: string
+                  description: Reason for stopping
+                agentId:
+                  type: string
+                  description: Agent that owns the stream
+              required:
+                - streamId
+      responses:
+        "200":
+          description: Desktop live stream stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /chats/remote-desktop/webrtc/sessions:
+    get:
+      operationId: listAllRemoteDesktopWebRtcSessions
+      summary: List all pending remote desktop WebRTC signaling sessions
+      tags:
+        - Session
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: WebRTC signaling sessions created since the requested timestamp
+          content:
+            application/json:
+              schema:
+                type: object
+  /chats/{sessionId}/remote-desktop/webrtc/sessions:
+    post:
+      operationId: createRemoteDesktopWebRtcSession
+      summary: Create a remote desktop WebRTC signaling session
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+              required:
+                - streamId
+      responses:
+        "200":
+          description: WebRTC signaling session created
+          content:
+            application/json:
+              schema:
+                type: object
+    get:
+      operationId: listRemoteDesktopWebRtcSessions
+      summary: List remote desktop WebRTC signaling sessions
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: WebRTC signaling sessions for this chat
+          content:
+            application/json:
+              schema:
+                type: object
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
+    post:
+      operationId: setRemoteDesktopWebRtcOffer
+      summary: Submit WebRTC offer SDP
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: webrtcSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sdp:
+                  type: string
+                from:
+                  type: string
+                  enum:
+                    - viewer
+                    - host
+              required:
+                - sdp
+      responses:
+        "200":
+          description: Offer accepted
+          content:
+            application/json:
+              schema:
+                type: object
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/answer:
+    post:
+      operationId: setRemoteDesktopWebRtcAnswer
+      summary: Submit WebRTC answer SDP
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: webrtcSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sdp:
+                  type: string
+                from:
+                  type: string
+                  enum:
+                    - viewer
+                    - host
+              required:
+                - sdp
+      responses:
+        "200":
+          description: Answer accepted
+          content:
+            application/json:
+              schema:
+                type: object
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/ice:
+    post:
+      operationId: addRemoteDesktopWebRtcIceCandidate
+      summary: Submit WebRTC ICE candidate
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: webrtcSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                candidate:
+                  description: ICE candidate object or null end-of-candidates marker
+                from:
+                  type: string
+                  enum:
+                    - viewer
+                    - host
+              required:
+                - candidate
+      responses:
+        "200":
+          description: ICE candidate accepted
+          content:
+            application/json:
+              schema:
+                type: object
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
+    get:
+      operationId: getRemoteDesktopWebRtcEvents
+      summary: Poll WebRTC signaling events
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: webrtcSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - viewer
+              - host
+      responses:
+        "200":
+          description: Signaling events
+          content:
+            application/json:
+              schema:
+                type: object
+  /system/package-resources/references/{workspaceId}/resources:
+    get:
+      operationId: getWorkspaceReferenceResources
+      summary: Get workspace reference resources
+      tags:
+        - Workspace
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Workspace reference resources payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  resources:
+                    type: object
+                required:
+                  - success
+  /terminal/sessions/{windowId}/stream:
+    get:
+      operationId: getTerminalSessionStreamPublic
+      summary: SSE stream for terminal session output
+      tags:
+        - Streaming
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Terminal window/session ID
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Terminal output SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "404":
+          description: Terminal session not found
+  /terminal/sessions/{windowId}/history:
+    get:
+      operationId: getTerminalSessionHistoryPublic
+      summary: Get terminal session output history
+      tags:
+        - Session
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Terminal output history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  output:
+                    type: string
+                  windowId:
+                    type: string
+  /terminal/sessions/{windowId}/input:
+    post:
+      operationId: sendTerminalInputPublic
+      summary: Send input to terminal session
+      tags:
+        - Session
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input:
+                  type: string
+              required:
+                - input
+      responses:
+        "200":
+          description: Input sent successfully
+        "404":
+          description: Terminal session not found
+  /terminal/sessions/{windowId}/resize:
+    post:
+      operationId: resizeTerminalSessionPublic
+      summary: Resize terminal session
+      tags:
+        - Session
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cols:
+                  type: integer
+                rows:
+                  type: integer
+              required:
+                - cols
+                - rows
+      responses:
+        "200":
+          description: Terminal resized successfully
+        "404":
+          description: Terminal session not found
+  /agents/{agentId}/evaluations/daily:
+    post:
+      operationId: postAgentDailyEvaluations
+      summary: Submit daily anonymized evaluation aggregates for an agent
+      tags:
+        - Evaluations
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - evaluations
+              properties:
+                evaluations:
+                  type: array
+                  maxItems: 128
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - date
+                      - agentId
+                      - agentVersion
+                      - source
+                      - anonymized
+                      - sessions
+                      - conversations
+                      - messages
+                      - toolRuns
+                      - successCount
+                      - failureCount
+                    properties:
+                      date:
+                        type: string
+                        pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+                        description: UTC date for the aggregate (YYYY-MM-DD)
+                      agentId:
+                        type: string
+                        maxLength: 128
+                      agentVersion:
+                        type: string
+                        maxLength: 64
+                      desktopBuild:
+                        type: string
+                        maxLength: 32
+                        description: Desktop build identifier submitting the aggregate
+                      source:
+                        type: string
+                        enum:
+                          - desktop
+                      anonymized:
+                        const: true
+                      sessions:
+                        type: integer
+                        minimum: 0
+                        maximum: 1000000
+                      conversations:
+                        type: integer
+                        minimum: 0
+                        maximum: 1000000
+                      messages:
+                        type: integer
+                        minimum: 0
+                        maximum: 5000000
+                      toolRuns:
+                        type: integer
+                        minimum: 0
+                        maximum: 5000000
+                      successCount:
+                        type: integer
+                        minimum: 0
+                        maximum: 5000000
+                      failureCount:
+                        type: integer
+                        minimum: 0
+                        maximum: 5000000
+                      resolutionRate:
+                        type: number
+                        minimum: 0
+                        maximum: 1
+                      escalationCount:
+                        type: integer
+                        minimum: 0
+                        maximum: 1000000
+                      ratings:
+                        type: object
+                        additionalProperties: false
+                        properties:
+                          "1":
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                          "2":
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                          "3":
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                          "4":
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                          "5":
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                      latencyMs:
+                        type: object
+                        additionalProperties: false
+                        properties:
+                          p50E2E:
+                            type: integer
+                            minimum: 0
+                            maximum: 600000
+                          p95E2E:
+                            type: integer
+                            minimum: 0
+                            maximum: 600000
+                          p50FirstToken:
+                            type: integer
+                            minimum: 0
+                            maximum: 600000
+                          p95FirstToken:
+                            type: integer
+                            minimum: 0
+                            maximum: 600000
+                      toolStats:
+                        type: array
+                        maxItems: 256
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required:
+                            - toolId
+                            - success
+                            - failure
+                          properties:
+                            toolId:
+                              type: string
+                              maxLength: 64
+                            success:
+                              type: integer
+                              minimum: 0
+                              maximum: 1000000
+                            failure:
+                              type: integer
+                              minimum: 0
+                              maximum: 1000000
+                      scenarioStats:
+                        type: array
+                        maxItems: 256
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required:
+                            - scenarioId
+                            - runs
+                            - success
+                            - failure
+                          properties:
+                            scenarioId:
+                              type: string
+                              maxLength: 64
+                            runs:
+                              type: integer
+                              minimum: 0
+                              maximum: 1000000
+                            success:
+                              type: integer
+                              minimum: 0
+                              maximum: 1000000
+                            failure:
+                              type: integer
+                              minimum: 0
+                              maximum: 1000000
+      responses:
+        "200":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+    get:
+      operationId: getAgentDailyEvaluations
+      summary: Get daily evaluation aggregates for an agent
+      tags:
+        - Evaluations
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+        - name: until
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+      responses:
+        "200":
+          description: Daily aggregates
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                    - date
+                    - agentId
+                    - agentVersion
+                    - source
+                    - anonymized
+                    - sessions
+                    - conversations
+                    - messages
+                    - toolRuns
+                    - successCount
+                    - failureCount
+                  properties:
+                    date:
+                      type: string
+                      pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
+                      description: UTC date for the aggregate (YYYY-MM-DD)
+                    agentId:
+                      type: string
+                      maxLength: 128
+                    agentVersion:
+                      type: string
+                      maxLength: 64
+                    desktopBuild:
+                      type: string
+                      maxLength: 32
+                      description: Desktop build identifier submitting the aggregate
+                    source:
+                      type: string
+                      enum:
+                        - desktop
+                    anonymized:
+                      const: true
+                    sessions:
+                      type: integer
+                      minimum: 0
+                      maximum: 1000000
+                    conversations:
+                      type: integer
+                      minimum: 0
+                      maximum: 1000000
+                    messages:
+                      type: integer
+                      minimum: 0
+                      maximum: 5000000
+                    toolRuns:
+                      type: integer
+                      minimum: 0
+                      maximum: 5000000
+                    successCount:
+                      type: integer
+                      minimum: 0
+                      maximum: 5000000
+                    failureCount:
+                      type: integer
+                      minimum: 0
+                      maximum: 5000000
+                    resolutionRate:
+                      type: number
+                      minimum: 0
+                      maximum: 1
+                    escalationCount:
+                      type: integer
+                      minimum: 0
+                      maximum: 1000000
+                    ratings:
+                      type: object
+                      additionalProperties: false
+                      properties:
+                        "1":
+                          type: integer
+                          minimum: 0
+                          maximum: 1000000
+                        "2":
+                          type: integer
+                          minimum: 0
+                          maximum: 1000000
+                        "3":
+                          type: integer
+                          minimum: 0
+                          maximum: 1000000
+                        "4":
+                          type: integer
+                          minimum: 0
+                          maximum: 1000000
+                        "5":
+                          type: integer
+                          minimum: 0
+                          maximum: 1000000
+                    latencyMs:
+                      type: object
+                      additionalProperties: false
+                      properties:
+                        p50E2E:
+                          type: integer
+                          minimum: 0
+                          maximum: 600000
+                        p95E2E:
+                          type: integer
+                          minimum: 0
+                          maximum: 600000
+                        p50FirstToken:
+                          type: integer
+                          minimum: 0
+                          maximum: 600000
+                        p95FirstToken:
+                          type: integer
+                          minimum: 0
+                          maximum: 600000
+                    toolStats:
+                      type: array
+                      maxItems: 256
+                      items:
+                        type: object
+                        additionalProperties: false
+                        required:
+                          - toolId
+                          - success
+                          - failure
+                        properties:
+                          toolId:
+                            type: string
+                            maxLength: 64
+                          success:
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                          failure:
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                    scenarioStats:
+                      type: array
+                      maxItems: 256
+                      items:
+                        type: object
+                        additionalProperties: false
+                        required:
+                          - scenarioId
+                          - runs
+                          - success
+                          - failure
+                        properties:
+                          scenarioId:
+                            type: string
+                            maxLength: 64
+                          runs:
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                          success:
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+                          failure:
+                            type: integer
+                            minimum: 0
+                            maximum: 1000000
+  /agents/{agentId}/scenarios:
+    get:
+      operationId: getAgentScenarios
+      summary: List scenarios for an agent (metadata only)
+      tags:
+        - Scenarios
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+      responses:
+        "200":
+          description: Scenario manifest entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                    - id
+                    - name
+                  properties:
+                    id:
+                      type: string
+                      maxLength: 64
+                    name:
+                      type: string
+                      maxLength: 128
+                    description:
+                      type: string
+                      maxLength: 1024
+                    toolId:
+                      type: string
+                      maxLength: 64
+                    createChatMessage:
+                      type: string
+                      maxLength: 1024
+                    version:
+                      type: string
+                      maxLength: 64
+                    hash:
+                      type: string
+                      maxLength: 128
+                    envDefaults:
+                      type: object
+                      additionalProperties:
+                        type: string
+                        maxLength: 1024
+                    variables:
+                      type: object
+                      additionalProperties:
+                        type: string
+                        maxLength: 1024
+                    tags:
+                      type: array
+                      maxItems: 16
+                      items:
+                        type: string
+                        maxLength: 32
+  /agents/{agentId}/scenarios.zip:
+    get:
+      operationId: downloadAgentScenarios
+      summary: Download packaged scenarios for an agent
+      tags:
+        - Scenarios
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+      responses:
+        "200":
+          description: Scenario archive
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+  /voice/start:
+    post:
+      operationId: startVoiceSession
+      summary: Initialize a voice conversation session
+      description: |
+        Start a new voice session for real-time voice conversation.
+        Client sends audio chunks, server handles VAD, STT, LLM, and TTS.
+      tags:
+        - Voice
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sessionId:
+                  type: string
+                  description: Chat session ID for LLM context
+                agentId:
+                  type: string
+                  description: Agent ID to use
+                sampleRate:
+                  type: integer
+                  default: 16000
+                  description: Audio sample rate in Hz
+                language:
+                  type: string
+                  default: en
+                  description: Language code for STT/TTS
+      responses:
+        "200":
+          description: Voice session initialized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  voiceSessionId:
+                    type: string
+                    description: Unique ID for this voice session
+                  sampleRate:
+                    type: integer
+                required:
+                  - success
+                  - voiceSessionId
+  /voice/{voiceSessionId}/audio:
+    post:
+      operationId: sendVoiceAudio
+      summary: Send audio chunk for processing
+      description: |
+        Send audio data captured from client microphone.
+        Server runs VAD (Silero) to detect speech and STT to transcribe.
+      tags:
+        - Voice
+      parameters:
+        - name: voiceSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                audio:
+                  type: string
+                  description: Base64-encoded audio data (WebM/Opus or WAV)
+                timestamp:
+                  type: integer
+                  description: Capture timestamp in milliseconds
+                isFinal:
+                  type: boolean
+                  default: false
+                  description: If true, signals end of speech segment
+              required:
+                - audio
+      responses:
+        "200":
+          description: Audio received and processed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  speechDetected:
+                    type: boolean
+                    description: Whether VAD detected speech in this chunk
+                  transcription:
+                    type: string
+                    description: Present if speech segment was complete
+  /voice/{voiceSessionId}/stream:
+    get:
+      operationId: streamVoiceEvents
+      summary: SSE stream for voice session events
+      description: |
+        Server-Sent Events stream for real-time voice events:
+        - vad_start: Speech detected
+        - vad_end: Speech ended
+        - transcription: STT result
+        - llm_start: LLM processing started
+        - llm_chunk: LLM streaming token
+        - llm_end: LLM response complete
+        - tts_audio_chunk: Base64 audio chunk for playback
+        - tts_complete: TTS finished
+        - error: Processing error
+      tags:
+        - Voice
+        - Streaming
+      parameters:
+        - name: voiceSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: SSE event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /voice/{voiceSessionId}/stop:
+    post:
+      operationId: stopVoiceSession
+      summary: Stop voice conversation session
+      tags:
+        - Voice
+      parameters:
+        - name: voiceSessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Voice session stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /agents/{agentId}/tools/execute:
+    post:
+      operationId: executeAgentTool
+      summary: Execute a tool for an agent (MCP-compliant)
+      description: |
+        Execute a tool using MCP (Model Context Protocol) format.
+        The request body follows the MCP CallToolRequest structure.
+        User-only: not available for public chat.
+      tags:
+        - Agents
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                method:
+                  type: string
+                  enum:
+                    - tools/call
+                params:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    arguments:
+                      type: object
+                  required:
+                    - name
+              required:
+                - method
+                - params
+      responses:
+        "200":
+          description: Tool execution result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: array
+                    items:
+                      type: object
+                  isError:
+                    type: boolean
+  /agents/{agentId}/chat-config:
+    get:
+      operationId: getAgentChatConfig
+      summary: Get agent chat configuration
+      tags:
+        - Agents
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+      responses:
+        "200":
+          description: Chat configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  agentId:
+                    type: string
+                    description: Agent identifier
+                    example: root-agent
+                  chatConfig:
+                    type: object
+                    properties:
+                      activeSessionId:
+                        type: string
+                        format: uuid
+                        description: Chat session identifier
+                      welcomeMessage:
+                        type: string
+                      suggestedPrompts:
+                        type: array
+                        items:
+                          type: string
+  /session-assets/{agentId}/{sessionId}/live-streams/state.json:
+    get:
+      operationId: getLiveStreamState
+      summary: Get live stream state for a session
+      tags:
+        - Session
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        "200":
+          description: Live stream state
+          content:
+            application/json:
+              schema:
+                type: object
+  /session-assets/{agentId}/{sessionId}/{assetPath}:
+    get:
+      operationId: getSessionAsset
+      summary: Get a session asset (screenshot, trace, etc.)
+      tags:
+        - Session
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: assetPath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Asset file
+  /session-assets/{agentId}/{sessionId}/terminal-assets/{filename}:
+    get:
+      operationId: getTerminalAsset
+      summary: Get terminal output asset file (.ansi)
+      tags:
+        - Session
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Terminal asset file
+          content:
+            text/plain:
+              schema:
+                type: string
+        "404":
+          description: Asset not found
+  /session-assets/{agentId}/{sessionId}/browser-assets/{filename}:
+    get:
+      operationId: getBrowserAsset
+      summary: Get browser screenshot or recording asset
+      tags:
+        - Session
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Browser asset file
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Asset not found
+  /session-live-streams/{agentId}/{sessionId}:
+    get:
+      operationId: getSessionLiveStreams
+      summary: Get real-time session stream data (terminal, browser, desktop)
+      tags:
+        - Session
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        "200":
+          description: Session live stream data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                  snapshots:
+                    type: object
+        "400":
+          description: Missing required parameters
+        "500":
+          description: Server error
+  /desktop-app-profiles:
+    get:
+      operationId: listDesktopAppProfiles
+      summary: List desktop app profiles
+      tags:
+        - Management
+      responses:
+        "200":
+          description: List of profiles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  profiles:
+                    type: array
+                    items:
+                      type: object
+  /desktop-app-profiles/{profileId}:
+    get:
+      operationId: getDesktopAppProfile
+      summary: Get a desktop app profile
+      tags:
+        - Management
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Profile details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  profile:
+                    type: object
+  /chats/{sessionId}/title:
+    put:
+      operationId: updateChatTitle
+      summary: Update chat title
+      tags:
+        - Management
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+              required:
+                - title
+      responses:
+        "200":
+          description: Title updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+  /chats/active:
+    get:
+      operationId: activeChatsStream
+      summary: SSE stream for active session updates
+      tags:
+        - Streaming
+      responses:
+        "200":
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+  /chats:
+    get:
+      operationId: listChats
+      summary: List all chats
+      tags:
+        - Management
+      parameters:
+        - name: agentId
+          in: query
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: List of chats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sessionId:
+                          type: string
+                          format: uuid
+                          description: Chat session identifier
+                        agentId:
+                          type: string
+                          description: Agent identifier
+                          example: root-agent
+                        title:
+                          type: string
+                        createdAt:
+                          type: string
+                          format: date-time
+                        updatedAt:
+                          type: string
+                          format: date-time
+                        messageCount:
+                          type: integer
+                        status:
+                          type: string
+                          enum:
+                            - active
+                            - stopped
+                            - completed
+                            - error
+                      required:
+                        - sessionId
+                        - agentId
+                  total:
+                    type: integer
+                required:
+                  - success
+                  - sessions
+  /chats/search:
+    get:
+      operationId: searchChats
+      summary: Search chats
+      tags:
+        - Management
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+          description: The search query string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sessionId:
+                          type: string
+                          format: uuid
+                          description: Chat session identifier
+                        agentId:
+                          type: string
+                          description: Agent identifier
+                          example: root-agent
+                        title:
+                          type: string
+                        createdAt:
+                          type: string
+                          format: date-time
+                        updatedAt:
+                          type: string
+                          format: date-time
+                        messageCount:
+                          type: integer
+                        status:
+                          type: string
+                          enum:
+                            - active
+                            - stopped
+                            - completed
+                            - error
+                      required:
+                        - sessionId
+                        - agentId
+                  total:
+                    type: integer
+                required:
+                  - success
+                  - sessions
+  /agents:
+    get:
+      operationId: listAgents
+      summary: List available agents
+      tags:
+        - Agents
+      responses:
+        "200":
+          description: List of agents
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  agents:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: Agent identifier
+                          example: root-agent
+                        name:
+                          type: string
+                        shortDescription:
+                          type: string
+                        version:
+                          type: integer
+                        categories:
+                          type: array
+                          items:
+                            type: string
+                        isDefault:
+                          type: boolean
+                        hidden:
+                          type: boolean
+                        scenarios:
+                          type: array
+                          items:
+                            type: object
+                            description: Scripted demo scenario that executes tools via the published SDK.
+                            required:
+                              - id
+                              - name
+                            properties:
+                              id:
+                                type: string
+                              name:
+                                type: string
+                              description:
+                                type: string
+                              toolId:
+                                type: string
+                                description: Backing custom tool ID to execute first when this scenario is
+                                  launched.
+                              createChatMessage:
+                                type: string
+                                description: Optional user chat message sent only after toolId execution
+                                  completes (typically used to ask the model to
+                                  summarize/continue using tool-generated
+                                  context).
+                              variables:
+                                type: object
+                                additionalProperties:
+                                  type: string
+                                description: Static variables injected into the scenario environment.
+                      required:
+                        - id
+                        - name
+                required:
+                  - success
+                  - agents
+  /agents/{agentId}:
+    get:
+      operationId: getAgent
+      summary: Get agent metadata
+      tags:
+        - Agents
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+      responses:
+        "200":
+          description: Agent details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  agent:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        description: Agent identifier
+                        example: root-agent
+                      name:
+                        type: string
+                      shortDescription:
+                        type: string
+                      version:
+                        type: integer
+                      categories:
+                        type: array
+                        items:
+                          type: string
+                      isDefault:
+                        type: boolean
+                      hidden:
+                        type: boolean
+                      scenarios:
+                        type: array
+                        items:
+                          type: object
+                          description: Scripted demo scenario that executes tools via the published SDK.
+                          required:
+                            - id
+                            - name
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+                            description:
+                              type: string
+                            toolId:
+                              type: string
+                              description: Backing custom tool ID to execute first when this scenario is
+                                launched.
+                            createChatMessage:
+                              type: string
+                              description: Optional user chat message sent only after toolId execution
+                                completes (typically used to ask the model to
+                                summarize/continue using tool-generated
+                                context).
+                            variables:
+                              type: object
+                              additionalProperties:
+                                type: string
+                              description: Static variables injected into the scenario environment.
+                    required:
+                      - id
+                      - name
+                required:
+                  - success
+        "404":
+          description: Agent not found
+  /system/package-resources/references/sync-server:
+    post:
+      operationId: syncWorkspacePackageReferences
+      summary: Sync workspace package references from server
+      tags:
+        - Workspace
+      responses:
+        "200":
+          description: Sync result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+  /system/package-resources/references/{workspaceId}/assets/{assetPath}:
+    get:
+      operationId: getWorkspaceReferenceAsset
+      summary: Fetch workspace package asset
+      tags:
+        - Workspace
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: assetPath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Asset binary
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /system/package-resources/references/{workspaceId}/icon:
+    get:
+      operationId: getWorkspaceReferenceIcon
+      summary: Fetch workspace reference icon
+      tags:
+        - Workspace
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Icon binary
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+  /system/package-resources/references/{workspaceId}/widgets/{widgetId}/icon:
+    get:
+      operationId: getWorkspaceWidgetIcon
+      summary: Fetch workspace widget icon
+      tags:
+        - Workspace
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: widgetId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Widget icon binary
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+  /system/package-resources/references/{workspaceId}/widgets/{widgetId}/media/{mediaIndex}:
+    get:
+      operationId: getWorkspaceWidgetMedia
+      summary: Fetch workspace widget media asset
+      tags:
+        - Workspace
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: widgetId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: mediaIndex
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Widget media binary
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary

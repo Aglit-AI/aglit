@@ -11,7 +11,6 @@ const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
 const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
 const SPOOF_TARGET_EMAIL_COOKIE = 'aglit_spoof_target_email';
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
-const REMOTE_WORKSPACES_PATH_PREFIX = '/workspaces';
 const REMOTE_WORKSPACE_DEVICES_PATH_PREFIX = '/devices';
 const REMOTE_PUBLIC_CHATS_PATH_PREFIX = '/chats';
 
@@ -31,19 +30,7 @@ const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null =
     }
   }
 
-  if (
-    pathname !== REMOTE_WORKSPACES_PATH_PREFIX &&
-    !pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`)
-  ) {
-    return null;
-  }
-
-  const suffix = pathname.slice(REMOTE_WORKSPACES_PATH_PREFIX.length).replace(/^\/+/, '');
-  if (!suffix) {
-    return null;
-  }
-  const workspaceId = suffix.split('/')[0]?.trim() || '';
-  return workspaceId.length > 0 ? decodeURIComponent(workspaceId) : null;
+  return null;
 };
 
 const sanitizeToken = (token: unknown): string | null => {
@@ -77,8 +64,6 @@ const readCookieValue = (name: string): string | null => {
 };
 
 const isRemoteWorkspacePagePath = (pathname: string): boolean =>
-  pathname === REMOTE_WORKSPACES_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_WORKSPACES_PATH_PREFIX}/`) ||
   pathname === REMOTE_WORKSPACE_DEVICES_PATH_PREFIX ||
   pathname.startsWith(`${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/`) ||
   (() => {
@@ -90,16 +75,14 @@ const isRemoteWorkspacePagePath = (pathname: string): boolean =>
     if (normalizedPath !== '/' && normalizedPath !== '') {
       return false;
     }
-    const scope = (window as any).__REMOTE_CHAT_SCOPE__;
-    const mode = (window as any).__CHAT_MODE__;
-    if (scope !== 'workspace' && mode !== 'workspace') {
+    if (!hasRemoteWorkspaceContext()) {
       return false;
     }
     const injectedBase =
       (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ ||
       (window as any).__REMOTE_CHAT_API_BASE_PATH__ ||
       (window as any).__API_BASE_URL__;
-    return typeof injectedBase === 'string' && injectedBase.includes('/remote-access/workspaces');
+    return typeof injectedBase === 'string' && injectedBase.includes('/remote-access/api');
   })();
 
 const isRemotePublicChatPagePath = (pathname: string): boolean =>
@@ -110,10 +93,7 @@ const isWorkspaceScopedRemoteContext = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  return (
-    isRemoteWorkspacePagePath(window.location?.pathname || '') ||
-    (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace'
-  );
+  return isRemoteWorkspacePagePath(window.location?.pathname || '') || hasRemoteWorkspaceContext();
 };
 
 export const shouldIgnoreLocationPublicChatSessionId = (): boolean => {
@@ -464,8 +444,7 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
   }
 
   const isWorkspaceScopedRemote =
-    (window as any).__REMOTE_CHAT_SCOPE__ === 'workspace' ||
-    isRemoteWorkspacePagePath(window.location?.pathname || '');
+    hasRemoteWorkspaceContext() || isRemoteWorkspacePagePath(window.location?.pathname || '');
 
   const syncLocationSessionId = (nextSessionId: string | null): void => {
     try {
@@ -876,18 +855,14 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
     return {};
   }
 
-  const mode = (window as any).__CHAT_MODE__;
+  const runtime = getRemoteRuntime();
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   const isUserRemoteSurface =
-    mode === 'user' ||
-    mode === 'two-factor' ||
+    isUserRemoteRuntime(runtime) ||
     pathname === '/remote-access/user' ||
     pathname.startsWith('/remote-access/user/');
   const isWorkspaceOrPublicRemoteSurface =
-    mode === 'public' ||
-    mode === 'workspace' ||
-    isRemotePublicChatPagePath(pathname) ||
-    isRemoteWorkspacePagePath(pathname);
+    runtime.enabled || isRemotePublicChatPagePath(pathname) || isRemoteWorkspacePagePath(pathname);
 
   const token = sanitizeToken(
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ ??
@@ -976,8 +951,7 @@ export const isRemoteUserChat = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  const mode = (window as any).__CHAT_MODE__;
-  return mode === 'user' || mode === 'two-factor';
+  return isUserRemoteRuntime();
 };
 
 const generateClientInstanceId = (): string => {
@@ -1221,3 +1195,4 @@ export const getDesktopDirectUrl = (): string | null => {
 
   return null;
 };
+import { getRemoteRuntime, hasRemoteWorkspaceContext, isUserRemoteRuntime } from './remote-runtime';

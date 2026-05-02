@@ -116,6 +116,86 @@ export function getDeviceInfo(deviceNameOverride?: string | null): {
   };
 }
 
+export type RegisteredDevicePlatform = 'mac' | 'win' | 'linux';
+
+export type RegisteredDeviceSpecs = {
+  architecture?: string;
+  osVersion?: string;
+  cpuModel?: string;
+  cpuCores?: number;
+  memoryGb?: number;
+  storageGb?: number;
+  isVirtualMachine?: boolean;
+};
+
+const toRegisteredDevicePlatform = (): RegisteredDevicePlatform => {
+  switch (os.platform()) {
+    case 'darwin':
+      return 'mac';
+    case 'win32':
+      return 'win';
+    default:
+      return 'linux';
+  }
+};
+
+const roundSpecNumber = (value: number): number => Math.round(value * 10) / 10;
+
+const resolveRootStoragePath = (): string => {
+  if (process.platform === 'win32') {
+    return process.env.SystemDrive || 'C:\\';
+  }
+  return '/';
+};
+
+const detectVirtualMachine = (): boolean => {
+  const hostname = os.hostname().toLowerCase();
+  return (
+    hostname.includes('vm') ||
+    hostname.includes('virtual') ||
+    hostname.includes('tart') ||
+    !!process.env.TART_VM_NAME ||
+    !!process.env.AGLIT_VM_PROVIDER
+  );
+};
+
+export async function getDetailedDeviceInfo(deviceNameOverride?: string | null): Promise<{
+  deviceId: string;
+  deviceName: string;
+  platform: RegisteredDevicePlatform;
+  specs: RegisteredDeviceSpecs;
+}> {
+  const baseInfo = getDeviceInfo(deviceNameOverride);
+  let storageGb: number | undefined;
+
+  try {
+    const stats = await fsPromises.statfs(resolveRootStoragePath());
+    const totalBytes = Number(stats.bsize) * Number(stats.blocks);
+    if (Number.isFinite(totalBytes) && totalBytes > 0) {
+      storageGb = roundSpecNumber(totalBytes / 1024 ** 3);
+    }
+  } catch {
+    storageGb = undefined;
+  }
+
+  const cpuModel = os.cpus()[0]?.model?.trim() || undefined;
+  const osVersion = os.release().trim() || undefined;
+
+  return {
+    ...baseInfo,
+    platform: toRegisteredDevicePlatform(),
+    specs: {
+      architecture: os.arch(),
+      ...(osVersion ? { osVersion } : {}),
+      ...(cpuModel ? { cpuModel } : {}),
+      ...(os.cpus().length > 0 ? { cpuCores: os.cpus().length } : {}),
+      memoryGb: roundSpecNumber(os.totalmem() / 1024 ** 3),
+      ...(storageGb ? { storageGb } : {}),
+      isVirtualMachine: detectVirtualMachine(),
+    },
+  };
+}
+
 export interface ChatStreamPreferences {
   showBrowserStream: boolean;
   showTerminalStream: boolean;
@@ -615,7 +695,12 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  private async getRegisteredDeviceInfo(): Promise<{ deviceId: string; deviceName: string }> {
+  private async getRegisteredDeviceInfo(): Promise<{
+    deviceId: string;
+    deviceName: string;
+    platform: RegisteredDevicePlatform;
+    specs: RegisteredDeviceSpecs;
+  }> {
     const systemSettingsService = await this.resolveSystemSettingsService();
     let remoteAccessDeviceId = '';
     const remoteAccessDeviceName = systemSettingsService
@@ -644,7 +729,7 @@ export class RemoteAccessService extends EventEmitter {
         }
       }
     }
-    const info = getDeviceInfo(remoteAccessDeviceName);
+    const info = await getDetailedDeviceInfo(remoteAccessDeviceName);
     return {
       ...info,
       deviceId: remoteAccessDeviceId || info.deviceId,
@@ -7202,7 +7287,9 @@ export class RemoteAccessService extends EventEmitter {
     const normalizedTunnelUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
 
     // Get device identification for multi-device support
-    const { deviceId, deviceName } = await this.getRegisteredDeviceInfo();
+    const { deviceId, deviceName, platform, specs } = await this.getRegisteredDeviceInfo();
+    const appVersion =
+      (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
     this.log(
       `📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}, tunnelUrl=${normalizedTunnelUrl}`
@@ -7217,6 +7304,9 @@ export class RemoteAccessService extends EventEmitter {
       }>('users/me/devices', {
         deviceId,
         deviceName,
+        ...(appVersion ? { appVersion } : {}),
+        platform,
+        specs,
         tunnelUrl: normalizedTunnelUrl,
         enabled: true,
       });

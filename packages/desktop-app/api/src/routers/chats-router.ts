@@ -242,6 +242,11 @@ const upload = multer({
   },
 });
 
+const getLocalMainServerUrl = (): string => {
+  const port = process.env.SERVER_PORT || process.env.PORT || '49117';
+  return `http://127.0.0.1:${port}`;
+};
+
 export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: BaseRouterConfig) {
   // ===========================================
   // Resolve all dependencies from container (deps allows overrides for testing)
@@ -1171,6 +1176,67 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       res.status(400).json({ error: 'agentId is required' });
       return;
     }
+
+    const acceptHeaderRaw = req.headers.accept;
+    const acceptHeader = typeof acceptHeaderRaw === 'string' ? acceptHeaderRaw : '';
+    const wantsSse = acceptHeader.toLowerCase().includes('text/event-stream');
+    const sessionIdFromBody =
+      req.body && typeof req.body.sessionId === 'string' && req.body.sessionId.trim().length > 0
+        ? req.body.sessionId.trim()
+        : null;
+
+    if (!wantsSse && sessionIdFromBody) {
+      const targetUrl = `${getLocalMainServerUrl()}/chats/stream?agentId=${encodeURIComponent(
+        agentId.trim()
+      )}`;
+
+      void (async () => {
+        try {
+          const response = await fetch(targetUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+            },
+            body: JSON.stringify(req.body ?? {}),
+          });
+
+          if (!response.ok) {
+            const errorText = await response.text().catch(() => 'Unknown error');
+            console.error(
+              `❌ [ChatsRouter] Background provider stream upstream error: ${response.status} - ${errorText}`
+            );
+            return;
+          }
+
+          const reader = response.body?.getReader() ?? null;
+          if (!reader) {
+            console.warn('⚠️ [ChatsRouter] Background send stream body unavailable');
+            return;
+          }
+
+          try {
+            while (true) {
+              const { done } = await reader.read();
+              if (done) {
+                break;
+              }
+            }
+          } catch (error) {
+            console.warn('⚠️ [ChatsRouter] Background send stream drain stopped:', error);
+          }
+        } catch (error) {
+          console.error('❌ [ChatsRouter] Background provider stream proxy error:', error);
+        }
+      })();
+
+      res.json({
+        success: true,
+        sessionId: sessionIdFromBody,
+      });
+      return;
+    }
+
     req.params.agentId = agentId.trim();
     await executeInvocationHandler(req as any, res as any);
   };
@@ -1702,14 +1768,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/stream',
       method: 'POST',
       handler: providerStreamAliasHandler,
-      streaming: true,
     },
     // Provider invocation stream (SSE for starting sessions)
     {
       path: '/:agentId/stream',
       method: 'POST',
       handler: executeInvocationHandler,
-      streaming: true,
     },
     // Session events stream (SSE)
     {

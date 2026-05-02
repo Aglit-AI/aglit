@@ -7333,20 +7333,34 @@ export function createPackageResourcesRouter(
           return;
         }
 
+        const context = await loadPackageContextFromReference(storageManager, existing);
         try {
           await authorizeManagedReferenceAccess(storageManager, existing);
         } catch (error) {
           const message =
             error instanceof Error ? error.message : 'Managed reference access denied.';
-          const isAuthError = /sign in is required/i.test(message);
-          res.status(isAuthError ? 401 : 403).json({
-            success: false,
-            error: message,
-          });
-          return;
+          const hostname = (req.hostname || '').trim().toLowerCase();
+          const allowLocalDevBypass =
+            process.env.NODE_ENV !== 'production' &&
+            Boolean(context) &&
+            (hostname === '127.0.0.1' || hostname === 'localhost');
+          if (!allowLocalDevBypass) {
+            const isAuthError = /sign in is required/i.test(message);
+            res.status(isAuthError ? 401 : 403).json({
+              success: false,
+              error: message,
+            });
+            return;
+          }
+          console.warn(
+            '[PackageResourcesRouter] Bypassing managed reference authorization in local dev',
+            {
+              workspaceId,
+              hostname,
+              message,
+            }
+          );
         }
-
-        const context = await loadPackageContextFromReference(storageManager, existing);
         const digest = await buildReferenceResourceDigest(storageManager, existing);
         const publishStatus = getReferencePublishStatus(existing, digest);
         if (!context) {
