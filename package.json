@@ -59,6 +59,7 @@
     "deploy:extension": "node scripts/deploy/prepare-extension-upload.js",
     "deploy:ios": "pnpm --filter @aglit-ai/mobile-app run deploy:ios",
     "deploy:android": "pnpm --filter @aglit-ai/mobile-app run deploy:android",
+    "deploy:desktop:managed": "pnpm --filter @aglit-ai/desktop-app run deploy:managed",
     "deploy:local": "pnpm --filter @aglit-ai/desktop-app run deploy:local",
     "deploy:local:reuse": "pnpm --filter @aglit-ai/desktop-app run deploy:local:reuse",
     "seo:gsc:report": "node scripts/seo/gsc-daily-report.mjs",

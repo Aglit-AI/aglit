@@ -1,4 +1,4 @@
-const { cpSync, rmSync, existsSync, statSync } = require('fs');
+const { cpSync, rmSync, existsSync, statSync, readFileSync } = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -6,6 +6,7 @@ const repoRoot = path.resolve(__dirname, '../../..');
 const desktopDist = path.resolve(__dirname, '../../desktop-app/dist');
 const targetDir = path.resolve(__dirname, '../chat-dist');
 const shouldSkipBuild = process.env.AGLIT_SKIP_DESKTOP_CHAT_BUILD === '1';
+const shouldForceBuild = process.env.AGLIT_FORCE_DESKTOP_CHAT_BUILD === '1';
 
 function getFileMtime(filePath) {
   try {
@@ -17,12 +18,32 @@ function getFileMtime(filePath) {
 
 const desktopDistIndex = path.join(desktopDist, 'index.html');
 const publicDistIndex = path.join(targetDir, 'index.html');
-const desktopDistMtime = getFileMtime(desktopDistIndex);
-const publicDistMtime = getFileMtime(publicDistIndex);
+function readFileSafe(filePath) {
+  try {
+    return readFileSync(filePath);
+  } catch {
+    return null;
+  }
+}
 
-const hasFreshDesktopBuild = desktopDistMtime > publicDistMtime;
+function hasUsableDesktopBundle() {
+  return existsSync(desktopDistIndex);
+}
 
-if (!shouldSkipBuild && !hasFreshDesktopBuild) {
+function bundlesMatch() {
+  const desktopIndex = readFileSafe(desktopDistIndex);
+  const publicIndex = readFileSafe(publicDistIndex);
+  if (!desktopIndex || !publicIndex) {
+    return false;
+  }
+  return Buffer.compare(desktopIndex, publicIndex) === 0;
+}
+
+const shouldBuildDesktopBundle =
+  !shouldSkipBuild &&
+  (shouldForceBuild || !hasUsableDesktopBundle());
+
+if (shouldBuildDesktopBundle) {
   console.log('[copy-chat-dist] Building desktop chat bundle...');
   const buildResult = spawnSync('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'build:ui'], {
     cwd: repoRoot,
@@ -47,8 +68,16 @@ if (!shouldSkipBuild && !hasFreshDesktopBuild) {
   }
 } else if (shouldSkipBuild) {
   console.log('[copy-chat-dist] Skipping desktop chat build (AGLIT_SKIP_DESKTOP_CHAT_BUILD=1)');
+} else if (hasUsableDesktopBundle()) {
+  if (bundlesMatch()) {
+    console.log('[copy-chat-dist] Using existing desktop bundle (already synced)');
+  } else {
+    console.log('[copy-chat-dist] Using existing desktop bundle');
+  }
 } else {
-  console.log('[copy-chat-dist] Using existing desktop bundle (already newer than deployed copy)');
+  console.error('[copy-chat-dist] Desktop dist not found at', desktopDist);
+  console.error('[copy-chat-dist] Run the desktop UI build first or set AGLIT_FORCE_DESKTOP_CHAT_BUILD=1');
+  process.exit(1);
 }
 
 if (!existsSync(desktopDist)) {

@@ -98,6 +98,7 @@
     "deploy:no-sign": "node scripts/deploy.js --no-sign",
     "deploy:minor": "node scripts/deploy.js minor",
     "deploy:major": "node scripts/deploy.js major",
+    "deploy:managed": "node scripts/deploy.js --managed-rollout",
     "deploy:help": "node scripts/deploy.js --help",
     "deploy:test": "node scripts/deploy.js --dry-run",
     "deploy:local": "node scripts/deploy-local.js",

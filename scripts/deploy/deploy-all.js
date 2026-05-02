@@ -196,12 +196,12 @@ function findDeployablePackages() {
   // Temporary allowlist: only publish SDK (which itself publishes JS + TS clients).
   const allowedNames = new Set([
     '@aglit-ai/sdk',
-    '@aglit-ai/desktop-app',
     '@aglit-ai/web-app',
     '@aglit-ai/mobile-app',
     '@aglit-ai/public-api',
     '@aglit-ai/default-workspace',
   ]);
+  // Desktop deploys are managed separately through the managed-computers rollout path.
 
   dirs.forEach(dir => {
     const packageJsonPath = path.join(packagesDir, dir, 'package.json');

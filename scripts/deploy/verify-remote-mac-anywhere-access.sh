@@ -6,7 +6,6 @@ usage() {
   cat <<'EOF'
 Usage:
   scripts/deploy/verify-remote-mac-anywhere-access.sh \
-    --host <ssh-host> \
     --device-id <stable-device-id> \
     --workspace-auth-url <url> [--workspace-auth-url <url> ...]
 
@@ -19,7 +18,6 @@ Checks performed:
      status of 200 or 401. HTML error pages, 404s, and 502s fail the check.
 
 Options:
-  --host <ssh-host>                  Required SSH destination, for example aglit@host
   --device-id <stable-device-id>     Required stable device ID used by vanity routing
   --workspace-auth-url <url>         Required, repeatable vanity workspace auth URL
   --remote-port <port>               Remote access server port on the host
@@ -30,25 +28,22 @@ Options:
 
 Example:
   scripts/deploy/verify-remote-mac-anywhere-access.sh \
-    --host allen@aglit.ai \
-    --device-id 8430af16469281ea \
-    --workspace-auth-url 'https://xai.aglit.ai/remote-access/workspaces/api/chats/auth?workspaceId=aglref_46fb942c6f30c888a746928b04a33b7a&deviceId=8430af16469281ea' \
-    --workspace-auth-url 'https://meridian.aglit.ai/remote-access/workspaces/api/chats/auth?workspaceId=aglref_5f8c08585cbc4ba986391f82d2c78a07&deviceId=8430af16469281ea'
+    --device-id vm-device:aglit.ai:demo_mac \
+    --workspace-auth-url 'https://xai.aglit.ai/remote-access/api/chats/auth?workspaceId=aglref_46fb942c6f30c888a746928b04a33b7a&deviceId=vm-device:aglit.ai:demo_mac' \
+    --workspace-auth-url 'https://meridian.aglit.ai/remote-access/api/chats/auth?workspaceId=aglref_5f8c08585cbc4ba986391f82d2c78a07&deviceId=vm-device:aglit.ai:demo_mac'
 EOF
 }
 
-HOST=""
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
 DEVICE_ID=""
 REMOTE_PORT="49118"
 VANITY_TIMEOUT_SECONDS="120"
 WORKSPACE_AUTH_URLS=()
+TAILSCALE_HOST=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --host)
-      HOST="${2:-}"
-      shift 2
-      ;;
     --device-id)
       DEVICE_ID="${2:-}"
       shift 2
@@ -77,8 +72,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$HOST" || -z "$DEVICE_ID" || ${#WORKSPACE_AUTH_URLS[@]} -eq 0 ]]; then
-  echo "--host, --device-id, and at least one --workspace-auth-url are required" >&2
+if [[ -z "$DEVICE_ID" || ${#WORKSPACE_AUTH_URLS[@]} -eq 0 ]]; then
+  echo "--device-id and at least one --workspace-auth-url are required" >&2
   usage >&2
   exit 1
 fi
@@ -93,9 +88,47 @@ if ! [[ "$VANITY_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-echo "Verifying remote-access server on $HOST:$REMOTE_PORT for device $DEVICE_ID"
+if [[ ! -f "$MANAGED_DEVICE_REGISTRY_PATH" ]]; then
+  echo "Managed device registry not found: $MANAGED_DEVICE_REGISTRY_PATH" >&2
+  exit 1
+fi
 
-ssh "$HOST" "python3 - <<'PY' '$REMOTE_PORT'
+resolved_host_json="$(
+  node -e '
+const fs = require("fs");
+const registryPath = process.argv[1];
+const deviceId = process.argv[2];
+const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
+const host = Array.isArray(registry)
+  ? registry.find(entry => Array.isArray(entry?.vms) && entry.vms.some(vm => vm?.deviceId === deviceId))
+  : null;
+if (!host) {
+  console.error(`Managed device "${deviceId}" was not found in ${registryPath}`);
+  process.exit(2);
+}
+if (host.platform !== "mac") {
+  console.error(
+    `Managed device "${deviceId}" is hosted on platform "${host.platform}". ` +
+      "verify-remote-mac-anywhere-access.sh only supports mac hosts."
+  );
+  process.exit(3);
+}
+if (typeof host.user !== "string" || !host.user.trim() || typeof host.endpoint !== "string" || !host.endpoint.trim()) {
+  console.error(`Managed host entry for "${deviceId}" is missing user or endpoint.`);
+  process.exit(4);
+}
+if (!/\\.ts\\.net$/i.test(host.endpoint.trim())) {
+  console.error(`Managed host entry for "${deviceId}" must use a Tailscale endpoint. Received "${host.endpoint}".`);
+  process.exit(5);
+}
+process.stdout.write(`${host.user.trim()}@${host.endpoint.trim()}`);
+' "$MANAGED_DEVICE_REGISTRY_PATH" "$DEVICE_ID"
+)"
+TAILSCALE_HOST="$resolved_host_json"
+
+echo "Verifying remote-access server on $TAILSCALE_HOST:$REMOTE_PORT for device $DEVICE_ID"
+
+ssh "$TAILSCALE_HOST" "python3 - <<'PY' '$REMOTE_PORT'
 import json
 import socket
 import sys
@@ -110,7 +143,7 @@ try:
 finally:
     sock.close()
 
-probe_url = f'http://127.0.0.1:{port}/remote-access/workspaces/api/chats/auth?workspaceId=aglref_probe&deviceId=probe-device'
+probe_url = f'http://127.0.0.1:{port}/remote-access/api/chats/auth?workspaceId=aglref_probe&deviceId=probe-device'
 req = urllib.request.Request(probe_url)
 try:
     with urllib.request.urlopen(req, timeout=10) as response:

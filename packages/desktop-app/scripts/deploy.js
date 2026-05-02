@@ -65,6 +65,20 @@ const RELEASE_REPO = resolveReleaseRepo();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const DESKTOP_APP_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+const MANAGED_DEVICE_REGISTRY_PATH = path.join(
+  REPO_ROOT,
+  'packages',
+  'public-api',
+  'src',
+  'worker',
+  'managed-device-registry.json'
+);
+const REMOTE_MAC_DEPLOY_SCRIPT_PATH = path.join(
+  REPO_ROOT,
+  'scripts',
+  'deploy',
+  'deploy-remote-mac-app.sh'
+);
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
@@ -774,6 +788,11 @@ function error(message) {
 function success(message) {
   logLine(`✅ [Deploy] ${message}`);
   logToFile(`[SUCCESS] ${message}`);
+}
+
+function warn(message) {
+  logLine(`⚠️ [Deploy] ${message}`);
+  logToFile(`[WARN] ${message}`);
 }
 
 function run(command, options = {}) {
@@ -2649,7 +2668,7 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
     log(`⚠️ Unable to scan app resources dir (${appResourcesDir}): ${err.message}`);
   }
 
-  if (!fs.existsSync(releaseDir)) {
+  if (!version || !fs.existsSync(releaseDir)) {
     return;
   }
 
@@ -2771,6 +2790,136 @@ async function assertNoPersonalIdentifiers({ releaseDir }) {
   }
 
   success('Verified app.asar does not contain forbidden personal identifiers');
+}
+
+function getManagedMacAppPath(releaseDir) {
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  return path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
+}
+
+async function validateManagedMacBundle({ releaseDir }) {
+  assertNoBundledEnvFiles({ releaseDir });
+  await assertNoPersonalIdentifiers({ releaseDir });
+}
+
+function readManagedDeviceRegistry() {
+  if (!fs.existsSync(MANAGED_DEVICE_REGISTRY_PATH)) {
+    throw new Error(`Managed device registry not found: ${MANAGED_DEVICE_REGISTRY_PATH}`);
+  }
+
+  const raw = JSON.parse(fs.readFileSync(MANAGED_DEVICE_REGISTRY_PATH, 'utf8'));
+  if (!Array.isArray(raw)) {
+    throw new Error(`Managed device registry is not an array: ${MANAGED_DEVICE_REGISTRY_PATH}`);
+  }
+  return raw;
+}
+
+function normalizeWorkspaceAuthUrls(rawUrls) {
+  if (!Array.isArray(rawUrls)) {
+    return [];
+  }
+  return rawUrls.map(entry => normalizeOptionalString(entry)).filter(Boolean);
+}
+
+function toManagedMacRolloutHost(entry) {
+  if (!entry || entry.platform !== 'mac') {
+    return null;
+  }
+  const rollout = entry.desktopRollout;
+  if (!rollout || rollout.enabled !== true) {
+    return null;
+  }
+
+  const vms = Array.isArray(entry.vms) ? entry.vms : [];
+  const macDevices = vms
+    .filter(vm => {
+      if (!vm || vm.platform !== 'mac') {
+        return false;
+      }
+      const deviceId = normalizeOptionalString(vm.deviceId);
+      const rollout = vm.desktopRollout;
+      const vmName = normalizeOptionalString(rollout?.vmName);
+      return !!deviceId && rollout?.enabled === true && !!vmName;
+    })
+    .map(vm => ({
+      deviceId: vm.deviceId.trim(),
+      deviceName: normalizeOptionalString(vm.deviceName) || vm.deviceId.trim(),
+      vmName: normalizeOptionalString(vm.desktopRollout?.vmName) || '',
+      remotePort:
+        parseOptionalInt(vm.desktopRollout?.remotePort, null) ||
+        parseOptionalInt(rollout.remotePort, 49218) ||
+        49218,
+      workspaceAuthUrls: normalizeWorkspaceAuthUrls(
+        vm.desktopRollout?.workspaceAuthUrls || rollout.workspaceAuthUrls
+      ),
+    }));
+
+  if (macDevices.length === 0) {
+    return null;
+  }
+
+  return {
+    hostId: normalizeOptionalString(entry.hostId) || '',
+    deviceName: normalizeOptionalString(entry.deviceName) || 'Managed Mac Host',
+    endpoint: normalizeOptionalString(entry.endpoint) || '',
+    user: normalizeOptionalString(entry.user) || '',
+    devices: macDevices,
+  };
+}
+
+function resolveManagedRolloutHosts({
+  managedHostId = null,
+  managedDeviceId = null,
+  managedAll = false,
+} = {}) {
+  const registry = readManagedDeviceRegistry();
+  const rolloutHosts = registry.map(toManagedMacRolloutHost).filter(Boolean);
+
+  if (rolloutHosts.length === 0) {
+    throw new Error(`No mac desktop rollout hosts are enabled in ${MANAGED_DEVICE_REGISTRY_PATH}.`);
+  }
+
+  if (managedDeviceId) {
+    const host = rolloutHosts.find(entry =>
+      entry.devices.some(device => device.deviceId === managedDeviceId)
+    );
+    if (!host) {
+      throw new Error(`Managed device not enabled for rollout: ${managedDeviceId}`);
+    }
+    return [
+      {
+        ...host,
+        selectedDeviceId: managedDeviceId,
+      },
+    ];
+  }
+
+  if (managedHostId) {
+    const host = rolloutHosts.find(entry => entry.hostId === managedHostId);
+    if (!host) {
+      throw new Error(`Managed rollout host not found: ${managedHostId}`);
+    }
+    return [
+      {
+        ...host,
+        selectedDeviceId: host.devices[0]?.deviceId || null,
+      },
+    ];
+  }
+
+  if (!managedAll && rolloutHosts.length === 1) {
+    return [
+      {
+        ...rolloutHosts[0],
+        selectedDeviceId: rolloutHosts[0].devices[0]?.deviceId || null,
+      },
+    ];
+  }
+
+  return rolloutHosts.map(host => ({
+    ...host,
+    selectedDeviceId: host.devices[0]?.deviceId || null,
+  }));
 }
 
 async function packageInstallers({ noSign = false, version = '' } = {}) {
@@ -2922,6 +3071,94 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
       logLine(`  📦 ${file}`);
     });
   }
+}
+
+async function packageManagedMacBundle() {
+  if (process.platform !== 'darwin') {
+    throw new Error('Managed rollout packaging is currently supported only on macOS.');
+  }
+
+  const releaseDir = getReleaseDir();
+  removeReleaseDir(releaseDir);
+
+  const env = {
+    ...process.env,
+    NODE_ENV: 'production',
+    APPLE_SKIP_NOTARIZE: '1',
+    SKIP_CODE_SIGNING: '1',
+    CSC_FOR_PULL_REQUEST: 'true',
+    CSC_IDENTITY_AUTO_DISCOVERY: 'false',
+  };
+
+  log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
+  const packageStartMs = Date.now();
+  run('pnpm run build', { env, stdio: 'inherit', cwd: DESKTOP_APP_DIR });
+  run(
+    'node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --dir',
+    {
+      env,
+      stdio: 'inherit',
+      cwd: DESKTOP_APP_DIR,
+    }
+  );
+
+  const appPath = getManagedMacAppPath(releaseDir);
+  if (!fs.existsSync(appPath)) {
+    throw new Error(`Managed rollout bundle missing: ${appPath}`);
+  }
+
+  await validateManagedMacBundle({ releaseDir });
+  success(
+    `Managed macOS bundle packaged successfully in ${((Date.now() - packageStartMs) / 1000).toFixed(
+      1
+    )}s`
+  );
+
+  return {
+    releaseDir,
+    appPath,
+  };
+}
+
+function buildManagedDeployCommand({ host, appPath }) {
+  const parts = [quote(REMOTE_MAC_DEPLOY_SCRIPT_PATH)];
+  if (host.hostId) {
+    parts.push('--host-id', quote(host.hostId));
+  } else if (host.selectedDeviceId) {
+    parts.push('--device-id', quote(host.selectedDeviceId));
+  } else {
+    throw new Error(`Managed rollout host is missing both hostId and selectedDeviceId.`);
+  }
+  parts.push('--source-app', quote(appPath));
+
+  return parts.join(' ');
+}
+
+async function deployManagedMacHosts({ hosts, appPath, isDryRun = false }) {
+  const results = [];
+  for (const host of hosts) {
+    const label = `${host.hostId || host.endpoint} (${host.deviceName})`;
+    const command = buildManagedDeployCommand({ host, appPath });
+    if (isDryRun) {
+      log(`DRY RUN managed rollout target: ${label}`);
+      log(`DRY RUN command: ${command}`);
+      results.push({ hostId: host.hostId, elapsedMs: 0, dryRun: true });
+      continue;
+    }
+
+    log(`Starting managed rollout for ${label}...`);
+    const startedAt = Date.now();
+    run(command, { stdio: 'inherit', cwd: REPO_ROOT });
+    const elapsedMs = Date.now() - startedAt;
+    success(`Managed rollout succeeded for ${label} in ${(elapsedMs / 1000).toFixed(1)}s`);
+    results.push({
+      hostId: host.hostId,
+      endpoint: host.endpoint,
+      selectedDeviceId: host.selectedDeviceId,
+      elapsedMs,
+    });
+  }
+  return results;
 }
 
 function toFileUrlPath(targetPath) {
@@ -3728,6 +3965,13 @@ Version Types:
 		  --no-bump       - Keep current package.json version (no version bump commit)
 		  --no-pull       - Skip syncing with origin before deploying
 		  --required      - Mark this release as a required update (blocks app until installed)
+		  --managed-rollout
+		                  - Fast mac-only managed rollout. Legacy GitHub release flow is skipped.
+		  --managed-host <hostId>
+		                  - Restrict managed rollout to one host; upload once and fan out to enabled guest VMs
+		  --managed-device <deviceId>
+		                  - Resolve the owning host for one managed device, then fan out to enabled guest VMs
+		  --managed-all   - Roll out to all enabled managed mac hosts
 		  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
 
 	Examples:
@@ -3739,17 +3983,17 @@ Version Types:
 	  pnpm run deploy minor --dry-run    # Test minor bump
 	  pnpm run deploy --required         # Required update release
 	  pnpm run deploy --models-only      # Publish runtime/model assets only
+	  pnpm run deploy --managed-rollout  # Fast managed rollout to enabled mac hosts
 
 This command will:
 1. Run lint and type checks (ESLint + TypeScript for frontend and API)
-2. Bump the version in package.json
-3. Build and package installers for the current platform
-4. Create a GitHub release in ${RELEASE_REPO}
-5. Upload the installers as release assets
-6. Commit and push the version bump
+2. Either:
+   - legacy mode: bump version, package installers, publish GitHub releases, push git tags
+   - managed mode: package an unpacked mac bundle, run security scans, upload once per host, and deploy to managed guest VMs
+3. Validate packaged artifacts for leaked credentials and personal identifiers
 
 	Requirements:
-	- GitHub CLI (gh) must be installed and authenticated (unless using --build-only)
+	- GitHub CLI (gh) must be installed and authenticated for legacy release mode
 	- Must be run from the desktop-app package directory
 	`);
 }
@@ -3768,6 +4012,14 @@ async function main() {
   const runtimeAssetsOnly =
     args.includes('--runtime-assets-only') || args.includes('--models-only');
   const runtimeToolsOnly = args.includes('--runtime-tools-only');
+  const managedRollout = args.includes('--managed-rollout');
+  const managedAll = args.includes('--managed-all');
+  const managedHostIndex = args.indexOf('--managed-host');
+  const managedHostId =
+    managedHostIndex >= 0 ? normalizeOptionalString(args[managedHostIndex + 1]) : null;
+  const managedDeviceIndex = args.indexOf('--managed-device');
+  const managedDeviceId =
+    managedDeviceIndex >= 0 ? normalizeOptionalString(args[managedDeviceIndex + 1]) : null;
   if (runtimeToolsOnly) {
     error(
       '--runtime-tools-only is disabled. Runtime tools are bundled in the main desktop app artifact.'
@@ -3781,6 +4033,15 @@ async function main() {
   const forceUnlock = args.includes('--force-unlock');
   const forceSignInBuildOnly =
     args.includes('--sign') || (process.env.AGLIT_BUILD_ONLY_SIGN || '').trim() === '1';
+
+  if ((managedHostId || managedDeviceId || managedAll) && !managedRollout) {
+    error('--managed-host, --managed-device, and --managed-all require --managed-rollout.');
+    process.exit(1);
+  }
+  if (managedHostId && managedDeviceId) {
+    error('Use either --managed-host or --managed-device, not both.');
+    process.exit(1);
+  }
 
   // Build-only is a local validation mode. Default to skipping codesign/notarization
   // unless the caller explicitly opts in via --sign or AGLIT_BUILD_ONLY_SIGN=1.
@@ -3817,8 +4078,21 @@ async function main() {
   }
 
   loadEnvFile();
-  const versionType =
-    args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
+  const positionalArgs = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (!arg || arg === '--') {
+      continue;
+    }
+    if (arg === '--managed-host' || arg === '--managed-device') {
+      index += 1;
+      continue;
+    }
+    if (!arg.startsWith('--') && !arg.startsWith('-')) {
+      positionalArgs.push(arg);
+    }
+  }
+  const versionType = managedRollout ? 'patch' : positionalArgs[0] || 'patch';
 
   // Validate version type
   if (!['patch', 'minor', 'major'].includes(versionType)) {
@@ -3849,6 +4123,11 @@ async function main() {
   if (buildOnly) {
     log('🏗️  BUILD-ONLY MODE - Will build/package locally; skipping GitHub release and git pushes');
   }
+  if (managedRollout) {
+    log(
+      '⚡ MANAGED ROLLOUT MODE - Legacy release packaging/publishing is disabled; deploying unpacked mac bundle to managed hosts'
+    );
+  }
 
   // Check if we're in the right directory
   if (!fs.existsSync(PACKAGE_JSON_PATH)) {
@@ -3856,7 +4135,7 @@ async function main() {
     process.exit(1);
   }
 
-  if (!buildOnly || runtimeAssetsOnly) {
+  if ((!buildOnly || runtimeAssetsOnly) && !managedRollout) {
     // Check if gh CLI is available
     try {
       run('gh --version', { silent: true });
@@ -3886,6 +4165,47 @@ async function main() {
       }
     } else {
       log('Skipping git sync in runtime-only mode.');
+    }
+
+    if (managedRollout) {
+      if (process.platform !== 'darwin') {
+        error('Managed rollout is currently supported only from macOS.');
+        process.exit(1);
+      }
+
+      ensureKokoroModelsAvailableViaGitLfs();
+      await runChecks();
+      const managedBundle = await packageManagedMacBundle();
+      const rolloutHosts = resolveManagedRolloutHosts({
+        managedHostId,
+        managedDeviceId,
+        managedAll,
+      });
+
+      if (isDryRun) {
+        log(`Managed rollout dry run. Bundle: ${managedBundle.appPath}`);
+      }
+
+      const rolloutResults = await deployManagedMacHosts({
+        hosts: rolloutHosts,
+        appPath: managedBundle.appPath,
+        isDryRun,
+      });
+
+      const totalElapsedMs = rolloutResults.reduce(
+        (sum, result) => sum + (result.elapsedMs || 0),
+        0
+      );
+      if (!isDryRun) {
+        success(
+          `Managed rollout complete for ${rolloutResults.length} host(s) in ${(
+            totalElapsedMs / 1000
+          ).toFixed(1)}s total`
+        );
+      } else {
+        success(`Managed rollout dry run complete for ${rolloutResults.length} host(s)`);
+      }
+      return;
     }
 
     if (runtimeAssetsOnly) {
