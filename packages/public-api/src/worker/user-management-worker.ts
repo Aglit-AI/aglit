@@ -65,12 +65,15 @@ import {
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
+import managedDeviceRegistryRaw from './managed-device-registry.json';
 import {
   type AgentEmailBox,
   type DeviceRegistration,
   type ProxyAttemptRawResult,
   type ProxyAttemptResult,
   type ProxyRequestFactory,
+  type RegisteredDevicePlatform,
+  type RegisteredDeviceSpecs,
   type RemoteComputerContext,
   type UserTunnelRecord,
 } from './remote-computer-worker-types';
@@ -240,6 +243,9 @@ type RemoteDeviceRegistrationListRow = {
   deviceId: string;
   deviceName: string;
   agentEmailBoxes?: AgentEmailBox[];
+  appVersion?: string;
+  platform?: RegisteredDevicePlatform;
+  specs?: RegisteredDeviceSpecs;
   enabled: boolean;
   shared: boolean;
   registeredAt?: string;
@@ -294,6 +300,72 @@ const normalizeDeviceMailboxEmail = (value: unknown): string | undefined => {
 
 const normalizeAliasGroupEmail = (value: unknown): string | undefined =>
   normalizeDeviceMailboxEmail(value);
+
+const normalizeDeviceAppVersion = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const normalized = value.trim();
+  return normalized.length > 0 ? normalized : undefined;
+};
+
+const normalizeRegisteredDevicePlatform = (
+  value: unknown
+): RegisteredDevicePlatform | undefined => {
+  if (value === 'mac' || value === 'win' || value === 'linux') {
+    return value;
+  }
+  return undefined;
+};
+
+const normalizePositiveInteger = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  const normalized = Math.round(value);
+  return normalized > 0 ? normalized : undefined;
+};
+
+const normalizePositiveNumber = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  const normalized = Math.round(value * 10) / 10;
+  return normalized > 0 ? normalized : undefined;
+};
+
+const normalizeRegisteredDeviceSpecs = (value: unknown): RegisteredDeviceSpecs | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const record = value as Record<string, unknown>;
+  const specs: RegisteredDeviceSpecs = {
+    ...(typeof record.architecture === 'string' && record.architecture.trim().length > 0
+      ? { architecture: record.architecture.trim() }
+      : {}),
+    ...(typeof record.osVersion === 'string' && record.osVersion.trim().length > 0
+      ? { osVersion: record.osVersion.trim() }
+      : {}),
+    ...(typeof record.cpuModel === 'string' && record.cpuModel.trim().length > 0
+      ? { cpuModel: record.cpuModel.trim() }
+      : {}),
+    ...(normalizePositiveInteger(record.cpuCores)
+      ? { cpuCores: normalizePositiveInteger(record.cpuCores) }
+      : {}),
+    ...(normalizePositiveNumber(record.memoryGb)
+      ? { memoryGb: normalizePositiveNumber(record.memoryGb) }
+      : {}),
+    ...(normalizePositiveNumber(record.storageGb)
+      ? { storageGb: normalizePositiveNumber(record.storageGb) }
+      : {}),
+    ...(typeof record.isVirtualMachine === 'boolean'
+      ? { isVirtualMachine: record.isVirtualMachine }
+      : {}),
+  };
+
+  return Object.keys(specs).length > 0 ? specs : undefined;
+};
 
 const normalizeAgentId = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -410,11 +482,8 @@ const normalizeHardcodedCompanyVmDeviceId = (deviceId: string): string => {
 
 const isHardcodedCompanyVmDeviceId = (deviceId: string): boolean => {
   const normalizedDeviceId = normalizeHardcodedCompanyVmDeviceId(deviceId);
-  return (
-    normalizedDeviceId === HARDCODED_DEMO_MAC_DEVICE_ID ||
-    normalizedDeviceId === 'vm-device:aglit.ai:demo_linux' ||
-    normalizedDeviceId === 'vm-device:aglit.ai:demo_windows' ||
-    normalizedDeviceId === HARDCODED_DEMO_WINDOWS_VM_DEVICE_ID
+  return MANAGED_DEVICE_REGISTRY.some(host =>
+    host.vms.some(vm => vm.deviceId === normalizedDeviceId)
   );
 };
 
@@ -485,6 +554,9 @@ type ScopedRemoteDeviceListRow = {
   deviceId: string;
   deviceName: string;
   agentEmailBoxes?: AgentEmailBox[];
+  appVersion?: string;
+  platform?: RegisteredDevicePlatform;
+  specs?: RegisteredDeviceSpecs;
   tunnelUrl?: string;
   enabled?: boolean;
   registeredAt?: string;
@@ -500,6 +572,99 @@ type ScopedRemoteDeviceListRow = {
   registeredByUserId?: string;
   registeredByEmail?: string;
   registeredByRole?: MemberRole | 'aglit_employee';
+};
+
+type ManagedVmRegistryEntry = {
+  deviceId: string;
+  deviceName: string;
+  platform: 'mac' | 'win' | 'linux';
+};
+
+type ManagedHostRegistryEntry = {
+  hostId: string;
+  deviceName: string;
+  platform: 'mac' | 'win' | 'linux';
+  user: string;
+  endpoint: string;
+  vms: ManagedVmRegistryEntry[];
+};
+
+const normalizeManagedDeviceRegistry = (value: unknown): ManagedHostRegistryEntry[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map(entry => {
+      if (!entry || typeof entry !== 'object') {
+        return null;
+      }
+      const record = entry as Record<string, unknown>;
+      const hostId =
+        typeof record.hostId === 'string' && record.hostId.trim().length > 0
+          ? record.hostId.trim()
+          : '';
+      const deviceName =
+        typeof record.deviceName === 'string' && record.deviceName.trim().length > 0
+          ? record.deviceName.trim()
+          : '';
+      const platform =
+        record.platform === 'mac' || record.platform === 'win' || record.platform === 'linux'
+          ? record.platform
+          : null;
+      const user =
+        typeof record.user === 'string' && record.user.trim().length > 0 ? record.user.trim() : '';
+      const endpoint =
+        typeof record.endpoint === 'string' && record.endpoint.trim().length > 0
+          ? record.endpoint.trim()
+          : '';
+      const vms = Array.isArray(record.vms)
+        ? record.vms
+            .map(vm => {
+              if (!vm || typeof vm !== 'object') {
+                return null;
+              }
+              const vmRecord = vm as Record<string, unknown>;
+              const deviceId =
+                typeof vmRecord.deviceId === 'string' && vmRecord.deviceId.trim().length > 0
+                  ? vmRecord.deviceId.trim()
+                  : '';
+              const vmDeviceName =
+                typeof vmRecord.deviceName === 'string' && vmRecord.deviceName.trim().length > 0
+                  ? vmRecord.deviceName.trim()
+                  : '';
+              const vmPlatform =
+                vmRecord.platform === 'mac' ||
+                vmRecord.platform === 'win' ||
+                vmRecord.platform === 'linux'
+                  ? vmRecord.platform
+                  : null;
+              if (!deviceId || !vmDeviceName || !vmPlatform) {
+                return null;
+              }
+              return {
+                deviceId,
+                deviceName: vmDeviceName,
+                platform: vmPlatform,
+              } satisfies ManagedVmRegistryEntry;
+            })
+            .filter((vm): vm is ManagedVmRegistryEntry => !!vm)
+        : [];
+
+      if (!hostId || !deviceName || !platform || !user || !endpoint || vms.length === 0) {
+        return null;
+      }
+
+      return {
+        hostId,
+        deviceName,
+        platform,
+        user,
+        endpoint,
+        vms,
+      } satisfies ManagedHostRegistryEntry;
+    })
+    .filter((entry): entry is ManagedHostRegistryEntry => !!entry);
 };
 
 /**
@@ -669,6 +834,16 @@ const normalizeScopedRemoteDeviceListRow = (
     deviceId,
     deviceName,
     ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
+    appVersion:
+      typeof record.appVersion === 'string' && record.appVersion.trim().length > 0
+        ? record.appVersion.trim()
+        : undefined,
+    ...(normalizeRegisteredDevicePlatform(record.platform)
+      ? { platform: normalizeRegisteredDevicePlatform(record.platform) }
+      : {}),
+    ...(normalizeRegisteredDeviceSpecs(record.specs)
+      ? { specs: normalizeRegisteredDeviceSpecs(record.specs) }
+      : {}),
     tunnelUrl:
       typeof record.tunnelUrl === 'string' && record.tunnelUrl.trim().length > 0
         ? record.tunnelUrl.trim()
@@ -730,38 +905,42 @@ const HARDCODED_DEMO_AGENT_EMAIL_BOXES: AgentEmailBox[] = [
     emailAlias: 'lucas@aglit.ai',
   },
 ];
-const HARDCODED_DEMO_WINDOWS_VM_DEVICE_ID =
-  'vm-device:aglit.ai:10b23f2f_c1bc_450c_a744_dfaf96af7aa7';
 const HARDCODED_LOCALHOST_TUNNEL_URL = 'http://localhost:49218';
-const HARDCODED_COMPANY_VM_DEVICES = [
-  {
-    deviceId: HARDCODED_DEMO_MAC_DEVICE_ID,
-    deviceName: 'Demo Mac',
-    tailscaleHost: 'aglits-macbook-air.tailnet.ts.net',
-  },
-  {
-    deviceId: 'vm-device:aglit.ai:demo_linux',
-    deviceName: 'Demo Linux VM',
-    tailscaleHost: 'aglits-linux.tailnet.ts.net',
-  },
-  {
-    deviceId: HARDCODED_DEMO_WINDOWS_VM_DEVICE_ID,
-    deviceName: 'Demo Windows VM',
-    tailscaleHost: 'aglits-virtual-machine.local',
-  },
-] as const;
+const MANAGED_DEVICE_REGISTRY = normalizeManagedDeviceRegistry(managedDeviceRegistryRaw);
 
-const getHardcodedCompanyVmDevices = (env: Env) =>
+const getManagedDeviceRegistryHosts = (env: Env): ManagedHostRegistryEntry[] =>
   env.ENVIRONMENT !== 'production'
-    ? HARDCODED_COMPANY_VM_DEVICES.map(device =>
-        device.deviceId === HARDCODED_DEMO_MAC_DEVICE_ID
+    ? MANAGED_DEVICE_REGISTRY.map(host =>
+        host.platform === 'mac'
           ? {
-              ...device,
-              tailscaleHost: HARDCODED_LOCALHOST_TUNNEL_URL,
+              ...host,
+              endpoint: HARDCODED_LOCALHOST_TUNNEL_URL,
             }
-          : device
+          : host
       )
-    : HARDCODED_COMPANY_VM_DEVICES;
+    : MANAGED_DEVICE_REGISTRY;
+
+const getManagedDeviceRegistryVmEntries = (
+  env: Env
+): Array<
+  ManagedVmRegistryEntry & {
+    hostId: string;
+    hostDeviceName: string;
+    hostPlatform: 'mac' | 'win' | 'linux';
+    user: string;
+    endpoint: string;
+  }
+> =>
+  getManagedDeviceRegistryHosts(env).flatMap(host =>
+    host.vms.map(vm => ({
+      ...vm,
+      hostId: host.hostId,
+      hostDeviceName: host.deviceName,
+      hostPlatform: host.platform,
+      user: host.user,
+      endpoint: host.endpoint,
+    }))
+  );
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(
@@ -789,6 +968,9 @@ const upsertGlobalRemoteDevice = async (
     | 'deviceId'
     | 'deviceName'
     | 'agentEmailBoxes'
+    | 'appVersion'
+    | 'platform'
+    | 'specs'
     | 'tunnelUrl'
     | 'enabled'
     | 'registeredAt'
@@ -803,6 +985,8 @@ const upsertGlobalRemoteDevice = async (
   const normalizedDeviceId = device.deviceId.trim();
   const normalizedDeviceName = device.deviceName.trim();
   const agentEmailBoxes = normalizeAgentEmailBoxes(device.agentEmailBoxes);
+  const platform = normalizeRegisteredDevicePlatform(device.platform);
+  const specs = normalizeRegisteredDeviceSpecs(device.specs);
   const normalizedTunnel = normalizeTunnelOrigin(device.tunnelUrl, env);
   if (!normalizedDeviceId || !normalizedDeviceName || !normalizedTunnel.origin) {
     return;
@@ -814,6 +998,11 @@ const upsertGlobalRemoteDevice = async (
       deviceId: normalizedDeviceId,
       deviceName: normalizedDeviceName,
       ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
+      ...(typeof device.appVersion === 'string' && device.appVersion.trim().length > 0
+        ? { appVersion: device.appVersion.trim() }
+        : {}),
+      ...(platform ? { platform } : {}),
+      ...(specs ? { specs } : {}),
       tunnelUrl: normalizedTunnel.origin,
       enabled: device.enabled ?? true,
       registeredAt: device.registeredAt,
@@ -852,6 +1041,9 @@ const toPersonalDeviceRegistrationRow = (
     | 'deviceId'
     | 'deviceName'
     | 'agentEmailBoxes'
+    | 'appVersion'
+    | 'platform'
+    | 'specs'
     | 'enabled'
     | 'registeredAt'
     | 'lastSeen'
@@ -863,6 +1055,15 @@ const toPersonalDeviceRegistrationRow = (
   deviceName: device.deviceName,
   ...(normalizeAgentEmailBoxes(device.agentEmailBoxes)
     ? { agentEmailBoxes: normalizeAgentEmailBoxes(device.agentEmailBoxes) }
+    : {}),
+  ...(typeof device.appVersion === 'string' && device.appVersion.trim().length > 0
+    ? { appVersion: device.appVersion.trim() }
+    : {}),
+  ...(normalizeRegisteredDevicePlatform(device.platform)
+    ? { platform: normalizeRegisteredDevicePlatform(device.platform) }
+    : {}),
+  ...(normalizeRegisteredDeviceSpecs(device.specs)
+    ? { specs: normalizeRegisteredDeviceSpecs(device.specs) }
     : {}),
   enabled: device.enabled !== false,
   shared: false,
@@ -881,6 +1082,15 @@ const toScopedDeviceRegistrationRow = (
   deviceName: device.deviceName,
   ...(normalizeAgentEmailBoxes(device.agentEmailBoxes)
     ? { agentEmailBoxes: normalizeAgentEmailBoxes(device.agentEmailBoxes) }
+    : {}),
+  ...(typeof device.appVersion === 'string' && device.appVersion.trim().length > 0
+    ? { appVersion: device.appVersion.trim() }
+    : {}),
+  ...(normalizeRegisteredDevicePlatform(device.platform)
+    ? { platform: normalizeRegisteredDevicePlatform(device.platform) }
+    : {}),
+  ...(normalizeRegisteredDeviceSpecs(device.specs)
+    ? { specs: normalizeRegisteredDeviceSpecs(device.specs) }
     : {}),
   enabled: device.enabled !== false,
   shared: true,
@@ -3692,7 +3902,7 @@ const buildHardcodedCompanyVmRows = (
   companyId: string
 ): ScopedRemoteDeviceListRow[] => {
   const nowIso = new Date().toISOString();
-  return getHardcodedCompanyVmDevices(env).map(device => ({
+  return getManagedDeviceRegistryVmEntries(env).map(device => ({
     deviceId: device.deviceId,
     deviceName: device.deviceName,
     agentEmailBoxes: HARDCODED_DEMO_AGENT_EMAIL_BOXES,
@@ -3719,7 +3929,7 @@ const getHardcodedCompanyVmRowByDeviceId = (
   if (!aliasedDeviceId) {
     return null;
   }
-  const match = getHardcodedCompanyVmDevices(env).find(
+  const match = getManagedDeviceRegistryVmEntries(env).find(
     device => device.deviceId === aliasedDeviceId
   );
   if (!match) {
@@ -3787,6 +3997,9 @@ const upsertScopedRemoteDevice = async (
       | 'deviceId'
       | 'deviceName'
       | 'agentEmailBoxes'
+      | 'appVersion'
+      | 'platform'
+      | 'specs'
       | 'tunnelUrl'
       | 'enabled'
       | 'registeredAt'
@@ -3803,6 +4016,8 @@ const upsertScopedRemoteDevice = async (
   const normalizedDeviceId =
     typeof params.device.deviceId === 'string' ? params.device.deviceId.trim() : '';
   const agentEmailBoxes = normalizeAgentEmailBoxes(params.device.agentEmailBoxes);
+  const platform = normalizeRegisteredDevicePlatform(params.device.platform);
+  const specs = normalizeRegisteredDeviceSpecs(params.device.specs);
   if (!normalizedDeviceId) {
     return;
   }
@@ -3826,6 +4041,11 @@ const upsertScopedRemoteDevice = async (
       deviceId: normalizedDeviceId,
       deviceName: params.device.deviceName,
       ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
+      ...(typeof params.device.appVersion === 'string' && params.device.appVersion.trim().length > 0
+        ? { appVersion: params.device.appVersion.trim() }
+        : {}),
+      ...(platform ? { platform } : {}),
+      ...(specs ? { specs } : {}),
       tunnelUrl: params.device.tunnelUrl,
       enabled: true,
       registeredAt: params.device.registeredAt,
@@ -9547,7 +9767,16 @@ app.post('/me/devices', requireAuth, async c => {
       );
     }
 
-    const { deviceId, deviceName, agentEmailBoxes, tunnelUrl, enabled } = await c.req.json();
+    const {
+      deviceId,
+      deviceName,
+      agentEmailBoxes,
+      appVersion,
+      platform,
+      specs,
+      tunnelUrl,
+      enabled,
+    } = await c.req.json();
 
     if (!deviceId || typeof deviceId !== 'string') {
       return c.json(
@@ -9629,6 +9858,8 @@ app.post('/me/devices', requireAuth, async c => {
     const existingIndex = record.devices.findIndex(d => d.deviceId === deviceId);
     const now = new Date().toISOString();
     const normalizedAgentEmailBoxes = normalizeAgentEmailBoxes(agentEmailBoxes);
+    const normalizedPlatform = normalizeRegisteredDevicePlatform(platform);
+    const normalizedSpecs = normalizeRegisteredDeviceSpecs(specs);
 
     const newDevice: DeviceRegistration = {
       deviceId,
@@ -9642,6 +9873,22 @@ app.post('/me/devices', requireAuth, async c => {
                 record.devices[existingIndex].agentEmailBoxes
               ),
             }
+          : {}),
+      ...(normalizeDeviceAppVersion(appVersion)
+        ? { appVersion: normalizeDeviceAppVersion(appVersion) }
+        : existingIndex >= 0 && normalizeDeviceAppVersion(record.devices[existingIndex].appVersion)
+          ? { appVersion: normalizeDeviceAppVersion(record.devices[existingIndex].appVersion) }
+          : {}),
+      ...(normalizedPlatform
+        ? { platform: normalizedPlatform }
+        : existingIndex >= 0 &&
+            normalizeRegisteredDevicePlatform(record.devices[existingIndex].platform)
+          ? { platform: normalizeRegisteredDevicePlatform(record.devices[existingIndex].platform) }
+          : {}),
+      ...(normalizedSpecs
+        ? { specs: normalizedSpecs }
+        : existingIndex >= 0 && normalizeRegisteredDeviceSpecs(record.devices[existingIndex].specs)
+          ? { specs: normalizeRegisteredDeviceSpecs(record.devices[existingIndex].specs) }
           : {}),
       tunnelUrl: normalizedTunnel.origin,
       enabled: enabled ?? true,
@@ -9704,6 +9951,9 @@ const handleRegisterScopedRemoteDevice = async (c: WorkerContext) => {
       deviceId?: string;
       deviceName?: string;
       agentEmailBoxes?: AgentEmailBox[];
+      appVersion?: string;
+      platform?: RegisteredDevicePlatform;
+      specs?: RegisteredDeviceSpecs;
       tunnelUrl?: string;
       enabled?: boolean;
       scopeType?: 'company' | 'organization' | 'team';
@@ -9781,6 +10031,15 @@ const handleRegisterScopedRemoteDevice = async (c: WorkerContext) => {
         deviceName: body.deviceName.trim(),
         ...(normalizeAgentEmailBoxes(body.agentEmailBoxes)
           ? { agentEmailBoxes: normalizeAgentEmailBoxes(body.agentEmailBoxes) }
+          : {}),
+        ...(normalizeDeviceAppVersion(body.appVersion)
+          ? { appVersion: normalizeDeviceAppVersion(body.appVersion) }
+          : {}),
+        ...(normalizeRegisteredDevicePlatform(body.platform)
+          ? { platform: normalizeRegisteredDevicePlatform(body.platform) }
+          : {}),
+        ...(normalizeRegisteredDeviceSpecs(body.specs)
+          ? { specs: normalizeRegisteredDeviceSpecs(body.specs) }
           : {}),
         tunnelUrl: normalizedTunnel.origin,
         enabled: body.enabled ?? true,
@@ -9868,6 +10127,8 @@ app.get('/me/devices/scoped/scope', requireAuth, async c => {
       devices: devices.map(device => ({
         deviceId: device.deviceId,
         deviceName: device.deviceName,
+        platform: device.platform,
+        specs: device.specs,
         enabled: device.enabled !== false,
         registeredAt: device.registeredAt,
         lastUpdated: device.lastUpdated,
@@ -10426,6 +10687,8 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: string;
         deviceName: string;
         agentEmailBoxes?: AgentEmailBox[];
+        platform?: RegisteredDevicePlatform;
+        specs?: RegisteredDeviceSpecs;
         enabled: boolean;
         shared: boolean;
         registeredAt?: string;
@@ -10439,6 +10702,8 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: device.deviceId,
         deviceName: device.deviceName,
         agentEmailBoxes: normalizeAgentEmailBoxes(device.agentEmailBoxes),
+        platform: normalizeRegisteredDevicePlatform(device.platform),
+        specs: normalizeRegisteredDeviceSpecs(device.specs),
         enabled: device.enabled,
         shared: false,
         registeredAt: device.registeredAt,
@@ -10455,6 +10720,8 @@ app.get('/me/devices', requireAuth, async c => {
           deviceName: device.deviceName || existing.deviceName,
           agentEmailBoxes:
             normalizeAgentEmailBoxes(device.agentEmailBoxes) ?? existing.agentEmailBoxes,
+          platform: normalizeRegisteredDevicePlatform(device.platform) ?? existing.platform,
+          specs: normalizeRegisteredDeviceSpecs(device.specs) ?? existing.specs,
           enabled: existing.enabled || device.enabled !== false,
           shared: true,
           registeredAt: existing.registeredAt || device.registeredAt,
@@ -10473,6 +10740,8 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: device.deviceId,
         deviceName: device.deviceName,
         agentEmailBoxes: normalizeAgentEmailBoxes(device.agentEmailBoxes),
+        platform: normalizeRegisteredDevicePlatform(device.platform),
+        specs: normalizeRegisteredDeviceSpecs(device.specs),
         enabled: device.enabled !== false,
         shared: true,
         registeredAt: device.registeredAt,
@@ -10491,6 +10760,8 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: d.deviceId,
         deviceName: d.deviceName,
         agentEmailBoxes: d.agentEmailBoxes,
+        platform: d.platform,
+        specs: d.specs,
         enabled: d.enabled,
         shared: d.shared,
         registeredAt: d.registeredAt,
@@ -10503,6 +10774,8 @@ app.get('/me/devices', requireAuth, async c => {
         deviceId: registration.deviceId,
         deviceName: registration.deviceName,
         agentEmailBoxes: registration.agentEmailBoxes,
+        platform: registration.platform,
+        specs: registration.specs,
         enabled: registration.enabled,
         shared: registration.shared,
         registeredAt: registration.registeredAt,

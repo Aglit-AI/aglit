@@ -83,7 +83,11 @@ describe('Public API worker security and CORS', () => {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: ' Demo.User@Example.COM ' }),
+        body: JSON.stringify({
+          email: ' Demo.User@Example.COM ',
+          maxAnnualCommitUsd: 25000,
+          computerCount: 50,
+        }),
       },
       env
     );
@@ -99,11 +103,15 @@ describe('Public API worker security and CORS', () => {
       requestCount: number;
       firstRequestedAt: string;
       lastRequestedAt: string;
+      maxAnnualCommitUsd?: number;
+      computerCount?: number;
     } | null;
     expect(record?.email).toBe('demo.user@example.com');
     expect(record?.requestCount).toBe(1);
     expect(record?.firstRequestedAt).toBeTruthy();
     expect(record?.lastRequestedAt).toBeTruthy();
+    expect(record?.maxAnnualCommitUsd).toBe(25000);
+    expect(record?.computerCount).toBe(50);
   });
 
   it('rejects invalid demo request emails', async () => {
@@ -120,6 +128,26 @@ describe('Public API worker security and CORS', () => {
     expect(response.status).toBe(400);
     const payload = (await response.json()) as { message: string };
     expect(payload.message).toContain('valid email');
+  });
+
+  it('rejects invalid demo request qualifiers', async () => {
+    const response = await app.request(
+      '/api/demo-requests',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'demo.user@example.com',
+          maxAnnualCommitUsd: 0,
+          computerCount: 'abc',
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(400);
+    const payload = (await response.json()) as { message: string };
+    expect(payload.message).toContain('maxAnnualCommitUsd');
   });
 
   it('does not expose a public email send route', async () => {

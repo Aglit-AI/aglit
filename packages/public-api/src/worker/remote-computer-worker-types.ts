@@ -4,10 +4,25 @@ export type AgentEmailBox = {
   emailAlias?: string;
 };
 
+export type RegisteredDevicePlatform = 'mac' | 'win' | 'linux';
+
+export type RegisteredDeviceSpecs = {
+  architecture?: string;
+  osVersion?: string;
+  cpuModel?: string;
+  cpuCores?: number;
+  memoryGb?: number;
+  storageGb?: number;
+  isVirtualMachine?: boolean;
+};
+
 export type DeviceRegistration = {
   deviceId: string;
   deviceName: string;
   agentEmailBoxes?: AgentEmailBox[];
+  appVersion?: string;
+  platform?: RegisteredDevicePlatform;
+  specs?: RegisteredDeviceSpecs;
   tunnelUrl: string;
   enabled: boolean;
   registeredAt: string;
@@ -27,6 +42,9 @@ export type ScopedRemoteDeviceListRowLike = {
   deviceId: string;
   deviceName: string;
   agentEmailBoxes?: AgentEmailBox[];
+  appVersion?: string;
+  platform?: RegisteredDevicePlatform;
+  specs?: RegisteredDeviceSpecs;
   enabled?: boolean;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;

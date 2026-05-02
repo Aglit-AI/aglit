@@ -14,7 +14,7 @@ import productToolsScreenshot from '../assets/product-tools.png';
 import productWebhooksTasksScreenshot from '../assets/product-webhooks-tasks.png';
 import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
-import { Apple, Sparkles, Windows } from '../components/icons';
+import { Sparkles } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
   consumeOAuthState,
@@ -37,13 +37,7 @@ import {
   normalizeSpoofEmail,
   setStoredWebSpoofState,
 } from '../lib/spoofing';
-import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
-import {
-  type DesktopPlatform,
-  findReleaseAsset,
-  getDesktopReleaseTarget,
-  getDesktopReleaseTargetFor,
-} from '../utils/desktopRelease';
+import { trackEvent } from '../utils/analytics';
 import {
   extractPostLoginRedirectFromSearch,
   hasOAuthCallbackParams,
@@ -68,17 +62,15 @@ const HERO_BENEFIT_KEYS = [
   'webApp.marketing.heroBenefits.dataControl',
 ] as const;
 const HERO_PROOF_POINT_KEYS = [
-  'webApp.marketing.heroProofPoints.freeForPersonalUse',
-  'webApp.marketing.heroProofPoints.noCreditCardRequired',
-  'webApp.marketing.heroProofPoints.localFirstControl',
+  'webApp.marketing.heroProofPoints.custodialManagedDevices',
+  'webApp.marketing.heroProofPoints.secureApprovedAccess',
+  'webApp.marketing.heroProofPoints.deviceRetrievalFee',
 ] as const;
-const HERO_DESKTOP_PLATFORMS = ['mac', 'win'] as const;
 const LOCAL_SPOOF_VANITY_LABELS: Record<string, string> = {
   'anthropic.ai': 'anthropic',
   'anthropic.com': 'anthropic',
   'meridian.ai': 'meridianai',
 };
-type HeroDesktopPlatform = (typeof HERO_DESKTOP_PLATFORMS)[number];
 type DemoModalMode = 'login' | 'ineligible' | 'request';
 type TryDemoEligibilityState = 'idle' | 'checking' | 'eligible' | 'ineligible';
 type TryDemoEmailStep = 'idle' | 'code-sent';
@@ -770,6 +762,9 @@ function MarketingHomePage() {
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
   const [demoModalMode, setDemoModalMode] = useState<DemoModalMode>('login');
   const [demoEmail, setDemoEmail] = useState('');
+  const [demoBudgetInput, setDemoBudgetInput] = useState('');
+  const [demoComputerCountInput, setDemoComputerCountInput] = useState('');
+  const [demoRequestRequiresQualification, setDemoRequestRequiresQualification] = useState(false);
   const [isDemoRequestSubmitting, setIsDemoRequestSubmitting] = useState(false);
   const [demoRequestError, setDemoRequestError] = useState<string | null>(null);
   const [demoRequestSuccess, setDemoRequestSuccess] = useState<string | null>(null);
@@ -1800,54 +1795,6 @@ function MarketingHomePage() {
     }
   }, [checkAuth, user?.email]);
 
-  const handleDownloadFor = useCallback(async (platform: DesktopPlatform) => {
-    trackEvent('download_click', {
-      platform,
-      surface: 'marketing_hero',
-      asset_type: 'desktop_app',
-    });
-
-    const { releaseApiUrl, releasePageUrl, assetExtensions } = getDesktopReleaseTargetFor(platform);
-    try {
-      const response = await fetch(releaseApiUrl);
-      const release = await response.json();
-      const asset = findReleaseAsset(release, assetExtensions);
-
-      if (asset?.browser_download_url) {
-        const trackedUrl = buildTrackedExternalUrl(asset.browser_download_url, {
-          campaign: 'desktop_download',
-          content: `marketing_hero_${platform}`,
-        });
-        trackLinkClick('download_navigate', trackedUrl, {
-          platform,
-          source: 'github_release_asset',
-        });
-        window.location.href = trackedUrl;
-      } else {
-        const trackedUrl = buildTrackedExternalUrl(releasePageUrl, {
-          campaign: 'desktop_download',
-          content: `marketing_fallback_${platform}`,
-        });
-        trackLinkClick('download_navigate', trackedUrl, {
-          platform,
-          source: 'release_page_fallback',
-        });
-        window.open(trackedUrl, '_blank', 'noopener');
-      }
-    } catch (error) {
-      console.error('Error fetching desktop release:', error);
-      const trackedUrl = buildTrackedExternalUrl(releasePageUrl, {
-        campaign: 'desktop_download',
-        content: `marketing_error_fallback_${platform}`,
-      });
-      trackLinkClick('download_navigate', trackedUrl, {
-        platform,
-        source: 'release_page_error_fallback',
-      });
-      window.open(trackedUrl, '_blank', 'noopener');
-    }
-  }, []);
-
   const closeDemoModal = useCallback(() => {
     if (isDemoRequestSubmitting) {
       return;
@@ -1862,6 +1809,9 @@ function MarketingHomePage() {
     setTryDemoEmailCode('');
     setTryDemoEmailError(null);
     setTryDemoEmailSuccess(null);
+    setDemoBudgetInput('');
+    setDemoComputerCountInput('');
+    setDemoRequestRequiresQualification(false);
   }, [isDemoRequestSubmitting]);
 
   const openTryDemoModal = useCallback(() => {
@@ -1895,6 +1845,9 @@ function MarketingHomePage() {
       setDemoModalMode('login');
       setDemoRequestError(null);
       setDemoRequestSuccess(null);
+      setDemoBudgetInput('');
+      setDemoComputerCountInput('');
+      setDemoRequestRequiresQualification(false);
       setTryDemoEligibilityState('idle');
       setTryDemoEmailStep('idle');
       setTryDemoEmailCode('');
@@ -1915,6 +1868,7 @@ function MarketingHomePage() {
       surface: 'marketing_try_demo_ineligible',
     });
     setDemoModalMode('request');
+    setDemoRequestRequiresQualification(true);
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
     setTryDemoEligibilityState('idle');
@@ -1935,12 +1889,42 @@ function MarketingHomePage() {
         return;
       }
 
+      const normalizedBudget = demoBudgetInput.trim();
+      const normalizedComputerCount = demoComputerCountInput.trim();
+      const parsedBudget =
+        normalizedBudget.length > 0 ? Number.parseInt(normalizedBudget, 10) : Number.NaN;
+      const parsedComputerCount =
+        normalizedComputerCount.length > 0
+          ? Number.parseInt(normalizedComputerCount, 10)
+          : Number.NaN;
+
+      if (demoRequestRequiresQualification) {
+        if (!Number.isInteger(parsedBudget) || parsedBudget <= 0) {
+          setDemoRequestError('Please enter the maximum annual commitment in USD.');
+          setDemoRequestSuccess(null);
+          return;
+        }
+        if (!Number.isInteger(parsedComputerCount) || parsedComputerCount <= 0) {
+          setDemoRequestError('Please enter how many computers you want managed.');
+          setDemoRequestSuccess(null);
+          return;
+        }
+      }
+
       setIsDemoRequestSubmitting(true);
       setDemoRequestError(null);
       setDemoRequestSuccess(null);
 
       try {
-        await webPublicApiClient.invoke('/demo-requests', { email: normalizedEmail });
+        await webPublicApiClient.invoke('/demo-requests', {
+          email: normalizedEmail,
+          ...(Number.isInteger(parsedBudget) && parsedBudget > 0
+            ? { maxAnnualCommitUsd: parsedBudget }
+            : {}),
+          ...(Number.isInteger(parsedComputerCount) && parsedComputerCount > 0
+            ? { computerCount: parsedComputerCount }
+            : {}),
+        });
 
         trackEvent('request_demo_submit', {
           surface: 'marketing_nav',
@@ -1958,7 +1942,7 @@ function MarketingHomePage() {
         setIsDemoRequestSubmitting(false);
       }
     },
-    [demoEmail]
+    [demoBudgetInput, demoComputerCountInput, demoEmail, demoRequestRequiresQualification]
   );
 
   const syncPublicApiSession = useCallback(async (payload: SessionTransferPayload) => {
@@ -2118,11 +2102,6 @@ function MarketingHomePage() {
   }, [checkAuth, demoEmail, navigateToWorkspace, syncPublicApiSession, tryDemoEmailCode]);
 
   const activeSlide = SHOWCASE_SLIDES[activeSlideIndex];
-  const detectedDesktopPlatform = getDesktopReleaseTarget().platform;
-  const primaryDesktopPlatform: HeroDesktopPlatform =
-    detectedDesktopPlatform === 'win' ? 'win' : 'mac';
-  const orderedDesktopPlatforms: HeroDesktopPlatform[] =
-    primaryDesktopPlatform === 'win' ? ['win', 'mac'] : ['mac', 'win'];
   const tryDemoButtonLabel =
     typeof user?.plan === 'string' && user.plan.trim().length > 0
       ? 'Remote Access Portal'
@@ -2290,34 +2269,6 @@ function MarketingHomePage() {
             </button>
           ) : (
             <div className="flex flex-col items-center gap-4">
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                {orderedDesktopPlatforms.map(platform => {
-                  const isPrimary = platform === primaryDesktopPlatform;
-                  const Icon = platform === 'mac' ? Apple : Windows;
-                  const label =
-                    platform === 'mac'
-                      ? t('webApp.marketing.hero.downloadMac')
-                      : t('webApp.marketing.hero.downloadWindows');
-
-                  return (
-                    <button
-                      key={platform}
-                      type="button"
-                      onClick={() => handleDownloadFor(platform)}
-                      data-analytics-skip="true"
-                      className={
-                        isPrimary
-                          ? 'shine-button animate-glow-pulse inline-flex h-12 items-center gap-2 rounded-xl border border-cyan-200/80 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 px-7 text-sm font-semibold text-white shadow-[0_0_40px_rgba(6,182,212,0.4)] transition-all hover:-translate-y-0.5 hover:shadow-[0_0_60px_rgba(6,182,212,0.6)]'
-                          : 'inline-flex h-12 items-center gap-2 rounded-xl border border-slate-600/70 bg-slate-800/60 px-7 text-sm font-semibold text-slate-200 backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-slate-400/70 hover:bg-slate-700/70 hover:text-white'
-                      }
-                    >
-                      <Icon className="h-4 w-4" />
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-
               {/* Proof points */}
               <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-slate-500">
                 {HERO_PROOF_POINT_KEYS.map((proofPointKey, index) => (
@@ -2869,6 +2820,51 @@ function MarketingHomePage() {
                   placeholder="allen@aglit.ai"
                   required
                 />
+
+                {demoRequestRequiresQualification && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="demo-request-budget"
+                        className="block text-xs font-medium text-slate-300"
+                      >
+                        Max annual commitment (USD)
+                      </label>
+                      <input
+                        id="demo-request-budget"
+                        type="number"
+                        min="1"
+                        inputMode="numeric"
+                        value={demoBudgetInput}
+                        onChange={event => setDemoBudgetInput(event.target.value)}
+                        disabled={isDemoRequestSubmitting}
+                        className="mt-1 w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                        placeholder="25000"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="demo-request-computers"
+                        className="block text-xs font-medium text-slate-300"
+                      >
+                        Number of computers
+                      </label>
+                      <input
+                        id="demo-request-computers"
+                        type="number"
+                        min="1"
+                        inputMode="numeric"
+                        value={demoComputerCountInput}
+                        onChange={event => setDemoComputerCountInput(event.target.value)}
+                        disabled={isDemoRequestSubmitting}
+                        className="mt-1 w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                        placeholder="50"
+                        required
+                      />
+                    </div>
+                  </>
+                )}
 
                 {demoRequestError && <p className="text-sm text-rose-300">{demoRequestError}</p>}
                 {demoRequestSuccess && (
