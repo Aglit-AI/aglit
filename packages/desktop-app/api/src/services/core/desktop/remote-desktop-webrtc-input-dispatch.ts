@@ -7,8 +7,31 @@ import { container } from 'tsyringe';
 
 import { BrowserService } from '../browser/browser-automation-service.js';
 import { DesktopService } from '../desktop-automation-service.js';
+import { PathManager } from '../../../utils/path-manager.js';
 
 const execFileAsync = promisify(execFile);
+const userActionWriteQueues = new Map<string, Promise<void>>();
+const pendingUserActionBatches = new Map<
+  string,
+  {
+    sessionId: string;
+    agentId: string;
+    entries: PersistedWebRtcUserAction[];
+    timer: NodeJS.Timeout | null;
+  }
+>();
+const USER_ACTION_FLUSH_DEBOUNCE_MS = 1500;
+const USER_ACTION_MAX_BUFFERED_ENTRIES = 12;
+
+type PersistedWebRtcUserAction = {
+  timestamp: string;
+  timestampMs: number;
+  source: 'webrtc';
+  type: string;
+  transport: 'direct-desktop' | 'standard';
+  target: WebRtcInputTarget;
+  details?: Record<string, unknown>;
+};
 
 export type WebRtcInputTarget = {
   streamType: 'desktop' | 'app' | 'browser';
@@ -72,6 +95,240 @@ export type WebRtcInputMessage =
 const getDesktopService = () => container.resolve(DesktopService);
 const getBrowserService = () => container.resolve(BrowserService);
 let lastDesktopWebRtcPermissionRequestAt = 0;
+
+const enqueueUserActionWrite = (filePath: string, writer: () => Promise<void>): Promise<void> => {
+  const previous = userActionWriteQueues.get(filePath) ?? Promise.resolve();
+  const next = previous
+    .catch(() => {
+      // Keep queue progressing after prior failures.
+    })
+    .then(writer);
+
+  userActionWriteQueues.set(filePath, next);
+  return next.finally(() => {
+    if (userActionWriteQueues.get(filePath) === next) {
+      userActionWriteQueues.delete(filePath);
+    }
+  });
+};
+
+const shouldPersistWebRtcUserAction = (message: WebRtcInputMessage): boolean =>
+  message.type !== 'move';
+
+const buildPersistedWebRtcUserAction = (
+  message: WebRtcInputMessage,
+  options: { directDesktop: boolean }
+): PersistedWebRtcUserAction => {
+  const timestampMs = Date.now();
+  const transport: PersistedWebRtcUserAction['transport'] = options.directDesktop
+    ? 'direct-desktop'
+    : 'standard';
+  const base: Omit<PersistedWebRtcUserAction, 'details'> = {
+    timestamp: new Date(timestampMs).toISOString(),
+    timestampMs,
+    source: 'webrtc' as const,
+    type: message.type,
+    transport,
+    target: message.target,
+  };
+
+  switch (message.type) {
+    case 'focus':
+      return base;
+    case 'click':
+      return {
+        ...base,
+        details: {
+          x: Math.round(message.x),
+          y: Math.round(message.y),
+          clickType: message.clickType ?? 'left',
+        },
+      };
+    case 'drag':
+      return {
+        ...base,
+        details: {
+          fromX: Math.round(message.fromX),
+          fromY: Math.round(message.fromY),
+          toX: Math.round(message.toX),
+          toY: Math.round(message.toY),
+        },
+      };
+    case 'scroll':
+      return {
+        ...base,
+        details: {
+          ...(typeof message.deltaX === 'number' ? { deltaX: message.deltaX } : {}),
+          ...(typeof message.deltaY === 'number' ? { deltaY: message.deltaY } : {}),
+          ...(typeof message.x === 'number' ? { x: Math.round(message.x) } : {}),
+          ...(typeof message.y === 'number' ? { y: Math.round(message.y) } : {}),
+        },
+      };
+    case 'type':
+      return {
+        ...base,
+        details: {
+          text: message.text,
+          textLength: message.text.length,
+        },
+      };
+    case 'key':
+      return {
+        ...base,
+        details: {
+          key: message.key,
+          ...(message.modifiers ? { modifiers: message.modifiers } : {}),
+        },
+      };
+    case 'move':
+      return {
+        ...base,
+        details: {
+          x: Math.round(message.x),
+          y: Math.round(message.y),
+        },
+      };
+  }
+};
+
+const flushQueuedWebRtcUserActions = async (userActionsPath: string): Promise<void> => {
+  const batch = pendingUserActionBatches.get(userActionsPath);
+  if (!batch || batch.entries.length === 0) {
+    if (batch && !batch.timer) {
+      pendingUserActionBatches.delete(userActionsPath);
+    }
+    return;
+  }
+
+  const sessionPath = path.dirname(userActionsPath);
+  const entries = batch.entries.splice(0, batch.entries.length);
+  if (batch.timer) {
+    clearTimeout(batch.timer);
+    batch.timer = null;
+  }
+
+  await enqueueUserActionWrite(userActionsPath, async () => {
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+
+    let parsed: Record<string, unknown> = {};
+    if (fs.existsSync(userActionsPath)) {
+      try {
+        parsed = JSON.parse(await fs.promises.readFile(userActionsPath, 'utf8'));
+      } catch (error) {
+        console.warn(
+          '[remote-desktop-webrtc-input] Failed to parse existing user-actions.json, resetting file',
+          { sessionId: batch.sessionId, agentId: batch.agentId, error }
+        );
+      }
+    }
+
+    const actions = Array.isArray(parsed.actions) ? [...parsed.actions, ...entries] : entries;
+    const payload = {
+      sessionId: batch.sessionId,
+      agentId: batch.agentId,
+      timestamp:
+        typeof parsed.timestamp === 'string' && parsed.timestamp.trim().length > 0
+          ? parsed.timestamp
+          : new Date().toISOString(),
+      actions,
+    };
+
+    const tempPath = `${userActionsPath}.${process.pid}.${Date.now()}.tmp`;
+    const serialized = JSON.stringify(payload, null, 2);
+    await fs.promises.writeFile(tempPath, serialized, 'utf8');
+    try {
+      await fs.promises.rename(tempPath, userActionsPath);
+    } catch {
+      await fs.promises.writeFile(userActionsPath, serialized, 'utf8');
+    } finally {
+      await fs.promises.rm(tempPath, { force: true }).catch(() => {
+        // Ignore cleanup errors.
+      });
+    }
+  });
+
+  const nextBatch = pendingUserActionBatches.get(userActionsPath);
+  if (nextBatch && nextBatch.entries.length === 0 && !nextBatch.timer) {
+    pendingUserActionBatches.delete(userActionsPath);
+  }
+};
+
+const queueWebRtcUserAction = (
+  agentId: string | null | undefined,
+  sessionId: string,
+  message: WebRtcInputMessage,
+  options: { directDesktop: boolean }
+): void => {
+  const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
+  if (!normalizedAgentId || !shouldPersistWebRtcUserAction(message)) {
+    return;
+  }
+
+  const sessionPath = path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    normalizedAgentId,
+    'sessions',
+    sessionId
+  );
+  const userActionsPath = path.join(sessionPath, 'user-actions.json');
+  const entry = buildPersistedWebRtcUserAction(message, options);
+
+  const batch = pendingUserActionBatches.get(userActionsPath) ?? {
+    sessionId,
+    agentId: normalizedAgentId,
+    entries: [],
+    timer: null,
+  };
+  batch.entries.push(entry);
+  pendingUserActionBatches.set(userActionsPath, batch);
+
+  if (batch.entries.length >= USER_ACTION_MAX_BUFFERED_ENTRIES) {
+    if (batch.timer) {
+      clearTimeout(batch.timer);
+      batch.timer = null;
+    }
+    void flushQueuedWebRtcUserActions(userActionsPath).catch(error => {
+      console.warn('[remote-desktop-webrtc-input] Failed to flush buffered user actions', {
+        sessionId,
+        agentId: normalizedAgentId,
+        error,
+      });
+    });
+    return;
+  }
+
+  if (!batch.timer) {
+    batch.timer = setTimeout(() => {
+      batch.timer = null;
+      void flushQueuedWebRtcUserActions(userActionsPath).catch(error => {
+        console.warn('[remote-desktop-webrtc-input] Failed to flush buffered user actions', {
+          sessionId,
+          agentId: normalizedAgentId,
+          error,
+        });
+      });
+    }, USER_ACTION_FLUSH_DEBOUNCE_MS);
+  }
+};
+
+const persistWebRtcUserActionBestEffort = (
+  agentId: string | null | undefined,
+  sessionId: string,
+  message: WebRtcInputMessage,
+  options: { directDesktop: boolean }
+): void => {
+  try {
+    queueWebRtcUserAction(agentId, sessionId, message, options);
+  } catch (error) {
+    console.warn('[remote-desktop-webrtc-input] Failed to persist user action', {
+      sessionId,
+      agentId,
+      messageType: message.type,
+      error,
+    });
+  }
+};
 
 const getBundledRuntimeNodePath = (): string | null => {
   if (process.platform !== 'darwin') {
@@ -391,6 +648,9 @@ export const dispatchWebRtcInput = async (
   message: WebRtcInputMessage
 ): Promise<void> => {
   if (message.type !== 'focus' && (await tryDispatchDirectDesktopWebRtcInput(sessionId, message))) {
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: true,
+    });
     return;
   }
 
@@ -416,6 +676,9 @@ export const dispatchWebRtcInput = async (
       if (!switchResult.success) {
         throw new Error('Failed to focus browser target for WebRTC input');
       }
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
       return;
     }
 
@@ -433,6 +696,9 @@ export const dispatchWebRtcInput = async (
           ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
         }
       );
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
       return;
     }
     if (message.type === 'drag') {
@@ -448,6 +714,9 @@ export const dispatchWebRtcInput = async (
       );
       await browserService.mouseMove(sessionId, Math.round(message.toX), Math.round(message.toY));
       await browserService.mouseUp(sessionId, Math.round(message.toX), Math.round(message.toY));
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
       return;
     }
     if (message.type === 'scroll') {
@@ -463,12 +732,18 @@ export const dispatchWebRtcInput = async (
           ...(typeof message.y === 'number' ? { y: Math.round(message.y) } : {}),
         }
       );
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
       return;
     }
     if (message.type === 'type') {
       await browserService.typeWithSpecialKeys(sessionId, message.text, {
         ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
       } as any);
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
       return;
     }
     if (message.type === 'key') {
@@ -476,6 +751,9 @@ export const dispatchWebRtcInput = async (
         specialKeys: [mapBrowserKey(message.key)],
         ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
       } as any);
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
     }
     return;
   }
@@ -495,6 +773,9 @@ export const dispatchWebRtcInput = async (
     if (target.windowId !== null) {
       await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
     }
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
+    });
     return;
   }
 
@@ -519,6 +800,9 @@ export const dispatchWebRtcInput = async (
       resolvedPoint: point,
     });
     await desktopService.click(point.x, point.y, message.clickType ?? 'left');
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
+    });
     return;
   }
 
@@ -544,6 +828,9 @@ export const dispatchWebRtcInput = async (
       resolvedEndPoint: endPoint,
     });
     await desktopService.drag(startPoint.x, startPoint.y, endPoint.x, endPoint.y);
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
+    });
     return;
   }
 
@@ -577,6 +864,9 @@ export const dispatchWebRtcInput = async (
           action: 'press',
         });
       }
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
       return;
     }
     await desktopService.scroll(
@@ -589,6 +879,9 @@ export const dispatchWebRtcInput = async (
           ? 'right'
           : 'left'
     );
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
+    });
     return;
   }
 
@@ -599,6 +892,9 @@ export const dispatchWebRtcInput = async (
 
   if (message.type === 'type') {
     await desktopService.type(message.text);
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
+    });
     return;
   }
 
@@ -607,6 +903,9 @@ export const dispatchWebRtcInput = async (
       keys: [message.key.trim().toLowerCase()],
       action: 'press',
       modifiers: message.modifiers,
+    });
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
     });
   }
 };
