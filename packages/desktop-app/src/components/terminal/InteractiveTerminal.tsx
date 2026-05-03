@@ -199,7 +199,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             chunkRevision={terminalState.lastChunkRevision}
             className={inline && !showWrapper ? 'h-full flex-grow' : inline ? 'h-full' : undefined}
             interactive={!disableInput}
-            showHeader
+            showHeader={showWrapper || showControls}
             title={title}
             onInput={terminalState.sendInput}
             onResize={terminalState.resize}

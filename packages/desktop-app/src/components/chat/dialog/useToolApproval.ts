@@ -96,7 +96,9 @@ export const isStalePendingApprovalError = (value: unknown): boolean => {
   return (
     normalized.includes('already resolved') ||
     normalized.includes('not found in pending approvals') ||
-    normalized.includes('no pending tool approvals')
+    normalized.includes('no pending tool approvals') ||
+    normalized.includes('pending approval not found') ||
+    normalized.includes('no pending approval remains')
   );
 };
 

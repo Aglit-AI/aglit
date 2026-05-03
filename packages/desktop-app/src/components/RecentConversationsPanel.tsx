@@ -765,7 +765,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const isSharedRemoteWorkspaceContext = React.useMemo(() => {
     return Boolean(getRemoteRuntime().workspaceId);
   }, []);
-  const disableRemoteWorkspacePreviewAssets = isSharedRemoteWorkspaceContext;
   const [remoteAuthApiKeyFilterInput] = React.useState('');
   const [remoteAuthUserEmailFilterInput] = React.useState('');
   const remoteAuthApiKeyFilter = React.useMemo(() => {
@@ -1190,10 +1189,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const previewFrameSrcBySessionId = React.useMemo(() => {
     const result = new Map<string, string>();
 
-    if (disableRemoteWorkspacePreviewAssets) {
-      return result;
-    }
-
     for (const entry of displaySummaries) {
       const summaryContext =
         entry.summary.sessionContext && typeof entry.summary.sessionContext === 'object'
@@ -1223,7 +1218,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     return result;
-  }, [conversations, disableRemoteWorkspacePreviewAssets, displaySummaries]);
+  }, [conversations, displaySummaries]);
   const markPreviewFrameAsFailed = React.useCallback((sessionId: string, src: string) => {
     setFailedPreviewFrameSrcBySessionId(previous => {
       if (previous[sessionId] === src) {

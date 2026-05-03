@@ -15,6 +15,7 @@ import {
 type TerminalMirroringDialogProps = {
   isOpen: boolean;
   isPublicLayout: boolean;
+  embedded?: boolean;
   targetSessionId: string | null;
   ensureSessionId?: () => Promise<string | null>;
   agentId: string | null;
@@ -30,6 +31,7 @@ type TerminalMirroringDialogProps = {
 export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   isOpen,
   isPublicLayout,
+  embedded = false,
   targetSessionId,
   ensureSessionId,
   agentId,
@@ -131,6 +133,26 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
 
   if (!isOpen || !isPublicLayout) {
     return null;
+  }
+
+  if (embedded) {
+    return (
+      <div className="h-full min-h-0 w-full overflow-hidden bg-slate-950">
+        <div className="h-full min-h-0">
+          <InteractiveTerminal
+            key={`remote-terminal-${terminalLaunchKey}`}
+            launchTerminal={launchTerminal}
+            autoLaunch
+            title={dialogTitle}
+            onStatusChange={handleTerminalStatusChange}
+            inline
+            showControls={false}
+            showWrapper={false}
+            metadata={{ surface: 'remote-chat', userInitiated: true }}
+          />
+        </div>
+      </div>
+    );
   }
 
   return (

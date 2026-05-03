@@ -641,7 +641,9 @@ function FormattedToolRequestAndResponseComponent({
   const previewStreamId = hideStreamPreview
     ? null
     : (previewResolution?.streamId ?? previewStream?.streamId ?? null);
-  const previewStreamSessionId = hideStreamPreview ? null : (previewStream?.sessionId ?? null);
+  const previewStreamSessionId = hideStreamPreview
+    ? null
+    : (previewStream?.sessionId ?? executionSessionId ?? null);
   const isBrowserToolPreview = normalizedToolId.startsWith('p1_browser');
   const previewWebsiteName = useMemo(() => {
     const displayName = toTrimmedString(previewMeta?.displayName);

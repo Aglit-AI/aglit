@@ -49,6 +49,8 @@ interface PlanOption {
   gradient: string;
 }
 
+const SUBSCRIPTION_UI_ENABLED = false;
+
 export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   currentTier,
   currentPlan,
@@ -77,6 +79,10 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     () => (visiblePlanIds && visiblePlanIds.length > 0 ? new Set(visiblePlanIds) : null),
     [visiblePlanIds]
   );
+
+  if (!SUBSCRIPTION_UI_ENABLED) {
+    return null;
+  }
 
   const formatPlanName = useCallback(
     (planCode?: string | null): string => {
@@ -526,14 +532,6 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       zIndex={100120}
     >
       <div className="flex flex-col">
-        <div className="mb-3 shrink-0">
-          <p className="text-xs text-blue-100/70 sm:text-sm">
-            {isEnterpriseProUser
-              ? t('common.plans.dialog.allocateEnterpriseSeats')
-              : t('common.plans.dialog.chooseBestPlan')}
-          </p>
-        </div>
-
         {isEnterpriseProUser ? (
           <>
             <div className="space-y-6">

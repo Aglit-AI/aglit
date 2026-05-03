@@ -60,6 +60,26 @@ const SCROLL_THRESHOLD_PX = 160;
 const ROOT_AGENT_ID = 'root-agent';
 const DEVICE_SETUP_REQUIRED = 'device_setup_required';
 
+const resolveRemotePreviewFrameSrc = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/remote-access/')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/session-assets/')) {
+    return `/remote-access/user/api${trimmed}`;
+  }
+  return trimmed;
+};
+
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
   if (!text) return text;
@@ -99,6 +119,9 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   const [totalCount, setTotalCount] = useState(0);
   const [requestedLimit, setRequestedLimit] = useState(CHATS_PAGE_SIZE);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [failedPreviewFrameBySessionId, setFailedPreviewFrameBySessionId] = useState<
+    Record<string, string>
+  >({});
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fetchInFlightRef = useRef(false);
 
@@ -319,6 +342,57 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       };
     });
   }, [conversations, activeSessions]);
+
+  const previewFrameSrcBySessionId = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const conversation of conversations) {
+      const sessionContext =
+        conversation.sessionContext && typeof conversation.sessionContext === 'object'
+          ? (conversation.sessionContext as Record<string, unknown>)
+          : null;
+      const previewFramePath =
+        typeof sessionContext?.recentPreviewFramePath === 'string' &&
+        sessionContext.recentPreviewFramePath.trim().length > 0
+          ? sessionContext.recentPreviewFramePath.trim()
+          : null;
+      const previewFrameSrc = resolveRemotePreviewFrameSrc(previewFramePath);
+      if (previewFrameSrc) {
+        result.set(conversation.id, previewFrameSrc);
+      }
+    }
+    return result;
+  }, [conversations]);
+
+  useEffect(() => {
+    setFailedPreviewFrameBySessionId(previous => {
+      const entries = Object.entries(previous);
+      if (entries.length === 0) {
+        return previous;
+      }
+      let changed = false;
+      const next: Record<string, string> = {};
+      for (const [sessionId, failedSrc] of entries) {
+        const currentSrc = previewFrameSrcBySessionId.get(sessionId);
+        if (currentSrc && currentSrc === failedSrc) {
+          next[sessionId] = failedSrc;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
+  }, [previewFrameSrcBySessionId]);
+
+  const resolvePreviewFrameSrc = useCallback(
+    (sessionId: string): string | null => {
+      const src = previewFrameSrcBySessionId.get(sessionId);
+      if (!src) {
+        return null;
+      }
+      return failedPreviewFrameBySessionId[sessionId] === src ? null : src;
+    },
+    [failedPreviewFrameBySessionId, previewFrameSrcBySessionId]
+  );
 
   const hasMoreConversations = useMemo(() => {
     if (totalCount > 0) {
@@ -566,6 +640,26 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                   onClick={() => handleConversationClick(conversation)}
                   className="w-full text-left p-4 rounded-lg border bg-gray-800/50 border-blue-400/20 hover:border-blue-400/50 hover:bg-gray-800 transition-all"
                 >
+                  {resolvePreviewFrameSrc(conversation.id) ? (
+                    <div className="mb-3 overflow-hidden rounded-lg border border-blue-400/15 bg-black/30">
+                      <img
+                        src={resolvePreviewFrameSrc(conversation.id) ?? undefined}
+                        alt={stripPastedTags(conversation.title || '') || t('webApp.sidebar.untitled')}
+                        className="h-28 w-full object-cover object-center"
+                        loading="lazy"
+                        onError={event => {
+                          const failedSrc = event.currentTarget.currentSrc || event.currentTarget.src;
+                          if (!failedSrc) {
+                            return;
+                          }
+                          setFailedPreviewFrameBySessionId(previous => ({
+                            ...previous,
+                            [conversation.id]: failedSrc,
+                          }));
+                        }}
+                      />
+                    </div>
+                  ) : null}
                   <div className="flex items-start justify-between mb-2">
                     <div className="flex items-start gap-2 flex-1 min-w-0">
                       {/* Status indicator */}

@@ -2,6 +2,7 @@ import { typedApi } from '@/api/desktop-api';
 import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
+import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
 import { normalizePrimaryAssistantAgentId } from '@/components/aglit/aglitWorkspaceModel';
@@ -3050,10 +3051,10 @@ export const NewChatPage = React.memo(function NewChatPage({
       <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
         {remoteHeaderSelectedDeviceId ||
         remoteHeaderWorkspaces.length > 0 ||
-        (isRemoteScopedLocation() && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ? (
-          <div className="mb-3 flex items-center justify-end gap-3">
+        (isRemoteScopedLocation() && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ||
+        (!isRemoteScopedPage && canShowWorkspaceSelector) ? (
+          <div className="mb-3 mt-1 flex items-center justify-end gap-3">
             {((remoteHeaderSelectedDeviceId && remoteHeaderDevices.length > 0) ||
-              canShowWorkspaceSelector ||
               remoteHeaderWorkspaces.length > 0) &&
             remoteHeaderSelectedDeviceId ? (
               <RemoteWorkspaceDeviceSelector
@@ -3078,6 +3079,14 @@ export const NewChatPage = React.memo(function NewChatPage({
                   }
                   setSelectedWorkspaceId(workspaceId);
                 }}
+                onRefresh={refreshWorkspaces}
+                refreshing={refreshingWorkspaces}
+              />
+            ) : !isRemoteScopedPage && canShowWorkspaceSelector ? (
+              <WorkspaceSelector
+                workspaces={workspaces}
+                selectedId={selectedWorkspace.id}
+                onChange={setSelectedWorkspaceId}
                 onRefresh={refreshWorkspaces}
                 refreshing={refreshingWorkspaces}
               />
@@ -3123,7 +3132,7 @@ export const NewChatPage = React.memo(function NewChatPage({
             onRefreshWorkspaces={refreshWorkspaces}
             refreshingWorkspaces={refreshingWorkspaces}
             canShowWorkspaceSelector={canShowWorkspaceSelector}
-            showWorkspaceSelector={!isRemoteScopedPage}
+            showWorkspaceSelector={false}
             showIcon={false}
             whiteIcon={false}
             centerText={true}

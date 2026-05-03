@@ -31,7 +31,6 @@ import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { type SessionStreamMap, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
-import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceServiceStore } from '../../../stores/voiceServiceStore';
@@ -572,7 +571,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [isDesktopSplitLayout]);
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
-  const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
   const { error: showError, info: showInfo } = useToast();
   const biometricToolApprovalEnabled = useProviderSettingsStore(
     state => state.biometricToolApprovalEnabled
@@ -4330,14 +4328,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const handleOpenComputerWithSplitReveal = useCallback(
     async (options?: { auto?: boolean }) => {
-      if (isRemoteScopedLocation() && isPublicLayout) {
-        replaceRemoteRoute({ view: 'computer' });
-        return;
-      }
       if (!isPublicLayout) {
         await handleOpenComputer(options);
         return;
       }
+
+      if (
+        isDesktopStreamVisibleInPublicPane ||
+        (activeStream?.appId === 'desktop' && !isSplitWideViewport) ||
+        startingPublicDesktopStream
+      ) {
+        setIsSplitStreamPaneCollapsed(true);
+        closeLiveStreamWithTracking();
+        return;
+      }
+
+      setIsSplitStreamPaneCollapsed(false);
 
       const targetSessionId = resolveStreamSessionId(
         sessionIdForStreams,
@@ -4401,19 +4407,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       showInfo(result?.error || t('chat.desktopMirroring.unableStartDesktopStream'));
     },
     [
+      activeStream?.appId,
       agentId,
       allowSessionActions,
+      closeLiveStreamWithTracking,
       desktopStream,
       handleOpenComputer,
+      isDesktopStreamVisibleInPublicPane,
       isPublicLayout,
+      isSplitWideViewport,
       openLiveStreamWithTracking,
       resolveStreamSessionId,
+      setIsSplitStreamPaneCollapsed,
       sessionForTimeline.id,
       sessionId,
       sessionIdForStreams,
       showInfo,
+      startingPublicDesktopStream,
       t,
-      replaceRemoteRoute,
     ]
   );
   const isPublicComputerButtonActive = isSplitLayoutEnabled
@@ -4428,13 +4439,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const effectivePublicComputerButtonActive =
     isPublicComputerButtonActive || isExpandedDesktopStreamActive;
+  const isTerminalVisibleInPublicPane = Boolean(terminalDialogOpen && isSplitLayoutEnabled);
   const handleRemoteTerminalNavigation = useCallback(() => {
-    if (isRemoteScopedLocation() && isPublicLayout) {
-      replaceRemoteRoute({ view: 'terminal' });
+    if (terminalDialogOpen) {
+      setTerminalDialogOpen(false);
       return;
     }
+    setIsSplitStreamPaneCollapsed(false);
     void handleOpenTerminal();
-  }, [handleOpenTerminal, isPublicLayout, replaceRemoteRoute]);
+  }, [handleOpenTerminal, setIsSplitStreamPaneCollapsed, setTerminalDialogOpen, terminalDialogOpen]);
   const publicSplitPaneAutostartSessionRef = useRef<string | null>(null);
   const publicSplitPaneAutostartTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -5389,7 +5402,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const publicStreamPane = (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
-      {publicPaneStream ? (
+      {isTerminalVisibleInPublicPane ? (
+        <TerminalMirroringDialog
+          isOpen={true}
+          isPublicLayout={true}
+          embedded
+          targetSessionId={resolveStreamSessionId(
+            sessionIdForStreams,
+            sessionForTimeline.id,
+            sessionId
+          )}
+          agentId={agentId ?? null}
+          allowSessionActions={allowSessionActions}
+          showInfo={showInfo}
+          executeTool={executeTool}
+          ensureSessionId={ensureSessionForVoice}
+          onClose={() => setTerminalDialogOpen(false)}
+          useUniversalWindowedSizing={useUniversalWindowedSizing}
+        />
+      ) : publicPaneStream ? (
         <LiveStreamWindow
           event={publicPaneStream}
           interactionBlocked={liveStreamInteractionBlocked}
@@ -5471,6 +5502,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       computerDisabled={!canOpenComputerControl}
       computerActive={effectivePublicComputerButtonActive}
       onOpenTerminal={isPublicLayout ? handleRemoteTerminalNavigation : undefined}
+      terminalActive={isTerminalVisibleInPublicPane}
       terminalDisabled={!allowSessionActions}
     />
   ) : null;
@@ -5599,7 +5631,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     />
   ) : null;
   const terminalStreamDialog =
-    terminalDialogOpen && isSplitLayoutEnabled && !isRemoteScopedLocation() ? (
+    terminalDialogOpen && isSplitLayoutEnabled && !isPublicLayout ? (
       <TerminalMirroringDialog
         isOpen={true}
         isPublicLayout={isSplitLayoutEnabled}

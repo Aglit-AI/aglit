@@ -23,6 +23,7 @@ interface AglitPageHeaderProps {
   descriptionStyle?: React.CSSProperties;
   titleLeadingContent?: React.ReactNode;
   titleTrailingContent?: React.ReactNode;
+  workspaceSelectorClassName?: string;
 }
 
 export function AglitPageHeader({
@@ -47,6 +48,7 @@ export function AglitPageHeader({
   descriptionStyle,
   titleLeadingContent,
   titleTrailingContent,
+  workspaceSelectorClassName,
 }: AglitPageHeaderProps) {
   const shouldShowWorkspaceSelector =
     showWorkspaceSelector && (canShowWorkspaceSelector ?? workspaces.length > 1);
@@ -73,7 +75,9 @@ export function AglitPageHeader({
   return (
     <div className={containerClassName}>
       {shouldShowWorkspaceSelector && centerText ? (
-        <div className="mb-3 flex items-center justify-end">
+        <div
+          className={workspaceSelectorClassName ?? 'mb-3 flex items-center justify-end'}
+        >
           <WorkspaceSelector
             workspaces={workspaces}
             selectedId={selectedWorkspaceId}

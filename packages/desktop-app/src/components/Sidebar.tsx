@@ -45,7 +45,6 @@ import { typedApi } from '../api/desktop-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
-import { useUserContext } from '../hooks/useUser';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
@@ -59,7 +58,6 @@ import { openExternalUrl } from '../utils/externalLinks';
 import { isInternalAdminEmail } from '../utils/internalAdmin';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
-import { toPlanCardId } from '../utils/subscriptionPlans';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import {
   AnchoredLauncherMenu,
@@ -113,7 +111,6 @@ export const Sidebar = memo(function Sidebar({
 
   const { agents } = useAgentStore();
   useWorkspace();
-  const { subscription } = useUserContext();
   const {
     user,
     isSigningIn,
@@ -170,21 +167,6 @@ export const Sidebar = memo(function Sidebar({
       }
     };
   }, [shouldMountRecentConversations]);
-  const subscriptionPlanLabel = React.useMemo(() => {
-    switch (toPlanCardId(subscription.plan)) {
-      case 'Pro':
-        return `${t('common.plans.pro.name')} plan`;
-      case 'Business':
-        return `${t('common.plans.business.name')} plan`;
-      case 'EnterpriseBasic':
-        return `${t('common.plans.enterpriseBasic.name')} plan`;
-      case 'EnterprisePro':
-        return `${t('common.plans.enterprisePro.name')} plan`;
-      default:
-        return `${t('common.plans.free.name')} plan`;
-    }
-  }, [subscription.plan, t]);
-
   // Use store for centralized agent status management
   // Use a proper selector that returns a primitive boolean based on statuses
   const hasPublishedAgents = useAgentStatusStore(state => {
@@ -1218,10 +1200,6 @@ export const Sidebar = memo(function Sidebar({
                             {remoteAccountSecondaryLabel}
                           </div>
                         ) : null
-                      ) : user ? (
-                        <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
-                          {subscriptionPlanLabel}
-                        </div>
                       ) : null}
                     </div>
                     {hasRemoteSidebarAccount || user ? (

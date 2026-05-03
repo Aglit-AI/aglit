@@ -60,6 +60,7 @@ type DesktopChatHeaderBarProps = {
   computerDisabled?: boolean;
   computerActive?: boolean;
   onOpenTerminal?: () => void;
+  terminalActive?: boolean;
   terminalDisabled?: boolean;
   onExpand?: () => void;
   showDeveloperControls: boolean;
@@ -95,6 +96,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   computerDisabled = false,
   computerActive = false,
   onOpenTerminal,
+  terminalActive = false,
   terminalDisabled = false,
   onExpand,
   showDeveloperControls,
@@ -497,7 +499,12 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               type="button"
               onClick={onOpenTerminal}
               disabled={terminalDisabled}
-              className={`aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5 ${
+              aria-pressed={terminalActive}
+              className={`flex-shrink-0 inline-flex items-center justify-center rounded-full border p-1.5 transition focus-visible:outline-none ${
+                terminalActive && !terminalDisabled
+                  ? 'aglit-accent-icon-button aglit-accent-icon-button-active'
+                  : 'aglit-accent-icon-button'
+              } ${
                 terminalDisabled ? 'cursor-not-allowed opacity-50 hover:text-slate-300' : ''
               }`}
               title={t('chatHeader.openTerminal')}
@@ -699,6 +706,7 @@ export function DesktopChatHeader({
   computerDisabled,
   computerActive,
   onOpenTerminal,
+  terminalActive,
   terminalDisabled,
   autopilotEnabled,
   onAutopilotToggle,
@@ -897,6 +905,7 @@ export function DesktopChatHeader({
         computerDisabled={showLiveStreamControlsInHeader ? computerDisabled : true}
         computerActive={showLiveStreamControlsInHeader ? computerActive : false}
         onOpenTerminal={showLiveStreamControlsInHeader ? onOpenTerminal : undefined}
+        terminalActive={showLiveStreamControlsInHeader ? terminalActive : false}
         terminalDisabled={showLiveStreamControlsInHeader ? terminalDisabled : true}
         onExpand={onExpand}
         showDeveloperControls={developerModeEnabled}

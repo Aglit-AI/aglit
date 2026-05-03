@@ -1083,11 +1083,13 @@ export function useLiveStreamUI({
 
   const stopDesktopLiveStream = useCallback(
     async (targetSessionId: string, streamId: string): Promise<void> => {
-      const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
+      const normalizedAgentId =
+        desktopStream?.agentId?.trim() ||
+        (typeof agentId === 'string' ? agentId.trim() : '') ||
+        urlAgentId ||
+        'root-agent';
       if (!normalizedAgentId || !targetSessionId || !streamId) {
-        if (!isPublicLayout) {
-          return;
-        }
+        return;
       }
       await apiClient.call({
         method: 'POST',
@@ -1095,11 +1097,11 @@ export function useLiveStreamUI({
         body: {
           streamId,
           reason: 'ui_promoted_app_stream',
-          ...(!isPublicLayout && normalizedAgentId ? { agentId: normalizedAgentId } : {}),
+          agentId: normalizedAgentId,
         },
       });
     },
-    [agentId, isPublicLayout]
+    [agentId, desktopStream?.agentId, urlAgentId]
   );
 
   const startDesktopStream = useCallback(

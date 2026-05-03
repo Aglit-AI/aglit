@@ -49,7 +49,6 @@ import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
 import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { type TaskTrigger, useTasks, useUpdateTask } from '../../hooks/useTasks';
-import { useUserContext } from '../../hooks/useUser';
 import {
   DAILY_GLINT_SYSTEM_TASK_KEY,
   buildDailySixAmTrigger,
@@ -62,11 +61,9 @@ import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
 import { isInternalAdminEmail } from '../../utils/internalAdmin';
-import { getUserTierFromPlan, toPlanCardId } from '../../utils/subscriptionPlans';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
-import { UpgradePlanDialog } from '../UpgradePlanDialog';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
@@ -306,7 +303,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const { t } = useTypedTranslation();
   const { defaultTab, defaultSection } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
-  const { subscription } = useUserContext();
   const {
     user,
     isSigningIn,
@@ -352,7 +348,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Local state
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
-  const [remoteAccessDeviceId, setRemoteAccessDeviceId] = useState('');
+  const [, setRemoteAccessDeviceId] = useState('');
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [systemBugReports, setSystemBugReports] = useState<SystemBugReportRow[]>([]);
   const [systemBugLoading, setSystemBugLoading] = useState(false);
@@ -424,7 +420,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       {
         id: 'account',
         label: 'Account',
-        description: 'Plan, sign-in, and workspace controls.',
+        description: 'Sign-in and workspace controls.',
         Icon: Crown,
       },
       {
@@ -721,10 +717,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   };
 
-  const handleSignOut = async () => {
-    await signOut();
-  };
-
   const handleDeleteAccount = async () => {
     if (isDeletingAccount) return;
 
@@ -866,21 +858,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     return true;
   }, []);
 
-  const subscriptionTier = getUserTierFromPlan(subscription.plan);
-  const subscriptionPlanLabel = useMemo(() => {
-    switch (toPlanCardId(subscription.plan)) {
-      case 'Pro':
-        return t('common.plans.pro.name');
-      case 'Business':
-        return t('common.plans.business.name');
-      case 'EnterpriseBasic':
-        return t('common.plans.enterpriseBasic.name');
-      case 'EnterprisePro':
-        return t('common.plans.enterprisePro.name');
-      default:
-        return t('common.plans.free.name');
-    }
-  }, [subscription.plan, t]);
   const selectedSettingsTabMeta =
     settingsTabs.find(tab => tab.id === settingsTab) ?? settingsTabs[0];
 
@@ -1073,15 +1050,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                 },
               ]
             : []),
-          {
-            id: 'account-subscription',
-            label: t('settingsDialog.subscription'),
-            description: user
-              ? t('settingsDialog.subscriptionPlan', { plan: subscriptionPlanLabel })
-              : t('settingsDialog.signInToManage'),
-            Icon: Crown,
-            status: subscriptionPlanLabel,
-          },
           {
             id: 'account-anywhere-access',
             label: 'Anywhere Access',
@@ -2000,67 +1968,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               </p>
             )}
             {spoofError && <p className="mt-2 text-[11px] text-red-300">{spoofError}</p>}
-          </div>
-        );
-      case 'account-subscription':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
-                <Crown size={18} className="text-amber-400" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">
-                  {user
-                    ? user.firstName && user.lastName
-                      ? `${user.firstName} ${user.lastName}`
-                      : user.email
-                    : t('settingsDialog.subscription')}
-                </p>
-                <p className="text-[11px] text-slate-400">
-                  {user
-                    ? t('settingsDialog.subscriptionPlan', { plan: subscriptionPlanLabel })
-                    : t('settingsDialog.signInToManage')}
-                </p>
-                {user && developerModeEnabled ? (
-                  <p className="text-[11px] text-slate-500">
-                    {user.email}
-                    {remoteAccessDeviceId ? ` · Device ID: ${remoteAccessDeviceId}` : ''}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-            <div className="mt-5 flex items-center gap-2">
-              {user && toPlanCardId(subscription.plan) !== 'EnterprisePro' ? (
-                <UpgradePlanDialog
-                  currentTier={subscriptionTier}
-                  currentPlan={subscription.plan}
-                  size="sm"
-                />
-              ) : user ? (
-                <div className="flex items-center gap-1.5 text-xs text-emerald-400">
-                  <CheckCircle size={14} />
-                  <span>{t('common.status.active')}</span>
-                </div>
-              ) : null}
-              {user ? (
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
-                >
-                  {t('common.auth.signOut')}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsLoginDialogOpen(true)}
-                  className="rounded-lg border border-sky-400/30 bg-sky-500/12 px-3 py-2 text-xs font-medium text-sky-100 transition hover:bg-sky-500/18"
-                >
-                  {t('common.auth.signIn')}
-                </button>
-              )}
-            </div>
           </div>
         );
       case 'account-anywhere-access':

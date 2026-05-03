@@ -176,7 +176,7 @@ class SSESubscriptionManager {
   private readonly RECENT_ENDED_TTL_MS = 5 * 60 * 1000;
   private recentlyEndedSessions: Map<string, number> = new Map();
   // Sessions that user has locally marked as stopped - persists until backend confirms or page refresh
-  private localStoppedSessions: Set<string> = new Set();
+  private localStoppedSessions: Map<string, { agentId?: string; stoppedAt: number }> = new Map();
   private visibilityHandler: (() => void) | null = null;
   private pageHideHandler: (() => void) | null = null;
   private pageShowHandler: (() => void) | null = null;
@@ -592,7 +592,6 @@ class SSESubscriptionManager {
         ids.push(sessionId);
       } else {
         this.recentlyEndedSessions.delete(sessionId);
-        // Also clean up localStoppedSessions for ended sessions
         this.localStoppedSessions.delete(sessionId);
       }
     }
@@ -600,7 +599,7 @@ class SSESubscriptionManager {
     const MAX_LOCAL_STOPPED_SESSIONS = 100;
     if (this.localStoppedSessions.size > MAX_LOCAL_STOPPED_SESSIONS) {
       const toDelete = this.localStoppedSessions.size - MAX_LOCAL_STOPPED_SESSIONS;
-      const iterator = this.localStoppedSessions.values();
+      const iterator = this.localStoppedSessions.keys();
       for (let i = 0; i < toDelete; i++) {
         const sessionId = iterator.next().value;
         if (sessionId) {
@@ -652,12 +651,17 @@ class SSESubscriptionManager {
     debugLog(`🛑 [SSEManager] Local stop requested for session: ${sessionId}`);
 
     const session = this.sessions.get(sessionId);
+    const stoppedAt = Date.now();
     if (session) {
       session.status = 'stopped';
       session.messageStreamActive = false;
+      session.recentStopAt = stoppedAt;
     }
 
-    this.localStoppedSessions.add(sessionId);
+    this.localStoppedSessions.set(sessionId, {
+      agentId: session?.agentId,
+      stoppedAt,
+    });
     if (!options?.suppressEnded) {
       this.markSessionEnded(sessionId);
     }
@@ -1060,6 +1064,32 @@ class SSESubscriptionManager {
         executionId,
       };
     };
+    const resolveToolEventVisibility = (
+      resolvedToolEventData: ReturnType<typeof resolveToolData> | null
+    ): {
+      isHiddenToolEvent: boolean;
+      isCrossAgentToolEvent: boolean;
+    } => {
+      const toolMeta = resolvedToolEventData?.toolMeta;
+      const isHiddenToolEvent =
+        toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
+      const normalizedEventAgentId =
+        typeof eventAgentId === 'string' && eventAgentId.trim().length > 0
+          ? eventAgentId.trim()
+          : null;
+      const normalizedSessionAgentId =
+        session && typeof session.agentId === 'string' && session.agentId.trim().length > 0
+          ? session.agentId.trim()
+          : null;
+      const isCrossAgentToolEvent =
+        normalizedEventAgentId != null &&
+        normalizedSessionAgentId != null &&
+        normalizedEventAgentId !== normalizedSessionAgentId;
+      return {
+        isHiddenToolEvent,
+        isCrossAgentToolEvent,
+      };
+    };
 
     if (eventType === 'tool_start' || eventType === 'message_start' || eventType === 'text_delta') {
       if (session) {
@@ -1073,34 +1103,8 @@ class SSESubscriptionManager {
         if (resolvedToolStartData) {
           resolvedToolData = resolvedToolStartData;
         }
-        const isHiddenToolStart = (() => {
-          if (eventType !== 'tool_start' || !resolvedToolStartData) {
-            return false;
-          }
-          const { toolMeta } = resolvedToolStartData;
-          return (
-            toolMeta?.hiddenFromConversation === true ||
-            toolMeta?.hidden_from_conversation === true
-          );
-        })();
-        const isCrossAgentToolStart = (() => {
-          if (eventType !== 'tool_start') {
-            return false;
-          }
-          const normalizedEventAgentId =
-            typeof eventAgentId === 'string' && eventAgentId.trim().length > 0
-              ? eventAgentId.trim()
-              : null;
-          const normalizedSessionAgentId =
-            typeof session.agentId === 'string' && session.agentId.trim().length > 0
-              ? session.agentId.trim()
-              : null;
-          return (
-            normalizedEventAgentId != null &&
-            normalizedSessionAgentId != null &&
-            normalizedEventAgentId !== normalizedSessionAgentId
-          );
-        })();
+        const { isHiddenToolEvent: isHiddenToolStart, isCrossAgentToolEvent: isCrossAgentToolStart } =
+          resolveToolEventVisibility(resolvedToolStartData);
         const shouldPreserveStoppedStatusForToolStart =
           eventType === 'tool_start' &&
           session.status === 'stopped' &&
@@ -1257,7 +1261,12 @@ class SSESubscriptionManager {
       let shouldRefreshRecentHistory = false;
       if (session) {
         const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
-        const { executionId, toolName, toolAction, hasFinalMessage } = resolveToolData(toolPayload);
+        const resolvedToolCompletionData = resolveToolData(toolPayload);
+        const { executionId, toolName, toolAction, hasFinalMessage } = resolvedToolCompletionData;
+        const {
+          isHiddenToolEvent: isHiddenToolCompletion,
+          isCrossAgentToolEvent: isCrossAgentToolCompletion,
+        } = resolveToolEventVisibility(resolvedToolCompletionData);
         const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
         const isRequestClarification =
           toolName === 'p1_system' && toolAction === 'request_clarification';
@@ -1279,6 +1288,15 @@ class SSESubscriptionManager {
           this.syncToolExecutionState(session, sessionId);
         } else {
           this.syncToolExecutionState(session, sessionId);
+          if (
+            (isHiddenToolCompletion || isCrossAgentToolCompletion) &&
+            !session.messageStreamActive &&
+            !session.hasPendingApproval &&
+            !session.toolExecutionActive
+          ) {
+            session.status = 'stopped';
+            session.recentStopAt = undefined;
+          }
         }
         session.lastActivity = Date.now();
         shouldRefreshRecentHistory =
@@ -1376,10 +1394,27 @@ class SSESubscriptionManager {
       if (this.localStoppedSessions.has(sessionId)) {
         const isSnapshotActive = !normalizedStatus || normalizedStatus === 'active';
         if (isSnapshotActive) {
+          const localStop = this.localStoppedSessions.get(sessionId);
+          const snapshotLastActivity = snapshot.lastActivity ?? 0;
+          const stoppedAt = localStop?.stoppedAt ?? 0;
+          const sameAgent =
+            !localStop?.agentId ||
+            !snapshot.agentId ||
+            localStop.agentId.trim() === snapshot.agentId.trim();
+          const hasClearlyNewerActivity =
+            snapshotLastActivity > 0 && stoppedAt > 0 && snapshotLastActivity > stoppedAt + 1500;
+
+          if (!sameAgent || !hasClearlyNewerActivity) {
+            debugLog(
+              `👻 [SSEManager] Ignoring active snapshot due to local stop override: ${sessionId}`
+            );
+            continue;
+          }
+
           debugLog(
-            `👻 [SSEManager] Ignoring active snapshot due to local stop override: ${sessionId}`
+            `✅ [SSEManager] Clearing local stop override for real resumed activity: ${sessionId}`
           );
-          continue;
+          this.localStoppedSessions.delete(sessionId);
         }
         // Backend confirmed stop/end - clear the override
         if (normalizedStatus === 'stopped' || normalizedStatus === 'ended') {
@@ -1405,6 +1440,17 @@ class SSESubscriptionManager {
         if (isSnapshotActive && snapshot.streamId === previousSession.streamId) {
           debugLog(
             `👻 [SSEManager] Ignoring stale active snapshot for locally stopped session: ${sessionId}`
+          );
+          continue;
+        }
+        if (
+          isSnapshotActive &&
+          previousSession.agentId &&
+          snapshot.agentId &&
+          previousSession.agentId !== snapshot.agentId
+        ) {
+          debugLog(
+            `👻 [SSEManager] Ignoring cross-agent active snapshot for stopped session: ${sessionId} (${previousSession.agentId} -> ${snapshot.agentId})`
           );
           continue;
         }
@@ -1577,11 +1623,16 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'follow_up_received') {
+      this.localStoppedSessions.delete(sessionId);
       if (session.status !== 'active') {
         session.status = 'active';
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'session_finalized') {
+      this.localStoppedSessions.set(sessionId, {
+        agentId: session.agentId,
+        stoppedAt: Date.now(),
+      });
       let changed = false;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
@@ -1596,6 +1647,10 @@ class SSESubscriptionManager {
         this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'stopped' || lastEvent.type === 'session_stop') {
+      this.localStoppedSessions.set(sessionId, {
+        agentId: session.agentId,
+        stoppedAt: Date.now(),
+      });
       // Session stopped - keep session available for follow-up updates
       let changed = false;
       if (session.messageStreamActive) {

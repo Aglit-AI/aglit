@@ -108,6 +108,26 @@ const toRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
+const resolveWebsiteFaviconUrl = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const url = trimmed.includes('://') ? new URL(trimmed) : new URL(`https://${trimmed}`);
+    const host = url.host.trim();
+    if (!host) {
+      return null;
+    }
+    return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${host}`)}`;
+  } catch {
+    return null;
+  }
+};
+
 const TOOL_ICON_DEBUG_SESSION_ID = 'ae1becf4-bad7-471f-8fbb-2e02faebffd9';
 
 const pickSessionIdForToolIconDebug = (
@@ -292,13 +312,17 @@ export const resolveToolAppIcon = (
   }
 
   const executionMetadata = toRecord(execution.metadata);
+  const executionMeta = toRecord((execution as ToolExecutionRecord & { _meta?: unknown })._meta);
   const executionResult = toRecord(execution.result);
   const executionResultMetadata = toRecord(executionResult?.metadata);
   const executionResultMeta = toRecord(executionResult?._meta);
   const executionResultMetaResult = toRecord(executionResultMeta?.result);
+  const executionMetaResult = toRecord(executionMeta?.result);
   const pendingToolMetadata = toRecord(pendingApproval?.tool?.metadata);
   const responseAppIconCandidates: Array<{ source: string; value: unknown }> = [
     { source: 'execution.metadata.appIcon', value: executionMetadata?.appIcon },
+    { source: 'execution._meta.appIcon', value: executionMeta?.appIcon },
+    { source: 'execution._meta.result.appIcon', value: executionMetaResult?.appIcon },
     { source: 'execution.result.metadata.appIcon', value: executionResultMetadata?.appIcon },
     { source: 'execution.result._meta.appIcon', value: executionResultMeta?.appIcon },
     { source: 'execution.result._meta.result.appIcon', value: executionResultMetaResult?.appIcon },
@@ -344,6 +368,29 @@ export const resolveToolAppIcon = (
       });
     }
     return selected;
+  }
+
+  const websiteCandidates: Array<unknown> = [
+    executionMetadata?.website,
+    executionMeta?.website,
+    executionMetaResult?.website,
+    executionResultMetadata?.website,
+    executionResultMeta?.website,
+    executionResultMetaResult?.website,
+    executionMeta?.url,
+    executionMetaResult?.url,
+    executionResultMeta?.url,
+    executionResultMetaResult?.url,
+    pendingToolMetadata?.website,
+  ];
+  for (const candidate of websiteCandidates) {
+    if (typeof candidate !== 'string' || candidate.trim().length === 0) {
+      continue;
+    }
+    const selected = resolveWebsiteFaviconUrl(candidate);
+    if (selected) {
+      return selected;
+    }
   }
 
   const schema = getToolSchema(resolvedToolId);
