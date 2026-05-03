@@ -20,11 +20,20 @@ const storeBaseEnv =
 const isLocalDevHost = (hostname: string): boolean =>
   hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
 
+const isVanityWorkspaceHost = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return normalized.endsWith('.aglit.ai') && normalized !== 'app.aglit.ai';
+};
+
 const getDefaultApiBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
     const { hostname } = window.location;
     if (isLocalDevHost(hostname)) {
       // Use relative URL - Vite proxy will forward to localhost:8787
+      return '/api';
+    }
+    if (isVanityWorkspaceHost(hostname)) {
+      // Vanity workspace hosts proxy authenticated API calls through the same origin.
       return '/api';
     }
   }
