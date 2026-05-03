@@ -1,8 +1,4 @@
-import type { GeneratedActionHandler } from './types';
-import { runCheckLoginAction } from './check-login';
-import { runGoogleLoginAssistAction } from './google-login-assist';
-import { runListPostsAction } from './list-posts';
-import { runCreatePostAction } from './create-post';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'check_login',
@@ -11,9 +7,6 @@ export const GENERATED_ACTION_IDS = [
   'create_post',
 ] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  check_login: runCheckLoginAction,
-  google_login_assist: runGoogleLoginAssistAction,
-  list_posts: runListPostsAction,
-  create_post: runCreatePostAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);

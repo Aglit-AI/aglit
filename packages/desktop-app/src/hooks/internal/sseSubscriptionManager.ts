@@ -1064,14 +1064,53 @@ class SSESubscriptionManager {
     if (eventType === 'tool_start' || eventType === 'message_start' || eventType === 'text_delta') {
       if (session) {
         let resolvedToolData: ReturnType<typeof resolveToolData> | null = null;
+        const toolPayload =
+          eventType === 'tool_start'
+            ? (normalizedEvent as { data?: Record<string, unknown> | null })
+            : null;
+        const resolvedToolStartData =
+          eventType === 'tool_start' ? (resolvedToolData ?? resolveToolData(toolPayload)) : null;
+        if (resolvedToolStartData) {
+          resolvedToolData = resolvedToolStartData;
+        }
+        const isHiddenToolStart = (() => {
+          if (eventType !== 'tool_start' || !resolvedToolStartData) {
+            return false;
+          }
+          const { toolMeta } = resolvedToolStartData;
+          return (
+            toolMeta?.hiddenFromConversation === true ||
+            toolMeta?.hidden_from_conversation === true
+          );
+        })();
+        const isCrossAgentToolStart = (() => {
+          if (eventType !== 'tool_start') {
+            return false;
+          }
+          const normalizedEventAgentId =
+            typeof eventAgentId === 'string' && eventAgentId.trim().length > 0
+              ? eventAgentId.trim()
+              : null;
+          const normalizedSessionAgentId =
+            typeof session.agentId === 'string' && session.agentId.trim().length > 0
+              ? session.agentId.trim()
+              : null;
+          return (
+            normalizedEventAgentId != null &&
+            normalizedSessionAgentId != null &&
+            normalizedEventAgentId !== normalizedSessionAgentId
+          );
+        })();
+        const shouldPreserveStoppedStatusForToolStart =
+          eventType === 'tool_start' &&
+          session.status === 'stopped' &&
+          (isHiddenToolStart || isCrossAgentToolStart);
         const isSystemWaitingAction = (() => {
           if (eventType !== 'tool_start') {
             return false;
           }
-          const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
-          resolvedToolData = resolveToolData(toolPayload);
-          const toolName = resolvedToolData.toolName;
-          const toolAction = resolvedToolData.toolAction;
+          const toolName = resolvedToolStartData?.toolName;
+          const toolAction = resolvedToolStartData?.toolAction;
           return (
             toolName === 'p1_system' &&
             (toolAction === 'wait_for_message' || toolAction === 'request_clarification')
@@ -1081,6 +1120,9 @@ class SSESubscriptionManager {
           session.status = 'stopped';
           session.messageStreamActive = false;
           session.recentStopAt = undefined;
+          this.clearToolExecutionState(sessionId);
+        } else if (shouldPreserveStoppedStatusForToolStart) {
+          session.messageStreamActive = false;
           this.clearToolExecutionState(sessionId);
         } else if (session.status !== 'active') {
           session.status = 'active';
@@ -1093,7 +1135,6 @@ class SSESubscriptionManager {
           if (eventType !== 'tool_start') {
             return false;
           }
-          const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
           const { toolData, toolArgs, toolMeta, toolName, toolAction } =
             resolvedToolData ?? resolveToolData(toolPayload);
           const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
@@ -1111,6 +1152,9 @@ class SSESubscriptionManager {
             toolName === 'p1_system' && toolAction === 'request_clarification';
           const isRespondToUser = toolName === 'p1_system' && toolAction === 'respond_to_user';
           if (isPendingApproval) {
+            return false;
+          }
+          if (shouldPreserveStoppedStatusForToolStart) {
             return false;
           }
           return (

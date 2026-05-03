@@ -1,14 +1,7 @@
-import type { GeneratedActionHandler } from './types';
-import { runSearchAction } from './search';
-import { runPlayAction } from './play';
-import { runPlayOnTvAction } from './play-on-tv';
-import { runPlayEpisodeOnTvAction } from './play-episode-on-tv';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = ['search', 'play', 'play_on_tv', 'play_episode_on_tv'] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  search: runSearchAction,
-  play: runPlayAction,
-  play_on_tv: runPlayOnTvAction,
-  play_episode_on_tv: runPlayEpisodeOnTvAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);

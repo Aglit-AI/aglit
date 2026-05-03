@@ -1,27 +1,4 @@
-import type { GeneratedActionHandler } from './types';
-import { runOpenUrlAction } from './open-url';
-import { runViewDashboardsAction } from './view-dashboards';
-import { runViewErrorMetricsAction } from './view-error-metrics';
-import { runViewCreateChatMetricsAction } from './view-create-chat-metrics';
-import { runCreateErrorRateDashboardAction } from './create-error-rate-dashboard';
-import { runCreateErrorRateDashboardApiAction } from './create-error-rate-dashboard-api';
-import { runQueryMetricsApiAction } from './query-metrics-api';
-import { runListApiKeysAction } from './list-api-keys';
-import { runListApplicationKeysAction } from './list-application-keys';
-import { runCreateMonitorAction } from './create-monitor';
-import { runViewSlosAction } from './view-slos';
-import { runViewAlarmsAction } from './view-alarms';
-import { runOpenApiKeysAction } from './open-api-keys';
-import { runOpenApplicationKeysAction } from './open-application-keys';
-import { runCreateApiKeyAction } from './create-api-key';
-import { runCreateApplicationKeyAction } from './create-application-key';
-import { runViewAlertsAction } from './view-alerts';
-import { runViewMonitorsAction } from './view-monitors';
-import { runViewLogsAction } from './view-logs';
-import { runViewApmAction } from './view-apm';
-import { runViewInfrastructureAction } from './view-infrastructure';
-import { runViewIncidentsAction } from './view-incidents';
-import { runSearchLogsAction } from './search-logs';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'open_url',
@@ -49,28 +26,6 @@ export const GENERATED_ACTION_IDS = [
   'search_logs',
 ] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  open_url: runOpenUrlAction,
-  view_dashboards: runViewDashboardsAction,
-  view_error_metrics: runViewErrorMetricsAction,
-  view_create_chat_metrics: runViewCreateChatMetricsAction,
-  create_error_rate_dashboard: runCreateErrorRateDashboardAction,
-  create_error_rate_dashboard_api: runCreateErrorRateDashboardApiAction,
-  query_metrics_api: runQueryMetricsApiAction,
-  list_api_keys: runListApiKeysAction,
-  list_application_keys: runListApplicationKeysAction,
-  create_monitor: runCreateMonitorAction,
-  view_slos: runViewSlosAction,
-  view_alarms: runViewAlarmsAction,
-  open_api_keys: runOpenApiKeysAction,
-  open_application_keys: runOpenApplicationKeysAction,
-  create_api_key: runCreateApiKeyAction,
-  create_application_key: runCreateApplicationKeyAction,
-  view_alerts: runViewAlertsAction,
-  view_monitors: runViewMonitorsAction,
-  view_logs: runViewLogsAction,
-  view_apm: runViewApmAction,
-  view_infrastructure: runViewInfrastructureAction,
-  view_incidents: runViewIncidentsAction,
-  search_logs: runSearchLogsAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);

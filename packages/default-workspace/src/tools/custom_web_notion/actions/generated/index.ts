@@ -1,8 +1,4 @@
-import type { GeneratedActionHandler } from './types';
-import { runSearchAction } from './search';
-import { runOpenPageAction } from './open-page';
-import { runNewPageAction } from './new-page';
-import { runGoogleLoginAssistAction } from './google-login-assist';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'search',
@@ -11,9 +7,6 @@ export const GENERATED_ACTION_IDS = [
   'google_login_assist',
 ] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  search: runSearchAction,
-  open_page: runOpenPageAction,
-  new_page: runNewPageAction,
-  google_login_assist: runGoogleLoginAssistAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);

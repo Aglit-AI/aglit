@@ -1,13 +1,4 @@
-import type { GeneratedActionHandler } from './types';
-import { runGoogleLoginAssistAction } from './google-login-assist';
-import { runNewProjectAction } from './new-project';
-import { runViewProjectsAction } from './view-projects';
-import { runViewProjectAction } from './view-project';
-import { runViewDeploymentsAction } from './view-deployments';
-import { runViewDomainsAction } from './view-domains';
-import { runDeployAction } from './deploy';
-import { runOpenLinkAction } from './open-link';
-import { runVerifyDeploymentAction } from './verify-deployment';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'google_login_assist',
@@ -21,14 +12,6 @@ export const GENERATED_ACTION_IDS = [
   'verify_deployment',
 ] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  google_login_assist: runGoogleLoginAssistAction,
-  new_project: runNewProjectAction,
-  view_projects: runViewProjectsAction,
-  view_project: runViewProjectAction,
-  view_deployments: runViewDeploymentsAction,
-  view_domains: runViewDomainsAction,
-  deploy: runDeployAction,
-  open_link: runOpenLinkAction,
-  verify_deployment: runVerifyDeploymentAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);

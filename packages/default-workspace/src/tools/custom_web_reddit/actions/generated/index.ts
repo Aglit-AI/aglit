@@ -1,8 +1,4 @@
-import type { GeneratedActionHandler } from './types';
-import { runSearchAction } from './search';
-import { runOpenSubredditAction } from './open-subreddit';
-import { runViewPopularAction } from './view-popular';
-import { runCreatePostAction } from './create-post';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'search',
@@ -11,9 +7,6 @@ export const GENERATED_ACTION_IDS = [
   'create_post',
 ] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  search: runSearchAction,
-  open_subreddit: runOpenSubredditAction,
-  view_popular: runViewPopularAction,
-  create_post: runCreatePostAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);

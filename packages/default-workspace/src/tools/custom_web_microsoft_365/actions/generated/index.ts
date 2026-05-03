@@ -1,10 +1,4 @@
-import type { GeneratedActionHandler } from './types';
-import { runSearchAction } from './search';
-import { runOpenItemAction } from './open-item';
-import { runCreateDocumentAction } from './create-document';
-import { runSendEmailAction } from './send-email';
-import { runScheduleMeetingAction } from './schedule-meeting';
-import { runMicrosoftLoginAssistAction } from './microsoft-login-assist';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'search',
@@ -15,11 +9,6 @@ export const GENERATED_ACTION_IDS = [
   'microsoft_login_assist',
 ] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  search: runSearchAction,
-  open_item: runOpenItemAction,
-  create_document: runCreateDocumentAction,
-  send_email: runSendEmailAction,
-  schedule_meeting: runScheduleMeetingAction,
-  microsoft_login_assist: runMicrosoftLoginAssistAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);

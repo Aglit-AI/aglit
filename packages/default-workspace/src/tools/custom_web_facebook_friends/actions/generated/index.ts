@@ -1,8 +1,4 @@
-import type { GeneratedActionHandler } from './types';
-import { runCheckLoginAction } from './check-login';
-import { runMetaLoginAssistAction } from './meta-login-assist';
-import { runListFriendsAction } from './list-friends';
-import { runSearchFriendsAction } from './search-friends';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'check_login',
@@ -11,9 +7,6 @@ export const GENERATED_ACTION_IDS = [
   'search_friends',
 ] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  check_login: runCheckLoginAction,
-  meta_login_assist: runMetaLoginAssistAction,
-  list_friends: runListFriendsAction,
-  search_friends: runSearchFriendsAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);

@@ -1,14 +1,4 @@
-import type { GeneratedActionHandler } from './types';
-import { runCheckLoginAction } from './check-login';
-import { runMetaLoginAssistAction } from './meta-login-assist';
-import { runViewTimelineAction } from './view-timeline';
-import { runListFriendsAction } from './list-friends';
-import { runListPostsAction } from './list-posts';
-import { runCreatePostAction } from './create-post';
-import { runSearchPeopleAction } from './search-people';
-import { runOpenProfileAction } from './open-profile';
-import { runViewMessagesAction } from './view-messages';
-import { runSendMessageAction } from './send-message';
+import { runToolAction } from './impl';
 
 export const GENERATED_ACTION_IDS = [
   'check_login',
@@ -23,15 +13,6 @@ export const GENERATED_ACTION_IDS = [
   'send_message',
 ] as const;
 
-export const GENERATED_ACTION_HANDLERS: Record<string, GeneratedActionHandler> = {
-  check_login: runCheckLoginAction,
-  meta_login_assist: runMetaLoginAssistAction,
-  view_timeline: runViewTimelineAction,
-  list_friends: runListFriendsAction,
-  list_posts: runListPostsAction,
-  create_post: runCreatePostAction,
-  search_people: runSearchPeopleAction,
-  open_profile: runOpenProfileAction,
-  view_messages: runViewMessagesAction,
-  send_message: runSendMessageAction,
-};
+export const GENERATED_ACTION_HANDLERS = Object.fromEntries(
+  GENERATED_ACTION_IDS.map(actionId => [actionId, runToolAction])
+);
