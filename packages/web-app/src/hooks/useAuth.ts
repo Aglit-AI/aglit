@@ -243,6 +243,10 @@ export const redirectToLogin = () => {
   }
   if (hostname === 'app.aglit.ai') {
     const currentUrl = new URL(`${pathname}${search}${hash}`, origin);
+    const currentParams = currentUrl.searchParams;
+    if (currentParams.get('login') === '1') {
+      return;
+    }
     const loginUrl = new URL('/', origin);
     loginUrl.searchParams.set('redirectTo', currentUrl.toString());
     loginUrl.searchParams.set('login', '1');
