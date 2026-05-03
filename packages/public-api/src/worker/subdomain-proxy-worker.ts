@@ -536,6 +536,8 @@ const shouldProxyWorkspaceRequestViaLocalPublicApi = (pathname: string): boolean
 const shouldPreferWorkspaceHostFallback = (pathname: string): boolean => {
   return (
     pathname === '/' ||
+    pathname === '/workspaces' ||
+    pathname.startsWith('/workspaces/') ||
     pathname.startsWith('/devices/') ||
     shouldProxyWorkspaceRequestViaLocalPublicApi(pathname) ||
     shouldProxyWorkspaceSubdomainViaPublicApi(pathname) ||

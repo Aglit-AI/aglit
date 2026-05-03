@@ -80,6 +80,33 @@ describe('subdomain proxy worker', () => {
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('routes vanity workspace hosts on /workspaces through the public app surface', async () => {
+    const env = createEnv();
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!DOCTYPE html><title>workspace</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    try {
+      const response = await app.request(
+        'https://aglit.aglit.ai/workspaces?mode=chat',
+        {
+          method: 'GET',
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [request] = fetchSpy.mock.calls[0] ?? [];
+      expect((request as Request).url).toBe('https://app.aglit.ai/workspaces?mode=chat');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('routes local canonical device workspace pages to vite in development', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';

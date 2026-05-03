@@ -169,6 +169,7 @@ function setFallbackDeployLogDir(reason) {
   }
 }
 let ACTIVE_RELEASE_DIR = null;
+const MANAGED_MAC_BUNDLE_METADATA_NAME = 'managed-mac-bundle-metadata.json';
 
 function resolveReleaseDir() {
   const override = (process.env.AGLIT_RELEASE_DIR || '').trim();
@@ -183,6 +184,10 @@ function getReleaseDir() {
     ACTIVE_RELEASE_DIR = resolveReleaseDir();
   }
   return ACTIVE_RELEASE_DIR;
+}
+
+function getManagedMacBundleMetadataPath(releaseDir = getReleaseDir()) {
+  return path.join(releaseDir, MANAGED_MAC_BUNDLE_METADATA_NAME);
 }
 
 function setReleaseDir(dir) {
@@ -1261,6 +1266,26 @@ function getCurrentBranch() {
     return runGit('git symbolic-ref --short HEAD');
   } catch {
     return 'master';
+  }
+}
+
+function getCurrentCommitSha() {
+  return runGit('git rev-parse HEAD');
+}
+
+function hasTrackedWorkingTreeChanges() {
+  try {
+    const status = runGit('git status --porcelain');
+    if (!status.trim()) {
+      return false;
+    }
+    return status
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean)
+      .some(line => !line.startsWith('??'));
+  } catch {
+    return true;
   }
 }
 
@@ -2799,6 +2824,81 @@ function getManagedMacAppPath(releaseDir) {
   return path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
 }
 
+function readManagedMacBundleMetadata(releaseDir = getReleaseDir()) {
+  const metadataPath = getManagedMacBundleMetadataPath(releaseDir);
+  if (!fs.existsSync(metadataPath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeManagedMacBundleMetadata({
+  releaseDir,
+  appPath,
+  commitSha,
+  version,
+  checksCompletedAt,
+}) {
+  const metadataPath = getManagedMacBundleMetadataPath(releaseDir);
+  fs.writeFileSync(
+    metadataPath,
+    JSON.stringify(
+      {
+        appPath,
+        commitSha,
+        version,
+        checksCompletedAt,
+        packagedAt: new Date().toISOString(),
+      },
+      null,
+      2
+    ) + '\n',
+    'utf8'
+  );
+}
+
+function tryReuseManagedMacBundle({ forceRebuild = false } = {}) {
+  if (forceRebuild) {
+    return null;
+  }
+
+  if (hasTrackedWorkingTreeChanges()) {
+    return null;
+  }
+
+  const releaseDir = getReleaseDir();
+  const appPath = getManagedMacAppPath(releaseDir);
+  if (!fs.existsSync(appPath)) {
+    return null;
+  }
+
+  const metadata = readManagedMacBundleMetadata(releaseDir);
+  if (!metadata) {
+    return null;
+  }
+
+  const currentCommitSha = getCurrentCommitSha();
+  const metadataCommitSha = normalizeOptionalString(metadata.commitSha);
+  const metadataAppPath = normalizeOptionalString(metadata.appPath);
+  if (!metadataCommitSha || metadataCommitSha !== currentCommitSha) {
+    return null;
+  }
+  if (metadataAppPath && path.resolve(metadataAppPath) !== path.resolve(appPath)) {
+    return null;
+  }
+
+  return {
+    releaseDir,
+    appPath,
+    metadata,
+  };
+}
+
 async function validateManagedMacBundle({ releaseDir }) {
   assertNoBundledEnvFiles({ releaseDir });
   await assertNoPersonalIdentifiers({ releaseDir });
@@ -3110,6 +3210,13 @@ async function packageManagedMacBundle() {
   }
 
   await validateManagedMacBundle({ releaseDir });
+  writeManagedMacBundleMetadata({
+    releaseDir,
+    appPath,
+    commitSha: getCurrentCommitSha(),
+    version: getCurrentVersion(),
+    checksCompletedAt: new Date().toISOString(),
+  });
   success(
     `Managed macOS bundle packaged successfully in ${((Date.now() - packageStartMs) / 1000).toFixed(
       1
@@ -3974,6 +4081,8 @@ Version Types:
 		  --managed-device <deviceId>
 		                  - Resolve the owning host for one managed device, then fan out to enabled guest VMs
 		  --managed-all   - Roll out to all enabled managed mac hosts
+		  --force-rebuild-managed
+		                  - Ignore any reusable managed bundle for the current commit and rebuild locally
 		  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
 
 	Examples:
@@ -4022,6 +4131,7 @@ async function main() {
   const managedDeviceIndex = args.indexOf('--managed-device');
   const managedDeviceId =
     managedDeviceIndex >= 0 ? normalizeOptionalString(args[managedDeviceIndex + 1]) : null;
+  const forceRebuildManaged = args.includes('--force-rebuild-managed');
   if (runtimeToolsOnly) {
     error(
       '--runtime-tools-only is disabled. Runtime tools are bundled in the main desktop app artifact.'
@@ -4129,6 +4239,9 @@ async function main() {
     log(
       '⚡ MANAGED ROLLOUT MODE - Legacy release packaging/publishing is disabled; deploying unpacked mac bundle to managed hosts'
     );
+    if (forceRebuildManaged) {
+      log('Managed rollout bundle reuse disabled (--force-rebuild-managed)');
+    }
   }
 
   // Check if we're in the right directory
@@ -4175,9 +4288,14 @@ async function main() {
         process.exit(1);
       }
 
-      ensureKokoroModelsAvailableViaGitLfs();
-      await runChecks();
-      const managedBundle = await packageManagedMacBundle();
+      let managedBundle = tryReuseManagedMacBundle({ forceRebuild: forceRebuildManaged });
+      if (managedBundle) {
+        log(`Reusing existing managed macOS bundle for current commit: ${managedBundle.appPath}`);
+      } else {
+        ensureKokoroModelsAvailableViaGitLfs();
+        await runChecks();
+        managedBundle = await packageManagedMacBundle();
+      }
       const rolloutHosts = resolveManagedRolloutHosts({
         managedHostId,
         managedDeviceId,
