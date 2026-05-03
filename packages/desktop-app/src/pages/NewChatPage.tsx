@@ -1115,37 +1115,50 @@ export const NewChatPage = React.memo(function NewChatPage({
   const referencePrimaryAgentName = referencePrimaryAgent?.name;
   const isRemoteReferenceWorkspace =
     isRemoteScopedLocation() && selectedWorkspace.kind === 'reference';
+  const selectedAgentRecordName = selectedAgentRecord?.name?.trim();
+  const selectedAgentRecordDescription =
+    selectedAgentRecord?.shortDescription?.trim() || selectedAgentRecord?.description?.trim();
   const agentDisplayName =
-    (selectedWorkspace.kind === 'reference'
+    (agentId === primaryAssistantId
       ? stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
         stripTrailingWorkspaceSuffix(remotePrimaryAssistant?.name?.trim()) ||
         stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
         'Lucas'
-      : selectedAssistant?.name?.trim()) ||
+      : selectedAssistant?.name?.trim() || selectedAgentRecordName) ||
     stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
   const chatTitle = `Chat with ${agentDisplayName}`;
   const agentDescription = React.useMemo(() => {
-    const workspaceDescription = selectedWorkspace.primaryAssistantShortDescription?.trim();
+    const workspaceDescription =
+      agentId === primaryAssistantId
+        ? selectedWorkspace.primaryAssistantShortDescription?.trim()
+        : undefined;
     const referencePrimaryAgentDescription = referencePrimaryAgent?.description?.trim();
     const selectedAssistantDescription =
-      selectedAssistant?.shortDescription?.trim() || selectedAssistant?.description?.trim();
+      selectedAssistant?.shortDescription?.trim() ||
+      selectedAssistant?.description?.trim() ||
+      selectedAgentRecordDescription;
     const remoteAssistantDescription =
-      remotePrimaryAssistant?.shortDescription?.trim() ||
-      remotePrimaryAssistant?.description?.trim();
+      agentId === primaryAssistantId
+        ? remotePrimaryAssistant?.shortDescription?.trim() ||
+          remotePrimaryAssistant?.description?.trim()
+        : undefined;
     return (
+      selectedAssistantDescription ||
       workspaceDescription ||
       remoteAssistantDescription ||
-      selectedAssistantDescription ||
       referencePrimaryAgentDescription ||
       ''
     );
   }, [
+    agentId,
+    primaryAssistantId,
     referencePrimaryAgent?.description,
     remotePrimaryAssistant?.description,
     remotePrimaryAssistant?.name,
     remotePrimaryAssistant?.shortDescription,
+    selectedAgentRecordDescription,
     selectedAssistant?.description,
     selectedAssistant?.shortDescription,
     selectedWorkspace.primaryAssistantShortDescription,

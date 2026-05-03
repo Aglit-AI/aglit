@@ -752,7 +752,9 @@ function loadEnvFile() {
     log(`Loaded environment from: ${loadedFiles.join(', ')}`);
 
     if (envVars.CSC_NAME && envVars.CSC_NAME.startsWith('Developer ID Application:')) {
-      log('Using full Developer ID Application identity from CSC_NAME');
+      log('Using Developer ID Application identity from CSC_NAME');
+      envVars.CSC_NAME = envVars.CSC_NAME.replace(/^Developer ID Application:\s*/i, '').trim();
+      log('Stripped "Developer ID Application:" prefix for CSC_NAME');
     }
 
     // Apply all loaded variables to process.env
