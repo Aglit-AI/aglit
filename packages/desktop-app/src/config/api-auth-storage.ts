@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 const BEARER_PREFIX = 'Bearer ';
 const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
 const PUBLIC_CHAT_STORAGE_KEY_PREFIX = 'aglit.publicChat.apiKey.';
