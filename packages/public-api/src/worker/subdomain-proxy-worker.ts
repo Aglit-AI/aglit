@@ -357,6 +357,8 @@ const shouldProxyWorkspaceSubdomainViaPublicApi = (pathname: string): boolean =>
   return (
     pathname === '/remote-access/workspace-branding/logo' ||
     pathname.startsWith('/devices/') ||
+    pathname === '/remote-access/user/api' ||
+    pathname.startsWith('/remote-access/user/api/') ||
     pathname === '/remote-access/api' ||
     pathname.startsWith('/remote-access/api/') ||
     pathname === '/api' ||
@@ -516,6 +518,8 @@ const shouldProxyWorkspaceRequestViaLocalPublicApi = (pathname: string): boolean
     pathname === '/api' ||
     pathname.startsWith('/auth/') ||
     pathname === '/auth' ||
+    pathname.startsWith('/remote-access/user/api/') ||
+    pathname === '/remote-access/user/api' ||
     pathname.startsWith('/remote-access/api/') ||
     pathname === '/remote-access/api' ||
     pathname.startsWith('/companies/') ||
@@ -638,10 +642,13 @@ const buildProxyRequest = (
   }
   headers.delete('host');
   headers.delete('Host');
+  const method = request.method;
+  const body = method === 'GET' || method === 'HEAD' ? undefined : request.body;
   return new Request(url.toString(), {
-    method: request.method,
+    method,
     headers,
-    body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+    body,
+    ...(body ? ({ duplex: 'half' } as const) : {}),
     redirect: 'manual',
   });
 };

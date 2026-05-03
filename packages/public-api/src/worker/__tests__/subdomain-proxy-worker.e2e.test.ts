@@ -107,6 +107,33 @@ describe('subdomain proxy worker', () => {
     }
   });
 
+  it('routes vanity workspace user session sync through the public api worker', async () => {
+    const env = createEnv();
+    (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }) as never
+    );
+
+    const response = await app.request(
+      'https://aglit.aglit.ai/remote-access/user/api/session/sync',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'session-1' }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
+    const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect((request as Request).url).toBe(
+      'https://aglit.aglit.ai/remote-access/user/api/session/sync'
+    );
+  });
+
   it('routes local canonical device workspace pages to vite in development', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';
