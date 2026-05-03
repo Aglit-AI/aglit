@@ -790,7 +790,9 @@ function buildVanityWorkspaceLoginRedirectUrl(location: {
     window.location.origin
   );
   const guardValue = `${currentUrl.pathname}${currentUrl.search}`;
-  if (readVanityLoginRedirectGuard() === guardValue) {
+  const isAlreadyOnVanityLoginRoute =
+    currentUrl.pathname === '/' && currentUrl.search.includes('login=1');
+  if (isAlreadyOnVanityLoginRoute && readVanityLoginRedirectGuard() === guardValue) {
     return null;
   }
   writeVanityLoginRedirectGuard(guardValue);
