@@ -5,13 +5,22 @@ import { getRemoteRuntime } from '../config/remote-runtime';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 
-const REMOTE_SCOPED_VIEWS = new Set<View>(['new-chat', 'home', 'chat', 'container']);
+const REMOTE_SCOPED_VIEWS = new Set<View>([
+  'new-chat',
+  'home',
+  'chat',
+  'container',
+  'computer',
+  'terminal',
+]);
 
 export function isRemoteScopedLocation(): boolean {
   return getRemoteRuntime().enabled;
 }
 
-function toSurface(view: View): 'home' | 'chat' | 'new-chat' | 'container' | null {
+function toSurface(
+  view: View
+): 'home' | 'chat' | 'new-chat' | 'container' | 'computer' | 'terminal' | null {
   if (view === 'home') {
     return 'home';
   }
@@ -22,7 +31,13 @@ function toSurface(view: View): 'home' | 'chat' | 'new-chat' | 'container' | nul
     return 'chat';
   }
   if (view === 'container') {
-    return 'container';
+    return 'terminal';
+  }
+  if (view === 'computer') {
+    return 'computer';
+  }
+  if (view === 'terminal') {
+    return 'terminal';
   }
   return null;
 }

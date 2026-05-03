@@ -23,6 +23,7 @@ import {
   getDesktopLocalPackageResourceUrl,
   getPublicRemoteDeviceId,
   getRemoteDeviceId,
+  getRemoteSessionId,
   getRemoteWorkspaceIdFromLocation,
   getRemoteWorkspaceRouteState,
   getScopedPackageResourceUrl,
@@ -30,6 +31,8 @@ import {
   isRemoteWorkspaceAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
   setDesktopDirectUrl,
+  setRemoteSessionId,
+  setRemoteSessionToken,
   setStoredRemoteWorkspaceDeviceId,
 } from '../config/api';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
@@ -43,6 +46,7 @@ import {
   fetchRemoteAuthenticatedAccountEmail,
 } from '../utils/remoteAuthenticatedAccount';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
+import { setServerEncryptionPublicKey } from '../utils/requestEncryption';
 
 interface WorkspaceAccessPayload {
   workspaceId: string;
@@ -288,14 +292,19 @@ const getInitialRemoteViewFromUrl = (): View => {
   if (routeState.surface === 'home') {
     return 'home';
   }
-  if (routeState.surface === 'container') {
-    return 'container';
+  if (routeState.surface === 'computer') {
+    return 'computer';
+  }
+  if (routeState.surface === 'terminal') {
+    return 'terminal';
   }
   return 'new-chat';
 };
 
-const getCanonicalRemoteView = (view: View): 'new-chat' | 'home' | 'chat' | 'container' => {
-  if (view === 'chat' || view === 'home' || view === 'container') {
+const getCanonicalRemoteView = (
+  view: View
+): 'new-chat' | 'home' | 'chat' | 'computer' | 'terminal' => {
+  if (view === 'chat' || view === 'home' || view === 'computer' || view === 'terminal') {
     return view;
   }
   return 'new-chat';
@@ -306,6 +315,30 @@ const getSessionIdFromUrl = (): string | null => {
     return null;
   }
   return getRemoteWorkspaceRouteState(window.location.pathname).sessionId;
+};
+
+const parseWorkspaceIdFromScopedAgentId = (agentId: string | null | undefined): string | null => {
+  if (typeof agentId !== 'string') {
+    return null;
+  }
+  const trimmed = agentId.trim();
+  if (!trimmed.startsWith('ws_')) {
+    return null;
+  }
+  const separatorIndex = trimmed.indexOf('-');
+  if (separatorIndex <= 3) {
+    return null;
+  }
+  const workspaceId = trimmed.slice(3, separatorIndex).trim();
+  return workspaceId.length > 0 ? workspaceId : null;
+};
+
+const getScopedAgentIdFromUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const agentId = new URLSearchParams(window.location.search).get('agentId');
+  return typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
 };
 
 const readInjectedRemoteWorkspaceBootstrap = (): RemoteWorkspaceBootstrapPayload | null => {
@@ -459,7 +492,15 @@ export function RemoteWorkspacePage() {
   const injectedRemoteBootstrap = useMemo(() => readInjectedRemoteWorkspaceBootstrap(), []);
   const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
   const canonicalRemoteView = useMemo(() => getCanonicalRemoteView(initialView), [initialView]);
-  const workspaceReferenceId = getRemoteWorkspaceIdFromLocation() ?? getRemoteRuntime().workspaceId;
+  const scopedAgentIdFromUrl = useMemo(() => getScopedAgentIdFromUrl(), [location.search]);
+  const scopedWorkspaceIdFromAgent = useMemo(
+    () => parseWorkspaceIdFromScopedAgentId(scopedAgentIdFromUrl),
+    [scopedAgentIdFromUrl]
+  );
+  const workspaceReferenceId =
+    getRemoteWorkspaceIdFromLocation() ??
+    scopedWorkspaceIdFromAgent ??
+    getRemoteRuntime().workspaceId;
   const deviceId = useMemo(() => getRemoteDeviceId(), [location.pathname, location.search]);
   const localVanityFallbackDeviceId = useMemo(() => getLocalVanityFallbackDeviceId(), []);
   const localVanityRemoteWorkspaceHost = useMemo(() => isLocalVanityRemoteWorkspaceHost(), []);
@@ -626,7 +667,7 @@ export function RemoteWorkspacePage() {
       return;
     }
 
-    if (!workspaceReferenceId) {
+    if (!workspaceReferenceId && !localVanityRemoteWorkspaceHost) {
       clearActiveWorkspaceAccess();
       setIsInitializing(false);
       setIsAuthenticated(true);
@@ -678,6 +719,58 @@ export function RemoteWorkspacePage() {
       }
 
       if (response.ok && payload?.authenticated === true) {
+        const resolvedWorkspaceId =
+          typeof payload?.aglitAccess?.workspaceId === 'string' &&
+          payload.aglitAccess.workspaceId.trim().length > 0
+            ? payload.aglitAccess.workspaceId.trim()
+            : null;
+        if (
+          localVanityRemoteWorkspaceHost &&
+          resolvedWorkspaceId &&
+          resolvedWorkspaceId !== workspaceReferenceId &&
+          canonicalRemoteView !== 'computer' &&
+          canonicalRemoteView !== 'terminal'
+        ) {
+          replaceRoute({
+            deviceId: payloadDeviceId || effectiveDeviceId,
+            workspaceId: resolvedWorkspaceId,
+            view: canonicalRemoteView,
+            sessionId: requestedSessionId,
+          });
+        }
+
+        const sessionToken =
+          typeof payload?.sessionToken === 'string' && payload.sessionToken.trim().length > 0
+            ? payload.sessionToken.trim()
+            : null;
+        const sessionIdFromPayload =
+          typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
+            ? payload.sessionId.trim()
+            : getRemoteSessionId();
+        const serverPublicKey =
+          typeof payload?.serverEncryptionPublicKey === 'string' &&
+          payload.serverEncryptionPublicKey.trim().length > 0
+            ? payload.serverEncryptionPublicKey.trim()
+            : null;
+
+        if (sessionToken) {
+          setRemoteSessionToken(sessionToken);
+        }
+        if (sessionIdFromPayload) {
+          setRemoteSessionId(sessionIdFromPayload);
+        }
+        if (serverPublicKey) {
+          try {
+            await setServerEncryptionPublicKey(serverPublicKey);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.warn(
+              '[RemoteWorkspacePage] Failed to persist server encryption key during auth bootstrap:',
+              message
+            );
+          }
+        }
+
         const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail();
         const accountState = buildRemoteAuthenticatedAccountState({
           authMode: payload?.authMode,
@@ -728,11 +821,14 @@ export function RemoteWorkspacePage() {
     }
   }, [
     applyWorkspaceAccess,
+    canonicalRemoteView,
     clearActiveWorkspaceAccess,
     localVanityRemoteWorkspaceHost,
     localVanityFallbackDeviceId,
+    replaceRoute,
     remoteApiBasePath,
     remoteHeaderSelectedDeviceId,
+    requestedSessionId,
     t,
     workspaceReferenceId,
   ]);

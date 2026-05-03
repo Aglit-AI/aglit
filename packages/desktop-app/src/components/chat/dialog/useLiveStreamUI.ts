@@ -32,6 +32,7 @@ import {
   streamMatchesTargetTuple,
 } from '../../../stores/liveStreamStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
+import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
 import {
   getPersistedLastLiveStreamId,
   isFreshPublicVisualStream,
@@ -939,6 +940,9 @@ export function useLiveStreamUI({
   ]);
 
   useEffect(() => {
+    if (isRemoteScopedLocation()) {
+      return;
+    }
     if (windowed && !isWindowWideEnoughForPersistedRestore) {
       return;
     }
@@ -968,6 +972,9 @@ export function useLiveStreamUI({
   ]);
 
   useEffect(() => {
+    if (isRemoteScopedLocation()) {
+      return;
+    }
     if (!streamSelectionSessionId || !activeStreamId) {
       return;
     }

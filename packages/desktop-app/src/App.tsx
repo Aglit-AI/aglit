@@ -44,6 +44,8 @@ import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspa
 import { DashboardPage } from './pages/DashboardPage';
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
+import { RemoteComputerPage } from './pages/RemoteComputerPage';
+import { RemoteTerminalPage } from './pages/RemoteTerminalPage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
 import { AppsPage } from './pages/apps/AppsPage';
@@ -63,7 +65,7 @@ import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
-import { parseRemoteRouteFromWindow, useRemoteRouteStore } from './stores/remoteRouteStore';
+import { useRemoteRouteStore } from './stores/remoteRouteStore';
 import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
@@ -226,7 +228,10 @@ const canAccessView = (
     remoteScoped?: boolean;
   }
 ): boolean => {
-  if (view === 'container' && options.remoteScoped) {
+  if ((view === 'container' || view === 'terminal') && options.remoteScoped) {
+    return true;
+  }
+  if (view === 'computer' && options.remoteScoped) {
     return true;
   }
   if (view === 'aglits') {
@@ -297,7 +302,6 @@ export default function App({
   });
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const initialRemoteViewAppliedRef = useRef(false);
-  const hasSyncedRemoteScopedUrlRef = useRef(false);
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
@@ -572,6 +576,8 @@ export default function App({
       setCurrentView(initialView);
     }
   }, [currentView, initialView, remoteScoped, setCurrentView]);
+
+  const effectiveView = remoteScoped ? remoteRouteView : currentView;
 
   useEffect(() => {
     if (remoteScoped) {
@@ -1086,7 +1092,7 @@ export default function App({
             createdAt: Date.now(),
           });
         }
-        setCurrentView('container');
+        setCurrentView(remoteScoped ? 'terminal' : 'container');
         return;
       }
 
@@ -2405,9 +2411,13 @@ export default function App({
         })
       ) {
         setCurrentView('new-chat');
+        if (remoteScoped) {
+          syncRemoteScopedUrlForView('new-chat');
+        }
         return;
       }
-      if (view === currentView) {
+      const nextView = remoteScoped && view === 'container' ? 'terminal' : view;
+      if (nextView === effectiveView) {
         return;
       }
 
@@ -2419,19 +2429,15 @@ export default function App({
       if (view === 'agents') {
         useAgentStore.getState().setCurrentAgent(null);
       }
-      setCurrentView(view);
-      if (remoteScoped && view === 'container') {
-        useRemoteRouteStore.getState().replaceRoute({
-          view: 'container',
-          sessionId: null,
-          agentId: null,
-        });
+      setCurrentView(nextView);
+      if (remoteScoped) {
+        syncRemoteScopedUrlForView(nextView);
       }
     },
     [
       canAccessWorkspacePage,
-      currentView,
       developerModeEnabled,
+      effectiveView,
       hasCompanyDevicesPage,
       hasRemoteSessionsPage,
       hasUnsavedChanges,
@@ -2455,6 +2461,9 @@ export default function App({
       })
     ) {
       setCurrentView('new-chat');
+      if (remoteScoped) {
+        syncRemoteScopedUrlForView('new-chat');
+      }
       setPendingNavigationView(null);
       return;
     }
@@ -2462,13 +2471,11 @@ export default function App({
     if (pendingNavigationView === 'agents') {
       useAgentStore.getState().setCurrentAgent(null);
     }
-    setCurrentView(pendingNavigationView);
-    if (remoteScoped && pendingNavigationView === 'container') {
-      useRemoteRouteStore.getState().replaceRoute({
-        view: 'container',
-        sessionId: null,
-        agentId: null,
-      });
+    const nextView =
+      remoteScoped && pendingNavigationView === 'container' ? 'terminal' : pendingNavigationView;
+    setCurrentView(nextView);
+    if (remoteScoped) {
+      syncRemoteScopedUrlForView(nextView);
     }
     setPendingNavigationView(null);
   }, [
@@ -2483,7 +2490,7 @@ export default function App({
 
   useEffect(() => {
     if (
-      !canAccessView(currentView, {
+      !canAccessView(effectiveView, {
         developerModeEnabled,
         canAccessWorkspacePage,
         canAccessCompanyDevicesPage: hasCompanyDevicesPage,
@@ -2492,11 +2499,14 @@ export default function App({
       })
     ) {
       setCurrentView('new-chat');
+      if (remoteScoped) {
+        syncRemoteScopedUrlForView('new-chat');
+      }
     }
   }, [
     canAccessWorkspacePage,
-    currentView,
     developerModeEnabled,
+    effectiveView,
     hasCompanyDevicesPage,
     hasRemoteSessionsPage,
     remoteScoped,
@@ -2508,42 +2518,27 @@ export default function App({
       return;
     }
     if (
-      currentView !== 'new-chat' &&
-      currentView !== 'home' &&
-      currentView !== 'chat' &&
-      currentView !== 'container' &&
-      currentView !== 'agents' &&
-      currentView !== 'tasks'
+      effectiveView !== 'new-chat' &&
+      effectiveView !== 'home' &&
+      effectiveView !== 'chat' &&
+      effectiveView !== 'computer' &&
+      effectiveView !== 'terminal' &&
+      effectiveView !== 'agents' &&
+      effectiveView !== 'tasks'
     ) {
       setCurrentView('new-chat');
+      syncRemoteScopedUrlForView('new-chat');
     }
-  }, [currentView, remoteScoped, setCurrentView]);
+  }, [effectiveView, remoteScoped, setCurrentView]);
 
   useEffect(() => {
     if (!remoteScoped) {
       return;
     }
-    if (!hasSyncedRemoteScopedUrlRef.current && initialView && currentView !== initialView) {
+    if (remoteRouteView === currentView) {
       return;
     }
-    syncRemoteScopedUrlForView(currentView);
-    hasSyncedRemoteScopedUrlRef.current = true;
-  }, [currentView, initialView, remoteScoped]);
-
-  useEffect(() => {
-    if (!remoteScoped) {
-      return;
-    }
-    if (currentView === 'container' || currentView === 'agents' || currentView === 'tasks') {
-      return;
-    }
-    const locationRouteView = parseRemoteRouteFromWindow().view;
-    if (locationRouteView === currentView) {
-      return;
-    }
-    if (remoteRouteView !== currentView) {
-      setCurrentView(remoteRouteView);
-    }
+    setCurrentView(remoteRouteView);
   }, [currentView, remoteRouteView, remoteScoped, setCurrentView]);
 
   // Memoized callbacks to prevent unnecessary re-renders
@@ -2669,7 +2664,7 @@ export default function App({
         >
           <Sidebar
             onNavigate={handleSidebarClick}
-            currentView={currentView}
+            currentView={effectiveView}
             collapsed={sidebarCollapsed}
             onToggleCollapse={handleToggleSidebarCollapse}
             remoteScoped={remoteScoped}
@@ -2742,7 +2737,7 @@ export default function App({
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
-                    {currentView === 'new-chat' && (
+                    {effectiveView === 'new-chat' && (
                       <div className="absolute inset-0 animate-page-transition">
                         {!hasMountedNewChatOnce ? (
                           <div className="flex h-full w-full items-center justify-center px-6">
@@ -2763,104 +2758,114 @@ export default function App({
                         )}
                       </div>
                     )}
-                    {currentView === 'home' && (
+                    {effectiveView === 'home' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DashboardPage onNavigateToAgents={handleNavigateToAgents} />
                       </div>
                     )}
-                    {currentView === 'chat' && (
+                    {effectiveView === 'chat' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <RemoteChatPage />
                       </div>
                     )}
-                    {currentView === 'aglits' && (
+                    {effectiveView === 'aglits' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <WorkspacePage />
                       </div>
                     )}
-                    {currentView === 'agents' && (
+                    {effectiveView === 'agents' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <AgentsPage />
                       </div>
                     )}
-                    {currentView === 'tasks' && (
+                    {effectiveView === 'tasks' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <TasksPage />
                       </div>
                     )}
-                    {currentView === 'tools-builtin' && (
+                    {effectiveView === 'tools-builtin' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <BuiltInToolsPage />
                       </div>
                     )}
-                    {currentView === 'tools-custom' && (
+                    {effectiveView === 'tools-custom' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <CustomToolsPage />
                       </div>
                     )}
-                    {currentView === 'tools-mcp' && (
+                    {effectiveView === 'tools-mcp' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <McpToolsPage />
                       </div>
                     )}
-                    {currentView === 'skills' && (
+                    {effectiveView === 'skills' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <SkillsPage />
                       </div>
                     )}
-                    {currentView === 'devices' && (
+                    {effectiveView === 'devices' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesPage />
                       </div>
                     )}
-                    {currentView === 'devices-tv' && (
+                    {effectiveView === 'devices-tv' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesTvPage />
                       </div>
                     )}
-                    {currentView === 'devices-printers' && (
+                    {effectiveView === 'devices-printers' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesPrintersPage />
                       </div>
                     )}
-                    {currentView === 'devices-smart-home' && (
+                    {effectiveView === 'devices-smart-home' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesSmartHomePage />
                       </div>
                     )}
-                    {currentView === 'company-devices' && (
+                    {effectiveView === 'company-devices' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <CompanyDevicesPage canAccessCompanyDevicesPage={hasCompanyDevicesPage} />
                       </div>
                     )}
-                    {currentView === 'admin-console' && (
+                    {effectiveView === 'admin-console' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <AdminConsolePage />
                       </div>
                     )}
-                    {currentView === 'security-sessions' && (
+                    {effectiveView === 'security-sessions' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <SecuritySessionsPage />
                       </div>
                     )}
-                    {currentView === 'widgets' && (
+                    {effectiveView === 'widgets' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <WidgetsPage />
                       </div>
                     )}
-                    {currentView === 'apps' && (
+                    {effectiveView === 'apps' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <AppsPage />
                       </div>
                     )}
-                    {currentView === 'browser' && (
+                    {effectiveView === 'browser' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <BrowserPage />
                       </div>
                     )}
-                    {currentView === 'container' && (
+                    {effectiveView === 'container' && !remoteScoped && (
                       <div className="absolute inset-0 animate-page-transition">
                         <ContainersPage />
+                      </div>
+                    )}
+                    {effectiveView === 'computer' && remoteScoped && (
+                      <div className="absolute inset-0 animate-page-transition">
+                        <RemoteComputerPage />
+                      </div>
+                    )}
+                    {effectiveView === 'terminal' && remoteScoped && (
+                      <div className="absolute inset-0 animate-page-transition">
+                        <RemoteTerminalPage />
                       </div>
                     )}
                   </div>

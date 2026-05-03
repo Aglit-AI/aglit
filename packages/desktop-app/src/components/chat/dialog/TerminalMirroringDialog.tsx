@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
 
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
-import { Dialog } from '../../Dialog';
+import { AnchoredDialog } from '../../AnchoredDialog';
 import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
@@ -129,31 +129,59 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     showInfo(t('chat.terminalMirroring.terminalSessionEndedRestart'));
   }, [showInfo, t, terminalStatus]);
 
-  if (!isPublicLayout) {
+  if (!isOpen || !isPublicLayout) {
     return null;
   }
 
   return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={handleClose}
-      title={dialogTitle}
-      maxWidth={useUniversalWindowedSizing ? '5xl' : '4xl'}
-      showHeaderIcon={false}
+    <div
+      className={`${
+        useUniversalWindowedSizing ? 'absolute inset-0' : 'fixed inset-0'
+      } z-50 flex items-center justify-center bg-slate-950/78 backdrop-blur-[6px] pointer-events-auto`}
+      onClick={handleClose}
+      onMouseDown={handleClose}
     >
-      <div className="h-[70vh] min-h-[420px]">
-        <InteractiveTerminal
-          key={`remote-terminal-${terminalLaunchKey}`}
-          launchTerminal={launchTerminal}
-          autoLaunch
-          title={dialogTitle}
-          onStatusChange={handleTerminalStatusChange}
-          inline
-          showControls={false}
-          showWrapper={false}
-          metadata={{ surface: 'remote-chat', userInitiated: true }}
-        />
+      <div
+        className={`relative w-full ${
+          useUniversalWindowedSizing
+            ? isPublicLayout
+              ? 'h-full max-h-full m-0 rounded-none'
+              : 'h-full max-h-full m-0 rounded-none'
+            : 'w-full h-full m-0'
+        } pointer-events-auto`}
+        onClick={event => event.stopPropagation()}
+        onMouseDown={event => event.stopPropagation()}
+        onPointerDown={event => event.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={dialogTitle}
+      >
+        <AnchoredDialog
+          isOpen={true}
+          onClose={handleClose}
+          title=""
+          widthClassName="w-full"
+          hideHeader
+          bodyClassName="relative h-full overflow-hidden p-0"
+          className={`h-full border-slate-800 bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.08),transparent_36%),linear-gradient(180deg,rgba(2,6,23,0.92),rgba(2,6,23,0.98))] shadow-[0_36px_100px_-40px_rgba(0,0,0,0.92)] ${
+            useUniversalWindowedSizing && !isPublicLayout ? 'rounded-none border-0 shadow-none' : ''
+          }`}
+        >
+          <div className="h-full min-h-0">
+            <InteractiveTerminal
+              key={`remote-terminal-${terminalLaunchKey}`}
+              launchTerminal={launchTerminal}
+              autoLaunch
+              title={dialogTitle}
+              onStatusChange={handleTerminalStatusChange}
+              inline
+              showControls={false}
+              showWrapper={false}
+              metadata={{ surface: 'remote-chat', userInitiated: true }}
+            />
+          </div>
+        </AnchoredDialog>
       </div>
-    </Dialog>
+    </div>
   );
 });

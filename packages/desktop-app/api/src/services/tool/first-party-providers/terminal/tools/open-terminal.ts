@@ -1,4 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
+import os from 'os';
 import { inject, singleton } from 'tsyringe';
 import { SessionManager } from '../../../../core/session-manager';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
@@ -75,8 +76,36 @@ export class OpenTerminalTool {
       // Terminal profile integration would be handled by the terminal service or agent context
       let resolvedWorkingDirectory: string | undefined;
 
-      // First, try to resolve from session path (preferred default)
-      if (context?.agentId && context?.sessionId) {
+      const requestedWorkingDirectory = (() => {
+        const candidate =
+          typeof args.workingDirectory === 'string'
+            ? args.workingDirectory
+            : typeof args.cwd === 'string'
+              ? args.cwd
+              : typeof args.path === 'string'
+                ? args.path
+                : '';
+        const trimmed = candidate.trim();
+        if (!trimmed) {
+          return undefined;
+        }
+        if (trimmed === '~') {
+          return os.homedir();
+        }
+        if (trimmed.startsWith('~/')) {
+          return `${os.homedir()}${trimmed.slice(1)}`;
+        }
+        return trimmed;
+      })();
+
+      // Prefer an explicit working directory when provided, otherwise fall back
+      // to the session path as the default terminal location.
+      if (requestedWorkingDirectory) {
+        resolvedWorkingDirectory = requestedWorkingDirectory;
+        console.log(
+          `🔍 [OpenTerminalTool] Using requested working directory: ${resolvedWorkingDirectory}`
+        );
+      } else if (context?.agentId && context?.sessionId) {
         try {
           resolvedWorkingDirectory = this.sessionManager.getSessionPath(
             context.agentId,

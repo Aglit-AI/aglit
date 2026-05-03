@@ -3,6 +3,7 @@ import { create } from 'zustand';
 
 import {
   buildCanonicalRemoteDevicePath,
+  buildCanonicalRemoteDeviceViewPath,
   buildCanonicalRemoteWorkspaceViewPath,
   getRemoteDeviceId,
   getRemoteWorkspaceIdFromLocation,
@@ -11,7 +12,7 @@ import {
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { getRemoteRuntime } from '../config/remote-runtime';
 
-export type RemoteRouteView = 'new-chat' | 'home' | 'chat' | 'container';
+export type RemoteRouteView = 'new-chat' | 'home' | 'chat' | 'container' | 'computer' | 'terminal';
 
 export type RemoteRouteState = {
   deviceId: string | null;
@@ -85,6 +86,8 @@ const writeRemoteRouteToHistory = (
       surface: nextState.view,
       sessionId: nextState.sessionId,
     });
+  } else if (deviceId && (nextState.view === 'computer' || nextState.view === 'terminal')) {
+    url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId, nextState.view);
   } else if (deviceId) {
     url.pathname = buildCanonicalRemoteDevicePath(deviceId);
   }

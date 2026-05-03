@@ -21,6 +21,8 @@ export type View =
   | 'apps'
   | 'browser'
   | 'container'
+  | 'computer'
+  | 'terminal'
   | 'chat'
   | 'settings';
 

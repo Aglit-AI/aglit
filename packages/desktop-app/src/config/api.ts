@@ -107,7 +107,13 @@ type RemoteRuntimeApiBase = {
   prefixPath: string;
 };
 
-export type RemoteWorkspaceSurface = 'new-chat' | 'home' | 'chat' | 'container';
+export type RemoteWorkspaceSurface =
+  | 'new-chat'
+  | 'home'
+  | 'chat'
+  | 'container'
+  | 'computer'
+  | 'terminal';
 
 export const REMOTE_WORKSPACE_DEVICES_PATH_PREFIX = '/devices';
 export const REMOTE_PUBLIC_CHATS_PATH_PREFIX = '/chats';
@@ -138,6 +144,20 @@ export const buildCanonicalRemoteDevicePath = (deviceId: string): string => {
   return `${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/${encodeRemotePathSegment(normalizedDeviceId)}`;
 };
 
+export const buildCanonicalRemoteDeviceViewPath = (
+  deviceId: string,
+  surface?: 'computer' | 'terminal'
+): string => {
+  const basePath = buildCanonicalRemoteDevicePath(deviceId);
+  if (surface === 'computer') {
+    return `${basePath}/computer`;
+  }
+  if (surface === 'terminal') {
+    return `${basePath}/terminal`;
+  }
+  return basePath;
+};
+
 const sanitizePathPrefix = (value: string): string => {
   const trimmed = value.trim().replace(/\/+$/, '');
   if (!trimmed) {
@@ -159,6 +179,15 @@ const getInjectedRemoteWorkspaceId = (): string | null => {
 
 export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
   Boolean(extractRemoteWorkspaceRouteParams(pathname));
+
+export const isRemoteDevicePagePath = (pathname: string): boolean => {
+  const segments = pathname.split('/').filter(Boolean);
+  return (
+    segments.length >= 3 &&
+    segments[0] === 'devices' &&
+    (segments[2] === 'computer' || segments[2] === 'terminal')
+  );
+};
 
 export const isRemoteWorkspaceAuthReady = (): boolean => {
   if (typeof window === 'undefined') {
@@ -182,7 +211,9 @@ export const isRemotePublicChatPagePath = (pathname: string): boolean =>
   pathname.startsWith(`${REMOTE_PUBLIC_CHATS_PATH_PREFIX}/`);
 
 const isRemoteRuntimeSurfacePath = (pathname: string): boolean =>
-  isRemoteWorkspacePagePath(pathname) || isRemotePublicChatPagePath(pathname);
+  isRemoteWorkspacePagePath(pathname) ||
+  isRemoteDevicePagePath(pathname) ||
+  isRemotePublicChatPagePath(pathname);
 
 const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null => {
   const scopedRoute = extractRemoteWorkspaceRouteParams(pathname);
@@ -222,6 +253,26 @@ const extractRemoteWorkspaceRouteParams = (
   };
 };
 
+const extractRemoteDeviceIdFromPathname = (pathname: string): string | null => {
+  const segments = pathname.split('/').filter(Boolean);
+  if (segments.length < 2 || segments[0] !== 'devices') {
+    return null;
+  }
+
+  const rawDeviceId = segments[1];
+  if (!rawDeviceId) {
+    return null;
+  }
+
+  try {
+    const decoded = decodeURIComponent(rawDeviceId).trim();
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    const trimmed = rawDeviceId.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+};
+
 export const getCanonicalRemoteWorkspacePathname = (
   pathname: string,
   options?: {
@@ -251,6 +302,15 @@ export const getRemoteWorkspaceRouteState = (
   sessionId: string | null;
 } => {
   const normalizedPath = pathname || '';
+  const deviceSegments = normalizedPath.split('/').filter(Boolean);
+  if (deviceSegments.length >= 3 && deviceSegments[0] === 'devices') {
+    if (deviceSegments[2] === 'computer') {
+      return { surface: 'computer', sessionId: null };
+    }
+    if (deviceSegments[2] === 'terminal') {
+      return { surface: 'terminal', sessionId: null };
+    }
+  }
   const routeParams = extractRemoteWorkspaceRouteParams(normalizedPath);
   if (routeParams) {
     const suffix = normalizedPath.split('/').filter(Boolean).slice(4).join('/');
@@ -261,7 +321,7 @@ export const getRemoteWorkspaceRouteState = (
       return { surface: 'home', sessionId: null };
     }
     if (suffix === 'terminal') {
-      return { surface: 'container', sessionId: null };
+      return { surface: 'terminal', sessionId: null };
     }
     const segments = suffix.split('/').filter(Boolean);
     if (segments[0] === 'chats' && segments[1]) {
@@ -297,7 +357,13 @@ export const buildCanonicalRemoteWorkspaceViewPath = (
     return `${basePath}/dashboard`;
   }
   if (options?.surface === 'container') {
-    return `${basePath}/terminal`;
+    return buildCanonicalRemoteDeviceViewPath(deviceId, 'terminal');
+  }
+  if (options?.surface === 'computer') {
+    return buildCanonicalRemoteDeviceViewPath(deviceId, 'computer');
+  }
+  if (options?.surface === 'terminal') {
+    return buildCanonicalRemoteDeviceViewPath(deviceId, 'terminal');
   }
   if (options?.surface === 'chat' && normalizeAgentId(options?.sessionId)) {
     return `${basePath}/chats/${encodeRemotePathSegment(normalizeAgentId(options?.sessionId)!)}`;
@@ -455,7 +521,9 @@ export const getRemoteDeviceId = (): string | null => {
     return null;
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  const pathDeviceId = extractRemoteWorkspaceRouteParams(pathname)?.deviceId;
+  const pathDeviceId =
+    extractRemoteWorkspaceRouteParams(pathname)?.deviceId ??
+    extractRemoteDeviceIdFromPathname(pathname);
   if (pathDeviceId) {
     setStoredRemoteWorkspaceDeviceId(pathDeviceId);
     return getPublicRemoteDeviceId(pathDeviceId);

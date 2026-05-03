@@ -123,7 +123,9 @@ const normalizePreservedEmailTriggers = (triggers: TaskTrigger[]): UpdateTaskEma
           ? { subjectIncludes: trigger.subjectIncludes }
           : {}),
         ...(typeof trigger.query === 'string' ? { query: trigger.query } : {}),
-        allowPolicy: trigger.allowPolicy ?? 'match_only',
+        allowPolicy: (trigger.allowPolicy ?? 'match_only') as NonNullable<
+          UpdateTaskEmailTrigger['allowPolicy']
+        >,
         ...(trigger.onDenied ? { onDenied: trigger.onDenied } : {}),
         ...(typeof trigger.consumeMessage === 'boolean'
           ? { consumeMessage: trigger.consumeMessage }
