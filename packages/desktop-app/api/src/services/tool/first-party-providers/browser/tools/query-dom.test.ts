@@ -135,6 +135,9 @@ describe('QueryDomTool', () => {
       title: 'Some title',
     });
     expect(meta.queryDom.matches[0].text).toBe('Hello world');
+    expect(meta.url).toBe('https://example.com/path');
+    expect(meta.title).toBe('Example');
+    expect(meta.tabName).toBe('Example');
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
       'DOM query completed'
     );

@@ -245,7 +245,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('In-Reply-To: <message-1@example.com>');
     expect(rawMime).toContain('References: <parent@example.com> <message-1@example.com>');
     expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
-    expect(rawMime).toContain('Interact with Computer');
+    expect(rawMime).toContain('Audit');
     expect(rawMime).toContain(
       'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1'
     );
@@ -1481,7 +1481,7 @@ describe('TaskEmailRelayService', () => {
     const rawMime = decodeBase64Url(body.raw);
     expect(rawMime).toContain('Content-Type: multipart/mixed;');
     expect(rawMime).toContain('Content-Disposition: attachment; filename="report.txt"');
-    expect(rawMime).toContain('Interact with Computer');
+    expect(rawMime).toContain('Audit');
     expect(rawMime).toContain('href="https://example.com/chats?sessionId=session-audit-1"');
     expect(rawMime).not.toContain('Attached files');
     expect(rawMime).not.toContain('report.txt</li>');
@@ -1498,7 +1498,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('alt="Lucas"');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
     expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(
-      rawMime.indexOf('Interact with Computer')
+      rawMime.indexOf('Audit')
     );
   });
 
@@ -1663,7 +1663,7 @@ describe('TaskEmailRelayService', () => {
     );
     expect(auditLink).not.toBeNull();
     expect(auditLink?.url).toContain(
-      'https://cartesia.aglit.ai/workspaces/aglref_workspace_cartesia?workspaceId=aglref_workspace_cartesia'
+      'https://cartesia.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace_cartesia'
     );
     expect(auditLink?.url).toContain('sessionId=session-audit-workspace-1');
     expect(auditLink?.url).toContain('audit=1');

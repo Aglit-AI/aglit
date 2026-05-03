@@ -423,7 +423,7 @@ export async function createApp(
       "default-src 'self'",
       "script-src 'self' 'unsafe-inline' blob:",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https://*.aglit.ai",
+      "img-src 'self' data: blob: https://*.aglit.ai https://www.google.com",
       "media-src 'self' data: blob:",
       "connect-src 'self' blob: http://localhost:* ws://localhost:* https://*.aglit.ai wss://*.aglit.ai",
       "form-action 'self' https://*.aglit.ai https://*.trycloudflare.com",

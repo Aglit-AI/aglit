@@ -486,6 +486,21 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
 
   if (context === 'remote' && shouldUseLocalDesktopApiForRemoteRuntime()) {
     const normalizedPath = scopedPath.startsWith('/') ? scopedPath : `/${scopedPath}`;
+    const baseUrl = getApiBaseUrl().replace(/\/$/, '');
+    if (normalizedPath.startsWith('/remote-access/')) {
+      try {
+        const base = new URL(
+          baseUrl,
+          typeof window !== 'undefined' ? window.location.origin : undefined
+        );
+        return `${base.origin}${normalizedPath}`;
+      } catch {
+        return `${baseUrl}${normalizedPath}`;
+      }
+    }
+    if (baseUrl.includes('/remote-access/')) {
+      return `${baseUrl}${normalizedPath}`;
+    }
     if (typeof window !== 'undefined' && !window.location.origin.startsWith('file://')) {
       return `${window.location.origin.replace(/\/$/, '')}${normalizedPath}`;
     }
@@ -497,11 +512,6 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
       } catch {
         // Fall through to proxy/current local resolution below.
       }
-    }
-
-    const baseUrl = getApiBaseUrl().replace(/\/$/, '');
-    if (baseUrl.includes('/remote-access/')) {
-      return `${baseUrl}${normalizedPath}`;
     }
 
     const localBaseUrl = getDesktopLocalApiBaseUrl().replace(/\/$/, '');

@@ -533,7 +533,7 @@ const buildSessionAssetPathForRemote = (
   return `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}${search}`;
 };
 
-const normalizePreviewFramePathForRemote = (
+export const normalizePreviewFramePathForRemote = (
   rawFramePath: string | undefined,
   fallbackAgentId?: string,
   fallbackSessionId?: string

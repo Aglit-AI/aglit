@@ -67,6 +67,25 @@ interface QueryDomResult {
   matches?: QueryDomMatch[];
 }
 
+function resolveWebsiteHost(value: string | undefined): string | undefined {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return undefined;
+  }
+  try {
+    return new URL(value).host || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveWebsiteAppIcon(value: string | undefined): string | undefined {
+  const host = resolveWebsiteHost(value);
+  if (!host) {
+    return undefined;
+  }
+  return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${host}`)}`;
+}
+
 function clipText(value: unknown, maxLength: number): string | undefined {
   if (typeof value !== 'string') {
     return undefined;
@@ -610,6 +629,14 @@ export class QueryDomTool extends BaseBrowserTool {
       return { result, sessionId, skipAutomaticCapture: true };
     }
 
+    const pages = await this.browserService.getAllPages(sessionId);
+    const activePage =
+      (typeof resolvedTabId === 'number'
+        ? pages.find(page => page.tabId === resolvedTabId)
+        : undefined) ??
+      pages.find(page => page.isActive) ??
+      pages[0];
+
     const previewMatches = (safeResult.matches || []).slice(0, 5).map((match, index) => {
       const previewText = clipText(match.text || '', 120) || '';
       const href = match.attributes?.href;
@@ -637,6 +664,13 @@ export class QueryDomTool extends BaseBrowserTool {
         agentId,
         windowId: resolvedWindowId,
         tabId: resolvedTabId,
+        url: safeResult.url,
+        ...(resolveWebsiteHost(safeResult.url) ? { website: resolveWebsiteHost(safeResult.url) } : {}),
+        title: safeResult.title,
+        tabName: safeResult.title,
+        ...(resolveWebsiteAppIcon(safeResult.url ?? activePage?.url)
+          ? { appIcon: resolveWebsiteAppIcon(safeResult.url ?? activePage?.url) }
+          : {}),
         selector,
         queryDom: safeResult,
         returnValue: safeResult,

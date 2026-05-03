@@ -157,6 +157,7 @@ export interface EmailPostOptions {
   agentName?: string;
   examplePhrases?: string[];
   workspaceLink?: string | null;
+  auditLinkLabel?: string | null;
 }
 
 export interface EmailPostResult {
@@ -722,10 +723,14 @@ function renderMarkdownBlocks(markdown: string): string {
 function markdownToEmailHtml(
   markdown: string,
   target: EmailSessionRelayTarget,
-  options?: Pick<EmailPostOptions, 'agentName' | 'auditLink' | 'examplePhrases' | 'workspaceLink'>
+  options?: Pick<
+    EmailPostOptions,
+    'agentName' | 'auditLink' | 'examplePhrases' | 'workspaceLink' | 'auditLinkLabel'
+  >
 ): string {
   const body = renderMarkdownBlocks(markdown);
   const auditUrl = toNonEmptyString(options?.auditLink?.url);
+  const auditLabel = toNonEmptyString(options?.auditLinkLabel) ?? 'Audit';
   const workspaceUrl = toNonEmptyString(options?.workspaceLink);
   const agentLabel = normalizeEmailAgentLabel(options?.agentName);
   const cardRailOpen = `<div class="email-card-rail" style="width:100%;max-width:${DEFAULT_EMAIL_RENDER_MAX_WIDTH_PX}px;margin:0 auto;">`;
@@ -750,7 +755,7 @@ function markdownToEmailHtml(
           '<div style="font-size:0;line-height:0;">',
           ...(auditUrl
             ? [
-                `<a href="${escapeHtml(auditUrl)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">Interact with Computer</a>`,
+                `<a href="${escapeHtml(auditUrl)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;line-height:20px;font-weight:600;padding:12px 20px;border-radius:999px;border:1px solid #0f172a;margin:0 8px 8px 0;">${escapeHtml(auditLabel)}</a>`,
               ]
             : []),
           ...(workspaceUrl
@@ -1030,9 +1035,10 @@ function appendOutboundEmailTextSections(
       dateStyle: 'medium',
       timeStyle: 'short',
     });
+    const auditLabel = toNonEmptyString(options?.auditLinkLabel) ?? 'Audit';
     sections.push(
       [
-        'Interact with Computer',
+        auditLabel,
         `Review the full session here (valid until ${expiryLabel}):`,
         options.auditLink.url,
         'If this audit link has expired when you open it, we will email a fresh link to you automatically.',
@@ -2147,7 +2153,7 @@ export class TaskEmailRelayService {
 
     const workspaceUrl =
       toNonEmptyString(options?.workspaceUrl) ??
-      (await this.createWorkspaceLink(trimmedAgentId).catch(() => null));
+      (await this.createWorkspaceLink(trimmedAgentId, { runtimePath: true }).catch(() => null));
     const chatConfig = await remoteAccessService.getChatConfig(trimmedAgentId).catch(() => null);
     const publicChatUrl =
       chatConfig && typeof chatConfig.remotePublicChatUrl === 'string'

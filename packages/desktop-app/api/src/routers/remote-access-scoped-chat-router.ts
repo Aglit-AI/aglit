@@ -4138,7 +4138,11 @@ export function createRemoteAccessScopedChatRouters(
         typeof cookieSessionIdRaw === 'string' && cookieSessionIdRaw.trim().length > 0
           ? cookieSessionIdRaw.trim()
           : null;
-      const resolvedSessionAgentId = resolveScopedPublicSessionAgentId(req.agentId, sessionId);
+      const requestedSessionAgentId =
+        typeof req.agentId === 'string' && req.agentId.trim().length > 0 ? req.agentId.trim() : null;
+      const resolvedSessionAgentId = isWorkspaceRequest
+        ? requestedSessionAgentId
+        : resolveScopedPublicSessionAgentId(requestedSessionAgentId, sessionId);
       const sessionCrypto =
         cookieSessionId && req.agentId
           ? getRemoteAccessService().getPublicChatSessionCrypto(req.agentId, cookieSessionId)

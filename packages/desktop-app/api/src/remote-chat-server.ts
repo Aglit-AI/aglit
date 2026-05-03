@@ -496,6 +496,10 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     });
   };
 
+  // Local vanity-host remote pages on *.localhost use root-relative runtime API paths that
+  // intentionally omit the remote-access prefix. Keep the root approval proxy mounted so those
+  // routes resolve the same way as the prefixed remote-access variants.
+  proxyApprovalRoute('');
   proxyApprovalRoute('/remote-access/public/api');
   proxyApprovalRoute('/remote-access/api');
   proxyApprovalRoute('/remote-access/user/api');

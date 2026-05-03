@@ -21,6 +21,7 @@ import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
+import { normalizePreviewFramePathForRemote } from './remote-access-user-chat-router';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import {
@@ -322,7 +323,28 @@ export function createRemoteUserAccessRouter(
         chatEnabledAgents.add(agent.id);
       }
 
-      const filteredConversations = result.conversations || [];
+      const filteredConversations = (result.conversations || []).map(conversation => {
+        const sessionContext =
+          typeof conversation.sessionContext === 'object' && conversation.sessionContext !== null
+            ? ({ ...(conversation.sessionContext as Record<string, unknown>) } as Record<
+                string,
+                unknown
+              >)
+            : undefined;
+        const rawRecentPreviewFramePath =
+          typeof sessionContext?.recentPreviewFramePath === 'string' &&
+          sessionContext.recentPreviewFramePath.trim().length > 0
+            ? sessionContext.recentPreviewFramePath.trim()
+            : undefined;
+        if (sessionContext && rawRecentPreviewFramePath) {
+          sessionContext.recentPreviewFramePath = normalizePreviewFramePathForRemote(
+            rawRecentPreviewFramePath,
+            String(conversation.agentId ?? ''),
+            String(conversation.id ?? '')
+          );
+        }
+        return sessionContext ? { ...conversation, sessionContext } : conversation;
+      });
 
       res.json({
         success: true,

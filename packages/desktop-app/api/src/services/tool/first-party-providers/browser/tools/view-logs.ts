@@ -19,6 +19,25 @@ const LEVEL_SYMBOLS: Record<string, string> = {
   trace: '🔍',
 };
 
+function resolveWebsiteHost(value: string | undefined): string | undefined {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return undefined;
+  }
+  try {
+    return new URL(value).host || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveWebsiteAppIcon(value: string | undefined): string | undefined {
+  const host = resolveWebsiteHost(value);
+  if (!host) {
+    return undefined;
+  }
+  return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${host}`)}`;
+}
+
 @singleton()
 export class ViewBrowserLogsTool extends BaseBrowserTool {
   public readonly browserStreamLabel = 'Developer Console';
@@ -74,6 +93,18 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     let agentId: string;
     let resolvedSessionId: string | undefined;
     const windowId = this.getBrowserTabOrWindowId(args, context);
+    const normalizeTabId = (value: unknown): number | undefined => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return Math.trunc(value);
+      }
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (/^\d+$/.test(trimmed)) {
+          return Number(trimmed);
+        }
+      }
+      return undefined;
+    };
 
     try {
       agentId = this.resolveAgentId(args, context);
@@ -120,6 +151,15 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       includeArguments: Boolean(args.includeArguments),
     });
 
+    const requestedTabId = normalizeTabId(args.tabId);
+    const pages = await this.browserService.getAllPages(resolvedSessionId);
+    const activePage =
+      (typeof requestedTabId === 'number'
+        ? pages.find(page => page.tabId === requestedTabId)
+        : undefined) ??
+      pages.find(page => page.isActive) ??
+      pages[0];
+
     const markdown = this.renderLogsMarkdown(snapshot, Boolean(args.includeArguments));
 
     const result: CallToolResult = {
@@ -133,6 +173,20 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
       _meta: {
         windowId,
         sessionId: resolvedSessionId,
+        ...(typeof activePage?.tabId === 'number' ? { tabId: activePage.tabId } : {}),
+        ...(typeof activePage?.url === 'string' && activePage.url.trim().length > 0
+          ? { url: activePage.url.trim() }
+          : {}),
+        ...(resolveWebsiteHost(activePage?.url) ? { website: resolveWebsiteHost(activePage?.url) } : {}),
+        ...(typeof activePage?.title === 'string' && activePage.title.trim().length > 0
+          ? {
+              title: activePage.title.trim(),
+              tabName: activePage.title.trim(),
+            }
+          : {}),
+        ...(resolveWebsiteAppIcon(activePage?.url)
+          ? { appIcon: resolveWebsiteAppIcon(activePage?.url) }
+          : {}),
         pagination: {
           page: snapshot.page,
           pageSize: snapshot.pageSize,

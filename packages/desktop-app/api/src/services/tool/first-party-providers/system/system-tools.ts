@@ -7242,6 +7242,7 @@ export class SystemToolsProvider {
       attachments?: EmailRelayAttachment[];
       examplePhrases?: Array<{ phrase?: string } | string>;
       followUpSuggestions?: string[];
+      auditLinkLabel?: string;
     }
   ): Promise<void> {
     if (!sessionId || !markdownMessage.trim()) {
@@ -7301,6 +7302,7 @@ export class SystemToolsProvider {
       const result = await emailRelayService.postSessionMessage(sessionId, markdownMessage, {
         attachments: options?.attachments,
         auditLink,
+        auditLinkLabel: options?.auditLinkLabel,
         agentName: resolvedAgentName || undefined,
         examplePhrases: mergedExamplePhrases,
         workspaceLink,
@@ -7570,7 +7572,8 @@ export class SystemToolsProvider {
     );
     await this.postEmailRelayMessage(
       sessionId,
-      this.buildSlackClarificationMessage(summary, details)
+      this.buildSlackClarificationMessage(summary, details),
+      { agentId: resolvedAgentId, auditLinkLabel: 'Assist' }
     );
 
     const cutoffSignal = detectCutoff
