@@ -51,6 +51,13 @@ const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const REMOTE_DESKTOP_HOME_PATH = '/workspaces';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
 const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
+const isWorkspaceVanityHost = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  return hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai';
+};
 const LOCAL_PUBLIC_API_ORIGINS = ['http://127.0.0.1:8787', 'http://localhost:8787'] as const;
 const LOCAL_SUBDOMAIN_PROXY_PORT = `${
   (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
@@ -1002,6 +1009,17 @@ function MarketingHomePage() {
       typeof window === 'undefined' ||
       hasOAuthCallbackParams(window.location.search)
     ) {
+      return;
+    }
+
+    if (isWorkspaceVanityHost()) {
+      setIsDemoModalOpen(true);
+      setDemoModalMode('login');
+      setTryDemoEligibilityState('idle');
+      setTryDemoEmailStep('idle');
+      setTryDemoEmailCode('');
+      setTryDemoEmailError(null);
+      setTryDemoEmailSuccess(null);
       return;
     }
 

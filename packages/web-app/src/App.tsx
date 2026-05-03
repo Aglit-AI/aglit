@@ -794,7 +794,7 @@ function buildVanityWorkspaceLoginRedirectUrl(location: {
     return null;
   }
   writeVanityLoginRedirectGuard(guardValue);
-  const loginUrl = new URL('/', APP_CANONICAL_BASE_URL);
+  const loginUrl = new URL('/', window.location.origin);
   loginUrl.searchParams.set('redirectTo', currentUrl.toString());
   loginUrl.searchParams.set('login', '1');
   return loginUrl.toString();
