@@ -107,6 +107,35 @@ describe('subdomain proxy worker', () => {
     }
   });
 
+  it('keeps vanity root login requests on the app shell instead of redirecting back to /workspaces', async () => {
+    const env = createEnv();
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!DOCTYPE html><title>login</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    try {
+      const response = await app.request(
+        'https://aglit.aglit.ai/?login=1&redirectTo=https%3A%2F%2Faglit.aglit.ai%2Fworkspaces',
+        {
+          method: 'GET',
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [request] = fetchSpy.mock.calls[0] ?? [];
+      expect((request as Request).url).toBe(
+        'https://app.aglit.ai/?login=1&redirectTo=https%3A%2F%2Faglit.aglit.ai%2Fworkspaces'
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('routes vanity workspace user session sync through the public api worker', async () => {
     const env = createEnv();
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(

@@ -551,6 +551,10 @@ const shouldPreferWorkspaceHostFallback = (pathname: string): boolean => {
   );
 };
 
+const shouldBypassWorkspaceRootRedirect = (url: URL): boolean => {
+  return url.pathname === '/' && url.searchParams.get('login') === '1';
+};
+
 const buildWorkspaceProxyUrl = (url: URL, env: Env, headers: Headers): URL => {
   const pathScope = extractWorkspaceScopeFromPath(url.pathname);
   const targetPath = url.pathname;
@@ -757,7 +761,7 @@ app.all('*', async c => {
   const subdomainHash = resolved.subdomainHash;
   if (!subdomainHash) {
     if (workspaceSubdomainCandidate) {
-      if (url.pathname === '/') {
+      if (url.pathname === '/' && !shouldBypassWorkspaceRootRedirect(url)) {
         const redirectUrl = new URL(url.toString());
         redirectUrl.protocol = 'https:';
         redirectUrl.host = requestHostWithPort;
@@ -865,7 +869,7 @@ app.all('*', async c => {
 
     if (!registration) {
       if (workspaceSubdomainCandidate && shouldUseWorkspaceFallback) {
-        if (url.pathname === '/') {
+        if (url.pathname === '/' && !shouldBypassWorkspaceRootRedirect(url)) {
           const redirectUrl = new URL(url.toString());
           redirectUrl.protocol = 'https:';
           redirectUrl.host = requestHostWithPort;

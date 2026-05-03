@@ -598,6 +598,15 @@ const isWorkspaceVanityHost = (): boolean => {
   return normalizedHostname.endsWith('.aglit.ai');
 };
 
+const shouldRenderVanityHomePage = (): boolean => {
+  if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
+    return false;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  return params.get('login') === '1';
+};
+
 const resolveWorkspaceRuntimeBridgeOrigin = (): string => {
   if (typeof window === 'undefined') {
     return APP_CANONICAL_BASE_URL;
@@ -1077,7 +1086,13 @@ function App() {
             {/* Landing page routes (aglit.ai) */}
             <Route
               path="/"
-              element={isWorkspaceVanityHost() ? <VanityWorkspaceBootstrap /> : <HomePage />}
+              element={
+                isWorkspaceVanityHost() && !shouldRenderVanityHomePage() ? (
+                  <VanityWorkspaceBootstrap />
+                ) : (
+                  <HomePage />
+                )
+              }
             />
             <Route path="/workspaces" element={<WorkspaceRuntimeBridge />} />
             <Route path="/workspaces/*" element={<WorkspaceRuntimeBridge />} />
