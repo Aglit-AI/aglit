@@ -902,25 +902,6 @@ function MarketingHomePage() {
     }
     return null;
   }, [vanityWorkspaceBootstrap]);
-  const vanityWorkspaceEmailLabel = useMemo(() => {
-    const companyName = vanityWorkspaceBootstrap?.companyName?.trim() || vanityWorkspaceDisplayName;
-    if (!vanityWorkspaceEmailDomainHint) {
-      return companyName || null;
-    }
-    if (companyName) {
-      return `${companyName} (@${vanityWorkspaceEmailDomainHint})`;
-    }
-    return `@${vanityWorkspaceEmailDomainHint}`;
-  }, [vanityWorkspaceBootstrap, vanityWorkspaceDisplayName, vanityWorkspaceEmailDomainHint]);
-  const vanityWorkspaceEmailPromptText = useMemo(() => {
-    if (vanityWorkspaceEmailDomainHint) {
-      if (vanityWorkspaceEmailLabel) {
-        return `Use your ${vanityWorkspaceEmailLabel} email to access this workspace. We will send a one-time verification code.`;
-      }
-      return `Use your @${vanityWorkspaceEmailDomainHint} email to access this workspace. We will send a one-time verification code.`;
-    }
-    return 'Use your workplace email to access this workspace. We will send a one-time verification code.';
-  }, [vanityWorkspaceEmailDomainHint, vanityWorkspaceEmailLabel]);
   const vanityWorkspaceEmailPlaceholder = useMemo(() => {
     if (vanityWorkspaceEmailDomainHint) {
       return `name@${vanityWorkspaceEmailDomainHint}`;
@@ -2889,17 +2870,21 @@ function MarketingHomePage() {
                           <img
                             src={vanityWorkspaceLogoUrl}
                             alt={
-                              vanityWorkspaceBootstrap?.companyName ||
-                              vanityWorkspaceDisplayName ||
-                              'Company logo'
+                              vanityWorkspaceDisplayName
+                                ? `${vanityWorkspaceDisplayName} logo`
+                                : 'Workspace logo'
                             }
                             className="h-10 w-10 rounded-lg border border-slate-700/70 bg-white/95 object-contain p-1"
                           />
                         ) : null}
                         <div>
-                          <h2 className="text-lg font-semibold text-white">Email Verification</h2>
+                          <h2 className="text-lg font-semibold text-white">
+                            {vanityWorkspaceDisplayName
+                              ? `${vanityWorkspaceDisplayName} Workspace`
+                              : 'Workspace Login'}
+                          </h2>
                           <p className="mt-1 text-sm text-slate-300">
-                            {vanityWorkspaceEmailPromptText}
+                            Use your company email to continue.
                           </p>
                         </div>
                       </div>
@@ -2942,94 +2927,172 @@ function MarketingHomePage() {
               </button>
             </div>
 
-            {demoModalMode === 'login' && (
-              <div className="space-y-3">
-                <div className="space-y-3 rounded-xl border border-slate-700/60 bg-slate-950/45 p-3">
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="try-demo-email"
-                      className="block text-xs font-medium text-slate-300"
-                    >
-                      Work email
-                    </label>
-                    <input
-                      id="try-demo-email"
-                      type="email"
-                      autoComplete="email"
-                      value={demoEmail}
-                      onChange={event => setDemoEmail(event.target.value)}
-                      disabled={isTryDemoEmailSubmitting}
-                      className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
-                      placeholder={
-                        isWorkspaceVanityHost()
-                          ? vanityWorkspaceEmailPlaceholder
-                          : 'allen@aglit.ai'
-                      }
-                    />
-                  </div>
-                  {tryDemoEmailStep === 'code-sent' && (
+            {demoModalMode === 'login' &&
+              (isWorkspaceVanityHost() ? (
+                <div className="space-y-3">
+                  <div className="space-y-3 rounded-xl border border-slate-700/60 bg-slate-950/45 p-3">
                     <div className="space-y-1">
                       <label
-                        htmlFor="try-demo-email-code"
+                        htmlFor="try-demo-email"
                         className="block text-xs font-medium text-slate-300"
                       >
-                        Verification code
+                        Work email
                       </label>
                       <input
-                        id="try-demo-email-code"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        value={tryDemoEmailCode}
-                        onChange={event => setTryDemoEmailCode(event.target.value)}
+                        id="try-demo-email"
+                        type="email"
+                        autoComplete="email"
+                        value={demoEmail}
+                        onChange={event => setDemoEmail(event.target.value)}
                         disabled={isTryDemoEmailSubmitting}
                         className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
-                        placeholder="Enter code"
+                        placeholder={vanityWorkspaceEmailPlaceholder}
                       />
                     </div>
-                  )}
-                  {tryDemoEligibilityState === 'checking' && (
-                    <p className="text-sm text-cyan-200">Checking company eligibility...</p>
-                  )}
-                  {tryDemoEmailError && (
-                    <p className="text-sm text-rose-300">{tryDemoEmailError}</p>
-                  )}
-                  {tryDemoEmailSuccess && (
-                    <p className="text-sm text-emerald-300">{tryDemoEmailSuccess}</p>
-                  )}
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleTryDemoEmailRequest();
-                      }}
-                      disabled={isTryDemoEmailSubmitting}
-                      className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-cyan-300/50 bg-slate-900 px-4 text-sm font-semibold text-cyan-100 transition-opacity hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {isTryDemoEmailSubmitting && tryDemoEmailStep === 'idle'
-                        ? 'Sending...'
-                        : tryDemoEmailStep === 'code-sent'
-                          ? 'Resend code'
-                          : isWorkspaceVanityHost()
-                            ? 'Continue with email'
-                            : 'Try with email'}
-                    </button>
                     {tryDemoEmailStep === 'code-sent' && (
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="try-demo-email-code"
+                          className="block text-xs font-medium text-slate-300"
+                        >
+                          Verification code
+                        </label>
+                        <input
+                          id="try-demo-email-code"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          value={tryDemoEmailCode}
+                          onChange={event => setTryDemoEmailCode(event.target.value)}
+                          disabled={isTryDemoEmailSubmitting}
+                          className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                          placeholder="Enter code"
+                        />
+                      </div>
+                    )}
+                    {tryDemoEligibilityState === 'checking' && (
+                      <p className="text-sm text-cyan-200">Checking company eligibility...</p>
+                    )}
+                    {tryDemoEmailError && (
+                      <p className="text-sm text-rose-300">{tryDemoEmailError}</p>
+                    )}
+                    {tryDemoEmailSuccess && (
+                      <p className="text-sm text-emerald-300">{tryDemoEmailSuccess}</p>
+                    )}
+                    <div className="flex gap-2">
                       <button
                         type="button"
                         onClick={() => {
-                          void handleTryDemoEmailVerify();
+                          void handleTryDemoEmailRequest();
                         }}
                         disabled={isTryDemoEmailSubmitting}
-                        className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-cyan-300/50 bg-slate-900 px-4 text-sm font-semibold text-cyan-100 transition-opacity hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        {isTryDemoEmailSubmitting ? 'Verifying...' : 'Verify code'}
+                        {isTryDemoEmailSubmitting && tryDemoEmailStep === 'idle'
+                          ? 'Sending...'
+                          : tryDemoEmailStep === 'code-sent'
+                            ? 'Resend code'
+                            : vanityWorkspaceLogoUrl
+                              ? 'Continue with email'
+                              : 'Try with email'}
                       </button>
-                    )}
+                      {tryDemoEmailStep === 'code-sent' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleTryDemoEmailVerify();
+                          }}
+                          disabled={isTryDemoEmailSubmitting}
+                          className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {isTryDemoEmailSubmitting ? 'Verifying...' : 'Verify code'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="space-y-3">
+                  <div className="space-y-3 rounded-xl border border-slate-700/60 bg-slate-950/45 p-3">
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="try-demo-email"
+                        className="block text-xs font-medium text-slate-300"
+                      >
+                        Work email
+                      </label>
+                      <input
+                        id="try-demo-email"
+                        type="email"
+                        autoComplete="email"
+                        value={demoEmail}
+                        onChange={event => setDemoEmail(event.target.value)}
+                        disabled={isTryDemoEmailSubmitting}
+                        className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                        placeholder="allen@aglit.ai"
+                      />
+                    </div>
+                    {tryDemoEmailStep === 'code-sent' && (
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="try-demo-email-code"
+                          className="block text-xs font-medium text-slate-300"
+                        >
+                          Verification code
+                        </label>
+                        <input
+                          id="try-demo-email-code"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          value={tryDemoEmailCode}
+                          onChange={event => setTryDemoEmailCode(event.target.value)}
+                          disabled={isTryDemoEmailSubmitting}
+                          className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                          placeholder="Enter code"
+                        />
+                      </div>
+                    )}
+                    {tryDemoEligibilityState === 'checking' && (
+                      <p className="text-sm text-cyan-200">Checking company eligibility...</p>
+                    )}
+                    {tryDemoEmailError && (
+                      <p className="text-sm text-rose-300">{tryDemoEmailError}</p>
+                    )}
+                    {tryDemoEmailSuccess && (
+                      <p className="text-sm text-emerald-300">{tryDemoEmailSuccess}</p>
+                    )}
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleTryDemoEmailRequest();
+                        }}
+                        disabled={isTryDemoEmailSubmitting}
+                        className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-cyan-300/50 bg-slate-900 px-4 text-sm font-semibold text-cyan-100 transition-opacity hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {isTryDemoEmailSubmitting && tryDemoEmailStep === 'idle'
+                          ? 'Sending...'
+                          : tryDemoEmailStep === 'code-sent'
+                            ? 'Resend code'
+                            : 'Try with email'}
+                      </button>
+                      {tryDemoEmailStep === 'code-sent' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleTryDemoEmailVerify();
+                          }}
+                          disabled={isTryDemoEmailSubmitting}
+                          className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {isTryDemoEmailSubmitting ? 'Verifying...' : 'Verify code'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
 
             {demoModalMode === 'ineligible' && (
               <div className="space-y-3">
