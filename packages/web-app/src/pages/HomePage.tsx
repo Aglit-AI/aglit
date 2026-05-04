@@ -77,8 +77,52 @@ const LOCAL_SPOOF_VANITY_LABELS: Record<string, string> = {
   'anthropic.com': 'anthropic',
   'meridian.ai': 'meridianai',
 };
+const VANITY_HOST_DISPLAY_NAMES: Record<string, string> = {
+  a16z: 'a16z',
+  aglit: 'Aglit',
+  anthropic: 'Anthropic',
+  capitalone: 'Capital One',
+  datadog: 'Datadog',
+  datadoghq: 'Datadog',
+  handshake: 'Handshake',
+  joinhandshake: 'Handshake',
+  meridian: 'Meridian',
+  meridianai: 'Meridian',
+  meshy: 'Meshy AI',
+  meshyai: 'Meshy AI',
+  openai: 'OpenAI',
+  scale: 'Scale AI',
+  scaleai: 'Scale AI',
+  shv: 'Sutter Hill Ventures',
+  sutterhillventures: 'Sutter Hill Ventures',
+  x: 'xAI',
+  xai: 'xAI',
+};
+
+const resolveVanityWorkspaceDisplayName = (): string | null => {
+  if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
+    return null;
+  }
+
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  const label = hostname.replace(/\.aglit\.ai$/, '').trim();
+  if (!label) {
+    return null;
+  }
+
+  if (VANITY_HOST_DISPLAY_NAMES[label]) {
+    return VANITY_HOST_DISPLAY_NAMES[label];
+  }
+
+  return label
+    .split(/[^a-z0-9]+/i)
+    .filter(Boolean)
+    .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1))
+    .join(' ');
+};
 type DemoModalMode = 'login' | 'ineligible' | 'request';
 type TryDemoEligibilityState = 'idle' | 'checking' | 'eligible' | 'ineligible';
+type TryDemoEmailStep = 'idle' | 'code-sent';
 type CompanyMembershipRow = {
   scopeType?: 'company' | 'organization' | 'team';
   companyId?: string;
@@ -429,6 +473,26 @@ const resolvePreferredScopedDeviceId = async (
   return typeof preferredDevice?.deviceId === 'string' ? preferredDevice.deviceId.trim() : '';
 };
 
+const writeCurrentOriginSessionCookies = (payload: {
+  sessionId?: string | null;
+  csrfToken?: string | null;
+}) => {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return;
+  }
+  if (!LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+    return;
+  }
+
+  const attributes = ['path=/', 'SameSite=Lax'];
+  if (payload.sessionId) {
+    document.cookie = `aglit_session_id=${encodeURIComponent(payload.sessionId)}; ${attributes.join('; ')}`;
+  }
+  if (payload.csrfToken) {
+    document.cookie = `aglit_csrf_token=${encodeURIComponent(payload.csrfToken)}; ${attributes.join('; ')}`;
+  }
+};
+
 const syncSessionToRemoteOrigin = async (
   targetOrigin: string,
   payload: SessionTransferPayload,
@@ -540,6 +604,65 @@ const isPublicApiClientError = (
     'url' in error
   );
 };
+
+const LOCAL_PUBLIC_API_ORIGINS = ['http://127.0.0.1:8787', 'http://localhost:8787'] as const;
+
+const getLocalPublicApiOrigin = (): string | null => {
+  if (typeof window === 'undefined' || !LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+    return null;
+  }
+
+  const configuredBase = `${import.meta.env.VITE_PUBLIC_API_BASE_URL ?? ''}`.trim();
+  if (configuredBase.startsWith('http://') || configuredBase.startsWith('https://')) {
+    try {
+      return new URL(configuredBase).origin;
+    } catch {
+      return null;
+    }
+  }
+
+  return LOCAL_PUBLIC_API_ORIGINS[0];
+};
+
+async function invokeLocalRootJson<TOutput>(
+  path: '/auth/email/demo-eligibility' | '/auth/email/request-code' | '/auth/email/verify-code',
+  body: Record<string, unknown>
+): Promise<TOutput> {
+  const localOrigin = getLocalPublicApiOrigin();
+  if (!localOrigin) {
+    throw new Error('Local public API origin is unavailable.');
+  }
+
+  let lastError: Error | null = null;
+  for (const origin of LOCAL_PUBLIC_API_ORIGINS) {
+    try {
+      const response = await fetch(`${origin}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        credentials: 'include',
+        body: JSON.stringify(body),
+      });
+
+      const payload = (await response.json().catch(() => null)) as {
+        message?: string;
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(
+          payload?.message || payload?.error || `Request failed (${response.status})`
+        );
+      }
+      return payload as TOutput;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
+  throw lastError ?? new Error('Local public API request failed.');
+}
 
 type ShowcaseImageSlide = {
   id: string;
@@ -696,6 +819,11 @@ function MarketingHomePage() {
   const [isDemoRequestSubmitting, setIsDemoRequestSubmitting] = useState(false);
   const [demoRequestError, setDemoRequestError] = useState<string | null>(null);
   const [demoRequestSuccess, setDemoRequestSuccess] = useState<string | null>(null);
+  const [tryDemoEmailStep, setTryDemoEmailStep] = useState<TryDemoEmailStep>('idle');
+  const [tryDemoEmailCode, setTryDemoEmailCode] = useState('');
+  const [isTryDemoEmailSubmitting, setIsTryDemoEmailSubmitting] = useState(false);
+  const [tryDemoEmailError, setTryDemoEmailError] = useState<string | null>(null);
+  const [tryDemoEmailSuccess, setTryDemoEmailSuccess] = useState<string | null>(null);
   const [tryDemoEligibilityState, setTryDemoEligibilityState] =
     useState<TryDemoEligibilityState>('idle');
   const [oauthAppRedirectUrl, setOauthAppRedirectUrl] = useState<string | null>(null);
@@ -704,6 +832,13 @@ function MarketingHomePage() {
   const [spoofActorEmail, setSpoofActorEmail] = useState<string | null>(null);
   const [spoofBusy, setSpoofBusy] = useState(false);
   const [spoofError, setSpoofError] = useState<string | null>(null);
+  const vanityWorkspaceDisplayName = useMemo(() => resolveVanityWorkspaceDisplayName(), []);
+  const vanityWorkspaceLogoUrl = useMemo(() => {
+    if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
+      return null;
+    }
+    return `${window.location.origin}/api/workspace-branding/logo`;
+  }, []);
   const actorPublicApiClient = useMemo(
     () =>
       createPublicApiClient({
@@ -932,6 +1067,10 @@ function MarketingHomePage() {
       setIsDemoModalOpen(true);
       setDemoModalMode('login');
       setTryDemoEligibilityState('idle');
+      setTryDemoEmailStep('idle');
+      setTryDemoEmailCode('');
+      setTryDemoEmailError(null);
+      setTryDemoEmailSuccess(null);
       return;
     }
 
@@ -1735,6 +1874,10 @@ function MarketingHomePage() {
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
     setTryDemoEligibilityState('idle');
+    setTryDemoEmailStep('idle');
+    setTryDemoEmailCode('');
+    setTryDemoEmailError(null);
+    setTryDemoEmailSuccess(null);
     setDemoBudgetInput('');
     setDemoComputerCountInput('');
     setDemoRequestRequiresQualification(false);
@@ -1775,6 +1918,10 @@ function MarketingHomePage() {
       setDemoComputerCountInput('');
       setDemoRequestRequiresQualification(false);
       setTryDemoEligibilityState('idle');
+      setTryDemoEmailStep('idle');
+      setTryDemoEmailCode('');
+      setTryDemoEmailError(null);
+      setTryDemoEmailSuccess(null);
     })();
   }, [
     authLoading,
@@ -1794,6 +1941,10 @@ function MarketingHomePage() {
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
     setTryDemoEligibilityState('idle');
+    setTryDemoEmailStep('idle');
+    setTryDemoEmailCode('');
+    setTryDemoEmailError(null);
+    setTryDemoEmailSuccess(null);
   }, []);
 
   const handleDemoRequestSubmit = useCallback(
@@ -1862,6 +2013,162 @@ function MarketingHomePage() {
     },
     [demoBudgetInput, demoComputerCountInput, demoEmail, demoRequestRequiresQualification]
   );
+
+  const syncPublicApiSession = useCallback(async (payload: SessionTransferPayload) => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const isAppHost = window.location.hostname === 'app.aglit.ai';
+    try {
+      if (isAppHost) {
+        ensureHostSessionCookies(payload);
+      }
+
+      await fetch(
+        isAppHost ? USER_SESSION_SYNC_PATH : `${APP_CHAT_BASE_URL}${USER_SESSION_SYNC_PATH}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(payload),
+        }
+      );
+    } catch (syncError) {
+      console.warn('Failed to sync session cookie:', syncError);
+    }
+  }, []);
+
+  const handleTryDemoEmailRequest = useCallback(async () => {
+    const normalizedEmail = demoEmail.trim().toLowerCase();
+    const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail);
+    if (!isValidEmail) {
+      setTryDemoEmailError('Please enter a valid work email address.');
+      setTryDemoEmailSuccess(null);
+      return;
+    }
+
+    setIsTryDemoEmailSubmitting(true);
+    setTryDemoEmailError(null);
+    setTryDemoEmailSuccess(null);
+
+    try {
+      const eligibility = await webPublicApiClient
+        .invoke('/auth/email/demo-eligibility', {
+          email: normalizedEmail,
+        })
+        .catch(async error => {
+          if (!LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+            throw error;
+          }
+          return await invokeLocalRootJson<{ eligible?: boolean }>('/auth/email/demo-eligibility', {
+            email: normalizedEmail,
+          });
+        });
+
+      if (eligibility.eligible !== true) {
+        setTryDemoEligibilityState('ineligible');
+        setDemoModalMode('ineligible');
+        setTryDemoEmailStep('idle');
+        setTryDemoEmailCode('');
+        return;
+      }
+
+      await webPublicApiClient
+        .invoke('/auth/email/request-code', { email: normalizedEmail })
+        .catch(async error => {
+          if (!LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+            throw error;
+          }
+          return await invokeLocalRootJson('/auth/email/request-code', {
+            email: normalizedEmail,
+          });
+        });
+
+      setTryDemoEligibilityState('eligible');
+      setTryDemoEmailStep('code-sent');
+      setTryDemoEmailSuccess('Check your email for a verification code.');
+
+      trackEvent('try_demo_login_click', {
+        provider: 'email',
+        surface: 'marketing_try_demo_modal',
+      });
+    } catch (error) {
+      console.error('Try demo email code request failed:', error);
+      setTryDemoEmailError(
+        isPublicApiClientError(error) && error.message.trim().length > 0
+          ? error.message
+          : error instanceof Error && error.message.trim().length > 0
+            ? error.message
+            : 'Failed to send a code. Please try again.'
+      );
+    } finally {
+      setIsTryDemoEmailSubmitting(false);
+    }
+  }, [demoEmail]);
+
+  const handleTryDemoEmailVerify = useCallback(async () => {
+    const normalizedEmail = demoEmail.trim().toLowerCase();
+    const normalizedCode = tryDemoEmailCode.trim();
+    if (!normalizedCode) {
+      setTryDemoEmailError('Enter the verification code we sent to your email.');
+      setTryDemoEmailSuccess(null);
+      return;
+    }
+
+    setIsTryDemoEmailSubmitting(true);
+    setTryDemoEmailError(null);
+    setTryDemoEmailSuccess(null);
+
+    try {
+      const data = await webPublicApiClient
+        .invoke('/auth/email/verify-code', {
+          email: normalizedEmail,
+          code: normalizedCode,
+        })
+        .catch(async error => {
+          if (!LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+            throw error;
+          }
+          return await invokeLocalRootJson<{ sessionId: string; csrfToken?: string | null }>(
+            '/auth/email/verify-code',
+            {
+              email: normalizedEmail,
+              code: normalizedCode,
+            }
+          );
+        });
+
+      writeCurrentOriginSessionCookies({
+        sessionId: data.sessionId,
+        csrfToken: data.csrfToken,
+      });
+
+      const sessionTransfer = {
+        sessionId: data.sessionId,
+        csrfToken: data.csrfToken,
+      } satisfies SessionTransferPayload;
+
+      await syncPublicApiSession(sessionTransfer);
+
+      setIsDemoModalOpen(false);
+      setTryDemoEmailStep('idle');
+      setTryDemoEmailCode('');
+      await checkAuth();
+      await navigateToWorkspace(sessionTransfer);
+    } catch (error) {
+      console.error('Try demo email verification failed:', error);
+      setTryDemoEmailError(
+        isPublicApiClientError(error) && error.message.trim().length > 0
+          ? error.message
+          : error instanceof Error && error.message.trim().length > 0
+            ? error.message
+            : 'Invalid code or expired code. Please try again.'
+      );
+    } finally {
+      setIsTryDemoEmailSubmitting(false);
+    }
+  }, [checkAuth, demoEmail, navigateToWorkspace, syncPublicApiSession, tryDemoEmailCode]);
 
   const activeSlide = SHOWCASE_SLIDES[activeSlideIndex];
   const tryDemoButtonLabel =
@@ -2433,10 +2740,36 @@ function MarketingHomePage() {
               <div>
                 {demoModalMode === 'login' && (
                   <>
-                    <h2 className="text-lg font-semibold text-white">Try a Demo</h2>
-                    <p className="mt-1 text-sm text-slate-300">
-                      Use your company email or account to try a demo.
-                    </p>
+                    {vanityWorkspaceLogoUrl ? (
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={vanityWorkspaceLogoUrl}
+                          alt={
+                            vanityWorkspaceDisplayName
+                              ? `${vanityWorkspaceDisplayName} logo`
+                              : 'Workspace logo'
+                          }
+                          className="h-10 w-10 rounded-lg border border-slate-700/70 bg-white/95 object-contain p-1"
+                        />
+                        <div>
+                          <h2 className="text-lg font-semibold text-white">
+                            {vanityWorkspaceDisplayName
+                              ? `${vanityWorkspaceDisplayName} Workspace`
+                              : 'Workspace Login'}
+                          </h2>
+                          <p className="mt-1 text-sm text-slate-300">
+                            Use your company email to continue.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <h2 className="text-lg font-semibold text-white">Try a Demo</h2>
+                        <p className="mt-1 text-sm text-slate-300">
+                          Use your company email to try a demo.
+                        </p>
+                      </>
+                    )}
                   </>
                 )}
                 {demoModalMode === 'ineligible' && (
@@ -2461,7 +2794,7 @@ function MarketingHomePage() {
               <button
                 type="button"
                 onClick={closeDemoModal}
-                disabled={isDemoRequestSubmitting}
+                disabled={isDemoRequestSubmitting || isTryDemoEmailSubmitting}
                 className="rounded-md border border-slate-600/70 px-2 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
               >
                 Close
@@ -2470,79 +2803,86 @@ function MarketingHomePage() {
 
             {demoModalMode === 'login' && (
               <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void startLoginSignIn('google');
-                  }}
-                  disabled={loginAuthProvider !== null}
-                  className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-600/40 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {loginAuthProvider === 'google' ? (
-                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
-                  ) : (
-                    <svg className="h-5 w-5" viewBox="0 0 24 24">
-                      <path
-                        fill="#4285F4"
-                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                <div className="space-y-3 rounded-xl border border-slate-700/60 bg-slate-950/45 p-3">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="try-demo-email"
+                      className="block text-xs font-medium text-slate-300"
+                    >
+                      Work email
+                    </label>
+                    <input
+                      id="try-demo-email"
+                      type="email"
+                      autoComplete="email"
+                      value={demoEmail}
+                      onChange={event => setDemoEmail(event.target.value)}
+                      disabled={isTryDemoEmailSubmitting}
+                      className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                      placeholder="allen@aglit.ai"
+                    />
+                  </div>
+                  {tryDemoEmailStep === 'code-sent' && (
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="try-demo-email-code"
+                        className="block text-xs font-medium text-slate-300"
+                      >
+                        Verification code
+                      </label>
+                      <input
+                        id="try-demo-email-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        value={tryDemoEmailCode}
+                        onChange={event => setTryDemoEmailCode(event.target.value)}
+                        disabled={isTryDemoEmailSubmitting}
+                        className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                        placeholder="Enter code"
                       />
-                      <path
-                        fill="#34A853"
-                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                      />
-                    </svg>
+                    </div>
                   )}
-                  Continue with Google
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void startLoginSignIn('apple');
-                  }}
-                  disabled={loginAuthProvider !== null}
-                  className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-600/40 bg-black px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {loginAuthProvider === 'apple' ? (
-                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                  ) : (
-                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
-                    </svg>
+                  {tryDemoEligibilityState === 'checking' && (
+                    <p className="text-sm text-cyan-200">Checking company eligibility...</p>
                   )}
-                  Continue with Apple
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void startLoginSignIn('x');
-                  }}
-                  disabled={loginAuthProvider !== null}
-                  className="flex w-full items-center justify-center gap-3 rounded-xl border border-zinc-700 bg-black px-5 py-3 text-sm font-semibold text-white transition hover:bg-zinc-900 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {loginAuthProvider === 'x' ? (
-                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                  ) : (
-                    <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="currentColor"
-                        d="M18.244 2H21l-6.56 7.497L22.157 22h-6.042l-4.73-6.18L5.98 22H3.22l7.016-8.017L2 2h6.195l4.276 5.593L18.244 2zm-2.12 18h1.527L7.37 3.895H5.73L16.124 20z"
-                      />
-                    </svg>
+                  {tryDemoEmailError && (
+                    <p className="text-sm text-rose-300">{tryDemoEmailError}</p>
                   )}
-                  Continue with X
-                </button>
-                {tryDemoEligibilityState === 'checking' && (
-                  <p className="text-sm text-cyan-200">Checking company eligibility...</p>
-                )}
-                {loginAuthError && <p className="text-sm text-rose-300">{loginAuthError}</p>}
+                  {tryDemoEmailSuccess && (
+                    <p className="text-sm text-emerald-300">{tryDemoEmailSuccess}</p>
+                  )}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleTryDemoEmailRequest();
+                      }}
+                      disabled={isTryDemoEmailSubmitting}
+                      className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-cyan-300/50 bg-slate-900 px-4 text-sm font-semibold text-cyan-100 transition-opacity hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isTryDemoEmailSubmitting && tryDemoEmailStep === 'idle'
+                        ? 'Sending...'
+                        : tryDemoEmailStep === 'code-sent'
+                          ? 'Resend code'
+                          : vanityWorkspaceLogoUrl
+                            ? 'Continue with email'
+                            : 'Try with email'}
+                    </button>
+                    {tryDemoEmailStep === 'code-sent' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleTryDemoEmailVerify();
+                        }}
+                        disabled={isTryDemoEmailSubmitting}
+                        className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {isTryDemoEmailSubmitting ? 'Verifying...' : 'Verify code'}
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
 
