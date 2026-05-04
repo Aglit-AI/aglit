@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
+import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
 import productAppUsageScreenshot from '../assets/product-app-usage.png';
 import productBrowserUsageScreenshot from '../assets/product-browser-usage.png';
 import productDashboardScreenshot from '../assets/product-dashboard.png';
@@ -120,6 +121,43 @@ const resolveVanityWorkspaceDisplayName = (): string | null => {
     .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1))
     .join(' ');
 };
+
+type GeneratedEnterpriseWorkspaceBootstrap = {
+  workspaceId: string;
+  vanitySubdomains: string[];
+  slug: string;
+  displayName: string;
+  companyId: string;
+  companyName: string;
+  companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
+};
+
+const GENERATED_ENTERPRISE_WORKSPACES =
+  (generatedEnterpriseWorkspaces.workspaces as
+    | GeneratedEnterpriseWorkspaceBootstrap[]
+    | undefined) ?? [];
+
+const resolveVanityWorkspaceBootstrap = (): GeneratedEnterpriseWorkspaceBootstrap | null => {
+  if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
+    return null;
+  }
+
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  const vanitySubdomain = hostname.replace(/\.aglit\.ai$/, '').trim();
+  if (!vanitySubdomain) {
+    return null;
+  }
+
+  return (
+    GENERATED_ENTERPRISE_WORKSPACES.find(
+      workspace =>
+        Array.isArray(workspace.vanitySubdomains) &&
+        workspace.vanitySubdomains.includes(vanitySubdomain)
+    ) ?? null
+  );
+};
+
 type DemoModalMode = 'login' | 'ineligible' | 'request';
 type TryDemoEligibilityState = 'idle' | 'checking' | 'eligible' | 'ineligible';
 type TryDemoEmailStep = 'idle' | 'code-sent';
@@ -832,13 +870,63 @@ function MarketingHomePage() {
   const [spoofActorEmail, setSpoofActorEmail] = useState<string | null>(null);
   const [spoofBusy, setSpoofBusy] = useState(false);
   const [spoofError, setSpoofError] = useState<string | null>(null);
+  const vanityWorkspaceBootstrap = useMemo(() => resolveVanityWorkspaceBootstrap(), []);
   const vanityWorkspaceDisplayName = useMemo(() => resolveVanityWorkspaceDisplayName(), []);
   const vanityWorkspaceLogoUrl = useMemo(() => {
     if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
       return null;
     }
-    return `${window.location.origin}/api/workspace-branding/logo`;
-  }, []);
+    const rawLogoUrl = vanityWorkspaceBootstrap?.companyLogoUrl?.trim();
+    if (!rawLogoUrl) {
+      return `${window.location.origin}/api/workspace-branding/logo`;
+    }
+    if (/^https?:\/\//i.test(rawLogoUrl)) {
+      return rawLogoUrl;
+    }
+    if (rawLogoUrl.startsWith('/')) {
+      return `${window.location.origin}${rawLogoUrl}`;
+    }
+    return rawLogoUrl;
+  }, [vanityWorkspaceBootstrap]);
+  const vanityWorkspaceEmailDomainHint = useMemo(() => {
+    const allowedPatterns = Array.isArray(
+      vanityWorkspaceBootstrap?.remoteAccessAllowedEmailPatterns
+    )
+      ? vanityWorkspaceBootstrap.remoteAccessAllowedEmailPatterns
+      : [];
+    const explicitDomainPattern = allowedPatterns
+      .map(pattern => (typeof pattern === 'string' ? pattern.trim().toLowerCase() : ''))
+      .find(pattern => /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i.test(pattern));
+    if (explicitDomainPattern) {
+      return explicitDomainPattern.slice(2);
+    }
+    return null;
+  }, [vanityWorkspaceBootstrap]);
+  const vanityWorkspaceEmailLabel = useMemo(() => {
+    const companyName = vanityWorkspaceBootstrap?.companyName?.trim() || vanityWorkspaceDisplayName;
+    if (!vanityWorkspaceEmailDomainHint) {
+      return companyName || null;
+    }
+    if (companyName) {
+      return `${companyName} (@${vanityWorkspaceEmailDomainHint})`;
+    }
+    return `@${vanityWorkspaceEmailDomainHint}`;
+  }, [vanityWorkspaceBootstrap, vanityWorkspaceDisplayName, vanityWorkspaceEmailDomainHint]);
+  const vanityWorkspaceEmailPromptText = useMemo(() => {
+    if (vanityWorkspaceEmailDomainHint) {
+      if (vanityWorkspaceEmailLabel) {
+        return `Use your ${vanityWorkspaceEmailLabel} email to access this workspace. We will send a one-time verification code.`;
+      }
+      return `Use your @${vanityWorkspaceEmailDomainHint} email to access this workspace. We will send a one-time verification code.`;
+    }
+    return 'Use your workplace email to access this workspace. We will send a one-time verification code.';
+  }, [vanityWorkspaceEmailDomainHint, vanityWorkspaceEmailLabel]);
+  const vanityWorkspaceEmailPlaceholder = useMemo(() => {
+    if (vanityWorkspaceEmailDomainHint) {
+      return `name@${vanityWorkspaceEmailDomainHint}`;
+    }
+    return 'allen@aglit.ai';
+  }, [vanityWorkspaceEmailDomainHint]);
   const actorPublicApiClient = useMemo(
     () =>
       createPublicApiClient({
@@ -2039,6 +2127,21 @@ function MarketingHomePage() {
     }
   }, []);
 
+  const validateVanityWorkspaceEmail = useCallback(
+    (rawEmail: string): string | null => {
+      const normalizedEmail = rawEmail.trim().toLowerCase();
+      if (!vanityWorkspaceEmailDomainHint) {
+        return null;
+      }
+      const requiredSuffix = `@${vanityWorkspaceEmailDomainHint}`;
+      if (normalizedEmail.endsWith(requiredSuffix)) {
+        return null;
+      }
+      return `Use your @${vanityWorkspaceEmailDomainHint} email to access this workspace.`;
+    },
+    [vanityWorkspaceEmailDomainHint]
+  );
+
   const handleTryDemoEmailRequest = useCallback(async () => {
     const normalizedEmail = demoEmail.trim().toLowerCase();
     const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail);
@@ -2047,12 +2150,37 @@ function MarketingHomePage() {
       setTryDemoEmailSuccess(null);
       return;
     }
+    if (isWorkspaceVanityHost()) {
+      const vanityWorkspaceEmailError = validateVanityWorkspaceEmail(normalizedEmail);
+      if (vanityWorkspaceEmailError) {
+        setTryDemoEmailError(vanityWorkspaceEmailError);
+        setTryDemoEmailSuccess(null);
+        return;
+      }
+    }
 
     setIsTryDemoEmailSubmitting(true);
     setTryDemoEmailError(null);
     setTryDemoEmailSuccess(null);
 
     try {
+      if (isWorkspaceVanityHost()) {
+        await webPublicApiClient
+          .invoke('/auth/email/request-code', { email: normalizedEmail })
+          .catch(async error => {
+            if (!LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
+              throw error;
+            }
+            return await invokeLocalRootJson('/auth/email/request-code', {
+              email: normalizedEmail,
+            });
+          });
+
+        setTryDemoEmailStep('code-sent');
+        setTryDemoEmailSuccess('Check your email for a verification code.');
+        return;
+      }
+
       const eligibility = await webPublicApiClient
         .invoke('/auth/email/demo-eligibility', {
           email: normalizedEmail,
@@ -2105,7 +2233,7 @@ function MarketingHomePage() {
     } finally {
       setIsTryDemoEmailSubmitting(false);
     }
-  }, [demoEmail]);
+  }, [demoEmail, validateVanityWorkspaceEmail]);
 
   const handleTryDemoEmailVerify = useCallback(async () => {
     const normalizedEmail = demoEmail.trim().toLowerCase();
@@ -2114,6 +2242,14 @@ function MarketingHomePage() {
       setTryDemoEmailError('Enter the verification code we sent to your email.');
       setTryDemoEmailSuccess(null);
       return;
+    }
+    if (isWorkspaceVanityHost()) {
+      const vanityWorkspaceEmailError = validateVanityWorkspaceEmail(normalizedEmail);
+      if (vanityWorkspaceEmailError) {
+        setTryDemoEmailError(vanityWorkspaceEmailError);
+        setTryDemoEmailSuccess(null);
+        return;
+      }
     }
 
     setIsTryDemoEmailSubmitting(true);
@@ -2168,7 +2304,14 @@ function MarketingHomePage() {
     } finally {
       setIsTryDemoEmailSubmitting(false);
     }
-  }, [checkAuth, demoEmail, navigateToWorkspace, syncPublicApiSession, tryDemoEmailCode]);
+  }, [
+    checkAuth,
+    demoEmail,
+    navigateToWorkspace,
+    syncPublicApiSession,
+    tryDemoEmailCode,
+    validateVanityWorkspaceEmail,
+  ]);
 
   const activeSlide = SHOWCASE_SLIDES[activeSlideIndex];
   const tryDemoButtonLabel =
@@ -2740,25 +2883,23 @@ function MarketingHomePage() {
               <div>
                 {demoModalMode === 'login' && (
                   <>
-                    {vanityWorkspaceLogoUrl ? (
+                    {isWorkspaceVanityHost() ? (
                       <div className="flex items-center gap-3">
-                        <img
-                          src={vanityWorkspaceLogoUrl}
-                          alt={
-                            vanityWorkspaceDisplayName
-                              ? `${vanityWorkspaceDisplayName} logo`
-                              : 'Workspace logo'
-                          }
-                          className="h-10 w-10 rounded-lg border border-slate-700/70 bg-white/95 object-contain p-1"
-                        />
+                        {vanityWorkspaceLogoUrl ? (
+                          <img
+                            src={vanityWorkspaceLogoUrl}
+                            alt={
+                              vanityWorkspaceBootstrap?.companyName ||
+                              vanityWorkspaceDisplayName ||
+                              'Company logo'
+                            }
+                            className="h-10 w-10 rounded-lg border border-slate-700/70 bg-white/95 object-contain p-1"
+                          />
+                        ) : null}
                         <div>
-                          <h2 className="text-lg font-semibold text-white">
-                            {vanityWorkspaceDisplayName
-                              ? `${vanityWorkspaceDisplayName} Workspace`
-                              : 'Workspace Login'}
-                          </h2>
+                          <h2 className="text-lg font-semibold text-white">Email Verification</h2>
                           <p className="mt-1 text-sm text-slate-300">
-                            Use your company email to continue.
+                            {vanityWorkspaceEmailPromptText}
                           </p>
                         </div>
                       </div>
@@ -2819,7 +2960,11 @@ function MarketingHomePage() {
                       onChange={event => setDemoEmail(event.target.value)}
                       disabled={isTryDemoEmailSubmitting}
                       className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
-                      placeholder="allen@aglit.ai"
+                      placeholder={
+                        isWorkspaceVanityHost()
+                          ? vanityWorkspaceEmailPlaceholder
+                          : 'allen@aglit.ai'
+                      }
                     />
                   </div>
                   {tryDemoEmailStep === 'code-sent' && (
@@ -2865,7 +3010,7 @@ function MarketingHomePage() {
                         ? 'Sending...'
                         : tryDemoEmailStep === 'code-sent'
                           ? 'Resend code'
-                          : vanityWorkspaceLogoUrl
+                          : isWorkspaceVanityHost()
                             ? 'Continue with email'
                             : 'Try with email'}
                     </button>
