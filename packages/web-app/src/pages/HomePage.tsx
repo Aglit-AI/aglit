@@ -78,6 +78,49 @@ const LOCAL_SPOOF_VANITY_LABELS: Record<string, string> = {
   'anthropic.com': 'anthropic',
   'meridian.ai': 'meridianai',
 };
+const VANITY_HOST_DISPLAY_NAMES: Record<string, string> = {
+  a16z: 'a16z',
+  aglit: 'Aglit',
+  anthropic: 'Anthropic',
+  capitalone: 'Capital One',
+  datadog: 'Datadog',
+  datadoghq: 'Datadog',
+  handshake: 'Handshake',
+  joinhandshake: 'Handshake',
+  meridian: 'Meridian',
+  meridianai: 'Meridian',
+  meshy: 'Meshy AI',
+  meshyai: 'Meshy AI',
+  openai: 'OpenAI',
+  scale: 'Scale AI',
+  scaleai: 'Scale AI',
+  shv: 'Sutter Hill Ventures',
+  sutterhillventures: 'Sutter Hill Ventures',
+  x: 'xAI',
+  xai: 'xAI',
+};
+
+const resolveVanityWorkspaceDisplayName = (): string | null => {
+  if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
+    return null;
+  }
+
+  const hostname = (window.location.hostname || '').trim().toLowerCase();
+  const label = hostname.replace(/\.aglit\.ai$/, '').trim();
+  if (!label) {
+    return null;
+  }
+
+  if (VANITY_HOST_DISPLAY_NAMES[label]) {
+    return VANITY_HOST_DISPLAY_NAMES[label];
+  }
+
+  return label
+    .split(/[^a-z0-9]+/i)
+    .filter(Boolean)
+    .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1))
+    .join(' ');
+};
 type DemoModalMode = 'login' | 'ineligible' | 'request';
 type TryDemoEligibilityState = 'idle' | 'checking' | 'eligible' | 'ineligible';
 type TryDemoEmailStep = 'idle' | 'code-sent';
@@ -788,6 +831,13 @@ function MarketingHomePage() {
   const [spoofActorEmail, setSpoofActorEmail] = useState<string | null>(null);
   const [spoofBusy, setSpoofBusy] = useState(false);
   const [spoofError, setSpoofError] = useState<string | null>(null);
+  const vanityWorkspaceDisplayName = useMemo(() => resolveVanityWorkspaceDisplayName(), []);
+  const vanityWorkspaceLogoUrl = useMemo(() => {
+    if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
+      return null;
+    }
+    return `${window.location.origin}/api/workspace-branding/logo`;
+  }, []);
   const actorPublicApiClient = useMemo(
     () =>
       createPublicApiClient({
@@ -2689,10 +2739,36 @@ function MarketingHomePage() {
               <div>
                 {demoModalMode === 'login' && (
                   <>
-                    <h2 className="text-lg font-semibold text-white">Try a Demo</h2>
-                    <p className="mt-1 text-sm text-slate-300">
-                      Use your company email to try a demo.
-                    </p>
+                    {vanityWorkspaceLogoUrl ? (
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={vanityWorkspaceLogoUrl}
+                          alt={
+                            vanityWorkspaceDisplayName
+                              ? `${vanityWorkspaceDisplayName} logo`
+                              : 'Workspace logo'
+                          }
+                          className="h-10 w-10 rounded-lg border border-slate-700/70 bg-white/95 object-contain p-1"
+                        />
+                        <div>
+                          <h2 className="text-lg font-semibold text-white">
+                            {vanityWorkspaceDisplayName
+                              ? `${vanityWorkspaceDisplayName} Workspace`
+                              : 'Workspace Login'}
+                          </h2>
+                          <p className="mt-1 text-sm text-slate-300">
+                            Use your company email to continue.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <h2 className="text-lg font-semibold text-white">Try a Demo</h2>
+                        <p className="mt-1 text-sm text-slate-300">
+                          Use your company email to try a demo.
+                        </p>
+                      </>
+                    )}
                   </>
                 )}
                 {demoModalMode === 'ineligible' && (
@@ -2788,7 +2864,9 @@ function MarketingHomePage() {
                         ? 'Sending...'
                         : tryDemoEmailStep === 'code-sent'
                           ? 'Resend code'
-                          : 'Try with email'}
+                          : vanityWorkspaceLogoUrl
+                            ? 'Continue with email'
+                            : 'Try with email'}
                     </button>
                     {tryDemoEmailStep === 'code-sent' && (
                       <button
