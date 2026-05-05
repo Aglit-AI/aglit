@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "5.0.66",
+  "version": "5.0.69",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -296,7 +296,6 @@
       "node_modules/@github/copilot/**",
       "node_modules/@openai/codex/**",
       "node_modules/@qwen-code/qwen-code/**",
-      "node_modules/@aglit-ai/sdk/**",
       "node_modules/@google/gemini-cli/**",
       "node_modules/@google/gemini-cli-core/**",
       "node_modules/@anthropic-ai/claude-code/vendor/**",
