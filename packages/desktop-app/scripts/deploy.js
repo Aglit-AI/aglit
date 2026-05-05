@@ -73,6 +73,13 @@ const MANAGED_DEVICE_REGISTRY_PATH = path.join(
   'worker',
   'managed-device-registry.json'
 );
+const MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH = path.join(
+  REPO_ROOT,
+  'packages',
+  'public-api',
+  'scripts',
+  'sync-managed-device-registry-to-kv.mjs'
+);
 const REMOTE_MAC_DEPLOY_SCRIPT_PATH = path.join(
   REPO_ROOT,
   'scripts',
@@ -616,6 +623,60 @@ function resolveRuntimeToolReleaseTarget(version) {
     repo: resolveRuntimeToolReleaseRepo(),
     tagName: resolveRuntimeToolReleaseTag(version),
   };
+}
+
+function buildDesktopUpdateRepoDescription(repo) {
+  const slug = normalizeOptionalString(repo) || 'desktop-app-release';
+  const repoName = slug.split('/').pop() || slug;
+  return `Public update artifacts for ${repoName.replace(/-/g, ' ')}`;
+}
+
+function collectDesktopUpdateRepos(version) {
+  const repos = new Set([
+    ...Object.values(DEFAULT_RELEASE_REPOS),
+    ...Object.values(DEFAULT_RUNTIME_ASSET_REPOS),
+    RELEASE_REPO,
+  ]);
+  const runtimeAssetTarget = resolveRuntimeAssetReleaseTarget(version);
+  if (runtimeAssetTarget.repo) {
+    repos.add(runtimeAssetTarget.repo);
+  }
+  return [...repos].map(normalizeOptionalString).filter(Boolean);
+}
+
+function ensureGithubRepoPublic(repo) {
+  const slug = normalizeOptionalString(repo);
+  if (!slug) {
+    return;
+  }
+
+  const editCommand = `gh repo edit ${quote(slug)} --visibility public`;
+  if (tryRun(editCommand, { silent: true })) {
+    log(`Ensured public desktop update repo: ${slug}`);
+    return;
+  }
+
+  const viewCommand = `gh repo view ${quote(slug)} --json nameWithOwner`;
+  if (tryRun(viewCommand, { silent: true })) {
+    run(editCommand, { stdio: 'inherit' });
+    log(`Ensured public desktop update repo: ${slug}`);
+    return;
+  }
+
+  run(
+    `gh repo create ${quote(slug)} --public --disable-issues --disable-wiki --description ${quote(
+      buildDesktopUpdateRepoDescription(slug)
+    )}`,
+    { stdio: 'inherit' }
+  );
+  log(`Created public desktop update repo: ${slug}`);
+}
+
+function ensureDesktopUpdateReposPublic(version) {
+  const repos = collectDesktopUpdateRepos(version);
+  for (const repo of repos) {
+    ensureGithubRepoPublic(repo);
+  }
 }
 
 function tryRun(command, options = {}) {
@@ -1488,6 +1549,21 @@ function collectRuntimeAssetMappings() {
     try {
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       const bundles = Array.isArray(manifest.bundles) ? manifest.bundles : [];
+      const missingArchives = bundles.filter(bundle => {
+        const archiveName = typeof bundle?.archive === 'string' ? bundle.archive : '';
+        return archiveName && !fs.existsSync(path.join(venvRoot, archiveName));
+      });
+      if (missingArchives.length > 0) {
+        log(
+          `Runtime venv archives missing from ${venvRoot}; regenerating ${missingArchives
+            .map(bundle => bundle.archive)
+            .join(', ')}`
+        );
+        run(`node scripts/bundle-python-venvs.js --platform ${quote(process.platform)}`, {
+          cwd: DESKTOP_APP_DIR,
+          stdio: 'inherit',
+        });
+      }
       for (const bundle of bundles) {
         const sourcePath = path.join(venvRoot, bundle.archive);
         if (!fs.existsSync(sourcePath)) {
@@ -2460,6 +2536,51 @@ function buildApp() {
   success('Application built and validated successfully');
 }
 
+function buildManagedMacBundleArtifacts({ env }) {
+  log('Building managed macOS app artifacts without rerunning full prebuild...');
+
+  run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
+  run(`node -e "require('fs').rmSync('node_modules/.cache',{recursive:true,force:true})"`, {
+    env,
+    cwd: DESKTOP_APP_DIR,
+  });
+  run('node scripts/ensure-sharp-deps.js', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run install:electron', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:kokoro-tts-helper', { env, cwd: DESKTOP_APP_DIR });
+
+  // runChecks() already prepared the shared type/runtime packages that TypeScript
+  // needs. Build only the additional workspace/runtime packages the managed
+  // bundle needs, instead of triggering the entire prebuild graph again.
+  run('pnpm --filter @aglit-ai/public-api-client run build', { env, cwd: REPO_ROOT });
+  run('pnpm --filter @aglit-ai/template-workspace run build', { env, cwd: REPO_ROOT });
+  run('pnpm --filter @aglit-ai/aglit-workspace run build', { env, cwd: REPO_ROOT });
+  run('pnpm --filter @aglit-ai/anthropic-aglit-workspace run build', {
+    env,
+    cwd: REPO_ROOT,
+  });
+  run('pnpm --filter @aglit-ai/enterprise-workspace run build', { env, cwd: REPO_ROOT });
+
+  run('pnpm run build:screen-capture-helper', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:sdk-xpc-client', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:sdk-xpc-broker', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run patch:gradient-string', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run sync:interfaces', { env, cwd: DESKTOP_APP_DIR });
+
+  run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:api', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:electron', {
+    env: {
+      ...env,
+      AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1',
+    },
+    cwd: DESKTOP_APP_DIR,
+  });
+  run('pnpm run smart-rebuild', { env, cwd: DESKTOP_APP_DIR });
+  run('pnpm run prepare:runtime', { env, cwd: DESKTOP_APP_DIR });
+}
+
 const FORBIDDEN_BUNDLED_ENV_FILES = [
   '.env',
   '.env.production',
@@ -2867,10 +2988,6 @@ function tryReuseManagedMacBundle({ forceRebuild = false } = {}) {
     return null;
   }
 
-  if (hasTrackedWorkingTreeChanges()) {
-    return null;
-  }
-
   const releaseDir = getReleaseDir();
   const appPath = getManagedMacAppPath(releaseDir);
   if (!fs.existsSync(appPath)) {
@@ -2890,6 +3007,10 @@ function tryReuseManagedMacBundle({ forceRebuild = false } = {}) {
   }
   if (metadataAppPath && path.resolve(metadataAppPath) !== path.resolve(appPath)) {
     return null;
+  }
+
+  if (hasTrackedWorkingTreeChanges()) {
+    log('⚠️ Reusing existing managed mac bundle from dirty working tree.');
   }
 
   return {
@@ -2938,19 +3059,22 @@ function toManagedMacRolloutHost(entry) {
       if (!vm || vm.platform !== 'mac') {
         return false;
       }
-      const deviceId = normalizeOptionalString(vm.deviceId);
       const rollout = vm.desktopRollout;
       const vmName = normalizeOptionalString(rollout?.vmName);
-      return !!deviceId && rollout?.enabled === true && !!vmName;
+      return rollout?.enabled === true && !!vmName;
     })
     .map(vm => ({
-      deviceId: vm.deviceId.trim(),
-      deviceName: normalizeOptionalString(vm.deviceName) || vm.deviceId.trim(),
+      deviceId: normalizeOptionalString(vm.deviceId) || '',
+      deviceName:
+        normalizeOptionalString(vm.deviceName) ||
+        normalizeOptionalString(vm.deviceId) ||
+        normalizeOptionalString(vm.desktopRollout?.vmName) ||
+        'Managed Mac VM',
       vmName: normalizeOptionalString(vm.desktopRollout?.vmName) || '',
       remotePort:
         parseOptionalInt(vm.desktopRollout?.remotePort, null) ||
-        parseOptionalInt(rollout.remotePort, 49218) ||
-        49218,
+        parseOptionalInt(rollout.remotePort, 49118) ||
+        49118,
       workspaceAuthUrls: normalizeWorkspaceAuthUrls(
         vm.desktopRollout?.workspaceAuthUrls || rollout.workspaceAuthUrls
       ),
@@ -2991,7 +3115,7 @@ function resolveManagedRolloutHosts({
     return [
       {
         ...host,
-        selectedDeviceId: managedDeviceId,
+        targetDeviceId: managedDeviceId,
       },
     ];
   }
@@ -3004,7 +3128,7 @@ function resolveManagedRolloutHosts({
     return [
       {
         ...host,
-        selectedDeviceId: host.devices[0]?.deviceId || null,
+        targetDeviceId: host.devices[0]?.deviceId || null,
       },
     ];
   }
@@ -3013,14 +3137,14 @@ function resolveManagedRolloutHosts({
     return [
       {
         ...rolloutHosts[0],
-        selectedDeviceId: rolloutHosts[0].devices[0]?.deviceId || null,
+        targetDeviceId: rolloutHosts[0].devices[0]?.deviceId || null,
       },
     ];
   }
 
   return rolloutHosts.map(host => ({
     ...host,
-    selectedDeviceId: host.devices[0]?.deviceId || null,
+    targetDeviceId: host.devices[0]?.deviceId || null,
   }));
 }
 
@@ -3194,7 +3318,7 @@ async function packageManagedMacBundle() {
 
   log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
   const packageStartMs = Date.now();
-  run('pnpm run build', { env, stdio: 'inherit', cwd: DESKTOP_APP_DIR });
+  buildManagedMacBundleArtifacts({ env });
   run(
     'node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --dir',
     {
@@ -3231,12 +3355,12 @@ async function packageManagedMacBundle() {
 
 function buildManagedDeployCommand({ host, appPath }) {
   const parts = [quote(REMOTE_MAC_DEPLOY_SCRIPT_PATH)];
-  if (host.hostId) {
+  if (host.targetDeviceId) {
+    parts.push('--device-id', quote(host.targetDeviceId));
+  } else if (host.hostId) {
     parts.push('--host-id', quote(host.hostId));
-  } else if (host.selectedDeviceId) {
-    parts.push('--device-id', quote(host.selectedDeviceId));
   } else {
-    throw new Error(`Managed rollout host is missing both hostId and selectedDeviceId.`);
+    throw new Error(`Managed rollout host is missing both targetDeviceId and hostId.`);
   }
   parts.push('--source-app', quote(appPath));
 
@@ -3263,11 +3387,32 @@ async function deployManagedMacHosts({ hosts, appPath, isDryRun = false }) {
     results.push({
       hostId: host.hostId,
       endpoint: host.endpoint,
-      selectedDeviceId: host.selectedDeviceId,
+      targetDeviceId: host.targetDeviceId,
       elapsedMs,
     });
   }
   return results;
+}
+
+function syncManagedDeviceRegistryToKv({ isDryRun = false } = {}) {
+  if (!fs.existsSync(MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH)) {
+    throw new Error(
+      `Managed device registry sync script not found: ${MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH}`
+    );
+  }
+  const command = [
+    'pnpm',
+    '--filter',
+    '@aglit-ai/public-api',
+    'exec',
+    'node',
+    'scripts/sync-managed-device-registry-to-kv.mjs',
+    ...(isDryRun ? ['--dry-run'] : []),
+  ]
+    .map(quote)
+    .join(' ');
+  log(`Syncing managed device registry to KV${isDryRun ? ' (dry run)' : ''}...`);
+  run(command, { stdio: 'inherit', cwd: REPO_ROOT });
 }
 
 function toFileUrlPath(targetPath) {
@@ -3281,14 +3426,13 @@ async function runPackagedSmokeTests({ version }) {
   // Smoke tests run before GitHub release upload. Stage runtime assets locally first
   // so prod-deps can extract bundled venv archives from file:// paths instead of
   // probing unpublished release URLs.
-  if (!fs.existsSync(runtimeAssetsDir)) {
-    const runtimeMappings = collectRuntimeAssetMappings();
-    const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
-    if (stagedRuntimeAssets.length > 0) {
-      log(
-        `Staged ${stagedRuntimeAssets.length} runtime assets for smoke tests: ${runtimeAssetsDir}`
-      );
-    }
+  if (fs.existsSync(runtimeAssetsDir)) {
+    fs.rmSync(runtimeAssetsDir, { recursive: true, force: true });
+  }
+  const runtimeMappings = collectRuntimeAssetMappings();
+  const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
+  if (stagedRuntimeAssets.length > 0) {
+    log(`Staged ${stagedRuntimeAssets.length} runtime assets for smoke tests: ${runtimeAssetsDir}`);
   }
   const runtimeAssetBaseUrl = fs.existsSync(runtimeAssetsDir)
     ? toFileUrlPath(runtimeAssetsDir)
@@ -3689,6 +3833,7 @@ function generateReleaseNotes(version, { required = false } = {}) {
 async function createGitHubRelease(version, notesFilePath, options = {}) {
   log('Creating GitHub release...');
   const publish = options.publish !== false;
+  ensureDesktopUpdateReposPublic(version);
 
   const tagName = `v${version}`;
   const releaseName = `Desktop App v${version}`;
@@ -3913,6 +4058,7 @@ function generateRuntimeAssetReleaseNotes(version) {
 async function uploadRuntimeAssetsRelease({ version, publish = true } = {}) {
   const releaseDir = getReleaseDir();
   fs.mkdirSync(releaseDir, { recursive: true });
+  ensureDesktopUpdateReposPublic(version);
   const runtimeMappings = collectRuntimeAssetMappings();
   if (runtimeMappings.length === 0) {
     throw new Error('No runtime assets were discovered for upload.');
@@ -4100,7 +4246,7 @@ This command will:
 1. Run lint and type checks (ESLint + TypeScript for frontend and API)
 2. Either:
    - legacy mode: bump version, package installers, publish GitHub releases, push git tags
-   - managed mode: package an unpacked mac bundle, run security scans, upload once per host, and deploy to managed guest VMs
+   - managed mode: do the same release publish flow, then deploy that packaged mac app to managed guest VMs
 3. Validate packaged artifacts for leaked credentials and personal identifiers
 
 	Requirements:
@@ -4204,7 +4350,7 @@ async function main() {
       positionalArgs.push(arg);
     }
   }
-  const versionType = managedRollout ? 'patch' : positionalArgs[0] || 'patch';
+  const versionType = positionalArgs[0] || 'patch';
 
   // Validate version type
   if (!['patch', 'minor', 'major'].includes(versionType)) {
@@ -4237,10 +4383,12 @@ async function main() {
   }
   if (managedRollout) {
     log(
-      '⚡ MANAGED ROLLOUT MODE - Legacy release packaging/publishing is disabled; deploying unpacked mac bundle to managed hosts'
+      '⚡ MANAGED ROLLOUT MODE - Publishing downloadable desktop releases, then deploying the same app bundle to managed hosts'
     );
     if (forceRebuildManaged) {
-      log('Managed rollout bundle reuse disabled (--force-rebuild-managed)');
+      log(
+        'Managed rollout bundle reuse flag ignored; managed releases now use the full packaged app flow'
+      );
     }
   }
 
@@ -4250,7 +4398,7 @@ async function main() {
     process.exit(1);
   }
 
-  if ((!buildOnly || runtimeAssetsOnly) && !managedRollout) {
+  if ((!buildOnly || runtimeAssetsOnly || managedRollout) && !isDryRun) {
     // Check if gh CLI is available
     try {
       run('gh --version', { silent: true });
@@ -4287,95 +4435,6 @@ async function main() {
         error('Managed rollout is currently supported only from macOS.');
         process.exit(1);
       }
-
-      let managedBundle = tryReuseManagedMacBundle({ forceRebuild: forceRebuildManaged });
-      if (managedBundle) {
-        log(`Reusing existing managed macOS bundle for current commit: ${managedBundle.appPath}`);
-      } else {
-        ensureKokoroModelsAvailableViaGitLfs();
-        await runChecks();
-        managedBundle = await packageManagedMacBundle();
-      }
-      const rolloutHosts = resolveManagedRolloutHosts({
-        managedHostId,
-        managedDeviceId,
-        managedAll,
-      });
-
-      if (isDryRun) {
-        log(`Managed rollout dry run. Bundle: ${managedBundle.appPath}`);
-      }
-
-      const rolloutResults = await deployManagedMacHosts({
-        hosts: rolloutHosts,
-        appPath: managedBundle.appPath,
-        isDryRun,
-      });
-
-      const totalElapsedMs = rolloutResults.reduce(
-        (sum, result) => sum + (result.elapsedMs || 0),
-        0
-      );
-      if (!isDryRun) {
-        success(
-          `Managed rollout complete for ${rolloutResults.length} host(s) in ${(
-            totalElapsedMs / 1000
-          ).toFixed(1)}s total`
-        );
-      } else {
-        success(`Managed rollout dry run complete for ${rolloutResults.length} host(s)`);
-      }
-      return;
-    }
-
-    if (runtimeAssetsOnly) {
-      const currentVersion = getCurrentVersion();
-      if (isDryRun) {
-        log(`Would upload runtime/model assets only for version reference ${currentVersion}.`);
-        log('Would skip app packaging, notarization, installer release creation, and git pushes.');
-        success('Dry run completed - no changes made');
-        return;
-      }
-
-      const runtimeResult = await uploadRuntimeAssetsRelease({
-        version: currentVersion,
-        publish: true,
-      });
-      writeSkipPostdeployMarker('runtime-assets-only');
-      success(
-        `Runtime assets deploy complete (${runtimeResult.uploadedCount} uploaded): ${runtimeResult.url}`
-      );
-      return;
-    }
-
-    if (isDryRun) {
-      // Dry run - just show what would happen
-      const currentVersion = getCurrentVersion();
-      const newVersion = noBump ? currentVersion : bumpVersion(versionType);
-      log('Would run pre-build checks:');
-      log('  - ESLint on frontend (src/)');
-      log('  - ESLint on API (api/src/)');
-      log('  - TypeScript check on frontend');
-      log('  - TypeScript check on electron/API');
-      log(
-        noBump
-          ? `Would keep version at ${currentVersion}`
-          : `Would bump version: ${currentVersion} → ${newVersion}`
-      );
-      log('Would build application');
-      log(`Would package installers for current platform${noSign ? ' (signing skipped)' : ''}`);
-      log(`Would create GitHub release: v${newVersion}`);
-      log('Would commit and push changes');
-
-      // Revert version change
-      if (!noBump) {
-        const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
-        packageJson.version = currentVersion;
-        fs.writeFileSync(PACKAGE_JSON_PATH, JSON.stringify(packageJson, null, 2) + '\n');
-      }
-
-      success('Dry run completed - no changes made');
-      return;
     }
 
     // 1. Run lint and type checks first (fail fast before packaging)
@@ -4387,6 +4446,9 @@ async function main() {
     // 2. Bump version
     const currentVersion = getCurrentVersion();
     const newVersion = noBump ? currentVersion : bumpVersion(versionType);
+    if (managedRollout && !isDryRun) {
+      ensureDesktopUpdateReposPublic(newVersion);
+    }
     const allowVersionReuse = (process.env.AGLIT_ALLOW_VERSION_REUSE || '').trim() === '1';
     if (!buildOnly && noBump && !allowVersionReuse) {
       const tagName = `v${newVersion}`;
@@ -4401,6 +4463,66 @@ async function main() {
         error('Bump the version, or set AGLIT_ALLOW_VERSION_REUSE=1 to override.');
         process.exit(1);
       }
+    }
+
+    if (runtimeAssetsOnly) {
+      if (isDryRun) {
+        log(`Would upload runtime/model assets only for version reference ${currentVersion}.`);
+        log('Would skip app packaging, notarization, installer release creation, and git pushes.');
+      } else {
+        const runtimeResult = await uploadRuntimeAssetsRelease({
+          version: currentVersion,
+          publish: true,
+        });
+        writeSkipPostdeployMarker('runtime-assets-only');
+        success(
+          `Runtime assets deploy complete (${runtimeResult.uploadedCount} uploaded): ${runtimeResult.url}`
+        );
+      }
+
+      if (!noBump) {
+        const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
+        packageJson.version = currentVersion;
+        fs.writeFileSync(PACKAGE_JSON_PATH, JSON.stringify(packageJson, null, 2) + '\n');
+      }
+      if (isDryRun) {
+        success('Dry run completed - no changes made');
+      }
+      return;
+    }
+
+    if (isDryRun) {
+      log('Would run pre-build checks:');
+      log('  - ESLint on frontend (src/)');
+      log('  - ESLint on API (api/src/)');
+      log('  - TypeScript check on frontend');
+      log('  - TypeScript check on electron/API');
+      log(
+        noBump
+          ? `Would keep version at ${currentVersion}`
+          : `Would bump version: ${currentVersion} → ${newVersion}`
+      );
+      log('Would build application');
+      log(`Would package installers for current platform${noSign ? ' (signing skipped)' : ''}`);
+      log(`Would create GitHub release: v${newVersion}`);
+      if (managedRollout) {
+        const rolloutHosts = resolveManagedRolloutHosts({
+          managedHostId,
+          managedDeviceId,
+          managedAll,
+        });
+        log(`Would deploy the packaged mac app to ${rolloutHosts.length} managed host(s)`);
+      }
+      log('Would commit and push changes');
+
+      if (!noBump) {
+        const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
+        packageJson.version = currentVersion;
+        fs.writeFileSync(PACKAGE_JSON_PATH, JSON.stringify(packageJson, null, 2) + '\n');
+      }
+
+      success('Dry run completed - no changes made');
+      return;
     }
 
     // 3. Package installers (this also builds the app via pnpm run package)
@@ -4443,6 +4565,30 @@ async function main() {
     }
     if (parallelErrors.length > 0) {
       throw new Error(parallelErrors.join(' | '));
+    }
+
+    if (managedRollout) {
+      const rolloutHosts = resolveManagedRolloutHosts({
+        managedHostId,
+        managedDeviceId,
+        managedAll,
+      });
+      const managedAppPath = getManagedMacAppPath(getReleaseDir());
+      const rolloutResults = await deployManagedMacHosts({
+        hosts: rolloutHosts,
+        appPath: managedAppPath,
+        isDryRun: false,
+      });
+      syncManagedDeviceRegistryToKv({ isDryRun: false });
+      const totalElapsedMs = rolloutResults.reduce(
+        (sum, result) => sum + (result.elapsedMs || 0),
+        0
+      );
+      success(
+        `Managed rollout complete for ${rolloutResults.length} host(s) in ${(
+          totalElapsedMs / 1000
+        ).toFixed(1)}s total`
+      );
     }
 
     publishGitHubRelease(releaseUploadResult.value.tagName, releaseUploadResult.value.repo);

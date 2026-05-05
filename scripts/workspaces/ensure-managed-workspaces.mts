@@ -40,10 +40,39 @@ type WorkspaceTarget = {
   companyId: string;
   companyName: string;
   companyLogoUrl?: string;
+  workspaceId?: string;
   remoteAccessAllowedEmailPatterns: string[];
   packagePath: string;
   packageKind: 'enterprise' | 'standalone';
   aliases: string[];
+};
+
+type ManagedRegistryWorkspaceEntry = {
+  slug?: string;
+  workspaceId?: string;
+  displayName?: string;
+  companyId?: string;
+  companyName?: string;
+  companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
+};
+
+type ManagedRegistryVmEntry = {
+  deviceId?: string;
+  desktopRollout?: {
+    enabled?: boolean;
+    vmName?: string;
+    workspaces?: ManagedRegistryWorkspaceEntry[];
+  };
+};
+
+type ManagedRegistryHostEntry = {
+  hostId?: string;
+  desktopRollout?: {
+    enabled?: boolean;
+    workspaces?: ManagedRegistryWorkspaceEntry[];
+  };
+  vms?: ManagedRegistryVmEntry[];
 };
 
 type PublishEligibilityResponse = {
@@ -71,18 +100,13 @@ const { callLocalSdkIpc } = require('../../packages/sdk/dist/index.js') as {
 const toNonEmptyString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
-const normalizeAllowedEmailPatterns = (value: unknown, companyId: string): string[] => {
-  const normalizedCompanyId = companyId.trim().toLowerCase();
-  const fallbackPattern = normalizedCompanyId ? `*@${normalizedCompanyId}` : '';
+const normalizeAllowedEmailPatterns = (value: unknown): string[] => {
   const patterns = Array.isArray(value)
     ? value
         .map(entry => (typeof entry === 'string' ? entry.trim().toLowerCase() : ''))
         .filter(Boolean)
     : [];
-  if (patterns.length > 0) {
-    return Array.from(new Set(patterns));
-  }
-  return fallbackPattern ? [fallbackPattern] : [];
+  return Array.from(new Set(patterns));
 };
 
 const readJson = <T,>(filePath: string): T => JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
@@ -113,8 +137,7 @@ const loadEnterpriseTargets = (): WorkspaceTarget[] => {
         companyName,
         companyLogoUrl: toNonEmptyString(entry.companyLogoUrl) ?? undefined,
         remoteAccessAllowedEmailPatterns: normalizeAllowedEmailPatterns(
-          entry.remoteAccessAllowedEmailPatterns,
-          companyId
+          entry.remoteAccessAllowedEmailPatterns
         ),
         packagePath: path.join(workspaceDefaultsRoot, `${slug}-workspace`),
         packageKind: 'enterprise',
@@ -150,13 +173,113 @@ const loadStandaloneTarget = (
     companyName,
     companyLogoUrl: toNonEmptyString(metadata.companyLogoUrl) ?? undefined,
     remoteAccessAllowedEmailPatterns: normalizeAllowedEmailPatterns(
-      metadata.remoteAccessAllowedEmailPatterns,
-        companyId
-      ),
-      packagePath: defaultsRoot,
+      metadata.remoteAccessAllowedEmailPatterns
+    ),
+    packagePath: defaultsRoot,
     packageKind: 'standalone',
     aliases: [slug, ...aliasHints, companyId, companyName.toLowerCase()],
   };
+};
+
+const loadWorkspaceCatalog = (): WorkspaceTarget[] => [
+  loadStandaloneTarget('aglit-workspace', 'aglit-workspace', ['aglit', 'aglit-workspace']),
+  loadStandaloneTarget('anthropic-aglit-workspace', 'anthropic-aglit', [
+    'anthropic',
+    'anthropic-aglit',
+    'anthropic-aglit-workspace',
+  ]),
+  ...loadEnterpriseTargets(),
+];
+
+const loadManagedDeviceRegistry = (): ManagedRegistryHostEntry[] => {
+  const registryPath = path.join(
+    repoRoot,
+    'packages/public-api/src/worker/managed-device-registry.json'
+  );
+  const parsed = readJson<unknown>(registryPath);
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Managed device registry is not an array: ${registryPath}`);
+  }
+  return parsed as ManagedRegistryHostEntry[];
+};
+
+const findRegistryWorkspaceEntries = (
+  registry: ManagedRegistryHostEntry[],
+  options: { hostId?: string | null; deviceId?: string | null }
+): ManagedRegistryWorkspaceEntry[] => {
+  const hostId = toNonEmptyString(options.hostId);
+  const deviceId = toNonEmptyString(options.deviceId);
+  const host = hostId
+    ? registry.find(entry => toNonEmptyString(entry.hostId) === hostId)
+    : registry.find(entry =>
+        Array.isArray(entry.vms) &&
+        entry.vms.some(vm => toNonEmptyString(vm.deviceId) === deviceId)
+      );
+
+  if (!host) {
+    throw new Error(
+      hostId
+        ? `Managed host not found in registry: ${hostId}`
+        : `Managed device not found in registry: ${deviceId}`
+    );
+  }
+
+  const hostWorkspaces = Array.isArray(host.desktopRollout?.workspaces)
+    ? host.desktopRollout?.workspaces
+    : [];
+  if (deviceId) {
+    const matchedVm = Array.isArray(host.vms)
+      ? host.vms.find(vm => toNonEmptyString(vm.deviceId) === deviceId)
+      : null;
+    if (!matchedVm) {
+      throw new Error(`Managed device not found under host in registry: ${deviceId}`);
+    }
+    return Array.isArray(matchedVm.desktopRollout?.workspaces) &&
+      matchedVm.desktopRollout.workspaces.length > 0
+      ? matchedVm.desktopRollout.workspaces
+      : hostWorkspaces;
+  }
+
+  return hostWorkspaces;
+};
+
+const resolveRegistryTargets = (
+  catalog: WorkspaceTarget[],
+  entries: ManagedRegistryWorkspaceEntry[]
+): WorkspaceTarget[] => {
+  return entries.map(entry => {
+    const requestedSlug = toNonEmptyString(entry.slug);
+    if (!requestedSlug) {
+      throw new Error('Managed registry workspace entry is missing slug.');
+    }
+    const baseTarget = catalog.find(candidate => candidate.aliases.includes(requestedSlug));
+    if (!baseTarget) {
+      throw new Error(`Managed registry workspace slug does not match a known workspace: ${requestedSlug}`);
+    }
+    const companyId = toNonEmptyString(entry.companyId) ?? baseTarget.companyId;
+    const companyName = toNonEmptyString(entry.companyName) ?? baseTarget.companyName;
+    const displayName = toNonEmptyString(entry.displayName) ?? baseTarget.displayName;
+    return {
+      ...baseTarget,
+      workspaceId: toNonEmptyString(entry.workspaceId) ?? baseTarget.workspaceId,
+      slug: baseTarget.slug,
+      companyId,
+      companyName,
+      displayName,
+      companyLogoUrl: toNonEmptyString(entry.companyLogoUrl) ?? baseTarget.companyLogoUrl,
+      remoteAccessAllowedEmailPatterns:
+        entry.remoteAccessAllowedEmailPatterns !== undefined
+          ? normalizeAllowedEmailPatterns(entry.remoteAccessAllowedEmailPatterns)
+          : baseTarget.remoteAccessAllowedEmailPatterns,
+      aliases: Array.from(
+        new Set([
+          ...baseTarget.aliases,
+          requestedSlug,
+          ...(toNonEmptyString(entry.workspaceId) ? [toNonEmptyString(entry.workspaceId)!] : []),
+        ])
+      ),
+    };
+  });
 };
 
 const getJsonHeaders = (): Record<string, string> => ({
@@ -168,6 +291,8 @@ const parseArgs = () => {
   const parsed = {
     baseUrl: null as string | null,
     slugs: null as Set<string> | null,
+    managedHostId: null as string | null,
+    managedDeviceId: null as string | null,
     publish: true,
     dryRun: false,
     json: false,
@@ -217,7 +342,29 @@ const parseArgs = () => {
       );
       continue;
     }
+    if (arg === '--managed-host') {
+      parsed.managedHostId = args[index + 1]?.trim() || null;
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--managed-host=')) {
+      parsed.managedHostId = arg.slice('--managed-host='.length).trim() || null;
+      continue;
+    }
+    if (arg === '--managed-device') {
+      parsed.managedDeviceId = args[index + 1]?.trim() || null;
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--managed-device=')) {
+      parsed.managedDeviceId = arg.slice('--managed-device='.length).trim() || null;
+      continue;
+    }
     throw new Error(`Unknown argument: ${arg}`);
+  }
+
+  if (parsed.managedHostId && parsed.managedDeviceId) {
+    throw new Error('Use either --managed-host or --managed-device, not both.');
   }
 
   return parsed;
@@ -230,6 +377,8 @@ const printHelp = () => {
 Options:
   --base-url <url>     Use desktop REST API instead of local SDK IPC
   --slugs <a,b,c>      Limit sync to specific workspace slugs
+  --managed-host <id>  Load workspace targets from managed-device-registry.json host rollout config
+  --managed-device <id> Load workspace targets from managed-device-registry.json VM rollout config
   --skip-publish       Import and refresh, but do not publish company-scoped records
   --dry-run            Print the target plan without mutating anything
   --json               Emit machine-readable JSON summary
@@ -288,17 +437,19 @@ async function run(): Promise<void> {
     return;
   }
 
-  const targets = [
-    loadStandaloneTarget('aglit-workspace', 'aglit-workspace', ['aglit', 'aglit-workspace']),
-    loadStandaloneTarget('anthropic-aglit-workspace', 'anthropic-aglit', [
-      'anthropic',
-      'anthropic-aglit',
-      'anthropic-aglit-workspace',
-    ]),
-    ...loadEnterpriseTargets(),
-  ].filter(target =>
-    matchesTargetFilter(target, args.slugs)
-  );
+  const workspaceCatalog = loadWorkspaceCatalog();
+  const registryTargets =
+    args.managedHostId || args.managedDeviceId
+      ? resolveRegistryTargets(
+          workspaceCatalog,
+          findRegistryWorkspaceEntries(loadManagedDeviceRegistry(), {
+            hostId: args.managedHostId,
+            deviceId: args.managedDeviceId,
+          })
+        )
+      : workspaceCatalog;
+
+  const targets = registryTargets.filter(target => matchesTargetFilter(target, args.slugs));
 
   if (targets.length === 0) {
     throw new Error('No workspace targets matched the provided filters.');
@@ -310,8 +461,10 @@ async function run(): Promise<void> {
       slug: target.slug,
       packageKind: target.packageKind,
       packagePath: target.packagePath,
+      workspaceId: target.workspaceId ?? null,
       companyId: target.companyId,
       companyName: target.companyName,
+      remoteAccessAllowedEmailPatterns: target.remoteAccessAllowedEmailPatterns,
       willPublish: args.publish,
     })),
   };
@@ -443,10 +596,11 @@ async function run(): Promise<void> {
           continue;
         }
 
-        const allowedEmailPatterns = normalizeAllowedEmailPatterns(
-          matchedReference.remoteAccessAllowedEmailPatterns ?? target.remoteAccessAllowedEmailPatterns,
-          target.companyId
-        );
+        const allowedEmailPatterns = Array.isArray(
+          matchedReference.remoteAccessAllowedEmailPatterns
+        )
+          ? normalizeAllowedEmailPatterns(matchedReference.remoteAccessAllowedEmailPatterns)
+          : target.remoteAccessAllowedEmailPatterns;
 
         await requester({
           method: 'POST',
@@ -461,7 +615,7 @@ async function run(): Promise<void> {
           method: 'PUT',
           path: `/remote-access/agent/${encodeURIComponent(primaryAssistantAgentId)}/chat-config`,
           body: {
-            authMode: 'email',
+            authMode: allowedEmailPatterns.length > 0 ? 'email' : 'api_key',
             allowedEmailPatterns,
           },
           headers: getJsonHeaders(),

@@ -28,9 +28,9 @@ Options:
 
 Example:
   scripts/deploy/verify-remote-mac-anywhere-access.sh \
-    --device-id vm-device:aglit.ai:demo_mac \
-    --workspace-auth-url 'https://xai.aglit.ai/remote-access/api/chats/auth?workspaceId=aglref_46fb942c6f30c888a746928b04a33b7a&deviceId=vm-device:aglit.ai:demo_mac' \
-    --workspace-auth-url 'https://meridian.aglit.ai/remote-access/api/chats/auth?workspaceId=aglref_5f8c08585cbc4ba986391f82d2c78a07&deviceId=vm-device:aglit.ai:demo_mac'
+    --device-id <registered-vm-device-id> \
+    --workspace-auth-url 'https://xai.aglit.ai/remote-access/api/chats/auth?workspaceId=<workspaceId>&deviceId=<registered-vm-device-id>' \
+    --workspace-auth-url 'https://meridian.aglit.ai/remote-access/api/chats/auth?workspaceId=<workspaceId>&deviceId=<registered-vm-device-id>'
 EOF
 }
 
