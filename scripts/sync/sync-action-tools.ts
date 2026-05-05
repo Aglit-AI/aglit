@@ -492,6 +492,7 @@ const transpileTsToJs = (
   );
 
   const output = hasShebang ? `${shebang}\n${outputText}` : outputText;
+  ensureDir(path.dirname(outputPath));
   fs.writeFileSync(outputPath, output, 'utf-8');
 };
 
@@ -1039,6 +1040,7 @@ const run = () => {
       fs.rmSync(pkg.distToolsRoot, { recursive: true, force: true });
     }
     ensureDir(pkg.distToolsRoot);
+    ensureWebToolsRuntimeBridge(pkg);
 
     syncToolsSharedModules(pkg);
 
