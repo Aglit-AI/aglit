@@ -4,6 +4,8 @@ type ChatPageUpdater = number | ((current: number) => number);
 
 export type ChatHistoryDrawerInputState = {
   closeNavDrawer: () => void;
+  onOpenComputer: () => void;
+  onOpenTerminal: () => void;
   chatsLoading: boolean;
   chatsError: string | null;
   chats: unknown[];
@@ -26,6 +28,7 @@ export type ChatHistoryDrawerInputState = {
   remoteSessionCookieResetKey: number;
   activeRemoteDeviceId: string | null;
   activeRemoteDeviceShared: boolean;
+  remoteControlsDisabled: boolean;
   fetchChatPreviewDataUrl: (value: string) => Promise<string | null>;
   handleSelectMainSection: (section: 'chat' | 'dashboard') => void;
   handleSearchChange: (value: string) => void;

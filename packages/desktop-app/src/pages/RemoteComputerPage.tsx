@@ -9,6 +9,7 @@ import { runtimeAPI } from '../api/runtime-api';
 import { snapshotToLiveStreamEvent } from '../components/chat/dialog/chatDialogStateLiveStreams';
 import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
 import {
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   getRemoteDeviceId,
   resolveRemoteRuntimeApiBaseUrl,
   setRemoteSessionId,
@@ -60,6 +61,13 @@ const buildPlaceholderDesktopStream = (
   };
 };
 
+const buildUnavailableDeviceMessage = (deviceId: string | null): string => {
+  if (deviceId) {
+    return `The selected desktop device, "${deviceId}", is offline or unreachable right now. Open Aglit on that computer or choose another device, then retry.`;
+  }
+  return 'No desktop device is available right now. Open Aglit on a desktop device and retry.';
+};
+
 export function RemoteComputerPage() {
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
@@ -92,8 +100,8 @@ export function RemoteComputerPage() {
   useEffect(() => {
     applyRemoteRuntimeWindowState({
       workspaceId: effectiveWorkspaceId,
-      apiBasePath: '/remote-access/api',
-      pageBasePath: '/remote-access',
+      apiBasePath: REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+      pageBasePath: REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, ''),
       authReady: true,
     });
     if (typeof window !== 'undefined' && effectiveWorkspaceId) {
@@ -116,6 +124,13 @@ export function RemoteComputerPage() {
   );
 
   const activeStream = storeStream ?? hydratedStream;
+  const usingPlaceholderStream = Boolean(
+    !storeStream &&
+    hydratedStream &&
+    hydratedStream.appId === 'desktop' &&
+    (hydratedStream.frames?.length ?? 0) === 0 &&
+    hydratedStream.streamId === streamId
+  );
 
   const hydrateDesktopStream = useCallback(
     async (targetSessionId: string, targetAgentId: string | null | undefined) => {
@@ -302,7 +317,7 @@ export function RemoteComputerPage() {
     }
 
     const response = await requestRuntimeApi({
-      baseUrl: resolveRemoteRuntimeApiBaseUrl('/remote-access/api'),
+      baseUrl: resolveRemoteRuntimeApiBaseUrl(REMOTE_WORKSPACE_RUNTIME_API_PREFIX),
       endpoint: RuntimeApiEndpoint.CHECK_AUTH,
       params: {},
       query: buildRemoteWorkspaceAuthQuery({
@@ -427,7 +442,7 @@ export function RemoteComputerPage() {
   }, [startStream, starting, streamId]);
 
   useEffect(() => {
-    if (!sessionId || activeStream || starting) {
+    if (!sessionId || starting || (activeStream && !usingPlaceholderStream)) {
       return;
     }
 
@@ -451,6 +466,14 @@ export function RemoteComputerPage() {
         }
         await new Promise(resolve => window.setTimeout(resolve, 1000));
       }
+
+      if (!cancelled) {
+        setError(
+          currentError =>
+            currentError ||
+            buildUnavailableDeviceMessage(effectiveDeviceId ?? routeDeviceId ?? null)
+        );
+      }
     };
 
     void poll();
@@ -458,10 +481,20 @@ export function RemoteComputerPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeStream, effectiveAgentId, hydrateDesktopStream, sessionId, starting, streamId]);
+  }, [
+    activeStream,
+    effectiveAgentId,
+    effectiveDeviceId,
+    hydrateDesktopStream,
+    routeDeviceId,
+    sessionId,
+    starting,
+    streamId,
+    usingPlaceholderStream,
+  ]);
 
   const body = useMemo(() => {
-    if (activeStream) {
+    if (activeStream && !(usingPlaceholderStream && error)) {
       return (
         <WebRTCLiveStreamWindow
           event={activeStream}
@@ -492,7 +525,7 @@ export function RemoteComputerPage() {
         </div>
       </div>
     );
-  }, [activeStream, error, startStream, starting]);
+  }, [activeStream, error, startStream, starting, usingPlaceholderStream]);
 
   return <div className="absolute inset-0 overflow-hidden bg-slate-950">{body}</div>;
 }

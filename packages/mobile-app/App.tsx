@@ -165,6 +165,7 @@ import { useNewChatPage } from './hooks/useNewChatPage';
 import { usePreviewAssets } from './hooks/usePreviewAssets';
 import { usePushNotifications } from './hooks/usePushNotifications';
 import { useRemoteSessionState } from './hooks/useRemoteSessionState';
+import { useScopedWorkspaceRemoteDevices } from './hooks/useScopedWorkspaceRemoteDevices';
 import { useTypedTranslation } from './i18n';
 import {
   buildHomeScopeValueForChatLandingAglit,
@@ -180,6 +181,7 @@ import {
   toAbsoluteUrl,
   truncatePreviewDebugText,
 } from './lib/mobilePreviewHelpers';
+import { buildCanonicalRemoteWorkspaceSurfacePath } from './lib/mobileRemoteRoutes';
 import {
   MOBILE_SPOOF_STATE_STORAGE_KEY,
   isAglitEmployeeEmail,
@@ -317,6 +319,9 @@ function AppContent(): React.JSX.Element {
     defaultChatFetchLimit: CHAT_FETCH_LIMIT,
   });
   const resetChatPage = useMobileChatHistoryStateStore(state => state.resetChatPage);
+  const setChatHistoryDrawerInputState = useMobileChatHistoryStateStore(
+    state => state.setDrawerInputState
+  );
   const [mainScrollEnabled, setMainScrollEnabled] = useState(true);
   const ignoreSuggestionPressUntilRef = useRef(0);
   const previewDebug = useCallback((message: string, details?: Record<string, unknown>) => {
@@ -1419,6 +1424,47 @@ function AppContent(): React.JSX.Element {
     remoteCredentialResetReasons: REMOTE_CREDENTIAL_RESET_REASONS,
     resetRemoteAccessCredentials,
   });
+  const { scopedRemoteDevices, scopedRemoteDevicesLoading } = useScopedWorkspaceRemoteDevices({
+    hasSession,
+    apiBaseUrl: API_BASE_URL,
+    buildAuthHeaders,
+    selectedChatLandingAglit,
+  });
+  const usingScopedRemoteDevices = selectedChatLandingAglit.kind === 'reference';
+  const effectiveRemoteDevices = useMemo(
+    () =>
+      usingScopedRemoteDevices && scopedRemoteDevices.length > 0
+        ? scopedRemoteDevices
+        : remoteDevices,
+    [remoteDevices, scopedRemoteDevices, usingScopedRemoteDevices]
+  );
+  const effectiveRemoteDevicesLoading =
+    remoteDevicesLoading || (usingScopedRemoteDevices && scopedRemoteDevicesLoading);
+  useEffect(() => {
+    if (!usingScopedRemoteDevices || scopedRemoteDevices.length === 0) {
+      return;
+    }
+    const activeDeviceId =
+      activeRemoteDeviceIdRef.current?.trim() || activeRemoteDeviceId?.trim() || '';
+    if (effectiveRemoteDevices.some(device => device.deviceId === activeDeviceId)) {
+      return;
+    }
+    const nextDeviceId = pickPreferredRemoteDesktopDeviceId(
+      effectiveRemoteDevices,
+      remoteSessionByDeviceRef.current
+    );
+    if (nextDeviceId && nextDeviceId !== activeDeviceId) {
+      applyRemoteSessionForDevice(nextDeviceId, { reloadWebView: false });
+    }
+  }, [
+    activeRemoteDeviceId,
+    activeRemoteDeviceIdRef,
+    applyRemoteSessionForDevice,
+    effectiveRemoteDevices,
+    remoteSessionByDeviceRef,
+    scopedRemoteDevices.length,
+    usingScopedRemoteDevices,
+  ]);
   const chatLandingComposerPlaceholder = useChatLandingComposerPlaceholder({
     phrases: selectedChatLandingAgentRotationExamplePhrases,
     selectedAgentName: selectedChatLandingAgentName,
@@ -1539,7 +1585,7 @@ function AppContent(): React.JSX.Element {
     chatLandingTopBarLogoSource,
     openWorkspaceComputerPicker,
   } = useMobileWorkspaceAndDevicePicker({
-    remoteDevices,
+    remoteDevices: effectiveRemoteDevices,
     remoteSessionByDevice,
     activeRemoteDeviceId,
     hasSession,
@@ -1555,7 +1601,7 @@ function AppContent(): React.JSX.Element {
     setSelectedHomeScopeValue,
     buildHomeScopeValueForChatLandingAglit,
     styles,
-    remoteDevicesLoading,
+    remoteDevicesLoading: effectiveRemoteDevicesLoading,
     selectedChatLandingAglitId: selectedChatLandingAglit.id ?? '',
     refreshChatLandingAglits,
     openTwoFactorDialogForDevice,
@@ -1844,6 +1890,91 @@ function AppContent(): React.JSX.Element {
       <MobileInfoWebDialog />
     </>
   );
+
+  const openRemoteOverlaySurface = useCallback(
+    (surface: 'computer' | 'terminal') => {
+      const workspaceId =
+        selectedChatLandingAglitIdRef.current?.trim() || selectedChatLandingAglitId?.trim() || '';
+      const currentDeviceId =
+        activeRemoteDeviceIdRef.current?.trim() || activeRemoteDeviceId?.trim() || '';
+      const prefersSharedWorkspaceDevice =
+        workspaceId.length > 0 &&
+        workspaceId !== DEFAULT_CHAT_LANDING_AGLIT_ID &&
+        activeRemoteDeviceShared !== true;
+      const fallbackWorkspaceDeviceId = prefersSharedWorkspaceDevice
+        ? pickPreferredRemoteDesktopDeviceId(
+            effectiveRemoteDevices,
+            remoteSessionByDeviceRef.current
+          )
+        : null;
+      const deviceId = fallbackWorkspaceDeviceId || currentDeviceId;
+      if (!deviceId) {
+        openWorkspaceComputerPicker('computers');
+        return;
+      }
+      if (!workspaceId) {
+        openWorkspaceComputerPicker('workspaces');
+        return;
+      }
+      if (deviceId !== currentDeviceId) {
+        applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+      }
+      if (!hasStoredRemoteSessionForDevice(remoteSessionByDeviceRef.current, deviceId)) {
+        openTwoFactorDialogForDevice(deviceId);
+        return;
+      }
+      const workspacePrimaryAssistantId =
+        typeof selectedChatLandingAglit?.primaryAssistantAgentId === 'string' &&
+        selectedChatLandingAglit.primaryAssistantAgentId.trim().length > 0
+          ? selectedChatLandingAglit.primaryAssistantAgentId.trim()
+          : null;
+      const overlayAgentId =
+        workspacePrimaryAssistantId ||
+        (typeof selectedChatLandingAgentId === 'string' &&
+        selectedChatLandingAgentId.trim().length > 0
+          ? selectedChatLandingAgentId.trim()
+          : ROOT_AGENT_ID);
+      queueActiveChat({
+        agentId: overlayAgentId,
+        title: surface === 'computer' ? 'Desktop' : 'Terminal',
+        surface,
+        deviceId,
+        urlPath: buildCanonicalRemoteWorkspaceSurfacePath({
+          deviceId,
+          workspaceId,
+          surface,
+        }),
+      });
+    },
+    [
+      activeRemoteDeviceId,
+      activeRemoteDeviceShared,
+      activeRemoteDeviceIdRef,
+      applyRemoteSessionForDevice,
+      effectiveRemoteDevices,
+      openTwoFactorDialogForDevice,
+      openWorkspaceComputerPicker,
+      queueActiveChat,
+      remoteSessionByDeviceRef,
+      selectedChatLandingAglit,
+      selectedChatLandingAgentId,
+      selectedChatLandingAglitId,
+      selectedChatLandingAglitIdRef,
+    ]
+  );
+
+  useEffect(() => {
+    setChatHistoryDrawerInputState({
+      onOpenComputer: () => openRemoteOverlaySurface('computer'),
+      onOpenTerminal: () => openRemoteOverlaySurface('terminal'),
+      remoteControlsDisabled: !hasSession || effectiveRemoteDevicesLoading,
+    });
+  }, [
+    effectiveRemoteDevicesLoading,
+    hasSession,
+    openRemoteOverlaySurface,
+    setChatHistoryDrawerInputState,
+  ]);
 
   // Render chat overlay outside SafeAreaView for full-screen coverage
   return (

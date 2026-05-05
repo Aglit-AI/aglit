@@ -8,7 +8,6 @@ const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
 const STORAGE_TIMEOUT_MS = 1500;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
-const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 
 interface PackageReferenceRecord {
   id: string;
@@ -185,7 +184,7 @@ const withTimeout = async <T>(promise: Promise<T>, fallback: T): Promise<T> => {
 
 const normalizeRemoteAccessAllowedEmailPatterns = (
   value: unknown,
-  companyId?: string
+  _companyId?: string
 ): string[] => {
   const unique = new Set<string>();
   if (Array.isArray(value)) {
@@ -204,16 +203,6 @@ const normalizeRemoteAccessAllowedEmailPatterns = (
         continue;
       }
       unique.add(normalized);
-    }
-  }
-
-  if (unique.size === 0) {
-    const normalizedCompanyId =
-      typeof companyId === 'string' && companyId.trim().length > 0
-        ? companyId.trim().toLowerCase()
-        : '';
-    if (COMPANY_DOMAIN_PATTERN_RE.test(normalizedCompanyId)) {
-      unique.add(`*@${normalizedCompanyId}`);
     }
   }
 
@@ -236,8 +225,7 @@ const toAglitReferenceAccess = (
   teamName: trimOptionalString(record.teamName),
   companyLogoUrl: trimOptionalString(record.companyLogoUrl),
   remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-    record.remoteAccessAllowedEmailPatterns,
-    trimOptionalString(record.companyId)
+    record.remoteAccessAllowedEmailPatterns
   ),
   primaryAssistantAgentId: trimOptionalString(record.primaryAssistantAgentId),
   primaryAssistantName: trimOptionalString(record.primaryAssistantName),

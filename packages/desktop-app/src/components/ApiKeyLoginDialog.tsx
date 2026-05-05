@@ -20,6 +20,7 @@ import { AlertTriangle, Key, Loader2 } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import {
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   clearPublicRuntimeApiKey,
   clearRemoteUserEmail,
   getPublicChatAuthSessionId,
@@ -29,6 +30,7 @@ import {
   getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
   resolveRemoteRuntimeApiBaseUrl,
+  resolveWorkspaceBrandingUrl,
   setDesktopDirectUrl,
   setPublicChatAuthSessionId,
   setPublicRuntimeApiKey,
@@ -201,13 +203,13 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
 
   const remoteRuntimeApiBasePath = useMemo(() => {
     if (typeof window === 'undefined') {
-      return '/remote-access/api';
+      return REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
     }
     const injected = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
     if (typeof injected === 'string' && injected.trim().length > 0) {
       return injected.replace(/\/$/, '');
     }
-    return '/remote-access/api';
+    return REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
   }, [isWorkspaceSurface]);
 
   const isApiKeyRemoteMode = useMemo(() => {
@@ -339,12 +341,13 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         normalizedWorkspaceId
       );
     }
-    if (
-      /^https?:\/\//i.test(trimmedRaw) ||
-      trimmedRaw.startsWith('/') ||
-      trimmedRaw.startsWith('./') ||
-      trimmedRaw.startsWith('../')
-    ) {
+    if (/^https?:\/\//i.test(trimmedRaw)) {
+      return trimmedRaw;
+    }
+    if (trimmedRaw.startsWith('/')) {
+      return resolveWorkspaceBrandingUrl(trimmedRaw, normalizedWorkspaceId || undefined);
+    }
+    if (trimmedRaw.startsWith('./') || trimmedRaw.startsWith('../')) {
       return trimmedRaw;
     }
     if (normalizedWorkspaceId) {

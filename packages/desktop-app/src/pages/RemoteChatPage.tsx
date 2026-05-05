@@ -16,7 +16,6 @@ import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-
 import {
   Provider,
   REMOTE_ACCESS_ERRORS,
-  REMOTE_ACCESS_PREFIXES,
   SessionConversation,
   normalizeChatModeParam,
 } from '@aglit-ai/types';
@@ -31,6 +30,7 @@ import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   clearPublicChatAuthSessionId,
   clearPublicRuntimeApiKey,
   clearRemoteSessionToken,
@@ -1933,7 +1933,7 @@ export function RemoteChatPage() {
   const resolvedChatMode = useMemo<'user' | 'public'>(() => resolveChatMode(), []);
 
   const remoteRuntimeApiBasePath = useMemo(() => {
-    const defaultApiBase = REMOTE_ACCESS_PREFIXES.remote;
+    const defaultApiBase = REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
     if (typeof window === 'undefined') {
       return defaultApiBase;
     }
@@ -2027,6 +2027,7 @@ export function RemoteChatPage() {
       return `${remoteRuntimeApiBasePath}/chats/auth`;
     }
     const params = new URLSearchParams(window.location.search);
+    const publicApiKey = params.get('apiKey')?.trim() || params.get('api_key')?.trim() || null;
     const scopedWorkspaceId = getRemoteWorkspaceIdFromLocation();
     const normalizedSessionId =
       typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
@@ -2038,7 +2039,7 @@ export function RemoteChatPage() {
         deviceId: getRemoteDeviceId(),
         sessionId: normalizedSessionId,
         loginToken: params.get('loginToken')?.trim() || null,
-        apiKey: null,
+        apiKey: publicApiKey || getPublicRuntimeApiKey(),
       })
     );
     if (!isWorkspaceScopedRemoteChatRoute()) {
@@ -2601,16 +2602,13 @@ export function RemoteChatPage() {
               : null;
           const scopedUrlApiKey = getPublicApiKeyFromUrl();
           activePublicApiKey = scopedUrlApiKey || getPublicRuntimeApiKey();
-          const isWorkspaceScopedRoute =
-            typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
-          if (activePublicApiKey && !isWorkspaceScopedRoute) {
+          if (activePublicApiKey) {
             headers['x-api-key'] = activePublicApiKey;
-            // Keep storage synchronized so subsequent API calls reuse the key.
             if (scopedUrlApiKey) {
               setPublicRuntimeApiKey(scopedUrlApiKey);
             }
           }
-          if (!isWorkspaceScopedRoute) {
+          if (!isWorkspaceScopedRemoteChatRoute()) {
             const ownerToken = validationSessionId
               ? getPublicChatSessionOwnerToken(validationSessionId)
               : null;

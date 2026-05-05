@@ -533,7 +533,7 @@ export async function renderChatPage({
   );
 
   const pageBasePath = scope === 'user' ? '/remote-access' : '/devices';
-  const apiBasePath = REMOTE_ACCESS_PREFIXES.remote;
+  const apiBasePath = '/remote-access/api';
 
   const bootstrapStyle = `
     <style id="remote-chat-bootstrap-style">
@@ -1062,7 +1062,7 @@ export async function render2FAPage({
     ''
   );
 
-  const basePath = '/remote-access/user';
+  const basePath = '/remote-access';
   const apiBasePath = `${basePath}/api`;
 
   const bootstrapStyle = `
@@ -1146,7 +1146,7 @@ export async function render2FAPage({
   </head>`;
 
   const rewriteAssetPaths = (markup: string): string => {
-    const absoluteAssets = '/remote-access/user/assets';
+    const absoluteAssets = '/remote-access/assets';
     let output = markup.replace(
       /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
       (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`

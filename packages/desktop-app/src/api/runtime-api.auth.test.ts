@@ -111,4 +111,19 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).toContain('workspaceId=ws_demo_123');
     expect(String(url)).toContain('deviceId=device_demo_123');
   });
+
+  it('attaches the public API key when listing workspace-scoped chats', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(createMockResponse(200, { chats: [] }));
+
+    window.history.replaceState({}, '', '/devices/device_demo_123/workspaces/ws_demo_123/chats');
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
+    await api.listChats();
+
+    const [, init] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String((global.fetch as jest.Mock).mock.calls[0]?.[0])).toContain(
+      '/remote-access/api/chats'
+    );
+    expect(init?.headers?.['x-api-key']).toBe('sk_test_public');
+  });
 });

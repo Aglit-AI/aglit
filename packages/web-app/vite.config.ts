@@ -41,14 +41,7 @@ export default defineConfig(({ mode }) => ({
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
-      '/remote-access/user': {
-        target: remoteAccessTarget,
-        changeOrigin: true,
-        secure: false,
-        ws: true,
-        cookieDomainRewrite: { '*': '' },
-      },
-      '/remote-access/public': {
+      '/remote-access': {
         target: remoteAccessTarget,
         changeOrigin: true,
         secure: false,
@@ -61,7 +54,7 @@ export default defineConfig(({ mode }) => ({
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
-      '/remote-access/user/api/session/sync': {
+      '/remote-access/api/session/sync': {
         target: remoteAccessTarget,
         changeOrigin: true,
         secure: false,

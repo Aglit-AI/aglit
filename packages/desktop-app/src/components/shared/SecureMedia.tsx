@@ -20,11 +20,10 @@ import {
   useState,
 } from 'react';
 
-import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
-
 import { refreshPublicAuthSession } from '../../api/api-client-helpers';
 import {
   API_CONFIG,
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   ensureRemoteAgentContext,
   getApiUrl,
   getPublicChatAuthSessionId,
@@ -131,11 +130,19 @@ function getRemoteMediaRouting(): RemoteMediaRouting {
     };
   }
   const pathname = typeof window !== 'undefined' ? window.location?.pathname || '' : '';
-  if (isRemoteWorkspacePagePath(pathname) || isRemotePublicChatPagePath(pathname)) {
+  if (isRemoteWorkspacePagePath(pathname)) {
     return {
-      apiPrefix: REMOTE_ACCESS_PREFIXES.remote,
-      pagePrefix: REMOTE_ACCESS_PREFIXES.remote.replace(/\/api$/, ''),
-      isWorkspace: isRemoteWorkspacePagePath(pathname),
+      apiPrefix: REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+      pagePrefix: REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, ''),
+      isWorkspace: true,
+      isShared: true,
+    };
+  }
+  if (isRemotePublicChatPagePath(pathname)) {
+    return {
+      apiPrefix: REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+      pagePrefix: REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, ''),
+      isWorkspace: false,
       isShared: true,
     };
   }
@@ -438,8 +445,7 @@ function extractSessionIdFromSessionAssetUrl(url: string): string | null {
 
 const normalizeCandidate = (candidate: string): string => {
   if (
-    candidate.startsWith(`${REMOTE_ACCESS_PREFIXES.remote}/session-assets/`) ||
-    candidate.startsWith('/remote-access/api/session-assets/') ||
+    candidate.startsWith(`${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/session-assets/`) ||
     candidate.startsWith('/api/session-assets/') ||
     candidate.startsWith('/session-assets/')
   ) {
@@ -502,8 +508,7 @@ export function buildSessionAssetUrl(
   if (
     effectiveCandidate.startsWith('/session-assets/') ||
     effectiveCandidate.startsWith('/api/session-assets/') ||
-    effectiveCandidate.startsWith('/remote-access/api/session-assets/') ||
-    effectiveCandidate.startsWith(`${REMOTE_ACCESS_PREFIXES.remote}/session-assets/`)
+    effectiveCandidate.startsWith(`${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/session-assets/`)
   ) {
     const scoped = resolveScopedSecureMediaUrl(effectiveCandidate) ?? effectiveCandidate;
     return appendPublicRuntimeApiKeyIfNeeded(
@@ -593,8 +598,7 @@ const shouldPreferRelativeSessionAssetPath = (path: string): boolean => {
   const startsWithSessionAsset =
     path.startsWith('/session-assets/') ||
     path.startsWith('/api/session-assets/') ||
-    path.startsWith('/remote-access/api/session-assets/') ||
-    path.startsWith(`${REMOTE_ACCESS_PREFIXES.remote}/session-assets/`);
+    path.startsWith(`${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/session-assets/`);
   if (!startsWithSessionAsset) {
     return false;
   }

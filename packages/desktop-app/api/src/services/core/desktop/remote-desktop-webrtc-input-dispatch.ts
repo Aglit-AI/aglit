@@ -79,6 +79,7 @@ export type WebRtcInputMessage =
       type: 'type';
       target: WebRtcInputTarget;
       text: string;
+      sensitive?: boolean;
     }
   | {
       type: 'key';
@@ -168,8 +169,8 @@ const buildPersistedWebRtcUserAction = (
       return {
         ...base,
         details: {
-          text: message.text,
           textLength: message.text.length,
+          ...(message.sensitive ? { redacted: true } : { text: message.text }),
         },
       };
     case 'key':

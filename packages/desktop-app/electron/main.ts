@@ -5120,9 +5120,9 @@ const runtimeChannelForSingleInstance = (process.env.AGLIT_RUNTIME_CHANNEL || ''
   .trim()
   .toLowerCase();
 const isLocalDevRuntime =
-  process.env.NODE_ENV !== 'production' ||
-  !!process.env.AGLIT_ELECTRON_DIST_DIR ||
-  !!process.env.AGLIT_DESKTOP_DIST_DIR;
+  (!app.isPackaged && process.env.NODE_ENV !== 'production') ||
+  (!app.isPackaged && !!process.env.AGLIT_ELECTRON_DIST_DIR) ||
+  (!app.isPackaged && !!process.env.AGLIT_DESKTOP_DIST_DIR);
 const allowMultipleInstancesDefault =
   runtimeChannelForSingleInstance === 'canary' ||
   (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase().includes('canary');
@@ -5463,23 +5463,6 @@ async function initializeServices() {
 
       // Register same instance as FileStorageManager for services that specifically need it
       container.registerInstance('FileStorageManager', storageManager);
-      console.log('🧪 [Startup] StorageManager runtime:', {
-        ctor: storageManager?.constructor?.name,
-        hasGet: typeof (storageManager as any)?.get,
-        hasPut: typeof (storageManager as any)?.put,
-        hasDelete: typeof (storageManager as any)?.delete,
-        protoKeys: Object.getOwnPropertyNames(Object.getPrototypeOf(storageManager ?? {})),
-      });
-      fs.appendFileSync(
-        '/tmp/aglit-storage-debug.log',
-        `${new Date().toISOString()} [startup] ${JSON.stringify({
-          ctor: storageManager?.constructor?.name,
-          hasGet: typeof (storageManager as any)?.get,
-          hasPut: typeof (storageManager as any)?.put,
-          hasDelete: typeof (storageManager as any)?.delete,
-          protoKeys: Object.getOwnPropertyNames(Object.getPrototypeOf(storageManager ?? {})),
-        })}\n`
-      );
       console.log('✅ StorageManager, StorageInterface, and FileStorageManager registered');
 
       registerSessionAssetProtocol(storageManager);
@@ -6970,9 +6953,7 @@ async function initializeServices() {
         if (
           req.path.startsWith('/api/') ||
           req.path.startsWith('/mcp/') ||
-          req.path.startsWith('/remote-access/user/api/') ||
-          req.path.startsWith('/remote-access/workspaces/api/') ||
-          req.path.startsWith('/remote-access/public/api/') ||
+          req.path.startsWith('/remote-access/api/') ||
           req.path.startsWith('/agents/') ||
           req.path.startsWith('/chats/') ||
           req.path.startsWith('/health') ||

@@ -146,7 +146,7 @@ const getClientInstanceId = (): string => {
 
 const buildRemoteChatAuthUrl = (deviceId?: string | null): string => {
   const base = APP_CHAT_BASE_URL.replace(/\/$/, '');
-  const url = new URL('/remote-access/user/api/chats/auth', `${base}/`);
+  const url = new URL('/remote-access/api/chats/auth', `${base}/`);
   if (deviceId && deviceId.trim().length > 0) {
     url.searchParams.set('deviceId', deviceId.trim());
   }

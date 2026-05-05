@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   getApiUrl,
+  getRemoteDeviceId,
+  getRemoteWorkspaceIdFromLocation,
   getPublicChatAuthSessionId,
   getPublicRuntimeApiKey,
   getPublicChatSessionOwnerToken,
@@ -12,6 +14,7 @@ import {
   isRemoteUserChat,
   isRemoteWorkspacePagePath,
 } from '../../../config/api';
+import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import { p1_terminalTools } from '../../../generated/tool-client';
 import {
   decryptPayload,
@@ -243,6 +246,15 @@ export function useTerminalStream({
         `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`
       );
       const query = new URLSearchParams();
+      if (isPublicRemoteTerminalSurface()) {
+        const remoteWorkspaceQuery = buildRemoteWorkspaceAuthQuery({
+          workspaceId: getRemoteWorkspaceIdFromLocation(),
+          deviceId: getRemoteDeviceId(),
+        });
+        for (const [key, value] of Object.entries(remoteWorkspaceQuery)) {
+          query.set(key, value);
+        }
+      }
       if (sessionId) {
         query.set('sessionId', sessionId);
       }

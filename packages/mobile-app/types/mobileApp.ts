@@ -154,6 +154,10 @@ export type ActiveChatTarget = {
   mode?: ChatModeParam | null;
   initialSessionSnapshot?: SessionConversation | null;
   openLoadingImmediately?: boolean;
+  surface?: 'chat' | 'computer' | 'terminal';
+  deviceId?: string | null;
+  platform?: 'mac' | 'win' | 'linux' | null;
+  urlPath?: string | null;
 };
 
 export type RecentConversationPreviewParts = {

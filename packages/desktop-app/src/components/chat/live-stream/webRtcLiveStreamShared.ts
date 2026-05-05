@@ -181,6 +181,16 @@ export type ActiveTouchGestureState =
       moved: boolean;
     }
   | {
+      kind: 'two-finger';
+      initialDistance: number;
+      initialZoom: number;
+      initialCentroidX: number;
+      initialCentroidY: number;
+      lastCentroidX: number;
+      lastCentroidY: number;
+      mode: 'pending' | 'pinch' | 'scroll';
+    }
+  | {
       kind: 'pinch';
       initialDistance: number;
       initialZoom: number;
@@ -378,6 +388,7 @@ export type WebRtcInputScrollMessage = WebRtcInputMessageBase & {
 export type WebRtcInputTypeMessage = WebRtcInputMessageBase & {
   type: 'type';
   text: string;
+  sensitive?: boolean;
 };
 
 export type WebRtcInputKeyMessage = WebRtcInputMessageBase & {

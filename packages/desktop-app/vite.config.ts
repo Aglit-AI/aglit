@@ -194,31 +194,7 @@ export default defineConfig(async ({ mode }) => {
           changeOrigin: true,
           secure: false,
         },
-        '/remote-access/user': {
-          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
-          changeOrigin: true,
-          secure: false,
-          ws: true,
-        },
-        '/remote-access/public': {
-          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
-          changeOrigin: true,
-          secure: false,
-          ws: true,
-        },
         '/remote-access/api': {
-          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
-          changeOrigin: true,
-          secure: false,
-          ws: true,
-        },
-        '/remote-access/workspaces/api': {
-          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
-          changeOrigin: true,
-          secure: false,
-          ws: true,
-        },
-        '/remote-access/workspaces/session-assets': {
           target: `http://${loopbackHost}:${remoteAccessServerPort}`,
           changeOrigin: true,
           secure: false,

@@ -25,6 +25,18 @@ type ChatPathOptions = {
   deviceId?: string | null;
 };
 
+const resolveTargetDeviceId = (
+  target: ActiveChatTarget | null,
+  fallbackDeviceId: string | null
+): string | null => {
+  if (typeof target?.deviceId === 'string' && target.deviceId.trim().length > 0) {
+    return target.deviceId.trim();
+  }
+  return typeof fallbackDeviceId === 'string' && fallbackDeviceId.trim().length > 0
+    ? fallbackDeviceId.trim()
+    : null;
+};
+
 type ChatSource = {
   uri?: string;
   headers?: Record<string, string>;
@@ -126,7 +138,7 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   }
   appendContextParams(params, options);
   params.set('client', 'mobile');
-  return `/remote-access/user?${params.toString()}`;
+  return `/remote-access?${params.toString()}`;
 };
 
 const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
@@ -141,14 +153,43 @@ const buildChatTargetCacheKey = (
     return null;
   }
   const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
+  const resolvedDeviceId = resolveTargetDeviceId(target, deviceId);
   return JSON.stringify({
     agentId: baseAgentId,
     sessionId: target.sessionId ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
-    deviceId: typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null,
+    surface: target.surface ?? 'chat',
+    deviceId: resolvedDeviceId,
+    urlPath: target.urlPath ?? null,
   });
+};
+
+const buildRemoteSurfaceUrl = (
+  target: ActiveChatTarget,
+  fallbackDeviceId: string | null
+): string | null => {
+  const surface = target.surface ?? 'chat';
+  if (surface === 'chat') {
+    return null;
+  }
+  const basePath =
+    typeof target.urlPath === 'string' && target.urlPath.trim().length > 0
+      ? target.urlPath.trim()
+      : null;
+  if (!basePath) {
+    return null;
+  }
+  const url = new URL(basePath, CHAT_HOST_URL);
+  if (!url.searchParams.has('client')) {
+    url.searchParams.set('client', 'mobile');
+  }
+  const resolvedDeviceId = resolveTargetDeviceId(target, fallbackDeviceId);
+  if (resolvedDeviceId && !url.searchParams.has('deviceId')) {
+    url.searchParams.set('deviceId', resolvedDeviceId);
+  }
+  return url.toString();
 };
 
 export function useChatOverlayState({
@@ -214,10 +255,10 @@ export function useChatOverlayState({
     renderedChatTarget.sessionId.trim().length > 0
       ? renderedChatTarget.sessionId.trim()
       : null;
-  const normalizedActiveRemoteDeviceId =
-    typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
-      ? activeRemoteDeviceId.trim()
-      : null;
+  const normalizedActiveRemoteDeviceId = resolveTargetDeviceId(
+    renderedChatTarget,
+    activeRemoteDeviceId
+  );
   const cachedPrefetchedHtmlEntry = useMemo(
     () => getCachedChatHtmlBySession(renderedChatSessionId),
     [renderedChatSessionId]
@@ -228,11 +269,35 @@ export function useChatOverlayState({
   const effectiveChatHtmlDeviceId = chatHtmlDeviceId ?? cachedPrefetchedHtmlEntry?.deviceId ?? null;
   const hasPrefetchedHtml = Boolean(effectiveChatHtmlContent);
   const shouldPreferPrefetchedHtml =
-    Platform.OS !== 'web' && Boolean(activeChat) && Boolean(renderedChatTarget?.sessionId);
+    Platform.OS !== 'web' &&
+    (renderedChatTarget?.surface ?? 'chat') === 'chat' &&
+    Boolean(activeChat) &&
+    Boolean(renderedChatTarget?.sessionId);
 
   const chatSource = useMemo(() => {
     if (!renderedChatTarget || !hasSession) {
       return null;
+    }
+
+    if ((renderedChatTarget.surface ?? 'chat') !== 'chat') {
+      const uri = buildRemoteSurfaceUrl(renderedChatTarget, activeRemoteDeviceId);
+      if (!uri) {
+        return null;
+      }
+      const token = spoofTokenRef.current || accessTokenRef.current;
+      const remoteSessionToken = remoteSessionTokenRef.current;
+      if (!token || token.length === 0) {
+        return { uri };
+      }
+      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      const headers: Record<string, string> = {
+        Authorization: bearerToken,
+        'X-Aglit-Authorization': bearerToken,
+      };
+      if (remoteSessionToken && remoteSessionToken.length > 0) {
+        headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+      }
+      return { uri, headers };
     }
 
     if (
@@ -266,7 +331,7 @@ export function useChatOverlayState({
       context: renderedChatTarget.context,
       examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
       mode: renderedChatTarget.mode ?? undefined,
-      deviceId: activeRemoteDeviceId,
+      deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
     });
     let source: ChatSource = { uri };
     if (token && token.length > 0) {
@@ -361,6 +426,7 @@ export function useChatOverlayState({
       publicSessionIdToRestore,
       csrfTokenToRestore,
       renderedChatTarget,
+      surfaceMode: (renderedChatTarget?.surface ?? 'chat') === 'chat' ? 'chat' : 'remote-control',
       parseCompositeAgentId,
       remoteSessionIdToRestore,
       remoteSessionTokenToRestore,
@@ -388,6 +454,7 @@ export function useChatOverlayState({
     renderedChatTarget?.initialSessionSnapshot,
     renderedChatTarget?.mode,
     renderedChatTarget?.sessionId,
+    renderedChatTarget?.surface,
     signingKeysToRestore,
     spoofEmail,
     spoofTokenRef,

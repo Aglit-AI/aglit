@@ -716,8 +716,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
     const requireRemoteUser = mode === 'user-chat';
 
     const requestPath = typeof req.path === 'string' ? req.path : req.originalUrl || '';
-    const normalizedUserChatPath = requestPath.startsWith('/remote-access/user/api')
-      ? requestPath.slice('/remote-access/user/api'.length) || '/'
+    const normalizedUserChatPath = requestPath.startsWith('/remote-access/api')
+      ? requestPath.slice('/remote-access/api'.length) || '/'
       : requestPath;
     const clearRequestApiKey = () => {
       delete req.headers['x-api-key'];
@@ -1658,21 +1658,14 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           const isValid = await validateApiKeyForRequest(agentId, apiKey);
 
           if (!isValid) {
-            if (mode === 'remote-chat' && requestedWorkspaceId) {
-              console.warn(
-                `⚠️ [RemoteAccessSec] [${requestId}] Ignoring invalid workspace API key and deferring to downstream auth flow for workspace ${requestedWorkspaceId}`
-              );
-              clearRequestApiKey();
-            } else {
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
-              );
-              return res.status(401).json({
-                error: 'Unauthorized',
-                message: 'Invalid API key',
-                code: 'INVALID_API_KEY',
-              });
-            }
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+            );
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Invalid API key',
+              code: 'INVALID_API_KEY',
+            });
           }
 
           console.log(
@@ -1700,21 +1693,14 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             const isValid = await validateApiKeyForRequest(agentId, apiKey);
 
             if (!isValid) {
-              if (mode === 'remote-chat' && requestedWorkspaceId) {
-                console.warn(
-                  `⚠️ [RemoteAccessSec] [${requestId}] Ignoring invalid workspace API key and deferring to downstream auth flow for workspace ${requestedWorkspaceId}`
-                );
-                clearRequestApiKey();
-              } else {
-                console.warn(
-                  `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
-                );
-                return res.status(401).json({
-                  error: 'Unauthorized',
-                  message: 'Invalid API key',
-                  code: 'INVALID_API_KEY',
-                });
-              }
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid API key for agent: ${agentId}`
+              );
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Invalid API key',
+                code: 'INVALID_API_KEY',
+              });
             }
 
             console.log(

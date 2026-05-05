@@ -2158,6 +2158,112 @@ describe('package-resources router pointer mode', () => {
     });
   });
 
+  it('preserves explicit empty remote access email patterns during server sync', async () => {
+    await withIsolatedWorkspaceRoot(async () => {
+      const storage = new InMemoryStorageManager();
+      container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+      await storage.put('oauth', 'sessions', {
+        userSessions: {
+          active: {
+            session: { isActive: true },
+            tokens: { accessToken: 'test-token' },
+            user: { email: 'allen@aglit.ai' },
+          },
+        },
+      });
+
+      await storage.put('package-resources', 'reference:aglref_empty_patterns', {
+        id: 'aglref_empty_patterns',
+        slug: 'meridian-ai-aglit',
+        displayName: 'Meridian',
+        sourceType: 'zip_url',
+        sourceReference:
+          'https://app.aglit.ai/api/users/me/workspaces/aglref_empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
+        origin: 'server',
+        updatePreference: 'latest',
+        enabled: true,
+        lastCheckedAt: new Date().toISOString(),
+        lastSyncedAt: new Date().toISOString(),
+        contentHash: 'stale-sync-hash',
+        counts: {
+          agents: 0,
+          tasks: 0,
+          browserProfiles: 0,
+          terminalProfiles: 0,
+          desktopAppProfiles: 0,
+          customTools: 0,
+          skills: 0,
+          widgets: 0,
+        },
+        scopeType: 'company',
+        scopeId: 'meridian.ai',
+        companyId: 'meridian.ai',
+        companyName: 'Meridian',
+        remoteAccessAllowedEmailPatterns: ['*@meridian.ai'],
+      });
+
+      const originalFetch = global.fetch;
+      (global as any).fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          success: true,
+          effectiveReferences: [
+            {
+              id: 'aglref_empty_patterns',
+              scopeType: 'company',
+              scopeId: 'meridian.ai',
+              sourceType: 'zip_url',
+              source:
+                'https://app.aglit.ai/api/users/me/workspaces/aglref_empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
+              slug: 'meridian-ai-aglit',
+              displayName: 'Meridian',
+              version: '1.0.0',
+              enabled: true,
+              metadata: {
+                companyId: 'meridian.ai',
+                companyName: 'Meridian',
+                remoteAccessAllowedEmailPatterns: [],
+              },
+            },
+          ],
+        }),
+        text: async () => '',
+        status: 200,
+        statusText: 'OK',
+      });
+
+      try {
+        const app = express();
+        app.use(express.json());
+        app.use(
+          '/system/package-resources',
+          createPackageResourcesRouter(
+            {
+              storageManager: storage as any,
+            },
+            {
+              prefix: 'system/package-resources',
+            }
+          )
+        );
+
+        const response = await request(app)
+          .post('/system/package-resources/references/sync-server')
+          .send({});
+        expect(response.status).toBe(200);
+        expect(response.body.success).toBe(true);
+
+        const syncedReference = await storage.get(
+          'package-resources',
+          'reference:aglref_empty_patterns'
+        );
+        expect((syncedReference as any)?.remoteAccessAllowedEmailPatterns ?? []).toEqual([]);
+      } finally {
+        (global as any).fetch = originalFetch;
+      }
+    });
+  });
+
   it('prefers a pinned manifest workspace id over an existing generated local reference id', async () => {
     await withIsolatedWorkspaceRoot(async () => {
       const storage = new InMemoryStorageManager();

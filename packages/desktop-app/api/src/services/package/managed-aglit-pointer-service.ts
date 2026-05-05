@@ -15,7 +15,6 @@ const SNAPSHOT_CACHE_TTL_MS = 2_000;
 const FAILED_REFERENCE_RETRY_TTL_MS = 30_000;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
-const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
@@ -80,6 +79,15 @@ type ResourceReferencePrecedence = {
   lastUpdatedAt: number;
 };
 
+function firstDefinedValue<T>(...values: Array<T | undefined>): T | undefined {
+  for (const value of values) {
+    if (value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
 function buildReferenceCounts(context: LoadedPackageContext): PackageReferenceRecord['counts'] {
   return {
     agents: context.manifest.resources.agents.length,
@@ -100,7 +108,10 @@ function buildEffectiveReference(
   const effectiveWorkspaceId =
     resolvePinnedWorkspaceIdFromManifest(context.manifest) || reference.id;
   const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
-    context.manifest.remoteAccessAllowedEmailPatterns || reference.remoteAccessAllowedEmailPatterns,
+    firstDefinedValue(
+      context.manifest.remoteAccessAllowedEmailPatterns,
+      reference.remoteAccessAllowedEmailPatterns
+    ),
     context.manifest.companyId || reference.companyId
   );
   return {
@@ -574,7 +585,7 @@ function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
 }
 
-function normalizeRemoteAccessAllowedEmailPatterns(value: unknown, companyId?: string): string[] {
+function normalizeRemoteAccessAllowedEmailPatterns(value: unknown, _companyId?: string): string[] {
   const unique = new Set<string>();
   if (Array.isArray(value)) {
     for (const entry of value) {
@@ -592,16 +603,6 @@ function normalizeRemoteAccessAllowedEmailPatterns(value: unknown, companyId?: s
         continue;
       }
       unique.add(normalized);
-    }
-  }
-
-  if (unique.size === 0) {
-    const normalizedCompanyId =
-      typeof companyId === 'string' && companyId.trim().length > 0
-        ? companyId.trim().toLowerCase()
-        : '';
-    if (COMPANY_DOMAIN_PATTERN_RE.test(normalizedCompanyId)) {
-      unique.add(`*@${normalizedCompanyId}`);
     }
   }
 

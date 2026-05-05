@@ -172,7 +172,7 @@ const appendDeviceIdToPath = (path: string, deviceId: string | null): string => 
   if (!deviceId || !path) {
     return path;
   }
-  if (!path.startsWith('/remote-access/user/')) {
+  if (!path.startsWith('/remote-access/')) {
     return path;
   }
   if (path.includes('deviceId=')) {

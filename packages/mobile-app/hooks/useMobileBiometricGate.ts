@@ -8,6 +8,20 @@ const BIOMETRIC_PROMPT_TITLE = 'Unlock Aglit AI';
 const BIOMETRIC_INITIAL_DELAY_MS = 800;
 const BIOMETRIC_AUTH_TIMEOUT_MS = 15000;
 
+const cancelAuthenticateIfSupported = () => {
+  const cancelAuthenticate = (
+    LocalAuthentication as { cancelAuthenticate?: (() => void) | undefined }
+  ).cancelAuthenticate;
+  if (typeof cancelAuthenticate !== 'function') {
+    return;
+  }
+  try {
+    cancelAuthenticate();
+  } catch {
+    // Ignore cancellation errors.
+  }
+};
+
 export function useMobileBiometricGate({
   hasSession,
   isRestoringSession,
@@ -43,11 +57,7 @@ export function useMobileBiometricGate({
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       const timeoutPromise = new Promise<LocalAuthentication.LocalAuthenticationResult>(resolve => {
         timeoutId = setTimeout(() => {
-          try {
-            void LocalAuthentication.cancelAuthenticate();
-          } catch {
-            // Ignore cancellation errors.
-          }
+          cancelAuthenticateIfSupported();
           resolve({ success: false, error: 'timeout' });
         }, BIOMETRIC_AUTH_TIMEOUT_MS);
       });
@@ -281,11 +291,7 @@ export function useMobileBiometricGate({
     const subscription = AppState.addEventListener('change', nextState => {
       if (nextState !== 'active') {
         if (biometricAuthInFlightRef.current) {
-          try {
-            void LocalAuthentication.cancelAuthenticate();
-          } catch {
-            // Ignore cancellation errors.
-          }
+          cancelAuthenticateIfSupported();
           biometricAuthInFlightRef.current = false;
           setIsBiometricChecking(false);
           biometricAutoRetryBlockedRef.current = false;

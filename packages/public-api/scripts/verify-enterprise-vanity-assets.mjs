@@ -276,7 +276,7 @@ const verifyHost = async (host, timeoutMs, surface) => {
     ensureOk(`https://${host}.${DOMAIN_ROOT}${assetPath}`, timeoutMs, { method: 'HEAD' })
   );
   const brandingChecks = brandingUrls.map(url => ensureOk(url, timeoutMs, { method: 'HEAD' }));
-  const authUrl = `https://${host}.${DOMAIN_ROOT}/remote-access/workspaces/api/chats/auth?workspaceId=${encodeURIComponent(workspaceId)}&mode=chat`;
+  const authUrl = `https://${host}.${DOMAIN_ROOT}/remote-access/api/chats/auth?workspaceId=${encodeURIComponent(workspaceId)}&mode=chat`;
   const authResponse = await withTimeout(authUrl, {}, timeoutMs);
   if (authResponse.status !== 200 && authResponse.status !== 401) {
     throw new Error(`${authUrl} returned ${authResponse.status}`);

@@ -483,10 +483,12 @@ export const useWebRtcLiveStreamViewer = ({
     };
 
     try {
+      const hasScopedOwnerToken = Boolean(getPublicChatSessionOwnerToken(sessionId));
       if (
         isScopedRemoteChat() &&
         !isWorkspaceRemoteChat() &&
-        viewerAuthPrimedSessionRef.current !== sessionId
+        viewerAuthPrimedSessionRef.current !== sessionId &&
+        !hasScopedOwnerToken
       ) {
         try {
           await getRuntimeAPI().checkAuth(sessionId);
@@ -499,18 +501,37 @@ export const useWebRtcLiveStreamViewer = ({
             );
           }
         }
+      } else if (hasScopedOwnerToken) {
+        viewerAuthPrimedSessionRef.current = sessionId;
       }
-      console.log('[WebRTCLiveStreamWindow] Verifying live stream readiness before WebRTC create', {
-        sessionId,
-        streamId,
-      });
-      recordViewerDebugStep('before-readiness-check');
-      await assertLiveStreamReadyForWebRtc();
-      console.log('[WebRTCLiveStreamWindow] Live stream readiness confirmed before WebRTC create', {
-        sessionId,
-        streamId,
-      });
-      recordViewerDebugStep('after-readiness-check');
+      if (hasVisualFrames) {
+        console.log(
+          '[WebRTCLiveStreamWindow] Skipping live stream readiness check because frames already exist',
+          {
+            sessionId,
+            streamId,
+          }
+        );
+        recordViewerDebugStep('skip-readiness-check-existing-frames');
+      } else {
+        console.log(
+          '[WebRTCLiveStreamWindow] Verifying live stream readiness before WebRTC create',
+          {
+            sessionId,
+            streamId,
+          }
+        );
+        recordViewerDebugStep('before-readiness-check');
+        await assertLiveStreamReadyForWebRtc();
+        console.log(
+          '[WebRTCLiveStreamWindow] Live stream readiness confirmed before WebRTC create',
+          {
+            sessionId,
+            streamId,
+          }
+        );
+        recordViewerDebugStep('after-readiness-check');
+      }
 
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
@@ -1142,6 +1163,7 @@ export const useWebRtcLiveStreamViewer = ({
     browserTabId,
     desktopDisplayId,
     fallbackToFrames,
+    hasVisualFrames,
     isCurrentWebRtcInstance,
     restartNonce,
     scheduleWebRtcRestart,

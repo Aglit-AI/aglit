@@ -4,6 +4,9 @@ export interface RemoteWorkspaceAuthQueryOptions {
   sessionId?: string | null;
   loginToken?: string | null;
   apiKey?: string | null;
+  publicChatSessionId?: string | null;
+  sessionOwnerToken?: string | null;
+  auditToken?: string | null;
 }
 
 export const buildRemoteWorkspaceAuthQuery = ({
@@ -12,6 +15,9 @@ export const buildRemoteWorkspaceAuthQuery = ({
   sessionId,
   loginToken,
   apiKey,
+  publicChatSessionId,
+  sessionOwnerToken,
+  auditToken,
 }: RemoteWorkspaceAuthQueryOptions): Record<string, string> => {
   const query: Record<string, string> = {};
 
@@ -29,6 +35,15 @@ export const buildRemoteWorkspaceAuthQuery = ({
   }
   if (typeof apiKey === 'string' && apiKey.trim().length > 0) {
     query.apiKey = apiKey.trim();
+  }
+  if (typeof publicChatSessionId === 'string' && publicChatSessionId.trim().length > 0) {
+    query.publicChatSessionId = publicChatSessionId.trim();
+  }
+  if (typeof sessionOwnerToken === 'string' && sessionOwnerToken.trim().length > 0) {
+    query.sessionOwnerToken = sessionOwnerToken.trim();
+  }
+  if (typeof auditToken === 'string' && auditToken.trim().length > 0) {
+    query.auditToken = auditToken.trim();
   }
 
   return query;

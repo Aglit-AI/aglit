@@ -1195,7 +1195,7 @@ describe('Remote chat proxy session sync security', () => {
     try {
       const app = createApp();
       const response = await app.request(
-        'https://aglit.aglit.ai/remote-access/workspaces/api/chats/auth?deviceId=8430af16469281ea&workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d',
+        'https://aglit.aglit.ai/remote-access/workspaces/api/chats/auth?deviceId=vm-device%3Aaglit.ai%3Ademo_mac&workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d',
         {
           method: 'GET',
           headers: {
@@ -3149,6 +3149,113 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).toContain('"workspace"');
   });
 
+  it('serves the workspace shell for canonical device workspace routes before auth', async () => {
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>workspace-shell</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://aglit.aglit.ai/devices/device-global/workspaces/aglref_5c380cb04542b8c3a1d56ae108cd7c7d?mode=chat',
+      {
+        method: 'GET',
+      },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/html');
+    const body = await response.text();
+    expect(body).toContain('workspace-shell');
+    expect(body).toContain('"workspace"');
+    expect(body).toContain('"selectedDeviceId":"device-global"');
+    expect(body).toContain('"workspaceId":"aglref_5c380cb04542b8c3a1d56ae108cd7c7d"');
+  });
+
+  it('treats canonical device workspace routes as a shell alias when proxying upstream', async () => {
+    authState.session = {
+      sessionId: 'session-email-alias',
+      userId: 'email_user_alias',
+      email: 'developers@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = true;
+
+    const env = await createEnvWithRemoteWorkerIdentity();
+    await env.USER_REGISTRY.put(
+      'user:email_user_alias',
+      JSON.stringify({
+        id: 'email_user_alias',
+        userId: 'public-email-user-alias',
+        email: 'developers@aglit.ai',
+        firstName: 'Developers',
+        lastName: 'Team',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'email',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('developers@aglit.ai', 'email_user_alias');
+    await seedSharedWorkspaceDevice(env, {
+      deviceId: 'device-global',
+      tunnelUrl: 'https://owner-tunnel.example.com',
+      ownerUserId: 'google_owner_workspace',
+    });
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url.startsWith('https://owner-tunnel.example.com/')) {
+        expect(new URL(request.url).pathname).toBe('/remote-access');
+        return new Response('<!DOCTYPE html><html><body>workspace-shell</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://aglit.aglit.ai/devices/device-global/workspaces/aglref_5c380cb04542b8c3a1d56ae108cd7c7d/chats',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'text/html',
+            'Content-Type': 'application/json',
+            Cookie:
+              'aglit_session_id=session-email-alias; aglit_remote_session=remote-session-alias',
+          },
+          body: JSON.stringify({ ping: true }),
+        },
+        env as any
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('workspace-shell');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('bootstraps enterprise vanity workspace hosts without requiring workspaceId in the URL', async () => {
     const app = createApp();
     const env = {
@@ -3291,6 +3398,29 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         requiresEmail: true,
         allowedEmailPatterns: ['*@meridian.ai'],
         authenticatedEmail: null,
+      })
+    );
+  });
+
+  it('allows allen@aglit.ai through enterprise vanity email auth fallback', () => {
+    const payload = buildWorkspaceBootstrapAuthFallback({
+      hasApiKey: false,
+      hasRemoteSession: false,
+      hasSignedInUser: true,
+      allowSignedInUserBypass: true,
+      signedInEmail: 'allen@aglit.ai',
+      remoteAccessAllowedEmailPatterns: ['*@openai.com'],
+      companyId: 'openai.com',
+    });
+
+    expect(payload).toEqual(
+      expect.objectContaining({
+        authenticated: true,
+        authMode: 'email',
+        requiresApiKey: false,
+        requiresEmail: false,
+        allowedEmailPatterns: ['*@openai.com'],
+        authenticatedEmail: 'allen@aglit.ai',
       })
     );
   });
@@ -3555,6 +3685,78 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
       fetchSpy.mockRestore();
     }
   }, 20_000);
+
+  it('routes workspace email code requests through the canonical public auth endpoint', async () => {
+    const app = createApp();
+    const env = createEnv();
+    (env as any).DOMAIN_NAME = 'aglit.aglit.ai';
+    (env as any).AGLIT_EMAIL_LOGIN_SIGNING_KEY = 'email-login-secret';
+    (env as any).GOOGLE_OAUTH_REFRESH_TOKEN = 'refresh-token';
+    await seedGlobalSharedDevice(env, {
+      deviceId: 'device-global',
+      tunnelUrl: 'https://owner-tunnel.example.com',
+      ownerUserId: 'google_owner_workspace',
+    });
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request =
+        typeof input === 'string'
+          ? new Request(input, init as RequestInit | undefined)
+          : (input as Request);
+
+      if (request.url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'gmail-access-token' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (request.url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+        const payload = JSON.parse(String(request.body ? await request.text() : '{}')) as {
+          raw?: string;
+        };
+        expect(typeof payload.raw).toBe('string');
+        return new Response(JSON.stringify({ id: 'gmail-message-1' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (request.url === 'https://app.aglit.ai/auth/email/request-code') {
+        throw new Error('Unexpected legacy HTTP auth hop');
+      }
+
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const response = await app.request(
+        'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d&mode=chat&deviceId=device-global',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },
+          body: JSON.stringify({
+            email: 'allen@aglit.ai',
+            requestCode: true,
+          }),
+        },
+        env as any
+      );
+
+      expect(response.status).toBe(200);
+      const payload = await response.json();
+      expect(payload).toEqual(
+        expect.objectContaining({
+          authenticated: false,
+          authMode: 'email',
+          requiresEmail: true,
+          codeSent: true,
+        })
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 
   it('forwards query-based public chat session restore to workspace auth as a header', async () => {
     const app = createApp();

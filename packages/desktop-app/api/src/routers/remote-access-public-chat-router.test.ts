@@ -74,6 +74,9 @@ const mockValidateAgentOrAglitApiKey = jest.fn(async () => ({ valid: true, aglit
 const mockChatHistoryService = {
   getConversationById: jest.fn(async () => ({ id: 'session-123' })),
 };
+const mockRenderChatPage = jest.fn(async ({ res }: { res: express.Response }) => {
+  res.status(200).send('rendered');
+});
 
 const mockLoadChatResources = jest.fn(async () => ({
   chatConfig: {
@@ -112,7 +115,7 @@ jest.mock('./remote-access-chat-page-service', () => ({
     loadChatResources: (...args: any[]) => mockLoadChatResources(...args),
     setPublicChatSessionCookie: (...args: any[]) => mockSetPublicChatSessionCookie(...args),
     clearPublicChatSessionCookie: jest.fn(),
-    renderChatPage: jest.fn(),
+    renderChatPage: (...args: any[]) => mockRenderChatPage(...args),
   },
 }));
 
@@ -179,6 +182,9 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     mockRemoteAccessService.consumePublicChatLoginLink.mockReturnValue(null);
     mockRemoteAccessService.resolvePublicChatSessionAgentId.mockReturnValue(null);
     mockChatHistoryService.getConversationById.mockResolvedValue({ id: 'session-123' });
+    mockRenderChatPage.mockImplementation(async ({ res }: { res: express.Response }) => {
+      res.status(200).send('rendered');
+    });
   });
 
   it('delegates email verification request and verify to public api', async () => {
@@ -252,20 +258,24 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
-    const authCheckResponse = await request(app).get('/api/chats/auth?workspaceId=ws_workspace_1');
+    const authCheckResponse = await request(app)
+      .get('/api/chats/auth?workspaceId=ws_workspace_1')
+      .set('Host', 'app.aglit.ai');
 
     expect(authCheckResponse.status).toBe(401);
     expect(authCheckResponse.body).toEqual(
       expect.objectContaining({
-        authenticated: false,
         authMode: 'email',
+        error: 'Authentication required',
         requiresApiKey: false,
         requiresEmail: true,
+        success: false,
       })
     );
 
     const requestCodeResponse = await request(app)
       .post('/api/chats/auth?workspaceId=ws_workspace_1')
+      .set('Host', 'app.aglit.ai')
       .send({
         email: 'person@anthropic.com',
         requestCode: true,
@@ -283,6 +293,71 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     expect(mockPublicApiInvoke).toHaveBeenNthCalledWith(1, '/auth/email/request-code', {
       email: 'person@anthropic.com',
     });
+  });
+
+  it('allows allen@aglit.ai to complete workspace email auth even when the workspace pattern is restricted to another company', async () => {
+    mockLoadChatResources.mockResolvedValue({
+      chatConfig: {
+        authMode: 'api_key',
+        allowedEmailPatterns: [],
+      },
+      fullAgentConfig: null,
+    });
+    mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
+      workspaceId: 'ws_workspace_1',
+      slug: 'openai',
+      companyId: 'openai.com',
+      remoteAccessAllowedEmailPatterns: ['*@openai.com'],
+    });
+
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
+    app.use('/api', apiRouter);
+
+    const requestCodeResponse = await request(app)
+      .post('/api/chats/auth?workspaceId=ws_workspace_1')
+      .set('Host', 'openai.aglit.ai')
+      .send({
+        email: 'allen@aglit.ai',
+        requestCode: true,
+      });
+
+    expect(requestCodeResponse.status).toBe(200);
+    expect(requestCodeResponse.body).toEqual(
+      expect.objectContaining({
+        authMode: 'email',
+        requiresEmail: true,
+        codeSent: true,
+      })
+    );
+
+    const verifyCodeResponse = await request(app)
+      .post('/api/chats/auth?workspaceId=ws_workspace_1')
+      .set('Host', 'openai.aglit.ai')
+      .send({
+        email: 'allen@aglit.ai',
+        code: '654321',
+      });
+
+    expect(verifyCodeResponse.status).toBe(201);
+    expect(verifyCodeResponse.body).toEqual(
+      expect.objectContaining({
+        authenticated: true,
+        authMode: 'email',
+        authenticatedEmail: 'allen@aglit.ai',
+      })
+    );
+    expect(mockRemoteAccessService.createPublicChatEmailSession).toHaveBeenCalledWith(
+      'agent-email-auth',
+      'allen@aglit.ai',
+      expect.objectContaining({
+        aglitAccess: expect.objectContaining({
+          workspaceId: 'ws_workspace_1',
+          companyId: 'openai.com',
+        }),
+      })
+    );
   });
 
   it('accepts a query apiKey for workspace auth even when workspace email patterns are configured', async () => {
@@ -305,21 +380,57 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
-    const authCheckResponse = await request(app).get(
-      '/api/chats/auth?workspaceId=ws_workspace_1&apiKey=sk_workspace_key'
-    );
+    const authCheckResponse = await request(app)
+      .get('/api/chats/auth?workspaceId=ws_workspace_1&apiKey=sk_workspace_key')
+      .set('Host', 'app.aglit.ai');
 
     expect(authCheckResponse.status).toBe(200);
     expect(authCheckResponse.body).toEqual(
       expect.objectContaining({
         authenticated: true,
         authMode: 'api_key',
-        sessionId: expect.any(String),
+        requiresApiKey: true,
+        requiresEmail: false,
       })
     );
   });
 
-  it('falls back to workspace email auth when query API key is invalid but email is allowed', async () => {
+  it('keeps workspace auth on api_key when the workspace does not allow email even if the agent chat config does', async () => {
+    mockLoadChatResources.mockResolvedValue({
+      chatConfig: {
+        authMode: 'email',
+        allowedEmailPatterns: ['*@aglit.ai'],
+      },
+      fullAgentConfig: null,
+    });
+    mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
+      workspaceId: 'ws_workspace_1',
+      slug: 'aglit',
+      companyId: 'aglit.ai',
+      remoteAccessAllowedEmailPatterns: [],
+    });
+
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
+    app.use('/api', apiRouter);
+
+    const authCheckResponse = await request(app)
+      .get('/api/chats/auth?workspaceId=ws_workspace_1')
+      .set('Host', 'app.aglit.ai');
+
+    expect(authCheckResponse.status).toBe(401);
+    expect(authCheckResponse.body).toEqual(
+      expect.objectContaining({
+        authMode: 'api_key',
+        error: 'Authentication required',
+        requiresApiKey: true,
+        success: false,
+      })
+    );
+  });
+
+  it('rejects an invalid workspace API key even when workspace email auth is allowed', async () => {
     mockLoadChatResources.mockResolvedValue({
       chatConfig: {
         authMode: 'api_key',
@@ -340,24 +451,25 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
-    const response = await request(app).post('/api/chats/auth?workspaceId=ws_workspace_1').send({
-      apiKey: 'sk_invalid_workspace_key',
-      email: 'allen@aglit.ai',
-      requestCode: true,
-    });
+    const response = await request(app)
+      .post('/api/chats/auth?workspaceId=ws_workspace_1')
+      .set('Host', 'app.aglit.ai')
+      .send({
+        apiKey: 'sk_invalid_workspace_key',
+        email: 'allen@aglit.ai',
+        requestCode: true,
+      });
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(401);
     expect(response.body).toEqual(
       expect.objectContaining({
-        authMode: 'email',
-        requiresEmail: true,
-        codeSent: true,
+        error: 'invalid_api_key',
+        authMode: 'api_key',
+        requiresApiKey: true,
+        requiresEmail: false,
       })
     );
-    expect(mockPublicApiInvoke).toHaveBeenCalledTimes(1);
-    expect(mockPublicApiInvoke).toHaveBeenNthCalledWith(1, '/auth/email/request-code', {
-      email: 'allen@aglit.ai',
-    });
+    expect(mockPublicApiInvoke).not.toHaveBeenCalled();
     expect(mockValidateAgentOrAglitApiKey).toHaveBeenCalled();
   });
 
@@ -374,9 +486,9 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
-    const authCheckResponse = await request(app).get(
-      '/api/chats/auth?publicChatSessionId=public-email-session-1'
-    );
+    const authCheckResponse = await request(app)
+      .get('/api/chats/auth?publicChatSessionId=public-email-session-1')
+      .set('Host', 'app.aglit.ai');
 
     expect(authCheckResponse.status).toBe(200);
     expect(authCheckResponse.body).toEqual(
@@ -412,9 +524,11 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
     const { apiRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
     app.use('/api', apiRouter);
 
-    const response = await request(app).get(
-      '/api/chats/auth?workspaceId=aglref_workspace_1&sessionId=session-123&loginToken=valid-token'
-    );
+    const response = await request(app)
+      .get(
+        '/api/chats/auth?workspaceId=aglref_workspace_1&sessionId=session-123&loginToken=valid-token'
+      )
+      .set('Host', 'app.aglit.ai');
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(
@@ -436,6 +550,53 @@ describe('remote-access-public-chat-router email login (e2e)', () => {
       'allen@aglit.ai',
       expect.objectContaining({
         ttlMs: expect.any(Number),
+      })
+    );
+  });
+
+  it('renders the public chat page from the same shared auth state used by the auth endpoint', async () => {
+    mockLoadChatResources.mockResolvedValue({
+      chatConfig: {
+        authMode: 'email',
+        allowedEmailPatterns: ['*@aglit.ai'],
+      },
+      fullAgentConfig: null,
+    });
+    mockResolveAglitReferenceAccessByReferenceId.mockResolvedValue({
+      workspaceId: 'aglref_workspace_1',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      remoteAccessAllowedEmailPatterns: [],
+    });
+    mockValidateAgentOrAglitApiKey.mockResolvedValue({
+      valid: true,
+      aglitAccess: {
+        workspaceId: 'aglref_workspace_1',
+        slug: 'aglit-workspace',
+        companyId: 'aglit.ai',
+        companyName: 'Aglit AI',
+        remoteAccessAllowedEmailPatterns: [],
+      },
+    });
+
+    const app = express();
+    const { staticRouter } = createRemoteAccessScopedChatRouters({ scope: 'public' });
+    app.use('/', staticRouter);
+
+    const response = await request(app)
+      .get('/aglref_workspace_1?apiKey=sk_workspace_key')
+      .set('Host', 'app.aglit.ai');
+
+    expect(response.status).toBe(200);
+    expect(response.text).toBe('rendered');
+    expect(mockRenderChatPage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        aglitAccess: expect.objectContaining({
+          workspaceId: 'aglref_workspace_1',
+          companyName: 'Aglit AI',
+          remoteAccessAllowedEmailPatterns: [],
+        }),
       })
     );
   });

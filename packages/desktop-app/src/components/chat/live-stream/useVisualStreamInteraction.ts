@@ -83,6 +83,8 @@ export interface TypeParams {
   text: string;
   /** Reason for typing (shown in live stream footer) */
   reason?: string;
+  /** Whether the text is sensitive and should not be persisted verbatim */
+  sensitive?: boolean;
 }
 
 /** Key event parameters */
@@ -477,7 +479,7 @@ export function useVisualStreamInteraction({
 
   // Type handler using p1_desktop tool
   const type = useCallback(
-    async ({ text, reason }: TypeParams) => {
+    async ({ text, reason, sensitive }: TypeParams) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -487,11 +489,13 @@ export function useVisualStreamInteraction({
         sendDirectInput('reliable', {
           type: 'type',
           text,
+          ...(sensitive ? { sensitive: true } : {}),
         })
       ) {
         logDirectInputDispatch('type', {
           streamType: effectiveDirectInputStreamType,
-          text,
+          text: sensitive ? '[redacted]' : text,
+          sensitive: sensitive === true,
         });
         return;
       }
@@ -499,12 +503,14 @@ export function useVisualStreamInteraction({
         await sendFallbackInput({
           type: 'type',
           text,
+          ...(sensitive ? { sensitive: true } : {}),
         })
       ) {
         return;
       }
       void text;
       void reason;
+      void sensitive;
       warnDirectInputUnavailable('type', effectiveDirectInputStreamType);
     },
     [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]

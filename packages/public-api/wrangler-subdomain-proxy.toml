@@ -22,6 +22,10 @@ REMOTE_DEMO_DOMAIN_ROOT = "demo.aglit.ai"
 binding = "SUBDOMAIN_REGISTRY"
 id = "4124fec10b344c7faf0a7c7236bd7d17"
 
+[[kv_namespaces]]
+binding = "SCOPED_REMOTE_DEVICES"
+id = "99aecf1a9c394b069baf7342883406de"
+
 [[services]]
 binding = "PUBLIC_API"
 service = "aglit-public-api"

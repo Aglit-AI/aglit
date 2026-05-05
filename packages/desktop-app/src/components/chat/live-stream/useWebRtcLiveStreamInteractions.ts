@@ -7,13 +7,12 @@ import type { VisualFrame } from '@aglit-ai/types';
 import apiClient from '../../../api/api-client';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
-import { getTouchDistance } from './visualStreamTouchUtils';
+import { getTouchCentroid, getTouchDistance } from './visualStreamTouchUtils';
 import {
   type ActiveTouchGestureState,
   type InteractionCoordinateSet,
   type ResolvedInteractionTarget,
   fixedDesktopModifierKeyRows,
-  isMacPlatform,
   mapSpecialKeyFromKeyboardEvent,
 } from './webRtcLiveStreamShared';
 
@@ -29,6 +28,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   isPreview: boolean;
   sessionId?: string | null;
   streamType: ReturnType<typeof getVisualStreamType>;
+  remotePlatform?: string | null;
   webRtcInputReliableChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcInputVolatileChannelRef: React.MutableRefObject<RTCDataChannel | null>;
   webRtcVideoRef: React.MutableRefObject<HTMLVideoElement | null>;
@@ -43,6 +43,30 @@ type LocalCursorOverlayState = {
 };
 
 const POINTER_MOVE_THROTTLE_MS = 8;
+const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
+const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
+const TOUCH_DOUBLE_TAP_DELAY_MS = 220;
+const TOUCH_DOUBLE_TAP_DISTANCE_PX = 24;
+const TOUCH_DRAG_HOLD_DELAY_MS = 260;
+const TOUCH_DRAG_THRESHOLD_PX = 8;
+
+const resolveRemoteDesktopPlatform = (
+  remotePlatform: string | null | undefined
+): 'mac' | 'windows' | 'linux' => {
+  const normalized = remotePlatform?.trim().toLowerCase() ?? '';
+  if (
+    normalized === 'darwin' ||
+    normalized === 'mac' ||
+    normalized === 'macos' ||
+    normalized.includes('os x')
+  ) {
+    return 'mac';
+  }
+  if (normalized.startsWith('win') || normalized.includes('windows')) {
+    return 'windows';
+  }
+  return 'linux';
+};
 
 export const useWebRtcLiveStreamInteractions = ({
   agentId,
@@ -56,6 +80,7 @@ export const useWebRtcLiveStreamInteractions = ({
   isPreview,
   sessionId,
   streamType,
+  remotePlatform,
   webRtcInputReliableChannelRef,
   webRtcInputVolatileChannelRef,
   webRtcVideoRef,
@@ -66,6 +91,9 @@ export const useWebRtcLiveStreamInteractions = ({
   const [zoom, setZoom] = useState(1);
   const [showTypePanel, setShowTypePanel] = useState(false);
   const [typeInput, setTypeInput] = useState('');
+  const [showSensitiveTypePanel, setShowSensitiveTypePanel] = useState(false);
+  const [sensitiveTypeInput, setSensitiveTypeInput] = useState('');
+  const [pointerMode, setPointerMode] = useState<'touch' | 'trackpad'>('touch');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
   const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
   const [localCursorOverlay, setLocalCursorOverlay] = useState<LocalCursorOverlayState>({
@@ -99,15 +127,31 @@ export const useWebRtcLiveStreamInteractions = ({
     screenY: number;
   } | null>(null);
   const releaseCursorPressTimerRef = useRef<number | null>(null);
+  const trackpadTouchStartTimerRef = useRef<number | null>(null);
+  const pendingTouchTapTimerRef = useRef<number | null>(null);
+  const pendingTouchTapRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
+  const touchDragHoldTimerRef = useRef<number | null>(null);
+  const touchDragStartRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    clientX: number;
+    clientY: number;
+    active: boolean;
+  } | null>(null);
+  const remoteDesktopPlatform = useMemo(
+    () => resolveRemoteDesktopPlatform(remotePlatform),
+    [remotePlatform]
+  );
 
   const platformModifierKeys = useMemo(() => {
-    const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
+    const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
     return new Set(fixedDesktopModifierKeyRows(platform).map(item => item.key));
-  }, []);
+  }, [remoteDesktopPlatform]);
   const keyPanelRows = useMemo(() => {
-    const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
+    const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
     return fixedDesktopModifierKeyRows(platform);
-  }, []);
+  }, [remoteDesktopPlatform]);
   const modifierPanelRows = useMemo(
     () => keyPanelRows.filter(item => item.key !== 'escape'),
     [keyPanelRows]
@@ -181,17 +225,23 @@ export const useWebRtcLiveStreamInteractions = ({
     browserInteractionWindowId.trim().length > 0;
 
   useEffect(() => {
-    if (!showTypePanel) {
-      return;
-    }
-    const focusTimer = window.setTimeout(() => {
-      typeInputRef.current?.focus();
-      typeInputRef.current?.select();
-    }, 0);
     return () => {
-      window.clearTimeout(focusTimer);
+      if (trackpadTouchStartTimerRef.current != null) {
+        window.clearTimeout(trackpadTouchStartTimerRef.current);
+        trackpadTouchStartTimerRef.current = null;
+      }
+      if (pendingTouchTapTimerRef.current != null) {
+        window.clearTimeout(pendingTouchTapTimerRef.current);
+        pendingTouchTapTimerRef.current = null;
+      }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+      pendingTouchTapRef.current = null;
+      touchDragStartRef.current = null;
     };
-  }, [showTypePanel]);
+  }, []);
 
   useEffect(() => {
     if (isInteractive && interactiveContainerRef.current) {
@@ -507,6 +557,52 @@ export const useWebRtcLiveStreamInteractions = ({
     [desktopDisplayId, prefersBrowserViewportCoordinates, streamType]
   );
 
+  const convertContainerPointToTarget = useCallback(
+    (localX: number, localY: number): ResolvedInteractionTarget => {
+      const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+      if (!containerRect) {
+        return { target: null, screen: null, coordinateSystem: 'screen' };
+      }
+      const coords = convertToVideoCoordinates(
+        containerRect.left + localX,
+        containerRect.top + localY
+      );
+      return resolveInteractionPoints(coords);
+    },
+    [convertToVideoCoordinates, resolveInteractionPoints]
+  );
+
+  const moveTrackpadCursor = useCallback(
+    (deltaX: number, deltaY: number) => {
+      const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+      if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
+        return;
+      }
+      setLocalCursorOverlay(prev => {
+        const originX = prev.visible ? prev.x : containerRect.width / 2;
+        const originY = prev.visible ? prev.y : containerRect.height / 2;
+        const nextX = Math.min(Math.max(originX + deltaX, 0), containerRect.width);
+        const nextY = Math.min(Math.max(originY + deltaY, 0), containerRect.height);
+        const { target, coordinateSystem } = convertContainerPointToTarget(nextX, nextY);
+        if (target && isInteractive && interaction.isReady) {
+          void interaction.move({
+            x: target.x,
+            y: target.y,
+            coordinateSystem,
+          });
+        }
+        return {
+          visible: true,
+          x: nextX,
+          y: nextY,
+          pressed: false,
+          pulseKey: prev.pulseKey,
+        };
+      });
+    },
+    [convertContainerPointToTarget, interaction, isInteractive]
+  );
+
   const triggerInteractionClick = useCallback(
     (clientX: number, clientY: number, clickType: 'left' | 'double' | 'right', reason: string) => {
       if (!isInteractive || !interaction.isReady) {
@@ -529,6 +625,14 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
   );
+
+  const clearPendingTouchTap = useCallback(() => {
+    if (pendingTouchTapTimerRef.current != null) {
+      window.clearTimeout(pendingTouchTapTimerRef.current);
+      pendingTouchTapTimerRef.current = null;
+    }
+    pendingTouchTapRef.current = null;
+  }, []);
 
   const handleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
@@ -813,15 +917,53 @@ export const useWebRtcLiveStreamInteractions = ({
 
       interactiveContainerRef.current?.focus();
 
+      if (pointerMode === 'trackpad') {
+        clearPendingTouchTap();
+        const firstTouch = event.touches[0];
+        if (!firstTouch) {
+          return;
+        }
+        activeTouchGestureRef.current = {
+          kind: 'tap',
+          startX: firstTouch.clientX,
+          startY: firstTouch.clientY,
+          moved: false,
+        };
+        if (trackpadTouchStartTimerRef.current != null) {
+          window.clearTimeout(trackpadTouchStartTimerRef.current);
+        }
+        trackpadTouchStartTimerRef.current = window.setTimeout(() => {
+          setLocalCursorOverlay(prev => ({
+            visible: true,
+            x: prev.visible
+              ? prev.x
+              : (interactiveContainerRef.current?.getBoundingClientRect().width ?? 0) / 2,
+            y: prev.visible
+              ? prev.y
+              : (interactiveContainerRef.current?.getBoundingClientRect().height ?? 0) / 2,
+            pressed: false,
+            pulseKey: prev.pulseKey,
+          }));
+        }, 0);
+        return;
+      }
+
       if (event.touches.length >= 2) {
+        clearPendingTouchTap();
         const [firstTouch, secondTouch] = Array.from(event.touches);
         if (!firstTouch || !secondTouch) {
           return;
         }
+        const centroid = getTouchCentroid(firstTouch, secondTouch);
         activeTouchGestureRef.current = {
-          kind: 'pinch',
+          kind: 'two-finger',
           initialDistance: getTouchDistance(firstTouch, secondTouch),
           initialZoom: zoomRef.current,
+          initialCentroidX: centroid.x,
+          initialCentroidY: centroid.y,
+          lastCentroidX: centroid.x,
+          lastCentroidY: centroid.y,
+          mode: 'pending',
         };
         event.preventDefault();
         return;
@@ -837,8 +979,41 @@ export const useWebRtcLiveStreamInteractions = ({
         startY: firstTouch.clientY,
         moved: false,
       };
+      const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+      }
+      touchDragStartRef.current =
+        target != null
+          ? {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+              clientX: firstTouch.clientX,
+              clientY: firstTouch.clientY,
+              active: false,
+            }
+          : null;
+      touchDragHoldTimerRef.current = window.setTimeout(() => {
+        if (!touchDragStartRef.current || !activeTouchGestureRef.current?.kind) {
+          return;
+        }
+        touchDragStartRef.current = {
+          ...touchDragStartRef.current,
+          active: true,
+        };
+      }, TOUCH_DRAG_HOLD_DELAY_MS);
     },
-    [interaction.isReady, isInteractive]
+    [
+      clearPendingTouchTap,
+      convertToVideoCoordinates,
+      interaction.isReady,
+      interactiveContainerRef,
+      isInteractive,
+      pointerMode,
+      resolveInteractionPoints,
+    ]
   );
 
   const handleTouchMove = useCallback(
@@ -852,7 +1027,27 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      if (activeGesture.kind === 'pinch') {
+      if (pointerMode === 'trackpad' && activeGesture.kind === 'tap') {
+        const firstTouch = event.touches[0];
+        if (!firstTouch) {
+          return;
+        }
+        const deltaX = firstTouch.clientX - activeGesture.startX;
+        const deltaY = firstTouch.clientY - activeGesture.startY;
+        if (Math.hypot(deltaX, deltaY) > 1) {
+          moveTrackpadCursor(deltaX, deltaY);
+          activeTouchGestureRef.current = {
+            kind: 'tap',
+            startX: firstTouch.clientX,
+            startY: firstTouch.clientY,
+            moved: true,
+          };
+        }
+        event.preventDefault();
+        return;
+      }
+
+      if (activeGesture.kind === 'two-finger') {
         if (event.touches.length < 2) {
           return;
         }
@@ -861,13 +1056,60 @@ export const useWebRtcLiveStreamInteractions = ({
           return;
         }
         const nextDistance = getTouchDistance(firstTouch, secondTouch);
-        if (nextDistance > 0 && activeGesture.initialDistance > 0) {
-          updateZoom(activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance));
+        const centroid = getTouchCentroid(firstTouch, secondTouch);
+        let nextMode = activeGesture.mode;
+        if (nextMode === 'pending') {
+          if (
+            Math.abs(nextDistance - activeGesture.initialDistance) >=
+            TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX
+          ) {
+            nextMode = 'pinch';
+          } else if (
+            Math.hypot(
+              centroid.x - activeGesture.initialCentroidX,
+              centroid.y - activeGesture.initialCentroidY
+            ) >= TWO_FINGER_SCROLL_THRESHOLD_PX
+          ) {
+            nextMode = 'scroll';
+          }
         }
+        if (nextMode === 'pinch') {
+          if (nextDistance > 0 && activeGesture.initialDistance > 0) {
+            updateZoom(activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance));
+          }
+        } else if (nextMode === 'scroll') {
+          const deltaX = centroid.x - activeGesture.lastCentroidX;
+          const deltaY = centroid.y - activeGesture.lastCentroidY;
+          const coords = convertToVideoCoordinates(centroid.x, centroid.y);
+          const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+          const scrollOrigin =
+            coordinateSystem === 'viewport' ||
+            coordinateSystem === 'window' ||
+            coordinateSystem === 'display'
+              ? target
+              : screen;
+          if (Math.abs(deltaX) > 0 || Math.abs(deltaY) > 0) {
+            void interaction.scroll({
+              deltaX: -deltaX,
+              deltaY: -deltaY,
+              x: scrollOrigin?.x,
+              y: scrollOrigin?.y,
+            });
+          }
+        }
+        activeTouchGestureRef.current = {
+          ...activeGesture,
+          lastCentroidX: centroid.x,
+          lastCentroidY: centroid.y,
+          mode: nextMode,
+        };
         event.preventDefault();
         return;
       }
 
+      if (activeGesture.kind !== 'tap') {
+        return;
+      }
       const firstTouch = event.touches[0];
       if (!firstTouch) {
         return;
@@ -882,8 +1124,25 @@ export const useWebRtcLiveStreamInteractions = ({
           moved: true,
         };
       }
+      if (touchDragStartRef.current) {
+        if (
+          !touchDragStartRef.current.active &&
+          Math.hypot(
+            firstTouch.clientX - touchDragStartRef.current.clientX,
+            firstTouch.clientY - touchDragStartRef.current.clientY
+          ) > TOUCH_DRAG_THRESHOLD_PX
+        ) {
+          if (touchDragHoldTimerRef.current != null) {
+            window.clearTimeout(touchDragHoldTimerRef.current);
+            touchDragHoldTimerRef.current = null;
+          }
+          touchDragStartRef.current = null;
+        } else if (touchDragStartRef.current.active) {
+          event.preventDefault();
+        }
+      }
     },
-    [interaction.isReady, isInteractive, updateZoom]
+    [interaction.isReady, isInteractive, moveTrackpadCursor, pointerMode, updateZoom]
   );
 
   const handleTouchEnd = useCallback(
@@ -898,41 +1157,166 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
+      if (trackpadTouchStartTimerRef.current != null) {
+        window.clearTimeout(trackpadTouchStartTimerRef.current);
+        trackpadTouchStartTimerRef.current = null;
+      }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+
       if (event.touches.length >= 2) {
         const [firstTouch, secondTouch] = Array.from(event.touches);
         if (!firstTouch || !secondTouch) {
           return;
         }
+        const centroid = getTouchCentroid(firstTouch, secondTouch);
         activeTouchGestureRef.current = {
-          kind: 'pinch',
+          kind: 'two-finger',
           initialDistance: getTouchDistance(firstTouch, secondTouch),
           initialZoom: zoomRef.current,
+          initialCentroidX: centroid.x,
+          initialCentroidY: centroid.y,
+          lastCentroidX: centroid.x,
+          lastCentroidY: centroid.y,
+          mode: 'pending',
         };
         return;
       }
 
-      if (activeGesture.kind === 'pinch') {
+      if (activeGesture.kind === 'two-finger') {
+        if (activeGesture.mode === 'pending') {
+          const coords = convertToVideoCoordinates(
+            activeGesture.initialCentroidX,
+            activeGesture.initialCentroidY
+          );
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          if (target) {
+            void interaction.click({
+              x: target.x,
+              y: target.y,
+              clickType: 'right',
+              reason: 'User two-finger tap',
+              coordinateSystem,
+            });
+          }
+        }
         activeTouchGestureRef.current = null;
+        event.preventDefault();
+        return;
+      }
+
+      if (pointerMode === 'trackpad') {
+        if (activeGesture.kind !== 'tap') {
+          activeTouchGestureRef.current = null;
+          event.preventDefault();
+          return;
+        }
+        if (!activeGesture.moved) {
+          const { target, coordinateSystem } = convertContainerPointToTarget(
+            localCursorOverlay.visible
+              ? localCursorOverlay.x
+              : (interactiveContainerRef.current?.getBoundingClientRect().width ?? 0) / 2,
+            localCursorOverlay.visible
+              ? localCursorOverlay.y
+              : (interactiveContainerRef.current?.getBoundingClientRect().height ?? 0) / 2
+          );
+          if (target) {
+            void interaction.click({
+              x: target.x,
+              y: target.y,
+              clickType: 'left',
+              reason: 'User trackpad tap',
+              coordinateSystem,
+            });
+          }
+        }
+        activeTouchGestureRef.current = null;
+        event.preventDefault();
         return;
       }
 
       const touch = event.changedTouches[0] ?? event.touches[0];
-      if (touch && !activeGesture.moved) {
+      if (touch && touchDragStartRef.current?.active) {
+        const coords = convertToVideoCoordinates(touch.clientX, touch.clientY);
+        const { target } = resolveInteractionPoints(coords);
+        if (target) {
+          void interaction.drag({
+            fromX: touchDragStartRef.current.x,
+            fromY: touchDragStartRef.current.y,
+            toX: target.x,
+            toY: target.y,
+            coordinateSystem: touchDragStartRef.current.coordinateSystem,
+          });
+        }
+        touchDragStartRef.current = null;
+      } else if (touch && activeGesture.kind === 'tap' && !activeGesture.moved) {
         suppressNextClickRef.current = true;
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 350);
-        triggerInteractionClick(touch.clientX, touch.clientY, 'left', 'User tap');
+        const now = Date.now();
+        const previousTap = pendingTouchTapRef.current;
+        if (
+          previousTap &&
+          now - previousTap.timestamp <= TOUCH_DOUBLE_TAP_DELAY_MS &&
+          Math.hypot(touch.clientX - previousTap.x, touch.clientY - previousTap.y) <=
+            TOUCH_DOUBLE_TAP_DISTANCE_PX
+        ) {
+          clearPendingTouchTap();
+          triggerInteractionClick(touch.clientX, touch.clientY, 'double', 'User double tap');
+        } else {
+          clearPendingTouchTap();
+          pendingTouchTapRef.current = {
+            x: touch.clientX,
+            y: touch.clientY,
+            timestamp: now,
+          };
+          pendingTouchTapTimerRef.current = window.setTimeout(() => {
+            const pendingTap = pendingTouchTapRef.current;
+            pendingTouchTapTimerRef.current = null;
+            pendingTouchTapRef.current = null;
+            if (!pendingTap) {
+              return;
+            }
+            triggerInteractionClick(pendingTap.x, pendingTap.y, 'left', 'User tap');
+          }, TOUCH_DOUBLE_TAP_DELAY_MS);
+        }
       }
       activeTouchGestureRef.current = null;
+      touchDragStartRef.current = null;
       event.preventDefault();
     },
-    [interaction.isReady, isInteractive, triggerInteractionClick]
+    [
+      clearPendingTouchTap,
+      convertContainerPointToTarget,
+      convertToVideoCoordinates,
+      interaction,
+      interactiveContainerRef,
+      isInteractive,
+      localCursorOverlay.visible,
+      localCursorOverlay.x,
+      localCursorOverlay.y,
+      pointerMode,
+      resolveInteractionPoints,
+      triggerInteractionClick,
+    ]
   );
 
   const handleTouchCancel = useCallback(() => {
+    if (trackpadTouchStartTimerRef.current != null) {
+      window.clearTimeout(trackpadTouchStartTimerRef.current);
+      trackpadTouchStartTimerRef.current = null;
+    }
+    if (touchDragHoldTimerRef.current != null) {
+      window.clearTimeout(touchDragHoldTimerRef.current);
+      touchDragHoldTimerRef.current = null;
+    }
+    clearPendingTouchTap();
     activeTouchGestureRef.current = null;
-  }, []);
+    touchDragStartRef.current = null;
+  }, [clearPendingTouchTap]);
 
   useEffect(() => {
     return () => {
@@ -942,8 +1326,13 @@ export const useWebRtcLiveStreamInteractions = ({
       if (pendingMoveTimeoutRef.current != null) {
         window.clearTimeout(pendingMoveTimeoutRef.current);
       }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+      }
+      clearPendingTouchTap();
+      touchDragStartRef.current = null;
     };
-  }, [updateHoverFocus]);
+  }, [clearPendingTouchTap, updateHoverFocus]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1025,6 +1414,29 @@ export const useWebRtcLiveStreamInteractions = ({
     }, 0);
   }, [interaction, pendingModifier, typeInput]);
 
+  const handleSensitiveTypeSubmit = useCallback(
+    (submitWithReturn = false) => {
+      const value = sensitiveTypeInput;
+      if (!value || !interaction.isReady) {
+        return;
+      }
+      void interaction.type({
+        text: value,
+        reason: 'User sensitive type from live stream key panel',
+        sensitive: true,
+      });
+      if (submitWithReturn) {
+        void interaction.key({
+          key: 'enter',
+          reason: 'User return key after sensitive type from live stream key panel',
+        });
+      }
+      setSensitiveTypeInput('');
+      setShowSensitiveTypePanel(false);
+    },
+    [interaction, sensitiveTypeInput]
+  );
+
   const handleReturnKeySubmit = useCallback(() => {
     if (!interaction.isReady) {
       return;
@@ -1052,7 +1464,7 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       if (['command', 'control', 'option', 'alt', 'shift', 'fn'].includes(key)) {
-        setPendingModifier(key);
+        setPendingModifier(current => (current === key ? null : key));
         return;
       }
       void interaction.key({
@@ -1070,6 +1482,43 @@ export const useWebRtcLiveStreamInteractions = ({
     [interaction, pendingModifier]
   );
 
+  const handleSearchShortcut = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+    if (remoteDesktopPlatform === 'mac') {
+      void interaction.key({
+        key: 'space',
+        reason: 'User search shortcut from live stream toolbar',
+        modifiers: { command: true },
+      });
+      return;
+    }
+    void interaction.key({
+      key: 'command',
+      reason: 'User search shortcut from live stream toolbar',
+    });
+  }, [interaction, remoteDesktopPlatform]);
+
+  const handlePlatformShortcut = useCallback(
+    (shortcut: 'secure-attention') => {
+      if (!interaction.isReady) {
+        return;
+      }
+      if (shortcut === 'secure-attention' && remoteDesktopPlatform === 'windows') {
+        void interaction.key({
+          key: 'delete',
+          reason: 'User secure attention shortcut from live stream toolbar',
+          modifiers: {
+            control: true,
+            option: true,
+          },
+        });
+      }
+    },
+    [interaction, remoteDesktopPlatform]
+  );
+
   return {
     handleClick,
     handleContextMenu,
@@ -1081,7 +1530,10 @@ export const useWebRtcLiveStreamInteractions = ({
     handlePointerLeave,
     handlePointerMove,
     handlePointerUp,
+    handlePlatformShortcut,
     handleReturnKeySubmit,
+    handleSearchShortcut,
+    handleSensitiveTypeSubmit,
     handleTouchCancel,
     handleTouchEnd,
     handleTouchMove,
@@ -1095,8 +1547,14 @@ export const useWebRtcLiveStreamInteractions = ({
     localCursorOverlay,
     modifierPanelRows,
     pendingModifier,
+    pointerMode,
+    sensitiveTypeInput,
+    setPointerMode,
     setShowTypePanel,
+    setShowSensitiveTypePanel,
+    setSensitiveTypeInput,
     setTypeInput,
+    showSensitiveTypePanel,
     showTypePanel,
     typeInput,
     typeInputRef,

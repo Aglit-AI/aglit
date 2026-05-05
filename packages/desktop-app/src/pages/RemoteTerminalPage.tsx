@@ -5,6 +5,7 @@ import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
+import { REMOTE_WORKSPACE_RUNTIME_API_PREFIX } from '../config/api';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -51,8 +52,8 @@ export function RemoteTerminalPage() {
   useEffect(() => {
     applyRemoteRuntimeWindowState({
       workspaceId: effectiveWorkspaceId,
-      apiBasePath: '/remote-access/api',
-      pageBasePath: '/remote-access',
+      apiBasePath: REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+      pageBasePath: REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, ''),
       authReady: true,
     });
     if (typeof window !== 'undefined' && effectiveWorkspaceId) {

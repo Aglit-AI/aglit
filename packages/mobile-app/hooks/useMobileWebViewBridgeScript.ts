@@ -19,6 +19,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     webGaMeasurementId,
     iosGaMeasurementId,
     androidGaMeasurementId,
+    surfaceMode,
   } = params;
   // Inject the access token as a cookie so <img> tags can authenticate
   // The security middleware checks for 'aglit_access_token' cookie
@@ -27,7 +28,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   // Remote access API path prefix - required for proper URL prefixing in WebView
   // These globals are checked by detectContext() in runtime-api.ts and getRemoteChatApiBase() in config/api.ts
-  const remoteApiBasePath = '/remote-access/user/api';
+  const remoteApiBasePath = '/remote-access/api';
   const analyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
   const analyticsMeasurementIds = {
     web: webGaMeasurementId,
@@ -44,6 +45,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     renderedChatTarget?.mode === 'voice' || renderedChatTarget?.mode === 'speak' ? 'voice' : 'text';
   const embeddedInitialSessionSnapshot = renderedChatTarget?.initialSessionSnapshot ?? null;
   const mobileAppState = AppState.currentState;
+  const isRemoteControlSurface = surfaceMode === 'remote-control';
 
   return `
 (function () {
@@ -214,7 +216,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
 
     // Configure remote access API globals (required for proper URL prefixing)
-    // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/user/api/chats/...
+    // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/api/chats/...
     try {
       window.__CHAT_MODE__ = 'user'; // Set context mode for proper API routing (user-remote vs desktop)
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
@@ -399,25 +401,31 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       }
       viewport?.setAttribute(
         'content',
-        'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+        ${JSON.stringify(
+          isRemoteControlSurface
+            ? 'width=device-width, initial-scale=1, viewport-fit=cover'
+            : 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+        )}
       );
-      const prevent = event => {
-        if (event && typeof event.preventDefault === 'function') {
-          event.preventDefault();
-        }
-      };
-      document.addEventListener('gesturestart', prevent, { passive: false });
-      document.addEventListener('gesturechange', prevent, { passive: false });
-      document.addEventListener('gestureend', prevent, { passive: false });
-      document.addEventListener(
-        'wheel',
-        event => {
-          if (event && event.ctrlKey) {
+      if (!${JSON.stringify(isRemoteControlSurface)}) {
+        const prevent = event => {
+          if (event && typeof event.preventDefault === 'function') {
             event.preventDefault();
           }
-        },
-        { passive: false }
-      );
+        };
+        document.addEventListener('gesturestart', prevent, { passive: false });
+        document.addEventListener('gesturechange', prevent, { passive: false });
+        document.addEventListener('gestureend', prevent, { passive: false });
+        document.addEventListener(
+          'wheel',
+          event => {
+            if (event && event.ctrlKey) {
+              event.preventDefault();
+            }
+          },
+          { passive: false }
+        );
+      }
     } catch (error) {
       console.warn('aglit-mobile-bridge-disable-zoom-error', error);
     }
@@ -455,9 +463,17 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           // transparent gaps or stale portrait-sized containers behind.
           style.textContent =
             ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;background:#0b1224!important;}' +
-            'html,body{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;margin:0!important;padding:0!important;overflow-x:hidden!important;background:#0b1224!important;}' +
+            'html,body{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;margin:0!important;padding:0!important;' +
+            (${JSON.stringify(isRemoteControlSurface)}
+              ? 'background:#020617!important;'
+              : 'overflow-x:hidden!important;background:#0b1224!important;') +
+            '}' +
             'body{min-width:calc(var(--aglit-vw, 1vw) * 100)!important;}' +
-            '.remote-chat-page,.safe-area-container,#root{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;padding:0!important;margin:0!important;background:#0b1224!important;overflow-x:hidden!important;}' +
+            '.remote-chat-page,.safe-area-container,#root{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;padding:0!important;margin:0!important;' +
+            (${JSON.stringify(isRemoteControlSurface)}
+              ? 'background:#020617!important;'
+              : 'background:#0b1224!important;overflow-x:hidden!important;') +
+            '}' +
             '.safe-area-inset-top,.safe-area-inset-bottom,.safe-area-inset-left,.safe-area-inset-right{padding:0!important;}' +
             '.min-h-screen,.h-screen{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;}';
           (document.head || document.documentElement)?.appendChild(style);
@@ -484,12 +500,17 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
 
     try {
-      if (document.documentElement) {
+      if (document.documentElement && !${JSON.stringify(isRemoteControlSurface)}) {
         document.documentElement.style.overflowX = 'hidden';
       }
       if (document.body) {
-        document.body.style.overflowX = 'hidden';
-        document.body.style.overscrollBehavior = 'contain';
+        if (!${JSON.stringify(isRemoteControlSurface)}) {
+          document.body.style.overflowX = 'hidden';
+          document.body.style.overscrollBehavior = 'contain';
+        } else {
+          document.body.style.overscrollBehavior = 'auto';
+          document.body.style.touchAction = 'auto';
+        }
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-overscroll-error', error);

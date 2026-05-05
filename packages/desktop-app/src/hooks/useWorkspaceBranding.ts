@@ -8,6 +8,7 @@ import {
   isRemotePublicChatPagePath,
   isRemoteWorkspaceAuthReady,
   isRemoteWorkspacePagePath,
+  resolveWorkspaceBrandingUrl,
 } from '@/config/api';
 import type { LiveStreamFrameEntry } from '@aglit-ai/types';
 import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } from '@aglit-ai/types';
@@ -110,6 +111,9 @@ const resolveWorkspaceCompanyLogoUrl = (
 
   if (/^https?:\/\//i.test(logoValue)) {
     return logoValue;
+  }
+  if (logoValue.startsWith('/')) {
+    return resolveWorkspaceBrandingUrl(logoValue, workspaceId);
   }
 
   const path = buildWorkspaceReferenceIconPath(workspaceId);

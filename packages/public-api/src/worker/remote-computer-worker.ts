@@ -166,7 +166,7 @@ export const createRemoteComputerWorker = (deps: RemoteComputerWorkerDependencie
       const baseHeaders = await deps.createSignedTunnelAuthHeaders(c, {
         oauthEmail: computerContext.viewerEmail,
         userId: computerContext.viewerUserId,
-        path: '/remote-access/user/api/agents',
+        path: '/remote-access/api/agents',
         method: 'GET',
       });
       const remoteSessionForward = await deps.forwardRemoteSessionHeaders(c, baseHeaders, {
@@ -181,7 +181,7 @@ export const createRemoteComputerWorker = (deps: RemoteComputerWorkerDependencie
         computerContext.ownerUserId,
         { userId: computerContext.tunnelRecord.userId, devices: [device] },
         tunnelUrl => ({
-          url: deps.buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents', c.env),
+          url: deps.buildTunnelPath(tunnelUrl, '/remote-access/api/agents', c.env),
           init: { method: 'GET', headers: baseHeaders },
         })
       );
@@ -315,7 +315,7 @@ export const createRemoteComputerWorker = (deps: RemoteComputerWorkerDependencie
         []
       );
       const queryString = new URLSearchParams(queryEntries).toString();
-      const relativePath = `/remote-access/user/api/agents/${encodeURIComponent(agentId)}/tools/execute${queryString ? `?${queryString}` : ''}`;
+      const relativePath = `/remote-access/api/agents/${encodeURIComponent(agentId)}/tools/execute${queryString ? `?${queryString}` : ''}`;
       console.log(
         `🧭 [Proxy] Tool execute target: relativePath=${relativePath} owner=${computerContext.ownerUserId} viewer=${computerContext.viewerUserId}`
       );
@@ -540,42 +540,41 @@ export const createRemoteComputerWorker = (deps: RemoteComputerWorkerDependencie
   registerChatGetProxy(
     '/me/chats',
     '/me/chats',
-    (_c, queryString) => `/remote-access/user/api/chats${queryString ? `?${queryString}` : ''}`,
+    (_c, queryString) => `/remote-access/api/chats${queryString ? `?${queryString}` : ''}`,
     'chats'
   );
   registerChatGetProxy(
     '/me/chats/search',
     '/me/chats/search',
-    (_c, queryString) =>
-      `/remote-access/user/api/chats/search${queryString ? `?${queryString}` : ''}`,
+    (_c, queryString) => `/remote-access/api/chats/search${queryString ? `?${queryString}` : ''}`,
     'chats search'
   );
   registerChatGetProxy(
     '/me/chats/:sessionId',
     '/me/chats/:sessionId',
     (c, queryString) =>
-      `/remote-access/user/api/chats/${encodeURIComponent(c.req.param('sessionId') ?? '')}${queryString ? `?${queryString}` : ''}`,
+      `/remote-access/api/chats/${encodeURIComponent(c.req.param('sessionId') ?? '')}${queryString ? `?${queryString}` : ''}`,
     'chat session'
   );
   registerChatGetProxy(
     '/me/provider-settings',
     '/me/provider-settings',
     (_c, queryString) =>
-      `/remote-access/user/api/provider-settings${queryString ? `?${queryString}` : ''}`,
+      `/remote-access/api/provider-settings${queryString ? `?${queryString}` : ''}`,
     'provider settings'
   );
   registerChatGetProxy(
     '/me/provider-models',
     '/me/provider-models',
     (_c, queryString) =>
-      `/remote-access/user/api/provider-models${queryString ? `?${queryString}` : ''}`,
+      `/remote-access/api/provider-models${queryString ? `?${queryString}` : ''}`,
     'provider models'
   );
   registerChatGetProxy(
     '/me/computer-metrics',
     '/me/computer-metrics',
     (_c, queryString) =>
-      `/remote-access/user/api/computer-metrics${queryString ? `?${queryString}` : ''}`,
+      `/remote-access/api/computer-metrics${queryString ? `?${queryString}` : ''}`,
     'computer metrics'
   );
 
@@ -627,7 +626,7 @@ export const createRemoteComputerWorker = (deps: RemoteComputerWorkerDependencie
       const baseHeaders = await deps.createSignedTunnelAuthHeaders(c, {
         oauthEmail: computerContext.viewerEmail,
         userId: computerContext.viewerUserId,
-        path: '/remote-access/user/api/provider-settings',
+        path: '/remote-access/api/provider-settings',
         method: 'PUT',
         body: requestBody,
       });
@@ -644,7 +643,7 @@ export const createRemoteComputerWorker = (deps: RemoteComputerWorkerDependencie
         computerContext.ownerUserId,
         { userId: computerContext.tunnelRecord.userId, devices: [device] },
         tunnelUrl => ({
-          url: deps.buildTunnelPath(tunnelUrl, '/remote-access/user/api/provider-settings', c.env),
+          url: deps.buildTunnelPath(tunnelUrl, '/remote-access/api/provider-settings', c.env),
           init: {
             method: 'PUT',
             headers: baseHeaders,

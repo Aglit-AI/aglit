@@ -64,6 +64,22 @@ export const mobileAppStyles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
   },
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginRight: 8,
+  },
+  topBarActionButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(186,230,253,0.18)',
+    backgroundColor: 'rgba(7,18,34,0.48)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topBarAglitSelector: {
     maxWidth: '100%',
     flexDirection: 'row',
@@ -2282,6 +2298,9 @@ export const mobileAppStyles = StyleSheet.create({
     borderColor: 'rgba(56,189,248,0.55)',
     backgroundColor: 'rgba(8,47,73,0.62)',
   },
+  drawerPrimaryNavButtonDisabled: {
+    opacity: 0.55,
+  },
   drawerPrimaryNavLabel: {
     color: '#cbd5e1',
     fontSize: 14,
@@ -2289,6 +2308,9 @@ export const mobileAppStyles = StyleSheet.create({
   },
   drawerPrimaryNavLabelActive: {
     color: '#e0f2fe',
+  },
+  drawerPrimaryNavLabelDisabled: {
+    color: '#94a3b8',
   },
   drawerSectionHeading: {
     color: '#94a3b8',
@@ -2865,6 +2887,37 @@ export const mobileAppStyles = StyleSheet.create({
   },
   chatContent: {
     flex: 1,
+    overflow: 'hidden',
+  },
+  remoteOverlayHeader: {
+    height: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    backgroundColor: '#020617',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(148,163,184,0.18)',
+  },
+  remoteOverlayBackButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15,23,42,0.86)',
+  },
+  remoteOverlayTitle: {
+    flex: 1,
+    marginHorizontal: 12,
+    color: '#f8fafc',
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  remoteOverlayHeaderSpacer: {
+    width: 36,
+    height: 36,
   },
   chatLoader: {
     flex: 1,

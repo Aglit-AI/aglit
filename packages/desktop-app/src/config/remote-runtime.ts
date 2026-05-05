@@ -1,8 +1,7 @@
-import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
-
 import {
   getRemoteWorkspaceIdFromLocation,
   isRemoteWorkspacePagePath,
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   resolveRemoteRuntimeApiBaseUrl,
 } from './api';
 
@@ -53,7 +52,7 @@ const derivePageBasePath = (
     return apiBasePath.replace(/\/api$/, '');
   }
   if (workspaceId) {
-    return REMOTE_ACCESS_PREFIXES.remote.replace(/\/api$/, '');
+    return REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, '');
   }
   return null;
 };
@@ -76,7 +75,7 @@ const inferRemoteApiBasePathFromLocation = (): string | null => {
   const workspaceId = getRemoteWorkspaceIdFromLocation() ?? getInjectedWorkspaceId();
 
   if (workspaceId || isRemoteWorkspacePagePath(pathname) || pathname.startsWith('/devices/')) {
-    return REMOTE_ACCESS_PREFIXES.remote;
+    return REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
   }
   return null;
 };
@@ -142,10 +141,10 @@ export const hasRemoteWorkspaceContext = (
   runtime.workspaceId.trim().length > 0;
 
 export const isUserRemoteRuntime = (runtime: RemoteRuntimeState = getRemoteRuntime()): boolean =>
-  runtime.enabled && runtime.authReady;
+  runtime.enabled && runtime.authReady && !hasRemoteWorkspaceContext(runtime);
 
 export const isPublicRemoteRuntime = (runtime: RemoteRuntimeState = getRemoteRuntime()): boolean =>
-  runtime.enabled && !runtime.authReady;
+  runtime.enabled && !isUserRemoteRuntime(runtime);
 
 export const applyRemoteRuntimeWindowState = (options: ApplyRemoteRuntimeStateOptions): void => {
   if (typeof window === 'undefined') {

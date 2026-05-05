@@ -536,9 +536,10 @@ function buildWorkspaceLink(
   }
   const query = params.toString();
   const subdomain = deriveWorkspaceSubdomain(slug, companyId);
-  const targetPath = options?.runtimePath
-    ? '/remote-access/workspaces'
-    : `/workspaces/${encodedWorkspaceId}`;
+  const targetPath =
+    options?.runtimePath && trimmedDeviceId
+      ? `/devices/${encodeURIComponent(trimmedDeviceId)}/workspaces/${encodedWorkspaceId}`
+      : `/workspaces/${encodedWorkspaceId}`;
   if (subdomain) {
     return `https://${subdomain}.aglit.ai${targetPath}?${query}`;
   }

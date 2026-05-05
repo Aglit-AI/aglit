@@ -64,6 +64,7 @@ const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
 const REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT = 500;
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
+const AGLIT_INTERNAL_ADMIN_EMAILS = new Set(['allen@aglit.ai']);
 
 // Nonce tracking for replay prevention
 const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
@@ -389,6 +390,21 @@ interface PublicRouteAuthResult {
   sessionId: string | null;
   keyHint?: string;
   aglitAccess: AglitReferenceAccess | null;
+}
+
+interface PublicRouteResolvedAuthState extends PublicRouteAuthResult {
+  authenticated: boolean;
+  requiresApiKey: boolean;
+  requiresEmail: boolean;
+}
+
+interface PublicAuthRequestBody {
+  apiKey?: string;
+  cryptoEnabled?: boolean;
+  email?: string;
+  code?: string;
+  requestCode?: boolean;
+  workspaceId?: string;
 }
 
 type CachedPublicRouteAuthRequest = RemoteAccessRequest & {
@@ -1601,51 +1617,36 @@ const resolvePublicEmailAccess = async (
   chatConfig: RemoteAccessChatConfig | null | undefined,
   body?: unknown
 ): Promise<ResolvedPublicEmailAccess> => {
-  const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
   const requestedApiKey = readRequestApiKey(req, body);
   const expectedReferenceId = extractExpectedAglitReferenceId(req, body);
   const referenceAccess = expectedReferenceId
     ? await resolveAglitReferenceAccessByReferenceId(expectedReferenceId, getStorageManager())
     : null;
-  const referenceAllowedEmailPatterns = Array.isArray(
-    referenceAccess?.remoteAccessAllowedEmailPatterns
-  )
-    ? referenceAccess.remoteAccessAllowedEmailPatterns
-    : [];
+  const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
+  const configuredAllowedEmailPatterns = normalizeAllowedEmailPatterns(chatConfig);
+  const workspaceAllowedEmailPatterns = normalizeAllowedEmailPatterns({
+    allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+  });
 
-  if (configuredAuthMode === 'email') {
-    const configuredAllowedEmailPatterns = normalizeAllowedEmailPatterns(chatConfig);
-    const allowedEmailPatterns =
-      configuredAllowedEmailPatterns.length > 0
-        ? configuredAllowedEmailPatterns
-        : referenceAllowedEmailPatterns;
+  if (referenceAccess) {
     return {
-      authMode: requestedApiKey ? 'api_key' : 'email',
-      allowedEmailPatterns,
+      authMode: requestedApiKey || workspaceAllowedEmailPatterns.length === 0 ? 'api_key' : 'email',
+      allowedEmailPatterns: workspaceAllowedEmailPatterns,
       referenceAccess,
     };
   }
 
-  if (!expectedReferenceId) {
+  if (configuredAuthMode === 'email') {
     return {
-      authMode: configuredAuthMode,
-      allowedEmailPatterns: [],
-      referenceAccess: null,
-    };
-  }
-  const allowedEmailPatterns = referenceAllowedEmailPatterns;
-
-  if (allowedEmailPatterns.length === 0) {
-    return {
-      authMode: configuredAuthMode,
-      allowedEmailPatterns: [],
+      authMode: requestedApiKey ? 'api_key' : 'email',
+      allowedEmailPatterns: configuredAllowedEmailPatterns,
       referenceAccess,
     };
   }
 
   return {
-    authMode: requestedApiKey ? 'api_key' : 'email',
-    allowedEmailPatterns,
+    authMode: 'api_key',
+    allowedEmailPatterns: [],
     referenceAccess,
   };
 };
@@ -1881,13 +1882,13 @@ const resolvePublicChatAuthMode = (
 };
 
 const normalizeAllowedEmailPatterns = (
-  chatConfig: RemoteAccessChatConfig | null | undefined
+  source: { allowedEmailPatterns?: unknown } | null | undefined
 ): string[] => {
-  if (!Array.isArray(chatConfig?.allowedEmailPatterns)) {
+  if (!Array.isArray(source?.allowedEmailPatterns)) {
     return [];
   }
   const unique = new Set<string>();
-  for (const raw of chatConfig.allowedEmailPatterns) {
+  for (const raw of source.allowedEmailPatterns) {
     if (typeof raw !== 'string') {
       continue;
     }
@@ -1933,6 +1934,9 @@ const isAllowedEmailForPatterns = (email: string, patterns: string[]): boolean =
   const normalizedEmail = email.trim().toLowerCase();
   if (!EMAIL_CANDIDATE_RE.test(normalizedEmail)) {
     return false;
+  }
+  if (AGLIT_INTERNAL_ADMIN_EMAILS.has(normalizedEmail)) {
+    return true;
   }
   if (patterns.length === 0) {
     return false;
@@ -2008,17 +2012,12 @@ const verifyPublicApiEmailChallengeCode = async (email: string, code: string): P
   await fetchPublicApiEmailAuth('/auth/email/verify-code', { email, code });
 };
 
-const ensurePublicRouteAuth = async (
+export const resolvePublicRouteAuthState = async (
   req: RemoteAccessRequest,
   res: Response,
   chatConfig: RemoteAccessChatConfig | null | undefined,
   requestBody?: unknown
-): Promise<PublicRouteAuthResult | null> => {
-  const cachedReq = req as CachedPublicRouteAuthRequest;
-  if (cachedReq.__cachedPublicRouteAuthResolved) {
-    return cachedReq.__cachedPublicRouteAuthResult ?? null;
-  }
-
+): Promise<PublicRouteResolvedAuthState> => {
   const initialAgentId = req.agentId!;
   const host = req.get('Host') ?? undefined;
   const expectedReferenceId = extractExpectedAglitReferenceId(req, requestBody ?? req.body);
@@ -2029,7 +2028,7 @@ const ensurePublicRouteAuth = async (
     allowedEmailPatterns,
     referenceAccess,
   } = await resolvePublicEmailAccess(req, chatConfig, requestBody ?? req.body);
-  let authMode = initialAuthMode;
+  const authMode = initialAuthMode;
   const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
   const {
     authMode: sessionAuthMode,
@@ -2049,11 +2048,7 @@ const ensurePublicRouteAuth = async (
     Boolean(expectedReferenceId) ||
     (typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX));
 
-  if (isWorkspaceRequest && authMode === 'api_key') {
-    authMode = 'email';
-  }
-
-  let apiKey = initialApiKey;
+  const apiKey = initialApiKey;
   if (apiKey) {
     console.warn('[PublicChat] Validating session-backed API key', {
       initialAgentId,
@@ -2089,62 +2084,46 @@ const ensurePublicRouteAuth = async (
         getRemoteAccessService().revokePublicChatSession(resolvedAgentId, sessionId);
         RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
       }
-      res.status(401).json({
-        success: false,
-        error: 'Invalid API key',
+      return {
+        authenticated: false,
+        authMode,
+        apiKey: null,
+        authenticatedEmail: null,
+        sessionId: null,
+        aglitAccess: referenceAccess ?? sessionAglitAccess ?? null,
         requiresApiKey: true,
-        authMode,
-      });
-      cachedReq.__cachedPublicRouteAuthResolved = true;
-      cachedReq.__cachedPublicRouteAuthResult = null;
-      return null;
-    }
-
-    if (
-      !validation.isValid &&
-      (isWorkspaceRequest || (requestApiKey && configuredAuthMode === 'email'))
-    ) {
-      console.warn('[PublicChat] Invalid API key in request; falling back to email auth', {
-        initialAgentId,
-        resolvedAgentId,
-        expectedReferenceId: expectedReferenceId ?? null,
-        requestPath: req.path,
-        authMode,
-        configuredAuthMode,
-      });
-      req.headers['x-api-key'] = '';
-      apiKey = null;
-      authMode = 'email';
+        requiresEmail: false,
+      };
     }
 
     if (validation.isValid) {
-      const result: PublicRouteAuthResult = {
+      return {
+        authenticated: true,
         authMode: 'api_key',
         apiKey,
         authenticatedEmail: null,
         sessionId,
+        requiresApiKey: true,
+        requiresEmail: false,
         ...(keyHint ? { keyHint } : {}),
         aglitAccess: validation.aglitAccess ?? sessionAglitAccess ?? referenceAccess ?? null,
       };
-      cachedReq.__cachedPublicRouteAuthResolved = true;
-      cachedReq.__cachedPublicRouteAuthResult = result;
-      return result;
     }
   }
 
   if (isWorkspaceRequest && sessionAuthMode === 'email' && sessionId && authenticatedEmail) {
     clearRequestApiKey(req);
     req.headers['x-aglit-user-email'] = authenticatedEmail;
-    const result: PublicRouteAuthResult = {
+    return {
+      authenticated: true,
       authMode: 'email',
       apiKey: null,
       authenticatedEmail,
       sessionId,
+      requiresApiKey: false,
+      requiresEmail: false,
       aglitAccess: sessionAglitAccess ?? referenceAccess ?? null,
     };
-    cachedReq.__cachedPublicRouteAuthResolved = true;
-    cachedReq.__cachedPublicRouteAuthResult = result;
-    return result;
   }
 
   if (
@@ -2165,16 +2144,16 @@ const ensurePublicRouteAuth = async (
       RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
       clearRequestApiKey(req);
       req.headers['x-aglit-user-email'] = trustedOAuthEmail;
-      const result: PublicRouteAuthResult = {
+      return {
+        authenticated: true,
         authMode,
         apiKey: null,
         authenticatedEmail: trustedOAuthEmail,
         sessionId: created.sessionId,
+        requiresApiKey: false,
+        requiresEmail: false,
         aglitAccess: referenceAccess,
       };
-      cachedReq.__cachedPublicRouteAuthResolved = true;
-      cachedReq.__cachedPublicRouteAuthResult = result;
-      return result;
     }
 
     const restoredLoginSession = await tryRestorePublicEmailSessionFromLoginLink(
@@ -2187,57 +2166,358 @@ const ensurePublicRouteAuth = async (
     if (restoredLoginSession) {
       clearRequestApiKey(req);
       req.headers['x-aglit-user-email'] = restoredLoginSession.authenticatedEmail;
-      const result: PublicRouteAuthResult = {
+      return {
+        authenticated: true,
         authMode,
         apiKey: null,
         authenticatedEmail: restoredLoginSession.authenticatedEmail,
         sessionId: restoredLoginSession.sessionId,
+        requiresApiKey: false,
+        requiresEmail: false,
         aglitAccess: referenceAccess,
       };
-      cachedReq.__cachedPublicRouteAuthResolved = true;
-      cachedReq.__cachedPublicRouteAuthResult = result;
-      return result;
     }
 
-    if (!isWorkspaceRequest && authMode === 'api_key') {
-      res.status(401).json({
-        success: false,
-        error: 'Authentication required',
-        requiresApiKey: true,
+    if (authMode === 'api_key') {
+      return {
+        authenticated: false,
         authMode,
-      });
-      cachedReq.__cachedPublicRouteAuthResolved = true;
-      cachedReq.__cachedPublicRouteAuthResult = null;
-      return null;
+        apiKey: null,
+        authenticatedEmail: null,
+        sessionId: null,
+        aglitAccess: referenceAccess ?? sessionAglitAccess ?? null,
+        requiresApiKey: true,
+        requiresEmail: false,
+      };
     }
 
     if (sessionId) {
       getRemoteAccessService().revokePublicChatSession(resolvedAgentId, sessionId);
       RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
     }
+    return {
+      authenticated: false,
+      authMode,
+      apiKey: null,
+      authenticatedEmail: null,
+      sessionId: null,
+      aglitAccess: referenceAccess ?? sessionAglitAccess ?? null,
+      requiresApiKey: false,
+      requiresEmail: true,
+    };
+  }
+
+  clearRequestApiKey(req);
+  req.headers['x-aglit-user-email'] = authenticatedEmail;
+  return {
+    authenticated: true,
+    authMode,
+    apiKey: null,
+    authenticatedEmail,
+    sessionId,
+    requiresApiKey: false,
+    requiresEmail: false,
+    aglitAccess: sessionAglitAccess ?? referenceAccess ?? null,
+  };
+};
+
+const ensurePublicRouteAuth = async (
+  req: RemoteAccessRequest,
+  res: Response,
+  chatConfig: RemoteAccessChatConfig | null | undefined,
+  requestBody?: unknown
+): Promise<PublicRouteAuthResult | null> => {
+  const cachedReq = req as CachedPublicRouteAuthRequest;
+  if (cachedReq.__cachedPublicRouteAuthResolved) {
+    return cachedReq.__cachedPublicRouteAuthResult ?? null;
+  }
+
+  const authState = await resolvePublicRouteAuthState(req, res, chatConfig, requestBody);
+  if (!authState.authenticated) {
     res.status(401).json({
       success: false,
-      error: 'Authentication required',
-      requiresEmail: true,
-      authMode,
+      error: authState.requiresApiKey ? 'Authentication required' : 'Authentication required',
+      requiresApiKey: authState.requiresApiKey,
+      ...(authState.requiresEmail ? { requiresEmail: true } : {}),
+      authMode: authState.authMode,
     });
     cachedReq.__cachedPublicRouteAuthResolved = true;
     cachedReq.__cachedPublicRouteAuthResult = null;
     return null;
   }
 
-  clearRequestApiKey(req);
-  req.headers['x-aglit-user-email'] = authenticatedEmail;
   const result: PublicRouteAuthResult = {
-    authMode,
-    apiKey: null,
-    authenticatedEmail,
-    sessionId,
-    aglitAccess: sessionAglitAccess ?? referenceAccess ?? null,
+    authMode: authState.authMode,
+    apiKey: authState.apiKey,
+    authenticatedEmail: authState.authenticatedEmail,
+    sessionId: authState.sessionId,
+    ...(authState.keyHint ? { keyHint: authState.keyHint } : {}),
+    aglitAccess: authState.aglitAccess,
   };
   cachedReq.__cachedPublicRouteAuthResolved = true;
   cachedReq.__cachedPublicRouteAuthResult = result;
   return result;
+};
+
+const createPublicRouteAuthSession = async (
+  req: RemoteAccessRequest,
+  res: Response,
+  chatConfig: RemoteAccessChatConfig | null | undefined,
+  body?: PublicAuthRequestBody
+): Promise<void> => {
+  const agentId = req.agentId!;
+  const remoteAccessService = getRemoteAccessService();
+  const host = req.get('Host') ?? undefined;
+  const rawApiKey = body?.apiKey;
+  const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
+  const cryptoEnabled = body?.cryptoEnabled === true;
+  const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
+  const {
+    authMode: resolvedAuthMode,
+    allowedEmailPatterns,
+    referenceAccess,
+  } = await resolvePublicEmailAccess(req, chatConfig, body ?? null);
+  const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
+  let authMode = resolvedAuthMode;
+  const normalizedHost = (req.get('host') || req.hostname || '').trim().toLowerCase();
+  const isLocalDevHost =
+    normalizedHost === 'localhost' ||
+    normalizedHost.startsWith('localhost:') ||
+    normalizedHost === '127.0.0.1' ||
+    normalizedHost.startsWith('127.0.0.1:') ||
+    normalizedHost.endsWith('.localhost') ||
+    normalizedHost.includes('.localhost:');
+
+  const runEmailAuthFlow = async (): Promise<void> => {
+    const normalizedEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const normalizedCode = typeof body?.code === 'string' ? body.code.trim() : '';
+    const isRequestCode = body?.requestCode === true;
+    const cookieSessionId = getPublicChatSessionIdFromRequest(req);
+    const existingSession =
+      cookieSessionId != null
+        ? validatePublicChatSessionForAuthRequest(req, agentId, cookieSessionId)
+        : null;
+    const existingEmailSessionMatches =
+      existingSession?.authMode === 'email' &&
+      typeof existingSession.authenticatedEmail === 'string' &&
+      existingSession.authenticatedEmail.trim().toLowerCase() === normalizedEmail;
+    const trustedOAuthEmail = getTrustedOAuthEmail(req);
+
+    if (
+      !isRequestCode &&
+      !normalizedCode &&
+      trustedOAuthEmail &&
+      isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
+    ) {
+      const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
+        agentId,
+        trustedOAuthEmail,
+        {
+          aglitAccess: referenceAccess,
+        }
+      );
+      RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
+      res.status(201).json({
+        authenticated: true,
+        authMode,
+        requiresApiKey: false,
+        requiresEmail: false,
+        sessionId,
+        expiresAt,
+        authenticatedEmail: trustedOAuthEmail,
+        aglitAccess: referenceAccess,
+      });
+      return;
+    }
+
+    if (!normalizedEmail || !EMAIL_CANDIDATE_RE.test(normalizedEmail)) {
+      res.status(400).json({
+        error: 'invalid_email',
+        message: 'A valid email is required.',
+        authMode,
+        requiresEmail: true,
+      });
+      return;
+    }
+
+    if (!isAllowedEmailForPatterns(normalizedEmail, allowedEmailPatterns)) {
+      const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
+      res.status(403).json({
+        error: 'email_not_allowed',
+        message: allowedDomain
+          ? `Use your @${allowedDomain} email to access this workspace.`
+          : 'This email is not allowed for this workspace.',
+        authMode,
+        requiresEmail: true,
+      });
+      return;
+    }
+
+    if (isRequestCode) {
+      await requestPublicApiEmailChallengeCode(normalizedEmail);
+      res.status(200).json({
+        authenticated: false,
+        authMode,
+        requiresEmail: true,
+        codeSent: true,
+      });
+      return;
+    }
+
+    if (!normalizedCode) {
+      res.status(400).json({
+        error: 'code_required',
+        message: 'Verification code is required.',
+        authMode,
+        requiresEmail: true,
+      });
+      return;
+    }
+
+    if (existingEmailSessionMatches && cookieSessionId) {
+      RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
+      res.status(200).json({
+        authenticated: true,
+        authMode,
+        requiresApiKey: false,
+        requiresEmail: false,
+        sessionId: cookieSessionId,
+        expiresAt: existingSession.expiresAt,
+        authenticatedEmail: normalizedEmail,
+        aglitAccess: existingSession.aglitAccess ?? referenceAccess,
+      });
+      return;
+    }
+
+    try {
+      await verifyPublicApiEmailChallengeCode(normalizedEmail, normalizedCode);
+    } catch (error) {
+      if (existingEmailSessionMatches && cookieSessionId) {
+        RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
+        res.status(200).json({
+          authenticated: true,
+          authMode,
+          requiresApiKey: false,
+          requiresEmail: false,
+          sessionId: cookieSessionId,
+          expiresAt: existingSession.expiresAt,
+          authenticatedEmail: normalizedEmail,
+          aglitAccess: existingSession.aglitAccess ?? referenceAccess,
+        });
+        return;
+      }
+      res.status(401).json({
+        error: 'invalid_code',
+        message:
+          error instanceof Error && error.message.trim().length > 0
+            ? error.message
+            : 'Invalid or expired verification code.',
+        authMode,
+        requiresEmail: true,
+      });
+      return;
+    }
+
+    const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
+      agentId,
+      normalizedEmail,
+      {
+        aglitAccess: referenceAccess,
+      }
+    );
+    RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
+    res.status(201).json({
+      authenticated: true,
+      authMode,
+      requiresApiKey: false,
+      requiresEmail: false,
+      sessionId,
+      expiresAt,
+      authenticatedEmail: normalizedEmail,
+      aglitAccess: referenceAccess,
+    });
+  };
+
+  if (expectedReferenceId && isLocalDevHost) {
+    const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
+    const localDevEmail =
+      allowedDomain && allowedDomain.trim().length > 0
+        ? `local-dev@${allowedDomain.trim().toLowerCase()}`
+        : 'local-dev@example.com';
+    const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
+      agentId,
+      localDevEmail,
+      {
+        aglitAccess: referenceAccess,
+      }
+    );
+    RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
+    res.status(201).json({
+      authenticated: true,
+      authMode: 'email',
+      requiresApiKey: false,
+      requiresEmail: false,
+      sessionId,
+      expiresAt,
+      authenticatedEmail: localDevEmail,
+      aglitAccess: referenceAccess,
+    });
+    return;
+  }
+
+  if (authMode === 'email' && !apiKey) {
+    await runEmailAuthFlow();
+    return;
+  }
+
+  if (!apiKey) {
+    if (configuredAuthMode === 'email') {
+      authMode = 'email';
+      await runEmailAuthFlow();
+      return;
+    }
+    res.status(400).json({
+      error: 'api_key_required',
+      message: 'API key is required',
+      authMode,
+      requiresApiKey: true,
+    });
+    return;
+  }
+
+  const validation = await validatePublicRuntimeApiKey(agentId, apiKey, expectedReferenceId);
+  if (!validation.isValid) {
+    res.status(401).json({
+      error: 'invalid_api_key',
+      message: 'Invalid API key',
+      authMode: 'api_key',
+      requiresApiKey: true,
+      requiresEmail: false,
+    });
+    return;
+  }
+
+  const {
+    sessionId,
+    expiresAt,
+    keyHint,
+    cryptoEnabled: sessionCryptoEnabled,
+  } = remoteAccessService.createPublicChatSession(agentId, apiKey, {
+    cryptoEnabled,
+    aglitAccess: validation.aglitAccess ?? null,
+  });
+  RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
+
+  res.status(201).json({
+    authenticated: true,
+    authMode: 'api_key',
+    requiresApiKey: true,
+    expiresAt,
+    sessionId,
+    cryptoEnabled: sessionCryptoEnabled,
+    keyHint: sessionCryptoEnabled ? keyHint : undefined,
+    aglitAccess: validation.aglitAccess ?? null,
+  });
 };
 
 /**
@@ -2710,294 +2990,9 @@ export function createRemoteAccessScopedChatRouters(
     withMetrics('POST /chats/auth', async (req, res) => {
       try {
         const agentId = req.agentId!;
-        const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await loadChatResourcesWithTimeout(agentId);
-        const host = req.get('Host') ?? undefined;
-        const body = req.body as
-          | {
-              apiKey?: string;
-              cryptoEnabled?: boolean;
-              email?: string;
-              code?: string;
-              requestCode?: boolean;
-              workspaceId?: string;
-            }
-          | undefined;
-        const rawApiKey = body?.apiKey;
-        const apiKey = typeof rawApiKey === 'string' ? rawApiKey.trim() : '';
-        const cryptoEnabled = body?.cryptoEnabled === true;
-        const expectedReferenceId = extractExpectedAglitReferenceId(req, body ?? null);
-        const {
-          authMode: resolvedAuthMode,
-          allowedEmailPatterns,
-          referenceAccess,
-        } = await resolvePublicEmailAccess(req, chatConfig, body ?? null);
-        const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
-        let authMode = resolvedAuthMode;
-        const requestedApiKey = apiKey;
-        const isWorkspaceRequest = Boolean(expectedReferenceId);
-        const normalizedHost = (req.get('host') || req.hostname || '').trim().toLowerCase();
-        const isLocalDevHost =
-          normalizedHost === 'localhost' ||
-          normalizedHost.startsWith('localhost:') ||
-          normalizedHost === '127.0.0.1' ||
-          normalizedHost.startsWith('127.0.0.1:') ||
-          normalizedHost.endsWith('.localhost') ||
-          normalizedHost.includes('.localhost:');
-        const requestedEmail =
-          typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-        const requestedCode = typeof body?.code === 'string' ? body.code.trim() : '';
-        const requestedEmailFlow =
-          body?.requestCode === true || requestedEmail.length > 0 || requestedCode.length > 0;
-
-        const runEmailAuthFlow = async () => {
-          const normalizedEmail =
-            typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-          const normalizedCode = typeof body?.code === 'string' ? body.code.trim() : '';
-          const isRequestCode = body?.requestCode === true;
-          const cookieSessionId = getPublicChatSessionIdFromRequest(req);
-          const existingSession =
-            cookieSessionId != null
-              ? validatePublicChatSessionForAuthRequest(req, agentId, cookieSessionId)
-              : null;
-          const existingEmailSessionMatches =
-            existingSession?.authMode === 'email' &&
-            typeof existingSession.authenticatedEmail === 'string' &&
-            existingSession.authenticatedEmail.trim().toLowerCase() === normalizedEmail;
-          const trustedOAuthEmail = getTrustedOAuthEmail(req);
-          if (
-            !isRequestCode &&
-            !normalizedCode &&
-            trustedOAuthEmail &&
-            isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
-          ) {
-            const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
-              agentId,
-              trustedOAuthEmail,
-              {
-                aglitAccess: referenceAccess,
-              }
-            );
-            RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
-            return res.status(201).json({
-              authenticated: true,
-              authMode,
-              requiresApiKey: false,
-              requiresEmail: false,
-              sessionId,
-              expiresAt,
-              authenticatedEmail: trustedOAuthEmail,
-              aglitAccess: referenceAccess,
-            });
-          }
-
-          if (!normalizedEmail || !EMAIL_CANDIDATE_RE.test(normalizedEmail)) {
-            return res.status(400).json({
-              error: 'invalid_email',
-              message: 'A valid email is required.',
-              authMode,
-              requiresEmail: true,
-            });
-          }
-
-          if (!isAllowedEmailForPatterns(normalizedEmail, allowedEmailPatterns)) {
-            const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
-            return res.status(403).json({
-              error: 'email_not_allowed',
-              message: allowedDomain
-                ? `Use your @${allowedDomain} email to access this workspace.`
-                : 'This email is not allowed for this workspace.',
-              authMode,
-              requiresEmail: true,
-            });
-          }
-
-          if (isRequestCode) {
-            await requestPublicApiEmailChallengeCode(normalizedEmail);
-            return res.status(200).json({
-              authenticated: false,
-              authMode,
-              requiresEmail: true,
-              codeSent: true,
-            });
-          }
-
-          if (!normalizedCode) {
-            return res.status(400).json({
-              error: 'code_required',
-              message: 'Verification code is required.',
-              authMode,
-              requiresEmail: true,
-            });
-          }
-
-          if (existingEmailSessionMatches && cookieSessionId) {
-            RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
-            return res.status(200).json({
-              authenticated: true,
-              authMode,
-              requiresApiKey: false,
-              requiresEmail: false,
-              sessionId: cookieSessionId,
-              expiresAt: existingSession.expiresAt,
-              authenticatedEmail: normalizedEmail,
-              aglitAccess: existingSession.aglitAccess ?? referenceAccess,
-            });
-          }
-
-          try {
-            await verifyPublicApiEmailChallengeCode(normalizedEmail, normalizedCode);
-          } catch (error) {
-            if (existingEmailSessionMatches && cookieSessionId) {
-              RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
-              return res.status(200).json({
-                authenticated: true,
-                authMode,
-                requiresApiKey: false,
-                requiresEmail: false,
-                sessionId: cookieSessionId,
-                expiresAt: existingSession.expiresAt,
-                authenticatedEmail: normalizedEmail,
-                aglitAccess: existingSession.aglitAccess ?? referenceAccess,
-              });
-            }
-            return res.status(401).json({
-              error: 'invalid_code',
-              message:
-                error instanceof Error && error.message.trim().length > 0
-                  ? error.message
-                  : 'Invalid or expired verification code.',
-              authMode,
-              requiresEmail: true,
-            });
-          }
-
-          const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
-            agentId,
-            normalizedEmail,
-            {
-              aglitAccess: referenceAccess,
-            }
-          );
-          RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
-          return res.status(201).json({
-            authenticated: true,
-            authMode,
-            requiresApiKey: false,
-            requiresEmail: false,
-            sessionId,
-            expiresAt,
-            authenticatedEmail: normalizedEmail,
-            aglitAccess: referenceAccess,
-          });
-        };
-
-        if (isWorkspaceRequest && isLocalDevHost) {
-          const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
-          const localDevEmail =
-            allowedDomain && allowedDomain.trim().length > 0
-              ? `local-dev@${allowedDomain.trim().toLowerCase()}`
-              : 'local-dev@example.com';
-          const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
-            agentId,
-            localDevEmail,
-            {
-              aglitAccess: referenceAccess,
-            }
-          );
-          RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
-          return res.status(201).json({
-            authenticated: true,
-            authMode: 'email',
-            requiresApiKey: false,
-            requiresEmail: false,
-            sessionId,
-            expiresAt,
-            authenticatedEmail: localDevEmail,
-            aglitAccess: referenceAccess,
-          });
-        }
-
-        if (isWorkspaceRequest && !apiKey) {
-          authMode = 'email';
-          return runEmailAuthFlow();
-        }
-
-        if (authMode === 'email' && !apiKey) {
-          return runEmailAuthFlow();
-        }
-
-        if (!apiKey) {
-          if (configuredAuthMode === 'email') {
-            authMode = 'email';
-            return runEmailAuthFlow();
-          }
-          return res.status(400).json({
-            error: 'api_key_required',
-            message: 'API key is required',
-            authMode,
-            requiresApiKey: true,
-          });
-        }
-
-        const validation = await validatePublicRuntimeApiKey(agentId, apiKey, expectedReferenceId);
-        if (!validation.isValid) {
-          if (isWorkspaceRequest) {
-            return res.status(401).json({
-              authenticated: false,
-              authMode: 'email',
-              requiresApiKey: false,
-              requiresEmail: true,
-              ...(allowedEmailPatterns.length > 0 ? { allowedEmailPatterns } : {}),
-              ...(referenceAccess ? { aglitAccess: referenceAccess } : {}),
-            });
-          }
-          if (
-            requestedApiKey &&
-            (configuredAuthMode === 'email' || allowedEmailPatterns.length > 0)
-          ) {
-            console.warn(
-              '[PublicChat] Invalid API key in POST /chats/auth; falling back to email auth',
-              {
-                agentId,
-                configuredAuthMode,
-                allowedEmailPatternsCount: allowedEmailPatterns.length,
-                expectedReferenceId: expectedReferenceId ?? null,
-                requestApiKeyLength: requestedApiKey.length,
-              }
-            );
-            authMode = 'email';
-            return runEmailAuthFlow();
-          }
-          return res.status(401).json({
-            error: 'invalid_api_key',
-            message: 'Invalid API key',
-            authMode,
-            requiresApiKey: true,
-          });
-        }
-
-        const {
-          sessionId,
-          expiresAt,
-          keyHint,
-          cryptoEnabled: sessionCryptoEnabled,
-        } = remoteAccessService.createPublicChatSession(agentId, apiKey, {
-          cryptoEnabled,
-          aglitAccess: validation.aglitAccess ?? null,
-        });
-        RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
-
-        res.status(201).json({
-          authenticated: true,
-          authMode,
-          requiresApiKey: true,
-          expiresAt,
-          sessionId,
-          cryptoEnabled: sessionCryptoEnabled,
-          keyHint: sessionCryptoEnabled ? keyHint : undefined,
-          aglitAccess: validation.aglitAccess ?? null,
-        });
+        const body = req.body as PublicAuthRequestBody | undefined;
+        await createPublicRouteAuthSession(req, res, chatConfig, body);
       } catch (error) {
         console.error('❌ [PublicChat] Failed to create session:', error);
         res.status(500).json({
@@ -3013,31 +3008,14 @@ export function createRemoteAccessScopedChatRouters(
     remoteChatSecurity,
     withMetrics('GET /chats/auth', async (req, res) => {
       try {
-        try {
-          fs.appendFileSync(
-            '/tmp/aglit-audit-auth-entry.log',
-            `${JSON.stringify({
-              at: new Date().toISOString(),
-              route: 'GET /chats/auth',
-              query: req.query ?? null,
-              originalUrl: req.originalUrl ?? null,
-              baseUrl: req.baseUrl ?? null,
-            })}\n`
-          );
-        } catch {
-          // Ignore debug logging failures.
-        }
         const agentId = req.agentId!;
         const remoteAccessService = getRemoteAccessService();
         const { chatConfig } = await loadChatResourcesWithTimeout(agentId);
         const host = req.get('Host') ?? undefined;
-        const {
-          authMode: initialAuthMode,
-          allowedEmailPatterns,
-          referenceAccess,
-        } = await resolvePublicEmailAccess(req, chatConfig);
-        let authMode = initialAuthMode;
-        const configuredAuthMode = resolvePublicChatAuthMode(chatConfig);
+        const { allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
+          req,
+          chatConfig
+        );
         const maybeAttachRequestedSessionOwnerToken = async (
           payload: Record<string, unknown>,
           auth: PublicRouteAuthResult
@@ -3113,6 +3091,11 @@ export function createRemoteAccessScopedChatRouters(
             return;
           }
 
+          const session =
+            authResult.sessionId != null
+              ? validatePublicChatSessionForAuthRequest(req, agentId, authResult.sessionId)
+              : null;
+
           const payload = await maybeAttachRequestedSessionOwnerToken(
             {
               authenticated: true,
@@ -3120,338 +3103,24 @@ export function createRemoteAccessScopedChatRouters(
               requiresApiKey: authResult.authMode === 'api_key',
               requiresEmail: false,
               ...(authResult.sessionId ? { sessionId: authResult.sessionId } : {}),
+              ...(session?.expiresAt ? { expiresAt: session.expiresAt } : {}),
               ...(authResult.authenticatedEmail
                 ? { authenticatedEmail: authResult.authenticatedEmail }
                 : {}),
-              ...(authResult.apiKey ? { cryptoEnabled: false } : {}),
+              ...(authResult.authMode === 'api_key'
+                ? {
+                    cryptoEnabled: session?.cryptoEnabled === true,
+                    ...(session?.cryptoEnabled === true && session?.keyHint
+                      ? { keyHint: session.keyHint }
+                      : {}),
+                  }
+                : {}),
               aglitAccess: authResult.aglitAccess ?? referenceAccess ?? null,
             },
             authResult
           );
           return res.json(payload);
         }
-
-        const cookieSessionId = getPublicChatSessionIdFromRequest(req);
-
-        if (!cookieSessionId) {
-          const requestApiKey = readRequestApiKey(req);
-          if (requestApiKey) {
-            const validation = await validatePublicRuntimeApiKey(
-              agentId,
-              requestApiKey,
-              extractExpectedAglitReferenceId(req)
-            );
-            if (validation.isValid) {
-              const created = remoteAccessService.createPublicChatSession(agentId, requestApiKey, {
-                cryptoEnabled: false,
-                aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
-              });
-              RemoteAccessChatPageService.setPublicChatSessionCookie(res, created.sessionId, host);
-              const payload = await maybeAttachRequestedSessionOwnerToken(
-                {
-                  authenticated: true,
-                  authMode: 'api_key',
-                  requiresApiKey: true,
-                  expiresAt: created.expiresAt,
-                  sessionId: created.sessionId,
-                  cryptoEnabled: created.cryptoEnabled,
-                  keyHint: created.cryptoEnabled ? created.keyHint : undefined,
-                  aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
-                },
-                {
-                  authMode: 'api_key',
-                  apiKey: requestApiKey,
-                  authenticatedEmail: null,
-                  sessionId: created.sessionId,
-                  keyHint: created.keyHint,
-                  aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
-                }
-              );
-              return res.json(payload);
-            }
-
-            if (configuredAuthMode === 'email') {
-              authMode = 'email';
-            }
-          }
-
-          if (authMode === 'email') {
-            const trustedOAuthEmail = getTrustedOAuthEmail(req);
-            if (
-              trustedOAuthEmail &&
-              isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
-            ) {
-              const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
-                agentId,
-                trustedOAuthEmail,
-                {
-                  aglitAccess: referenceAccess,
-                }
-              );
-              RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
-              const payload = await maybeAttachRequestedSessionOwnerToken(
-                {
-                  authenticated: true,
-                  authMode,
-                  requiresApiKey: false,
-                  requiresEmail: false,
-                  expiresAt,
-                  sessionId,
-                  authenticatedEmail: trustedOAuthEmail,
-                  aglitAccess: referenceAccess,
-                },
-                {
-                  authMode,
-                  apiKey: null,
-                  authenticatedEmail: trustedOAuthEmail,
-                  sessionId,
-                  aglitAccess: referenceAccess,
-                }
-              );
-              return res.json(payload);
-            }
-
-            const restoredLoginSession = await tryRestorePublicEmailSessionFromLoginLink(
-              req,
-              res,
-              agentId,
-              host,
-              referenceAccess
-            );
-            if (restoredLoginSession) {
-              const payload = await maybeAttachRequestedSessionOwnerToken(
-                {
-                  authenticated: true,
-                  authMode,
-                  requiresApiKey: false,
-                  requiresEmail: false,
-                  expiresAt: restoredLoginSession.expiresAt,
-                  sessionId: restoredLoginSession.sessionId,
-                  authenticatedEmail: restoredLoginSession.authenticatedEmail,
-                  aglitAccess: referenceAccess,
-                },
-                {
-                  authMode,
-                  apiKey: null,
-                  authenticatedEmail: restoredLoginSession.authenticatedEmail,
-                  sessionId: restoredLoginSession.sessionId,
-                  aglitAccess: referenceAccess,
-                }
-              );
-              return res.json(payload);
-            }
-          }
-          return res.status(401).json({
-            authenticated: false,
-            authMode,
-            requiresApiKey: authMode === 'api_key',
-            requiresEmail: authMode === 'email',
-          });
-        }
-
-        const session = validatePublicChatSessionForAuthRequest(req, agentId, cookieSessionId);
-        if (!session) {
-          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-          if (authMode === 'email') {
-            const trustedOAuthEmail = getTrustedOAuthEmail(req);
-            if (
-              trustedOAuthEmail &&
-              isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)
-            ) {
-              const { sessionId, expiresAt } = remoteAccessService.createPublicChatEmailSession(
-                agentId,
-                trustedOAuthEmail,
-                {
-                  aglitAccess: referenceAccess,
-                }
-              );
-              RemoteAccessChatPageService.setPublicChatSessionCookie(res, sessionId, host);
-              const payload = await maybeAttachRequestedSessionOwnerToken(
-                {
-                  authenticated: true,
-                  authMode,
-                  requiresApiKey: false,
-                  requiresEmail: false,
-                  expiresAt,
-                  sessionId,
-                  authenticatedEmail: trustedOAuthEmail,
-                  aglitAccess: referenceAccess,
-                },
-                {
-                  authMode,
-                  apiKey: null,
-                  authenticatedEmail: trustedOAuthEmail,
-                  sessionId,
-                  aglitAccess: referenceAccess,
-                }
-              );
-              return res.json(payload);
-            }
-
-            const restoredLoginSession = await tryRestorePublicEmailSessionFromLoginLink(
-              req,
-              res,
-              agentId,
-              host,
-              referenceAccess
-            );
-            if (restoredLoginSession) {
-              const payload = await maybeAttachRequestedSessionOwnerToken(
-                {
-                  authenticated: true,
-                  authMode,
-                  requiresApiKey: false,
-                  requiresEmail: false,
-                  expiresAt: restoredLoginSession.expiresAt,
-                  sessionId: restoredLoginSession.sessionId,
-                  authenticatedEmail: restoredLoginSession.authenticatedEmail,
-                  aglitAccess: referenceAccess,
-                },
-                {
-                  authMode,
-                  apiKey: null,
-                  authenticatedEmail: restoredLoginSession.authenticatedEmail,
-                  sessionId: restoredLoginSession.sessionId,
-                  aglitAccess: referenceAccess,
-                }
-              );
-              return res.json(payload);
-            }
-          }
-          return res.status(401).json({
-            authenticated: false,
-            authMode,
-            requiresApiKey: authMode === 'api_key',
-            requiresEmail: authMode === 'email',
-          });
-        }
-
-        if (session.authMode === 'api_key' && session.apiKey) {
-          const expectedReferenceId =
-            extractExpectedAglitReferenceId(req) ??
-            (session.aglitAccess?.workspaceId ? session.aglitAccess.workspaceId : undefined);
-          const validation = await validatePublicRuntimeApiKey(
-            session.agentId,
-            session.apiKey,
-            expectedReferenceId
-          );
-          if (!validation.isValid) {
-            remoteAccessService.revokePublicChatSession(session.agentId, cookieSessionId);
-            RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-            return res.status(401).json({
-              authenticated: false,
-              authMode,
-              requiresApiKey: authMode === 'api_key',
-              requiresEmail: authMode === 'email',
-            });
-          }
-
-          RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
-          const payload = await maybeAttachRequestedSessionOwnerToken(
-            {
-              authenticated: true,
-              authMode: 'api_key',
-              requiresApiKey: true,
-              expiresAt: session.expiresAt,
-              sessionId: cookieSessionId,
-              cryptoEnabled: session.cryptoEnabled,
-              keyHint: session.cryptoEnabled ? session.keyHint : undefined,
-              aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
-            },
-            {
-              authMode: 'api_key',
-              apiKey: session.apiKey,
-              authenticatedEmail: null,
-              sessionId: cookieSessionId,
-              keyHint: session.keyHint,
-              aglitAccess: validation.aglitAccess ?? referenceAccess ?? null,
-            }
-          );
-          return res.json(payload);
-        }
-
-        if (authMode === 'email') {
-          const sessionEmail = session.authenticatedEmail ?? null;
-          if (
-            !sessionEmail ||
-            session.authMode !== 'email' ||
-            !isAllowedEmailForPatterns(sessionEmail, allowedEmailPatterns)
-          ) {
-            const restoredLoginSession = await tryRestorePublicEmailSessionFromLoginLink(
-              req,
-              res,
-              agentId,
-              host,
-              referenceAccess
-            );
-            if (restoredLoginSession) {
-              const payload = await maybeAttachRequestedSessionOwnerToken(
-                {
-                  authenticated: true,
-                  authMode,
-                  requiresApiKey: false,
-                  requiresEmail: false,
-                  expiresAt: restoredLoginSession.expiresAt,
-                  sessionId: restoredLoginSession.sessionId,
-                  authenticatedEmail: restoredLoginSession.authenticatedEmail,
-                  aglitAccess: referenceAccess,
-                },
-                {
-                  authMode,
-                  apiKey: null,
-                  authenticatedEmail: restoredLoginSession.authenticatedEmail,
-                  sessionId: restoredLoginSession.sessionId,
-                  aglitAccess: referenceAccess,
-                }
-              );
-              return res.json(payload);
-            }
-
-            console.warn('[PublicChat] Email session invalid during auth validation', {
-              agentId: session.agentId,
-              sessionIdPreview: cookieSessionId.slice(0, 12),
-              sessionAuthMode: session.authMode,
-              sessionEmail,
-              allowedEmailPatterns,
-              workspaceId: session.aglitAccess?.workspaceId ?? referenceAccess?.workspaceId ?? null,
-            });
-            remoteAccessService.revokePublicChatSession(session.agentId, cookieSessionId);
-            RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-            return res.status(401).json({
-              authenticated: false,
-              authMode,
-              requiresEmail: true,
-            });
-          }
-
-          RemoteAccessChatPageService.setPublicChatSessionCookie(res, cookieSessionId, host);
-          const payload = await maybeAttachRequestedSessionOwnerToken(
-            {
-              authenticated: true,
-              authMode,
-              requiresApiKey: false,
-              requiresEmail: false,
-              expiresAt: session.expiresAt,
-              sessionId: cookieSessionId,
-              authenticatedEmail: sessionEmail,
-              aglitAccess: session.aglitAccess ?? referenceAccess ?? null,
-            },
-            {
-              authMode,
-              apiKey: null,
-              authenticatedEmail: sessionEmail,
-              sessionId: cookieSessionId,
-              aglitAccess: session.aglitAccess ?? referenceAccess ?? null,
-            }
-          );
-          return res.json(payload);
-        }
-        return res.status(401).json({
-          authenticated: false,
-          authMode,
-          requiresApiKey: authMode === 'api_key',
-          requiresEmail: authMode !== 'api_key',
-        });
       } catch (error) {
         console.error('❌ [PublicChat] Failed to validate session:', error);
         res.status(500).json({
@@ -3472,51 +3141,10 @@ export function createRemoteAccessScopedChatRouters(
       try {
         const agentId = req.agentId!;
         const agent = req.agent!;
-        const host = req.get('Host') ?? undefined;
         const { chatConfig, fullAgentConfig } =
           await RemoteAccessChatPageService.loadChatResources(agentId);
-        const { authMode, allowedEmailPatterns, referenceAccess } = await resolvePublicEmailAccess(
-          req,
-          chatConfig
-        );
-        const { apiKey, sessionId } = await resolveSessionApiKey(req, res);
-        const session = sessionId
-          ? getRemoteAccessService().validatePublicChatSession(agentId, sessionId)
-          : null;
-        let aglitAccess: AglitReferenceAccess | null = referenceAccess;
-
-        if (authMode === 'api_key' && apiKey) {
-          const validation = await validatePublicRuntimeApiKey(
-            agentId,
-            apiKey,
-            extractExpectedAglitReferenceId(req)
-          );
-          if (!validation.isValid) {
-            const remoteAccessService = getRemoteAccessService();
-            if (sessionId) {
-              remoteAccessService.revokePublicChatSession(agentId, sessionId);
-            }
-            RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-            return res.status(401).json({
-              error: 'Unauthorized',
-              message: 'Invalid API key',
-            });
-          }
-          aglitAccess = validation.aglitAccess ?? referenceAccess ?? null;
-        } else if (authMode === 'api_key' && !apiKey) {
-          console.log('🔐 [PublicChat] No API key provided; page will render login prompt.');
-        } else if (
-          authMode === 'email' &&
-          session &&
-          (session.authMode !== 'email' ||
-            !session.authenticatedEmail ||
-            !isAllowedEmailForPatterns(session.authenticatedEmail, allowedEmailPatterns))
-        ) {
-          if (sessionId) {
-            getRemoteAccessService().revokePublicChatSession(agentId, sessionId);
-          }
-          RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
-        }
+        const authState = await resolvePublicRouteAuthState(req, res, chatConfig);
+        const aglitAccess = authState.aglitAccess ?? null;
 
         // Note: We intentionally do NOT set activeSessionId here.
         // The sessionId from resolveSessionApiKey is the AUTH session ID (cookie-based),
@@ -4139,7 +3767,9 @@ export function createRemoteAccessScopedChatRouters(
           ? cookieSessionIdRaw.trim()
           : null;
       const requestedSessionAgentId =
-        typeof req.agentId === 'string' && req.agentId.trim().length > 0 ? req.agentId.trim() : null;
+        typeof req.agentId === 'string' && req.agentId.trim().length > 0
+          ? req.agentId.trim()
+          : null;
       const resolvedSessionAgentId = isWorkspaceRequest
         ? requestedSessionAgentId
         : resolveScopedPublicSessionAgentId(requestedSessionAgentId, sessionId);
@@ -6079,6 +5709,93 @@ export function createRemoteAccessScopedChatRouters(
     })
   );
 
+  apiRouter.get(
+    '/terminal/sessions/:windowId/stream',
+    remoteChatSecurity,
+    scopedPublicChatCryptoMiddleware,
+    withMetrics('GET /terminal/sessions/:windowId/stream', async (req, res) => {
+      const windowId = typeof req.params?.windowId === 'string' ? req.params.windowId.trim() : '';
+      const conversationSessionId =
+        typeof req.query?.sessionId === 'string' ? req.query.sessionId.trim() : '';
+
+      if (!windowId) {
+        return res.status(400).json({ success: false, error: 'windowId is required' });
+      }
+
+      if (
+        conversationSessionId &&
+        !shouldValidateSessionOwnerForRequest(req, res, conversationSessionId)
+      ) {
+        return;
+      }
+
+      const query = new URLSearchParams();
+      if (conversationSessionId) {
+        query.set('sessionId', conversationSessionId);
+      }
+      const targetUrl = `${getMainServerUrl()}/terminal/sessions/${encodeURIComponent(windowId)}/stream${
+        query.size > 0 ? `?${query.toString()}` : ''
+      }`;
+
+      try {
+        const response = await fetch(targetUrl, {
+          method: 'GET',
+          headers: buildMainServerProxyHeaders(req, {
+            Accept: 'text/event-stream',
+          }),
+        });
+
+        if (!response.ok) {
+          const contentType = response.headers.get('content-type') ?? '';
+          const payload = contentType.includes('application/json')
+            ? await response.json().catch(() => ({}))
+            : { error: await response.text().catch(() => response.statusText) };
+          return res.status(response.status).json(payload);
+        }
+
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          return res.status(502).json({ success: false, error: 'No response body' });
+        }
+
+        const decoder = new TextDecoder();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              res.end();
+              break;
+            }
+            if (value) {
+              res.write(decoder.decode(value, { stream: true }));
+            }
+          }
+        } catch (error) {
+          console.warn('[PublicChat] Terminal SSE proxy stream failed:', error);
+          res.end();
+        } finally {
+          try {
+            await reader.cancel();
+          } catch {
+            // Ignore cancellation errors during shutdown.
+          }
+        }
+      } catch (error) {
+        console.error('[PublicChat] Failed to proxy terminal SSE stream:', error);
+        return res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to proxy terminal SSE stream',
+        });
+      }
+    })
+  );
+
   addRemoteDesktopWebRtcRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
     cryptoMiddleware: scopedPublicChatCryptoMiddleware,
@@ -6107,4 +5824,8 @@ export function createRemoteAccessScopedChatRouters(
   });
 
   return { staticRouter, apiRouter };
+}
+
+export function createRemoteAccessChatRouters(): RemoteAccessPublicChatRouters {
+  return createRemoteAccessScopedChatRouters({ scope: 'workspace' });
 }

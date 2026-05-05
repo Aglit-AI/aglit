@@ -3021,8 +3021,8 @@ export class SystemToolsProvider {
 
               // Support relative and proxied variants, e.g.
               // /session-assets/{agentId}/{sessionId}/{...}
-              // /remote-access/user/api/session-assets/{agentId}/{sessionId}/{...}
-              // https://<host>/remote-access/user/session-assets/{agentId}/{sessionId}/{...}
+              // /remote-access/api/session-assets/{agentId}/{sessionId}/{...}
+              // https://<host>/remote-access/session-assets/{agentId}/{sessionId}/{...}
               const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
               const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
               const directSessionAssetPath = parseSessionAssetsSegment(withoutQuery);

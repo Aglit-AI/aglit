@@ -102,7 +102,7 @@ export function useActiveSessionsStream(
         params.set('agentId', agentId.trim());
       }
       const query = params.toString();
-      const pathWithQuery = `/remote-access/user/api/chats/active${query ? `?${query}` : ''}`;
+      const pathWithQuery = `/remote-access/api/chats/active${query ? `?${query}` : ''}`;
       const url = `${baseUrl}${pathWithQuery}`;
       const remoteSessionId = getRemoteSessionId();
       const remoteSessionToken = getRemoteSessionToken();

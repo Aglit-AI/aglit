@@ -41,12 +41,15 @@ export function MobileNavigationDrawerPanel(props: any) {
     chatPreviewImageBySessionId,
     handleChatListEndReached,
     handleSelectMainSection,
+    onOpenComputer,
+    onOpenTerminal,
     searchQuery,
     handleSearchChange,
     clearSearch,
     isSearching,
     isLoadingMoreChats,
     activeRemoteDeviceShared,
+    remoteControlsDisabled,
     resolveConversationPreviewFramePath,
     previewDebug,
     openConversationChat,
@@ -74,6 +77,8 @@ export function MobileNavigationDrawerPanel(props: any) {
       onEndReached={handleChatListEndReached}
       selectedMainSection={selectedMainSection}
       onSelectMainSection={handleSelectMainSection}
+      onOpenComputer={onOpenComputer}
+      onOpenTerminal={onOpenTerminal}
       t={t}
       searchQuery={searchQuery}
       onSearchChange={handleSearchChange}
@@ -81,6 +86,7 @@ export function MobileNavigationDrawerPanel(props: any) {
       isSearching={isSearching}
       isLoadingMoreChats={isLoadingMoreChats}
       activeRemoteDeviceShared={activeRemoteDeviceShared}
+      remoteControlsDisabled={remoteControlsDisabled}
       activeSessions={activeSessions}
       resolveConversationPreviewFramePath={resolveConversationPreviewFramePath}
       resolveConversationPreviewParts={resolveConversationPreviewParts}

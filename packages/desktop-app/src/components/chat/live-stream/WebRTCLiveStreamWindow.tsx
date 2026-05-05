@@ -293,7 +293,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handlePointerLeave,
     handlePointerMove,
     handlePointerUp,
+    handlePlatformShortcut,
     handleReturnKeySubmit,
+    handleSearchShortcut,
+    handleSensitiveTypeSubmit,
     handleTouchCancel,
     handleTouchEnd,
     handleTouchMove,
@@ -306,8 +309,14 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     localCursorOverlay,
     modifierPanelRows,
     pendingModifier,
+    pointerMode,
+    sensitiveTypeInput,
+    setPointerMode,
+    setShowSensitiveTypePanel,
+    setSensitiveTypeInput,
     setShowTypePanel,
     setTypeInput,
+    showSensitiveTypePanel,
     showTypePanel,
     typeInput,
     typeInputRef,
@@ -322,6 +331,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     hasInteractionContext,
     isPreview,
     isInteractive: isRtcInteractive,
+    remotePlatform: event.desktopPlatform ?? null,
     sessionId,
     streamType,
     webRtcInputReliableChannelRef,
@@ -546,23 +556,32 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const keyboardActionControl = (
     <WebRtcLiveStreamHeaderControls
       handleFixedKey={handleFixedKey}
+      handlePlatformShortcut={handlePlatformShortcut}
       handleReturnKeySubmit={handleReturnKeySubmit}
+      handleSearchShortcut={handleSearchShortcut}
+      handleSensitiveTypeSubmit={handleSensitiveTypeSubmit}
       handleTypeSubmit={handleTypeSubmit}
       isInteractive={isRtcInteractive}
       isPreview={isPreview}
       modifierPanelRows={modifierPanelRows}
       pendingModifier={pendingModifier}
       pendingModifierLabel={pendingModifierLabel}
+      pointerMode={pointerMode}
       sendPreviewLabel={sendPreviewLabel}
+      sensitiveTypeInput={sensitiveTypeInput}
+      setPointerMode={setPointerMode}
+      setShowSensitiveTypePanel={setShowSensitiveTypePanel}
+      setSensitiveTypeInput={setSensitiveTypeInput}
       setShowTypePanel={setShowTypePanel}
       setTypeInput={setTypeInput}
+      showSensitiveTypePanel={showSensitiveTypePanel}
       showTypePanel={showTypePanel}
       typeInput={typeInput}
       typeInputRef={typeInputRef}
     />
   );
 
-  const headerRightContent = <div className="hidden">{keyboardActionControl}</div>;
+  const headerRightContent = keyboardActionControl;
 
   const containerClasses = isPreview
     ? `stream-window-shell ${

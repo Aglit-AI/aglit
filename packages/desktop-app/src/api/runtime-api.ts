@@ -57,7 +57,6 @@
 
 import {
   Chat,
-  REMOTE_ACCESS_PREFIXES,
   RuntimeApiEndpoint,
   type GetAgentOutput,
   type RuntimeApiEndpointType,
@@ -164,6 +163,7 @@ import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteSessionToken,
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
@@ -387,7 +387,7 @@ const detectContext = (): ChatContext => {
   if (pathname.startsWith('/chats') || pathname.startsWith('/devices/')) {
     return 'remote';
   }
-  if (pathname === '/remote-access/user' || pathname.startsWith('/remote-access/user/')) {
+  if (pathname === '/remote-access' || pathname.startsWith('/remote-access/')) {
     return 'remote';
   }
 
@@ -472,7 +472,7 @@ const prefixPathForContext = (context: ChatContext, path: string): string => {
     return normalizedPath;
   }
 
-  const prefix = getRemoteRuntime().apiBasePath ?? REMOTE_ACCESS_PREFIXES.remote;
+  const prefix = getRemoteRuntime().apiBasePath ?? REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
 
   return `${prefix}${normalizedPath}`;
 };
@@ -535,8 +535,7 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
 
   // Check if baseUrl already contains a remote access prefix
   // This happens when __API_BASE_URL__ is set with the full path (e.g., from proxy worker)
-  const baseUrlHasRemotePrefix =
-    baseUrl.includes('/remote-access/user/api') || baseUrl.includes(REMOTE_ACCESS_PREFIXES.remote);
+  const baseUrlHasRemotePrefix = baseUrl.includes(REMOTE_WORKSPACE_RUNTIME_API_PREFIX);
 
   // If base URL already has the prefix, don't add it again
   if (baseUrlHasRemotePrefix) {
@@ -665,7 +664,7 @@ const isPublicAuthPath = (path: string): boolean => {
   return (
     normalizedPath === '/chats/auth' ||
     normalizedPath.endsWith('/chats/auth') ||
-    normalizedPath === `${REMOTE_ACCESS_PREFIXES.remote}/chats/auth`
+    normalizedPath === `${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/chats/auth`
   );
 };
 
@@ -776,7 +775,7 @@ const buildScopedPublicAuthUrl = (requestPath?: string, sessionId?: string | nul
   }
 
   const authUrlBase = isWorkspaceScoped
-    ? buildUrlForContext('remote', `${REMOTE_ACCESS_PREFIXES.remote}/chats/auth`)
+    ? buildUrlForContext('remote', `${getScopedRemoteApiPrefix()}/chats/auth`)
     : buildUrlForContext('remote', '/chats/auth');
   try {
     const parsed = new URL(
@@ -1417,8 +1416,10 @@ const makeRequest = async <T>(
     if (
       typeof window !== 'undefined' &&
       isWorkspaceScopedPublicRemote() &&
-      (path.includes('/remote-access/api/chats/auth') ||
-        /\/remote-access\/api\/chats\/[^/?#]+/.test(path))
+      (path.includes(`${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/chats/auth`) ||
+        new RegExp(
+          `${REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\//g, '\\/')}/chats/[^/?#]+`
+        ).test(path))
     ) {
       console.warn('[RuntimeAPI] Workspace-scoped remote request failed', {
         method,
@@ -1689,7 +1690,7 @@ export class RuntimeAPI {
     const isWorkspaceScopedRemoteRoute =
       this.context === 'remote' && isWorkspaceScopedPublicRemote();
     const basePath = shouldUseScopedRemoteRouter
-      ? `${REMOTE_ACCESS_PREFIXES.remote}${routePath}`
+      ? `${getScopedRemoteApiPrefix()}${routePath}`
       : routePath;
     const queryParams = new URLSearchParams();
 
@@ -1879,7 +1880,7 @@ export class RuntimeAPI {
       (this.isSharedRemoteContext() ||
         (shouldUseLocalDesktopApiForRemoteRuntime() && isWorkspaceScopedPublicRemote()));
     const path = shouldUseScopedRemoteRouter
-      ? `${REMOTE_ACCESS_PREFIXES.remote}${routePath}`
+      ? `${getScopedRemoteApiPrefix()}${routePath}`
       : routePath;
     const response = await makeRequest<GetAgentOutput>(this.context, 'GET', path);
     return (response?.agent as ApiAgent | undefined) ?? null;
@@ -1899,7 +1900,7 @@ export class RuntimeAPI {
       (this.isSharedRemoteContext() ||
         (shouldUseLocalDesktopApiForRemoteRuntime() && isWorkspaceScopedPublicRemote()));
     const path = shouldUseScopedRemoteRouter
-      ? `${REMOTE_ACCESS_PREFIXES.remote}${routePath}`
+      ? `${getScopedRemoteApiPrefix()}${routePath}`
       : routePath;
     return makeRequest<GetAgentChatConfigResponse>(this.context, 'GET', path);
   }
@@ -2042,7 +2043,7 @@ export class RuntimeAPI {
         this.isSharedRemoteContext() ||
         (shouldUseLocalDesktopApiForRemoteRuntime() && isWorkspaceScopedPublicRemote()));
     const basePath = shouldUseScopedRemoteRouter
-      ? `${REMOTE_ACCESS_PREFIXES.remote}${routePath}`
+      ? `${getScopedRemoteApiPrefix()}${routePath}`
       : routePath;
     const path = forceWorkspaceScopedRemoteAuth ? basePath : this.appendAgentIdParam(basePath);
     const pathWithSession = (() => {
@@ -2539,7 +2540,7 @@ export class RuntimeAPI {
     const path = withScopedRemoteWorkspaceContext(
       shouldUseScopedRemoteRouter
         ? this.appendAgentIdParam(
-            `${REMOTE_ACCESS_PREFIXES.remote}/tools/execute`,
+            `${getScopedRemoteApiPrefix()}/tools/execute`,
             isWorkspaceScopedPublicRemote() ? PUBLIC_REMOTE_AGENT_OVERRIDE_ID : resolvedAgentId
           )
         : `/agents/${encodeURIComponent(resolvedAgentId)}/tools/execute`
@@ -2910,3 +2911,5 @@ export { getRemoteUserAuthHeaders, getPublicRuntimeApiKey } from '../config/api'
 
 // Re-export context detection utilities
 export { detectContext, getAgentIdFromWindow };
+const getScopedRemoteApiPrefix = (): string =>
+  getRemoteRuntime().apiBasePath ?? REMOTE_WORKSPACE_RUNTIME_API_PREFIX;

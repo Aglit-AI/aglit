@@ -1,5 +1,9 @@
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
-import { getDesktopLocalPackageResourceUrl, getScopedPackageResourceUrl } from '@/config/api';
+import {
+  getDesktopLocalPackageResourceUrl,
+  getScopedPackageResourceUrl,
+  resolveWorkspaceBrandingUrl,
+} from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
@@ -131,13 +135,11 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
     rawLogo.startsWith('./') ||
     rawLogo.startsWith('../')
   ) {
-    return rawLogo;
+    return rawLogo.startsWith('/') ? resolveWorkspaceBrandingUrl(rawLogo, workspaceId) : rawLogo;
   }
-  const runtime = getRemoteRuntime();
-  if (runtime.enabled && !runtime.workspaceId) {
-    return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
-  }
-  return getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId);
+  return getRemoteRuntime().enabled
+    ? getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId)
+    : getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
 };
 
 const DefaultWorkspaceIcon = ({ className }: { className: string }) => (

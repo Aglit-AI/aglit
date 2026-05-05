@@ -371,6 +371,8 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#039;');
 }
 
+applyRemoteChatRoutes(app);
+
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.route('/', userManagementApp);
@@ -499,8 +501,6 @@ app.post('/api/demo-requests', async c => {
     201
   );
 });
-
-applyRemoteChatRoutes(app);
 
 // Apple Sign In callback handler
 // Apple uses response_mode=form_post, so this receives a POST with form data

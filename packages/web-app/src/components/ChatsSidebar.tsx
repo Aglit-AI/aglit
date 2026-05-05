@@ -75,7 +75,7 @@ const resolveRemotePreviewFrameSrc = (value: string | null | undefined): string 
     return trimmed;
   }
   if (trimmed.startsWith('/session-assets/')) {
-    return `/remote-access/user/api${trimmed}`;
+    return `/remote-access/api${trimmed}`;
   }
   return trimmed;
 };
@@ -164,7 +164,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           success?: boolean;
           conversations?: components['schemas']['RemoteConversationSummary'][];
           totalCount?: number;
-        }>(`/remote-access/user/api/chats?limit=${effectiveLimit}`, { method: 'GET' });
+        }>(`/remote-access/api/chats?limit=${effectiveLimit}`, { method: 'GET' });
 
         if (data.success === false) {
           if (!incremental) {
@@ -257,7 +257,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
     setIsSearching(true);
     try {
       const data = await fetchRemoteSessionJson<{ success?: boolean; results?: SearchResult[] }>(
-        `/remote-access/user/api/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+        `/remote-access/api/chats/search?q=${encodeURIComponent(query)}&limit=20`,
         { method: 'GET' }
       );
       if (data.success && Array.isArray(data.results)) {
@@ -644,11 +644,14 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                     <div className="mb-3 overflow-hidden rounded-lg border border-blue-400/15 bg-black/30">
                       <img
                         src={resolvePreviewFrameSrc(conversation.id) ?? undefined}
-                        alt={stripPastedTags(conversation.title || '') || t('webApp.sidebar.untitled')}
+                        alt={
+                          stripPastedTags(conversation.title || '') || t('webApp.sidebar.untitled')
+                        }
                         className="h-28 w-full object-cover object-center"
                         loading="lazy"
                         onError={event => {
-                          const failedSrc = event.currentTarget.currentSrc || event.currentTarget.src;
+                          const failedSrc =
+                            event.currentTarget.currentSrc || event.currentTarget.src;
                           if (!failedSrc) {
                             return;
                           }

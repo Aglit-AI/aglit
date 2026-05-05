@@ -1,5 +1,5 @@
 import { typedApi } from '@/api/desktop-api';
-import { getDesktopLocalPackageResourceUrl, getRemoteDeviceId } from '@/config/api';
+import { getRemoteDeviceId } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useWorkspaceAccessStore } from '@/stores/workspaceAccessStore';
 import { useEffect, useMemo, useState } from 'react';
@@ -44,17 +44,6 @@ const EMPTY_RESOURCES: WorkspaceReferenceResources = {
 
 const workspaceResourcesCache = new Map<string, WorkspaceReferenceResources>();
 const workspaceResourcesInflight = new Map<string, Promise<WorkspaceReferenceResources>>();
-
-const shouldUseLocalDevWorkspaceResources = (remoteRuntimeEnabled: boolean) => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const hostname = (window.location.hostname || '').trim().toLowerCase();
-  return (
-    remoteRuntimeEnabled &&
-    (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost'))
-  );
-};
 
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -125,27 +114,20 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const bootstrapResources = useMemo(
     () =>
-      remoteRuntime.enabled && remoteRuntime.authReady
-        ? EMPTY_RESOURCES
-        : normalizedWorkspaceId &&
-            activeAccess?.workspaceId?.trim() === normalizedWorkspaceId &&
-            activeAccess?.bootstrapResources
-          ? normalizeResources(
-              activeAccess.bootstrapResources as Partial<WorkspaceReferenceResources> | undefined
-            )
-          : EMPTY_RESOURCES,
-    [
-      activeAccess?.bootstrapResources,
-      activeAccess?.workspaceId,
-      normalizedWorkspaceId,
-      remoteRuntime.authReady,
-      remoteRuntime.enabled,
-    ]
+      normalizedWorkspaceId &&
+      activeAccess?.workspaceId?.trim() === normalizedWorkspaceId &&
+      activeAccess?.bootstrapResources
+        ? normalizeResources(
+            activeAccess.bootstrapResources as Partial<WorkspaceReferenceResources> | undefined
+          )
+        : EMPTY_RESOURCES,
+    [activeAccess?.bootstrapResources, activeAccess?.workspaceId, normalizedWorkspaceId]
   );
   const shouldApplyScopeFilters = getRemoteRuntime().enabled;
-  const shouldUseLocalDevFetch = shouldUseLocalDevWorkspaceResources(remoteRuntime.enabled);
   const shouldUseBootstrapOnly =
-    remoteRuntime.enabled && !remoteRuntime.authReady && !shouldUseLocalDevFetch;
+    remoteRuntime.enabled &&
+    normalizedWorkspaceId !== null &&
+    activeAccess?.workspaceId?.trim() === normalizedWorkspaceId;
   const accessActivationToken =
     shouldApplyScopeFilters && typeof activeAccess?.activatedAt === 'number'
       ? String(activeAccess.activatedAt)
@@ -221,38 +203,16 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     const queryString = searchParams.toString();
     const loadPromise =
       existingInflight ??
-      (shouldUseLocalDevFetch
-        ? fetch(
-            getDesktopLocalPackageResourceUrl(
-              buildWorkspaceReferenceResourcesPath(
-                normalizedWorkspaceId,
-                queryString
-                  ? (Object.fromEntries(searchParams.entries()) as Record<string, string>)
-                  : {}
-              )
-            ),
-            {
-              credentials: 'include',
-              headers: {
-                Accept: 'application/json',
-              },
-            }
-          ).then(async response => {
-            if (!response.ok) {
-              return null;
-            }
-            return (await response.json()) as ReferenceResourcesResponse | null;
-          })
-        : typedApi.call<ReferenceResourcesResponse>({
-            method: 'GET',
-            path: buildWorkspaceReferenceResourcesPath(
-              normalizedWorkspaceId,
-              queryString
-                ? (Object.fromEntries(searchParams.entries()) as Record<string, string>)
-                : {}
-            ),
-          })
-      )
+      typedApi
+        .call<ReferenceResourcesResponse>({
+          method: 'GET',
+          path: buildWorkspaceReferenceResourcesPath(
+            normalizedWorkspaceId,
+            queryString
+              ? (Object.fromEntries(searchParams.entries()) as Record<string, string>)
+              : {}
+          ),
+        })
         .then(result => {
           const response = (result ?? null) as ReferenceResourcesResponse | null;
           if (!response?.success) {

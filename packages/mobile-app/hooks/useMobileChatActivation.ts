@@ -5,27 +5,36 @@ import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-sto
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 
 const buildChatTargetCacheKey = (
-  target:
-    | {
-        agentId: string;
-        sessionId?: string;
-        context?: string | null;
-        examplePhraseFilter?: string | string[] | null;
-        mode?: string | null;
-      }
-    | null,
-  deviceId: string | null
+  target: {
+    agentId: string;
+    sessionId?: string;
+    context?: string | null;
+    examplePhraseFilter?: string | string[] | null;
+    mode?: string | null;
+    surface?: 'chat' | 'computer' | 'terminal';
+    deviceId?: string | null;
+    urlPath?: string | null;
+  } | null,
+  activeDeviceId: string | null
 ): string | null => {
   if (!target) {
     return null;
   }
+  const resolvedDeviceId =
+    typeof target.deviceId === 'string' && target.deviceId.trim().length > 0
+      ? target.deviceId.trim()
+      : typeof activeDeviceId === 'string' && activeDeviceId.trim().length > 0
+        ? activeDeviceId.trim()
+        : null;
   return JSON.stringify({
     agentId: target.agentId,
     sessionId: target.sessionId ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
-    deviceId: typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null,
+    surface: target.surface ?? 'chat',
+    deviceId: resolvedDeviceId,
+    urlPath: target.urlPath ?? null,
   });
 };
 

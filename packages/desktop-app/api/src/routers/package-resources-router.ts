@@ -53,7 +53,6 @@ const HTTP_URL_PATTERN = /^https?:\/\//i;
 const UNSAFE_URL_SCHEME_PATTERN = /^(?:data|javascript|vbscript|file):/i;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
-const COMPANY_DOMAIN_PATTERN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i;
 const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
   'agents',
   'tasks',
@@ -337,7 +336,7 @@ const normalizePrimaryAssistantExamplePhrases = (value: unknown): string[] => {
 
 const normalizeRemoteAccessAllowedEmailPatterns = (
   value: unknown,
-  companyId?: string
+  _companyId?: string
 ): string[] => {
   const unique = new Set<string>();
   if (Array.isArray(value)) {
@@ -356,16 +355,6 @@ const normalizeRemoteAccessAllowedEmailPatterns = (
         continue;
       }
       unique.add(normalized);
-    }
-  }
-
-  if (unique.size === 0) {
-    const normalizedCompanyId =
-      typeof companyId === 'string' && companyId.trim().length > 0
-        ? companyId.trim().toLowerCase()
-        : '';
-    if (COMPANY_DOMAIN_PATTERN_RE.test(normalizedCompanyId)) {
-      unique.add(`*@${normalizedCompanyId}`);
     }
   }
 
@@ -2146,6 +2135,15 @@ function firstNonEmptyString(...values: unknown[]): string | undefined {
     const normalized = toOptionalTrimmedString(value);
     if (normalized) {
       return normalized;
+    }
+  }
+  return undefined;
+}
+
+function firstDefinedValue<T>(...values: Array<T | undefined>): T | undefined {
+  for (const value of values) {
+    if (value !== undefined) {
+      return value;
     }
   }
   return undefined;
@@ -4118,8 +4116,10 @@ async function listReferences(
         teamName: firstNonEmptyString(context.manifest.teamName, record.teamName),
         companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, record.companyLogoUrl),
         remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-          context.manifest.remoteAccessAllowedEmailPatterns ||
-            record.remoteAccessAllowedEmailPatterns,
+          firstDefinedValue(
+            context.manifest.remoteAccessAllowedEmailPatterns,
+            record.remoteAccessAllowedEmailPatterns
+          ),
           context.manifest.companyId
         ),
         primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
@@ -4535,8 +4535,10 @@ async function buildReferenceRecordFromContext(
     teamName: firstNonEmptyString(context.manifest.teamName, existing?.teamName),
     companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, existing?.companyLogoUrl),
     remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-      context.manifest.remoteAccessAllowedEmailPatterns ||
-        existing?.remoteAccessAllowedEmailPatterns,
+      firstDefinedValue(
+        context.manifest.remoteAccessAllowedEmailPatterns,
+        existing?.remoteAccessAllowedEmailPatterns
+      ),
       context.manifest.companyId
     ),
     primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
@@ -4692,8 +4694,10 @@ async function refreshReference(
       teamName: firstNonEmptyString(context.manifest.teamName, record.teamName),
       companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, record.companyLogoUrl),
       remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
-        context.manifest.remoteAccessAllowedEmailPatterns ||
-          record.remoteAccessAllowedEmailPatterns,
+        firstDefinedValue(
+          context.manifest.remoteAccessAllowedEmailPatterns,
+          record.remoteAccessAllowedEmailPatterns
+        ),
         context.manifest.companyId
       ),
       primaryAssistantAgentId: scopeReferencePrimaryAssistantAgentId(
@@ -4807,6 +4811,10 @@ function resolveScopedNames(payload: ScopedReferencePayload): {
   const organizationName = toOptionalTrimmedString(metadata.organizationName);
   const teamName = toOptionalTrimmedString(metadata.teamName);
   const companyLogoUrl = toOptionalTrimmedString(metadata.companyLogoUrl);
+  const hasExplicitRemoteAccessAllowedEmailPatterns = Object.prototype.hasOwnProperty.call(
+    metadata,
+    'remoteAccessAllowedEmailPatterns'
+  );
   const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
     metadata.remoteAccessAllowedEmailPatterns,
     companyId
@@ -4820,7 +4828,7 @@ function resolveScopedNames(payload: ScopedReferencePayload): {
     ...(organizationName ? { organizationName } : {}),
     ...(teamName ? { teamName } : {}),
     ...(companyLogoUrl ? { companyLogoUrl } : {}),
-    ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
+    ...(hasExplicitRemoteAccessAllowedEmailPatterns ? { remoteAccessAllowedEmailPatterns } : {}),
   };
 }
 
@@ -4912,9 +4920,11 @@ async function buildServerReferenceRecord(
     scopedNames.companyLogoUrl ||
     (companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_LOGO_URL : existing?.companyLogoUrl);
   const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
-    scopedNames.remoteAccessAllowedEmailPatterns ||
-      resolvedContext?.manifest.remoteAccessAllowedEmailPatterns ||
-      existing?.remoteAccessAllowedEmailPatterns,
+    firstDefinedValue(
+      scopedNames.remoteAccessAllowedEmailPatterns,
+      resolvedContext?.manifest.remoteAccessAllowedEmailPatterns,
+      existing?.remoteAccessAllowedEmailPatterns
+    ),
     companyId
   );
 

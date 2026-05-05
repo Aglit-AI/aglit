@@ -1,5 +1,7 @@
-import { Platform, View } from 'react-native';
+import { Platform, Text, TouchableOpacity, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+
+import { ArrowLeft } from 'lucide-react-native';
 
 export function MobileChatOverlay(props: any) {
   const {
@@ -32,10 +34,13 @@ export function MobileChatOverlay(props: any) {
 
   const isVisible = Boolean(activeChat);
   const shouldMountChatWebView = appLifecycleState === 'active';
+  const isRemoteControlSurface = (renderedChatTarget.surface ?? 'chat') !== 'chat';
   const hasInitialSessionSnapshot =
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
   const shouldShowNativeChatLoading = isVisible && !chatReady && !chatSource?.html;
+  const overlayContentHeight =
+    isVisible && isRemoteControlSurface ? Math.max(chatViewportHeight - 56, 1) : chatViewportHeight;
 
   return (
     <View
@@ -63,6 +68,22 @@ export function MobileChatOverlay(props: any) {
             : null,
         ]}
       >
+        {isVisible && isRemoteControlSurface ? (
+          <View style={styles.remoteOverlayHeader}>
+            <TouchableOpacity
+              style={styles.remoteOverlayBackButton}
+              onPress={onCloseChatModal}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+            >
+              <ArrowLeft size={18} color="#e2e8f0" strokeWidth={2.4} />
+            </TouchableOpacity>
+            <Text style={styles.remoteOverlayTitle} numberOfLines={1}>
+              {renderedChatTarget.title}
+            </Text>
+            <View style={styles.remoteOverlayHeaderSpacer} />
+          </View>
+        ) : null}
         {chatSource && shouldMountChatWebView ? (
           <>
             <WebView
@@ -75,7 +96,7 @@ export function MobileChatOverlay(props: any) {
                 isVisible
                   ? {
                       width: chatViewportWidth,
-                      height: chatViewportHeight,
+                      height: overlayContentHeight,
                     }
                   : null,
               ]}

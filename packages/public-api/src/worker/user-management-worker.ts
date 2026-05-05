@@ -23,7 +23,6 @@ import {
   validateAgentInfo,
   validateToolName,
 } from '@aglit-ai/types';
-import { createPublicApiClient } from '@aglit-ai/public-api-client';
 import { unzipSync, zipSync } from 'fflate';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
@@ -470,14 +469,8 @@ const deleteDemoSubdomainRegistrationByHash = async (
   await env.SUBDOMAIN_REGISTRY.delete(normalized);
 };
 
-const LEGACY_HARDCODED_DEMO_MAC_DEVICE_ID = '8430af16469281ea';
-const HARDCODED_DEMO_MAC_DEVICE_ID = 'vm-device:aglit.ai:demo_mac';
 const normalizeHardcodedCompanyVmDeviceId = (deviceId: string): string => {
-  const normalizedDeviceId = deviceId.trim();
-  if (normalizedDeviceId === LEGACY_HARDCODED_DEMO_MAC_DEVICE_ID) {
-    return HARDCODED_DEMO_MAC_DEVICE_ID;
-  }
-  return normalizedDeviceId;
+  return deviceId.trim();
 };
 
 const isHardcodedCompanyVmDeviceId = (deviceId: string): boolean => {
@@ -896,51 +889,7 @@ const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
 const COMPANY_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:company:';
 const WORKSPACE_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:workspace:';
 const LEGACY_COMPANY_DYNAMIC_WORKSPACE_DEVICE_CONFIG_PREFIX = 'workspace-device-config:company:';
-const HARDCODED_DEMO_OWNER_USER_ID = 'google_100000000000000000002';
-const HARDCODED_DEMO_OWNER_EMAIL = 'allen@aglit.ai';
-const HARDCODED_DEMO_AGENT_EMAIL_BOXES: AgentEmailBox[] = [
-  {
-    agentId: 'aglit-lucas-agent',
-    actualEmail: 'allen@aglit.ai',
-    emailAlias: 'lucas@aglit.ai',
-  },
-];
-const HARDCODED_LOCALHOST_TUNNEL_URL = 'http://localhost:49218';
 const MANAGED_DEVICE_REGISTRY = normalizeManagedDeviceRegistry(managedDeviceRegistryRaw);
-
-const getManagedDeviceRegistryHosts = (env: Env): ManagedHostRegistryEntry[] =>
-  env.ENVIRONMENT !== 'production'
-    ? MANAGED_DEVICE_REGISTRY.map(host =>
-        host.platform === 'mac'
-          ? {
-              ...host,
-              endpoint: HARDCODED_LOCALHOST_TUNNEL_URL,
-            }
-          : host
-      )
-    : MANAGED_DEVICE_REGISTRY;
-
-const getManagedDeviceRegistryVmEntries = (
-  env: Env
-): Array<
-  ManagedVmRegistryEntry & {
-    hostId: string;
-    hostDeviceName: string;
-    hostPlatform: 'mac' | 'win' | 'linux';
-    user: string;
-    endpoint: string;
-  }
-> =>
-  getManagedDeviceRegistryHosts(env).flatMap(host =>
-    host.vms.map(vm => ({
-      ...vm,
-      hostId: host.hostId,
-      hostDeviceName: host.deviceName,
-      hostPlatform: host.platform,
-      user: host.user,
-      endpoint: host.endpoint,
-    }))
-  );
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(
@@ -3549,31 +3498,6 @@ const listScopedRemoteDeviceRegistrationsForUser = async (
     }
   }
 
-  // Inject centrally managed VM demo devices only when no real company-scoped
-  // devices are registered for that company.
-  for (const membership of memberships) {
-    const companyId = normalizeCompanyDomain(membership.companyId || '');
-    if (!companyId) {
-      continue;
-    }
-    const hasRealCompanyScopedDevice = Array.from(deduped.values()).some(
-      row =>
-        row.scopeType === 'company' &&
-        normalizeCompanyDomain(row.scopeId || '') === companyId &&
-        row.ownerUserId !== HARDCODED_DEMO_OWNER_USER_ID
-    );
-    if (hasRealCompanyScopedDevice) {
-      continue;
-    }
-    for (const row of buildHardcodedCompanyVmRows(env, companyId, companyId)) {
-      const dedupeKey = `${row.scopeType || 'unknown'}:${row.scopeId || ''}:${row.deviceId}`;
-      const existing = deduped.get(dedupeKey);
-      if (!existing || getDeviceSortTimestamp(row) > getDeviceSortTimestamp(existing)) {
-        deduped.set(dedupeKey, row);
-      }
-    }
-  }
-
   return Array.from(deduped.values()).sort(
     (left, right) => getDeviceSortTimestamp(right) - getDeviceSortTimestamp(left)
   );
@@ -3630,22 +3554,6 @@ const loadScopedSharedDeviceForUser = async (
     }
   }
 
-  for (const membership of memberships) {
-    const companyId = normalizeCompanyDomain(membership.companyId || '');
-    if (!companyId) {
-      continue;
-    }
-    const hardcoded = getHardcodedCompanyVmRowByDeviceId(
-      env,
-      companyId,
-      companyId,
-      normalizedDeviceId
-    );
-    if (hardcoded && hardcoded.enabled !== false) {
-      return hardcoded;
-    }
-  }
-
   return null;
 };
 
@@ -3667,8 +3575,7 @@ const loadCompanyScopedSharedDeviceForEmailDomain = async (
   }
 
   if (!env.SCOPED_REMOTE_DEVICES) {
-    const hardcoded = getHardcodedCompanyVmRowByDeviceId(env, scopeId, scopeId, normalizedDeviceId);
-    return hardcoded;
+    return null;
   }
 
   const key = `${scopedRemoteDeviceScopePrefix('company', scopeId)}device:${normalizedDeviceId}`;
@@ -3683,10 +3590,10 @@ const loadCompanyScopedSharedDeviceForEmailDomain = async (
       return parsed;
     }
   } catch {
-    // Fall through to hardcoded fallback.
+    return null;
   }
 
-  return getHardcodedCompanyVmRowByDeviceId(env, scopeId, scopeId, normalizedDeviceId);
+  return null;
 };
 
 const loadScopedSharedDeviceByDeviceId = async (
@@ -3699,7 +3606,7 @@ const loadScopedSharedDeviceByDeviceId = async (
   }
 
   if (!env.SCOPED_REMOTE_DEVICES) {
-    return getHardcodedCompanyVmRowByDeviceId(env, 'aglit.ai', 'aglit.ai', normalizedDeviceId);
+    return null;
   }
 
   const listed = await env.SCOPED_REMOTE_DEVICES.list({
@@ -3727,7 +3634,7 @@ const loadScopedSharedDeviceByDeviceId = async (
     }
   }
 
-  return getHardcodedCompanyVmRowByDeviceId(env, 'aglit.ai', 'aglit.ai', normalizedDeviceId);
+  return null;
 };
 
 const resolveRemoteComputerContext = async (
@@ -3895,62 +3802,6 @@ const scopedRemoteDeviceKey = (
   scopeId: string,
   deviceId: string
 ): string => `${scopedRemoteDeviceScopePrefix(scopeType, scopeId)}device:${deviceId}`;
-
-const buildHardcodedCompanyVmRows = (
-  env: Env,
-  scopeId: string,
-  companyId: string
-): ScopedRemoteDeviceListRow[] => {
-  const nowIso = new Date().toISOString();
-  return getManagedDeviceRegistryVmEntries(env).map(device => ({
-    deviceId: device.deviceId,
-    deviceName: device.deviceName,
-    agentEmailBoxes: HARDCODED_DEMO_AGENT_EMAIL_BOXES,
-    enabled: true,
-    scopeType: 'company',
-    scopeId,
-    companyId,
-    ownerUserId: HARDCODED_DEMO_OWNER_USER_ID,
-    ownerEmail: HARDCODED_DEMO_OWNER_EMAIL,
-    registeredAt: nowIso,
-    lastSeen: nowIso,
-    lastUpdated: nowIso,
-  }));
-};
-
-const getHardcodedCompanyVmRowByDeviceId = (
-  env: Env,
-  scopeId: string,
-  companyId: string,
-  deviceId: string
-): ScopedRemoteDeviceListRow | null => {
-  const normalizedDeviceId = deviceId.trim();
-  const aliasedDeviceId = normalizeHardcodedCompanyVmDeviceId(normalizedDeviceId);
-  if (!aliasedDeviceId) {
-    return null;
-  }
-  const match = getManagedDeviceRegistryVmEntries(env).find(
-    device => device.deviceId === aliasedDeviceId
-  );
-  if (!match) {
-    return null;
-  }
-  const nowIso = new Date().toISOString();
-  return {
-    deviceId: match.deviceId,
-    deviceName: match.deviceName,
-    agentEmailBoxes: HARDCODED_DEMO_AGENT_EMAIL_BOXES,
-    enabled: true,
-    scopeType: 'company',
-    scopeId,
-    companyId,
-    ownerUserId: HARDCODED_DEMO_OWNER_USER_ID,
-    ownerEmail: HARDCODED_DEMO_OWNER_EMAIL,
-    registeredAt: nowIso,
-    lastSeen: nowIso,
-    lastUpdated: nowIso,
-  };
-};
 
 const resolveCompanyScopedRemoteDeviceScopeForUser = async (
   env: Env,
@@ -6029,6 +5880,13 @@ const buildEmailLoginCodeContent = (code: string): { text: string; html: string 
 const sendEmailLoginCode = async (env: Env, to: string, code: string): Promise<void> => {
   const refreshToken = env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
   if (!refreshToken) {
+    if (env.ENVIRONMENT === 'development') {
+      console.warn('[email-login][dev] Generated local email login code', {
+        email: to,
+        code,
+      });
+      return;
+    }
     throw new Error('Google OAuth refresh token is not configured.');
   }
 
@@ -6079,12 +5937,13 @@ const sendEmailLoginCode = async (env: Env, to: string, code: string): Promise<v
   }
 };
 
-const shouldDelegateEmailLoginAuth = (env: Env): boolean =>
-  env.ENVIRONMENT === 'development' && !env.GOOGLE_OAUTH_REFRESH_TOKEN?.trim();
+const shouldDelegateEmailLoginAuth = (_env: Env): boolean => false;
 
 const resolveCanonicalPublicApiBaseUrl = (env: Env): string => {
   const domainName = (env.DOMAIN_NAME || 'aglit.ai').trim().replace(/^https?:\/\//, '');
-  const rootDomain = domainName.replace(/^app\./, '');
+  const rootDomain = domainName.endsWith('.aglit.ai')
+    ? 'aglit.ai'
+    : domainName.replace(/^app\./, '');
   return `https://app.${rootDomain}`;
 };
 
@@ -6093,17 +5952,13 @@ const proxyCanonicalEmailLoginAuth = async (
   path: '/auth/email/request-code' | '/auth/email/verify-code',
   payload: Record<string, unknown>
 ): Promise<Response> => {
-  const publicApiClient = createPublicApiClient({
-    baseUrl: resolveCanonicalPublicApiBaseUrl(c.env),
+  const response = await fetch(`${resolveCanonicalPublicApiBaseUrl(c.env)}${path}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(payload),
   });
-  const routeInput =
-    path === '/auth/email/request-code'
-      ? ({ email: String(payload.email || '') } as const)
-      : ({
-          email: String(payload.email || ''),
-          code: String(payload.code || ''),
-        } as const);
-  const response = await publicApiClient.request(path, routeInput);
   const responseHeaders = new Headers();
   const contentType = response.headers.get('content-type');
   if (contentType) {

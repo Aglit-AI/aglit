@@ -4,18 +4,6 @@ const normalizeDevLoopbackHost = (value: string): string => {
   if (!__DEV__) {
     return value;
   }
-  if (Platform.OS === 'android') {
-    return value;
-  }
-  try {
-    const parsed = new URL(value);
-    if (parsed.hostname === 'localhost') {
-      parsed.hostname = '127.0.0.1';
-      return parsed.toString();
-    }
-  } catch {
-    // ignore parse failures
-  }
   return value;
 };
 
@@ -113,7 +101,7 @@ if (__DEV__ && (process.env.EXPO_PUBLIC_ENVIRONMENT || 'development') === 'devel
 export const API_BASE_URL = resolvedApiBaseUrl;
 export const CHAT_HOST_URL = resolvedChatHostUrl;
 export const APP_DOMAIN = resolvePlatformEnv('DOMAIN', 'aglit.ai');
-export const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/user/api`;
+export const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/api`;
 
 export const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
@@ -125,7 +113,8 @@ export const GOOGLE_ANDROID_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || GOOGLE_WEB_CLIENT_ID;
 export const GOOGLE_STRICT_ANDROID_NATIVE_AUTH =
   process.env.EXPO_PUBLIC_GOOGLE_STRICT_ANDROID_NATIVE_AUTH !== '0';
-export const WEB_GA_MEASUREMENT_ID = process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_WEB || 'G-9BD7CF7579';
+export const WEB_GA_MEASUREMENT_ID =
+  process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_WEB || 'G-9BD7CF7579';
 export const IOS_GA_MEASUREMENT_ID =
   process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_IOS || WEB_GA_MEASUREMENT_ID;
 export const ANDROID_GA_MEASUREMENT_ID =
@@ -155,7 +144,10 @@ export const APPLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
   'APPLE_OAUTH_REDIRECT_URI',
   'https://app.aglit.ai/auth/apple/callback'
 );
-export const X_OAUTH_REDIRECT_URI = resolvePlatformEnv('X_OAUTH_REDIRECT_URI', X_NATIVE_CALLBACK_URL);
+export const X_OAUTH_REDIRECT_URI = resolvePlatformEnv(
+  'X_OAUTH_REDIRECT_URI',
+  X_NATIVE_CALLBACK_URL
+);
 
 export const getMobileWebAppUrl = (): string => {
   const base = CHAT_HOST_URL.replace(/\/$/, '');

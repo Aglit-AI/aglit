@@ -29,9 +29,8 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/api') ||
           url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
-          url.startsWith('/remote-access/user') ||
-          url.startsWith('/remote-access/public') ||
-          url.startsWith('/remote-access/workspaces/api') ||
+          url.startsWith('/remote-access/api') ||
+          url.startsWith('/remote-access') ||
           url.startsWith('/remote-access/assets') ||
           url.startsWith('/agents') ||
           url.startsWith('/chats') ||
@@ -123,7 +122,7 @@ export default defineConfig(({ mode }) => ({
         secure: false,
         cookieDomainRewrite: { '*': '' },
       },
-      '/remote-access/user/api/session/sync': {
+      '/remote-access/api/session/sync': {
         target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,
@@ -158,21 +157,14 @@ export default defineConfig(({ mode }) => ({
       // Proxy remote-access routes for Anywhere Access chat
       // Set REMOTE_CHAT_URL env var to override
       // ws: true enables WebSocket upgrade proxying for /voice/ws
-      '/remote-access/user': {
+      '/remote-access': {
         target: remoteAccessTarget,
         changeOrigin: true,
         secure: false,
         ws: true,
         cookieDomainRewrite: { '*': '' },
       },
-      '/remote-access/public': {
-        target: remoteAccessTarget,
-        changeOrigin: true,
-        secure: false,
-        ws: true,
-        cookieDomainRewrite: { '*': '' },
-      },
-      '/remote-access/workspaces/api': {
+      '/remote-access/api': {
         target: localPublicApiTarget,
         changeOrigin: true,
         secure: false,

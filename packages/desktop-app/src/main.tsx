@@ -16,7 +16,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
-import { getRemoteWorkspaceIdFromLocation } from './config/api';
+import {
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+  getRemoteWorkspaceIdFromLocation,
+} from './config/api';
 import {
   applyRemoteRuntimeWindowState,
   getRemoteRuntime,
@@ -43,7 +46,12 @@ const isLocalVanityHost =
 const isLocalVanityRemoteShellMode = isLocalVanityHost;
 const isRemoteShellMode = startupPathname.startsWith('/devices/') || isLocalVanityRemoteShellMode;
 if (isRemoteShellMode) {
-  const apiBasePath = '/remote-access/api';
+  const injectedRuntime = (window as any).__REMOTE_RUNTIME__;
+  const apiBasePath =
+    typeof injectedRuntime?.apiBasePath === 'string' &&
+    injectedRuntime.apiBasePath.trim().length > 0
+      ? injectedRuntime.apiBasePath.trim()
+      : REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
   applyRemoteRuntimeWindowState({
     workspaceId:
       getRemoteWorkspaceIdFromLocation() ||

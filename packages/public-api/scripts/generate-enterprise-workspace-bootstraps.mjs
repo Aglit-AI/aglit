@@ -67,7 +67,6 @@ const STANDALONE_WORKSPACES = [
     vanitySubdomains: ['aglit'],
     includeBootstrapResources: true,
     allowlistCompanyLogoUrl: 'https://app.aglit.ai/logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@aglit.ai'],
   },
 ];
 

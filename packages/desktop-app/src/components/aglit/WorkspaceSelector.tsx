@@ -1,6 +1,11 @@
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { SecureImage } from '@/components/shared/SecureMedia';
-import { getDesktopLocalPackageResourceUrl } from '@/config/api';
+import {
+  getDesktopLocalPackageResourceUrl,
+  getScopedPackageResourceUrl,
+  resolveWorkspaceBrandingUrl,
+} from '@/config/api';
+import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -142,9 +147,11 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
     rawLogo.startsWith('./') ||
     rawLogo.startsWith('../')
   ) {
-    return rawLogo;
+    return rawLogo.startsWith('/') ? resolveWorkspaceBrandingUrl(rawLogo, workspaceId) : rawLogo;
   }
-  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
+  return getRemoteRuntime().enabled
+    ? getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId)
+    : getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
 };
 
 const DefaultWorkspaceIcon = ({ className }: { className: string }) => (

@@ -85,7 +85,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       setIsLoading(true);
       setError(null);
       const data = await fetchRemoteSessionJson<{ success?: boolean; agents?: Agent[] }>(
-        '/remote-access/user/api/agents',
+        '/remote-access/api/agents',
         { method: 'GET' }
       );
       if (data.success) {

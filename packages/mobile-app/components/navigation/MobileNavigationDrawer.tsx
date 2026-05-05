@@ -15,8 +15,10 @@ import {
   Bot,
   Home,
   MessageSquare,
+  Monitor,
   Plus,
   Search,
+  Terminal,
   User,
   WifiOff,
   X,
@@ -55,6 +57,8 @@ export function MobileNavigationDrawer(props: any) {
     onEndReached,
     selectedMainSection,
     onSelectMainSection,
+    onOpenComputer,
+    onOpenTerminal,
     t,
     searchQuery,
     onSearchChange,
@@ -62,6 +66,7 @@ export function MobileNavigationDrawer(props: any) {
     isSearching,
     isLoadingMoreChats,
     activeRemoteDeviceShared,
+    remoteControlsDisabled,
     activeSessions,
     resolveConversationPreviewFramePath,
     resolveConversationPreviewParts,
@@ -125,6 +130,58 @@ export function MobileNavigationDrawer(props: any) {
             ]}
           >
             Dashboard
+          </Text>
+        </TouchableOpacity>
+      </View>
+      <View style={styles.drawerPrimaryNav}>
+        <TouchableOpacity
+          style={[
+            styles.drawerPrimaryNavButton,
+            remoteControlsDisabled && styles.drawerPrimaryNavButtonDisabled,
+          ]}
+          onPress={onOpenComputer}
+          disabled={remoteControlsDisabled}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open desktop"
+        >
+          <Monitor
+            size={16}
+            color={remoteControlsDisabled ? '#64748b' : '#94a3b8'}
+            strokeWidth={2.2}
+          />
+          <Text
+            style={[
+              styles.drawerPrimaryNavLabel,
+              remoteControlsDisabled && styles.drawerPrimaryNavLabelDisabled,
+            ]}
+          >
+            Desktop
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[
+            styles.drawerPrimaryNavButton,
+            remoteControlsDisabled && styles.drawerPrimaryNavButtonDisabled,
+          ]}
+          onPress={onOpenTerminal}
+          disabled={remoteControlsDisabled}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open terminal"
+        >
+          <Terminal
+            size={16}
+            color={remoteControlsDisabled ? '#64748b' : '#94a3b8'}
+            strokeWidth={2.2}
+          />
+          <Text
+            style={[
+              styles.drawerPrimaryNavLabel,
+              remoteControlsDisabled && styles.drawerPrimaryNavLabelDisabled,
+            ]}
+          >
+            Terminal
           </Text>
         </TouchableOpacity>
       </View>

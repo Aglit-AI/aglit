@@ -592,18 +592,6 @@ const shouldUseBareDeviceLocalWorkspaceFetch = (): boolean => {
   return runtime.enabled && !runtime.workspaceId && pathname.startsWith('/devices/');
 };
 
-const shouldUseLocalDevWorkspaceReferenceFetch = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const runtime = getRemoteRuntime();
-  const hostname = (window.location.hostname || '').trim().toLowerCase();
-  return (
-    runtime.enabled &&
-    (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost'))
-  );
-};
-
 const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -701,16 +689,13 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
   if (typeof window === 'undefined') {
     return headers;
   }
-  if (hasRemoteWorkspaceContext(runtime)) {
-    return headers;
-  }
   const publicChatSessionId = getPublicChatAuthSessionId();
   if (publicChatSessionId) {
     headers['x-aglit-public-chat-session'] = publicChatSessionId;
   }
   if (isPublicRemoteRuntime(runtime)) {
     const apiKey = getPublicRuntimeApiKey();
-    if (apiKey && !publicChatSessionId) {
+    if (apiKey && (!publicChatSessionId || hasRemoteWorkspaceContext(runtime))) {
       headers['x-api-key'] = apiKey;
     }
     return headers;
@@ -747,33 +732,6 @@ const appendScopeFilterSearchParams = (
   if (filters.teamId) {
     searchParams.set('teamId', filters.teamId);
   }
-};
-
-const matchesScopeFilterPayload = (
-  reference: AglitReferenceSummary,
-  filters: ReferenceScopeFilterPayload
-): boolean => {
-  const normalize = (value?: string | null): string => (value || '').trim().toLowerCase();
-  if (filters.teamId) {
-    return normalize(reference.teamId) === normalize(filters.teamId);
-  }
-  if (filters.organizationId) {
-    return normalize(reference.organizationId) === normalize(filters.organizationId);
-  }
-  if (filters.companyId) {
-    return normalize(reference.companyId) === normalize(filters.companyId);
-  }
-  return true;
-};
-
-const applyScopeFiltersToReferences = (
-  references: AglitReferenceSummary[],
-  filters: ReferenceScopeFilterPayload
-): AglitReferenceSummary[] => {
-  if (!filters.companyId && !filters.organizationId && !filters.teamId) {
-    return references;
-  }
-  return references.filter(reference => matchesScopeFilterPayload(reference, filters));
 };
 
 const isTunnelBootstrapResponse = async (response: Response): Promise<boolean> => {
@@ -952,7 +910,7 @@ const loadDirectRemoteCompanyRoles = async (): Promise<CompanyRoleRecord[] | nul
     return null;
   }
 
-  const rolePaths = ['/api/companies/me/roles', '/companies/me/roles'];
+  const rolePaths = ['/companies/me/roles'];
   let sawSuccessfulResponse = false;
   for (const rolePath of rolePaths) {
     const candidateUrls = buildRemotePublicApiCandidateUrls(rolePath);
@@ -1050,8 +1008,6 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   );
   const shouldUseBootstrapOnlyReferences =
     remoteRuntime.enabled &&
-    !remoteRuntime.authReady &&
-    !shouldUseLocalDevWorkspaceReferenceFetch() &&
     Boolean(effectiveActiveAccess?.workspaceId?.trim() || scopedWorkspaceId?.trim());
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     if (shouldUseBootstrapOnlyReferences) {
@@ -1066,18 +1022,6 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       )) as AglitReferencesResponse | null;
       return dedupeReferencesByIdForSourceMode(
         normalizeReferences(payload?.references),
-        sourceMode
-      );
-    }
-    if (shouldUseLocalDevWorkspaceReferenceFetch()) {
-      const scopeFilters = buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess);
-      const searchParams = new URLSearchParams();
-      searchParams.set('includeInternal', '1');
-      const payload = (await fetchDirectLocalJson(
-        `/system/package-resources/references?${searchParams.toString()}`
-      )) as AglitReferencesResponse | null;
-      return dedupeReferencesByIdForSourceMode(
-        applyScopeFiltersToReferences(normalizeReferences(payload?.references), scopeFilters),
         sourceMode
       );
     }

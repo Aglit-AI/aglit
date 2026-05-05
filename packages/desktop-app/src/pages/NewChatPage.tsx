@@ -2,9 +2,9 @@ import { typedApi } from '@/api/desktop-api';
 import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
-import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
+import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import { normalizePrimaryAssistantAgentId } from '@/components/aglit/aglitWorkspaceModel';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
@@ -18,7 +18,9 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import {
   getDesktopLocalPackageResourceUrl,
   getRemoteWorkspaceIdFromLocation,
+  getScopedPackageResourceUrl,
   isRemoteWorkspacePagePath,
+  resolveWorkspaceBrandingUrl,
 } from '@/config/api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
@@ -733,15 +735,15 @@ const resolveWorkspaceTaskIconUrl = (
   if (!rawLogo || !workspaceId) {
     return undefined;
   }
-  if (
-    /^https?:\/\//i.test(rawLogo) ||
-    rawLogo.startsWith('/') ||
-    rawLogo.startsWith('./') ||
-    rawLogo.startsWith('../')
-  ) {
+  if (/^https?:\/\//i.test(rawLogo) || rawLogo.startsWith('./') || rawLogo.startsWith('../')) {
     return rawLogo;
   }
-  return getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
+  if (rawLogo.startsWith('/')) {
+    return resolveWorkspaceBrandingUrl(rawLogo, workspaceId);
+  }
+  return getRemoteRuntime().enabled
+    ? getScopedPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId), workspaceId)
+    : getDesktopLocalPackageResourceUrl(buildWorkspaceReferenceIconPath(workspaceId));
 };
 
 const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType: string): File => {

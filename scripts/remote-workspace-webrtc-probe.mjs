@@ -94,7 +94,7 @@ page.on('response', response => {
 
 const parsedTargetUrl = new URL(targetUrl);
 const buildWorkspaceAuthApiUrl = () => {
-  const url = new URL('/remote-access/workspaces/api/chats/auth', parsedTargetUrl.origin);
+  const url = new URL('/remote-access/api/chats/auth', parsedTargetUrl.origin);
   const workspaceId = parsedTargetUrl.searchParams.get('workspaceId')?.trim();
   const deviceId = parsedTargetUrl.searchParams.get('deviceId')?.trim();
   if (workspaceId) {

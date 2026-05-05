@@ -122,7 +122,7 @@ interface RemoteTwoFactorPageProps {
  * RemoteTwoFactorPage - Standalone 2FA verification page for Anywhere Access
  *
  * This page can be used:
- * 1. As a standalone page at /remote-access/user/two-factor
+ * 1. As a standalone page at /remote-access/two-factor
  * 2. Embedded in a mobile WebView for API-level 2FA
  * 3. As a component within other pages
  *
@@ -153,8 +153,8 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   // Get the auth path from injected config or default
   const remoteRuntimeApiBasePath =
     typeof window !== 'undefined'
-      ? (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ || '/remote-access/user/api'
-      : '/remote-access/user/api';
+      ? (window as any).__REMOTE_RUNTIME_API_BASE_PATH__ || '/remote-access/api'
+      : '/remote-access/api';
 
   // Request 2FA challenge on mount
   const runSessionValidation = useCallback(

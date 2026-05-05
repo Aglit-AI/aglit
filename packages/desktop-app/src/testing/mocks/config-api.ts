@@ -139,7 +139,6 @@ export const getRemoteSessionClientId = (): string => {
 };
 
 export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
-  pathname.includes('/remote-access/workspaces') ||
   pathname.startsWith('/workspaces') ||
   /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/.*)?$/.test(pathname);
 

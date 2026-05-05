@@ -15,7 +15,7 @@ import productToolsScreenshot from '../assets/product-tools.png';
 import productWebhooksTasksScreenshot from '../assets/product-webhooks-tasks.png';
 import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
-import { Sparkles } from '../components/icons';
+import { Apple, Sparkles, Windows } from '../components/icons';
 import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
   consumeOAuthState,
@@ -39,13 +39,14 @@ import {
   setStoredWebSpoofState,
 } from '../lib/spoofing';
 import { trackEvent } from '../utils/analytics';
+import { findReleaseAsset, getDesktopReleaseTargetFor } from '../utils/desktopRelease';
 import {
   extractPostLoginRedirectFromSearch,
   hasOAuthCallbackParams,
   normalizePostLoginRedirect,
 } from '../utils/postLoginRedirect';
 
-const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
+const USER_SESSION_SYNC_PATH = '/remote-access/api/session/sync';
 const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
@@ -68,11 +69,7 @@ const HERO_BENEFIT_KEYS = [
   'webApp.marketing.heroBenefits.scopedAccess',
   'webApp.marketing.heroBenefits.dataControl',
 ] as const;
-const HERO_PROOF_POINT_KEYS = [
-  'webApp.marketing.heroProofPoints.custodialManagedDevices',
-  'webApp.marketing.heroProofPoints.secureApprovedAccess',
-  'webApp.marketing.heroProofPoints.deviceRetrievalFee',
-] as const;
+const HERO_PROOF_POINT_KEYS = HERO_BENEFIT_KEYS;
 const LOCAL_SPOOF_VANITY_LABELS: Record<string, string> = {
   'anthropic.ai': 'anthropic',
   'anthropic.com': 'anthropic',
@@ -437,7 +434,7 @@ const loadRemoteWorkspaceReferences = async (
   }
 
   const url = new URL(
-    '/remote-access/workspaces/api/system/package-resources/references',
+    '/remote-access/api/system/package-resources/references',
     getPreferredDemoOrigin(normalizedDeviceId, spoofState)
   );
   if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
@@ -722,6 +719,14 @@ type ShowcaseTextSlide = {
 
 type ShowcaseSlide = ShowcaseImageSlide | ShowcaseTextSlide;
 
+type DesktopDownloadKey = 'mac' | 'win';
+
+type DesktopDownloadLink = {
+  key: DesktopDownloadKey;
+  label: string;
+  href: string;
+};
+
 const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
   return 'image' in slide;
 };
@@ -865,6 +870,18 @@ function MarketingHomePage() {
   const [tryDemoEligibilityState, setTryDemoEligibilityState] =
     useState<TryDemoEligibilityState>('idle');
   const [oauthAppRedirectUrl, setOauthAppRedirectUrl] = useState<string | null>(null);
+  const [desktopDownloadLinks, setDesktopDownloadLinks] = useState<DesktopDownloadLink[]>(() => {
+    const macTarget = getDesktopReleaseTargetFor('mac');
+    const winTarget = getDesktopReleaseTargetFor('win');
+    return [
+      { key: 'mac', label: t('webApp.marketing.hero.downloadMac'), href: macTarget.releasePageUrl },
+      {
+        key: 'win',
+        label: t('webApp.marketing.hero.downloadWindows'),
+        href: winTarget.releasePageUrl,
+      },
+    ];
+  });
   const [spoofInputEmail, setSpoofInputEmail] = useState('');
   const [spoofTargetEmail, setSpoofTargetEmail] = useState<string | null>(null);
   const [spoofActorEmail, setSpoofActorEmail] = useState<string | null>(null);
@@ -964,6 +981,57 @@ function MarketingHomePage() {
   useEffect(() => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
     setIsMobileApp(ua.includes('aglit-mobile'));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadDesktopDownloads = async () => {
+      const targets = [
+        {
+          key: 'mac' as const,
+          label: t('webApp.marketing.hero.downloadMac'),
+          target: getDesktopReleaseTargetFor('mac'),
+        },
+        {
+          key: 'win' as const,
+          label: t('webApp.marketing.hero.downloadWindows'),
+          target: getDesktopReleaseTargetFor('win'),
+        },
+      ];
+
+      const resolvedLinks = await Promise.all(
+        targets.map(async ({ key, label, target }) => {
+          try {
+            const response = await fetch(target.releaseApiUrl, {
+              headers: { Accept: 'application/vnd.github+json' },
+            });
+            if (!response.ok) {
+              return { key, label, href: target.releasePageUrl };
+            }
+            const release = await response.json();
+            const asset = findReleaseAsset(release, target.assetExtensions);
+            return {
+              key,
+              label,
+              href: asset?.browser_download_url || target.releasePageUrl,
+            };
+          } catch {
+            return { key, label, href: target.releasePageUrl };
+          }
+        })
+      );
+
+      if (!cancelled) {
+        setDesktopDownloadLinks(resolvedLinks);
+      }
+    };
+
+    void loadDesktopDownloads();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -2481,6 +2549,36 @@ function MarketingHomePage() {
             </button>
           ) : (
             <div className="flex flex-col items-center gap-4">
+              <div className="flex flex-col items-center gap-3 sm:flex-row">
+                {desktopDownloadLinks.map(link => (
+                  <a
+                    key={link.key}
+                    href={link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-analytics-skip="true"
+                    onClick={() => {
+                      trackEvent('desktop_download_click', {
+                        platform: link.key,
+                        surface: 'marketing_hero',
+                      });
+                    }}
+                    className={`inline-flex min-w-[220px] items-center justify-center rounded-xl border px-5 py-3 text-sm font-semibold transition-all ${
+                      link.key === 'mac'
+                        ? 'border-cyan-300/35 bg-cyan-500/15 text-cyan-100 hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white'
+                        : 'border-slate-500/60 bg-slate-900/55 text-slate-100 hover:border-slate-300/70 hover:bg-slate-800/70'
+                    }`}
+                  >
+                    {link.key === 'mac' ? (
+                      <Apple className="mr-2 h-4 w-4 shrink-0" />
+                    ) : (
+                      <Windows className="mr-2 h-4 w-4 shrink-0" />
+                    )}
+                    {link.label}
+                  </a>
+                ))}
+              </div>
+
               {/* Proof points */}
               <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-slate-500">
                 {HERO_PROOF_POINT_KEYS.map((proofPointKey, index) => (

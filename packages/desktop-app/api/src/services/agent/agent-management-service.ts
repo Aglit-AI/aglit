@@ -1945,18 +1945,6 @@ try {
 
   async initializeAsync(): Promise<void> {
     verboseLog('🔄 [AgentManagement] Starting initialization...');
-    const storageDebug = {
-      ctor: this.storageManager?.constructor?.name,
-      hasGet: typeof (this.storageManager as any)?.get,
-      hasPut: typeof (this.storageManager as any)?.put,
-      hasDelete: typeof (this.storageManager as any)?.delete,
-      protoKeys: Object.getOwnPropertyNames(Object.getPrototypeOf(this.storageManager ?? {})),
-    };
-    console.log('🧪 [AgentManagement] storageManager runtime:', storageDebug);
-    fs.appendFileSync(
-      '/tmp/aglit-storage-debug.log',
-      `${new Date().toISOString()} [agent-management] ${JSON.stringify(storageDebug)}\n`
-    );
     await this.loadAgentsFromDisk();
     await this.ensureSystemAgentUpToDate();
     verboseLog(

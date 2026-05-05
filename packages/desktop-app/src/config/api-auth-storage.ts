@@ -321,10 +321,6 @@ export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void 
   if (typeof window === 'undefined') {
     return;
   }
-  if (isWorkspaceScopedRemoteContext()) {
-    clearPublicRuntimeApiKey();
-    return;
-  }
 
   if (typeof apiKey === 'string' && apiKey.trim().length > 0) {
     const trimmed = apiKey.trim();
@@ -350,10 +346,6 @@ export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void 
 
 export const getPublicRuntimeApiKey = (): string | null => {
   if (typeof window === 'undefined') {
-    return null;
-  }
-  if (isWorkspaceScopedRemoteContext()) {
-    clearPublicRuntimeApiKey();
     return null;
   }
 
@@ -800,12 +792,8 @@ export const getResolvedPublicAuthContext = (
     (typeof window !== 'undefined'
       ? sanitizeToken(new URLSearchParams(window.location.search).get('sessionId'))
       : null);
-  const workspaceScoped = isWorkspaceScopedRemoteContext();
-
   return {
-    publicChatSessionId: workspaceScoped
-      ? null
-      : getPublicChatAuthSessionId() || getLocationPublicChatSessionId(),
+    publicChatSessionId: getPublicChatAuthSessionId() || getLocationPublicChatSessionId(),
     sessionOwnerToken:
       getLocationSessionOwnerToken() ||
       (resolvedSessionId ? getPublicChatSessionOwnerToken(resolvedSessionId) : null),
@@ -860,8 +848,8 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   const isUserRemoteSurface =
     isUserRemoteRuntime(runtime) ||
-    pathname === '/remote-access/user' ||
-    pathname.startsWith('/remote-access/user/');
+    pathname === '/remote-access' ||
+    pathname.startsWith('/remote-access/');
   const isWorkspaceOrPublicRemoteSurface =
     runtime.enabled || isRemotePublicChatPagePath(pathname) || isRemoteWorkspacePagePath(pathname);
 
@@ -952,7 +940,8 @@ export const isRemoteUserChat = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  return isUserRemoteRuntime();
+  const runtime = getRemoteRuntime();
+  return runtime.enabled && !hasRemoteWorkspaceContext(runtime);
 };
 
 const generateClientInstanceId = (): string => {

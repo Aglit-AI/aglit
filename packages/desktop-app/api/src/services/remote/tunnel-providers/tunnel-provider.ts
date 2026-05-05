@@ -52,7 +52,7 @@ export interface TunnelProvider {
    * Build a public chat URL for the given agent.
    * Different providers may use different URL formats:
    * - Cloudflare: subdomain-based (https://subdomain.aglit.app/chats)
-   * - Local: path-based (http://localhost:PORT/remote-access/public/:agentId/chats)
+   * - Local: path-based (http://localhost:PORT/remote-access?agentId=:agentId)
    *
    * @param tunnelUrl - The base tunnel URL
    * @param agentId - The agent ID

@@ -29,6 +29,20 @@ type ChatPathOptions = {
   deviceId?: string | null;
 };
 
+const resolveTargetDeviceId = (
+  target: {
+    deviceId?: string | null;
+  } | null,
+  fallbackDeviceId: string | null
+): string | null => {
+  if (typeof target?.deviceId === 'string' && target.deviceId.trim().length > 0) {
+    return target.deviceId.trim();
+  }
+  return typeof fallbackDeviceId === 'string' && fallbackDeviceId.trim().length > 0
+    ? fallbackDeviceId.trim()
+    : null;
+};
+
 const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
   if (!sessionIdOrOptions) {
     return {};
@@ -70,7 +84,7 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   }
   appendContextParams(params, options);
   params.set('client', 'mobile');
-  return `/remote-access/user?${params.toString()}`;
+  return `/remote-access?${params.toString()}`;
 };
 
 const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
@@ -84,6 +98,7 @@ const buildChatTargetCacheKey = (
     context?: string | null;
     examplePhraseFilter?: string | string[] | null;
     mode?: string | null;
+    deviceId?: string | null;
   } | null,
   deviceId: string | null
 ): string | null => {
@@ -91,13 +106,14 @@ const buildChatTargetCacheKey = (
     return null;
   }
   const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
+  const resolvedDeviceId = resolveTargetDeviceId(target, deviceId);
   return JSON.stringify({
     agentId: baseAgentId,
     sessionId: target.sessionId ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
-    deviceId: typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null,
+    deviceId: resolvedDeviceId,
   });
 };
 
@@ -171,12 +187,13 @@ export function useMobileChatHtmlPrefetch(props: any) {
       }
       setChatHtmlFailedTargetKey(current => (current === targetKey ? null : current));
       try {
+        const targetDeviceId = resolveTargetDeviceId(target, activeRemoteDeviceId);
         const chatUrl = buildChatUrl(target.agentId, {
           sessionId: target.sessionId,
           context: target.context,
           examplePhraseFilter: target.examplePhraseFilter,
           mode: target.mode ?? undefined,
-          deviceId: activeRemoteDeviceId,
+          deviceId: targetDeviceId,
         });
 
         console.log('[chatHtml] Prefetching HTML from:', chatUrl);
@@ -214,7 +231,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
           context: target.context,
           examplePhraseFilter: target.examplePhraseFilter,
           mode: target.mode ?? undefined,
-          deviceId: activeRemoteDeviceId,
+          deviceId: targetDeviceId,
         });
 
         if (chatHtmlInFlightKeyRef.current !== targetKey) {
@@ -231,8 +248,8 @@ export function useMobileChatHtmlPrefetch(props: any) {
             ? target.sessionId.trim()
             : null;
         const normalizedDeviceId =
-          typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
-            ? activeRemoteDeviceId.trim()
+          typeof targetDeviceId === 'string' && targetDeviceId.trim().length > 0
+            ? targetDeviceId.trim()
             : null;
         if (normalizedSessionId) {
           latestChatHtmlBySession.set(normalizedSessionId, {

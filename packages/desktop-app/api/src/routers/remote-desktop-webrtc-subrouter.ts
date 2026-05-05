@@ -261,7 +261,14 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
         ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
       };
     case 'type':
-      return typeof record.text === 'string' ? { type: 'type', target, text: record.text } : null;
+      return typeof record.text === 'string'
+        ? {
+            type: 'type',
+            target,
+            text: record.text,
+            ...(record.sensitive === true ? { sensitive: true } : {}),
+          }
+        : null;
     case 'key':
       return typeof record.key === 'string'
         ? {

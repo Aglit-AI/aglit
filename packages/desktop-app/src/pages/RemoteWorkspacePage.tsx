@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 
 import {
-  REMOTE_ACCESS_PREFIXES,
   RuntimeApiEndpoint,
   buildWorkspaceReferenceIconPath,
   requestRuntimeApi,
@@ -18,10 +17,12 @@ import { ApiKeyLoginDialog, type AuthSuccessPayload } from '../components/ApiKey
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import {
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteWorkspaceViewPath,
   getDesktopLocalPackageResourceUrl,
   getPublicRemoteDeviceId,
+  getPublicRuntimeApiKey,
   getRemoteDeviceId,
   getRemoteSessionId,
   getRemoteWorkspaceIdFromLocation,
@@ -30,6 +31,7 @@ import {
   getStoredRemoteWorkspaceDeviceId,
   isRemoteWorkspaceAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
+  resolveWorkspaceBrandingUrl,
   setDesktopDirectUrl,
   setRemoteSessionId,
   setRemoteSessionToken,
@@ -82,14 +84,35 @@ interface RemoteWorkspaceBootstrapPayload {
   }>;
   selectedDeviceId?: unknown;
   selectedDeviceName?: unknown;
+  authMode?: unknown;
+  requiresApiKey?: unknown;
+  requiresEmail?: unknown;
 }
 
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit AI';
 const REMOTE_WORKSPACE_DEFAULT_ICON_PATH = '/favicon.png';
-const HARDCODED_DEMO_MAC_DEVICE_ID = '8430af16469281ea';
-const DEMO_MAC_DEVICE_NAME = 'Demo Mac';
+
+const normalizeRemoteWorkspaceAuthMode = (
+  mode: unknown,
+  requiresApiKey: boolean,
+  requiresEmail: boolean
+): 'api_key' | 'email' => {
+  if (mode === 'email') {
+    return 'email';
+  }
+  if (mode === 'api_key') {
+    return 'api_key';
+  }
+  if (requiresEmail) {
+    return 'email';
+  }
+  if (requiresApiKey) {
+    return 'api_key';
+  }
+  return 'api_key';
+};
 
 const firstMeaningfulLabel = (...values: Array<string | null | undefined>): string | null => {
   for (const value of values) {
@@ -128,7 +151,7 @@ const resolveRemoteWorkspaceDocumentIconHref = (
     return null;
   }
   if (/^https?:\/\//i.test(rawLogo) || rawLogo.startsWith('/')) {
-    return rawLogo;
+    return resolveWorkspaceBrandingUrl(rawLogo, access.workspaceId);
   }
 
   const workspaceId = access.workspaceId?.trim();
@@ -208,13 +231,6 @@ const detectMobileBrowser = (): boolean => {
 };
 
 const getLocalVanityFallbackDeviceId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const hostname = (window.location.hostname || '').trim().toLowerCase();
-  if (hostname.endsWith('.localhost')) {
-    return HARDCODED_DEMO_MAC_DEVICE_ID;
-  }
   return null;
 };
 
@@ -360,11 +376,7 @@ const normalizeRemoteHeaderDeviceName = (value: string): string => {
 };
 
 const toRemoteHeaderDeviceLabel = (deviceId: string): string => {
-  const normalized = deviceId.trim();
-  if (normalized === HARDCODED_DEMO_MAC_DEVICE_ID) {
-    return DEMO_MAC_DEVICE_NAME;
-  }
-  return normalized;
+  return deviceId.trim();
 };
 
 const getRemoteHeaderDeviceTimestamp = (device: {
@@ -380,7 +392,7 @@ const getRemoteHeaderDeviceTimestamp = (device: {
 
 const normalizeRemoteHeaderDevices = (payload: any): RemoteHeaderDeviceOption[] => {
   const devices = Array.isArray(payload?.availableDevices) ? payload.availableDevices : [];
-  const normalized = devices
+  const normalized: RemoteHeaderDeviceOption[] = devices
     .map((entry: unknown) => {
       if (!entry || typeof entry !== 'object') {
         return null;
@@ -428,8 +440,31 @@ const normalizeRemoteHeaderDevices = (payload: any): RemoteHeaderDeviceOption[] 
     .filter((entry: RemoteHeaderDeviceOption | null): entry is RemoteHeaderDeviceOption => {
       return entry !== null;
     });
+  const dedupedById = normalized.reduce(
+    (acc: Map<string, RemoteHeaderDeviceOption>, device: RemoteHeaderDeviceOption) => {
+      const existing = acc.get(device.deviceId);
+      if (!existing) {
+        acc.set(device.deviceId, device);
+        return acc;
+      }
+      const existingHealthy = existing.isHealthy === true;
+      const candidateHealthy = device.isHealthy === true;
+      if (candidateHealthy !== existingHealthy) {
+        if (candidateHealthy) {
+          acc.set(device.deviceId, device);
+        }
+        return acc;
+      }
+      if (getRemoteHeaderDeviceTimestamp(device) >= getRemoteHeaderDeviceTimestamp(existing)) {
+        acc.set(device.deviceId, device);
+      }
+      return acc;
+    },
+    new Map<string, RemoteHeaderDeviceOption>()
+  );
+  const deduped = Array.from(dedupedById.values());
 
-  return [...normalized].sort((left, right) => {
+  return [...deduped].sort((left, right) => {
     const leftHealthy = left.isHealthy === true;
     const rightHealthy = right.isHealthy === true;
     if (leftHealthy !== rightHealthy) {
@@ -443,18 +478,21 @@ const getRemoteHeaderDeviceIdFromPayload = (
   payload: any,
   preferredDeviceId: string | null
 ): string | null => {
-  const normalizedPreferred = typeof preferredDeviceId === 'string' ? preferredDeviceId.trim() : '';
-  const normalizedDevices = normalizeRemoteHeaderDevices(payload);
   const normalizedSelectedDeviceId =
     getPublicRemoteDeviceId(
       typeof payload?.selectedDeviceId === 'string' ? payload.selectedDeviceId.trim() : ''
     ) || '';
+  const normalizedPreferred = typeof preferredDeviceId === 'string' ? preferredDeviceId.trim() : '';
+  const normalizedDevices = normalizeRemoteHeaderDevices(payload);
 
-  if (normalizedPreferred) {
-    return normalizedPreferred;
-  }
   if (normalizedSelectedDeviceId) {
     return normalizedSelectedDeviceId;
+  }
+  if (
+    normalizedPreferred &&
+    normalizedDevices.some(device => device.deviceId === normalizedPreferred)
+  ) {
+    return normalizedPreferred;
   }
   return normalizedDevices[0]?.deviceId ?? null;
 };
@@ -509,6 +547,7 @@ export function RemoteWorkspacePage() {
   const [isInitializing, setIsInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
+  const [authMode, setAuthMode] = useState<'api_key' | 'email'>('api_key');
   const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
   const [authenticatedAccountSecondaryLabel, setAuthenticatedAccountSecondaryLabel] = useState<
     string | null
@@ -528,7 +567,7 @@ export function RemoteWorkspacePage() {
       null
   );
   const [error, setError] = useState<string | null>(null);
-  const remoteApiBasePath = REMOTE_ACCESS_PREFIXES.remote;
+  const remoteApiBasePath = getRemoteRuntime().apiBasePath || REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
 
   const applyWorkspaceAccess = useCallback(
     (value: unknown) => {
@@ -614,19 +653,6 @@ export function RemoteWorkspacePage() {
   }, [deviceId, injectedRemoteBootstrap, remoteHeaderSelectedDeviceId]);
 
   useEffect(() => {
-    if (!deviceId) {
-      return;
-    }
-    const normalizedUrlDeviceId = deviceId.trim();
-    if (!normalizedUrlDeviceId) {
-      return;
-    }
-    if (remoteHeaderSelectedDeviceId !== normalizedUrlDeviceId) {
-      setRemoteHeaderSelectedDeviceId(normalizedUrlDeviceId);
-    }
-  }, [deviceId, remoteHeaderSelectedDeviceId]);
-
-  useEffect(() => {
     if (!workspaceReferenceId || !remoteHeaderSelectedDeviceId || typeof window === 'undefined') {
       return;
     }
@@ -678,6 +704,8 @@ export function RemoteWorkspacePage() {
 
     try {
       setIsInitializing(true);
+      const params = new URLSearchParams(window.location.search);
+      const publicApiKey = params.get('apiKey')?.trim() || params.get('api_key')?.trim() || null;
 
       const response = await requestRuntimeApi({
         baseUrl: resolveRemoteRuntimeApiBaseUrl(remoteApiBasePath),
@@ -688,7 +716,7 @@ export function RemoteWorkspacePage() {
           deviceId: effectiveDeviceId,
           sessionId: null,
           loginToken: null,
-          apiKey: null,
+          apiKey: publicApiKey || getPublicRuntimeApiKey(),
         }),
         context: 'remote',
         credentials: 'include',
@@ -706,6 +734,13 @@ export function RemoteWorkspacePage() {
       if (payload && typeof payload === 'object' && 'aglitAccess' in payload) {
         applyWorkspaceAccess((payload as { aglitAccess?: unknown }).aglitAccess);
       }
+
+      const nextAuthMode = normalizeRemoteWorkspaceAuthMode(
+        payload?.authMode,
+        payload?.requiresApiKey === true,
+        payload?.requiresEmail === true
+      );
+      setAuthMode(nextAuthMode);
 
       const normalizedDevices = normalizeRemoteHeaderDevices(payload);
       if (normalizedDevices.length > 0) {
@@ -788,7 +823,7 @@ export function RemoteWorkspacePage() {
         return;
       }
 
-      if (payload?.requiresEmail === true || response.status === 401) {
+      if (response.status === 401) {
         setAuthenticatedAccountLabel(null);
         setAuthenticatedAccountSecondaryLabel(null);
         setAuthenticatedAccountUsesUserOauth(false);
@@ -996,7 +1031,11 @@ export function RemoteWorkspacePage() {
           onDownloadClick={handleMobileAppDownloadClick}
         />
       ) : null}
-      <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} authMode="email" />
+      <ApiKeyLoginDialog
+        isOpen={showLoginDialog}
+        onSuccess={handleLoginSuccess}
+        authMode={authMode}
+      />
       {isInitializing && !isAuthenticated ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-slate-300">

@@ -3,8 +3,11 @@ import type { SubdomainRegistration } from '@aglit-ai/types';
 import app from '../subdomain-proxy-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
+const AGLIT_WORKSPACE_ID = 'aglref_5c380cb04542b8c3a1d56ae108cd7c7d';
+
 const createEnv = () => ({
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
+  SCOPED_REMOTE_DEVICES: createInMemoryKV(),
   ENVIRONMENT: 'production',
   CLOUDFLARE_ACCOUNT_ID: 'account',
   SUBDOMAIN_ANALYTICS: { writeDataPoint: jest.fn() },
@@ -80,60 +83,56 @@ describe('subdomain proxy worker', () => {
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('routes vanity workspace hosts on /workspaces through the public app surface', async () => {
+  it('redirects vanity workspace hosts on /workspaces to the canonical device workspace route', async () => {
     const env = createEnv();
-    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('<!DOCTYPE html><title>workspace</title>', {
-        status: 200,
-        headers: { 'content-type': 'text/html; charset=utf-8' },
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-shared',
+      JSON.stringify({
+        deviceId: 'device-shared',
+        enabled: true,
+        lastSeen: '2026-05-03T01:00:00.000Z',
       })
     );
 
-    try {
-      const response = await app.request(
-        'https://aglit.aglit.ai/workspaces?mode=chat',
-        {
-          method: 'GET',
-        },
-        env
-      );
+    const response = await app.request(
+      'https://aglit.aglit.ai/workspaces?mode=chat',
+      {
+        method: 'GET',
+      },
+      env
+    );
 
-      expect(response.status).toBe(200);
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
-      const [request] = fetchSpy.mock.calls[0] ?? [];
-      expect((request as Request).url).toBe('https://app.aglit.ai/workspaces?mode=chat');
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(
+      `https://aglit.aglit.ai/devices/device-shared/workspaces/${AGLIT_WORKSPACE_ID}?mode=chat`
+    );
+    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
   });
 
-  it('keeps vanity root login requests on the app shell instead of redirecting back to /workspaces', async () => {
+  it('redirects vanity root login requests to the canonical device workspace route', async () => {
     const env = createEnv();
-    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('<!DOCTYPE html><title>login</title>', {
-        status: 200,
-        headers: { 'content-type': 'text/html; charset=utf-8' },
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-shared',
+      JSON.stringify({
+        deviceId: 'device-shared',
+        enabled: true,
+        lastSeen: '2026-05-03T01:00:00.000Z',
       })
     );
 
-    try {
-      const response = await app.request(
-        'https://aglit.aglit.ai/?login=1&redirectTo=https%3A%2F%2Faglit.aglit.ai%2Fworkspaces',
-        {
-          method: 'GET',
-        },
-        env
-      );
+    const response = await app.request(
+      'https://aglit.aglit.ai/?login=1&redirectTo=https%3A%2F%2Faglit.aglit.ai%2Fworkspaces',
+      {
+        method: 'GET',
+      },
+      env
+    );
 
-      expect(response.status).toBe(200);
-      expect(fetchSpy).toHaveBeenCalledTimes(1);
-      const [request] = fetchSpy.mock.calls[0] ?? [];
-      expect((request as Request).url).toBe(
-        'https://app.aglit.ai/?login=1&redirectTo=https%3A%2F%2Faglit.aglit.ai%2Fworkspaces'
-      );
-    } finally {
-      fetchSpy.mockRestore();
-    }
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(
+      `https://aglit.aglit.ai/devices/device-shared/workspaces/${AGLIT_WORKSPACE_ID}?mode=chat`
+    );
+    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
   });
 
   it('routes vanity workspace user session sync through the public api worker', async () => {

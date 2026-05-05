@@ -3,6 +3,7 @@ import {
   getRemoteDeviceId,
   getPublicRuntimeApiKey,
   getRemoteWorkspaceIdFromLocation,
+  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   getRemoteUserAuthHeaders,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
@@ -242,13 +243,13 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
     searchParams.set('lightweight', '1');
     const search = searchParams.toString();
     if (workspaceContext.isWorkspaceScoped) {
-      return `/remote-access/api/chats/auth${search ? `?${search}` : ''}`;
+      return `${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/chats/auth${search ? `?${search}` : ''}`;
     }
     return `/chats/auth${search ? `?${search}` : ''}`;
   })();
   try {
     const useCookieBackedWorkspaceRefresh = workspaceContext.isWorkspaceScoped;
-    const apiKey = useCookieBackedWorkspaceRefresh ? null : configuredApiKey;
+    const apiKey = configuredApiKey;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...getRemoteUserAuthHeaders(),

@@ -585,7 +585,7 @@ export function HomeWidgetsSection({ enabled }: { enabled: boolean }) {
     setError(null);
     try {
       const response = await fetchRemoteSessionJson<HomeWidgetsResponse>(
-        `/remote-access/user/api/system/package-resources/home-widgets?agentId=${encodeURIComponent(
+        `/remote-access/api/system/package-resources/home-widgets?agentId=${encodeURIComponent(
           ROOT_AGENT_ID
         )}`,
         {

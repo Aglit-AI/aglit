@@ -1238,17 +1238,6 @@ export class RemoteAccessService extends EventEmitter {
     return this.remoteGatewayReady;
   }
 
-  public getRemoteChatWorkerBaseUrl(): string | null {
-    if (!this.remoteChatServer && !this.remoteChatServerPromise) {
-      void this.ensureRemoteChatServer();
-    }
-    return this.remoteChatBaseUrl;
-  }
-
-  public isRemoteChatWorkerReady(): boolean {
-    return Boolean(this.remoteChatServer);
-  }
-
   // Agent remote status tracking
   private agentStatus: Map<string, AgentRemoteStatus> = new Map();
   private statusOfflineTimeoutMs = 90000; // 90 seconds
@@ -2888,10 +2877,6 @@ export class RemoteAccessService extends EventEmitter {
     return status ? { ...status } : null;
   }
 
-  public getAllAgentStatus(): Map<string, AgentRemoteStatus> {
-    return new Map(this.agentStatus);
-  }
-
   public async ensureAgentStatus(
     agentId: string,
     options?: { mapping?: RemoteAccessMapping | null; skipVerification?: boolean }
@@ -2913,21 +2898,6 @@ export class RemoteAccessService extends EventEmitter {
     }
 
     return null;
-  }
-
-  public getStatusSummary(): {
-    totalAgents: number;
-    onlineAgents: number;
-    offlineAgents: number;
-    lastUpdate: Date;
-  } {
-    const statuses = Array.from(this.agentStatus.values());
-    return {
-      totalAgents: statuses.length,
-      onlineAgents: statuses.filter(status => status.isOnline).length,
-      offlineAgents: statuses.filter(status => !status.isOnline).length,
-      lastUpdate: new Date(),
-    };
   }
 
   public requestAgentStatusRefresh(agentId: string, _minIntervalMs = 15000): void {
