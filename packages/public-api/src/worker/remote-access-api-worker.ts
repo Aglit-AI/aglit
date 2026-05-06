@@ -6201,8 +6201,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const requestOrigin = c.req.header('Origin');
 
   const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
-  const isCanonicalDeviceRoute =
-    /^\/devices\/[^/]+(?:\/|$)/.test(normalizedPathname) && !hasWorkspaceContext;
   if (normalizedPathname.startsWith(`${REMOTE_ACCESS_SHELL_PREFIX}/assets/`)) {
     const shellAssetResponse = await tryServeScopedAssetRequest(
       env,
@@ -6580,9 +6578,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     return null;
   };
-  const workspacePrimaryAssistantAgentId = hasWorkspaceContext
-    ? trimOptionalString((await loadPublishedWorkspaceAccessPayload())?.primaryAssistantAgentId)
-    : null;
   const forwardedSearchParams = new URLSearchParams(url.searchParams);
   const forwardedSearchSuffix = forwardedSearchParams.toString();
   const forwardedSearch = forwardedSearchSuffix ? `?${forwardedSearchSuffix}` : '';
