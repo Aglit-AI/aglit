@@ -6,64 +6,173 @@ import {
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
 import { REMOTE_WORKSPACE_RUNTIME_API_PREFIX } from '../config/api';
-import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
+import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import { detectMobileEmbed, handleMobileBackNavigation } from '../utils/mobileEmbed';
 
-const parseWorkspaceIdFromScopedAgentId = (agentId: string | null | undefined): string | null => {
-  if (typeof agentId !== 'string') {
-    return null;
+const REMOTE_DEVICE_FALLBACK_AGENT_ID = 'root-agent';
+const isCanonicalRemoteDeviceSurface = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
   }
-  const trimmed = agentId.trim();
-  if (!trimmed.startsWith('ws_')) {
-    return null;
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  return /^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname);
+};
+
+const hasMobileRemoteAuthMaterial = (): boolean => {
+  if (typeof window === 'undefined') {
+    return true;
   }
-  const separatorIndex = trimmed.indexOf('-');
-  if (separatorIndex <= 3) {
-    return null;
-  }
-  return trimmed.slice(3, separatorIndex).trim() || null;
+
+  const win = window as any;
+  const injectedEncryptionKeys = win.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+  const hasInjectedAesKey =
+    injectedEncryptionKeys &&
+    typeof injectedEncryptionKeys === 'object' &&
+    typeof injectedEncryptionKeys.aesKeyBase64 === 'string' &&
+    injectedEncryptionKeys.aesKeyBase64.trim().length > 0;
+
+  return (
+    typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' &&
+    hasInjectedAesKey &&
+    win.__AGLIT_MOBILE_BRIDGE_READY__ === true
+  );
 };
 
 export function RemoteTerminalPage() {
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
+  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
-  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
-  const [sessionId, setSessionId] = useState<string | null>(routeSessionId);
+  const isMobileEmbed = detectMobileEmbed();
+  const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+    return !isMobileEmbed || (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true;
+  });
+  const [mobileAuthReady, setMobileAuthReady] = useState(() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+    return !isMobileEmbed || hasMobileRemoteAuthMaterial();
+  });
+  const canonicalRemoteDeviceSurface = isCanonicalRemoteDeviceSurface();
+  const [sessionId, setSessionId] = useState<string | null>(
+    canonicalRemoteDeviceSurface ? null : routeSessionId
+  );
 
   useEffect(() => {
+    if (canonicalRemoteDeviceSurface) {
+      return;
+    }
     if (routeSessionId && routeSessionId !== sessionId) {
       setSessionId(routeSessionId);
     }
-  }, [routeSessionId, sessionId]);
+  }, [canonicalRemoteDeviceSurface, routeSessionId, sessionId]);
 
-  const effectiveAgentId =
-    routeAgentId?.trim() || activeAccess?.primaryAssistantAgentId?.trim() || null;
-  const effectiveWorkspaceId =
-    activeAccess?.workspaceId?.trim() ||
-    routeWorkspaceId?.trim() ||
-    parseWorkspaceIdFromScopedAgentId(effectiveAgentId) ||
-    getRemoteRuntime().workspaceId ||
-    null;
+  const effectiveAgentId = canonicalRemoteDeviceSurface
+    ? REMOTE_DEVICE_FALLBACK_AGENT_ID
+    : routeAgentId?.trim() ||
+      activeAccess?.primaryAssistantAgentId?.trim() ||
+      REMOTE_DEVICE_FALLBACK_AGENT_ID;
+  const explicitAgentId =
+    effectiveAgentId && effectiveAgentId !== REMOTE_DEVICE_FALLBACK_AGENT_ID
+      ? effectiveAgentId
+      : null;
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
-      workspaceId: effectiveWorkspaceId,
+      workspaceId: routeWorkspaceId ?? null,
       apiBasePath: REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
       pageBasePath: REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, ''),
       authReady: true,
     });
-    if (typeof window !== 'undefined' && effectiveWorkspaceId) {
-      (window as any).__AGLIT_WORKSPACE_AUTH_READY__ = true;
-      (window as any).__AGLIT_ACCESS__ = {
-        ...(((window as any).__AGLIT_ACCESS__ as Record<string, unknown> | undefined) ?? {}),
-        workspaceId: effectiveWorkspaceId,
-      };
+  }, [routeWorkspaceId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setMobileBridgeReady(true);
+      return;
     }
-  }, [effectiveWorkspaceId]);
+
+    if (!isMobileEmbed) {
+      setMobileBridgeReady(true);
+      return;
+    }
+
+    if ((window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true) {
+      setMobileBridgeReady(true);
+      return;
+    }
+
+    const handleReady = () => {
+      setMobileBridgeReady(true);
+    };
+    window.addEventListener('aglitMobileBridgeReady', handleReady);
+
+    return () => {
+      window.removeEventListener('aglitMobileBridgeReady', handleReady);
+    };
+  }, [isMobileEmbed]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setMobileAuthReady(true);
+      return;
+    }
+
+    if (!isMobileEmbed) {
+      setMobileAuthReady(true);
+      return;
+    }
+
+    if (hasMobileRemoteAuthMaterial()) {
+      setMobileAuthReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    let pollTimer: number | null = null;
+
+    const finish = (ready: boolean) => {
+      if (!cancelled) {
+        setMobileAuthReady(ready);
+      }
+    };
+
+    const check = () => {
+      if (cancelled) {
+        return;
+      }
+      if (hasMobileRemoteAuthMaterial()) {
+        if (pollTimer !== null) {
+          window.clearInterval(pollTimer);
+        }
+        finish(true);
+      }
+    };
+
+    const handleRuntimeUpdate = () => {
+      check();
+    };
+
+    window.addEventListener('aglitMobileBridgeReady', handleRuntimeUpdate);
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleRuntimeUpdate);
+    pollTimer = window.setInterval(check, 100);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('aglitMobileBridgeReady', handleRuntimeUpdate);
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleRuntimeUpdate);
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+      }
+    };
+  }, [isMobileEmbed]);
 
   const ensureSession = useCallback(async (): Promise<{ sessionId: string; agentId: string }> => {
     if (!effectiveAgentId) {
@@ -74,18 +183,25 @@ export function RemoteTerminalPage() {
     }
     const initResult = await runtimeAPI.initSession({
       agentId: effectiveAgentId,
-      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+      ...(routeWorkspaceId ? { workspaceId: routeWorkspaceId } : {}),
       userInitiated: true,
     });
     setSessionId(initResult.sessionId);
     replaceRoute({
-      sessionId: initResult.sessionId,
-      agentId: effectiveAgentId,
-      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+      sessionId: canonicalRemoteDeviceSurface ? null : initResult.sessionId,
+      agentId: explicitAgentId,
+      ...(routeWorkspaceId ? { workspaceId: routeWorkspaceId } : {}),
       view: 'terminal',
     });
     return { sessionId: initResult.sessionId, agentId: effectiveAgentId };
-  }, [effectiveAgentId, effectiveWorkspaceId, replaceRoute, sessionId]);
+  }, [
+    canonicalRemoteDeviceSurface,
+    effectiveAgentId,
+    explicitAgentId,
+    replaceRoute,
+    routeWorkspaceId,
+    sessionId,
+  ]);
 
   const launchTerminal = useCallback(async (): Promise<TerminalSessionDescriptor> => {
     const ensured = await ensureSession();
@@ -125,11 +241,14 @@ export function RemoteTerminalPage() {
       <InteractiveTerminal
         key={`remote-device-terminal-${sessionId ?? 'pending'}`}
         launchTerminal={launchTerminal}
-        autoLaunch
+        autoLaunch={mobileBridgeReady && mobileAuthReady}
         title="Terminal"
         inline
         showControls={false}
         showWrapper={false}
+        onBack={isMobileEmbed ? handleMobileBackNavigation : undefined}
+        transparentHeader={isMobileEmbed}
+        showKeyboardPanel={isMobileEmbed}
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{ surface: 'remote-device-terminal', userInitiated: true }}
       />

@@ -49,7 +49,7 @@ const resolvePort = (...candidates) => {
   return null;
 };
 
-const remoteChatPort = resolvePort(process.env.REMOTE_CHAT_PORT, fileEnv.REMOTE_CHAT_PORT, '49229');
+const remoteChatPort = resolvePort(process.env.REMOTE_CHAT_PORT, fileEnv.REMOTE_CHAT_PORT, '49219');
 const serverPort = resolvePort(
   process.env.SERVER_PORT,
   process.env.PORT,

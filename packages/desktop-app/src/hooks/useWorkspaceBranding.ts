@@ -1,11 +1,11 @@
 import type { CSSProperties } from 'react';
 
-import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import {
   getDesktopLocalPackageResourceUrl,
   getScopedPackageResourceUrl,
-  isRemotePublicChatPagePath,
+  isRemoteChatPagePath,
   isRemoteWorkspaceAuthReady,
   isRemoteWorkspacePagePath,
   resolveWorkspaceBrandingUrl,
@@ -15,8 +15,8 @@ import { buildWorkspaceReferenceAssetPath, buildWorkspaceReferenceIconPath } fro
 
 import { useEffect, useMemo, useState } from 'react';
 
-import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
+import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 
 const DEFAULT_FONT_STACK = '"Sora", "Manrope", "Inter Tight", "Segoe UI", sans-serif';
 const FONT_FACE_PREFIX = 'AglitWorkspaceFont';
@@ -50,7 +50,7 @@ const normalizeReferenceAssetRelativePath = (value: string | undefined): string 
 };
 
 const isRemoteSurfacePath = (pathname: string): boolean =>
-  isRemoteWorkspacePagePath(pathname) || isRemotePublicChatPagePath(pathname);
+  isRemoteWorkspacePagePath(pathname) || isRemoteChatPagePath(pathname);
 
 const shouldUseLocalWorkspaceBrandingAsset = (pathname: string): boolean => {
   if (!isRemoteSurfacePath(pathname)) {
@@ -151,7 +151,7 @@ const lookupKnownWorkspacePalette = (
         token === 'xai' ||
         token.includes('xai') ||
         token.includes('x.ai') ||
-        token === 'aglref_46fb942c6f30c888a746928b04a33b7a'
+        token === '46fb942c6f30c888a746928b04a33b7a'
     )
   ) {
     return XAI_WORKSPACE_PALETTE;

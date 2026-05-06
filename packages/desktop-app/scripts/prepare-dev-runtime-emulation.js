@@ -197,6 +197,7 @@ function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
     throw new Error(`Missing package in root node_modules: ${packageName} (${sourcePath})`);
   }
   fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+  fs.rmSync(destinationPath, { recursive: true, force: true });
   try {
     fs.cpSync(sourcePath, destinationPath, {
       recursive: true,
@@ -207,12 +208,15 @@ function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
     return;
   } catch (error) {
     // Some provider packages include optional/broken symlinks under vendor trees.
-    // Retry without dereferencing so symlinks are copied as links instead of failing the whole runtime assembly.
-    if (error?.code !== 'ENOENT') {
+    // Others can trip pnpm nested node_modules/.bin collisions when dereferenced.
+    // Retry without dereferencing so symlinks are preserved instead of failing the whole runtime assembly.
+    const canRetryWithoutDereference = error?.code === 'ENOENT' || error?.code === 'EEXIST';
+    if (!canRetryWithoutDereference) {
       throw error;
     }
   }
 
+  fs.rmSync(destinationPath, { recursive: true, force: true });
   fs.cpSync(sourcePath, destinationPath, {
     recursive: true,
     dereference: false,
@@ -228,9 +232,26 @@ function copyWorkspacePackageIntoRuntime({ packageName, runtimeNodeModulesRoot }
     throw new Error(`Missing workspace package for runtime emulation: ${packageName}`);
   }
   fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+  fs.rmSync(destinationPath, { recursive: true, force: true });
+  try {
+    fs.cpSync(sourcePath, destinationPath, {
+      recursive: true,
+      dereference: true,
+      force: true,
+      errorOnExist: false,
+      filter: entryPath => shouldCopyPackageEntry(sourcePath, entryPath),
+    });
+    return;
+  } catch (error) {
+    if (error?.code !== 'EEXIST') {
+      throw error;
+    }
+  }
+
+  fs.rmSync(destinationPath, { recursive: true, force: true });
   fs.cpSync(sourcePath, destinationPath, {
     recursive: true,
-    dereference: true,
+    dereference: false,
     force: true,
     errorOnExist: false,
     filter: entryPath => shouldCopyPackageEntry(sourcePath, entryPath),

@@ -14,6 +14,9 @@ const apiDir = path.join(packageDir, 'api');
 const srcDir = path.join(apiDir, 'src');
 const outDir = path.join(apiDir, 'dist');
 const packagedApiOutDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'api');
+const buildApiDirectToDistElectron =
+  (process.env.AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON || '').trim() === '1';
+const transpileOutDir = buildApiDirectToDistElectron ? packagedApiOutDir : outDir;
 const pnpmHome = process.env.PNPM_HOME || path.join(process.env.HOME || '', 'Library', 'pnpm');
 const commandEnv = {
   ...process.env,
@@ -56,9 +59,8 @@ function prunePackagedApiOutput(rootDir) {
 }
 
 // Ensure output directory exists
-if (!fs.existsSync(outDir)) {
-  fs.mkdirSync(outDir, { recursive: true });
-}
+fs.rmSync(transpileOutDir, { recursive: true, force: true });
+fs.mkdirSync(transpileOutDir, { recursive: true });
 
 // swc configuration inline (faster than config file lookup)
 const swcConfig = {
@@ -94,7 +96,7 @@ try {
   const startTime = Date.now();
 
   execSync(
-    `pnpm exec swc "${srcDir}" --out-dir "${outDir}" --config-file "${swcConfigPath}" --copy-files --strip-leading-paths`,
+    `pnpm exec swc "${srcDir}" --out-dir "${transpileOutDir}" --config-file "${swcConfigPath}" --copy-files --strip-leading-paths`,
     {
       cwd: packageDir,
       stdio: 'inherit',
@@ -114,40 +116,58 @@ try {
   }
 }
 
-// Generate declaration files using tsc (much faster with emitDeclarationOnly)
-try {
-  console.log('[build-api] Generating declaration files...');
-  const startTime = Date.now();
+if (process.env.AGLIT_SKIP_API_DECLARATIONS === '1') {
+  console.log('[build-api] Skipping declaration generation (AGLIT_SKIP_API_DECLARATIONS=1)');
+} else {
+  // Generate declaration files using tsc (much faster with emitDeclarationOnly)
+  try {
+    console.log('[build-api] Generating declaration files...');
+    const startTime = Date.now();
 
-  execSync(
-    `pnpm exec tsc -p "${path.join(apiDir, 'tsconfig.json')}" --emitDeclarationOnly --declaration --declarationMap`,
-    {
-      cwd: packageDir,
-      stdio: 'inherit',
-      env: commandEnv,
-    }
-  );
+    execSync(
+      `pnpm exec tsc -p "${path.join(apiDir, 'tsconfig.json')}" --emitDeclarationOnly --declaration --declarationMap`,
+      {
+        cwd: packageDir,
+        stdio: 'inherit',
+        env: commandEnv,
+      }
+    );
 
-  const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-  console.log(`[build-api] ✅ Declarations generated in ${elapsed}s`);
-} catch (error) {
-  console.error('[build-api] ❌ Declaration generation failed');
-  process.exit(1);
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+    console.log(`[build-api] ✅ Declarations generated in ${elapsed}s`);
+  } catch (error) {
+    console.error('[build-api] ❌ Declaration generation failed');
+    process.exit(1);
+  }
 }
 
-try {
-  console.log('[build-api] Syncing transpiled API output into dist-electron...');
-  const startTime = Date.now();
+if (buildApiDirectToDistElectron) {
+  try {
+    console.log('[build-api] Pruning packaged API output in dist-electron...');
+    const startTime = Date.now();
+    prunePackagedApiOutput(packagedApiOutDir);
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+    console.log(`[build-api] ✅ direct dist-electron API build complete in ${elapsed}s`);
+  } catch (error) {
+    console.error('[build-api] ❌ Failed to finalize direct dist-electron API output');
+    console.error(error);
+    process.exit(1);
+  }
+} else {
+  try {
+    console.log('[build-api] Syncing transpiled API output into dist-electron...');
+    const startTime = Date.now();
 
-  fs.rmSync(packagedApiOutDir, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(packagedApiOutDir), { recursive: true });
-  fs.cpSync(outDir, packagedApiOutDir, { recursive: true });
-  prunePackagedApiOutput(packagedApiOutDir);
+    fs.rmSync(packagedApiOutDir, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(packagedApiOutDir), { recursive: true });
+    fs.cpSync(outDir, packagedApiOutDir, { recursive: true });
+    prunePackagedApiOutput(packagedApiOutDir);
 
-  const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-  console.log(`[build-api] ✅ dist-electron sync complete in ${elapsed}s`);
-} catch (error) {
-  console.error('[build-api] ❌ Failed to sync API output into dist-electron');
-  console.error(error);
-  process.exit(1);
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+    console.log(`[build-api] ✅ dist-electron sync complete in ${elapsed}s`);
+  } catch (error) {
+    console.error('[build-api] ❌ Failed to sync API output into dist-electron');
+    console.error(error);
+    process.exit(1);
+  }
 }

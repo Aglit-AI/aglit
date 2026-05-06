@@ -78,6 +78,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     zIndex,
     compact,
     borderless = false,
+    onBack,
+    showFooter = true,
+    forceWindowChrome = false,
+    transparentHeader = false,
   } = props;
   const {
     streamId,
@@ -121,8 +125,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const title = useMemo(
-    () => deriveStreamTitle(appName, windowName, tabName),
-    [appName, windowName, tabName]
+    () =>
+      transparentHeader && streamType === 'desktop'
+        ? 'Desktop'
+        : deriveStreamTitle(appName, windowName, tabName),
+    [appName, streamType, tabName, transparentHeader, windowName]
   );
   const shouldUseDedicatedWebRtc = shouldUseDedicatedWebRtcVisualStream({
     appId,
@@ -610,8 +617,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       stream={event}
       rightContent={headerRightContent}
       onFocus={canFocusWindow ? handleFocusWindow : undefined}
+      onBack={onBack}
+      hideHeaderTitle={transparentHeader && streamType === 'desktop'}
       className={className}
       borderless={borderless}
+      forceWindowChrome={forceWindowChrome}
+      transparentHeader={transparentHeader}
       fitPreviewToContent={fitPreviewToContent}
       zIndex={zIndex}
       containerClasses={containerClasses}
@@ -653,6 +664,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       onSelectLive={() => onChangeStartFrame?.(null)}
       formatTimestamp={formatTimestamp}
       footerText={footerText}
+      showFooter={showFooter}
       framesVisible={framesVisible}
       onToggleFramesVisible={
         canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined

@@ -161,27 +161,14 @@ export async function streamProviderInvocation(
     // - Public chat API key
     // - Request signing for mutations
     let requestBody: any = { ...body, streamId };
-    const isUserRemote = isRemoteUserChat();
-    const publicAuthSessionId = getPublicChatAuthSessionId();
-    const isWorkspaceScopedPublicRemote =
+    const hasWorkspaceRouteContext =
       Boolean(getRemoteRuntime().workspaceId) ||
       (typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname));
+    const isRemoteSessionContext = isRemoteUserChat() || hasWorkspaceRouteContext;
+    const publicAuthSessionId = isRemoteSessionContext ? null : getPublicChatAuthSessionId();
 
     // Encrypt request body for remote sessions (required by server middleware)
-    if (
-      !isWorkspaceScopedPublicRemote &&
-      publicAuthSessionId &&
-      (await hasCryptoKey(publicAuthSessionId))
-    ) {
-      try {
-        requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
-      } catch (encryptError) {
-        console.warn(
-          '⚠️ [ProviderInvocationStream] Failed to encrypt public request:',
-          encryptError
-        );
-      }
-    } else if (isUserRemote) {
+    if (isRemoteSessionContext) {
       try {
         requestBody = await encryptPayload(requestBody);
       } catch (encryptError) {
@@ -194,6 +181,15 @@ export async function streamProviderInvocation(
           );
         }
         throw new Error('Encryption key missing - please re-authenticate');
+      }
+    } else if (publicAuthSessionId && (await hasCryptoKey(publicAuthSessionId))) {
+      try {
+        requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
+      } catch (encryptError) {
+        console.warn(
+          '⚠️ [ProviderInvocationStream] Failed to encrypt public request:',
+          encryptError
+        );
       }
     }
 
@@ -263,7 +259,7 @@ export async function streamProviderInvocation(
             }
           } else if (
             isEncryptedStream &&
-            !isWorkspaceScopedPublicRemote &&
+            !hasWorkspaceRouteContext &&
             publicAuthSessionId &&
             isSymmetricEncryptedPayload(event)
           ) {
@@ -302,7 +298,7 @@ export async function streamProviderInvocation(
             }
           } else if (
             isEncryptedStream &&
-            !isWorkspaceScopedPublicRemote &&
+            !hasWorkspaceRouteContext &&
             publicAuthSessionId &&
             isSymmetricEncryptedPayload(event)
           ) {

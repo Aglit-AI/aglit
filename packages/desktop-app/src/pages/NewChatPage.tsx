@@ -1098,8 +1098,12 @@ export const NewChatPage = React.memo(function NewChatPage({
       setSelectedAssistantId(nextAssistant.id);
     }
   }, [selectedAssistantId, workspaceAgents]);
-  const agentId =
+  const themedAgentId =
     selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_AGENT_ID;
+  const agentId =
+    isRemoteScopedLocation() && selectedWorkspace.kind === 'reference'
+      ? ROOT_AGENT_ID
+      : themedAgentId;
   const sessionLaunchAgentId = agentId;
   const selectedAgentRecord = React.useMemo(
     () => agents.find(candidate => candidate.id === agentId) || null,
@@ -1611,7 +1615,7 @@ export const NewChatPage = React.memo(function NewChatPage({
                 });
                 if (taskSessionId) {
                   if (isRemoteWorkspace) {
-                    const taskChatAgentId = primaryAssistantId || agentId;
+                    const taskChatAgentId = agentId || primaryAssistantId || ROOT_AGENT_ID;
                     markOptimisticRemoteSessionActive(
                       taskSessionId,
                       taskChatAgentId,

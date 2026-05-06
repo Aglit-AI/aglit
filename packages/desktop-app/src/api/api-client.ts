@@ -1,18 +1,21 @@
 import {
   getApiUrl,
   getPublicRuntimeApiKey,
-  getPublicChatAuthSessionId,
-  getPublicChatSessionOwnerToken,
+  getRemoteAuthSessionId,
+  getRemoteSessionOwnerToken,
   getRemoteDeviceId,
   getRemoteWorkspaceIdFromLocation,
   REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
-  setPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
-  isRemoteUserChat,
 } from '../config/api';
-import { getRemoteRuntime } from '../config/remote-runtime';
+import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
+import {
+  getRemoteRuntime,
+  hasRemoteWorkspaceContext,
+  isUserRemoteRuntime,
+} from '../config/remote-runtime';
 import { getSigningHeaders } from '../utils/requestSigning';
 import {
   decryptPayload,
@@ -45,7 +48,7 @@ import {
  */
 class ApiClient {
   private ipcCache: IpcCache = new IpcCache();
-  private static readonly PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
+  private static readonly REMOTE_SESSION_HEADER = 'x-aglit-public-chat-session';
   private static readonly TUNNEL_RETRY_MAX_ATTEMPTS = 4;
   private static readonly TUNNEL_RETRY_DELAY_MS = 1200;
   private shouldUseLocalDesktopApiForRemoteRuntime(): boolean {
@@ -123,6 +126,9 @@ class ApiClient {
       }
     };
     const workspaceContext = extractWorkspaceContextFromPath(requestPath);
+    if (workspaceContext.isWorkspaceScoped) {
+      return false;
+    }
     const authPath = (() => {
       const searchParams = new URLSearchParams();
       searchParams.set('sessionId', trimmedSessionId);
@@ -192,7 +198,7 @@ class ApiClient {
         return false;
       }
 
-      setPublicChatSessionOwnerToken(ownerSessionId, ownerToken);
+      setRemoteSessionOwnerToken(ownerSessionId, ownerToken);
       return true;
     } catch {
       return false;
@@ -272,21 +278,17 @@ class ApiClient {
     });
   }
 
-  private shouldAttachPublicChatKey(resolvedPath: string): boolean {
+  private shouldAttachRemoteApiKey(resolvedPath: string): boolean {
     if (this.shouldUseLocalDesktopApiForRemoteRuntime()) {
       return false;
     }
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
     const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
     const runtime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
-    const isRemoteShared = Boolean(runtime?.enabled && !runtime.authReady);
     const isWorkspaceApiKeyMode = Boolean(runtime?.workspaceId) || pathname.startsWith('/devices/');
-    const isPublicChatMode =
-      isRemoteShared &&
-      !runtime?.workspaceId &&
-      !pathname.startsWith('/devices/') &&
-      pathname.startsWith('/chats');
-    if (isPublicChatMode && !normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)) {
+    const isRemoteChatMode =
+      !runtime?.workspaceId && !pathname.startsWith('/devices/') && pathname.startsWith('/chats');
+    if (isRemoteChatMode && !normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)) {
       return true;
     }
     if (isWorkspaceApiKeyMode && !normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)) {
@@ -322,24 +324,22 @@ class ApiClient {
     return getApiUrl(path);
   }
 
+  private normalizePathForElectronIpc(path: string): string {
+    if (!this.shouldUseLocalDesktopApiForRemoteRuntime()) {
+      return path;
+    }
+    const normalized = path.startsWith('/') ? path : `/${path}`;
+    if (normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)) {
+      return normalized.slice(REMOTE_WORKSPACE_RUNTIME_API_PREFIX.length) || '/';
+    }
+    return normalized;
+  }
+
   /**
    * Generic method to call IPC endpoint (Electron) or REST endpoint (web)
    * Respects environment mode - no fallback behavior for security
    */
   async call<T = unknown, TBody = unknown>(request: APIRequest<TBody>): Promise<T> {
-    // In remote/public chat, suppress agent list fetch spam (simple flag)
-    if (
-      typeof window !== 'undefined' &&
-      getRemoteRuntime().enabled &&
-      !this.shouldUseLocalDesktopApiForRemoteRuntime() &&
-      !getRemoteRuntime().authReady &&
-      request.method?.toUpperCase() === 'GET' &&
-      request.path?.startsWith('/agents')
-    ) {
-      const payload = { agents: [] as never[] };
-      return payload as T;
-    }
-
     // Use IPC in Electron environment (handle FormData conversion)
     if (this.isElectron() && !request.rawResponse) {
       const electronAPI = window.electronAPI as
@@ -350,8 +350,9 @@ class ApiClient {
       }
 
       // Check cache for GET requests (replaces HTTP caching)
+      const ipcPath = this.normalizePathForElectronIpc(request.path);
       if (!request.skipCache && request.method === 'GET') {
-        const cached = this.ipcCache.get(request.method, request.path);
+        const cached = this.ipcCache.get(request.method, ipcPath);
         if (cached !== null) {
           return cached as T;
         }
@@ -359,11 +360,14 @@ class ApiClient {
 
       // Invalidate cache for mutations
       if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS') {
-        this.ipcCache.invalidate(request.path);
+        this.ipcCache.invalidate(ipcPath);
       }
 
       try {
-        let ipcRequest: APIRequest<unknown> = request as APIRequest<unknown>;
+        let ipcRequest: APIRequest<unknown> = {
+          ...(request as APIRequest<unknown>),
+          path: ipcPath,
+        };
 
         // Convert FormData to base64 for IPC transmission
         if (request.isFormData && request.body instanceof FormData) {
@@ -413,7 +417,7 @@ class ApiClient {
         }
         // Cache successful GET responses
         if (request.method === 'GET' && !request.skipCache) {
-          this.ipcCache.set(request.method, request.path, result);
+          this.ipcCache.set(request.method, ipcPath, result);
         }
         return result as T;
       } catch (ipcError) {
@@ -472,18 +476,6 @@ class ApiClient {
         }
       }
 
-      const isPublicRemotePath =
-        typeof window !== 'undefined' &&
-        (window.location.pathname.startsWith('/chats') ||
-          window.location.pathname.startsWith('/devices/'));
-      const isUserRemoteChat = !isPublicRemotePath && isRemoteUserChat();
-      if (isUserRemoteChat) {
-        const clientInstanceId = getRemoteSessionClientId();
-        if (clientInstanceId && !hasHeader(headers, 'x-aglit-client-instance')) {
-          headers['X-Aglit-Client-Instance'] = clientInstanceId;
-        }
-      }
-
       const isWorkspaceRemotePath =
         typeof window !== 'undefined' && window.location.pathname.startsWith('/devices/');
       const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
@@ -491,66 +483,90 @@ class ApiClient {
       const normalizedResolvedPath = resolvedPath.startsWith('/')
         ? resolvedPath
         : `/${resolvedPath}`;
-      const isWorkspaceScopedPublicMode =
+      const isWorkspaceRemoteMode =
         !useLocalDesktopRemote &&
+        typeof window !== 'undefined' &&
+        Boolean(remoteRuntime?.enabled && hasRemoteWorkspaceContext(remoteRuntime));
+      const isRemoteSessionMode =
+        useLocalDesktopRemote ||
+        Boolean(remoteRuntime?.enabled && isUserRemoteRuntime(remoteRuntime)) ||
+        isWorkspaceRemoteMode;
+      const isDeviceRemoteMode =
+        !useLocalDesktopRemote &&
+        !isWorkspaceRemoteMode &&
         typeof window !== 'undefined' &&
         ((remoteRuntime?.enabled && Boolean(remoteRuntime.workspaceId) && isWorkspaceRemotePath) ||
           isWorkspaceRemotePath);
-      const isPublicChatMode =
+      const isRemoteChatMode =
         !useLocalDesktopRemote &&
+        !isWorkspaceRemoteMode &&
         typeof window !== 'undefined' &&
-        ((remoteRuntime?.enabled &&
-          !remoteRuntime.authReady &&
-          !remoteRuntime.workspaceId &&
-          !isWorkspaceRemotePath) ||
+        ((!remoteRuntime?.workspaceId && !isWorkspaceRemotePath) ||
           normalizedResolvedPath.startsWith('/chats'));
-      const isPublicShareRemoteMode = isPublicChatMode;
-      const isPublicRemoteMode = isPublicShareRemoteMode || isWorkspaceScopedPublicMode;
+      const isSymmetricRemoteMode = isRemoteChatMode;
+      const isRemoteApiKeyMode = isSymmetricRemoteMode || isDeviceRemoteMode;
+      if (isRemoteSessionMode) {
+        const clientInstanceId = getRemoteSessionClientId();
+        if (clientInstanceId && !hasHeader(headers, 'x-aglit-client-instance')) {
+          headers['X-Aglit-Client-Instance'] = clientInstanceId;
+        }
+      }
       const publicRuntimeApiKey = getPublicRuntimeApiKey();
-      const publicChatSessionId = getPublicChatAuthSessionId();
+      const remoteAuthSessionId = getRemoteAuthSessionId();
       const hasPublicSymmetricKey =
-        isPublicShareRemoteMode && publicChatSessionId
-          ? await hasCryptoKey(publicChatSessionId)
+        isSymmetricRemoteMode && remoteAuthSessionId
+          ? await hasCryptoKey(remoteAuthSessionId)
           : false;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
         normalizedResolvedPath === `${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/chats/auth`;
       const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
-      const ownerTokenForSession = chatSessionId
-        ? getPublicChatSessionOwnerToken(chatSessionId)
-        : null;
+      const ownerTokenForSession = chatSessionId ? getRemoteSessionOwnerToken(chatSessionId) : null;
       const shouldAttachKeyHeader =
-        isWorkspaceScopedPublicMode ||
-        !publicChatSessionId ||
-        isPublicAuthPath ||
-        !ownerTokenForSession;
+        isDeviceRemoteMode || !remoteAuthSessionId || isPublicAuthPath || !ownerTokenForSession;
       if (
-        isPublicRemoteMode &&
+        isRemoteApiKeyMode &&
         publicRuntimeApiKey &&
         shouldAttachKeyHeader &&
-        this.shouldAttachPublicChatKey(resolvedPath) &&
+        this.shouldAttachRemoteApiKey(resolvedPath) &&
         !hasHeader(headers, 'x-api-key')
       ) {
         headers['x-api-key'] = publicRuntimeApiKey;
       }
-      if (isPublicShareRemoteMode) {
+      if (isSymmetricRemoteMode) {
         if (
-          publicChatSessionId &&
-          !hasHeader(headers, ApiClient.PUBLIC_CHAT_SESSION_HEADER) &&
-          this.shouldAttachPublicChatKey(resolvedPath)
+          remoteAuthSessionId &&
+          !hasHeader(headers, ApiClient.REMOTE_SESSION_HEADER) &&
+          this.shouldAttachRemoteApiKey(resolvedPath)
         ) {
-          headers[ApiClient.PUBLIC_CHAT_SESSION_HEADER] = publicChatSessionId;
+          headers[ApiClient.REMOTE_SESSION_HEADER] = remoteAuthSessionId;
         }
         if (
           chatSessionId &&
-          !isWorkspaceScopedPublicMode &&
+          !isDeviceRemoteMode &&
           !hasHeader(headers, 'x-aglit-session-owner') &&
-          isPublicChatMode
+          isRemoteChatMode
         ) {
           if (ownerTokenForSession) {
             headers['x-aglit-session-owner'] = ownerTokenForSession;
           }
         }
+      }
+
+      if (
+        typeof window !== 'undefined' &&
+        normalizedResolvedPath.includes('/live-streams/desktop/start')
+      ) {
+        console.log('[apiClient] desktop-start request headers', {
+          path: normalizedResolvedPath,
+          pathname: window.location.pathname,
+          search: window.location.search,
+          hasAuthorization: hasHeader(headers, 'authorization'),
+          hasRemoteUserEmail: hasHeader(headers, 'x-aglit-user-email'),
+          hasRemoteSession: hasHeader(headers, 'x-aglit-remote-session'),
+          hasClientInstance: hasHeader(headers, 'x-aglit-client-instance'),
+          headerKeys: Object.keys(headers),
+        });
       }
       let body: BodyInit | undefined;
 
@@ -565,15 +581,15 @@ class ApiClient {
         request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
       const shouldSignRemoteRequests =
         !request.isFormData &&
-        (isUserRemoteChat ||
-          (isPublicShareRemoteMode &&
-            Boolean(publicChatSessionId) &&
+        (isRemoteSessionMode ||
+          (isSymmetricRemoteMode &&
+            Boolean(remoteAuthSessionId) &&
             hasPublicSymmetricKey &&
             isMutatingRequest));
       const shouldEncryptRemoteRequests =
         !request.isFormData &&
-        (isUserRemoteChat ||
-          (isPublicShareRemoteMode && Boolean(publicChatSessionId) && hasPublicSymmetricKey));
+        (isRemoteSessionMode ||
+          (isSymmetricRemoteMode && Boolean(remoteAuthSessionId) && hasPublicSymmetricKey));
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
         shouldSignRemoteRequests &&
@@ -583,8 +599,8 @@ class ApiClient {
 
       if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
         try {
-          if (isPublicShareRemoteMode && publicChatSessionId && hasPublicSymmetricKey) {
-            payloadToSend = await encryptSymmetricBody(publicChatSessionId, payloadToSend);
+          if (isSymmetricRemoteMode && remoteAuthSessionId && hasPublicSymmetricKey) {
+            payloadToSend = await encryptSymmetricBody(remoteAuthSessionId, payloadToSend);
           } else {
             payloadToSend = await encryptPayload(payloadToSend);
           }
@@ -627,8 +643,8 @@ class ApiClient {
                 ? canonicalBody
                 : {};
           const signingHeaders =
-            isPublicShareRemoteMode && publicChatSessionId && hasPublicSymmetricKey
-              ? await getSymmetricSigningHeaders(publicChatSessionId, signingTarget ?? {})
+            isSymmetricRemoteMode && remoteAuthSessionId && hasPublicSymmetricKey
+              ? await getSymmetricSigningHeaders(remoteAuthSessionId, signingTarget ?? {})
               : await getSigningHeaders(signingTarget ?? {});
           if (signingHeaders) {
             headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
@@ -694,15 +710,15 @@ class ApiClient {
           }
 
           if (isEncryptedResponse) {
-            if (isPublicShareRemoteMode) {
-              const publicSessionId = getPublicChatAuthSessionId();
-              if (!publicSessionId) {
-                throw new Error('Public chat session is missing for encrypted response');
+            if (isSymmetricRemoteMode) {
+              const remoteAuthSessionId = getRemoteAuthSessionId();
+              if (!remoteAuthSessionId) {
+                throw new Error('Remote session is missing for encrypted response');
               }
               if (!isSymmetricEncryptedPayload(jsonPayload)) {
-                throw new Error('Encrypted public response payload was malformed');
+                throw new Error('Encrypted remote response payload was malformed');
               }
-              parsedBody = await decryptSymmetricBody(publicSessionId, jsonPayload);
+              parsedBody = await decryptSymmetricBody(remoteAuthSessionId, jsonPayload);
             } else {
               if (!isEncryptedEnvelope(jsonPayload)) {
                 throw new Error('Encrypted response payload was malformed');
@@ -746,8 +762,8 @@ class ApiClient {
         }
 
         const shouldRetryWithPublicAuth =
-          isPublicRemoteMode &&
-          !isWorkspaceScopedPublicMode &&
+          isRemoteApiKeyMode &&
+          !isDeviceRemoteMode &&
           request.publicAuthRecoveryAttempted !== true &&
           response.status === 401 &&
           isPublicAuthRecoveryError(errorBody);
@@ -762,7 +778,7 @@ class ApiClient {
         }
 
         const shouldRetryWithFreshOwnerToken =
-          isPublicChatMode &&
+          isRemoteChatMode &&
           Boolean(chatSessionId) &&
           request.sessionOwnerRetryAttempted !== true &&
           !normalizedResolvedPath.includes('/chats/auth') &&

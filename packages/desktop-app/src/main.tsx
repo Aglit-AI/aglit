@@ -20,6 +20,7 @@ import {
   REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   getRemoteWorkspaceIdFromLocation,
 } from './config/api';
+import { REMOTE_ROUTE_PATTERNS, isRemoteWorkspaceRoutePath } from './config/remote-route-paths';
 import {
   applyRemoteRuntimeWindowState,
   getRemoteRuntime,
@@ -29,8 +30,8 @@ import {
 import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
+import { RemoteAppPage } from './pages/RemoteAppPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
-import { RemoteWorkspacePage } from './pages/RemoteWorkspacePage';
 import { WebRtcLiveStreamE2EPage } from './pages/WebRtcLiveStreamE2EPage';
 import { useThemeStore } from './stores/themeStore';
 
@@ -44,7 +45,10 @@ const startupPathname = window.location.pathname || '';
 const isLocalVanityHost =
   typeof window !== 'undefined' && window.location.hostname.endsWith('.localhost');
 const isLocalVanityRemoteShellMode = isLocalVanityHost;
-const isRemoteShellMode = startupPathname.startsWith('/devices/') || isLocalVanityRemoteShellMode;
+const isRemoteShellMode =
+  startupPathname.startsWith('/devices/') ||
+  isRemoteWorkspaceRoutePath(startupPathname) ||
+  isLocalVanityRemoteShellMode;
 if (isRemoteShellMode) {
   const injectedRuntime = (window as any).__REMOTE_RUNTIME__;
   const apiBasePath =
@@ -241,7 +245,15 @@ root.render(
       <RemoteDesktopWebRtcHostProvider sessionId={null}>
         <BrowserRouter>
           <Routes>
-            <Route path="*" element={<RemoteWorkspacePage />} />
+            <Route path="/" element={<RemoteAppPage />} />
+            <Route path={REMOTE_ROUTE_PATTERNS.remoteChat} element={<RemoteAppPage />} />
+            <Route path={REMOTE_ROUTE_PATTERNS.remoteChatSession} element={<RemoteAppPage />} />
+            <Route path={REMOTE_ROUTE_PATTERNS.workspaceNewChat} element={<RemoteAppPage />} />
+            <Route path={REMOTE_ROUTE_PATTERNS.workspaceChatSession} element={<RemoteAppPage />} />
+            <Route path={REMOTE_ROUTE_PATTERNS.workspaceDashboard} element={<RemoteAppPage />} />
+            <Route path={REMOTE_ROUTE_PATTERNS.deviceComputer} element={<RemoteAppPage />} />
+            <Route path={REMOTE_ROUTE_PATTERNS.deviceTerminal} element={<RemoteAppPage />} />
+            <Route path="*" element={<RemoteAppPage />} />
           </Routes>
         </BrowserRouter>
       </RemoteDesktopWebRtcHostProvider>

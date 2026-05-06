@@ -5,7 +5,6 @@ export const buildLoopbackHostWebRtcPath = (params: {
   pageSearch?: string;
   workspaceId?: string | null;
   deviceId?: string | null;
-  apiKey?: string | null;
 }): string => {
   const url = new URL(params.path, 'http://localhost');
   const pageSearchParams = new URLSearchParams(params.pageSearch ?? '');
@@ -22,10 +21,6 @@ export const buildLoopbackHostWebRtcPath = (params: {
 
   if (!url.searchParams.has('deviceId') && params.deviceId) {
     url.searchParams.set('deviceId', params.deviceId);
-  }
-
-  if (!url.searchParams.has('apiKey') && !url.searchParams.has('api_key') && params.apiKey) {
-    url.searchParams.set('apiKey', params.apiKey);
   }
 
   return `${LOOPBACK_HOST_WEBRTC_PREFIX}${url.pathname}${url.search}`;

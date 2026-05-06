@@ -32,7 +32,7 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
-  isRemotePublicChatPagePath,
+  isRemoteChatPagePath,
   isRemoteUserChat,
   isRemoteWorkspaceAuthReady,
   isRemoteWorkspacePagePath,
@@ -64,7 +64,7 @@ const isDesktopLocalShell = (): boolean => {
     Boolean((window as { electronAPI?: unknown }).electronAPI) &&
     !pathname.startsWith('/remote-access/') &&
     !pathname.startsWith('/public-') &&
-    !isRemotePublicChatPagePath(pathname) &&
+    !isRemoteChatPagePath(pathname) &&
     !isRemoteWorkspacePagePath(pathname)
   );
 };
@@ -92,7 +92,7 @@ function isRemotePublicChat(): boolean {
   const pathname = window.location?.pathname || '';
   return (
     (getRemoteRuntime().enabled && !getRemoteRuntime().authReady) ||
-    isRemotePublicChatPagePath(pathname) ||
+    isRemoteChatPagePath(pathname) ||
     isRemoteWorkspacePagePath(pathname)
   );
 }
@@ -138,7 +138,7 @@ function getRemoteMediaRouting(): RemoteMediaRouting {
       isShared: true,
     };
   }
-  if (isRemotePublicChatPagePath(pathname)) {
+  if (isRemoteChatPagePath(pathname)) {
     return {
       apiPrefix: REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
       pagePrefix: REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, ''),

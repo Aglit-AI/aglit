@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { hasEncryptionKey } from '../../../utils/requestEncryption';
 import { isRemoteUserChat } from '../../../config/api';
-import { hasRemoteWorkspaceContext } from '../../../config/remote-runtime';
 import {
   WEBRTC_RETRY_EVENT,
   enableWebRtcForStream,
@@ -16,7 +15,7 @@ type UseWebRtcViewerStateOptions = {
 };
 
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
-  const requiresRemoteCrypto = isRemoteUserChat() && !hasRemoteWorkspaceContext();
+  const requiresRemoteCrypto = isRemoteUserChat();
   const shouldSuspendForBackground = (() => {
     if (typeof window === 'undefined') {
       return true;

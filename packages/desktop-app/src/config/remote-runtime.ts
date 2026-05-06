@@ -58,13 +58,8 @@ const derivePageBasePath = (
 };
 
 const deriveAuthReady = (workspaceId: string | null): boolean => {
-  if (typeof window === 'undefined') {
-    return workspaceId ? false : true;
-  }
-  if (!workspaceId) {
-    return true;
-  }
-  return (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
+  void workspaceId;
+  return true;
 };
 
 const inferRemoteApiBasePathFromLocation = (): string | null => {
@@ -182,5 +177,9 @@ export const applyRemoteRuntimeWindowState = (options: ApplyRemoteRuntimeStateOp
       ...(((window as any).__AGLIT_ACCESS__ as Record<string, unknown> | undefined) ?? {}),
       workspaceId,
     };
+  } else if (isRecord((window as any).__AGLIT_ACCESS__)) {
+    const nextAccess = { ...((window as any).__AGLIT_ACCESS__ as Record<string, unknown>) };
+    delete nextAccess.workspaceId;
+    (window as any).__AGLIT_ACCESS__ = nextAccess;
   }
 };

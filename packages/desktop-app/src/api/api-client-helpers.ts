@@ -229,6 +229,9 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
       : null);
 
   const workspaceContext = extractWorkspaceContextFromPath(requestPath);
+  if (workspaceContext.isWorkspaceScoped) {
+    return false;
+  }
   const authPath = (() => {
     const searchParams = new URLSearchParams();
     if (workspaceContext.workspaceId) {

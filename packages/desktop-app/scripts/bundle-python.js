@@ -14,7 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
-const { execSync, spawnSync } = require('child_process');
+const { execFileSync, execSync, spawnSync } = require('child_process');
 
 // Python version to bundle - must match what venvs were created with.
 // Windows runtime venv archives are currently built against CPython 3.12.8.
@@ -189,6 +189,73 @@ function downloadFile(url, outputPath) {
   });
 }
 
+function resolveTarExecutable() {
+  if (process.platform !== 'win32') {
+    return 'tar';
+  }
+
+  const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    process.env.AGLIT_TAR_PATH,
+    path.join(systemRoot, 'System32', 'tar.exe'),
+    path.join(systemRoot, 'System32', 'bsdtar.exe'),
+    'tar.exe',
+    'tar',
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (!candidate.includes('\\') && !candidate.includes('/')) {
+      return candidate;
+    }
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // Continue to next candidate.
+    }
+  }
+
+  return 'tar';
+}
+
+function pruneNonRuntimePythonFiles(pythonDir) {
+  if (process.platform !== 'win32') {
+    return;
+  }
+
+  const removablePaths = [
+    path.join(pythonDir, 'share', 'man'),
+    path.join(pythonDir, 'share', 'doc'),
+    path.join(pythonDir, 'lib', 'pkgconfig'),
+  ];
+
+  for (const targetPath of removablePaths) {
+    if (fs.existsSync(targetPath)) {
+      fs.rmSync(targetPath, { recursive: true, force: true });
+      log(`🧹 Removed non-runtime Python path: ${targetPath}`);
+    }
+  }
+
+  const walk = currentPath => {
+    const entries = fs.readdirSync(currentPath, { withFileTypes: true });
+    for (const entry of entries) {
+      const entryPath = path.join(currentPath, entry.name);
+      const stats = fs.lstatSync(entryPath);
+      if (stats.isSymbolicLink()) {
+        fs.rmSync(entryPath, { recursive: true, force: true });
+        log(`🧹 Removed Python symlink: ${entryPath}`);
+        continue;
+      }
+      if (entry.isDirectory()) {
+        walk(entryPath);
+      }
+    }
+  };
+
+  walk(pythonDir);
+}
+
 function extractPython(archivePath, platformConfig) {
   log(`📦 Extracting Python...`);
 
@@ -196,11 +263,11 @@ function extractPython(archivePath, platformConfig) {
     // Extract to python-standalone directory
     // The archive contains a 'python' directory with the full installation
     if (process.platform === 'win32') {
-      // On Windows, prefer the built-in `tar` (bsdtar) which accepts Windows paths.
-      // Converting to MSYS-style paths (e.g. /c/...) is brittle across environments.
-      execSync(`tar -xzf "${archivePath}" -C "${PYTHON_DIR}"`, { stdio: 'inherit' });
+      execFileSync(resolveTarExecutable(), ['-xzf', archivePath, '-C', PYTHON_DIR], {
+        stdio: 'inherit',
+      });
     } else {
-      execSync(`tar -xzf "${archivePath}" -C "${PYTHON_DIR}"`, { stdio: 'inherit' });
+      execFileSync('tar', ['-xzf', archivePath, '-C', PYTHON_DIR], { stdio: 'inherit' });
     }
 
     // The extracted structure is: python-standalone/python/bin/python3.11
@@ -209,6 +276,8 @@ function extractPython(archivePath, platformConfig) {
     if (!fs.existsSync(pythonBinary)) {
       throw new Error(`Python binary not found at: ${pythonBinary}`);
     }
+
+    pruneNonRuntimePythonFiles(path.join(PYTHON_DIR, 'python'));
 
     // Set executable permissions on Unix-like systems
     if (process.platform !== 'win32') {
@@ -247,6 +316,7 @@ async function bundlePython() {
   // Check if already installed
   if (fs.existsSync(pythonBinary)) {
     try {
+      pruneNonRuntimePythonFiles(pythonDir);
       const { versionOk, hasStdlib, importOk } = verifyBundledPython(pythonBinary, pythonDir);
       if (versionOk && hasStdlib && importOk) {
         log(`✅ Python ${PYTHON_VERSION} already bundled at: ${pythonDir}`);

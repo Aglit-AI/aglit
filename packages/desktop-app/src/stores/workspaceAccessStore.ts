@@ -47,6 +47,20 @@ const sanitizePersistedAccess = (access: ActiveWorkspaceAccess): ActiveWorkspace
   return rest;
 };
 
+const normalizeWorkspaceAccess = (access: unknown): ActiveWorkspaceAccess | null => {
+  if (!access || typeof access !== 'object') {
+    return null;
+  }
+  const parsed = access as ActiveWorkspaceAccess;
+  if (typeof parsed.workspaceId !== 'string' || parsed.workspaceId.trim().length === 0) {
+    return null;
+  }
+  if (typeof parsed.slug !== 'string' || parsed.slug.trim().length === 0) {
+    return null;
+  }
+  return sanitizePersistedAccess(parsed);
+};
+
 const readInitialAccess = (): ActiveWorkspaceAccess | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -56,17 +70,11 @@ const readInitialAccess = (): ActiveWorkspaceAccess | null => {
     if (!raw) {
       return null;
     }
-    const parsed = JSON.parse(raw) as ActiveWorkspaceAccess;
-    if (!parsed || typeof parsed !== 'object') {
+    const parsed = JSON.parse(raw);
+    const sanitized = normalizeWorkspaceAccess(parsed);
+    if (!sanitized) {
       return null;
     }
-    if (typeof parsed.workspaceId !== 'string' || parsed.workspaceId.trim().length === 0) {
-      return null;
-    }
-    if (typeof parsed.slug !== 'string' || parsed.slug.trim().length === 0) {
-      return null;
-    }
-    const sanitized = sanitizePersistedAccess(parsed);
     if (JSON.stringify(sanitized) !== JSON.stringify(parsed)) {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
     }
@@ -89,6 +97,20 @@ const persistAccess = (access: ActiveWorkspaceAccess | null) => {
   } catch {
     // Ignore storage failures.
   }
+};
+
+export const getPersistedWorkspaceAccess = (
+  workspaceId?: string | null
+): ActiveWorkspaceAccess | null => {
+  const activeAccess = readInitialAccess();
+  if (!activeAccess) {
+    return null;
+  }
+  const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+  if (!normalizedWorkspaceId) {
+    return activeAccess;
+  }
+  return activeAccess.workspaceId === normalizedWorkspaceId ? activeAccess : null;
 };
 
 export const useWorkspaceAccessStore = create<WorkspaceAccessState>(set => ({

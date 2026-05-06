@@ -102,6 +102,49 @@ const normalizeMacUpdaterWritablePermissions = appPath => {
   );
 };
 
+const mirrorSharpLibvipsIntoFrameworks = appPath => {
+  const frameworksDir = path.join(appPath, 'Contents', 'Frameworks');
+  const unpackedNodeModulesDir = path.join(
+    appPath,
+    'Contents',
+    'Resources',
+    'app.asar.unpacked',
+    'node_modules',
+    '@img'
+  );
+
+  if (!fs.existsSync(unpackedNodeModulesDir)) {
+    log(`ℹ️  Sharp libvips framework mirror skipped (missing ${unpackedNodeModulesDir})`);
+    return;
+  }
+
+  const libvipsPackageDirs = fs
+    .readdirSync(unpackedNodeModulesDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('sharp-libvips-darwin-'))
+    .map(entry => path.join(unpackedNodeModulesDir, entry.name, 'lib'))
+    .filter(candidate => fs.existsSync(candidate));
+
+  if (libvipsPackageDirs.length === 0) {
+    log('ℹ️  Sharp libvips framework mirror skipped (no darwin libvips package found)');
+    return;
+  }
+
+  fs.mkdirSync(frameworksDir, { recursive: true });
+  let mirroredCount = 0;
+
+  for (const libDir of libvipsPackageDirs) {
+    const dylibs = fs.readdirSync(libDir).filter(file => /^libvips-cpp\..*\.dylib$/i.test(file));
+    for (const dylib of dylibs) {
+      const sourcePath = path.join(libDir, dylib);
+      const targetPath = path.join(frameworksDir, dylib);
+      fs.copyFileSync(sourcePath, targetPath);
+      mirroredCount += 1;
+    }
+  }
+
+  log(`📦 Mirrored ${mirroredCount} sharp libvips dylib(s) into Contents/Frameworks`);
+};
+
 module.exports = async function afterPack(context) {
   startTimer('afterPack');
   log('🔧 Running afterPack hook...');
@@ -110,6 +153,13 @@ module.exports = async function afterPack(context) {
 
   // Skip expensive operations during local testing
   if (process.env.AGLIT_FAST_PACK === '1') {
+    if (context.electronPlatformName === 'darwin') {
+      const appPath = path.join(
+        context.appOutDir,
+        `${context.packager.appInfo.productFilename}.app`
+      );
+      mirrorSharpLibvipsIntoFrameworks(appPath);
+    }
     log('⚡ Fast pack mode - skipping runtime installers and binary signing');
     endTimer('afterPack');
     return;
@@ -215,6 +265,7 @@ module.exports = async function afterPack(context) {
         context.appOutDir,
         `${context.packager.appInfo.productFilename}.app`
       );
+      mirrorSharpLibvipsIntoFrameworks(appPath);
       normalizeMacUpdaterWritablePermissions(appPath);
       endTimer('normalize updater file permissions');
     }

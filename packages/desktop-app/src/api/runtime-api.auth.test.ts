@@ -110,6 +110,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).toContain('/remote-access/api/chats/init');
     expect(String(url)).toContain('workspaceId=ws_demo_123');
     expect(String(url)).toContain('deviceId=device_demo_123');
+    expect(String(url)).not.toContain('agentId=');
   });
 
   it('attaches the public API key when listing workspace-scoped chats', async () => {

@@ -94,7 +94,10 @@ if (isDevMode) {
       const appName = env.AGLIT_DEV_ELECTRON_NAME || 'Aglit AI (Dev)';
       const bundleId = env.AGLIT_DEV_BUNDLE_ID || 'ai.aglit-dev.desktop';
       env.AGLIT_DEV_BUNDLE_ID = bundleId;
-      prepareDevElectronDist({ appName, bundleId });
+      const { distPath } = prepareDevElectronDist({ appName, bundleId });
+      if (distPath) {
+        electronBin = path.join(distPath, 'Electron.app', 'Contents', 'MacOS', 'Electron');
+      }
     }
     const result = prepareDevRuntimeEmulationRoot();
     env.AGLIT_RUNTIME_ROOT = result.runtimeRoot;

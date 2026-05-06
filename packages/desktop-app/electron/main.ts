@@ -44,6 +44,33 @@ import { setupProactiveLearningHandlers } from './proactive-learning-window';
 import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service.js';
 export const logger = log;
 const execAsync = promisify(exec);
+const EARLY_MAIN_ERROR_LOG_PATH = path.join(os.tmpdir(), 'aglit-early-main-error.log');
+
+const appendEarlyMainErrorLog = (kind: string, value: unknown): void => {
+  try {
+    const message =
+      value instanceof Error
+        ? `${value.name}: ${value.message}\n${value.stack || ''}`
+        : typeof value === 'string'
+          ? value
+          : JSON.stringify(value, null, 2);
+    fs.appendFileSync(
+      EARLY_MAIN_ERROR_LOG_PATH,
+      `[${new Date().toISOString()}] ${kind}\n${message}\n\n`,
+      'utf8'
+    );
+  } catch {
+    // Keep startup crash logging best-effort only.
+  }
+};
+
+process.on('uncaughtException', error => {
+  appendEarlyMainErrorLog('uncaughtException', error);
+});
+
+process.on('unhandledRejection', reason => {
+  appendEarlyMainErrorLog('unhandledRejection', reason);
+});
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LOG_RETENTION_DAYS = 7;
@@ -74,7 +101,19 @@ const forwardRemoteDesktopWebRtcRequestToRendererWindows = (payload: Record<stri
   if (!BrowserWindow?.getAllWindows) {
     return;
   }
-  for (const window of BrowserWindow.getAllWindows()) {
+  const windows = BrowserWindow.getAllWindows();
+  console.log('[RemoteDesktopWebRtc] Forwarding request to renderer windows', {
+    windowCount: windows.length,
+    urls: windows.map((window: any) => {
+      try {
+        return window.webContents?.getURL?.() ?? null;
+      } catch {
+        return null;
+      }
+    }),
+    payload,
+  });
+  for (const window of windows) {
     try {
       if (window?.isDestroyed?.()) {
         continue;
@@ -2344,6 +2383,25 @@ for (const dir of candidateDirs) {
   candidateFiles.add(path.join(dir, presetFileName));
 }
 
+const readBooleanSystemSetting = (key: string): boolean | undefined => {
+  const settingsDir = PathManager.getUserDataPath();
+  const settingsPath = path.join(settingsDir, 'system-settings.json');
+  if (!fs.existsSync(settingsPath)) {
+    return undefined;
+  }
+  try {
+    const raw = fs.readFileSync(settingsPath, 'utf8');
+    const parsed = JSON.parse(raw) as { settings?: Record<string, unknown> };
+    const value = parsed?.settings?.[key];
+    if (typeof value === 'boolean') {
+      return value;
+    }
+  } catch (error) {
+    console.warn(`⚠️ [Env] Failed to read system setting "${key}" from ${settingsPath}:`, error);
+  }
+  return undefined;
+};
+
 let envLoaded = false;
 for (const file of candidateFiles) {
   envLoaded = tryLoadEnvFile(file) || envLoaded;
@@ -2351,6 +2409,10 @@ for (const file of candidateFiles) {
 
 if (!envLoaded) {
   console.warn('⚠️ [Env] No environment file could be loaded. Using defaults.');
+}
+
+if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGLIT_SDK_XPC_ONLY) {
+  process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
 
 if (envPreset === 'development' && !process.env.AGLIT_SDK_XPC_ONLY) {
@@ -2733,8 +2795,15 @@ const isTrustedSdkRequester = (params: {
   });
 };
 
-const shouldUseXpcOnly = (): boolean =>
-  process.platform === 'darwin' && process.env.AGLIT_SDK_XPC_ONLY !== '0';
+const shouldUseXpcOnly = (): boolean => {
+  if (process.platform !== 'darwin') {
+    return false;
+  }
+  if (readBooleanSystemSetting('runInVirtualMachine') === true) {
+    return false;
+  }
+  return process.env.AGLIT_SDK_XPC_ONLY !== '0';
+};
 
 const stopSdkXpcBroker = (): void => {
   if (sdkXpcBrokerProcess) {
@@ -2823,7 +2892,10 @@ const startSdkConsentServer = (): void => {
           executablePath ? `Executable: ${executablePath}` : null,
         ].filter(Boolean);
 
-        if (isTrustedSdkRequester({ bundleId, teamId, executablePath })) {
+        if (
+          readBooleanSystemSetting('runInVirtualMachine') === true ||
+          isTrustedSdkRequester({ bundleId, teamId, executablePath })
+        ) {
           console.log(`🔐 [LocalSDK] Consent auto-approved for trusted app ${displayName}`);
           socket.write(`${JSON.stringify({ decision: 'allow_always' })}\n`);
           socket.end();
@@ -4632,11 +4704,24 @@ const registerAppLevelIpcHandlers = () => {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
         const since =
           typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
+        const sessions = webrtc.listSessionsSince(since);
+        console.log('[RemoteDesktopWebRtc][IPC] list-pending-sessions', {
+          since,
+          count: sessions.length,
+          sessions: sessions.map(session => ({
+            sessionId: session.sessionId,
+            chatSessionId: session.chatSessionId,
+            agentId: session.agentId ?? null,
+            streamId: session.streamId,
+            target: session.target ?? null,
+          })),
+        });
         return {
           success: true,
-          sessions: webrtc.listSessionsSince(since),
+          sessions,
         };
       } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] list-pending-sessions failed', error);
         return {
           success: false,
           error: error instanceof Error ? error.message : String(error),
@@ -4659,13 +4744,28 @@ const registerAppLevelIpcHandlers = () => {
           typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
         const result = webrtc.getEventsSince(sessionId, since, 'host');
         if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] get-host-events miss', {
+            sessionId,
+            since,
+          });
           return { success: false, error: 'Session not found' };
         }
+        console.log('[RemoteDesktopWebRtc][IPC] get-host-events', {
+          sessionId,
+          since,
+          eventCount: result.events.length,
+          eventTypes: result.events.map(event => event.type),
+        });
         return {
           success: true,
           events: result.events,
         };
       } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] get-host-events failed', {
+          sessionId,
+          since: payload?.since,
+          error,
+        });
         return {
           success: false,
           error: error instanceof Error ? error.message : String(error),
@@ -4687,10 +4787,21 @@ const registerAppLevelIpcHandlers = () => {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
         const result = webrtc.setAnswer(sessionId, 'host', sdp);
         if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] set-host-answer miss', {
+            sessionId,
+          });
           return { success: false, error: 'Session not found' };
         }
+        console.log('[RemoteDesktopWebRtc][IPC] set-host-answer', {
+          sessionId,
+          sdpLength: sdp.length,
+        });
         return { success: true };
       } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] set-host-answer failed', {
+          sessionId,
+          error,
+        });
         return {
           success: false,
           error: error instanceof Error ? error.message : String(error),
@@ -4711,10 +4822,20 @@ const registerAppLevelIpcHandlers = () => {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
         const result = webrtc.addIceCandidate(sessionId, 'host', payload.candidate);
         if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate miss', {
+            sessionId,
+          });
           return { success: false, error: 'Session not found' };
         }
+        console.log('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate', {
+          sessionId,
+        });
         return { success: true };
       } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate failed', {
+          sessionId,
+          error,
+        });
         return {
           success: false,
           error: error instanceof Error ? error.message : String(error),
@@ -4760,10 +4881,25 @@ const registerAppLevelIpcHandlers = () => {
             : {}),
         });
         if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] report-host-error miss', {
+            sessionId,
+            message,
+          });
           return { success: false, error: 'Session not found' };
         }
+        console.warn('[RemoteDesktopWebRtc][IPC] report-host-error', {
+          sessionId,
+          message,
+          code: payload?.code ?? null,
+          permission: payload?.permission ?? null,
+        });
         return { success: true };
       } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] report-host-error failed', {
+          sessionId,
+          message,
+          error,
+        });
         return {
           success: false,
           error: error instanceof Error ? error.message : String(error),
@@ -6586,6 +6722,7 @@ async function initializeServices() {
       validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
       validateAndMountRouter('/user', userRouter, 'User');
       validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
+      validateAndMountRouter('/api', oauthRouter, 'OAuth API');
       validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
       validateAndMountRouter('/public', publicApiRouter, 'Public API');
       validateAndMountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');

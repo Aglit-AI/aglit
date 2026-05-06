@@ -708,7 +708,7 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
   if (runtimeAPI.isRemote()) {
     const sessionToken = getRemoteSessionToken();
     if (sessionToken) {
-      baseUrl.searchParams.set('remoteSession', sessionToken);
+      baseUrl.searchParams.set('session', sessionToken);
     }
     // Try to get access token for WebSocket auth (browsers can't send Authorization headers)
     // First try cookie (mobile uses this), then fall back to remote user token from meta tag

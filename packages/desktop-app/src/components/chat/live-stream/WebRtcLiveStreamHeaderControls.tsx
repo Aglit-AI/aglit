@@ -1,8 +1,8 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
-import { Keyboard, Search, Shield } from 'lucide-react';
+import { Clipboard, Hand, Keyboard, MousePointer2, Search, Shield } from 'lucide-react';
 
 import { FUNCTION_KEYS } from './webRtcLiveStreamShared';
 
@@ -60,6 +60,12 @@ export function WebRtcLiveStreamHeaderControls({
   const { t } = useTypedTranslation();
   const sensitiveTypeInputRef = useRef<HTMLInputElement | null>(null);
   const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
+  const isMobileLayout = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return window.matchMedia('(max-width: 768px)').matches;
+  }, []);
 
   useEffect(() => {
     if (!showTypePanel) {
@@ -91,19 +97,58 @@ export function WebRtcLiveStreamHeaderControls({
     return undefined;
   }
 
+  const handlePasteIntoTypeInput = async (sensitive: boolean) => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+      return;
+    }
+    try {
+      const value = await navigator.clipboard.readText();
+      if (!value) {
+        return;
+      }
+      if (sensitive) {
+        setSensitiveTypeInput(current => `${current}${value}`);
+        setShowSensitiveTypePanel(true);
+        setShowTypePanel(false);
+      } else {
+        setTypeInput(current => `${current}${value}`);
+        setShowTypePanel(true);
+        setShowSensitiveTypePanel(false);
+      }
+    } catch {
+      // Clipboard access can be denied in embedded webviews; ignore quietly.
+    }
+  };
+
   return (
-    <div className="relative flex items-center gap-1">
+    <div className="relative flex items-center gap-1 overflow-x-auto pr-1 scrollbar-none">
       <button
         onClick={() => setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))}
-        className="stream-window-icon-button-plain rounded px-2 py-1 text-[10px] font-semibold"
+        className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+          isMobileLayout ? 'flex min-h-9 min-w-9 items-center justify-center px-2 py-2' : ''
+        }`}
         title={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
+        aria-label={pointerMode === 'touch' ? 'Switch to trackpad mode' : 'Switch to touch mode'}
       >
-        {pointerMode === 'touch' ? 'Touch' : 'Trackpad'}
+        {isMobileLayout ? (
+          pointerMode === 'touch' ? (
+            <Hand className="h-4 w-4" />
+          ) : (
+            <MousePointer2 className="h-4 w-4" />
+          )
+        ) : pointerMode === 'touch' ? (
+          'Touch'
+        ) : (
+          'Trackpad'
+        )}
       </button>
       <button
         onClick={handleSearchShortcut}
-        className="stream-window-icon-button-plain rounded p-1 text-xs font-semibold"
+        className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+          isMobileLayout ? 'flex min-h-9 min-w-9 items-center justify-center px-2 py-2' : ''
+        }`}
         title="Open search"
+        aria-label="Open apps or search"
       >
         <Search className="h-4 w-4" />
       </button>
@@ -112,8 +157,11 @@ export function WebRtcLiveStreamHeaderControls({
           setShowTypePanel(false);
           setShowSensitiveTypePanel(value => !value);
         }}
-        className="stream-window-icon-button-plain rounded p-1 text-xs font-semibold"
+        className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+          isMobileLayout ? 'flex min-h-9 min-w-9 items-center justify-center px-2 py-2' : ''
+        }`}
         title="Type sensitive text"
+        aria-label="Type password or sensitive text"
       >
         <Shield className="h-4 w-4" />
       </button>
@@ -122,13 +170,20 @@ export function WebRtcLiveStreamHeaderControls({
           setShowSensitiveTypePanel(false);
           setShowTypePanel(value => !value);
         }}
-        className="stream-window-icon-button-plain rounded p-1 text-xs font-semibold"
+        className={`stream-window-icon-button-plain shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+          isMobileLayout ? 'flex min-h-9 min-w-9 items-center justify-center px-2 py-2' : ''
+        }`}
         title={t('liveStream.visualWindow.typeAndKeysTitle')}
+        aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
       >
         <Keyboard className="h-4 w-4" />
       </button>
       {showSensitiveTypePanel ? (
-        <div className="stream-window-panel absolute right-0 top-8 z-40 w-[20rem] rounded-lg p-2 shadow-2xl">
+        <div
+          className={`stream-window-panel absolute right-0 top-11 z-40 rounded-2xl p-2 shadow-2xl ${
+            isMobileLayout ? 'w-[min(24rem,calc(100vw-1.5rem))]' : 'w-[20rem]'
+          }`}
+        >
           <div className="mb-2 text-[11px] text-slate-300">Type sensitive text</div>
           <div className="flex gap-2">
             <input
@@ -145,6 +200,13 @@ export function WebRtcLiveStreamHeaderControls({
               placeholder="Sensitive text"
               className="aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-xs text-slate-100 outline-none"
             />
+            <button
+              onClick={() => void handlePasteIntoTypeInput(true)}
+              className="stream-window-control-button rounded px-2 py-1 text-xs"
+              title="Paste from clipboard"
+            >
+              <Clipboard className="h-3.5 w-3.5" />
+            </button>
             <button
               onClick={() => handleSensitiveTypeSubmit()}
               className="stream-window-control-button rounded px-2 py-1 text-xs"
@@ -164,7 +226,11 @@ export function WebRtcLiveStreamHeaderControls({
         </div>
       ) : null}
       {showTypePanel ? (
-        <div className="stream-window-panel absolute right-0 top-8 z-40 w-[24rem] rounded-lg p-2 shadow-2xl">
+        <div
+          className={`stream-window-panel absolute right-0 top-11 z-40 rounded-2xl p-2 shadow-2xl ${
+            isMobileLayout ? 'w-[min(28rem,calc(100vw-1.5rem))]' : 'w-[24rem]'
+          }`}
+        >
           <div className="mb-2 grid grid-cols-[repeat(16,minmax(0,1fr))] gap-1">
             <button
               onClick={() => handleFixedKey('escape')}
@@ -213,6 +279,13 @@ export function WebRtcLiveStreamHeaderControls({
               }
               className="aglit-accent-input flex-1 rounded border bg-slate-950/80 px-2 py-1 text-xs text-slate-100 outline-none"
             />
+            <button
+              onClick={() => void handlePasteIntoTypeInput(false)}
+              className="stream-window-control-button rounded px-2 py-1 text-xs"
+              title="Paste from clipboard"
+            >
+              <Clipboard className="h-3.5 w-3.5" />
+            </button>
             <button
               onClick={handleTypeSubmit}
               className="stream-window-control-button rounded px-2 py-1 text-xs"

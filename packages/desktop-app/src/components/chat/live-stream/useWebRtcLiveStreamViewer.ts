@@ -126,11 +126,18 @@ export const useWebRtcLiveStreamViewer = ({
   );
   const appendScopedAgentId = useCallback(
     (path: string): string => {
-      if (!isScopedRemoteChat()) {
-        return path;
-      }
       const scopedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
       if (!scopedAgentId) {
+        return path;
+      }
+      if (typeof window !== 'undefined') {
+        const pathname =
+          typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+        if (pathname.startsWith('/devices/')) {
+          return appendScopedAgentIdToPath(path, scopedAgentId);
+        }
+      }
+      if (!isScopedRemoteChat()) {
         return path;
       }
       return appendScopedAgentIdToPath(path, scopedAgentId);
@@ -533,9 +540,24 @@ export const useWebRtcLiveStreamViewer = ({
         recordViewerDebugStep('after-readiness-check');
       }
 
+      const createPath = buildScopedWebRtcPath(sessionPathBase);
+      console.log('[WebRTCLiveStreamWindow] Creating WebRTC viewer session', {
+        sessionId,
+        streamId,
+        createPath,
+        streamType,
+        appId: appId ?? null,
+        appName: appName ?? null,
+        windowId: windowId ?? null,
+        windowName: windowName ?? null,
+        desktopDisplayId: desktopDisplayId ?? null,
+      });
+      recordViewerDebugStep('before-create-session', {
+        createPath,
+      });
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
-        path: buildScopedWebRtcPath(sessionPathBase),
+        path: createPath,
         body: {
           streamId,
           streamType,
@@ -1061,14 +1083,36 @@ export const useWebRtcLiveStreamViewer = ({
           }
         } catch (error) {
           consecutivePollFailures += 1;
+          const staleSessionFailure = isStaleWebRtcSessionFailure(error);
+          const hardFailure = isHardWebRtcPollingFailure(error);
+          const exceededFailureLimit = consecutivePollFailures >= WEBRTC_POLL_FAILURE_LIMIT;
           const connectionEstablished =
             webRtcConnectedRef.current ||
             peer.connectionState === 'connected' ||
             peer.iceConnectionState === 'connected' ||
             peer.iceConnectionState === 'completed';
-          const staleSessionFailure = isStaleWebRtcSessionFailure(error);
-          const hardFailure = isHardWebRtcPollingFailure(error);
-          const exceededFailureLimit = consecutivePollFailures >= WEBRTC_POLL_FAILURE_LIMIT;
+          if (staleSessionFailure || hardFailure || exceededFailureLimit) {
+            shouldScheduleNextPoll = false;
+            webRtcStartingRef.current = false;
+            setWebRtcBootstrapping(false);
+            if (!hardFailure && scheduleWebRtcRestart(error, 'poll')) {
+              return;
+            }
+            console.warn(
+              '[WebRTCLiveStreamWindow] Stopping WebRTC viewer after polling failure:',
+              getWebRtcErrorMessage(error) || error
+            );
+            if (!allowFrameFallback) {
+              setWebRtcUnavailableMessage(
+                getWebRtcErrorMessage(error) ||
+                  'Live stream unavailable. The app, browser tab, or window is no longer active.'
+              );
+              stopWebRtcViewer();
+              return;
+            }
+            void startFrameFallbackForCurrentStream();
+            return;
+          }
           if (connectionEstablished) {
             const retryDelayMs = Math.min(
               WEBRTC_CONNECTED_POLL_MAX_DELAY_MS,
@@ -1091,29 +1135,7 @@ export const useWebRtcLiveStreamViewer = ({
             );
             return;
           }
-          if (staleSessionFailure || hardFailure || exceededFailureLimit) {
-            shouldScheduleNextPoll = false;
-            webRtcStartingRef.current = false;
-            setWebRtcBootstrapping(false);
-            if (!hardFailure && scheduleWebRtcRestart(error, 'poll')) {
-              return;
-            }
-            console.warn(
-              '[WebRTCLiveStreamWindow] Stopping WebRTC viewer after polling failure:',
-              getWebRtcErrorMessage(error) || error
-            );
-            if (!allowFrameFallback) {
-              setWebRtcUnavailableMessage(
-                getWebRtcErrorMessage(error) ||
-                  'Live stream unavailable. The app, browser tab, or window is no longer active.'
-              );
-              stopWebRtcViewer();
-              return;
-            }
-            void startFrameFallbackForCurrentStream();
-          } else {
-            console.warn('[WebRTCLiveStreamWindow] WebRTC event polling failed:', error);
-          }
+          console.warn('[WebRTCLiveStreamWindow] WebRTC event polling failed:', error);
         } finally {
           if (
             shouldScheduleNextPoll &&

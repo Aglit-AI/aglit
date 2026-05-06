@@ -142,7 +142,7 @@ export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
   pathname.startsWith('/workspaces') ||
   /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/.*)?$/.test(pathname);
 
-export const isRemotePublicChatPagePath = (pathname: string): boolean =>
+export const isRemoteChatPagePath = (pathname: string): boolean =>
   pathname.includes('/remote-access/chats');
 
 export const getRemoteWorkspaceIdFromLocation = (): string | null => {

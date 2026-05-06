@@ -266,6 +266,25 @@ interface AppProps {
   onSelectRemoteHeaderWorkspace?: ((workspaceId: string) => void) | null;
 }
 
+const detectMobileEmbeddedRemote = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const bridge = (window as any).ReactNativeWebView;
+  if (typeof bridge?.postMessage === 'function') {
+    return true;
+  }
+  if ((window as any).__AGLIT_MOBILE_CLIENT__ === true) {
+    return true;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('embedded') === 'mobile' || params.get('client') === 'mobile';
+  } catch {
+    return false;
+  }
+};
+
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
 export default function App({
@@ -302,6 +321,7 @@ export default function App({
   });
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const initialRemoteViewAppliedRef = useRef(false);
+  const isMobileEmbeddedRemote = remoteScoped && detectMobileEmbeddedRemote();
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
@@ -539,6 +559,7 @@ export default function App({
       !hasRemoteWorkspaceContext(remoteRuntime ?? undefined) &&
       window.location.pathname.startsWith('/chats')
     );
+  const isRemoteRuntimeSurface = isWorkspaceRemoteContext || isPublicRemoteContext;
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
   const interactiveLearningEnabled = providerSettingsStore(
@@ -1918,13 +1939,6 @@ export default function App({
   // When auth completes, force a server-scope Aglit sync so company pointers
   // are available immediately instead of waiting for the background auto-refresh window.
   useEffect(() => {
-    const pathname = typeof window !== 'undefined' ? (window.location.pathname ?? '') : '';
-    const isLocalVanityRemoteSurface =
-      typeof window !== 'undefined' && window.location.hostname.endsWith('.localhost');
-    const isRemoteRuntimeSurface =
-      pathname.startsWith('/devices/') ||
-      pathname.startsWith('/chats') ||
-      isLocalVanityRemoteSurface;
     if (!isAuthResolved || !isAuthenticated || !user) {
       lastAglitSyncIdentityRef.current = null;
       return;
@@ -1954,10 +1968,11 @@ export default function App({
             throw new Error(response?.error || 'Failed to sync company Workspaces after sign-in.');
           }
         } catch (error) {
-          console.warn(
-            '⚠️ [App] Company Aglit sync after sign-in failed:',
-            error instanceof Error ? error.message : error
-          );
+          const message = error instanceof Error ? error.message : String(error ?? '');
+          if (message.includes('403 Forbidden')) {
+            return;
+          }
+          console.warn('⚠️ [App] Company Aglit sync after sign-in failed:', message);
           return;
         }
 
@@ -1980,10 +1995,16 @@ export default function App({
       cancelled = true;
       clearTimeout(syncTimer);
     };
-  }, [isAuthResolved, isAuthenticated, user]);
+  }, [isAuthResolved, isAuthenticated, isRemoteRuntimeSurface, user]);
 
   useEffect(() => {
     if (!isAuthResolved || !isAuthenticated || !user) {
+      setHasWorkspaceAdminAccess(false);
+      setHasCompanyDevicesPage(false);
+      setHasRemoteSessionsPage(false);
+      return;
+    }
+    if (isRemoteRuntimeSurface) {
       setHasWorkspaceAdminAccess(false);
       setHasCompanyDevicesPage(false);
       setHasRemoteSessionsPage(false);
@@ -2057,7 +2078,7 @@ export default function App({
     return () => {
       cancelled = true;
     };
-  }, [isAuthResolved, isAuthenticated, user]);
+  }, [isAuthResolved, isAuthenticated, isRemoteRuntimeSurface, user]);
 
   useEffect(() => {
     if (isOverlayWindow) {
@@ -2660,21 +2681,29 @@ export default function App({
         </div>
 
         <div
-          className={`relative z-10 flex h-full w-full py-6 lg:py-8 ${sidebarCollapsed ? 'gap-1.5 pl-1.5 pr-2 sm:pr-3 lg:pr-4' : 'gap-4 px-2 sm:px-3 lg:px-4'}`}
+          className={`relative z-10 flex h-full w-full ${
+            isMobileEmbeddedRemote
+              ? 'gap-0 p-0'
+              : sidebarCollapsed
+                ? 'gap-1.5 py-6 pl-1.5 pr-2 sm:pr-3 lg:py-8 lg:pr-4'
+                : 'gap-4 px-2 py-6 sm:px-3 lg:px-4 lg:py-8'
+          }`}
         >
-          <Sidebar
-            onNavigate={handleSidebarClick}
-            currentView={effectiveView}
-            collapsed={sidebarCollapsed}
-            onToggleCollapse={handleToggleSidebarCollapse}
-            remoteScoped={remoteScoped}
-            remoteAccountLabel={remoteAccountLabel}
-            remoteAccountSecondaryLabel={remoteAccountSecondaryLabel}
-            onRemoteAccountLogout={onRemoteAccountLogout}
-            canAccessWorkspacePage={canAccessWorkspacePage}
-            canAccessCompanyDevicesPage={hasCompanyDevicesPage}
-            canAccessRemoteSessionsPage={hasRemoteSessionsPage}
-          />
+          {!isMobileEmbeddedRemote ? (
+            <Sidebar
+              onNavigate={handleSidebarClick}
+              currentView={effectiveView}
+              collapsed={sidebarCollapsed}
+              onToggleCollapse={handleToggleSidebarCollapse}
+              remoteScoped={remoteScoped}
+              remoteAccountLabel={remoteAccountLabel}
+              remoteAccountSecondaryLabel={remoteAccountSecondaryLabel}
+              onRemoteAccountLogout={onRemoteAccountLogout}
+              canAccessWorkspacePage={canAccessWorkspacePage}
+              canAccessCompanyDevicesPage={hasCompanyDevicesPage}
+              canAccessRemoteSessionsPage={hasRemoteSessionsPage}
+            />
+          ) : null}
 
           <main className="relative flex-1">
             <div className="relative flex h-full w-full">
@@ -2699,13 +2728,24 @@ export default function App({
               {/* Glass shell */}
               <div className="relative h-full w-full">
                 <div
-                  className="absolute inset-0 rounded-[32px] opacity-95 blur-xl"
+                  className={`${isMobileEmbeddedRemote ? 'absolute inset-0 opacity-95 blur-xl' : 'absolute inset-0 rounded-[32px] opacity-95 blur-xl'}`}
                   style={{
                     background:
                       'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.35), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.22), rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.28))',
                   }}
                 ></div>
-                <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] text-slate-900 shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80 dark:text-slate-100">
+                <div
+                  className={`relative flex h-full w-full flex-col overflow-hidden text-slate-900 dark:text-slate-100 ${
+                    isMobileEmbeddedRemote
+                      ? 'border-0 bg-slate-950 shadow-none backdrop-blur-none'
+                      : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
+                  }`}
+                >
+                  {remoteScoped && typeof import.meta !== 'undefined' && import.meta.env?.DEV ? (
+                    <div className="pointer-events-none absolute left-3 top-3 z-[9998] rounded bg-sky-500/90 px-2 py-1 text-[10px] font-semibold text-white">
+                      App remoteScoped {effectiveView}
+                    </div>
+                  ) : null}
                   <div
                     className="pointer-events-none absolute inset-0 opacity-75"
                     style={{

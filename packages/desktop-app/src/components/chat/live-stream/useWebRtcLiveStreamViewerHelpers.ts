@@ -41,11 +41,31 @@ export type UseWebRtcLiveStreamViewerOptions = {
 };
 
 export const appendScopedAgentIdToPath = (path: string, scopedAgentId: string): string => {
-  // Workspace/public remote routes resolve the agent server-side from the
-  // authenticated session scope. Adding an explicit agentId query parameter
-  // disables workspace bypass logic and causes 403s on stream/WebRTC routes.
-  void scopedAgentId;
-  return path;
+  if (typeof window === 'undefined') {
+    return path;
+  }
+
+  const normalizedAgentId = scopedAgentId.trim();
+  if (!normalizedAgentId) {
+    return path;
+  }
+
+  const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
+  if (!pathname.startsWith('/devices/')) {
+    // Legacy workspace/public remote routes still resolve the backing agent
+    // from authenticated scope on the server side.
+    return path;
+  }
+
+  try {
+    const url = new URL(path, 'http://localhost');
+    if (!url.searchParams.has('agentId')) {
+      url.searchParams.set('agentId', normalizedAgentId);
+    }
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return path;
+  }
 };
 
 export const getWebRtcViewerStopDelay = (reason: string): number => {

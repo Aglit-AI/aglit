@@ -6,6 +6,16 @@ import {
   readMetaContent,
   setStoredRemoteWorkspaceDeviceId,
 } from './api-auth-storage';
+import {
+  REMOTE_WORKSPACE_DEVICES_PATH_PREFIX,
+  extractRemoteWorkspaceRouteParams,
+  isCanonicalRemoteRoutePath,
+  isRemoteChatRoutePath,
+  isRemoteDeviceRoutePath,
+  isRemoteWorkspaceRoutePath,
+  matchRemoteRoute,
+  type RemoteRoutePage,
+} from './remote-route-paths';
 
 export * from './api-auth-storage';
 
@@ -47,7 +57,7 @@ const getInjectedBaseUrl = (): string | null => {
           const url = new URL(trimmed);
           const normalizedPath = url.pathname.replace(/\/+$/, '');
           if (normalizedPath.startsWith('/remote-access/')) {
-            return `${currentOrigin}${normalizedPath}`;
+            return currentOrigin;
           }
         } catch {
           // Preserve the original injected base if URL parsing fails.
@@ -105,16 +115,6 @@ type RemoteRuntimeApiBase = {
   prefixPath: string;
 };
 
-export type RemoteWorkspaceSurface =
-  | 'new-chat'
-  | 'home'
-  | 'chat'
-  | 'container'
-  | 'computer'
-  | 'terminal';
-
-export const REMOTE_WORKSPACE_DEVICES_PATH_PREFIX = '/devices';
-export const REMOTE_PUBLIC_CHATS_PATH_PREFIX = '/chats';
 export const REMOTE_WORKSPACE_RUNTIME_API_PREFIX = '/remote-access/api';
 
 const encodeRemotePathSegment = (value: string): string => encodeURIComponent(value);
@@ -143,13 +143,13 @@ export const buildCanonicalRemoteDevicePath = (deviceId: string): string => {
 
 export const buildCanonicalRemoteDeviceViewPath = (
   deviceId: string,
-  surface?: 'computer' | 'terminal'
+  page?: 'computer' | 'terminal'
 ): string => {
   const basePath = buildCanonicalRemoteDevicePath(deviceId);
-  if (surface === 'computer') {
+  if (page === 'computer') {
     return `${basePath}/computer`;
   }
-  if (surface === 'terminal') {
+  if (page === 'terminal') {
     return `${basePath}/terminal`;
   }
   return basePath;
@@ -175,16 +175,10 @@ const getInjectedRemoteWorkspaceId = (): string | null => {
 };
 
 export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
-  Boolean(extractRemoteWorkspaceRouteParams(pathname));
+  isRemoteWorkspaceRoutePath(pathname);
 
-export const isRemoteDevicePagePath = (pathname: string): boolean => {
-  const segments = pathname.split('/').filter(Boolean);
-  return (
-    segments.length >= 3 &&
-    segments[0] === 'devices' &&
-    (segments[2] === 'computer' || segments[2] === 'terminal')
-  );
-};
+export const isRemoteDevicePagePath = (pathname: string): boolean =>
+  isRemoteDeviceRoutePath(pathname);
 
 export const isRemoteWorkspaceAuthReady = (): boolean => {
   if (typeof window === 'undefined') {
@@ -203,51 +197,14 @@ export const isRemoteWorkspaceAuthReady = (): boolean => {
   return (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
 };
 
-export const isRemotePublicChatPagePath = (pathname: string): boolean =>
-  pathname === REMOTE_PUBLIC_CHATS_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_PUBLIC_CHATS_PATH_PREFIX}/`);
+export const isRemoteChatPagePath = (pathname: string): boolean => isRemoteChatRoutePath(pathname);
 
 const isRemoteRuntimeSurfacePath = (pathname: string): boolean =>
-  isRemoteWorkspacePagePath(pathname) ||
-  isRemoteDevicePagePath(pathname) ||
-  isRemotePublicChatPagePath(pathname);
+  isCanonicalRemoteRoutePath(pathname);
 
 const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null => {
   const scopedRoute = extractRemoteWorkspaceRouteParams(pathname);
   return scopedRoute?.workspaceId ?? null;
-};
-
-const extractRemoteWorkspaceRouteParams = (
-  pathname: string
-): {
-  deviceId: string | null;
-  workspaceId: string | null;
-} | null => {
-  const segments = pathname.split('/').filter(Boolean);
-  if (segments.length < 2 || segments[0] !== 'devices') {
-    return null;
-  }
-  if (segments.length >= 3 && segments[2] !== 'workspaces') {
-    return null;
-  }
-
-  const decodeSegment = (value: string | undefined): string | null => {
-    if (!value) {
-      return null;
-    }
-    try {
-      const decoded = decodeURIComponent(value).trim();
-      return decoded.length > 0 ? decoded : null;
-    } catch {
-      const trimmed = value.trim();
-      return trimmed.length > 0 ? trimmed : null;
-    }
-  };
-
-  return {
-    deviceId: decodeSegment(segments[1]),
-    workspaceId: segments[2] === 'workspaces' ? decodeSegment(segments[3]) : null,
-  };
 };
 
 const extractRemoteDeviceIdFromPathname = (pathname: string): string | null => {
@@ -295,74 +252,35 @@ export const getCanonicalRemoteWorkspacePathname = (
 export const getRemoteWorkspaceRouteState = (
   pathname: string
 ): {
-  surface: RemoteWorkspaceSurface;
+  page: RemoteRoutePage;
   sessionId: string | null;
 } => {
-  const normalizedPath = pathname || '';
-  const deviceSegments = normalizedPath.split('/').filter(Boolean);
-  if (deviceSegments.length >= 3 && deviceSegments[0] === 'devices') {
-    if (deviceSegments[2] === 'computer') {
-      return { surface: 'computer', sessionId: null };
-    }
-    if (deviceSegments[2] === 'terminal') {
-      return { surface: 'terminal', sessionId: null };
-    }
-  }
-  const routeParams = extractRemoteWorkspaceRouteParams(normalizedPath);
-  if (routeParams) {
-    const suffix = normalizedPath.split('/').filter(Boolean).slice(4).join('/');
-    if (!suffix || suffix === 'chats') {
-      return { surface: 'new-chat', sessionId: null };
-    }
-    if (suffix === 'dashboard') {
-      return { surface: 'home', sessionId: null };
-    }
-    if (suffix === 'terminal') {
-      return { surface: 'terminal', sessionId: null };
-    }
-    const segments = suffix.split('/').filter(Boolean);
-    if (segments[0] === 'chats' && segments[1]) {
-      try {
-        const decoded = decodeURIComponent(segments[1]).trim();
-        return {
-          surface: 'chat',
-          sessionId: decoded.length > 0 ? decoded : null,
-        };
-      } catch {
-        const trimmed = segments[1].trim();
-        return {
-          surface: 'chat',
-          sessionId: trimmed.length > 0 ? trimmed : null,
-        };
-      }
-    }
-  }
-
-  return { surface: 'new-chat', sessionId: null };
+  const route = matchRemoteRoute(pathname);
+  return { page: route.page, sessionId: route.sessionId };
 };
 
 export const buildCanonicalRemoteWorkspaceViewPath = (
   deviceId: string,
   workspaceId: string,
   options?: {
-    surface?: RemoteWorkspaceSurface;
+    page?: RemoteRoutePage | 'container';
     sessionId?: string | null;
   }
 ): string => {
   const basePath = buildCanonicalRemoteWorkspacePath(deviceId, workspaceId);
-  if (options?.surface === 'home') {
+  if (options?.page === 'home') {
     return `${basePath}/dashboard`;
   }
-  if (options?.surface === 'container') {
+  if (options?.page === 'container') {
     return buildCanonicalRemoteDeviceViewPath(deviceId, 'terminal');
   }
-  if (options?.surface === 'computer') {
+  if (options?.page === 'computer') {
     return buildCanonicalRemoteDeviceViewPath(deviceId, 'computer');
   }
-  if (options?.surface === 'terminal') {
+  if (options?.page === 'terminal') {
     return buildCanonicalRemoteDeviceViewPath(deviceId, 'terminal');
   }
-  if (options?.surface === 'chat' && normalizeAgentId(options?.sessionId)) {
+  if (options?.page === 'chat' && normalizeAgentId(options?.sessionId)) {
     return `${basePath}/chats/${encodeRemotePathSegment(normalizeAgentId(options?.sessionId)!)}`;
   }
   return `${basePath}/chats`;
@@ -373,7 +291,24 @@ export const getRemoteWorkspaceIdFromLocation = (): string | null => {
     return null;
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  return extractRemoteWorkspaceIdFromPathname(pathname) || getInjectedRemoteWorkspaceId();
+  const routeWorkspaceId = extractRemoteWorkspaceIdFromPathname(pathname);
+  if (routeWorkspaceId) {
+    return routeWorkspaceId;
+  }
+  if (pathname.startsWith('/devices/')) {
+    return null;
+  }
+  try {
+    const queryWorkspaceId = normalizeAgentId(
+      new URLSearchParams(window.location.search).get('workspaceId')
+    );
+    if (queryWorkspaceId) {
+      return queryWorkspaceId;
+    }
+  } catch {
+    // Ignore malformed query parameters and continue through fallback resolution.
+  }
+  return getInjectedRemoteWorkspaceId();
 };
 
 const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
@@ -459,7 +394,7 @@ const normalizeRelativePath = (path: string): string => {
   return path.startsWith('/') ? path : `/${path}`;
 };
 
-const stripRemoteApiPrefixForLocalDesktop = (path: string): string => {
+export const stripRemoteApiPrefixForLocalDesktop = (path: string): string => {
   const normalized = normalizeRelativePath(path);
   if (normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)) {
     return normalized.slice(REMOTE_WORKSPACE_RUNTIME_API_PREFIX.length) || '/';
@@ -510,6 +445,17 @@ export const getRemoteDeviceId = (): string | null => {
     setStoredRemoteWorkspaceDeviceId(pathDeviceId);
     return getPublicRemoteDeviceId(pathDeviceId);
   }
+  try {
+    const queryDeviceId = normalizeDeviceId(
+      new URLSearchParams(window.location.search).get('deviceId')
+    );
+    if (queryDeviceId) {
+      setStoredRemoteWorkspaceDeviceId(queryDeviceId);
+      return getPublicRemoteDeviceId(queryDeviceId);
+    }
+  } catch {
+    // Ignore malformed query parameters and continue through fallback resolution.
+  }
   const injectedDeviceId =
     normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__) ||
     normalizeDeviceId(readMetaContent('aglit-remote-device-id'));
@@ -527,7 +473,25 @@ const getRemoteWorkspaceReferenceId = (): string | null => {
 const isRemoteApiPath = (pathname: string): boolean =>
   pathname.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX);
 
-const isPublicRemoteApiPath = (pathname: string): boolean => isRemoteApiPath(pathname);
+const isWorkspaceScopedRemoteApiRequest = (
+  pathname: string,
+  search: string,
+  fallbackWorkspaceId: string | null
+): boolean => {
+  if (!isRemoteApiPath(pathname)) {
+    return false;
+  }
+  try {
+    const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
+    const queryWorkspaceId = normalizeAgentId(params.get('workspaceId'));
+    if (queryWorkspaceId) {
+      return true;
+    }
+  } catch {
+    // Ignore malformed search and fall through to location/runtime fallback.
+  }
+  return Boolean(fallbackWorkspaceId);
+};
 
 const ensureRemoteAgentQuery = (value: string): string => {
   if (typeof window === 'undefined') {
@@ -536,15 +500,8 @@ const ensureRemoteAgentQuery = (value: string): string => {
   const agentId = getRemoteAgentId();
   const deviceId = getRemoteDeviceId();
   const workspaceId = getRemoteWorkspaceReferenceId();
-  const { publicChatSessionId, sessionOwnerToken, auditToken } = getResolvedPublicAuthContext();
-  if (
-    !agentId &&
-    !deviceId &&
-    !workspaceId &&
-    !publicChatSessionId &&
-    !sessionOwnerToken &&
-    !auditToken
-  ) {
+  const { sessionId, sessionOwnerToken, auditToken } = getResolvedPublicAuthContext();
+  if (!agentId && !deviceId && !workspaceId && !sessionId && !sessionOwnerToken && !auditToken) {
     return value;
   }
 
@@ -552,17 +509,20 @@ const ensureRemoteAgentQuery = (value: string): string => {
     if (!isRemoteApiPath(pathname)) {
       return `${pathname}${search}${hash}`;
     }
-    const shouldAppendAgentId = !isPublicRemoteApiPath(pathname);
+    const isWorkspaceScopedRequest = isWorkspaceScopedRemoteApiRequest(
+      pathname,
+      search,
+      workspaceId
+    );
+    const shouldAppendAgentId = !isWorkspaceScopedRequest;
     const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
     const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
     const hasDeviceParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'deviceid');
     const hasReferenceParam = Array.from(params.keys()).some(
       key => key.toLowerCase() === 'workspaceid'
     );
-    const hasPublicChatSessionParam = Array.from(params.keys()).some(
-      key =>
-        key.toLowerCase() === 'publicchatsessionid' ||
-        key.toLowerCase() === 'public_chat_session_id'
+    const hasSessionIdParam = Array.from(params.keys()).some(
+      key => key.toLowerCase() === 'sessionid'
     );
     const hasSessionOwnerTokenParam = Array.from(params.keys()).some(
       key => key.toLowerCase() === 'sessionownertoken'
@@ -579,13 +539,13 @@ const ensureRemoteAgentQuery = (value: string): string => {
     if (workspaceId && !hasReferenceParam) {
       params.append('workspaceId', workspaceId);
     }
-    if (isPublicRemoteApiPath(pathname) && publicChatSessionId && !hasPublicChatSessionParam) {
-      params.append('publicChatSessionId', publicChatSessionId);
+    if (!isWorkspaceScopedRequest && sessionId && !hasSessionIdParam) {
+      params.append('sessionId', sessionId);
     }
-    if (isPublicRemoteApiPath(pathname) && sessionOwnerToken && !hasSessionOwnerTokenParam) {
+    if (!isWorkspaceScopedRequest && sessionOwnerToken && !hasSessionOwnerTokenParam) {
       params.append('sessionOwnerToken', sessionOwnerToken);
     }
-    if (isPublicRemoteApiPath(pathname) && auditToken && !hasAuditTokenParam) {
+    if (!isWorkspaceScopedRequest && auditToken && !hasAuditTokenParam) {
       params.append('auditToken', auditToken);
     }
     const query = params.toString();
@@ -598,7 +558,12 @@ const ensureRemoteAgentQuery = (value: string): string => {
       if (!isRemoteApiPath(url.pathname)) {
         return value;
       }
-      const shouldAppendAgentId = !isPublicRemoteApiPath(url.pathname);
+      const isWorkspaceScopedRequest = isWorkspaceScopedRemoteApiRequest(
+        url.pathname,
+        url.search,
+        workspaceId
+      );
+      const shouldAppendAgentId = !isWorkspaceScopedRequest;
       const params = url.searchParams;
       const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
       const hasDeviceParam = Array.from(params.keys()).some(
@@ -607,10 +572,8 @@ const ensureRemoteAgentQuery = (value: string): string => {
       const hasReferenceParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'workspaceid'
       );
-      const hasPublicChatSessionParam = Array.from(params.keys()).some(
-        key =>
-          key.toLowerCase() === 'publicchatsessionid' ||
-          key.toLowerCase() === 'public_chat_session_id'
+      const hasSessionIdParam = Array.from(params.keys()).some(
+        key => key.toLowerCase() === 'sessionid'
       );
       const hasSessionOwnerTokenParam = Array.from(params.keys()).some(
         key => key.toLowerCase() === 'sessionownertoken'
@@ -627,17 +590,13 @@ const ensureRemoteAgentQuery = (value: string): string => {
       if (workspaceId && !hasReferenceParam) {
         params.append('workspaceId', workspaceId);
       }
-      if (
-        isPublicRemoteApiPath(url.pathname) &&
-        publicChatSessionId &&
-        !hasPublicChatSessionParam
-      ) {
-        params.append('publicChatSessionId', publicChatSessionId);
+      if (!isWorkspaceScopedRequest && sessionId && !hasSessionIdParam) {
+        params.append('sessionId', sessionId);
       }
-      if (isPublicRemoteApiPath(url.pathname) && sessionOwnerToken && !hasSessionOwnerTokenParam) {
+      if (!isWorkspaceScopedRequest && sessionOwnerToken && !hasSessionOwnerTokenParam) {
         params.append('sessionOwnerToken', sessionOwnerToken);
       }
-      if (isPublicRemoteApiPath(url.pathname) && auditToken && !hasAuditTokenParam) {
+      if (!isWorkspaceScopedRequest && auditToken && !hasAuditTokenParam) {
         params.append('auditToken', auditToken);
       }
       url.search = params.toString();
@@ -774,24 +733,6 @@ export const getApiUrl = (path: string = '') => {
   const normalizedPath = normalizeRelativePath(path);
   const remoteBase = typeof window !== 'undefined' ? getRemoteRuntimeApiBase() : null;
 
-  if (shouldUseLocalDesktopApiForRemoteRuntimeSurface()) {
-    if (typeof window !== 'undefined' && !window.location.origin.startsWith('file://')) {
-      const browserHostedPath =
-        remoteBase?.prefixPath &&
-        !normalizedPath.startsWith(remoteBase.prefixPath) &&
-        !normalizedPath.startsWith('/remote-access/')
-          ? `${remoteBase.prefixPath}${normalizedPath}`
-          : normalizedPath;
-      return ensureRemoteAgentQuery(joinBaseWithPath(window.location.origin, browserHostedPath));
-    }
-    return ensureRemoteAgentQuery(
-      joinBaseWithPath(
-        getDesktopLocalApiBaseUrlInternal(),
-        stripRemoteApiPrefixForLocalDesktop(normalizedPath)
-      )
-    );
-  }
-
   if (normalizedPath === '/api' || normalizedPath.startsWith('/api/')) {
     const origin =
       typeof window !== 'undefined' && typeof window.location?.origin === 'string'
@@ -906,7 +847,7 @@ export const resolveWorkspaceBrandingUrl = (
 export const getDesktopLocalPackageResourceUrl = (path: string): string => {
   const normalizedPath = stripRemoteApiPrefixForLocalDesktop(path);
   if (typeof window !== 'undefined' && shouldUseLocalDesktopApiForRemoteRuntimeSurface()) {
-    return getApiUrl(normalizedPath);
+    return joinBaseWithPath(getDesktopLocalApiBaseUrlInternal(), normalizedPath);
   }
   return joinBaseWithPath(getDesktopLocalApiBaseUrlInternal(), normalizedPath);
 };

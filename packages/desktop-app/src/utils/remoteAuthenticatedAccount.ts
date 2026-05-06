@@ -1,6 +1,6 @@
 import {
   getRemoteUserAuthHeaders,
-  isRemotePublicChatPagePath,
+  isRemoteChatPagePath,
   isRemoteWorkspacePagePath,
 } from '../config/api';
 
@@ -9,8 +9,6 @@ type RemoteMeResponse = {
     email?: string | null;
   } | null;
 };
-
-type RemoteAuthMode = 'api_key' | 'email' | 'user' | null;
 
 export type RemoteAuthenticatedAccountState = {
   label: string | null;
@@ -33,7 +31,7 @@ export async function fetchRemoteAuthenticatedAccountEmail(): Promise<string | n
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (isRemoteWorkspacePagePath(pathname) || isRemotePublicChatPagePath(pathname)) {
+  if (isRemoteWorkspacePagePath(pathname) || isRemoteChatPagePath(pathname)) {
     return null;
   }
 
@@ -58,32 +56,18 @@ export async function fetchRemoteAuthenticatedAccountEmail(): Promise<string | n
 }
 
 export function buildRemoteAuthenticatedAccountState(params: {
-  authMode?: unknown;
   authenticatedEmail?: unknown;
   fetchedUserEmail?: string | null;
-  apiKeyName?: unknown;
-  apiKeyId?: unknown;
 }): RemoteAuthenticatedAccountState {
-  const payloadAuthMode: RemoteAuthMode =
-    params.authMode === 'api_key' || params.authMode === 'email' || params.authMode === 'user'
-      ? params.authMode
-      : null;
   const payloadAuthenticatedEmail =
     normalizeOptionalString(params.authenticatedEmail)?.toLowerCase() || null;
   const fetchedUserEmail = normalizeOptionalString(params.fetchedUserEmail)?.toLowerCase() || null;
-  const apiKeyName = normalizeOptionalString(params.apiKeyName);
-  const apiKeyId = normalizeOptionalString(params.apiKeyId);
   const effectiveEmail = payloadAuthenticatedEmail ?? fetchedUserEmail;
 
   return {
     email: effectiveEmail,
-    includeUserOauth:
-      payloadAuthMode === 'user' || (Boolean(fetchedUserEmail) && !payloadAuthenticatedEmail),
-    label: effectiveEmail ?? apiKeyName ?? apiKeyId ?? 'API key session',
-    secondaryLabel: effectiveEmail
-      ? null
-      : payloadAuthMode === 'email'
-        ? 'Email verified session'
-        : 'API key session',
+    includeUserOauth: Boolean(fetchedUserEmail) && !payloadAuthenticatedEmail,
+    label: effectiveEmail ?? 'Email verified session',
+    secondaryLabel: effectiveEmail ? null : 'Email verified session',
   };
 }

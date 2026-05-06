@@ -42,6 +42,23 @@ const trimString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const normalizeRemoteRouteState = (
+  nextState: Omit<RemoteRouteState, 'hydrateFromLocation' | 'replaceRoute' | 'pushRoute'>
+): Omit<RemoteRouteState, 'hydrateFromLocation' | 'replaceRoute' | 'pushRoute'> => {
+  if (
+    nextState.deviceId &&
+    !nextState.workspaceId &&
+    (nextState.view === 'computer' || nextState.view === 'terminal')
+  ) {
+    return {
+      ...nextState,
+      sessionId: null,
+      agentId: null,
+    };
+  }
+  return nextState;
+};
+
 export const parseRemoteRouteFromWindow = (): Omit<
   RemoteRouteState,
   'hydrateFromLocation' | 'replaceRoute' | 'pushRoute'
@@ -59,15 +76,22 @@ export const parseRemoteRouteFromWindow = (): Omit<
 
   const url = new URL(window.location.href);
   const routeState = getRemoteWorkspaceRouteState(url.pathname);
+  const deviceId = getRemoteDeviceId();
+  const workspaceIdFromLocation = getRemoteWorkspaceIdFromLocation();
+  const runtimeWorkspaceId = getRemoteRuntime().workspaceId;
+  const isCanonicalDeviceSurface =
+    Boolean(deviceId) &&
+    !workspaceIdFromLocation &&
+    (routeState.page === 'computer' || routeState.page === 'terminal');
 
-  return {
-    deviceId: getRemoteDeviceId(),
-    workspaceId: getRemoteWorkspaceIdFromLocation() ?? getRemoteRuntime().workspaceId,
-    view: routeState.surface,
+  return normalizeRemoteRouteState({
+    deviceId,
+    workspaceId: isCanonicalDeviceSurface ? null : (workspaceIdFromLocation ?? runtimeWorkspaceId),
+    view: routeState.page,
     sessionId: routeState.sessionId,
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     agentId: trimString(url.searchParams.get('agentId')),
-  };
+  });
 };
 
 const writeRemoteRouteToHistory = (
@@ -83,7 +107,7 @@ const writeRemoteRouteToHistory = (
   const deviceId = nextState.deviceId;
   if (workspaceId && deviceId) {
     url.pathname = buildCanonicalRemoteWorkspaceViewPath(deviceId, workspaceId, {
-      surface: nextState.view,
+      page: nextState.view,
       sessionId: nextState.sessionId,
     });
   } else if (deviceId && (nextState.view === 'computer' || nextState.view === 'terminal')) {
@@ -95,8 +119,6 @@ const writeRemoteRouteToHistory = (
   url.searchParams.delete('deviceId');
   url.searchParams.delete('surface');
   url.searchParams.delete('sessionId');
-  url.searchParams.delete('publicChatSessionId');
-  url.searchParams.delete('public_chat_session_id');
   url.searchParams.delete('scenarioId');
   url.searchParams.delete('scenario');
   url.searchParams.delete('sceenario');
@@ -137,21 +159,21 @@ const initialState = parseRemoteRouteFromWindow();
 export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   ...initialState,
   hydrateFromLocation: () => {
-    set(parseRemoteRouteFromWindow());
+    set(normalizeRemoteRouteState(parseRemoteRouteFromWindow()));
   },
   replaceRoute: patch => {
-    const nextState = {
+    const nextState = normalizeRemoteRouteState({
       ...get(),
       ...patch,
-    };
+    });
     writeRemoteRouteToHistory(nextState, true);
     set(nextState);
   },
   pushRoute: patch => {
-    const nextState = {
+    const nextState = normalizeRemoteRouteState({
       ...get(),
       ...patch,
-    };
+    });
     writeRemoteRouteToHistory(nextState, false);
     set(nextState);
   },

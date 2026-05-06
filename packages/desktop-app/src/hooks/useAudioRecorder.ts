@@ -963,7 +963,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       // This is the 2FA-verified session token, not the raw OAuth credential
       const sessionToken = getRemoteSessionToken();
       if (sessionToken) {
-        baseUrl.searchParams.set('remoteSession', sessionToken);
+        baseUrl.searchParams.set('session', sessionToken);
       }
 
       // Add OAuth access token for mobile WebSocket auth (cookies may not be sent)

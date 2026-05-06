@@ -29,8 +29,29 @@ function ensureDirectory(dirPath) {
 }
 
 function replaceDirectory(sourcePath, destinationPath) {
-  fs.rmSync(destinationPath, { recursive: true, force: true });
-  fs.renameSync(sourcePath, destinationPath);
+  const retryableCodes = new Set(['ENOTEMPTY', 'EBUSY', 'EPERM']);
+  let lastError = null;
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      fs.rmSync(destinationPath, { recursive: true, force: true });
+      fs.renameSync(sourcePath, destinationPath);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!retryableCodes.has(error?.code)) {
+        throw error;
+      }
+      try {
+        fs.rmSync(destinationPath, { recursive: true, force: true });
+      } catch {
+        // Best effort before retrying.
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150 * (attempt + 1));
+    }
+  }
+
+  throw lastError;
 }
 
 function replaceWithSymlink(targetPath, linkPath) {
@@ -412,7 +433,14 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
 
   const iconTargetPath = path.join(appBundlePath, 'Contents', 'Resources', iconName);
   if (fs.existsSync(DEFAULT_ICON_SOURCE)) {
-    fs.copyFileSync(DEFAULT_ICON_SOURCE, iconTargetPath);
+    try {
+      ensureDirectory(path.dirname(iconTargetPath));
+      fs.copyFileSync(DEFAULT_ICON_SOURCE, iconTargetPath);
+    } catch (error) {
+      console.warn(
+        `⚠️ Failed to copy dev Electron icon from ${DEFAULT_ICON_SOURCE} to ${iconTargetPath}: ${error?.message ?? error}`
+      );
+    }
   }
   ensureDevRuntimeLayout(appName);
   fs.writeFileSync(VERSION_MARKER, `${electronVersion}\n`, 'utf8');

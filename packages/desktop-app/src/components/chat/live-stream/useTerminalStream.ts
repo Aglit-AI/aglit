@@ -10,9 +10,8 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
-  isRemotePublicChatPagePath,
+  isRemoteChatPagePath,
   isRemoteUserChat,
-  isRemoteWorkspacePagePath,
 } from '../../../config/api';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import { p1_terminalTools } from '../../../generated/tool-client';
@@ -78,7 +77,7 @@ const isPublicRemoteTerminalSurface = (): boolean => {
     return false;
   }
   const pathname = window.location?.pathname ?? '';
-  return isRemotePublicChatPagePath(pathname) || isRemoteWorkspacePagePath(pathname);
+  return isRemoteChatPagePath(pathname);
 };
 
 export const resolveTerminalSessionIdentifier = ({

@@ -13,7 +13,10 @@ import { Loader2, Smartphone } from 'lucide-react';
 
 import App from '../App';
 import analyticsService from '../analytics';
-import { ApiKeyLoginDialog, type AuthSuccessPayload } from '../components/ApiKeyLoginDialog';
+import {
+  CompanyEmailLoginDialog,
+  type CompanyEmailLoginSuccessPayload,
+} from '../components/CompanyEmailLoginDialog';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import {
@@ -22,9 +25,8 @@ import {
   buildCanonicalRemoteWorkspaceViewPath,
   getDesktopLocalPackageResourceUrl,
   getPublicRemoteDeviceId,
-  getPublicRuntimeApiKey,
   getRemoteDeviceId,
-  getRemoteSessionId,
+  getRemoteSessionClientId,
   getRemoteWorkspaceIdFromLocation,
   getRemoteWorkspaceRouteState,
   getScopedPackageResourceUrl,
@@ -33,8 +35,6 @@ import {
   resolveRemoteRuntimeApiBaseUrl,
   resolveWorkspaceBrandingUrl,
   setDesktopDirectUrl,
-  setRemoteSessionId,
-  setRemoteSessionToken,
   setStoredRemoteWorkspaceDeviceId,
 } from '../config/api';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
@@ -42,13 +42,18 @@ import type { View } from '../stores/pageStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
+import {
+  detectMobileEmbed,
+  hasMobileBridgeReady,
+  hasMobileRemoteAuthMaterial,
+} from '../utils/mobileEmbed';
 import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
 import {
   buildRemoteAuthenticatedAccountState,
   fetchRemoteAuthenticatedAccountEmail,
 } from '../utils/remoteAuthenticatedAccount';
+import { applyRemoteSessionBootstrapPayload } from '../utils/remoteSessionBootstrap';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
-import { setServerEncryptionPublicKey } from '../utils/requestEncryption';
 
 interface WorkspaceAccessPayload {
   workspaceId: string;
@@ -68,8 +73,6 @@ interface WorkspaceAccessPayload {
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
-  apiKeyId?: string;
-  apiKeyName?: string;
   bootstrapResources?: unknown;
 }
 
@@ -84,8 +87,6 @@ interface RemoteWorkspaceBootstrapPayload {
   }>;
   selectedDeviceId?: unknown;
   selectedDeviceName?: unknown;
-  authMode?: unknown;
-  requiresApiKey?: unknown;
   requiresEmail?: unknown;
 }
 
@@ -93,26 +94,6 @@ const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const REMOTE_WORKSPACE_DEFAULT_TITLE = 'Aglit AI';
 const REMOTE_WORKSPACE_DEFAULT_ICON_PATH = '/favicon.png';
-
-const normalizeRemoteWorkspaceAuthMode = (
-  mode: unknown,
-  requiresApiKey: boolean,
-  requiresEmail: boolean
-): 'api_key' | 'email' => {
-  if (mode === 'email') {
-    return 'email';
-  }
-  if (mode === 'api_key') {
-    return 'api_key';
-  }
-  if (requiresEmail) {
-    return 'email';
-  }
-  if (requiresApiKey) {
-    return 'api_key';
-  }
-  return 'api_key';
-};
 
 const firstMeaningfulLabel = (...values: Array<string | null | undefined>): string | null => {
   for (const value of values) {
@@ -190,27 +171,6 @@ const applyRemoteWorkspaceDocumentBranding = (
   upsertDocumentLinkHref('icon', iconHref);
   upsertDocumentLinkHref('shortcut icon', iconHref);
   upsertDocumentLinkHref('apple-touch-icon', iconHref);
-};
-
-const detectMobileEmbed = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const bridge = (window as any).ReactNativeWebView;
-  if (typeof bridge?.postMessage === 'function') {
-    return true;
-  }
-  if ((window as any).__AGLIT_MOBILE_CLIENT__ === true) {
-    return true;
-  }
-  if (typeof (window as any).__AGLIT_MOBILE_SIGN_REQUEST__ === 'function') {
-    return true;
-  }
-  try {
-    return new URLSearchParams(window.location.search).get('client') === 'mobile';
-  } catch {
-    return false;
-  }
 };
 
 const detectMobileBrowser = (): boolean => {
@@ -305,13 +265,13 @@ const getInitialRemoteViewFromUrl = (): View => {
   if (routeState.sessionId) {
     return 'chat';
   }
-  if (routeState.surface === 'home') {
+  if (routeState.page === 'home') {
     return 'home';
   }
-  if (routeState.surface === 'computer') {
+  if (routeState.page === 'computer') {
     return 'computer';
   }
-  if (routeState.surface === 'terminal') {
+  if (routeState.page === 'terminal') {
     return 'terminal';
   }
   return 'new-chat';
@@ -517,7 +477,7 @@ const ensureSelectedRemoteHeaderDevice = (
   ];
 };
 
-export function RemoteWorkspacePage() {
+export function RemoteAppPage() {
   const { t } = useTypedTranslation();
   const location = useLocation();
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
@@ -547,7 +507,6 @@ export function RemoteWorkspacePage() {
   const [isInitializing, setIsInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [showLoginDialog, setShowLoginDialog] = useState(false);
-  const [authMode, setAuthMode] = useState<'api_key' | 'email'>('api_key');
   const [authenticatedAccountLabel, setAuthenticatedAccountLabel] = useState<string | null>(null);
   const [authenticatedAccountSecondaryLabel, setAuthenticatedAccountSecondaryLabel] = useState<
     string | null
@@ -555,6 +514,11 @@ export function RemoteWorkspacePage() {
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
   const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>(() =>
     normalizeRemoteHeaderDevices(injectedRemoteBootstrap)
+  );
+  const isMobileEmbed = detectMobileEmbed();
+  const [mobileBridgeReady, setMobileBridgeReady] = useState(() => hasMobileBridgeReady());
+  const [mobileAuthBootstrapReady, setMobileAuthBootstrapReady] = useState(
+    () => !isMobileEmbed || hasMobileRemoteAuthMaterial()
   );
   const [remoteHeaderSelectedDeviceId, setRemoteHeaderSelectedDeviceId] = useState<string | null>(
     getRemoteHeaderDeviceIdFromPayload(
@@ -601,8 +565,6 @@ export function RemoteWorkspacePage() {
         primaryAssistantName: payload.primaryAssistantName,
         primaryAssistantShortDescription: payload.primaryAssistantShortDescription,
         primaryAssistantExamplePhrases: payload.primaryAssistantExamplePhrases,
-        apiKeyId: payload.apiKeyId,
-        apiKeyName: payload.apiKeyName,
         bootstrapResources: payload.bootstrapResources,
       });
       setSelectedWorkspaceId(nextWorkspaceId);
@@ -629,13 +591,107 @@ export function RemoteWorkspacePage() {
     }
     const injectedAccess = ((window as any).__AGLIT_ACCESS__ ??
       null) as Partial<WorkspaceAccessPayload> | null;
-    applyWorkspaceAccess(injectedAccess);
+    if (injectedAccess && typeof injectedAccess === 'object') {
+      applyWorkspaceAccess(injectedAccess);
+    }
     applyRemoteWorkspaceDocumentBranding(injectedAccess);
   }, [applyWorkspaceAccess]);
 
   useEffect(() => {
     applyRemoteWorkspaceDocumentBranding(activeWorkspaceAccess);
   }, [activeWorkspaceAccess]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('sessionId')) {
+      return;
+    }
+    url.searchParams.delete('sessionId');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    window.dispatchEvent(
+      new CustomEvent('aglit:remote-url-changed', {
+        detail: {
+          href: window.location.href,
+          replace: true,
+        },
+      })
+    );
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setMobileBridgeReady(true);
+      return;
+    }
+    if (!isMobileEmbed) {
+      setMobileBridgeReady(true);
+      return;
+    }
+    if (hasMobileBridgeReady()) {
+      setMobileBridgeReady(true);
+      return;
+    }
+
+    const handleReady = () => {
+      setMobileBridgeReady(true);
+    };
+    window.addEventListener('aglitMobileBridgeReady', handleReady);
+    const timeout = window.setTimeout(() => {
+      console.warn('[RemoteAppPage] Mobile bridge ready timeout; continuing auth bootstrap');
+      setMobileBridgeReady(true);
+    }, 1500);
+
+    return () => {
+      window.removeEventListener('aglitMobileBridgeReady', handleReady);
+      window.clearTimeout(timeout);
+    };
+  }, [isMobileEmbed]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setMobileAuthBootstrapReady(true);
+      return;
+    }
+    if (!isMobileEmbed) {
+      setMobileAuthBootstrapReady(true);
+      return;
+    }
+    if (hasMobileRemoteAuthMaterial()) {
+      setMobileAuthBootstrapReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    const complete = (ready: boolean) => {
+      if (!cancelled) {
+        setMobileAuthBootstrapReady(ready);
+      }
+    };
+    const check = () => {
+      if (hasMobileRemoteAuthMaterial()) {
+        complete(true);
+      }
+    };
+
+    const interval = window.setInterval(check, 100);
+    const timeout = window.setTimeout(() => {
+      console.warn('[RemoteAppPage] Mobile auth material timeout; continuing auth bootstrap');
+      complete(true);
+    }, 1500);
+    window.addEventListener('aglitMobileBridgeReady', check);
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', check);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.clearTimeout(timeout);
+      window.removeEventListener('aglitMobileBridgeReady', check);
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', check);
+    };
+  }, [isMobileEmbed]);
 
   useEffect(() => {
     const bootstrapDevices = normalizeRemoteHeaderDevices(injectedRemoteBootstrap);
@@ -660,7 +716,7 @@ export function RemoteWorkspacePage() {
       remoteHeaderSelectedDeviceId,
       workspaceReferenceId,
       {
-        surface: canonicalRemoteView,
+        page: canonicalRemoteView,
         sessionId: requestedSessionId,
       }
     );
@@ -704,9 +760,6 @@ export function RemoteWorkspacePage() {
 
     try {
       setIsInitializing(true);
-      const params = new URLSearchParams(window.location.search);
-      const publicApiKey = params.get('apiKey')?.trim() || params.get('api_key')?.trim() || null;
-
       const response = await requestRuntimeApi({
         baseUrl: resolveRemoteRuntimeApiBaseUrl(remoteApiBasePath),
         endpoint: RuntimeApiEndpoint.CHECK_AUTH,
@@ -716,9 +769,12 @@ export function RemoteWorkspacePage() {
           deviceId: effectiveDeviceId,
           sessionId: null,
           loginToken: null,
-          apiKey: publicApiKey || getPublicRuntimeApiKey(),
         }),
         context: 'remote',
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+          'X-Aglit-Client-Instance': getRemoteSessionClientId(),
+        },
         credentials: 'include',
       });
 
@@ -734,13 +790,6 @@ export function RemoteWorkspacePage() {
       if (payload && typeof payload === 'object' && 'aglitAccess' in payload) {
         applyWorkspaceAccess((payload as { aglitAccess?: unknown }).aglitAccess);
       }
-
-      const nextAuthMode = normalizeRemoteWorkspaceAuthMode(
-        payload?.authMode,
-        payload?.requiresApiKey === true,
-        payload?.requiresEmail === true
-      );
-      setAuthMode(nextAuthMode);
 
       const normalizedDevices = normalizeRemoteHeaderDevices(payload);
       if (normalizedDevices.length > 0) {
@@ -774,45 +823,14 @@ export function RemoteWorkspacePage() {
           });
         }
 
-        const sessionToken =
-          typeof payload?.sessionToken === 'string' && payload.sessionToken.trim().length > 0
-            ? payload.sessionToken.trim()
-            : null;
-        const sessionIdFromPayload =
-          typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0
-            ? payload.sessionId.trim()
-            : getRemoteSessionId();
-        const serverPublicKey =
-          typeof payload?.serverEncryptionPublicKey === 'string' &&
-          payload.serverEncryptionPublicKey.trim().length > 0
-            ? payload.serverEncryptionPublicKey.trim()
-            : null;
-
-        if (sessionToken) {
-          setRemoteSessionToken(sessionToken);
-        }
-        if (sessionIdFromPayload) {
-          setRemoteSessionId(sessionIdFromPayload);
-        }
-        if (serverPublicKey) {
-          try {
-            await setServerEncryptionPublicKey(serverPublicKey);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            console.warn(
-              '[RemoteWorkspacePage] Failed to persist server encryption key during auth bootstrap:',
-              message
-            );
-          }
-        }
+        await applyRemoteSessionBootstrapPayload(payload, {
+          logPrefix: '[RemoteAppPage]',
+        });
 
         const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail();
         const accountState = buildRemoteAuthenticatedAccountState({
-          authMode: payload?.authMode,
           authenticatedEmail: payload?.authenticatedEmail,
           fetchedUserEmail,
-          apiKeyName: payload?.aglitAccess?.apiKeyName,
-          apiKeyId: payload?.aglitAccess?.apiKeyId,
         });
         setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
         setAuthenticatedAccountLabel(accountState.label);
@@ -844,7 +862,7 @@ export function RemoteWorkspacePage() {
           : 'Unable to validate remote workspace access.'
       );
     } catch (authError) {
-      console.error('[RemoteWorkspacePage] Auth check failed:', authError);
+      console.error('[RemoteAppPage] Auth check failed:', authError);
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
@@ -869,8 +887,11 @@ export function RemoteWorkspacePage() {
   ]);
 
   useEffect(() => {
+    if (isMobileEmbed && (!mobileBridgeReady || !mobileAuthBootstrapReady)) {
+      return;
+    }
     void runAuthCheck();
-  }, [runAuthCheck]);
+  }, [isMobileEmbed, mobileAuthBootstrapReady, mobileBridgeReady, runAuthCheck]);
 
   useEffect(() => {
     return () => {
@@ -913,7 +934,7 @@ export function RemoteWorkspacePage() {
     remoteHeaderSelectedDeviceId || effectiveRemoteHeaderDevices[0]?.deviceId || null;
 
   const handleLoginSuccess = useCallback(
-    (payload?: AuthSuccessPayload) => {
+    (payload?: CompanyEmailLoginSuccessPayload) => {
       if (payload?.aglitAccess) {
         applyWorkspaceAccess(payload.aglitAccess);
         applyRemoteWorkspaceDocumentBranding(payload.aglitAccess);
@@ -1022,6 +1043,11 @@ export function RemoteWorkspacePage() {
 
   return (
     <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+      {typeof import.meta !== 'undefined' && import.meta.env?.DEV ? (
+        <div className="pointer-events-none absolute left-3 top-3 z-[9999] rounded bg-emerald-500/90 px-2 py-1 text-[10px] font-semibold text-white">
+          RemoteAppPage mounted
+        </div>
+      ) : null}
       {shouldShowMobileAppHint && !showLoginDialog ? (
         <MobileAppDownloadHint
           bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
@@ -1031,11 +1057,7 @@ export function RemoteWorkspacePage() {
           onDownloadClick={handleMobileAppDownloadClick}
         />
       ) : null}
-      <ApiKeyLoginDialog
-        isOpen={showLoginDialog}
-        onSuccess={handleLoginSuccess}
-        authMode={authMode}
-      />
+      <CompanyEmailLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
       {isInitializing && !isAuthenticated ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3 text-slate-300">

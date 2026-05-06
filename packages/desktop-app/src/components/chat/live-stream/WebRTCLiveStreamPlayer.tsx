@@ -36,8 +36,12 @@ type WebRTCLiveStreamPlayerProps = {
   stream: LiveStream;
   rightContent?: ReactNode;
   onFocus?: () => void;
+  onBack?: () => void;
+  hideHeaderTitle?: boolean;
   className?: string;
   borderless?: boolean;
+  forceWindowChrome?: boolean;
+  transparentHeader?: boolean;
   fitPreviewToContent?: boolean;
   zIndex?: number;
   containerClasses: string;
@@ -87,6 +91,7 @@ type WebRTCLiveStreamPlayerProps = {
   onSelectLive?: () => void;
   formatTimestamp: (timestamp: number) => string;
   footerText?: string | null;
+  showFooter?: boolean;
 };
 
 export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
@@ -99,8 +104,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   stream,
   rightContent,
   onFocus,
+  onBack,
+  hideHeaderTitle = false,
   className,
   borderless = false,
+  forceWindowChrome = false,
+  transparentHeader = false,
   fitPreviewToContent = false,
   zIndex,
   containerClasses,
@@ -143,9 +152,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onSelectLive,
   formatTimestamp,
   footerText,
+  showFooter = true,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
-  const hideWindowChrome = !isPreview && streamType === 'desktop';
+  const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
   const [stableLastVisibleFramePath, setStableLastVisibleFramePath] = useState<string | null>(
     lastVisibleFramePath ?? null
   );
@@ -154,6 +164,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     width: number;
     height: number;
   } | null>(null);
+  const [fallbackFrameRefreshTick, setFallbackFrameRefreshTick] = useState(0);
   const webRtcBackgroundVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -206,6 +217,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       setRenderSurfaceSize(null);
     }
   }, [webRtcConnected, webRtcRemoteStream, stream.sessionId, stream.streamId]);
+
+  useEffect(() => {
+    setFallbackFrameRefreshTick(0);
+  }, [stream.sessionId, stream.streamId]);
 
   useEffect(() => {
     if (!webRtcConnected || !webRtcRemoteStream) {
@@ -296,6 +311,53 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const displayFallbackFramePath = shouldUseImageFallback
     ? (lastVisibleFramePath ?? stableLastVisibleFramePath)
     : null;
+  const hasLiveRemoteVideoTrack = Boolean(
+    webRtcRemoteStream?.getVideoTracks().some(track => track.readyState === 'live')
+  );
+  const prefersConnectedVideoSurface =
+    webRtcConnected && Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack && hasRenderableVideo;
+  const shouldRefreshFallbackFrame =
+    shouldUseImageFallback &&
+    !prefersConnectedVideoSurface &&
+    streamType === 'desktop' &&
+    !isPreview;
+
+  useEffect(() => {
+    if (!shouldRefreshFallbackFrame) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      setFallbackFrameRefreshTick(previous => previous + 1);
+    }, 350);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [shouldRefreshFallbackFrame]);
+
+  const appendFrameRefreshTick = useCallback(
+    (src: string | undefined): string | undefined => {
+      if (!src) {
+        return src;
+      }
+      try {
+        const url = new URL(
+          src,
+          typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local'
+        );
+        url.searchParams.set('frameTs', String(fallbackFrameRefreshTick));
+        return /^https?:\/\//i.test(src)
+          ? url.toString()
+          : `${url.pathname}${url.search}${url.hash}`;
+      } catch {
+        const joiner = src.includes('?') ? '&' : '?';
+        return `${src}${joiner}frameTs=${encodeURIComponent(String(fallbackFrameRefreshTick))}`;
+      }
+    },
+    [fallbackFrameRefreshTick]
+  );
+
   const buildScopedLatestFrameSrc = (): string | undefined => {
     if (!shouldUseImageFallback) {
       return undefined;
@@ -339,6 +401,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       if (mode && !url.searchParams.has('mode')) {
         url.searchParams.set('mode', mode);
       }
+      if (shouldRefreshFallbackFrame) {
+        url.searchParams.set('frameTs', String(fallbackFrameRefreshTick));
+      }
     }
     return url.toString();
   };
@@ -346,7 +411,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const resolvedDisplayFallbackFrameSrc = displayFallbackFramePath
     ? resolveSessionAssetSrc([displayFallbackFramePath])
     : undefined;
-  const lastVisibleFrameSrc = scopedLatestFrameSrc ?? resolvedDisplayFallbackFrameSrc;
+  const lastVisibleFrameSrc =
+    scopedLatestFrameSrc ?? appendFrameRefreshTick(resolvedDisplayFallbackFrameSrc);
   const renderSurfaceAspectRatio =
     renderSurfaceSize && renderSurfaceSize.width > 0 && renderSurfaceSize.height > 0
       ? `${renderSurfaceSize.width} / ${renderSurfaceSize.height}`
@@ -366,13 +432,24 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     );
   };
   const showFallbackFrame =
-    shouldUseImageFallback &&
-    Boolean(lastVisibleFrameSrc) &&
-    !(webRtcConnected && webRtcRemoteStream && hasRenderableVideo);
+    shouldUseImageFallback && Boolean(lastVisibleFrameSrc) && !prefersConnectedVideoSurface;
   const showStatusOverlay =
     !isPreview &&
-    (Boolean(webRtcUnavailableMessage) ||
-      !(showFallbackFrame || (webRtcConnected && webRtcRemoteStream && hasRenderableVideo)));
+    (Boolean(webRtcUnavailableMessage) || !(showFallbackFrame || prefersConnectedVideoSurface));
+  const statusOverlay = showStatusOverlay ? (
+    <div
+      className={`relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300 ${
+        showFallbackFrame ? 'bg-slate-950/78 shadow-lg backdrop-blur' : ''
+      }`}
+    >
+      {webRtcBootstrapping ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
+      <span className="text-xs">
+        {webRtcBootstrapping
+          ? t('liveStream.visualWindow.connectingLiveStream')
+          : (webRtcUnavailableMessage ?? 'Live stream unavailable.')}
+      </span>
+    </div>
+  ) : null;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -388,9 +465,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       webRtcBootstrapping,
       hasRenderableVideo,
       hasRemoteStream: Boolean(webRtcRemoteStream),
+      hasLiveRemoteVideoTrack,
+      prefersConnectedVideoSurface,
       shouldUseImageFallback,
       scopedLatestFrameSrc: scopedLatestFrameSrc ?? null,
       lastVisibleFrameSrc: lastVisibleFrameSrc ?? null,
+      fallbackFrameRefreshTick,
+      shouldRefreshFallbackFrame,
       showFallbackFrame,
       showStatusOverlay,
       webRtcUnavailableMessage: webRtcUnavailableMessage ?? null,
@@ -405,11 +486,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [
     allowFrameFallback,
     displayFallbackFramePath,
+    fallbackFrameRefreshTick,
     hasRenderableVideo,
+    hasLiveRemoteVideoTrack,
     lastVisibleFrameSrc,
+    prefersConnectedVideoSurface,
     scopedLatestFrameSrc,
     showFallbackFrame,
     showStatusOverlay,
+    shouldRefreshFallbackFrame,
     shouldUseImageFallback,
     stream.sessionId,
     stream.streamId,
@@ -441,12 +526,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           variant={variant}
           status={status}
           showControls={showControls}
+          onBack={onBack}
           onClose={onClose}
           stream={stream}
           rightContent={rightContent}
           onFocus={onFocus}
           framesVisible={framesVisible}
           onToggleFramesVisible={onToggleFramesVisible}
+          transparent={transparentHeader}
+          hideTitleText={hideHeaderTitle}
         />
       )}
 
@@ -559,7 +647,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 className="h-auto w-auto max-h-full max-w-full select-none object-contain transition-opacity duration-150"
                 style={{
                   ...(zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}),
-                  ...(hasRenderableVideo ? null : { opacity: 0 }),
+                  ...(prefersConnectedVideoSurface || hasRenderableVideo ? null : { opacity: 0 }),
                 }}
                 muted
                 playsInline
@@ -570,6 +658,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 onPlaying={handleVideoMeasurement}
               />
             </div>
+            {statusOverlay ? (
+              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                {statusOverlay}
+              </div>
+            ) : null}
           </div>
         ) : (
           <div className="relative flex h-full w-full items-center justify-center">
@@ -611,20 +704,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 </div>
               </div>
             ) : null}
-            {showStatusOverlay ? (
-              <div
-                className={`relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300 ${
-                  showFallbackFrame ? 'bg-slate-950/78 shadow-lg backdrop-blur' : ''
-                }`}
-              >
-                {webRtcBootstrapping ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
-                <span className="text-xs">
-                  {webRtcBootstrapping
-                    ? t('liveStream.visualWindow.connectingLiveStream')
-                    : (webRtcUnavailableMessage ?? 'Live stream unavailable.')}
-                </span>
-              </div>
-            ) : null}
+            {statusOverlay}
           </div>
         )}
       </div>
@@ -670,7 +750,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         </div>
       ) : null}
 
-      {!borderless && !hideWindowChrome && (
+      {showFooter && !borderless && !hideWindowChrome && (
         <LiveStreamWindowFooter text={footerText} variant={variant} />
       )}
     </div>

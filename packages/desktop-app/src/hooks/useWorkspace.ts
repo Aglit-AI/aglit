@@ -680,6 +680,8 @@ const buildRemotePublicApiCandidateUrls = (path: string): string[] => {
   return Array.from(urls);
 };
 
+const REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
+
 const getDirectRemoteFetchHeaders = (): Record<string, string> => {
   const runtime = getRemoteRuntime();
   const headers: Record<string, string> = {
@@ -689,13 +691,15 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
   if (typeof window === 'undefined') {
     return headers;
   }
-  const publicChatSessionId = getPublicChatAuthSessionId();
-  if (publicChatSessionId) {
-    headers['x-aglit-public-chat-session'] = publicChatSessionId;
+  const remoteAuthSessionId = hasRemoteWorkspaceContext(runtime)
+    ? null
+    : getPublicChatAuthSessionId();
+  if (remoteAuthSessionId) {
+    headers[REMOTE_AUTH_SESSION_HEADER] = remoteAuthSessionId;
   }
   if (isPublicRemoteRuntime(runtime)) {
     const apiKey = getPublicRuntimeApiKey();
-    if (apiKey && (!publicChatSessionId || hasRemoteWorkspaceContext(runtime))) {
+    if (apiKey && !remoteAuthSessionId) {
       headers['x-api-key'] = apiKey;
     }
     return headers;

@@ -521,7 +521,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const isRemoteScopedPublicLayout = isPublicLayout && isRemoteScopedLocation();
   const remoteScopedSurface =
     typeof window !== 'undefined'
-      ? getRemoteWorkspaceRouteState(window.location.pathname).surface
+      ? getRemoteWorkspaceRouteState(window.location.pathname).page
       : null;
   const isRemoteScopedWorkspaceChatSurface =
     isRemoteScopedPublicLayout &&
@@ -4447,7 +4447,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     setIsSplitStreamPaneCollapsed(false);
     void handleOpenTerminal();
-  }, [handleOpenTerminal, setIsSplitStreamPaneCollapsed, setTerminalDialogOpen, terminalDialogOpen]);
+  }, [
+    handleOpenTerminal,
+    setIsSplitStreamPaneCollapsed,
+    setTerminalDialogOpen,
+    terminalDialogOpen,
+  ]);
   const publicSplitPaneAutostartSessionRef = useRef<string | null>(null);
   const publicSplitPaneAutostartTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 

@@ -6,8 +6,8 @@ import {
 import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/root-agent';
 import { create } from 'zustand';
 
+import { apiClient } from '../api/api-client';
 import { executeTool } from '../hooks/useToolsAPI';
-import { getApiUrl, getPublicRuntimeApiKey, getRemoteUserAuthHeaders } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { crossWindowSync } from './crossWindowSync';
 import { ensureAgentName } from '../utils/agentName';
@@ -245,33 +245,46 @@ const isRemoteChatEnv = (): boolean => {
   return runtime.enabled || isAvatarTestMode;
 };
 
+const isRemoteControlSurface = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const pathname = window.location?.pathname ?? '';
+  if (/^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname)) {
+    return true;
+  }
+
+  try {
+    const params = new URLSearchParams(window.location?.search ?? '');
+    const surfaceParam = params.get('surface')?.trim().toLowerCase();
+    return surfaceParam === 'computer' || surfaceParam === 'terminal';
+  } catch {
+    return false;
+  }
+};
+
 const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
   if (typeof window === 'undefined') {
     return [];
   }
 
+  if (isRemoteControlSurface()) {
+    return [];
+  }
+
   const runtime = getRemoteRuntime();
   const isUserRemote = runtime.enabled && runtime.authReady;
-  const candidateUrls = isUserRemote ? [getApiUrl('/agents')] : [getApiUrl('/chat-config')];
+  const candidatePaths = isUserRemote ? ['/agents'] : ['/chat-config'];
 
-  for (const url of candidateUrls) {
+  for (const path of candidatePaths) {
     try {
-      const publicApiKey = runtime.enabled && !runtime.authReady ? getPublicRuntimeApiKey() : null;
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          ...(isUserRemote ? getRemoteUserAuthHeaders() : {}),
-          ...(publicApiKey ? { 'x-api-key': publicApiKey } : {}),
-        },
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        continue;
-      }
-
-      const payload = (await response.json().catch(() => null)) as {
+      const payload = (await apiClient
+        .call({
+          method: 'GET',
+          path,
+        })
+        .catch(() => null)) as {
         agents?: ApiAgent[];
         agent?: ApiAgent;
       } | null;

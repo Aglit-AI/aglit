@@ -80,6 +80,7 @@ interface SettingsDialogProps {
 type SettingsSidebarTab =
   | 'account'
   | 'company'
+  | 'anywhere-access'
   | 'preferences'
   | 'accessibility'
   | 'ai'
@@ -392,10 +393,11 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [spoofInputEmail, setSpoofInputEmail] = useState('');
   const [spoofBusy, setSpoofBusy] = useState(false);
   const [spoofError, setSpoofError] = useState<string | null>(null);
-  const resolveSettingsTab = useCallback((tab: typeof defaultTab): SettingsSidebarTab => {
+  const resolveSettingsTab = useCallback((tab: string | null | undefined): SettingsSidebarTab => {
     if (
       tab === 'account' ||
       tab === 'ai' ||
+      tab === 'anywhere-access' ||
       tab === 'preferences' ||
       tab === 'accessibility' ||
       tab === 'system' ||
@@ -422,6 +424,12 @@ export const SettingsDialog = memo(function SettingsDialog({
         label: 'Account',
         description: 'Sign-in and workspace controls.',
         Icon: Crown,
+      },
+      {
+        id: 'anywhere-access',
+        label: 'Anywhere Access',
+        description: t('settingsDialog.anywhereAccessDescription'),
+        Icon: Earth,
       },
       {
         id: 'preferences',
@@ -1051,17 +1059,20 @@ export const SettingsDialog = memo(function SettingsDialog({
               ]
             : []),
           {
+            id: 'account-delete',
+            label: t('settings.deleteAccount'),
+            description: t('settingsDialog.deleteAccountDescription'),
+            Icon: Trash2,
+          },
+        ];
+      case 'anywhere-access':
+        return [
+          {
             id: 'account-anywhere-access',
             label: 'Anywhere Access',
             description: t('settingsDialog.anywhereAccessDescription'),
             Icon: Earth,
             status: builderAccessEnabled ? 'On' : 'Off',
-          },
-          {
-            id: 'account-delete',
-            label: t('settings.deleteAccount'),
-            description: t('settingsDialog.deleteAccountDescription'),
-            Icon: Trash2,
           },
         ];
       case 'company':

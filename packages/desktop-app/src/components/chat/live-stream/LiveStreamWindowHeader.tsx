@@ -49,10 +49,16 @@ export interface LiveStreamWindowHeaderProps {
   onFocus?: () => void;
   /** Callback when open button is clicked (for file streams - opens file in editor) */
   onOpenInEditor?: () => void;
+  /** Callback when back is clicked in mobile/public surfaces */
+  onBack?: () => void;
   /** Whether the audit frame strip is currently visible */
   framesVisible?: boolean;
   /** Callback when the audit frame strip visibility is toggled */
   onToggleFramesVisible?: () => void;
+  /** Use a transparent overlay treatment for mobile remote surfaces */
+  transparent?: boolean;
+  /** Hide stream title text for compact mobile remote surfaces */
+  hideTitleText?: boolean;
 }
 
 const WindowsPlatformIcon = ({ className }: { className?: string }) => (
@@ -89,8 +95,11 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   browserProfileId,
   onFocus,
   onOpenInEditor,
+  onBack,
   framesVisible = true,
   onToggleFramesVisible,
+  transparent = false,
+  hideTitleText = false,
 }: LiveStreamWindowHeaderProps) {
   const { t } = useTypedTranslation();
   const isPreview = variant === 'preview';
@@ -120,28 +129,47 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   // Header classes based on variant
   const headerClasses = isPreview
     ? 'stream-window-header-theme flex items-center justify-between px-2 py-1 shrink-0'
-    : 'stream-window-header-theme flex items-center justify-between px-3 py-2 shrink-0 cursor-default select-none backdrop-blur-xl';
+    : `stream-window-header-theme flex items-center justify-between shrink-0 cursor-default select-none backdrop-blur-xl ${
+        transparent
+          ? 'border-b-0 bg-slate-950/15 px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)]'
+          : 'px-3 py-2'
+      }`;
 
   return (
     <div className={headerClasses}>
       {/* Left side: icon + app name / window title */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        {onBack ? (
+          <button
+            type="button"
+            onClick={onBack}
+            className="aglit-accent-text inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-2xl leading-none transition hover:text-white focus-visible:outline-none"
+            aria-label={t('chatHeader.goBack')}
+            style={noDragStyle}
+          >
+            ‹
+          </button>
+        ) : null}
         {desktopPlatformIcon}
         {!desktopPlatformIcon && displayIcon && (
           <img src={displayIcon} alt="" className={`${iconSizeClass} shrink-0 object-contain`} />
         )}
-        <div className="flex flex-col min-w-0">
-          <span
-            className={`${isPreview ? 'text-[10px]' : 'text-[11px]'} font-medium text-slate-200 truncate`}
-          >
-            {parsedAppId || parsedWindowTitle}
-          </span>
-          {parsedAppId && parsedWindowTitle && parsedAppId !== parsedWindowTitle && (
-            <span className={`${isPreview ? 'text-[9px]' : 'text-[9px]'} text-slate-400 truncate`}>
-              {parsedWindowTitle}
+        {!hideTitleText ? (
+          <div className="flex flex-col min-w-0">
+            <span
+              className={`${isPreview ? 'text-[10px]' : 'text-[11px]'} font-medium text-slate-200 truncate`}
+            >
+              {parsedAppId || parsedWindowTitle}
             </span>
-          )}
-        </div>
+            {parsedAppId && parsedWindowTitle && parsedAppId !== parsedWindowTitle && (
+              <span
+                className={`${isPreview ? 'text-[9px]' : 'text-[9px]'} text-slate-400 truncate`}
+              >
+                {parsedWindowTitle}
+              </span>
+            )}
+          </div>
+        ) : null}
         {!isPreview && stream && (
           <span className="shrink-0 ml-1">
             <LiveStreamDebugButton stream={stream} browserProfileId={browserProfileId} />

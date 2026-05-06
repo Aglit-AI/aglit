@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import apiClient from '../../api/api-client';
 import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
+import { buildLoopbackHostWebRtcPath } from './live-stream/remoteDesktopWebRtcHostPath';
 import {
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
@@ -246,7 +247,23 @@ const captureFrameOverHttp = async (
 };
 
 const buildHostWebRtcPath = (path: string): string => {
-  return path;
+  if (typeof window === 'undefined') {
+    return path;
+  }
+
+  const workspaceId = getRemoteWorkspaceIdFromLocation();
+  const deviceId = getRemoteDeviceId();
+
+  if (!workspaceId && !deviceId) {
+    return path;
+  }
+
+  return buildLoopbackHostWebRtcPath({
+    path,
+    pageSearch: window.location.search,
+    workspaceId,
+    deviceId,
+  });
 };
 
 const getErrorSummary = (error: unknown): Record<string, unknown> => {
@@ -1392,10 +1409,16 @@ export function RemoteDesktopWebRtcHostProvider({
 
   useEffect(() => {
     if (!canRunLocalWebRtcHost()) {
+      console.warn('[RemoteDesktopWebRtcHost] Local host unavailable in this renderer window');
       return;
     }
     // Public remote viewers do not dispatch local bridge events in this window,
     // so ensure host-side session discovery starts proactively.
+    console.log('[RemoteDesktopWebRtcHost] Mounting host provider and requesting discovery poll', {
+      sessionId,
+      visibilityState: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
+      hasElectronInvoke: Boolean(getElectronInvoke()),
+    });
     requestPendingSessionPolling();
     return () => {
       stopPendingSessionPolling();

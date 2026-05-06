@@ -41,6 +41,12 @@ const config = {
   },
 };
 
+const useManagedPlainFiles = (process.env.AGLIT_MANAGED_PLAIN_FILES || '').trim() === '1';
+if (useManagedPlainFiles) {
+  config.asar = false;
+  console.log('[electron-builder] Managed plain-file mode enabled (asar disabled)');
+}
+
 const rootNodeModulesPath = path.resolve(__dirname, '..', '..', 'node_modules');
 if (shouldBundleRuntimeTools) {
   try {

@@ -263,6 +263,7 @@ export default defineConfig(async ({ mode }) => {
         'micromark-util-symbol/values.js': micromarkUtilSymbolValuesPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
+        '@aglit-ai/public-api-client': path.resolve(__dirname, '../public-api-client/src/index.ts'),
         '@aglit-ai/default-workspace/agents/root-agent': path.resolve(
           __dirname,
           '../default-workspace/src/agents/root-agent.ts'
@@ -285,7 +286,13 @@ export default defineConfig(async ({ mode }) => {
     optimizeDeps: {
       include: ['dayjs', 'mermaid', '@braintree/sanitize-url'],
       // Exclude workspace packages from pre-bundling to enable HMR
-      exclude: ['electron', '@aglit-ai/shared-ui', '@aglit-ai/types', 'micromark-util-symbol'],
+      exclude: [
+        'electron',
+        '@aglit-ai/shared-ui',
+        '@aglit-ai/types',
+        '@aglit-ai/public-api-client',
+        'micromark-util-symbol',
+      ],
       // Enable dependency pre-bundling for faster dev startup
       esbuildOptions: {
         target: 'esnext',

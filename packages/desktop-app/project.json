@@ -1,0 +1,159 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "@aglit-ai/desktop-app",
+  "implicitDependencies": [
+    "@aglit-ai/public-api-client",
+    "@aglit-ai/template-workspace",
+    "@aglit-ai/aglit-workspace",
+    "@aglit-ai/anthropic-aglit-workspace",
+    "@aglit-ai/enterprise-workspace"
+  ],
+  "namedInputs": {
+    "uiInputs": [
+      "{projectRoot}/src/**/*",
+      "{projectRoot}/index.html",
+      "{projectRoot}/vite.config.*",
+      "{projectRoot}/tsconfig.json",
+      "{projectRoot}/package.json",
+      "{workspaceRoot}/packages/shared-ui/**/*",
+      "{workspaceRoot}/packages/types/**/*",
+      "{workspaceRoot}/packages/public-api-client/**/*",
+      "{workspaceRoot}/packages/crypto/**/*"
+    ],
+    "apiInputs": [
+      "{projectRoot}/api/**/*",
+      "{projectRoot}/package.json",
+      "{projectRoot}/tsconfig.electron.json",
+      "{projectRoot}/api/tsconfig.json",
+      "{workspaceRoot}/packages/types/**/*",
+      "{workspaceRoot}/packages/public-api-client/**/*",
+      "{workspaceRoot}/packages/crypto/**/*",
+      "{workspaceRoot}/packages/default-workspace/**/*",
+      "{workspaceRoot}/packages/enterprise-workspace/**/*"
+    ],
+    "electronInputs": [
+      "{projectRoot}/electron/**/*",
+      "{projectRoot}/package.json",
+      "{projectRoot}/tsconfig.electron.json",
+      "{projectRoot}/scripts/build-electron-main.js",
+      "{workspaceRoot}/packages/types/**/*"
+    ],
+    "runtimeInputs": [
+      "{projectRoot}/scripts/bundle-node.js",
+      "{projectRoot}/scripts/build-mcp-stdio-server.js",
+      "{projectRoot}/scripts/sync-runtime-scripts.js",
+      "{projectRoot}/resources/**/*",
+      "{projectRoot}/package.json",
+      "{workspaceRoot}/packages/default-workspace/**/*"
+    ],
+    "interfaceInputs": [
+      "{workspaceRoot}/scripts/sync/**/*",
+      "{workspaceRoot}/packages/default-workspace/src/tools/**/*",
+      "{workspaceRoot}/packages/desktop-app/api/src/**/*",
+      "{workspaceRoot}/packages/desktop-app/src/generated/**/*",
+      "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*"
+    ]
+  },
+  "targets": {
+    "typecheck-ui": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/desktop-app",
+        "commands": [
+          {
+            "command": "pnpm exec tsc -p tsconfig.json --noEmit --incremental",
+            "forwardAllArgs": false
+          }
+        ]
+      },
+      "inputs": ["uiInputs"]
+    },
+    "typecheck-electron": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/desktop-app",
+        "commands": [
+          {
+            "command": "pnpm exec tsc -p tsconfig.electron.json --noEmit --incremental",
+            "forwardAllArgs": false
+          }
+        ]
+      },
+      "inputs": ["apiInputs", "electronInputs"]
+    },
+    "sync-interfaces": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/desktop-app",
+        "commands": [
+          {
+            "command": "pnpm run sync:interfaces",
+            "forwardAllArgs": false
+          }
+        ]
+      },
+      "inputs": ["interfaceInputs"],
+      "outputs": ["{projectRoot}/src/generated", "{projectRoot}/api/src/generated"]
+    },
+    "build-ui": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["sync-interfaces"],
+      "options": {
+        "cwd": "packages/desktop-app",
+        "commands": [
+          {
+            "command": "pnpm run build:ui",
+            "forwardAllArgs": false
+          }
+        ]
+      },
+      "inputs": ["uiInputs"],
+      "outputs": ["{projectRoot}/dist"]
+    },
+    "build-api": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/desktop-app",
+        "commands": [
+          {
+            "command": "pnpm run build:api",
+            "forwardAllArgs": false
+          }
+        ]
+      },
+      "inputs": ["apiInputs"],
+      "outputs": ["{projectRoot}/dist-electron"]
+    },
+    "build-electron": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/desktop-app",
+        "commands": [
+          {
+            "command": "pnpm run build:electron",
+            "forwardAllArgs": false
+          }
+        ]
+      },
+      "inputs": ["electronInputs"],
+      "outputs": ["{projectRoot}/dist-electron"]
+    },
+    "prepare-runtime": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/desktop-app",
+        "commands": [
+          {
+            "command": "pnpm run prepare:runtime",
+            "forwardAllArgs": false
+          }
+        ]
+      },
+      "inputs": ["runtimeInputs"],
+      "outputs": [
+        "{projectRoot}/dist-electron/runtime",
+        "{projectRoot}/dist-electron/desktop-app/scripts"
+      ]
+    }
+  }
+}

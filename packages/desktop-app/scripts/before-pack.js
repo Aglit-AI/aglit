@@ -8,7 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const { validateDistAssets } = require('./validate-dist-assets');
 const { validateMainFile } = require('./validate-electron-main-bundle');
 const {
@@ -31,55 +31,114 @@ const endTimer = label => {
   log(`✅ END ${label} (${duration})`);
 };
 
+function pruneWindowsPythonStandalone(targetRoot) {
+  if (process.platform !== 'win32') {
+    return;
+  }
+
+  const removablePaths = [
+    path.join(targetRoot, 'python', 'share', 'man'),
+    path.join(targetRoot, 'python', 'share', 'doc'),
+    path.join(targetRoot, 'python', 'lib', 'pkgconfig'),
+  ];
+
+  for (const candidate of removablePaths) {
+    if (fs.existsSync(candidate)) {
+      fs.rmSync(candidate, { recursive: true, force: true });
+      log(`  🧹 Removed non-runtime Python path: ${candidate}`);
+    }
+  }
+
+  const walk = currentPath => {
+    const entries = fs.readdirSync(currentPath, { withFileTypes: true });
+    for (const entry of entries) {
+      const entryPath = path.join(currentPath, entry.name);
+      const stats = fs.lstatSync(entryPath);
+      if (stats.isSymbolicLink()) {
+        fs.rmSync(entryPath, { recursive: true, force: true });
+        log(`  🧹 Removed Python symlink: ${entryPath}`);
+        continue;
+      }
+      if (entry.isDirectory()) {
+        walk(entryPath);
+      }
+    }
+  };
+
+  walk(path.join(targetRoot, 'python'));
+}
+
+function prunePythonVenvTemps(resourcesRoot) {
+  const pythonVenvsRoot = path.join(resourcesRoot, 'python-venvs');
+  if (!fs.existsSync(pythonVenvsRoot)) {
+    return;
+  }
+
+  for (const platformEntry of fs.readdirSync(pythonVenvsRoot, { withFileTypes: true })) {
+    if (!platformEntry.isDirectory()) {
+      continue;
+    }
+    const tempDir = path.join(pythonVenvsRoot, platformEntry.name, '.temp');
+    if (fs.existsSync(tempDir)) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+      log(`  🧹 Removed Python venv temp dir: ${tempDir}`);
+    }
+  }
+}
+
 module.exports = async function beforePack(context) {
   startTimer('beforePack');
   log('🔧 Running beforePack hook...');
 
   // Ensure action tools are generated into dist/tools before packaging.
   // These are bundled into the app as extraResources and must exist for packaged custom tools.
-  startTimer('sync action tools');
-  try {
-    const projectRoot = path.join(__dirname, '..', '..', '..');
-    const syncScript = path.join(projectRoot, 'scripts', 'sync', 'sync-action-tools.ts');
-    if (!fs.existsSync(syncScript)) {
-      throw new Error(`sync-action-tools script missing at ${syncScript}`);
-    }
-    const maxAttempts = Number(process.env.AGLIT_SYNC_ACTION_TOOLS_RETRIES || '3');
-    let lastError = null;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const result = spawnSync('node', ['--experimental-strip-types', syncScript], {
-        cwd: projectRoot,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      if (result.status === 0) {
-        lastError = null;
-        break;
+  if (process.env.AGLIT_FAST_PACK === '1') {
+    log('⚡ Fast pack mode - skipping sync action tools');
+  } else {
+    startTimer('sync action tools');
+    try {
+      const projectRoot = path.join(__dirname, '..', '..', '..');
+      const syncScript = path.join(projectRoot, 'scripts', 'sync', 'sync-action-tools.ts');
+      if (!fs.existsSync(syncScript)) {
+        throw new Error(`sync-action-tools script missing at ${syncScript}`);
       }
+      const maxAttempts = Number(process.env.AGLIT_SYNC_ACTION_TOOLS_RETRIES || '3');
+      let lastError = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const result = spawnSync('node', ['--experimental-strip-types', syncScript], {
+          cwd: projectRoot,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        if (result.status === 0) {
+          lastError = null;
+          break;
+        }
 
-      const details =
-        `sync-action-tools failed (attempt ${attempt}/${maxAttempts}, code=${result.status}).\n` +
-        `${(result.stdout || '').trim()}\n` +
-        `${(result.stderr || '').trim()}`;
-      lastError = new Error(details);
+        const details =
+          `sync-action-tools failed (attempt ${attempt}/${maxAttempts}, code=${result.status}).\n` +
+          `${(result.stdout || '').trim()}\n` +
+          `${(result.stderr || '').trim()}`;
+        lastError = new Error(details);
 
-      if (attempt < maxAttempts) {
-        const delayMs = 5000 * attempt;
-        warn(`⚠️  ${details}`);
-        warn(`↻ Retrying sync-action-tools in ${Math.round(delayMs / 1000)}s...`);
-        await new Promise(resolve => setTimeout(resolve, delayMs));
+        if (attempt < maxAttempts) {
+          const delayMs = 5000 * attempt;
+          warn(`⚠️  ${details}`);
+          warn(`↻ Retrying sync-action-tools in ${Math.round(delayMs / 1000)}s...`);
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
       }
+      if (lastError) {
+        throw lastError;
+      }
+      endTimer('sync action tools');
+    } catch (error) {
+      err('\n❌ PACKAGING ABORTED: Action tools sync failed');
+      err(error.message || error);
+      err('\nTo fix this, run:');
+      err('  node --experimental-strip-types scripts/sync/sync-action-tools.ts\n');
+      process.exit(1);
     }
-    if (lastError) {
-      throw lastError;
-    }
-    endTimer('sync action tools');
-  } catch (error) {
-    err('\n❌ PACKAGING ABORTED: Action tools sync failed');
-    err(error.message || error);
-    err('\nTo fix this, run:');
-    err('  node --experimental-strip-types scripts/sync/sync-action-tools.ts\n');
-    process.exit(1);
   }
 
   // CRITICAL: Validate dist assets match index.html before packaging
@@ -142,6 +201,15 @@ module.exports = async function beforePack(context) {
       log('📄 Copying node-pty LICENSE to fix monorepo issue...');
       fs.copyFileSync(nodePtyLicense, targetLicense);
       log('✅ LICENSE file copied');
+    }
+
+    const nodeGypBinDir = path.join(targetDir, 'build', 'node_gyp_bins');
+    const pythonShimPath = path.join(nodeGypBinDir, 'python3');
+    if (!fs.existsSync(pythonShimPath)) {
+      fs.mkdirSync(nodeGypBinDir, { recursive: true });
+      fs.writeFileSync(pythonShimPath, '#!/bin/sh\nexec /usr/bin/python3 "$@"\n', 'utf8');
+      fs.chmodSync(pythonShimPath, 0o755);
+      log('✅ Seeded node-pty node_gyp_bins/python3 shim');
     }
   }
 
@@ -337,6 +405,8 @@ module.exports = async function beforePack(context) {
     process.exit(1);
   }
 
+  prunePythonVenvTemps(path.join(__dirname, '..', 'resources'));
+
   // Explicitly copy python-standalone to resources (electron-builder struggles with symlinks)
   startTimer('copy python standalone');
   log('📦 Copying Python standalone runtime...');
@@ -350,6 +420,7 @@ module.exports = async function beforePack(context) {
   if (fs.existsSync(pythonStandaloneSrc)) {
     // Copy with symlink preservation
     copyRecursiveWithSymlinks(pythonStandaloneSrc, pythonStandaloneDest);
+    pruneWindowsPythonStandalone(pythonStandaloneDest);
     log('  ✅ Copied python-standalone for packaging');
   } else {
     warn('  ⚠️  python-standalone not found, venvs may not work in packaged app');
@@ -1087,6 +1158,37 @@ function copyRecursiveWithSymlinks(src, dest) {
     fs.rmSync(dest, { recursive: true, force: true });
   }
 
+  if (process.platform === 'win32') {
+    fs.mkdirSync(dest, { recursive: true });
+    const args = [
+      src,
+      dest,
+      '/E',
+      '/R:2',
+      '/W:1',
+      '/NFL',
+      '/NDL',
+      '/NJH',
+      '/NJS',
+      '/NP',
+      '/XD',
+      '__pycache__',
+      '/XF',
+      '*.pyc',
+      '*.pyo',
+    ];
+    const result = spawnSync('robocopy', args, { stdio: 'pipe' });
+    const status = typeof result.status === 'number' ? result.status : 0;
+    if (status > 7) {
+      throw new Error(
+        `robocopy failed copying ${src} -> ${dest} (exit ${status})${
+          result.stderr ? `: ${result.stderr.toString()}` : ''
+        }`
+      );
+    }
+    return;
+  }
+
   fs.mkdirSync(dest, { recursive: true });
 
   const entries = fs.readdirSync(src, { withFileTypes: true });
@@ -1104,9 +1206,18 @@ function copyRecursiveWithSymlinks(src, dest) {
     const destPath = path.join(dest, entry.name);
 
     if (entry.isSymbolicLink()) {
-      // Copy symlink as symlink (preserving relative target)
-      const linkTarget = fs.readlinkSync(srcPath);
-      fs.symlinkSync(linkTarget, destPath);
+      if (process.platform === 'win32') {
+        const realPath = fs.realpathSync(srcPath);
+        const realStat = fs.statSync(realPath);
+        if (realStat.isDirectory()) {
+          copyRecursiveWithSymlinks(realPath, destPath);
+        } else {
+          fs.copyFileSync(realPath, destPath);
+        }
+      } else {
+        const linkTarget = fs.readlinkSync(srcPath);
+        fs.symlinkSync(linkTarget, destPath);
+      }
     } else if (entry.isDirectory()) {
       copyRecursiveWithSymlinks(srcPath, destPath);
     } else {

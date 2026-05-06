@@ -1,10 +1,16 @@
 {
   "watch": [
     "electron/**/*",
-    "scripts/**/*",
     "./api/src/**/*",
     "./cli/src/**/*",
-    "public/models/**/*"
+    "public/models/**/*",
+    "scripts/build-electron-main.js",
+    "scripts/build-mcp-stdio-server.js",
+    "scripts/launch-electron.js",
+    "scripts/prepare-dev-electron-dist.js",
+    "scripts/prepare-dev-runtime-emulation.js",
+    "scripts/sync-runtime-scripts.js",
+    "scripts/utils/**/*"
   ],
   "_comment_types": "Removed ../types/src from watch - type-only changes don't need restart. For runtime value changes in types, use 'rs' to manually restart.",
   "ext": "ts,tsx,js,jsx,json,css,html,vrm,gltf,glb,png,jpg,jpeg,svg",

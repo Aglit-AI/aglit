@@ -26,6 +26,29 @@ if (!fs.existsSync(outDir)) {
 
 const isProd = process.env.NODE_ENV === 'production';
 
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function copySchemaDirectoryAtomically(srcDir, destDir) {
+  const tempDir = `${destDir}-tmp-${process.pid}`;
+  const maxAttempts = 3;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+      fs.cpSync(srcDir, tempDir, { recursive: true, force: true });
+      fs.rmSync(destDir, { recursive: true, force: true });
+      fs.renameSync(tempDir, destDir);
+      return;
+    } catch (error) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+      if (attempt === maxAttempts) {
+        throw error;
+      }
+      await sleep(150 * attempt);
+    }
+  }
+}
+
 async function build() {
   try {
     await esbuild.build({
@@ -61,18 +84,7 @@ async function build() {
       throw new Error(`Schema source directory not found: ${schemaSrcDir}`);
     }
     fs.mkdirSync(path.dirname(schemaOutDir), { recursive: true });
-    try {
-      fs.rmSync(schemaOutDir, { recursive: true, force: true });
-    } catch (error) {
-      if (error && typeof error === 'object' && error.code === 'ENOTEMPTY') {
-        console.warn(
-          `[build-mcp-stdio-server] Non-fatal schema cleanup race for ${schemaOutDir}; overwriting in place`
-        );
-      } else {
-        throw error;
-      }
-    }
-    fs.cpSync(schemaSrcDir, schemaOutDir, { recursive: true, force: true });
+    await copySchemaDirectoryAtomically(schemaSrcDir, schemaOutDir);
 
     console.log(`[build-mcp-stdio-server] Successfully bundled MCP stdio server to ${outFile}`);
     console.log(

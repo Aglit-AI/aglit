@@ -101,6 +101,14 @@ export interface LiveStreamWindowBaseProps {
   compact?: boolean;
   /** Borderless mode - no header/footer, just the content (saves vertical space) */
   borderless?: boolean;
+  /** Optional back action for mobile/public remote surfaces */
+  onBack?: () => void;
+  /** Force the shared stream header to render even for desktop full-screen streams */
+  forceWindowChrome?: boolean;
+  /** Use a transparent/glass header treatment */
+  transparentHeader?: boolean;
+  /** Whether to render the standard stream footer */
+  showFooter?: boolean;
   /** Optional stream switch callback for header controls */
   onOpenStream?: (sessionId: string, streamId: string, source: string) => void;
   /** Optional list of available visual streams for stream switch controls */

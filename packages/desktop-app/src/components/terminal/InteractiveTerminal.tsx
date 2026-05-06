@@ -1,7 +1,8 @@
+import { TerminalKeyboardPanel } from '@/components/chat/live-stream/TerminalKeyboardPanel';
 import { TerminalStreamView } from '@/components/chat/live-stream/TerminalStreamView';
 import { useTerminalStream } from '@/components/chat/live-stream/useTerminalStream';
 
-import { memo, ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactNode, memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { RefreshCcw, Terminal } from 'lucide-react';
 
@@ -33,6 +34,9 @@ interface InteractiveTerminalProps {
   agentId?: string | null;
   showControls?: boolean; // Whether to show the header controls (title, refresh button)
   showWrapper?: boolean; // Whether to show the outer wrapper container
+  onBack?: () => void;
+  transparentHeader?: boolean;
+  showKeyboardPanel?: boolean;
 }
 
 export const InteractiveTerminal = memo(function InteractiveTerminal({
@@ -52,6 +56,9 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   agentId: explicitAgentId,
   showControls = true, // Show controls by default for backward compatibility
   showWrapper = true, // Show wrapper by default for backward compatibility
+  onBack,
+  transparentHeader = false,
+  showKeyboardPanel = false,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -157,24 +164,48 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
         ? { minHeight: '220px', maxHeight: '400px' }
         : undefined;
 
+  const shouldShowHeader =
+    showControls || Boolean(onBack) || (showKeyboardPanel && Boolean(session));
+
   const content = (
     <>
-      {showControls && (
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <Terminal className="h-4 w-4 text-slate-400" />
-            <span>{title}</span>
+      {shouldShowHeader && (
+        <div
+          className={`flex items-center justify-between gap-3 ${
+            transparentHeader
+              ? 'px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)]'
+              : ''
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-200">
+            {onBack ? (
+              <button
+                type="button"
+                onClick={onBack}
+                className="aglit-accent-text inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-2xl leading-none transition hover:text-white focus-visible:outline-none"
+                aria-label="Go back"
+              >
+                ‹
+              </button>
+            ) : null}
+            <Terminal className="h-4 w-4 shrink-0 text-slate-300" />
+            <span className="truncate">{title}</span>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleLaunch}
-              disabled={launching || busy}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <RefreshCcw className="h-3.5 w-3.5" />
-              {launching ? 'Launching…' : restartLabel}
-            </button>
+            {showKeyboardPanel && session ? (
+              <TerminalKeyboardPanel onSendInput={terminalState.sendInput} />
+            ) : null}
+            {showControls ? (
+              <button
+                type="button"
+                onClick={handleLaunch}
+                disabled={launching || busy}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-600/60 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RefreshCcw className="h-3.5 w-3.5" />
+                {launching ? 'Launching…' : restartLabel}
+              </button>
+            ) : null}
           </div>
         </div>
       )}

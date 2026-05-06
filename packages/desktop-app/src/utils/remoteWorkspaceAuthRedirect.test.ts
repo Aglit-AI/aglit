@@ -9,20 +9,20 @@ describe('remoteWorkspaceAuthRedirect', () => {
   it('builds a production app login redirect for vanity hosts', () => {
     expect(
       buildRemoteWorkspaceLoginUrl(
-        'https://anthropic.aglit.ai/workspaces/aglref_workspace123?workspaceId=aglref_workspace123'
+        'https://anthropic.aglit.ai/workspaces/workspace123?workspaceId=workspace123'
       )
     ).toBe(
-      'https://app.aglit.ai/?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2Fworkspaces%2Faglref_workspace123%3FworkspaceId%3Daglref_workspace123&login=1'
+      'https://app.aglit.ai/?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2Fworkspaces%2Fworkspace123%3FworkspaceId%3Dworkspace123&login=1'
     );
   });
 
   it('builds a local app login redirect for localhost vanity hosts', () => {
     expect(
       buildRemoteWorkspaceLoginUrl(
-        'http://anthropic.localhost:8788/workspaces/aglref_workspace123?workspaceId=aglref_workspace123&deviceId=device123'
+        'http://anthropic.localhost:8788/workspaces/workspace123?workspaceId=workspace123&deviceId=device123'
       )
     ).toBe(
-      'http://localhost:6173/?redirectTo=http%3A%2F%2Fanthropic.localhost%3A8788%2Fworkspaces%2Faglref_workspace123%3FworkspaceId%3Daglref_workspace123%26deviceId%3Ddevice123&login=1'
+      'http://localhost:6173/?redirectTo=http%3A%2F%2Fanthropic.localhost%3A8788%2Fworkspaces%2Fworkspace123%3FworkspaceId%3Dworkspace123%26deviceId%3Ddevice123&login=1'
     );
   });
 

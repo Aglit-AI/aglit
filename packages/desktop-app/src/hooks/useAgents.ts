@@ -112,6 +112,25 @@ export async function fetchSuggestedPhrases(
   return (result.data?.suggestedPhrases as SuggestedPhrasesResponse) ?? null;
 }
 
+const isRemoteControlSurface = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const pathname = window.location?.pathname ?? '';
+  if (/^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname)) {
+    return true;
+  }
+
+  try {
+    const params = new URLSearchParams(window.location?.search ?? '');
+    const surfaceParam = params.get('surface')?.trim().toLowerCase();
+    return surfaceParam === 'computer' || surfaceParam === 'terminal';
+  } catch {
+    return false;
+  }
+};
+
 // Hook to get all agents with caching
 // Syncs with Zustand store for consistency across the app
 export function useAgents() {
@@ -139,7 +158,8 @@ export function useAgents() {
     // Always refetch on mount even when we can render an immediate local snapshot.
     // This prevents stale cached agent lists from hiding recently-unhidden system agents.
     initialDataUpdatedAt: 0,
-    enabled: typeof window === 'undefined' || getRemoteRuntime().authReady,
+    enabled:
+      (typeof window === 'undefined' || getRemoteRuntime().authReady) && !isRemoteControlSurface(),
     staleTime: 5 * 60 * 1000, // 5 minutes
     // Avoid aggressive refetches; poll occasionally when list is empty
     refetchInterval: data => (!data || (Array.isArray(data) && data.length === 0) ? 10_000 : false),

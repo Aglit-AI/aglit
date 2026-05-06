@@ -167,7 +167,7 @@ module.exports = [
       'src/pages/DashboardPage.tsx',
       'src/pages/NewChatPage.tsx',
       'src/pages/RemoteChatPage.tsx',
-      'src/pages/RemoteWorkspacePage.tsx',
+      'src/pages/RemoteAppPage.tsx',
       'src/pages/agent/components/shared/ToolConfigureDialog.tsx',
       'src/pages/agent/components/tabs/AgentEvaluationTab.tsx',
       'src/pages/agent/components/tabs/ConnectorsTab.tsx',

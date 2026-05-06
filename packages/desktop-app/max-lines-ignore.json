@@ -3,8 +3,6 @@
   "api/src/remote-access-server.ts",
   "api/src/routers/chats-router.ts",
   "api/src/routers/remote-access-mcp-http-router.ts",
-  "api/src/routers/remote-access-public-chat-router.ts",
-  "api/src/routers/remote-access-user-chat-router.ts",
   "api/src/routers/setup-router.ts",
   "api/src/routers/system-router.ts",
   "api/src/routers/user-oauth-router.ts",
@@ -186,7 +184,6 @@
   "api/src/routers/package-resources-router.pointer.test.ts",
   "api/src/routers/package-resources-router.ts",
   "api/src/routers/remote-access-chat-page-service.ts",
-  "api/src/routers/remote-access-scoped-chat-router.ts",
   "api/src/routers/session-assets-router.ts",
   "api/src/routers/session-live-stream-router.ts",
   "api/src/services/agent/custom-tool-preapproval-validation.test.ts",
@@ -235,5 +232,5 @@
   "api/src/services/task/task-scheduler-service.test.ts",
   "src/components/chat/live-stream/useWebRtcLiveStreamInteractions.ts",
   "src/config/api-auth-storage.ts",
-  "src/pages/RemoteWorkspacePage.tsx"
+  "src/pages/RemoteAppPage.tsx"
 ]

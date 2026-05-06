@@ -188,8 +188,10 @@ async function getDeviceEntry(): Promise<StoredEncryptionEntry | null> {
  * Check for injected encryption keys from mobile app WebView.
  */
 interface InjectedEncryptionKeys {
-  aesKeyBase64: string;
+  aesKeyBase64?: string;
+  privateKeyBase64?: string;
   publicKeyBase64?: string;
+  serverPublicKeyBase64?: string;
 }
 
 function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
@@ -197,7 +199,7 @@ function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
     return null;
   }
   const injected = (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-  if (injected && typeof injected === 'object' && typeof injected.aesKeyBase64 === 'string') {
+  if (injected && typeof injected === 'object') {
     return injected as InjectedEncryptionKeys;
   }
   return null;
@@ -216,16 +218,68 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
   const injectedKeys = getInjectedEncryptionKeys();
   if (injectedKeys) {
     try {
-      const keyBuffer = base64ToArrayBuffer(injectedKeys.aesKeyBase64);
-      const aesKey = await crypto.subtle.importKey('raw', keyBuffer, { name: 'AES-GCM' }, false, [
-        'encrypt',
-        'decrypt',
-      ]);
-      cachedDeviceKey = aesKey;
-      console.log('[requestEncryption] Using injected AES key from mobile app');
-      return aesKey;
+      if (typeof injectedKeys.aesKeyBase64 === 'string' && injectedKeys.aesKeyBase64.length > 0) {
+        const keyBuffer = base64ToArrayBuffer(injectedKeys.aesKeyBase64);
+        const aesKey = await crypto.subtle.importKey('raw', keyBuffer, { name: 'AES-GCM' }, false, [
+          'encrypt',
+          'decrypt',
+        ]);
+        cachedDeviceKey = aesKey;
+        console.log('[requestEncryption] Using injected AES key from mobile app');
+        return aesKey;
+      }
+
+      if (
+        typeof injectedKeys.privateKeyBase64 === 'string' &&
+        injectedKeys.privateKeyBase64.length > 0 &&
+        typeof injectedKeys.serverPublicKeyBase64 === 'string' &&
+        injectedKeys.serverPublicKeyBase64.length > 0
+      ) {
+        const clientPrivateKey = await crypto.subtle.importKey(
+          'pkcs8',
+          base64ToArrayBuffer(injectedKeys.privateKeyBase64),
+          {
+            name: 'ECDH',
+            namedCurve: 'P-256',
+          },
+          false,
+          ['deriveKey', 'deriveBits']
+        );
+        const serverPublicKey = await crypto.subtle.importKey(
+          'spki',
+          base64ToArrayBuffer(injectedKeys.serverPublicKeyBase64),
+          {
+            name: 'ECDH',
+            namedCurve: 'P-256',
+          },
+          false,
+          []
+        );
+        const sharedSecret = await crypto.subtle.deriveBits(
+          {
+            name: 'ECDH',
+            public: serverPublicKey,
+          },
+          clientPrivateKey,
+          256
+        );
+        const hashedSecret = await crypto.subtle.digest('SHA-256', sharedSecret);
+        const aesKey = await crypto.subtle.importKey(
+          'raw',
+          hashedSecret,
+          { name: 'AES-GCM' },
+          false,
+          ['encrypt', 'decrypt']
+        );
+        cachedDeviceKey = aesKey;
+        console.log('[requestEncryption] Derived AES key from injected mobile ECDH material');
+        return aesKey;
+      }
     } catch (error) {
-      console.warn('[requestEncryption] Failed to import injected AES key:', error);
+      console.warn(
+        '[requestEncryption] Failed to import injected mobile encryption material:',
+        error
+      );
       // Fall through to IndexedDB lookup
     }
   }
