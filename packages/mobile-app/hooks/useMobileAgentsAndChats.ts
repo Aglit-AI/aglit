@@ -67,10 +67,9 @@ export function useMobileAgentsAndChats(props: any) {
 
     try {
       const fetchAgentsWithDevice = async (deviceIdOverride?: string | null) => {
-        const agentsUrl = appendRemoteAccessDeviceId(
-          publicApiClient.resolveUrl('/users/me/agents', {}),
-          deviceIdOverride ?? null
-        );
+        const agentsUrl = publicApiClient.resolveUrl('/users/me/agents', {
+          ...(deviceIdOverride ? { remoteDeviceId: deviceIdOverride } : {}),
+        });
         return await fetchWithRetry(
           agentsUrl,
           () => ({
@@ -93,24 +92,31 @@ export function useMobileAgentsAndChats(props: any) {
       };
 
       const initialDeviceId = activeRemoteDeviceIdRef.current;
-      let response = await fetchAgentsWithDevice(initialDeviceId);
+      const preferredInitialDeviceId = initialDeviceId ?? selectFallbackRemoteDeviceId(null);
+      if (preferredInitialDeviceId && preferredInitialDeviceId !== initialDeviceId) {
+        applyRemoteSessionForDevice(preferredInitialDeviceId, { reloadWebView: false });
+      }
+
+      let attemptedDeviceId = preferredInitialDeviceId ?? initialDeviceId;
+      let response = await fetchAgentsWithDevice(attemptedDeviceId);
       let errorBody: any = null;
-      const allowFallbackDeviceSelection = !initialDeviceId;
+      const allowFallbackDeviceSelection = !attemptedDeviceId;
 
       if (!response.ok) {
         errorBody = await response.json().catch(() => null);
         if (allowFallbackDeviceSelection && (response.status === 400 || response.status >= 500)) {
           const fallbackDeviceId = selectFallbackRemoteDeviceId(
-            initialDeviceId,
+            attemptedDeviceId,
             errorBody?.availableDevices
           );
-          if (fallbackDeviceId && fallbackDeviceId !== initialDeviceId) {
+          if (fallbackDeviceId && fallbackDeviceId !== attemptedDeviceId) {
             console.warn('[loadAgents] Switching active device after failure', {
               status: response.status,
-              from: initialDeviceId,
+              from: attemptedDeviceId,
               to: fallbackDeviceId,
             });
             applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
+            attemptedDeviceId = fallbackDeviceId;
             response = await fetchAgentsWithDevice(fallbackDeviceId);
             if (!response.ok) {
               errorBody = await response.json().catch(() => null);
@@ -312,13 +318,11 @@ export function useMobileAgentsAndChats(props: any) {
 
       try {
         const fetchChatsWithDevice = async (deviceIdOverride?: string | null) => {
-          const chatsUrl = appendRemoteAccessDeviceId(
-            publicApiClient.resolveUrl('/users/me/chats', {
-              limit: requestLimit,
-              offset: requestOffset,
-            }),
-            deviceIdOverride ?? null
-          );
+          const chatsUrl = publicApiClient.resolveUrl('/users/me/chats', {
+            limit: requestLimit,
+            offset: requestOffset,
+            ...(deviceIdOverride ? { remoteDeviceId: deviceIdOverride } : {}),
+          });
           return await fetchWithRetry(
             chatsUrl,
             () => ({
@@ -349,11 +353,11 @@ export function useMobileAgentsAndChats(props: any) {
         };
 
         const initialDeviceId = activeRemoteDeviceIdRef.current;
-        const preferredInitialDeviceId =
-          initialDeviceId &&
-          !hasStoredRemoteSessionForDevice(remoteSessionByDeviceRef.current, initialDeviceId)
+        const preferredInitialDeviceId = initialDeviceId
+          ? !hasStoredRemoteSessionForDevice(remoteSessionByDeviceRef.current, initialDeviceId)
             ? selectFallbackRemoteDeviceId(initialDeviceId)
-            : initialDeviceId;
+            : initialDeviceId
+          : selectFallbackRemoteDeviceId(null);
         if (preferredInitialDeviceId && preferredInitialDeviceId !== initialDeviceId) {
           applyRemoteSessionForDevice(preferredInitialDeviceId, { reloadWebView: false });
         }

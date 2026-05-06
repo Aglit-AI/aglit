@@ -1,3 +1,10 @@
+import {
+  appendQueryParamIfMissing,
+  buildRemoteSessionHeaders,
+  isRemoteSessionSetupRequiredError as isRemoteSessionSetupRequiredErrorShared,
+  withRemoteSessionDecryption,
+  withRemoteSessionEncryption,
+} from '@aglit-ai/public-api-client';
 import { APP_CHAT_BASE_URL } from '../config';
 import { getWebSpoofToken } from '../lib/spoofing';
 import { getSigningHeaders } from './requestSigning';
@@ -11,23 +18,12 @@ import {
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDeviceId';
-const REMOTE_SESSION_SETUP_REASONS = new Set([
-  'challenge_required',
-  'signing_key_missing',
-  'signature_required',
-  'invalid_session',
-  'missing_session',
-  'no_encryption_key',
-  'encryption_required',
-]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
-const hasHeader = (headers: Record<string, string>, name: string): boolean => {
-  const target = name.toLowerCase();
-  return Object.keys(headers).some(headerName => headerName.toLowerCase() === target);
-};
+export const isRemoteSessionSetupRequiredError = (error: unknown): boolean =>
+  isRemoteSessionSetupRequiredErrorShared(error);
 
 export const getRemoteSessionId = (): string | null => {
   if (typeof window === 'undefined') {
@@ -168,49 +164,6 @@ export const clearPinnedRemoteDeviceId = (): void => {
   (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = undefined;
 };
 
-const appendDeviceIdToPath = (path: string, deviceId: string | null): string => {
-  if (!deviceId || !path) {
-    return path;
-  }
-  if (!path.startsWith('/remote-access/')) {
-    return path;
-  }
-  if (path.includes('deviceId=')) {
-    return path;
-  }
-  const separator = path.includes('?') ? '&' : '?';
-  return `${path}${separator}deviceId=${encodeURIComponent(deviceId)}`;
-};
-
-const buildRemoteSessionError = (
-  message: string,
-  status: number,
-  code: string
-): Error & { status: number; code: string; body?: { reason: string } } => {
-  const error = new Error(message) as Error & {
-    status: number;
-    code: string;
-    body?: { reason: string };
-  };
-  error.status = status;
-  error.code = code;
-  error.body = { reason: code };
-  return error;
-};
-
-export const isRemoteSessionSetupRequiredError = (error: unknown): boolean => {
-  const reason =
-    (error as any)?.code ||
-    (error as any)?.body?.reason ||
-    (error as any)?.body?.error ||
-    (error as any)?.body?.message;
-  if (typeof reason === 'string' && REMOTE_SESSION_SETUP_REASONS.has(reason)) {
-    return true;
-  }
-  const status = (error as any)?.status;
-  return status === 401;
-};
-
 type RemoteSessionRequestOptions<TBody> = {
   method?: string;
   body?: TBody;
@@ -223,21 +176,8 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
   options: RemoteSessionRequestOptions<TBody> = {}
 ): Promise<TResponse> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = {
-    ...(options.headers || {}),
-  };
   const remoteSessionToken = getRemoteSessionToken();
   const spoofToken = getWebSpoofToken();
-
-  if (remoteSessionToken && !hasHeader(headers, 'x-aglit-remote-session')) {
-    headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-  }
-  if (spoofToken && !hasHeader(headers, 'authorization')) {
-    headers.Authorization = `Bearer ${spoofToken}`;
-    if (!hasHeader(headers, 'x-aglit-authorization')) {
-      headers['X-Aglit-Authorization'] = `Bearer ${spoofToken}`;
-    }
-  }
 
   const isMutating =
     method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && method !== 'TRACE';
@@ -247,54 +187,39 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
 
   // Try to encrypt payload if we have one - encryptPayload uses the device key
   if (payloadToSend !== undefined) {
-    try {
-      payloadToSend = await encryptPayload(payloadToSend);
-    } catch (error) {
-      // Encryption is required for remote sessions - trigger re-auth if it fails
-      // Don't clear the session here - let the handler decide whether to clear or attempt repair
-      console.warn('[RemoteSession] Encryption failed, triggering re-auth:', error);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('remoteSessionAuthRequired', {
-            detail: { source: 'remote-session-api', reason: 'no_encryption_key' },
-          })
-        );
-      }
-      throw buildRemoteSessionError(
-        'Encryption key missing for this device. Complete 2FA to continue.',
-        401,
-        'no_encryption_key'
-      );
-    }
-  }
-
-  if (
-    payloadToSend &&
-    typeof payloadToSend === 'object' &&
-    (payloadToSend as Partial<EncryptedPayloadEnvelope>)._aglitEncrypted === true
-  ) {
-    headers['X-Aglit-Encrypted'] = '1';
+    payloadToSend = await withRemoteSessionEncryption({
+      payload: payloadToSend,
+      encrypt: encryptPayload,
+      source: 'remote-session-api',
+    });
   }
 
   // Always try to add signing headers (one key per device)
   const signingTarget =
     payloadToSend !== undefined ? payloadToSend : canonicalBody !== undefined ? canonicalBody : {};
   const signingHeaders = await getSigningHeaders(signingTarget ?? {});
-  if (signingHeaders) {
-    headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-    headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-  }
+  const headers = buildRemoteSessionHeaders({
+    headers: {
+      ...(options.headers || {}),
+    },
+    remoteSessionToken,
+    bearerToken: spoofToken,
+    signingHeaders,
+    payload: payloadToSend,
+  });
 
   let body: string | undefined;
   if (payloadToSend !== undefined && method !== 'GET' && method !== 'HEAD') {
-    if (!hasHeader(headers, 'content-type')) {
+    if (!Object.keys(headers).some(headerName => headerName.toLowerCase() === 'content-type')) {
       headers['Content-Type'] = 'application/json';
     }
     body = JSON.stringify(payloadToSend);
   }
 
   const pinnedDeviceId = getPinnedRemoteDeviceId();
-  const resolvedPath = appendDeviceIdToPath(path, pinnedDeviceId);
+  const resolvedPath = appendQueryParamIfMissing(path, 'deviceId', pinnedDeviceId, {
+    pathPrefix: '/remote-access/',
+  });
 
   const response = await fetch(`${APP_CHAT_BASE_URL}${resolvedPath}`, {
     method,
@@ -327,26 +252,11 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
         if (!isEncryptedEnvelope(jsonPayload)) {
           throw new Error('Encrypted response payload was malformed');
         }
-        try {
-          // Device-based encryption
-          parsedBody = await decryptPayload(jsonPayload as EncryptedPayloadEnvelope);
-        } catch (error) {
-          // Don't clear the session here - let the handler decide whether to clear or attempt repair
-          console.warn('[RemoteSession] Failed to decrypt response payload:', error);
-          // Dispatch event to trigger re-auth flow
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(
-              new CustomEvent('remoteSessionAuthRequired', {
-                detail: { source: 'remote-session-api', reason: 'no_encryption_key' },
-              })
-            );
-          }
-          throw buildRemoteSessionError(
-            'Encryption key missing for this device. Complete 2FA to continue.',
-            401,
-            'no_encryption_key'
-          );
-        }
+        parsedBody = await withRemoteSessionDecryption({
+          payload: jsonPayload as EncryptedPayloadEnvelope,
+          decrypt: decryptPayload,
+          source: 'remote-session-api',
+        });
       } else {
         parsedBody = jsonPayload;
       }

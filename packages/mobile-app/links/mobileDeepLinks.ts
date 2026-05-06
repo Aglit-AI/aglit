@@ -25,6 +25,11 @@ export type DeepLinkTarget =
       mode: ChatModeParam | null;
     }
   | {
+      type: 'remote-surface';
+      deviceId: string;
+      surface: 'computer' | 'terminal';
+    }
+  | {
       type: 'start';
       agentId?: string | null;
       mode: ChatModeParam;
@@ -74,6 +79,21 @@ export function parseDeepLink(url: string): DeepLinkTarget {
     }
 
     if (host !== 'session' || pathParts.length < 2) {
+      if (host === 'remote' && pathParts.length >= 2) {
+        const surface = pathParts[0];
+        const deviceId = pathParts.slice(1).join('/');
+        if (
+          (surface === 'computer' || surface === 'terminal') &&
+          typeof deviceId === 'string' &&
+          deviceId.trim().length > 0
+        ) {
+          return {
+            type: 'remote-surface',
+            surface,
+            deviceId,
+          };
+        }
+      }
       return null;
     }
 

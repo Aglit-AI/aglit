@@ -1,7 +1,11 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-import { createPublicApiClient } from '@aglit-ai/public-api-client';
+import {
+  createPublicApiClient,
+  type PublicApiCreateUserWithOAuthResponse,
+  type PublicApiSpoofTokenResponse,
+} from '@aglit-ai/public-api-client';
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
 import productAppUsageScreenshot from '../assets/product-app-usage.png';
@@ -1107,8 +1111,7 @@ function MarketingHomePage() {
     }
 
     try {
-      const response = await fetch('/api/users/me/session-transfer', {
-        method: 'GET',
+      const response = await webPublicApiClient.request('/users/me/session-transfer', {}, {
         credentials: 'include',
       });
       if (!response.ok) {
@@ -1323,14 +1326,17 @@ function MarketingHomePage() {
 
           // Call create-with-oauth with Apple provider
           const redirectUri = getAppleOAuthRedirectUri();
-          const data = await webPublicApiClient.invoke('/users/create-with-oauth', {
-            provider: 'apple',
-            identityToken: appleIdToken,
-            authorizationCode: appleCode || undefined,
-            redirectUri,
-            firstName: appleFirstName || undefined,
-            lastName: appleLastName || undefined,
-          });
+          const data: PublicApiCreateUserWithOAuthResponse = await webPublicApiClient.invoke(
+            '/users/create-with-oauth',
+            {
+              provider: 'apple',
+              identityToken: appleIdToken,
+              authorizationCode: appleCode || undefined,
+              redirectUri,
+              firstName: appleFirstName || undefined,
+              lastName: appleLastName || undefined,
+            }
+          );
           if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
             alert(data.seatWarning);
           }
@@ -1430,12 +1436,15 @@ function MarketingHomePage() {
             return;
           }
 
-          const data = await webPublicApiClient.invoke('/users/create-with-oauth', {
-            provider: 'x',
-            oauthToken,
-            oauthVerifier,
-            oauthTokenSecret,
-          });
+          const data: PublicApiCreateUserWithOAuthResponse = await webPublicApiClient.invoke(
+            '/users/create-with-oauth',
+            {
+              provider: 'x',
+              oauthToken,
+              oauthVerifier,
+              oauthTokenSecret,
+            }
+          );
           if (typeof data.seatWarning === 'string' && data.seatWarning.trim().length > 0) {
             alert(data.seatWarning);
           }
@@ -1518,7 +1527,7 @@ function MarketingHomePage() {
           }
 
           const redirectUri = getOAuthRedirectUri();
-          const data = isFacebookWebFlow
+          const data: PublicApiCreateUserWithOAuthResponse = isFacebookWebFlow
             ? await webPublicApiClient.invoke('/users/create-with-oauth', {
                 provider: 'facebook',
                 authorizationCode: code,
@@ -1977,9 +1986,12 @@ function MarketingHomePage() {
     setSpoofBusy(true);
     setSpoofError(null);
     try {
-      const payload = await actorPublicApiClient.invoke('/spoof/current', {
-        targetEmail: normalizedEmail,
-      });
+      const payload: PublicApiSpoofTokenResponse = await actorPublicApiClient.invoke(
+        '/spoof/current',
+        {
+          targetEmail: normalizedEmail,
+        }
+      );
       if (!payload.success || !payload.spoofToken || !payload.subject?.email) {
         throw new Error(payload.error || payload.message || 'Failed to start spoofing');
       }

@@ -440,11 +440,14 @@ export function useAnywhereAccessVerification(props: any) {
                 (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
               ).trim()
             : '';
+      const preferredTargetDeviceId = pickPreferredRemoteDeviceId(
+        challengeDeviceId || twoFactorTargetDeviceIdRef.current || null
+      );
       const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
-        ? (twoFactorTargetDeviceIdRef.current ??
+        ? (preferredTargetDeviceId ??
+          twoFactorTargetDeviceIdRef.current ??
           pinnedRemoteDeviceIdRef.current ??
-          activeRemoteDeviceIdRef.current ??
-          pickPreferredRemoteDeviceId(null))
+          activeRemoteDeviceIdRef.current)
         : (twoFactorTargetDeviceIdRef.current ??
           pinnedRemoteDeviceIdRef.current ??
           activeRemoteDeviceIdRef.current);
@@ -942,11 +945,14 @@ export function useAnywhereAccessVerification(props: any) {
                 (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
               ).trim()
             : '';
+      const preferredTargetDeviceId = pickPreferredRemoteDeviceId(
+        challengeDeviceId || twoFactorTargetDeviceIdRef.current || null
+      );
       const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
-        ? (twoFactorTargetDeviceIdRef.current ??
+        ? (preferredTargetDeviceId ??
+          twoFactorTargetDeviceIdRef.current ??
           pinnedRemoteDeviceIdRef.current ??
-          activeRemoteDeviceIdRef.current ??
-          pickPreferredRemoteDeviceId(null))
+          activeRemoteDeviceIdRef.current)
         : (twoFactorTargetDeviceIdRef.current ??
           pinnedRemoteDeviceIdRef.current ??
           activeRemoteDeviceIdRef.current);
@@ -1269,10 +1275,10 @@ export function useAnywhereAccessVerification(props: any) {
 
   const handleDialogBootstrapKeys = useCallback(async () => {
     const targetDeviceId =
+      pickPreferredRemoteDeviceId(twoFactorTargetDeviceIdRef.current ?? null) ??
       twoFactorTargetDeviceIdRef.current ??
       pinnedRemoteDeviceIdRef.current ??
-      activeRemoteDeviceIdRef.current ??
-      pickPreferredRemoteDeviceId(null);
+      activeRemoteDeviceIdRef.current;
     return bootstrapRemoteSessionKeys(targetDeviceId ?? null, 'dialog-bootstrap');
   }, [
     activeRemoteDeviceIdRef,

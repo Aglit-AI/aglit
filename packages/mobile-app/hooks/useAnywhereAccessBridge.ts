@@ -61,6 +61,7 @@ export function useAnywhereAccessBridge(props: any) {
     setNotificationsEnabled,
     suppressAutoTwoFactorDialogRef,
     hasOpenChatTarget,
+    setLatestWebViewLog,
   } = props;
 
   const runtime = {
@@ -132,6 +133,7 @@ export function useAnywhereAccessBridge(props: any) {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
+    setLatestWebViewLog,
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     runtime,

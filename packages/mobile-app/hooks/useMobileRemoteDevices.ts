@@ -1,14 +1,50 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as SecureStore from 'expo-secure-store';
+import type { PublicApiDeviceListResponse, RemoteDesktopDevice as PublicApiRemoteDesktopDevice } from '@aglit-ai/public-api-client';
 
 import {
   hasStoredRemoteSessionForDevice,
   pickPreferredRemoteDesktopDeviceId,
   type RemoteDesktopDevice,
+  type RemoteSessionRecord,
 } from '../remote-access/deviceSessionSelection';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 const LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY = 'aglit_last_known_remote_devices';
+
+const normalizeDeviceName = (deviceName: string | null | undefined, deviceId: string): string => {
+  const normalizedName = typeof deviceName === 'string' ? deviceName.trim() : '';
+  if (normalizedName.length > 0 && normalizedName !== deviceId) {
+    return normalizedName;
+  }
+  return 'Computer';
+};
+
+const normalizeRemoteDesktopDevice = (
+  device: PublicApiRemoteDesktopDevice | RemoteDesktopDevice | null | undefined
+): RemoteDesktopDevice | null => {
+  const deviceId = typeof device?.deviceId === 'string' ? device.deviceId.trim() : '';
+  if (!deviceId) {
+    return null;
+  }
+
+  return {
+    deviceId,
+    deviceName: normalizeDeviceName(device?.deviceName, deviceId),
+    enabled: device?.enabled !== false,
+    shared: device?.shared === true,
+    registeredAt: typeof device?.registeredAt === 'string' ? device.registeredAt : undefined,
+    lastSeen: typeof device?.lastSeen === 'string' ? device.lastSeen : undefined,
+    lastUpdated: typeof device?.lastUpdated === 'string' ? device.lastUpdated : undefined,
+  };
+};
+
+const normalizeRemoteDesktopDevices = (
+  devices: Array<PublicApiRemoteDesktopDevice | RemoteDesktopDevice | null | undefined>
+): RemoteDesktopDevice[] =>
+  devices
+    .map(normalizeRemoteDesktopDevice)
+    .filter((device): device is RemoteDesktopDevice => Boolean(device));
 
 export function useMobileRemoteDevices(props: any) {
   const {
@@ -29,7 +65,16 @@ export function useMobileRemoteDevices(props: any) {
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
-  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
+  const publicApiClient = useMemo(
+    () =>
+      createMobilePublicApiClient(apiBaseUrl, {
+        resolveHeaders: () => ({
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
+        }),
+      }),
+    [apiBaseUrl, buildAuthHeaders]
+  );
   const loadStoredRemoteDevices = useCallback(async (): Promise<RemoteDesktopDevice[]> => {
     try {
       const stored = await SecureStore.getItemAsync(LAST_KNOWN_REMOTE_DEVICES_STORAGE_KEY);
@@ -37,7 +82,9 @@ export function useMobileRemoteDevices(props: any) {
         return [];
       }
       const parsed = JSON.parse(stored);
-      return Array.isArray(parsed) ? (parsed as RemoteDesktopDevice[]) : [];
+      return Array.isArray(parsed)
+        ? normalizeRemoteDesktopDevices(parsed as Array<PublicApiRemoteDesktopDevice | RemoteDesktopDevice>)
+        : [];
     } catch {
       return [];
     }
@@ -51,12 +98,7 @@ export function useMobileRemoteDevices(props: any) {
     setRemoteDevicesLoading(true);
     setRemoteDevicesError(null);
     try {
-      const response = await publicApiClient.request('/users/me/devices', {}, {
-        headers: {
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        },
-      });
+      const response = await publicApiClient.request('/users/me/devices', {}, {});
 
       if (!response.ok) {
         const errorPayload = await response.json().catch(() => null);
@@ -67,11 +109,12 @@ export function useMobileRemoteDevices(props: any) {
       }
 
       const payload = await response.json().catch(() => null);
-      const fetchedDevices = Array.isArray(payload?.devices)
-        ? (payload.devices as RemoteDesktopDevice[])
+      const fetchedDevices = Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)
+        ? normalizeRemoteDesktopDevices((payload as PublicApiDeviceListResponse).devices)
         : [];
       const storedDevices = await loadStoredRemoteDevices();
       const devices = fetchedDevices.length > 0 ? fetchedDevices : storedDevices;
+      const availableDeviceIds = new Set(devices.map(device => device.deviceId));
       setRemoteDevices(devices);
       if (fetchedDevices.length > 0) {
         void SecureStore.setItemAsync(
@@ -80,30 +123,45 @@ export function useMobileRemoteDevices(props: any) {
         ).catch(() => {});
       }
 
+      const prunedSessionMap: Record<string, RemoteSessionRecord> = Object.fromEntries(
+        Object.entries(remoteSessionByDeviceRef.current).filter(([deviceId]) =>
+          availableDeviceIds.has(deviceId)
+        )
+      ) as Record<string, RemoteSessionRecord>;
+      if (
+        Object.keys(prunedSessionMap).length !== Object.keys(remoteSessionByDeviceRef.current).length
+      ) {
+        persistRemoteSessionMap(prunedSessionMap);
+      }
+
       const existingActive = activeRemoteDeviceIdRef.current;
       const pinnedDeviceId = pinnedRemoteDeviceIdRef.current;
+      if (pinnedDeviceId && !availableDeviceIds.has(pinnedDeviceId)) {
+        pinnedRemoteDeviceIdRef.current = null;
+      }
+      const effectivePinnedDeviceId = pinnedRemoteDeviceIdRef.current;
       const hasExistingActive = existingActive
         ? devices.some(device => device.deviceId === existingActive)
         : false;
-      const hasPinnedDevice = pinnedDeviceId
-        ? devices.some(device => device.deviceId === pinnedDeviceId)
+      const hasPinnedDevice = effectivePinnedDeviceId
+        ? devices.some(device => device.deviceId === effectivePinnedDeviceId)
         : false;
       const existingActiveHasSession = hasStoredRemoteSessionForDevice(
-        remoteSessionByDeviceRef.current,
+        prunedSessionMap,
         existingActive
       );
       const preferredDeviceId = pickPreferredRemoteDesktopDeviceId(
         devices,
-        remoteSessionByDeviceRef.current,
-        pinnedDeviceId ?? null
+        prunedSessionMap,
+        effectivePinnedDeviceId ?? null
       );
       const preferredDeviceHasSession = hasStoredRemoteSessionForDevice(
-        remoteSessionByDeviceRef.current,
+        prunedSessionMap,
         preferredDeviceId
       );
       const firstAvailableDeviceId = devices[0]?.deviceId ?? null;
       const nextActiveDeviceId = hasPinnedDevice
-        ? pinnedDeviceId
+        ? effectivePinnedDeviceId
         : (preferredDeviceId ??
             (hasExistingActive && (existingActiveHasSession || !preferredDeviceHasSession)
               ? existingActive
@@ -111,7 +169,7 @@ export function useMobileRemoteDevices(props: any) {
 
       const legacySessionForNextActiveDevice =
         nextActiveDeviceId &&
-        !remoteSessionByDeviceRef.current[nextActiveDeviceId] &&
+        !prunedSessionMap[nextActiveDeviceId] &&
         remoteSessionTokenRef.current &&
         remoteSessionIdRef.current
           ? {
@@ -125,26 +183,29 @@ export function useMobileRemoteDevices(props: any) {
 
       if (nextActiveDeviceId && legacySessionForNextActiveDevice) {
         persistRemoteSessionMap({
-          ...remoteSessionByDeviceRef.current,
+          ...prunedSessionMap,
           [nextActiveDeviceId]: legacySessionForNextActiveDevice,
         });
       }
 
-      if (nextActiveDeviceId && nextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
+      if (nextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
         applyRemoteSessionForDevice(nextActiveDeviceId, { reloadWebView: false });
       }
 
       if (
         nextActiveDeviceId &&
-        !remoteSessionByDeviceRef.current[nextActiveDeviceId] &&
+        !prunedSessionMap[nextActiveDeviceId] &&
         remoteSessionTokenRef.current &&
         remoteSessionIdRef.current
       ) {
         const nextMap = {
-          ...remoteSessionByDeviceRef.current,
+          ...prunedSessionMap,
           [nextActiveDeviceId]: {
             sessionId: remoteSessionIdRef.current,
             sessionToken: remoteSessionTokenRef.current,
+            ...(encryptionKeysRef.current?.serverPublicKeyBase64
+              ? { serverPublicKey: encryptionKeysRef.current.serverPublicKeyBase64 }
+              : {}),
           },
         };
         persistRemoteSessionMap(nextMap);

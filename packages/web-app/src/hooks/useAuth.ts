@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
 import { clearAglitCookies } from '../utils/fetchWithAuth';
 import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
@@ -265,7 +266,7 @@ export function useAuth(): UseAuthResult {
 
   const checkAuth = useCallback(async () => {
     try {
-      const data = await webPublicApiClient.invoke('/users/me', {});
+      const data = (await webPublicApiClient.invoke('/users/me', {})) as PublicApiUserResponse;
       if (data.user) {
         setUser(data.user);
         setAnalyticsUserIdentity(data.user.id);

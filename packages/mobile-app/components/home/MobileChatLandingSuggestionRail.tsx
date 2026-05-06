@@ -23,6 +23,10 @@ import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-au
 import { LinearGradient } from 'expo-linear-gradient';
 import { ChevronRight, Music4, Newspaper, Pause, Play, Sparkles } from 'lucide-react-native';
 
+import {
+  buildProtectedAssetAudioSource,
+  buildProtectedAssetImageSource,
+} from '../../lib/mobilePreviewHelpers';
 import { useMobileTaskRunnerStore } from '../../stores/mobile-task-runner-store';
 import {
   type MobileChatLandingMusicPreview,
@@ -35,41 +39,18 @@ const CARD_HEIGHT = 60;
 const TALL_CARD_WIDTH = 224;
 const TALL_CARD_HEIGHT = 88;
 const CARD_GAP = 10;
-const PROTECTED_ASSET_PATH_REGEX = /\/remote-access\/user\/api\/session-assets\//i;
 
 const buildImageSource = (
   uri?: string | null,
   imageRequestHeaders?: Record<string, string>
-): ImageSourcePropType | undefined => {
-  if (typeof uri !== 'string') {
-    return undefined;
-  }
-  const trimmed = uri.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  if (imageRequestHeaders && PROTECTED_ASSET_PATH_REGEX.test(trimmed)) {
-    return { uri: trimmed, headers: imageRequestHeaders };
-  }
-  return { uri: trimmed };
-};
+): ImageSourcePropType | undefined =>
+  buildProtectedAssetImageSource(uri, imageRequestHeaders);
 
 const buildAudioSource = (
   uri?: string | null,
   requestHeaders?: Record<string, string>
-): string | { uri: string; headers: Record<string, string> } | null => {
-  if (typeof uri !== 'string') {
-    return null;
-  }
-  const trimmed = uri.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (requestHeaders && PROTECTED_ASSET_PATH_REGEX.test(trimmed)) {
-    return { uri: trimmed, headers: requestHeaders };
-  }
-  return trimmed;
-};
+): string | { uri: string; headers: Record<string, string> } | null =>
+  buildProtectedAssetAudioSource(uri, requestHeaders);
 
 const formatTime = (seconds: number): string => {
   const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;

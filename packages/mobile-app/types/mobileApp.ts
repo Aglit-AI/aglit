@@ -135,10 +135,6 @@ export type ConversationSummary = components['schemas']['RemoteConversationSumma
     recentPreviewLatestKind?: string;
     recentPreviewLatestIsReasoning?: boolean;
     remoteAuth?: {
-      authMode?: 'api_key' | 'email' | 'user';
-      apiKeyId?: string;
-      apiKeyName?: string;
-      apiKeyHint?: string;
       userEmail?: string;
     };
     [key: string]: unknown;
@@ -158,6 +154,7 @@ export type ActiveChatTarget = {
   deviceId?: string | null;
   platform?: 'mac' | 'win' | 'linux' | null;
   urlPath?: string | null;
+  reloadNonce?: string | null;
 };
 
 export type RecentConversationPreviewParts = {

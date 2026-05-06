@@ -74,8 +74,12 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
         scheduleWebViewReload();
         return;
       }
+      // iOS WebView network failures use NSURLErrorDomain negative codes rather than HTTP status
+      // codes. These are commonly hit during local remote-surface server restarts and should
+      // trigger the same self-healing reload path.
       const transientStatuses = new Set([
-        0, 408, 425, 429, 500, 502, 503, 504, 522, 523, 524, 525, 530,
+        -1001, -1003, -1004, -1005, -1009, 0, 408, 425, 429, 500, 502, 503, 504, 522, 523, 524,
+        525, 530,
       ]);
       if (transientStatuses.has(statusCode)) {
         scheduleWebViewReload();

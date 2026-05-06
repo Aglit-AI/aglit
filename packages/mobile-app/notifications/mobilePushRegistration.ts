@@ -29,18 +29,20 @@ const logPushDiagnostic = async (
 ): Promise<void> => {
   try {
     const publicApiClient = createMobilePublicApiClient(context.apiBaseUrl);
-    await fetch(publicApiClient.resolveUrl('/users/me/push/diagnostic', {}), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    await publicApiClient.invoke(
+      '/users/me/push/diagnostic',
+      {
         stage,
         ...data,
         platform: Platform.OS,
         osVersion: Platform.Version?.toString() ?? 'unknown',
         appVersion: context.appVersion,
         timestamp: Date.now(),
-      }),
-    });
+      },
+      {
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
   } catch {
     // Intentionally noop; diagnostics should never block the flow.
   }
@@ -136,14 +138,9 @@ export async function registerDeviceWithBackend(
     const deviceLabel =
       registration.platform === 'android' ? 'Android - Aglit Mobile' : 'iPhone - Aglit Mobile';
 
-    const response = await fetch(publicApiClient.resolveUrl('/users/me/push/devices', {}), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-cloudflare-oauth-email': userEmail,
-        Authorization: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
+    await publicApiClient.invoke(
+      '/users/me/push/devices',
+      {
         pushToken: registration.token,
         platform: registration.platform,
         service: registration.service,
@@ -151,17 +148,15 @@ export async function registerDeviceWithBackend(
         encryptionPublicKey: encryptionPublicKey ?? undefined,
         appVersion,
         osVersion: Platform.Version?.toString() ?? 'unknown',
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('[PushNotifications] Registration failed:', response.status, errorText);
-      return false;
-    }
-
-    const result = await response.json();
-    void result;
+      },
+      {
+        headers: {
+          'Content-Type': 'application/json',
+          'x-cloudflare-oauth-email': userEmail,
+          Authorization: accessToken.startsWith('Bearer ') ? accessToken : `Bearer ${accessToken}`,
+        },
+      }
+    );
     return true;
   } catch (error) {
     console.error('[PushNotifications] Failed to register device:', error);

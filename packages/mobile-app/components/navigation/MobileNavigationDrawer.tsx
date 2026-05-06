@@ -40,7 +40,7 @@ const getRemoteAuthInitiatorLabel = (
   if (!remoteAuth) {
     return null;
   }
-  return pickRemoteAuthValue(remoteAuth.userEmail) ?? pickRemoteAuthValue(remoteAuth.apiKeyId);
+  return pickRemoteAuthValue(remoteAuth.userEmail);
 };
 
 export function MobileNavigationDrawer(props: any) {

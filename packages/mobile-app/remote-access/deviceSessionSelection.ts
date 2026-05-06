@@ -23,7 +23,12 @@ export const hasStoredRemoteSessionForDevice = (
     return false;
   }
   const record = sessionMap[normalizedDeviceId];
-  return Boolean(record?.sessionId && record?.sessionToken);
+  return Boolean(
+    record?.sessionId &&
+      record?.sessionToken &&
+      typeof record.serverPublicKey === 'string' &&
+      record.serverPublicKey.trim().length > 0
+  );
 };
 
 export const pickPreferredRemoteDesktopDeviceId = (
@@ -38,11 +43,6 @@ export const pickPreferredRemoteDesktopDeviceId = (
       return Boolean(deviceId) && device.enabled !== false && deviceId !== normalizedExcludeId;
     })
     .sort((left, right) => {
-      const leftShared = left.shared === true;
-      const rightShared = right.shared === true;
-      if (leftShared !== rightShared) {
-        return rightShared ? 1 : -1;
-      }
       const leftHasSession = hasStoredRemoteSessionForDevice(sessionMap, left.deviceId);
       const rightHasSession = hasStoredRemoteSessionForDevice(sessionMap, right.deviceId);
       if (leftHasSession !== rightHasSession) {

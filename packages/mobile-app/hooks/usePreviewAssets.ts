@@ -4,8 +4,8 @@ import { CHAT_HOST_URL } from '../config/mobileRuntimeConfig';
 import { arrayBufferToBase64, decryptPayload, isEncryptedEnvelope } from '../crypto';
 import {
   isProtectedSessionAssetUrl,
-  normalizeSessionAssetPathForMobile,
   resolveChatLandingSuggestionImageUrl,
+  resolveRemoteProtectedAssetUrl,
   resolveSessionAssetAgentIdFromUrl,
 } from '../lib/mobilePreviewHelpers';
 
@@ -50,8 +50,8 @@ export function usePreviewAssets(props: UsePreviewAssetsProps) {
       }
 
       try {
-        const parsed = new URL(normalized, CHAT_HOST_URL);
-        parsed.pathname = normalizeSessionAssetPathForMobile(parsed.pathname);
+        const resolvedUrl = resolveRemoteProtectedAssetUrl(normalized) ?? normalized;
+        const parsed = new URL(resolvedUrl, CHAT_HOST_URL);
 
         const nextSearchParams = new URLSearchParams();
         const agentId =

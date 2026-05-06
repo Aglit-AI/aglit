@@ -1,26 +1,26 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
-  extractPostLoginRedirectFromSearch,
-  hasOAuthCallbackParams,
-  normalizePostLoginRedirect,
+    extractPostLoginRedirectFromSearch,
+    hasOAuthCallbackParams,
+    normalizePostLoginRedirect,
 } from './postLoginRedirect';
 
 describe('postLoginRedirect', () => {
   it('accepts vanity and localhost redirect targets', () => {
     expect(
       normalizePostLoginRedirect(
-        'https://anthropic.aglit.ai/workspaces/aglref_workspace123?workspaceId=aglref_workspace123'
+        'https://anthropic.aglit.ai/workspaces/workspace123?workspaceId=workspace123'
       )
     ).toBe(
-      'https://anthropic.aglit.ai/workspaces/aglref_workspace123?workspaceId=aglref_workspace123'
+      'https://anthropic.aglit.ai/workspaces/workspace123?workspaceId=workspace123'
     );
 
     expect(
       normalizePostLoginRedirect(
-        'http://anthropic.localhost:8788/workspaces/aglref_workspace123?deviceId=device123'
+        'http://anthropic.localhost:8788/workspaces/workspace123?deviceId=device123'
       )
-    ).toBe('http://anthropic.localhost:8788/workspaces/aglref_workspace123?deviceId=device123');
+    ).toBe('http://anthropic.localhost:8788/workspaces/workspace123?deviceId=device123');
   });
 
   it('rejects external redirect targets', () => {

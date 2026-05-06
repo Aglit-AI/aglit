@@ -995,6 +995,121 @@ function loadEnvFile(envFileName, { override = false } = {}) {
   return true;
 }
 
+function readRawEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) {
+    return {};
+  }
+
+  const contents = fs.readFileSync(filePath, 'utf8');
+  const env = {};
+  contents.split(/\r?\n/).forEach(line => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      return;
+    }
+    const equalsIndex = trimmed.indexOf('=');
+    if (equalsIndex === -1) {
+      return;
+    }
+    const key = trimmed.slice(0, equalsIndex).trim();
+    if (!key) {
+      return;
+    }
+    env[key] = trimmed.slice(equalsIndex + 1).trim().replace(/^['"]|['"]$/g, '');
+  });
+  return env;
+}
+
+function replaceUrlPort(rawUrl, port) {
+  if (!rawUrl || !port) {
+    return rawUrl;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.port = String(port);
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
+  if (useProductionEnv) {
+    return;
+  }
+
+  const rootEnvPath = path.join(repoRoot, '.env.development');
+  const rootEnv = readRawEnvFile(rootEnvPath);
+  const desktopApiPort = rootEnv.SERVER_PORT || rootEnv.PORT || '49217';
+  const publicApiBaseUrl =
+    rootEnv.AGLIT_REMOTE_MANAGEMENT_URL?.trim() || 'http://localhost:8787/api';
+
+  let publicOrigin = 'http://localhost:8787';
+  try {
+    publicOrigin = new URL(publicApiBaseUrl).origin;
+  } catch {
+    // Keep the default dev public origin when the configured API URL is malformed.
+  }
+
+  let chatHostOrigin = publicOrigin;
+  try {
+    const parsedPublicOrigin = new URL(publicOrigin);
+    if (
+      (parsedPublicOrigin.hostname === 'localhost' || parsedPublicOrigin.hostname === '127.0.0.1') &&
+      parsedPublicOrigin.port === '8787'
+    ) {
+      parsedPublicOrigin.port = '8788';
+      chatHostOrigin = parsedPublicOrigin.origin;
+    }
+  } catch {
+    // Keep the public origin when the configured dev host is malformed.
+  }
+
+  const publicApiUrlKeys = [
+    'EXPO_PUBLIC_API_BASE_URL',
+    'EXPO_PUBLIC_API_BASE_URL_IOS',
+    'EXPO_PUBLIC_API_BASE_URL_ANDROID',
+    'EXPO_PUBLIC_API_BASE_URL_MACOS',
+    'EXPO_PUBLIC_API_BASE_URL_WINDOWS',
+  ];
+  const desktopApiUrlKeys = [
+    'EXPO_PUBLIC_DESKTOP_API_URL',
+    'EXPO_PUBLIC_DESKTOP_API_URL_IOS',
+    'EXPO_PUBLIC_DESKTOP_API_URL_ANDROID',
+    'EXPO_PUBLIC_DESKTOP_API_URL_MACOS',
+    'EXPO_PUBLIC_DESKTOP_API_URL_WINDOWS',
+  ];
+  const oauthRedirectKeys = [
+    'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI',
+    'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_IOS',
+    'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_ANDROID',
+    'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_MACOS',
+    'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_WINDOWS',
+  ];
+  const chatUrlKeys = [
+    'EXPO_PUBLIC_CHAT_HOST_URL',
+    'EXPO_PUBLIC_CHAT_HOST_URL_IOS',
+    'EXPO_PUBLIC_CHAT_HOST_URL_ANDROID',
+    'EXPO_PUBLIC_CHAT_HOST_URL_MACOS',
+    'EXPO_PUBLIC_CHAT_HOST_URL_WINDOWS',
+  ];
+
+  publicApiUrlKeys.forEach(key => {
+    process.env[key] = publicApiBaseUrl;
+  });
+  desktopApiUrlKeys.forEach(key => {
+    if (process.env[key]) {
+      process.env[key] = replaceUrlPort(process.env[key], desktopApiPort);
+    }
+  });
+  oauthRedirectKeys.forEach(key => {
+    process.env[key] = `${publicOrigin}/oauth/callback`;
+  });
+  chatUrlKeys.forEach(key => {
+    process.env[key] = chatHostOrigin;
+  });
+}
+
 try {
   fs.rmSync(devicesJson, { force: true });
 } catch (error) {
@@ -1084,6 +1199,8 @@ if (useProdEnv) {
   }
 }
 
+syncDesktopDevEndpointsFromRootEnv({ useProductionEnv: useProdEnv });
+
 if (useDevClient) {
   filteredArgs.push('--dev-client');
 }
@@ -1114,9 +1231,9 @@ async function prepareDevClient() {
       ensureAndroidPin(emulator.id, pin);
       unlockAndroidEmulator(emulator.id, pin);
       // Reverse the dev ports the mobile app and embedded webviews rely on.
-      // 5174 is the desktop-app Vite server (remote chat HMR), 5173 is web-app Vite,
-      // 6173 is the web app dev server, 8787/8788 are wrangler workers, 49217 is desktop API.
-      setupAndroidReversePorts(emulator.id, [8081, 8787, 8788, 49217, 5174, 5173, 6173]);
+      // 49219 is the desktop remote chat/app server, 49217 is the main API,
+      // 5174/5173/6173 are local dev web servers, 8787/8788 are wrangler workers.
+      setupAndroidReversePorts(emulator.id, [8081, 8787, 8788, 49217, 49219, 5174, 5173, 6173]);
 
       const isInstalled = isAndroidDevBuildInstalled(emulator.id);
       const nativeDepsChanged = hasNativeDepsChanged();

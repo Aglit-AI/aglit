@@ -99,9 +99,9 @@ export function useAnywhereAccessDialogEntry(props: any) {
         twoFactorTargetDeviceIdRef.current = null;
         if (allowAnyDeviceForTwoFactorRef.current) {
           const fallbackDeviceId =
+            pickPreferredRemoteDeviceId(null) ||
             pinnedRemoteDeviceIdRef.current ||
-            activeRemoteDeviceIdRef.current ||
-            pickPreferredRemoteDeviceId(null);
+            activeRemoteDeviceIdRef.current;
           if (fallbackDeviceId) {
             twoFactorTargetDeviceIdRef.current = fallbackDeviceId;
           }

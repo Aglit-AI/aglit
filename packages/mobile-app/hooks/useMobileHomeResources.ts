@@ -1,7 +1,13 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import * as SecureStore from 'expo-secure-store';
+import type {
+  PublicApiEffectiveReferencesResponse,
+  PublicApiReferenceListResponse,
+  PublicApiScopedReference,
+} from '@aglit-ai/public-api-client';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 const LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY = 'aglit_last_known_home_references';
 
@@ -158,6 +164,7 @@ export function useMobileHomeResources(props: any) {
     loadAgents,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
+    apiBaseUrl,
     remoteAccessApiUrl,
     rootAgentId,
     desktopUnreachable,
@@ -167,6 +174,16 @@ export function useMobileHomeResources(props: any) {
   );
   const setChatLandingAglitRefreshing = useChatLandingPickerStateStore(
     state => state.setChatLandingAglitRefreshing
+  );
+  const publicApiClient = useMemo(
+    () =>
+      createMobilePublicApiClient(apiBaseUrl, {
+        resolveHeaders: () => ({
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders({}),
+        }),
+      }),
+    [apiBaseUrl, buildAuthHeaders]
   );
 
   const clearDesktopUnreachableIfHealthy = useCallback(() => {
@@ -260,29 +277,7 @@ export function useMobileHomeResources(props: any) {
     }
 
     try {
-      const referencesUrl = appendRemoteAccessDeviceId(
-        appendRootAgentId(`${remoteAccessApiUrl}/system/package-resources/references`),
-        activeRemoteDeviceIdRef.current
-      );
-      const response = await fetchWithRetry(
-        referencesUrl,
-        () => ({
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders({}),
-          },
-          credentials: 'include',
-        }),
-        {
-          onRetry: async (_attempt: number, res: Response | undefined) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-          onAccountDeleted: handleAccountDeleted,
-        }
-      );
+      const response = await publicApiClient.request('/users/me/workspaces', {}, {});
       if (response.status === 304) {
         console.log('[home-references] Preserving cached references after 304', {
           deviceId: activeRemoteDeviceIdRef.current || null,
@@ -313,8 +308,16 @@ export function useMobileHomeResources(props: any) {
       }
 
       const rawData = await response.json();
-      const data = decryptResponseData(rawData);
-      const normalized = (Array.isArray(data?.references) ? data.references : [])
+      const data = rawData as
+        | PublicApiEffectiveReferencesResponse
+        | PublicApiReferenceListResponse
+        | null;
+      const resolvedReferences = Array.isArray(data?.effectiveReferences)
+        ? data.effectiveReferences
+        : data && 'references' in data && Array.isArray(data.references)
+          ? data.references
+          : [];
+      const normalized = (resolvedReferences as PublicApiScopedReference[])
         .map((reference: any) => {
           const metadata =
             reference?.metadata && typeof reference.metadata === 'object' ? reference.metadata : {};
@@ -422,18 +425,13 @@ export function useMobileHomeResources(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
-    appendRootAgentId,
-    appendRemoteAccessDeviceId,
+    apiBaseUrl,
     buildAuthHeaders,
     dedupeHomeReferences,
-    decryptResponseData,
     clearDesktopUnreachableIfHealthy,
-    fetchWithRetry,
     getRemoteSessionErrorReason,
     hasSession,
     isEncryptionKeyMismatchError,
-    refreshAccessTokenSafely,
-    remoteAccessApiUrl,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
     setAvailableHomeReferences,
@@ -450,50 +448,6 @@ export function useMobileHomeResources(props: any) {
     setChatLandingAglitRefreshing(true);
 
     try {
-      const requestBody = {};
-      const syncUrl = appendRemoteAccessDeviceId(
-        appendRootAgentId(`${remoteAccessApiUrl}/system/package-resources/references/sync-server`),
-        activeRemoteDeviceIdRef.current
-      );
-      const response = await fetchWithRetry(
-        syncUrl,
-        () => ({
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders(requestBody),
-          },
-          credentials: 'include',
-          body: JSON.stringify(requestBody),
-        }),
-        {
-          onRetry: async (_attempt: number, res: Response | undefined) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-          onAccountDeleted: handleAccountDeleted,
-        }
-      );
-
-      if (!response.ok) {
-        const errorPayload = await response.json().catch(() => null);
-        const error = new Error(
-          errorPayload?.message ||
-            errorPayload?.error ||
-            `Reference sync failed (${response.status})`
-        ) as Error & { status?: number; body?: unknown };
-        error.status = response.status;
-        error.body = errorPayload;
-        throw error;
-      }
-
-      const rawData = await response.json().catch(() => null);
-      const data = decryptResponseData(rawData) as { success?: boolean; error?: string };
-      if (data?.success === false) {
-        throw new Error(data.error || 'Failed to refresh workspaces.');
-      }
-
       const [referencesResult, agentsResult] = await Promise.allSettled([
         loadHomeReferences(),
         loadAgents(),
@@ -529,20 +483,12 @@ export function useMobileHomeResources(props: any) {
       setChatLandingAglitRefreshing(false);
     }
   }, [
-    activeRemoteDeviceIdRef,
-    appendRootAgentId,
-    appendRemoteAccessDeviceId,
-    buildAuthHeaders,
     chatLandingAglitRefreshing,
-    decryptResponseData,
-    fetchWithRetry,
     getRemoteSessionErrorReason,
     hasSession,
     isEncryptionKeyMismatchError,
     loadAgents,
     loadHomeReferences,
-    refreshAccessTokenSafely,
-    remoteAccessApiUrl,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
     setChatLandingAglitRefreshing,

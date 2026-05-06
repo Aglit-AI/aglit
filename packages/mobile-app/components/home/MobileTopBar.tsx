@@ -35,6 +35,9 @@ export function MobileTopBar({
     if (!trimmed) {
       return null;
     }
+    if (/^[a-f0-9]{12,}$/i.test(trimmed)) {
+      return null;
+    }
     const maxChars = 18;
     if (trimmed.length <= maxChars) {
       return trimmed;

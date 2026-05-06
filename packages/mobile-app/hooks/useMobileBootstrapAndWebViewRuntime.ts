@@ -457,6 +457,7 @@ true;
           setIsRestoringSession(true);
           await refreshAccessToken();
         } else if (canRestoreCookieBackedSession) {
+          const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
           const sessionId = publicSessionIdRef.current;
           const csrfToken = csrfTokenRef.current;
           const cookieHeaders: Record<string, string> = {};
@@ -470,8 +471,7 @@ true;
           }
 
           try {
-            const response = await fetch(`${apiBaseUrl}/users/me/session-transfer`, {
-              method: 'GET',
+            const response = await publicApiClient.request('/users/me/session-transfer', {}, {
               headers: cookieHeaders,
               credentials: 'omit',
             });
@@ -518,7 +518,7 @@ true;
             setAuthError(null);
             setIsRestoringSession(false);
             console.log(
-              '[auth] Restored validated cookie-backed session via /users/me/session-transfer'
+              '[auth] Restored validated cookie-backed session via /me/session-transfer'
             );
           } catch (error) {
             console.warn(
@@ -530,6 +530,14 @@ true;
             setIsRestoringSession(false);
           }
         } else {
+          const hasRecoverableLocalSessionState = () =>
+            Boolean(
+              hadValidSessionRef.current ||
+                remoteSessionTokenRef.current ||
+                remoteSessionIdRef.current ||
+                signingKeysRef.current?.privateKeyBase64 ||
+                encryptionKeysRef.current?.privateKeyBase64
+            );
           try {
             const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
             const response = await publicApiClient.request('/users/me', {});
@@ -548,11 +556,29 @@ true;
               setIsRestoringSession(false);
               console.log('[auth] Restored cookie-backed session via /users/me bootstrap probe');
             } else {
+              if (hasRecoverableLocalSessionState()) {
+                console.warn(
+                  `[auth] /users/me bootstrap probe returned ${response.status}; preserving locally restored remote session state`
+                );
+                setHasSession(true);
+                setAuthError(null);
+                setIsRestoringSession(false);
+                return;
+              }
               setHasSession(false);
               setIsRestoringSession(false);
             }
           } catch (error) {
             console.warn('[auth] Failed cookie-backed bootstrap probe:', error);
+            if (hasRecoverableLocalSessionState()) {
+              console.warn(
+                '[auth] Preserving locally restored remote session state after bootstrap probe failure'
+              );
+              setHasSession(true);
+              setAuthError(null);
+              setIsRestoringSession(false);
+              return;
+            }
             setHasSession(false);
             setIsRestoringSession(false);
           }

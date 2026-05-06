@@ -1,10 +1,14 @@
 import { useCallback, useMemo } from 'react';
 import type { ToolExecutionRequest, ToolExecutionResponse } from '@aglit-ai/types';
-import type { PublicApiRoutePath } from '@aglit-ai/public-api-client';
+import {
+  PUBLIC_API_ROUTE_USERS_ME_AGENT_TOOLS_EXECUTE,
+  type PublicApiRoutePath,
+} from '@aglit-ai/public-api-client';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileToolExecutors(props: any) {
-  const toolExecuteRoute = '/users/me/agents/:agentId/tools/execute' as PublicApiRoutePath;
+  const toolExecuteRoute =
+    PUBLIC_API_ROUTE_USERS_ME_AGENT_TOOLS_EXECUTE as PublicApiRoutePath;
   const {
     hasSession,
     apiBaseUrl,
@@ -15,7 +19,16 @@ export function useMobileToolExecutors(props: any) {
     activeRemoteDeviceIdRef,
     handleAccountDeleted,
   } = props;
-  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
+  const publicApiClient = useMemo(
+    () =>
+      createMobilePublicApiClient(apiBaseUrl, {
+        resolveHeaders: () => ({
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
+        }),
+      }),
+    [apiBaseUrl, buildAuthHeaders]
+  );
 
   const parseToolExecutionResult = useCallback(
     (payload: unknown): Record<string, unknown> | null => {
@@ -131,12 +144,7 @@ export function useMobileToolExecutors(props: any) {
             request: requestPayload,
             ...(resolvedAgent.deviceId ? { remoteDeviceId: resolvedAgent.deviceId } : {}),
           },
-          {
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(),
-            },
-          }
+          {}
         );
       };
 

@@ -30,6 +30,7 @@ export type ChatHistoryDrawerInputState = {
   activeRemoteDeviceShared: boolean;
   remoteControlsDisabled: boolean;
   fetchChatPreviewDataUrl: (value: string) => Promise<string | null>;
+  resolveConversationPreviewFramePath: (conversation: any) => string | null;
   handleSelectMainSection: (section: 'chat' | 'dashboard') => void;
   handleSearchChange: (value: string) => void;
   clearSearch: () => void;

@@ -78,9 +78,11 @@ type UseChatOverlayStateProps = {
   loadedChatTargetKey: string | null;
   remoteSessionCookieResetKey: number;
   chatHtmlContent: string | null;
+  chatHtmlTargetKey: string | null;
   chatHtmlFailedTargetKey: string | null;
   chatHtmlSessionId: string | null;
   chatHtmlDeviceId: string | null;
+  buildAuthHeaders: (body?: unknown) => Record<string, string>;
   openBuilderChat: (target: ActiveChatTarget) => void;
   setChatReady: (ready: boolean) => void;
   setActiveChat: (target: ActiveChatTarget | null) => void;
@@ -215,9 +217,11 @@ export function useChatOverlayState({
   loadedChatTargetKey,
   remoteSessionCookieResetKey,
   chatHtmlContent,
+  chatHtmlTargetKey,
   chatHtmlFailedTargetKey,
   chatHtmlSessionId,
   chatHtmlDeviceId,
+  buildAuthHeaders,
   openBuilderChat,
   setChatReady,
   setActiveChat,
@@ -267,11 +271,13 @@ export function useChatOverlayState({
   const effectiveChatHtmlSessionId =
     chatHtmlSessionId ?? cachedPrefetchedHtmlEntry?.sessionId ?? null;
   const effectiveChatHtmlDeviceId = chatHtmlDeviceId ?? cachedPrefetchedHtmlEntry?.deviceId ?? null;
+  const effectiveChatHtmlBaseUrl = cachedPrefetchedHtmlEntry?.baseUrl ?? null;
   const hasPrefetchedHtml = Boolean(effectiveChatHtmlContent);
+  const isRemoteControlSurface = (renderedChatTarget?.surface ?? 'chat') !== 'chat';
   const shouldPreferPrefetchedHtml =
     Platform.OS !== 'web' &&
-    (renderedChatTarget?.surface ?? 'chat') === 'chat' &&
     Boolean(activeChat) &&
+    !isRemoteControlSurface &&
     Boolean(renderedChatTarget?.sessionId);
 
   const chatSource = useMemo(() => {
@@ -279,25 +285,34 @@ export function useChatOverlayState({
       return null;
     }
 
+    if (Platform.OS !== 'web' && hasPrefetchedHtml && !isRemoteControlSurface) {
+      const prefetchedBaseUrl =
+        effectiveChatHtmlBaseUrl ??
+        ((renderedChatTarget.surface ?? 'chat') === 'chat'
+          ? buildChatUrl(renderedChatTarget.agentId, {
+              sessionId: renderedChatTarget.sessionId,
+              context: renderedChatTarget.context,
+              examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
+              mode: renderedChatTarget.mode ?? undefined,
+              deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
+            })
+          : buildRemoteSurfaceUrl(renderedChatTarget, activeRemoteDeviceId) ?? CHAT_HOST_URL);
+      return {
+        html: effectiveChatHtmlContent as string,
+        baseUrl: prefetchedBaseUrl,
+      };
+    }
+
     if ((renderedChatTarget.surface ?? 'chat') !== 'chat') {
       const uri = buildRemoteSurfaceUrl(renderedChatTarget, activeRemoteDeviceId);
       if (!uri) {
         return null;
       }
-      const token = spoofTokenRef.current || accessTokenRef.current;
-      const remoteSessionToken = remoteSessionTokenRef.current;
-      if (!token || token.length === 0) {
+      const authHeaders = buildAuthHeaders();
+      if (Object.keys(authHeaders).length === 0) {
         return { uri };
       }
-      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-      const headers: Record<string, string> = {
-        Authorization: bearerToken,
-        'X-Aglit-Authorization': bearerToken,
-      };
-      if (remoteSessionToken && remoteSessionToken.length > 0) {
-        headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-      }
-      return { uri, headers };
+      return { uri, headers: authHeaders };
     }
 
     if (
@@ -317,15 +332,6 @@ export function useChatOverlayState({
       return null;
     }
 
-    if (Platform.OS !== 'web' && hasPrefetchedHtml) {
-      return {
-        html: effectiveChatHtmlContent as string,
-        baseUrl: CHAT_HOST_URL,
-      };
-    }
-
-    const token = spoofTokenRef.current || accessTokenRef.current;
-    const remoteSessionToken = remoteSessionTokenRef.current;
     const uri = buildChatUrl(renderedChatTarget.agentId, {
       sessionId: renderedChatTarget.sessionId,
       context: renderedChatTarget.context,
@@ -333,19 +339,8 @@ export function useChatOverlayState({
       mode: renderedChatTarget.mode ?? undefined,
       deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
     });
-    let source: ChatSource = { uri };
-    if (token && token.length > 0) {
-      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-      const headers: Record<string, string> = {
-        Authorization: bearerToken,
-        'X-Aglit-Authorization': bearerToken,
-      };
-      if (remoteSessionToken && remoteSessionToken.length > 0) {
-        headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-      }
-      source = { uri, headers };
-    }
-    return source;
+    const authHeaders = buildAuthHeaders();
+    return Object.keys(authHeaders).length > 0 ? { uri, headers: authHeaders } : { uri };
   }, [
     renderedChatTarget?.agentId,
     renderedChatTarget?.context,
@@ -361,17 +356,18 @@ export function useChatOverlayState({
     chatHtmlFailedTargetKey,
     chatHtmlSessionId,
     effectiveChatHtmlContent,
+    effectiveChatHtmlBaseUrl,
     effectiveChatHtmlDeviceId,
     effectiveChatHtmlSessionId,
-    accessTokenRef,
-    remoteSessionTokenRef,
-    spoofTokenRef,
+    buildAuthHeaders,
     hasPrefetchedHtml,
     normalizedActiveRemoteDeviceId,
     renderedChatTargetKey,
     renderedChatSessionId,
     activeChat,
+    isRemoteControlSurface,
     shouldPreferPrefetchedHtml,
+    chatHtmlTargetKey,
   ]);
 
   const closeChatModal = useCallback(() => {

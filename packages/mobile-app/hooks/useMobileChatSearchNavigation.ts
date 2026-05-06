@@ -109,12 +109,11 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
       });
 
       try {
-        const searchUrl = appendRemoteAccessDeviceId(
-          publicApiClient.resolveUrl('/users/me/chats/search', {
-            q: query,
-            limit: 20,
-          })
-        );
+        const searchUrl = publicApiClient.resolveUrl('/users/me/chats/search', {
+          q: query,
+          limit: 20,
+          ...(activeRemoteDeviceId ? { remoteDeviceId: activeRemoteDeviceId } : {}),
+        });
         const response = await fetchWithRetry(
           searchUrl,
           () => ({
@@ -168,6 +167,7 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
       decryptResponseData,
       fetchWithRetry,
       hasSession,
+      activeRemoteDeviceId,
       logAppEvent,
       publicApiClient,
       refreshAccessTokenSafely,

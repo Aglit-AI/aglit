@@ -1,7 +1,5 @@
-import { Platform, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-
-import { ArrowLeft } from 'lucide-react-native';
 
 export function MobileChatOverlay(props: any) {
   const {
@@ -38,9 +36,9 @@ export function MobileChatOverlay(props: any) {
   const hasInitialSessionSnapshot =
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
-  const shouldShowNativeChatLoading = isVisible && !chatReady && !chatSource?.html;
-  const overlayContentHeight =
-    isVisible && isRemoteControlSurface ? Math.max(chatViewportHeight - 56, 1) : chatViewportHeight;
+  const shouldShowNativeChatLoading =
+    isVisible && (isRemoteControlSurface ? !chatSource : !chatReady && !chatSource?.html);
+  const overlayContentHeight = chatViewportHeight;
 
   return (
     <View
@@ -68,22 +66,6 @@ export function MobileChatOverlay(props: any) {
             : null,
         ]}
       >
-        {isVisible && isRemoteControlSurface ? (
-          <View style={styles.remoteOverlayHeader}>
-            <TouchableOpacity
-              style={styles.remoteOverlayBackButton}
-              onPress={onCloseChatModal}
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-            >
-              <ArrowLeft size={18} color="#e2e8f0" strokeWidth={2.4} />
-            </TouchableOpacity>
-            <Text style={styles.remoteOverlayTitle} numberOfLines={1}>
-              {renderedChatTarget.title}
-            </Text>
-            <View style={styles.remoteOverlayHeaderSpacer} />
-          </View>
-        ) : null}
         {chatSource && shouldMountChatWebView ? (
           <>
             <WebView
@@ -108,6 +90,7 @@ export function MobileChatOverlay(props: any) {
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
               sharedCookiesEnabled
+              cacheEnabled={false}
               scrollEnabled
               bounces={false}
               originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
@@ -150,11 +133,14 @@ export function MobileChatOverlay(props: any) {
               onMessage={onHandleWebViewMessage}
               onLoadStart={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
-                console.log('[chat] WebView load start', {
-                  url: nativeEvent.url,
-                  renderedChatTargetKey,
-                  hasHtmlSource: Boolean(chatSource?.html),
-                });
+                if (__DEV__) {
+                  console.error('[chat] WebView load start', {
+                    url: nativeEvent.url,
+                    renderedChatTargetKey,
+                    hasHtmlSource: Boolean(chatSource?.html),
+                    surface: renderedChatTarget.surface ?? 'chat',
+                  });
+                }
               }}
               onError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
@@ -178,12 +164,56 @@ export function MobileChatOverlay(props: any) {
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
-                console.log('[chat] WebView load end', {
-                  url: nativeEvent.url,
-                  loading: nativeEvent.loading,
-                  renderedChatTargetKey,
-                  hasHtmlSource: Boolean(chatSource?.html),
-                });
+                if (__DEV__) {
+                  console.error('[chat] WebView load end', {
+                    url: nativeEvent.url,
+                    loading: nativeEvent.loading,
+                    renderedChatTargetKey,
+                    hasHtmlSource: Boolean(chatSource?.html),
+                    surface: renderedChatTarget.surface ?? 'chat',
+                  });
+                }
+                if (__DEV__ && chatWebViewRef.current?.injectJavaScript) {
+                  chatWebViewRef.current.injectJavaScript(`
+                    (function () {
+                      try {
+                        var bodyText = '';
+                        try {
+                          bodyText = (document.body && document.body.innerText ? String(document.body.innerText) : '').trim();
+                        } catch (_) {}
+                        var debugState = null;
+                        try {
+                          debugState = window.__aglitRemoteDesktopWebRtcDebugState || null;
+                        } catch (_) {}
+                        window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
+                          type: 'webviewLog',
+                          level: 'error',
+                          payload: {
+                            args: [
+                              '[post-load-probe]',
+                              JSON.stringify({
+                                href: window.location.href,
+                                title: document.title || null,
+                                bodyTextSnippet: bodyText.slice(0, 240),
+                                hasDebugState: !!debugState,
+                                debugState: debugState,
+                              })
+                            ]
+                          }
+                        }));
+                      } catch (error) {
+                        window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
+                          type: 'webviewLog',
+                          level: 'error',
+                          payload: {
+                            args: ['[post-load-probe-error]', String(error)]
+                          }
+                        }));
+                      }
+                    })();
+                    true;
+                  `);
+                }
                 if (webViewRetryTimeoutRef.current) {
                   clearTimeout(webViewRetryTimeoutRef.current);
                   webViewRetryTimeoutRef.current = null;

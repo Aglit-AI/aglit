@@ -4,6 +4,22 @@ const normalizeDevLoopbackHost = (value: string): string => {
   if (!__DEV__) {
     return value;
   }
+  try {
+    const parsed = new URL(value);
+    if (Platform.OS === 'ios') {
+      if (parsed.hostname === '127.0.0.1' || parsed.hostname === '::1') {
+        parsed.hostname = 'localhost';
+        return parsed.toString();
+      }
+      return value;
+    }
+    if (parsed.hostname === 'localhost' || parsed.hostname === '::1') {
+      parsed.hostname = '127.0.0.1';
+      return parsed.toString();
+    }
+  } catch {
+    // ignore parse failures
+  }
   return value;
 };
 
@@ -45,6 +61,16 @@ export const resolvePlatformEnv = (key: string, fallback?: string): string => {
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
 
+const replaceUrlPort = (value: string, port: string): string => {
+  try {
+    const parsed = new URL(value);
+    parsed.port = port;
+    return parsed.toString();
+  } catch {
+    return value;
+  }
+};
+
 const forceLocalhostForAndroidDev = (value: string): string => {
   try {
     const parsed = new URL(value);
@@ -82,21 +108,6 @@ if (Platform.OS === 'android' && __DEV__ && shouldForceAndroidLocalhost) {
 }
 resolvedApiBaseUrl = stripTrailingSlashes(resolvedApiBaseUrl);
 resolvedChatHostUrl = stripTrailingSlashes(resolvedChatHostUrl);
-
-if (__DEV__ && (process.env.EXPO_PUBLIC_ENVIRONMENT || 'development') === 'development') {
-  try {
-    const apiOrigin = new URL(resolvedApiBaseUrl).origin;
-    const chatOrigin = new URL(resolvedChatHostUrl).origin;
-    if (apiOrigin !== chatOrigin) {
-      console.warn(
-        `[config] Dev parity: forcing CHAT_HOST_URL to API_BASE_URL origin (${apiOrigin}) from ${chatOrigin}`
-      );
-      resolvedChatHostUrl = apiOrigin;
-    }
-  } catch (error) {
-    console.warn('[config] Failed to enforce dev parity for CHAT_HOST_URL:', error);
-  }
-}
 
 export const API_BASE_URL = resolvedApiBaseUrl;
 export const CHAT_HOST_URL = resolvedChatHostUrl;

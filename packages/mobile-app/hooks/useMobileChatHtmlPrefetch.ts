@@ -8,6 +8,7 @@ type CachedChatHtmlEntry = {
   targetKey: string;
   sessionId: string | null;
   deviceId: string | null;
+  baseUrl: string | null;
 };
 
 const latestChatHtmlBySession = new Map<string, CachedChatHtmlEntry>();
@@ -98,7 +99,9 @@ const buildChatTargetCacheKey = (
     context?: string | null;
     examplePhraseFilter?: string | string[] | null;
     mode?: string | null;
+    surface?: 'chat' | 'computer' | 'terminal';
     deviceId?: string | null;
+    urlPath?: string | null;
   } | null,
   deviceId: string | null
 ): string | null => {
@@ -113,21 +116,71 @@ const buildChatTargetCacheKey = (
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
+    surface: target.surface ?? 'chat',
     deviceId: resolvedDeviceId,
+    urlPath: target.urlPath ?? null,
   });
 };
 
-const sanitizeRemoteChatHtml = (
-  rawHtml: string,
-  agentId: string,
-  options?: string | ChatPathOptions
-) => {
+const buildRemoteSurfaceUrl = (
+  target: {
+    surface?: 'chat' | 'computer' | 'terminal';
+    urlPath?: string | null;
+    deviceId?: string | null;
+  },
+  fallbackDeviceId: string | null
+): string | null => {
+  const surface = target.surface ?? 'chat';
+  if (surface === 'chat') {
+    return null;
+  }
+  const basePath =
+    typeof target.urlPath === 'string' && target.urlPath.trim().length > 0
+      ? target.urlPath.trim()
+      : null;
+  if (!basePath) {
+    return null;
+  }
+  const url = new URL(basePath, CHAT_HOST_URL);
+  if (!url.searchParams.has('client')) {
+    url.searchParams.set('client', 'mobile');
+  }
+  const resolvedDeviceId = resolveTargetDeviceId(target, fallbackDeviceId);
+  if (resolvedDeviceId && !url.searchParams.has('deviceId')) {
+    url.searchParams.set('deviceId', resolvedDeviceId);
+  }
+  return url.toString();
+};
+
+const buildTargetUrl = (
+  target: {
+    agentId: string;
+    sessionId?: string;
+    context?: string | null;
+    examplePhraseFilter?: string | string[] | null;
+    mode?: ChatModeParam | null;
+    surface?: 'chat' | 'computer' | 'terminal';
+    deviceId?: string | null;
+    urlPath?: string | null;
+  },
+  fallbackDeviceId: string | null
+): string | null => {
+  if ((target.surface ?? 'chat') !== 'chat') {
+    return buildRemoteSurfaceUrl(target, fallbackDeviceId);
+  }
+  return buildChatUrl(target.agentId, {
+    sessionId: target.sessionId,
+    context: target.context,
+    examplePhraseFilter: target.examplePhraseFilter,
+    mode: target.mode ?? undefined,
+    deviceId: resolveTargetDeviceId(target, fallbackDeviceId),
+  });
+};
+
+const sanitizeRemoteChatHtml = (rawHtml: string, targetUrl: string) => {
   const cspMetaPattern =
     /<meta\b[^>]*http-equiv\s*=\s*['"]?\s*content-security-policy\s*['"]?[^>]*>/gi;
   const stripped = rawHtml.replace(cspMetaPattern, '');
-
-  const targetPath = buildRemoteChatPath(agentId, options);
-  const targetUrl = `${CHAT_HOST_URL.replace(/\/$/, '')}${targetPath}`;
   const bootstrapScript = `\n<script>(function(){\n  try {\n    history.replaceState(null,'','${targetUrl.replace(/'/g, '\\u0027')}');\n    window.__AGLIT_EMBEDDED_REMOTE_CHAT__ = true;\n    var blockedPrefixes = ['devtools://', 'chrome://', 'intent://'];\n    var originalOpen = window.open;\n    window.open = function(url){\n      if (url && typeof url === 'string') {\n        for (var i = 0; i < blockedPrefixes.length; i += 1) {\n          if (url.startsWith(blockedPrefixes[i])) {\n            console.log('[mobile-remote-chat] blocked window.open for', url);\n            return null;\n          }\n        }\n      }\n      return originalOpen ? originalOpen.apply(this, arguments) : null;\n    };\n    if (typeof window.__AGLIT_OPEN_DEVTOOLS__ === 'function') {\n      window.__AGLIT_OPEN_DEVTOOLS__ = function(){\n        console.log('[mobile-remote-chat] suppressed devtools opener');\n      };\n    }\n  } catch (error) {\n    console.warn('remote chat bootstrap failed', error);\n  }\n})();</script>\n`;
   const viewportPatch = `\n<style>html,body{width:100vw;max-width:100vw;height:100svh;min-height:100svh;} .remote-chat-page{width:100vw;max-width:100vw;min-height:100svh;height:100svh;max-height:100svh;}</style>\n`;
 
@@ -165,6 +218,9 @@ export function useMobileChatHtmlPrefetch(props: any) {
       if (!target || !hasSession) {
         return;
       }
+      if ((target.surface ?? 'chat') !== 'chat') {
+        return;
+      }
 
       const targetKey = buildChatTargetCacheKey(target, activeRemoteDeviceId);
       if (!targetKey) {
@@ -188,13 +244,11 @@ export function useMobileChatHtmlPrefetch(props: any) {
       setChatHtmlFailedTargetKey(current => (current === targetKey ? null : current));
       try {
         const targetDeviceId = resolveTargetDeviceId(target, activeRemoteDeviceId);
-        const chatUrl = buildChatUrl(target.agentId, {
-          sessionId: target.sessionId,
-          context: target.context,
-          examplePhraseFilter: target.examplePhraseFilter,
-          mode: target.mode ?? undefined,
-          deviceId: targetDeviceId,
-        });
+        const chatUrl = buildTargetUrl(target, activeRemoteDeviceId);
+        if (!chatUrl) {
+          setChatHtmlFailedTargetKey(targetKey);
+          return;
+        }
 
         console.log('[chatHtml] Prefetching HTML from:', chatUrl);
 
@@ -226,13 +280,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
         }
 
         const html = await response.text();
-        const sanitized = sanitizeRemoteChatHtml(html, target.agentId, {
-          sessionId: target.sessionId,
-          context: target.context,
-          examplePhraseFilter: target.examplePhraseFilter,
-          mode: target.mode ?? undefined,
-          deviceId: targetDeviceId,
-        });
+        const sanitized = sanitizeRemoteChatHtml(html, chatUrl);
 
         if (chatHtmlInFlightKeyRef.current !== targetKey) {
           return;
@@ -257,6 +305,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
             targetKey,
             sessionId: normalizedSessionId,
             deviceId: normalizedDeviceId,
+            baseUrl: chatUrl,
           });
         }
         setChatHtmlTargetKey(targetKey);

@@ -31,6 +31,8 @@ export function useMobileBiometricGate({
   isRestoringSession: boolean;
   t: (...args: any[]) => string;
 }) {
+  const isDevBypass = __DEV__;
+
   const [isBiometricUnlocked, setIsBiometricUnlocked] = useState(
     Platform.OS !== 'ios' && Platform.OS !== 'android'
   );
@@ -79,7 +81,7 @@ export function useMobileBiometricGate({
 
   const requestBiometricUnlock = useCallback(
     async (isManual = false) => {
-      if (Platform.OS === 'web') {
+      if (isDevBypass || Platform.OS === 'web') {
         setIsBiometricUnlocked(true);
         return true;
       }
@@ -140,6 +142,14 @@ export function useMobileBiometricGate({
           hasDeviceCredential,
           hasBiometrics,
         });
+
+        if (__DEV__) {
+          setIsBiometricUnlocked(true);
+          setBiometricError(null);
+          biometricAutoRetryBlockedRef.current = false;
+          lastBiometricUnlockRef.current = Date.now();
+          return true;
+        }
 
         if (!hasDeviceCredential && !hasBiometrics) {
           setIsBiometricUnlocked(true);
@@ -203,7 +213,7 @@ export function useMobileBiometricGate({
         setIsBiometricChecking(false);
       }
     },
-    [authenticateBiometricWithTimeout, hasSession]
+    [authenticateBiometricWithTimeout, hasSession, isDevBypass]
   );
 
   useEffect(() => {
@@ -310,9 +320,9 @@ export function useMobileBiometricGate({
   }, [hasSession, isBiometricUnlocked, requestBiometricUnlock]);
 
   return {
-    isBiometricUnlocked,
-    isBiometricChecking,
-    biometricError,
-    requestBiometricUnlock,
+    isBiometricUnlocked: isDevBypass ? true : isBiometricUnlocked,
+    isBiometricChecking: isDevBypass ? false : isBiometricChecking,
+    biometricError: isDevBypass ? null : biometricError,
+    requestBiometricUnlock: isDevBypass ? async () => true : requestBiometricUnlock,
   };
 }

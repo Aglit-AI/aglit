@@ -644,12 +644,9 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     ]
   );
 
-  const chatLandingBadgeTitle = hasManagedWorkspaceOptions
-    ? (selectedChatLandingAglit.scopeLabel ?? 'Workspace')
-    : 'Workspace';
-  const chatLandingBadgeSubtitle = hasManagedWorkspaceOptions
-    ? (selectedChatLandingAglit.primaryLabel ?? selectedChatLandingAglit.label)
-    : 'No shared workspace';
+  const chatLandingBadgeTitle = selectedChatLandingAglit.scopeLabel ?? 'Personal';
+  const chatLandingBadgeSubtitle =
+    selectedChatLandingAglit.primaryLabel ?? selectedChatLandingAglit.label;
 
   return {
     chatLandingAglitOptions,

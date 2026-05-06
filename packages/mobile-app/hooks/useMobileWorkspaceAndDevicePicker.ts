@@ -3,6 +3,21 @@ import { InteractionManager, type ImageSourcePropType } from 'react-native';
 import type { ChatLandingAglitOption } from '../types/mobileApp';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
+import type { RemoteDesktopDevice } from '../remote-access/deviceSessionSelection';
+
+const normalizeMobileDeviceName = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (/^[a-f0-9]{12,}$/i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+};
 
 const resolveChatLandingWorkspaceLogoUri = (
   option: ChatLandingAglitOption,
@@ -79,34 +94,29 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
   const fallbackLinkedDevices = useMemo(() => {
     return Object.keys(remoteSessionByDevice).map(deviceId => ({
       deviceId,
-      deviceName:
-        deviceId === activeRemoteDeviceId?.trim()
-          ? activeRemoteDeviceId?.trim() || deviceId
-          : deviceId,
+      deviceName: 'Computer',
     }));
   }, [activeRemoteDeviceId, remoteSessionByDevice]);
   const fallbackActiveDeviceName = useMemo(() => {
-    const activeId = activeRemoteDeviceId?.trim();
-    if (!activeId) {
-      return null;
-    }
-    return activeId;
-  }, [activeRemoteDeviceId]);
+    return 'Computer';
+  }, []);
   const activeRemoteDeviceName = useMemo(() => {
     const activeId = activeRemoteDeviceId?.trim();
     if (!activeId) {
       return null;
     }
-    const activeDevice = remoteDevices.find((device: any) => device.deviceId === activeId);
-    const name = activeDevice?.deviceName?.trim();
-    return name && name.length > 0 ? name : fallbackActiveDeviceName;
+    const activeDevice = remoteDevices.find((device: RemoteDesktopDevice) => device.deviceId === activeId);
+    return normalizeMobileDeviceName(activeDevice?.deviceName) ?? fallbackActiveDeviceName;
   }, [activeRemoteDeviceId, fallbackActiveDeviceName, remoteDevices]);
   const unifiedRemoteDevices = useMemo(() => {
-    const byId = new Map<string, any>();
+    const byId = new Map<string, RemoteDesktopDevice>();
 
     for (const device of remoteDevices) {
       if (device?.deviceId) {
-        byId.set(device.deviceId, device);
+        byId.set(device.deviceId, {
+          ...device,
+          deviceName: normalizeMobileDeviceName(device.deviceName) ?? 'Computer',
+        });
       }
     }
 
@@ -120,7 +130,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     if (activeId && !byId.has(activeId)) {
       byId.set(activeId, {
         deviceId: activeId,
-        deviceName: activeRemoteDeviceName ?? activeId,
+        deviceName: activeRemoteDeviceName ?? 'Computer',
       });
     }
 
@@ -129,14 +139,14 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       return orderedDevices;
     }
 
-    return orderedDevices.sort((left: any, right: any) => {
+    return orderedDevices.sort((left, right) => {
       if (left.deviceId === activeId) return -1;
       if (right.deviceId === activeId) return 1;
       return 0;
     });
   }, [activeRemoteDeviceId, activeRemoteDeviceName, fallbackLinkedDevices, remoteDevices]);
   const unlinkedRemoteDevices = useMemo(
-    () => unifiedRemoteDevices.filter((device: any) => !remoteSessionByDevice[device.deviceId]),
+    () => unifiedRemoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
     [remoteSessionByDevice, unifiedRemoteDevices]
   );
   const devicePickerDevices = useMemo(

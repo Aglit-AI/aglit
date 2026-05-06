@@ -41,6 +41,7 @@ export function useMobileChatWebViewBridge(props: any) {
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     runtime,
+    setLatestWebViewLog,
   } = props;
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
   const dialogBindings = useAnywhereAccessStore(state => state.dialogBindings);
@@ -119,6 +120,14 @@ export function useMobileChatWebViewBridge(props: any) {
           parsed.payload && typeof parsed.payload === 'object'
             ? parsed.payload
             : { value: parsed.payload };
+        if (typeof setLatestWebViewLog === 'function') {
+          try {
+            const args = Array.isArray(payload.args) ? payload.args.join(' ') : JSON.stringify(payload);
+            setLatestWebViewLog(`[${level}] ${args}`);
+          } catch {
+            setLatestWebViewLog(`[${level}] webview log`);
+          }
+        }
         const printer =
           level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
         printer('[chat webview]', payload);

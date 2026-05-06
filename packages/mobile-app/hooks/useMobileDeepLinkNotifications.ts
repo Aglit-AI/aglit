@@ -19,8 +19,21 @@ import {
 } from '../config/mobileRuntimeConfig';
 import { decryptPayload, deriveAESKey, isEncryptedEnvelope } from '../crypto';
 import { parseDeepLink } from '../links/mobileDeepLinks';
+import { buildCanonicalRemoteDeviceViewPath } from '../lib/mobileRemoteRoutes';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
+
+const NOTIFICATION_RESPONSE_MAX_AGE_MS = 60_000;
+
+const getNotificationResponseAgeMs = (
+  response: Notifications.NotificationResponse | null | undefined
+): number | null => {
+  const timestamp = response?.notification?.date;
+  if (typeof timestamp === 'number' && Number.isFinite(timestamp)) {
+    return Math.max(0, Date.now() - timestamp);
+  }
+  return null;
+};
 
 export function useMobileDeepLinkNotifications(props: any) {
   const {
@@ -76,6 +89,21 @@ export function useMobileDeepLinkNotifications(props: any) {
     (target: any) => {
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
+      if (target.type === 'remote-surface') {
+        logAppEvent('deep_link_opened', {
+          target_type: 'remote-surface',
+          surface: target.surface,
+        });
+        setActiveChat({
+          agentId: rootAgentId,
+          title: target.surface === 'computer' ? 'Desktop' : 'Terminal',
+          surface: target.surface,
+          deviceId: target.deviceId,
+          urlPath: buildCanonicalRemoteDeviceViewPath(target.deviceId, target.surface),
+          reloadNonce: `${target.surface}-${target.deviceId}-${Date.now()}`,
+        });
+        return;
+      }
       if (target.type === 'session') {
         logAppEvent('deep_link_opened', { target_type: 'session' });
         setActiveChat({
@@ -780,6 +808,14 @@ export function useMobileDeepLinkNotifications(props: any) {
 
     void Notifications.getLastNotificationResponseAsync().then(async response => {
       if (!response) {
+        return;
+      }
+      const ageMs = getNotificationResponseAgeMs(response);
+      if (typeof ageMs === 'number' && ageMs > NOTIFICATION_RESPONSE_MAX_AGE_MS) {
+        console.log('[Notifications] Ignoring stale last notification response', {
+          ageMs,
+          actionIdentifier: response.actionIdentifier,
+        });
         return;
       }
       const trigger = response.notification.request.trigger as

@@ -14,6 +14,7 @@ const buildChatTargetCacheKey = (
     surface?: 'chat' | 'computer' | 'terminal';
     deviceId?: string | null;
     urlPath?: string | null;
+    reloadNonce?: string | null;
   } | null,
   activeDeviceId: string | null
 ): string | null => {
@@ -35,6 +36,7 @@ const buildChatTargetCacheKey = (
     surface: target.surface ?? 'chat',
     deviceId: resolvedDeviceId,
     urlPath: target.urlPath ?? null,
+    reloadNonce: target.reloadNonce ?? null,
   });
 };
 
@@ -86,7 +88,13 @@ export function useMobileChatActivation(props: any) {
     (target: any) => {
       cancelWarmChatOpen();
       chatTransitionStartedAtRef.current = Date.now();
-      console.log('[chat] opening', target);
+      console.error('[chat] opening', {
+        agentId: target.agentId,
+        title: target.title,
+        sessionId: target.sessionId ?? null,
+        surface: target.surface ?? 'chat',
+        deviceId: target.deviceId ?? null,
+      });
       logAppEvent('chat_overlay_opened', {
         chat_mode: target.mode ?? 'chat',
         has_session_id: Boolean(target.sessionId),
@@ -214,6 +222,7 @@ export function useMobileChatActivation(props: any) {
     (target: any) => {
       const hadOverlay = showNavDrawer || showAccountDrawer;
       const targetKey = buildChatTargetCacheKey(target, activeRemoteDeviceId);
+      const isRemoteControlSurface = (target.surface ?? 'chat') !== 'chat';
       const hasOptimisticSnapshot =
         Boolean(target.initialSessionSnapshot) &&
         ((target.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
@@ -233,7 +242,11 @@ export function useMobileChatActivation(props: any) {
       if (!hadOverlay) {
         cancelPendingChatSchedule();
         pendingChatTargetRef.current = null;
-        if (hasOptimisticSnapshot || target.openLoadingImmediately === true) {
+        if (
+          isRemoteControlSurface ||
+          hasOptimisticSnapshot ||
+          target.openLoadingImmediately === true
+        ) {
           openBuilderChat(target);
           return;
         }
