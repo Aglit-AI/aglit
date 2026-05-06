@@ -3,19 +3,54 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* http://127.0.0.1:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
     <title>Aglit AI</title>
+    <script>
+      (async function() {
+        var path = window.location.pathname || '';
+        var search = window.location.search || '';
+        var params = new URLSearchParams(search);
+        var isRemoteDevicePath = path.indexOf('/devices/') === 0;
+        var isRemoteChat =
+          isRemoteDevicePath ||
+          path.indexOf('/remote-access') !== -1 ||
+          path.indexOf('/public-') !== -1 ||
+          search.indexOf('agentId=') !== -1 ||
+          /^\/agents\/[^/]+\/chats/.test(path);
+        var workspaceReference = params.get('workspaceId');
+        var hasWorkspaceReference =
+          typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
+        var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
+        var isRemoteWorkspace = isRemoteDevicePath || hasWorkspaceReference || workspaceSurface === 'home';
+        var isWorkspaceRuntimePath = isRemoteDevicePath;
+        var isMobileEmbedded =
+          search.indexOf('client=mobile') !== -1 ||
+          search.indexOf('client%3Dmobile') !== -1 ||
+          /Aglit-Mobile/i.test(navigator.userAgent || '');
+        if (isWorkspaceRuntimePath && hasWorkspaceReference) {
+          var normalizedWorkspaceId = workspaceReference.trim();
+          window.__REMOTE_CHAT_BASE_PATH__ = '/devices';
+          window.__REMOTE_RUNTIME_API_BASE_PATH__ = '/remote-access/api';
+          window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, {
+            workspaceId: normalizedWorkspaceId,
+          });
+        }
+        if (isRemoteChat) {
+          document.documentElement.classList.add('remote-chat-mode');
+        }
+        if (isRemoteWorkspace) {
+          document.documentElement.classList.add('remote-workspace-mode');
+        }
+        if (isMobileEmbedded) {
+          document.documentElement.classList.add('mobile-embedded-mode');
+        }
+      })();
+    </script>
     <link rel="icon" type="image/png" href="./favicon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,300..900;1,300..900&family=Manrope:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    >
     <!-- Inline critical styles to prevent white flash before CSS loads -->
     <style>
       :root {
-        font-family: 'Inter Tight', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       }
       html,
       body {
@@ -36,12 +71,10 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: radial-gradient(circle at 20% 20%, rgba(59, 130, 246, 0.28), transparent 55%),
-          radial-gradient(circle at 75% 80%, rgba(14, 165, 233, 0.24), transparent 60%),
-          #020617;
-        color: #cdd4f7;
+        background: #06152A !important;
+        color: #dbeafe;
         overflow: hidden;
-        transition: opacity 320ms ease-out, visibility 320ms ease-out;
+        transition: opacity 540ms ease-out, visibility 540ms ease-out;
         -webkit-app-region: drag;
       }
       .startup-screen.startup-hidden {
@@ -50,15 +83,10 @@
         pointer-events: none;
       }
       .startup-screen .startup-ambient {
-        position: absolute;
-        inset: 0;
-        pointer-events: none;
-        overflow: hidden;
+        display: none;
       }
       .startup-screen .startup-ambient span {
-        position: absolute;
-        border-radius: 9999px;
-        filter: blur(120px);
+        display: none;
       }
       .startup-screen .startup-ambient .blob-1 {
         top: -20%;
@@ -83,69 +111,172 @@
         background: rgba(14, 116, 144, 0.18);
       }
       .startup-screen .startup-ambient .grid-overlay {
-        position: absolute;
-        inset: 0;
-        background-image: linear-gradient(rgba(125, 155, 205, 0.08) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(125, 155, 205, 0.08) 1px, transparent 1px);
-        background-size: 120px 120px;
-        opacity: 0.6;
+        display: none;
       }
       .startup-screen .startup-content {
-        position: relative;
-        z-index: 10;
+        position: absolute;
+        inset: 0;
+        z-index: 14;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 1.5rem;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        padding: clamp(18px, 3.5vw, 42px);
+        box-sizing: border-box;
+        border-radius: 0;
+        background: transparent;
+        border: 0;
+        box-shadow: none;
+        overflow: hidden;
         text-align: center;
-        padding: 2rem;
       }
-      .startup-screen .startup-logo {
-        width: 68px;
-        height: 68px;
-        border-radius: 20px;
-        background: linear-gradient(135deg, #3b82f6, #22d3ee);
-        box-shadow: 0 10px 25px rgba(59, 130, 246, 0.3);
+      .startup-screen .startup-video-shell {
+        position: absolute;
+        inset: clamp(144px, 24vw, 360px);
+        z-index: 1;
         display: flex;
         align-items: center;
         justify-content: center;
+        overflow: hidden;
+        border-radius: clamp(22px, 3vw, 34px);
+        background: #06152A;
+        transition: opacity 540ms ease-out, transform 760ms ease-out;
+      }
+      .startup-screen .startup-video-shell::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: none;
+        pointer-events: none;
+      }
+      .startup-screen .startup-video-backdrop {
+        display: none;
+      }
+      .startup-screen .startup-video {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        opacity: 0.94;
+        -o-object-fit: contain;
+           object-fit: contain;
+        -o-object-position: center center;
+           object-position: center center;
+        filter: none;
+        transform: none;
+        -webkit-mask-image: linear-gradient(
+          to right,
+          rgba(0, 0, 0, 0) 0%,
+          rgba(0, 0, 0, 0.18) 7%,
+          rgba(0, 0, 0, 0.62) 15%,
+          rgba(0, 0, 0, 0.9) 21%,
+          rgba(0, 0, 0, 1) 28%,
+          rgba(0, 0, 0, 1) 72%,
+          rgba(0, 0, 0, 0.9) 79%,
+          rgba(0, 0, 0, 0.62) 85%,
+          rgba(0, 0, 0, 0.18) 93%,
+          rgba(0, 0, 0, 0) 100%
+        );
+        mask-image: linear-gradient(
+          to right,
+          rgba(0, 0, 0, 0) 0%,
+          rgba(0, 0, 0, 0.18) 7%,
+          rgba(0, 0, 0, 0.62) 15%,
+          rgba(0, 0, 0, 0.9) 21%,
+          rgba(0, 0, 0, 1) 28%,
+          rgba(0, 0, 0, 1) 72%,
+          rgba(0, 0, 0, 0.9) 79%,
+          rgba(0, 0, 0, 0.62) 85%,
+          rgba(0, 0, 0, 0.18) 93%,
+          rgba(0, 0, 0, 0) 100%
+        );
+      }
+      html.remote-workspace-mode .startup-screen .startup-video-shell,
+      body.remote-workspace-mode .startup-screen .startup-video-shell {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        inset: clamp(144px, 24vw, 360px);
+        background: #06152A;
+        background-image: none;
+      }
+      html.remote-workspace-mode .startup-screen .startup-video-shell::after,
+      body.remote-workspace-mode .startup-screen .startup-video-shell::after {
+        display: none;
+      }
+      html.remote-workspace-mode .startup-screen .startup-video,
+      body.remote-workspace-mode .startup-screen .startup-video {
+        width: 100%;
+        height: 100%;
+        -o-object-fit: contain;
+           object-fit: contain;
+        transform: none;
+        filter: none;
+        background: transparent;
+      }
+      .startup-screen.startup-hidden .startup-video-shell {
+        opacity: 0;
+        transform: scale(1.015);
+      }
+      .startup-screen .startup-triangle-full,
+      .startup-screen .startup-triangle-shard {
+        display: none;
+      }
+      .startup-screen .startup-logo {
+        display: none;
       }
       .startup-screen .startup-logo img {
-        width: 38px;
-        height: 38px;
-        filter: brightness(0) invert(1);
+        display: none;
       }
       .startup-screen p {
         margin: 0;
         font-size: 0.95rem;
         font-weight: 600;
-        letter-spacing: 0.01em;
-        color: #c7d2fe;
+        letter-spacing: 0.015em;
+        color: #dbeafe;
       }
       .startup-screen #initial-startup-status {
-        margin-top: 0.2rem;
-        font-size: 0.74rem;
-        font-style: italic;
-        font-weight: 400;
+        position: absolute;
+        z-index: 3;
+        right: 40px;
+        bottom: 56px;
+        margin: 0;
+        font-size: 0.72rem;
+        font-style: normal;
+        font-weight: 500;
         font-family: 'Manrope', 'Inter Tight', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-        color: rgba(199, 210, 254, 0.9);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: rgba(191, 219, 254, 0.9);
         transition: opacity 180ms ease, transform 180ms ease;
       }
       .startup-screen #initial-startup-status.is-updating {
         opacity: 0.55;
         transform: translateY(1px);
       }
+      .startup-screen #initial-startup-status,
       .startup-screen .startup-progress {
-        width: 200px;
-        height: 4px;
+        display: none !important;
+      }
+      .startup-screen .startup-progress {
+        position: absolute;
+        z-index: 3;
+        right: 40px;
+        bottom: 28px;
+        width: 250px;
+        height: 6px;
         border-radius: 999px;
-        background: rgba(226, 232, 240, 0.16);
+        background: rgba(15, 23, 42, 0.7);
+        border: 1px solid rgba(125, 211, 252, 0.28);
         overflow: hidden;
+        box-shadow: inset 0 0 16px rgba(14, 165, 233, 0.25);
       }
       .startup-screen .startup-progress .bar {
-        width: 95%;
+        width: 100%;
         height: 100%;
-        background: linear-gradient(90deg, #3b82f6, #2dd4bf, #3b82f6);
+        background: linear-gradient(90deg, #60a5fa, #38bdf8, #22d3ee, #60a5fa);
         background-size: 200% 100%;
         transform-origin: left;
         animation: startup-progress 8s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
@@ -175,40 +306,49 @@
         }
       }
 
-      /* Remote chat mode styles - match mobile loading screen */
+      /* Remote chat mode keeps the landscape composition on wide screens and switches to vertical on portrait/narrow screens */
+      html.remote-chat-mode .startup-screen,
       body.remote-chat-mode .startup-screen {
-        background: #020617;
+        background: #08132B !important;
       }
+      html.remote-chat-mode .startup-screen .startup-ambient,
       body.remote-chat-mode .startup-screen .startup-ambient {
         display: none;
       }
+      html.remote-chat-mode .startup-screen::before,
       body.remote-chat-mode .startup-screen::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background-image:
-          linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
-          linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
-        background-size: 120px 120px;
-        opacity: 0.8;
+        display: none;
       }
+      html.remote-chat-mode .startup-screen .startup-content,
       body.remote-chat-mode .startup-screen .startup-content {
-        gap: 20px;
+        gap: 0;
       }
-      body.remote-chat-mode .startup-screen .startup-progress {
-        width: 192px;
+      html.remote-chat-mode .startup-screen .startup-triangle-full,
+      html.remote-chat-mode .startup-screen .startup-triangle-shard,
+      body.remote-chat-mode .startup-screen .startup-triangle-full,
+      body.remote-chat-mode .startup-screen .startup-triangle-shard {
+        width: min(84vw, 1120px);
+        height: min(72vh, 720px);
       }
-      body.remote-chat-mode .startup-screen .startup-progress .bar {
-        animation: startup-progress-remote 2.5s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
-      }
-      @keyframes startup-progress-remote {
-        0% {
-          transform: scaleX(0.5);
-          transform-origin: left;
+      @media (orientation: portrait), (max-aspect-ratio: 11 / 10) {
+        html.remote-chat-mode .startup-screen .startup-triangle-full,
+        html.remote-chat-mode .startup-screen .startup-triangle-shard,
+        body.remote-chat-mode .startup-screen .startup-triangle-full,
+        body.remote-chat-mode .startup-screen .startup-triangle-shard {
+          width: min(80vw, 560px);
+          height: min(84vh, 1040px);
+          transform: translate(-50%, -53%);
+          background: url('startup-triangle-overlay-vertical.svg');
+          background-size: 100% 100%;
+          background-position: center;
+          background-repeat: no-repeat;
+          mask-image: none;
+          -webkit-mask-image: none;
         }
-        100% {
-          transform: scaleX(1);
-        }
+      }
+      html.mobile-embedded-mode.remote-chat-mode .startup-screen,
+      body.mobile-embedded-mode.remote-chat-mode .startup-screen {
+        display: none !important;
       }
       @keyframes startup-shimmer {
         0%,
@@ -220,19 +360,24 @@
         }
       }
     </style>
-    <script type="module" crossorigin src="./assets/Bh1jK4RR.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/DSJ--WB_.js">
-    <link rel="modulepreload" crossorigin href="./assets/DJFczXiF.js">
-    <link rel="modulepreload" crossorigin href="./assets/DFfqbs1x.js">
-    <link rel="modulepreload" crossorigin href="./assets/D1rVp5jG.js">
+    <script type="module" crossorigin src="./assets/C41INxYX.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/Cu3lXGO2.js">
+    <link rel="modulepreload" crossorigin href="./assets/AMy97jbC.js">
+    <link rel="modulepreload" crossorigin href="./assets/DExaIuyF.js">
+    <link rel="modulepreload" crossorigin href="./assets/BDYE2jOJ.js">
+    <link rel="modulepreload" crossorigin href="./assets/WlmLSqAt.js">
+    <link rel="modulepreload" crossorigin href="./assets/bFMdSNfU.js">
+    <link rel="modulepreload" crossorigin href="./assets/CMJyV1u0.js">
+    <link rel="modulepreload" crossorigin href="./assets/CYouyUvc.js">
     <link rel="modulepreload" crossorigin href="./assets/Dmth1JHB.js">
     <link rel="modulepreload" crossorigin href="./assets/BrTqedlK.js">
     <link rel="modulepreload" crossorigin href="./assets/Pr5IawdT.js">
     <link rel="modulepreload" crossorigin href="./assets/DX6XiGOO.js">
-    <link rel="modulepreload" crossorigin href="./assets/DVtPWgPN.js">
-    <link rel="modulepreload" crossorigin href="./assets/DyWaI1fp.js">
-    <link rel="stylesheet" crossorigin href="./assets/CA7nf67Y.css">
-    <link rel="stylesheet" crossorigin href="./assets/C29ZJFZ8.css">
+    <link rel="modulepreload" crossorigin href="./assets/CSHqTWIA.js">
+    <link rel="modulepreload" crossorigin href="./assets/VUb55zkW.js">
+    <link rel="stylesheet" crossorigin href="./assets/6RewuQ7A.css">
+    <link rel="stylesheet" crossorigin href="./assets/CAoNaRE-.css">
+    <link rel="stylesheet" crossorigin href="./assets/pxIxvXIM.css">
   </head>
   <body class="min-h-screen">
     <div id="initial-startup-screen" class="startup-screen">
@@ -243,6 +388,17 @@
         <div class="grid-overlay"></div>
       </div>
       <div class="startup-content">
+        <div class="startup-video-shell">
+          <video class="startup-video-backdrop" autoplay muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true">
+            <source src="./aglit-splash-screen.mp4" type="video/mp4" />
+          </video>
+          <video id="initial-startup-video" class="startup-video" autoplay muted playsinline preload="auto" disablepictureinpicture disableremoteplayback>
+            <source src="./aglit-splash-screen.mp4" type="video/mp4" />
+          </video>
+        </div>
+        <div class="startup-triangle-full"></div>
+        <div class="startup-triangle-shard startup-triangle-left"></div>
+        <div class="startup-triangle-shard startup-triangle-right"></div>
         <div class="startup-logo">
           <img src="./logo-icon.png" alt="Aglit AI logo" />
         </div>
@@ -254,22 +410,260 @@
     </div>
     <div id="root"></div>
     <script>
+      (function() {
+        var splashReadyToHide = false;
+        var splashVideoCompleted = false;
+        var startupFrameSyncHandle = null;
+        var startupFrameSyncStopped = false;
+        var lastShellColor = null;
+
+        function averageChannel(currentValue, nextValue) {
+          return Math.round(currentValue * 0.72 + nextValue * 0.28);
+        }
+
+        function blendColor(previousColor, nextColor) {
+          if (!previousColor) {
+            return nextColor;
+          }
+          return {
+            r: averageChannel(previousColor.r, nextColor.r),
+            g: averageChannel(previousColor.g, nextColor.g),
+            b: averageChannel(previousColor.b, nextColor.b),
+          };
+        }
+
+        function toRgbString(color) {
+          return 'rgb(' + color.r + ', ' + color.g + ', ' + color.b + ')';
+        }
+
+        function sampleRectColor(data, width, x, y, sampleWidth, sampleHeight) {
+          var red = 0;
+          var green = 0;
+          var blue = 0;
+          var count = 0;
+          for (var row = y; row < y + sampleHeight; row += 1) {
+            for (var column = x; column < x + sampleWidth; column += 1) {
+              var index = (row * width + column) * 4;
+              red += data[index];
+              green += data[index + 1];
+              blue += data[index + 2];
+              count += 1;
+            }
+          }
+          if (!count) {
+            return { r: 6, g: 21, b: 42 };
+          }
+          return {
+            r: Math.round(red / count),
+            g: Math.round(green / count),
+            b: Math.round(blue / count),
+          };
+        }
+
+        function averageColors(colors) {
+          var red = 0;
+          var green = 0;
+          var blue = 0;
+          var count = 0;
+          for (var i = 0; i < colors.length; i += 1) {
+            var color = colors[i];
+            if (!color) {
+              continue;
+            }
+            red += color.r;
+            green += color.g;
+            blue += color.b;
+            count += 1;
+          }
+          if (!count) {
+            return { r: 6, g: 21, b: 42 };
+          }
+          return {
+            r: Math.round(red / count),
+            g: Math.round(green / count),
+            b: Math.round(blue / count),
+          };
+        }
+
+        function updateStartupShellBackground() {
+          var splash = document.getElementById('initial-startup-screen');
+          var startupVideoShell = splash ? splash.querySelector('.startup-video-shell') : null;
+          if (!splash || !startupVideoShell) {
+            startupFrameSyncStopped = true;
+            return;
+          }
+          var shellBackground = '#06152a';
+          splash.style.background = shellBackground;
+          startupVideoShell.style.background = shellBackground;
+          startupFrameSyncStopped = true;
+        }
+
+        function scheduleStartupShellBackgroundSync() {
+          if (startupFrameSyncStopped) {
+            return;
+          }
+
+          var startupVideo = document.getElementById('initial-startup-video');
+          if (!startupVideo) {
+            startupFrameSyncStopped = true;
+            return;
+          }
+
+          if (
+            typeof startupVideo.requestVideoFrameCallback === 'function' &&
+            typeof startupVideo.cancelVideoFrameCallback === 'function'
+          ) {
+            startupFrameSyncHandle = startupVideo.requestVideoFrameCallback(function() {
+              startupFrameSyncHandle = null;
+              updateStartupShellBackground();
+            });
+            return;
+          }
+
+          startupFrameSyncHandle = window.setTimeout(function() {
+            startupFrameSyncHandle = null;
+            updateStartupShellBackground();
+          }, 80);
+        }
+
+        function stopStartupShellBackgroundSync() {
+          startupFrameSyncStopped = true;
+          var startupVideo = document.getElementById('initial-startup-video');
+          if (
+            startupVideo &&
+            typeof startupVideo.cancelVideoFrameCallback === 'function' &&
+            typeof startupFrameSyncHandle === 'number'
+          ) {
+            startupVideo.cancelVideoFrameCallback(startupFrameSyncHandle);
+          } else if (startupFrameSyncHandle !== null) {
+            window.clearTimeout(startupFrameSyncHandle);
+          }
+          startupFrameSyncHandle = null;
+        }
+
+        function hideStartupScreen() {
+          var splash = document.getElementById('initial-startup-screen');
+          if (!splash || splash.classList.contains('startup-hidden')) {
+            return;
+          }
+          stopStartupShellBackgroundSync();
+          splash.classList.add('startup-hidden');
+          window.setTimeout(function() {
+            if (splash && splash.parentNode) {
+              splash.parentNode.removeChild(splash);
+            }
+          }, 900);
+        }
+
+        function maybeHideStartupScreen() {
+          if (splashReadyToHide && splashVideoCompleted) {
+            hideStartupScreen();
+          }
+        }
+
+        window.__AGLIT_REQUEST_STARTUP_HIDE__ = function() {
+          splashReadyToHide = true;
+          maybeHideStartupScreen();
+        };
+
+        var startupVideo = document.getElementById('initial-startup-video');
+        if (!startupVideo) {
+          splashVideoCompleted = true;
+          return;
+        }
+
+        var startupBackdropVideo = document.querySelector('.startup-video-backdrop');
+        if (startupBackdropVideo) {
+          var syncBackdropPlayback = function() {
+            if (Math.abs(startupBackdropVideo.currentTime - startupVideo.currentTime) > 0.12) {
+              startupBackdropVideo.currentTime = startupVideo.currentTime;
+            }
+          };
+          startupVideo.addEventListener('play', function() {
+            var playPromise = startupBackdropVideo.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+              playPromise.catch(function() {});
+            }
+          });
+          startupVideo.addEventListener('pause', function() {
+            startupBackdropVideo.pause();
+          });
+          startupVideo.addEventListener('seeking', syncBackdropPlayback);
+          startupVideo.addEventListener('timeupdate', syncBackdropPlayback);
+        }
+
+        startupVideo.addEventListener('loadeddata', function() {
+          updateStartupShellBackground();
+        }, { once: true });
+
+        startupVideo.addEventListener('ended', function() {
+          stopStartupShellBackgroundSync();
+          splashVideoCompleted = true;
+          maybeHideStartupScreen();
+        }, { once: true });
+
+        startupVideo.addEventListener('error', function() {
+          stopStartupShellBackgroundSync();
+          splashVideoCompleted = true;
+          maybeHideStartupScreen();
+        }, { once: true });
+      })();
+    </script>
+    <script>
       // Detect remote chat mode and apply mobile-matching styles
       (function() {
-        var isRemoteChat = window.location.pathname.indexOf('/remote-access') !== -1 ||
+        var params = new URLSearchParams(window.location.search || '');
+        var path = window.location.pathname || '';
+        var isRemoteChat = path.indexOf('/devices/') === 0 ||
+          path.indexOf('/remote-access') !== -1 ||
           window.location.pathname.indexOf('/public-') !== -1 ||
           window.location.search.indexOf('agentId=') !== -1 ||
-          /^\/agents\/[^/]+\/chats/.test(window.location.pathname) ||
-          window.__CHAT_MODE__ === 'public' ||
-          window.__CHAT_MODE__ === 'user';
+          /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
+        var workspaceReference = params.get('workspaceId');
+        var hasWorkspaceReference =
+          typeof workspaceReference === 'string' && workspaceReference.trim().length > 0;
+        var workspaceSurface = (params.get('surface') || '').trim().toLowerCase();
+        var isRemoteWorkspace = path.indexOf('/devices/') === 0 || hasWorkspaceReference || workspaceSurface === 'home';
+        var isMobileEmbedded =
+          window.location.search.indexOf('client=mobile') !== -1 ||
+          window.location.search.indexOf('client%3Dmobile') !== -1 ||
+          /Aglit-Mobile/i.test(navigator.userAgent || '');
         if (isRemoteChat) {
+          document.documentElement.classList.add('remote-chat-mode');
           document.body.classList.add('remote-chat-mode');
+        }
+        if (isRemoteWorkspace) {
+          document.documentElement.classList.add('remote-workspace-mode');
+          document.body.classList.add('remote-workspace-mode');
+        }
+        if (isMobileEmbedded) {
+          document.documentElement.classList.add('mobile-embedded-mode');
+          document.body.classList.add('mobile-embedded-mode');
         }
       })();
     </script>
 
-    <!-- Cloudflare Web Analytics -->
-    <script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "58c5226a19d348ce9239a22c628c4f9e"}'></script>
-    <!-- End Cloudflare Web Analytics -->
+    <script>
+      (function() {
+        function isDisabledFlag(value) {
+          if (value === true) return true;
+          if (typeof value === 'string') {
+            var normalized = value.trim().toLowerCase();
+            return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+          }
+          return false;
+        }
+
+        if (isDisabledFlag(window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__)) {
+          return;
+        }
+
+        var cfScript = document.createElement('script');
+        cfScript.defer = true;
+        cfScript.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+        cfScript.setAttribute('data-cf-beacon', '{"token":"58c5226a19d348ce9239a22c628c4f9e"}');
+        document.body.appendChild(cfScript);
+      })();
+    </script>
   </body>
 </html>

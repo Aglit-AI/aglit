@@ -108,7 +108,7 @@ const resolvePort = (...candidates) => {
 
 const DEV_SERVER_PORT = resolvePort(process.env.SERVER_PORT, process.env.PORT, '49217');
 const DEV_REMOTE_ACCESS_PORT = resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT, '49218');
-const DEV_REMOTE_CHAT_PORT = resolvePort(process.env.REMOTE_CHAT_PORT, '49229');
+const DEV_REMOTE_CHAT_PORT = resolvePort(process.env.REMOTE_CHAT_PORT, '49219');
 const DEV_DESKTOP_UI_PORT = resolvePort(process.env.VITE_DESKTOP_APP_PORT, '5174');
 const DEV_WEB_UI_PORT = resolvePort(process.env.VITE_WEB_APP_PORT, '5173');
 const FORCE_KILL_DUPLICATE_LISTENERS =
@@ -512,6 +512,62 @@ function isLocalPortListening(port, timeoutMs = 1200) {
   });
 }
 
+async function isDesktopUiHealthy(timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`http://127.0.0.1:${DEV_DESKTOP_UI_PORT}/@vite/client`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function killListenersOnPort(port) {
+  const normalizedPort = Number.parseInt(port, 10);
+  if (!Number.isFinite(normalizedPort) || normalizedPort <= 0) {
+    return false;
+  }
+
+  try {
+    if (process.platform === 'win32') {
+      const pids = listWindowsPortPids(normalizedPort);
+      let killed = false;
+      for (const pid of pids) {
+        try {
+          execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'ignore' });
+          killed = true;
+        } catch {
+          // Ignore if already gone.
+        }
+      }
+      return killed;
+    }
+
+    const pids = execSync(`lsof -ti:${normalizedPort}`, {
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .trim()
+      .split('\n')
+      .filter(Boolean);
+
+    if (pids.length === 0) {
+      return false;
+    }
+
+    execSync(`kill ${pids.join(' ')}`, { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function hasEsbuildSpawnPermissionError(output) {
   if (!output) return false;
   return /spawn EPERM/i.test(output) && /esbuild/i.test(output);
@@ -586,6 +642,7 @@ function startDesktopUiWatcher(watchers) {
   const maxRestarts = 2;
   let restartCount = 0;
   let usingFallback = false;
+  let staleServerRestartCount = 0;
 
   const launch = (extraEnv = null) => {
     const watcher = runCommandBackground(command, args, ROOT_DIR, label, {
@@ -595,11 +652,35 @@ function startDesktopUiWatcher(watchers) {
         if (hasPortInUseError(recentOutput, DEV_DESKTOP_UI_PORT)) {
           const isPortActive = await isLocalPortListening(DEV_DESKTOP_UI_PORT);
           if (isPortActive) {
+            const isHealthy = await isDesktopUiHealthy();
+            if (isHealthy) {
+              log(
+                `[${label}] Port ${DEV_DESKTOP_UI_PORT} is already serving. Reusing existing desktop UI server.`,
+                colors.yellow,
+                'warn'
+              );
+              return true;
+            }
+
+            if (staleServerRestartCount >= maxRestarts) {
+              log(
+                `[${label}] Port ${DEV_DESKTOP_UI_PORT} is occupied by an unresponsive desktop UI server and restart budget is exhausted.`,
+                colors.red,
+                'error'
+              );
+              return false;
+            }
+
+            staleServerRestartCount += 1;
             log(
-              `[${label}] Port ${DEV_DESKTOP_UI_PORT} is already serving. Reusing existing desktop UI server.`,
+              `[${label}] Port ${DEV_DESKTOP_UI_PORT} is occupied by an unresponsive desktop UI server. Reclaiming the port and restarting (${staleServerRestartCount}/${maxRestarts}).`,
               colors.yellow,
               'warn'
             );
+            killListenersOnPort(DEV_DESKTOP_UI_PORT);
+            setTimeout(() => {
+              launch(extraEnv);
+            }, 300);
             return true;
           }
         }

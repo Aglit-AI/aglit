@@ -45,6 +45,31 @@ security:
   - oauth: []
   - oauth: []
     twoFactor: []
+x-aglit-browser-routes:
+  deviceHome:
+    path: /devices/{deviceId}
+    page: home
+  deviceComputer:
+    path: /devices/{deviceId}/computer
+    page: computer
+  deviceTerminal:
+    path: /devices/{deviceId}/terminal
+    page: terminal
+  workspaceNewChat:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/chats
+    page: new-chat
+  workspaceChatSession:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}
+    page: chat
+  workspaceDashboard:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/dashboard
+    page: home
+  remoteChat:
+    path: /chats
+    page: new-chat
+  remoteChatSession:
+    path: /chats/{sessionId}
+    page: chat
 components:
   securitySchemes:
     oauth:

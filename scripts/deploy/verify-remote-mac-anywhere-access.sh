@@ -100,7 +100,7 @@ const registryPath = process.argv[1];
 const deviceId = process.argv[2];
 const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
 const host = Array.isArray(registry)
-  ? registry.find(entry => Array.isArray(entry?.vms) && entry.vms.some(vm => vm?.deviceId === deviceId))
+  ? registry.find(entry => Array.isArray(entry?.devices) && entry.devices.some(device => device?.deviceId === deviceId))
   : null;
 if (!host) {
   console.error(`Managed device "${deviceId}" was not found in ${registryPath}`);
@@ -143,7 +143,7 @@ try:
 finally:
     sock.close()
 
-probe_url = f'http://127.0.0.1:{port}/remote-access/api/chats/auth?workspaceId=aglref_probe&deviceId=probe-device'
+probe_url = f'http://127.0.0.1:{port}/remote-access/api/chats/auth?workspaceId=probe&deviceId=probe-device'
 req = urllib.request.Request(probe_url)
 try:
     with urllib.request.urlopen(req, timeout=10) as response:

@@ -1,24 +1,25 @@
-import { matchPath } from 'react-router-dom';
+import {
+  REMOTE_ROUTE_PATTERNS as GENERATED_REMOTE_ROUTE_PATTERNS,
+  matchRemoteBrowserRoute,
+  type RemoteBrowserRoutePage,
+} from '@aglit-ai/types';
 
 export const REMOTE_WORKSPACE_DEVICES_PATH_PREFIX = '/devices';
 export const REMOTE_CHAT_ROUTE_PATH_PREFIX = '/chats';
 export const REMOTE_WORKSPACE_LEGACY_PATH_PREFIX = '/workspaces';
 export const REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX = '/remote-access/workspaces';
 
-export type RemoteRoutePage = 'new-chat' | 'home' | 'chat' | 'computer' | 'terminal';
+export type RemoteRoutePage = RemoteBrowserRoutePage;
 
-const decodeRouteSegment = (value: string | undefined): string | null => {
-  if (!value) {
+const decodeRouteParam = (value: string | undefined): string | null => {
+  if (typeof value !== 'string') {
     return null;
   }
-  try {
-    const decoded = decodeURIComponent(value).trim();
-    return decoded.length > 0 ? decoded : null;
-  } catch {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
 };
+
+export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
 
 export const extractRemoteWorkspaceRouteParams = (
   pathname: string
@@ -26,54 +27,33 @@ export const extractRemoteWorkspaceRouteParams = (
   deviceId: string | null;
   workspaceId: string | null;
 } | null => {
-  const segments = pathname.split('/').filter(Boolean);
-  if (segments.length < 2 || segments[0] !== 'devices') {
-    return null;
-  }
-  if (segments.length >= 3 && segments[2] !== 'workspaces') {
+  const route = matchRemoteBrowserRoute(pathname);
+  const deviceId = decodeRouteParam(route?.params.deviceId);
+  if (!deviceId) {
     return null;
   }
 
   return {
-    deviceId: decodeRouteSegment(segments[1]),
-    workspaceId: segments[2] === 'workspaces' ? decodeRouteSegment(segments[3]) : null,
+    deviceId,
+    workspaceId: decodeRouteParam(route?.params.workspaceId),
   };
 };
 
 export const isRemoteWorkspaceRoutePath = (pathname: string): boolean =>
-  Boolean(extractRemoteWorkspaceRouteParams(pathname)) ||
-  pathname === REMOTE_WORKSPACE_LEGACY_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_WORKSPACE_LEGACY_PATH_PREFIX}/`) ||
-  pathname === REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX}/`);
+  Boolean(extractRemoteWorkspaceRouteParams(pathname));
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
-  const segments = pathname.split('/').filter(Boolean);
-  return (
-    segments.length >= 3 &&
-    segments[0] === 'devices' &&
-    (segments[2] === 'computer' || segments[2] === 'terminal')
-  );
+  const route = matchRemoteBrowserRoute(pathname);
+  return route?.page === 'computer' || route?.page === 'terminal';
 };
 
-export const isRemoteChatRoutePath = (pathname: string): boolean =>
-  pathname === REMOTE_CHAT_ROUTE_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_CHAT_ROUTE_PATH_PREFIX}/`);
+export const isRemoteChatRoutePath = (pathname: string): boolean => {
+  const route = matchRemoteBrowserRoute(pathname);
+  return route?.routeId === 'remoteChat' || route?.routeId === 'remoteChatSession';
+};
 
 export const isCanonicalRemoteRoutePath = (pathname: string): boolean =>
-  isRemoteWorkspaceRoutePath(pathname) ||
-  isRemoteDeviceRoutePath(pathname) ||
-  isRemoteChatRoutePath(pathname);
-
-export const REMOTE_ROUTE_PATTERNS = {
-  remoteChat: REMOTE_CHAT_ROUTE_PATH_PREFIX,
-  remoteChatSession: `${REMOTE_CHAT_ROUTE_PATH_PREFIX}/:sessionId`,
-  workspaceNewChat: `${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/:deviceId/workspaces/:workspaceId/chats`,
-  workspaceChatSession: `${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/:deviceId/workspaces/:workspaceId/chats/:sessionId`,
-  workspaceDashboard: `${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/:deviceId/workspaces/:workspaceId/dashboard`,
-  deviceComputer: `${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/:deviceId/computer`,
-  deviceTerminal: `${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/:deviceId/terminal`,
-} as const;
+  matchRemoteBrowserRoute(pathname) !== null;
 
 export const matchRemoteRoute = (
   pathname: string
@@ -83,91 +63,8 @@ export const matchRemoteRoute = (
   deviceId: string | null;
   workspaceId: string | null;
 } => {
-  const normalizedPath = pathname || '';
-
-  const workspaceChatSession = matchPath(
-    { path: REMOTE_ROUTE_PATTERNS.workspaceChatSession, end: true },
-    normalizedPath
-  );
-  if (workspaceChatSession) {
-    return {
-      page: 'chat',
-      sessionId: decodeRouteSegment(workspaceChatSession.params.sessionId) ?? null,
-      deviceId: decodeRouteSegment(workspaceChatSession.params.deviceId) ?? null,
-      workspaceId: decodeRouteSegment(workspaceChatSession.params.workspaceId) ?? null,
-    };
-  }
-
-  const workspaceNewChat = matchPath(
-    { path: REMOTE_ROUTE_PATTERNS.workspaceNewChat, end: true },
-    normalizedPath
-  );
-  if (workspaceNewChat) {
-    return {
-      page: 'new-chat',
-      sessionId: null,
-      deviceId: decodeRouteSegment(workspaceNewChat.params.deviceId) ?? null,
-      workspaceId: decodeRouteSegment(workspaceNewChat.params.workspaceId) ?? null,
-    };
-  }
-
-  const workspaceDashboard = matchPath(
-    { path: REMOTE_ROUTE_PATTERNS.workspaceDashboard, end: true },
-    normalizedPath
-  );
-  if (workspaceDashboard) {
-    return {
-      page: 'home',
-      sessionId: null,
-      deviceId: decodeRouteSegment(workspaceDashboard.params.deviceId) ?? null,
-      workspaceId: decodeRouteSegment(workspaceDashboard.params.workspaceId) ?? null,
-    };
-  }
-
-  const deviceComputer = matchPath(
-    { path: REMOTE_ROUTE_PATTERNS.deviceComputer, end: true },
-    normalizedPath
-  );
-  if (deviceComputer) {
-    return {
-      page: 'computer',
-      sessionId: null,
-      deviceId: decodeRouteSegment(deviceComputer.params.deviceId) ?? null,
-      workspaceId: null,
-    };
-  }
-
-  const deviceTerminal = matchPath(
-    { path: REMOTE_ROUTE_PATTERNS.deviceTerminal, end: true },
-    normalizedPath
-  );
-  if (deviceTerminal) {
-    return {
-      page: 'terminal',
-      sessionId: null,
-      deviceId: decodeRouteSegment(deviceTerminal.params.deviceId) ?? null,
-      workspaceId: null,
-    };
-  }
-
-  const remoteChatSession = matchPath(
-    { path: REMOTE_ROUTE_PATTERNS.remoteChatSession, end: true },
-    normalizedPath
-  );
-  if (remoteChatSession) {
-    return {
-      page: 'chat',
-      sessionId: decodeRouteSegment(remoteChatSession.params.sessionId) ?? null,
-      deviceId: null,
-      workspaceId: null,
-    };
-  }
-
-  const remoteChat = matchPath(
-    { path: REMOTE_ROUTE_PATTERNS.remoteChat, end: true },
-    normalizedPath
-  );
-  if (remoteChat) {
+  const route = matchRemoteBrowserRoute(pathname);
+  if (!route) {
     return {
       page: 'new-chat',
       sessionId: null,
@@ -177,9 +74,9 @@ export const matchRemoteRoute = (
   }
 
   return {
-    page: 'new-chat',
-    sessionId: null,
-    deviceId: null,
-    workspaceId: null,
+    page: route.page,
+    sessionId: decodeRouteParam(route.params.sessionId),
+    deviceId: decodeRouteParam(route.params.deviceId),
+    workspaceId: decodeRouteParam(route.params.workspaceId),
   };
 };

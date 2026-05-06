@@ -141,7 +141,12 @@ export {
   RUNTIME_API_ENDPOINTS,
   BASE_ROUTES,
   REMOTE_ROUTES,
+  REMOTE_ROUTE_PATTERNS,
+  REMOTE_BROWSER_ROUTE_DEFS,
+  buildRemoteBrowserRoutePath,
+  matchRemoteBrowserRoute,
 } from './generated/runtime-api-types';
+export type { RemoteBrowserRoutePage, RemoteBrowserRouteId } from './generated/runtime-api-types';
 // Re-export Runtime API types under namespace for full access
 export * as RuntimeApi from './generated/runtime-api-types';
 export * from './generated/tool-builder-input';

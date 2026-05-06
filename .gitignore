@@ -86,6 +86,7 @@ scripts/tmp_*.mjs
 .dev-locks/
 /.dev-locks/*.lock.json
 .deploy-locks/
+.nx/
 .artifacts/
 tmp_*.png
 # Occasionally a stray template-expansion artifact ends up at repo root.

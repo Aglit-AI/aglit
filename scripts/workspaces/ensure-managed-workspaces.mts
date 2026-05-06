@@ -62,6 +62,7 @@ type ManagedRegistryVmEntry = {
   desktopRollout?: {
     enabled?: boolean;
     vmName?: string;
+    remoteAccessAllowedEmailPatterns?: string[];
     workspaces?: ManagedRegistryWorkspaceEntry[];
   };
 };
@@ -70,9 +71,10 @@ type ManagedRegistryHostEntry = {
   hostId?: string;
   desktopRollout?: {
     enabled?: boolean;
+    remoteAccessAllowedEmailPatterns?: string[];
     workspaces?: ManagedRegistryWorkspaceEntry[];
   };
-  vms?: ManagedRegistryVmEntry[];
+  devices?: ManagedRegistryVmEntry[];
 };
 
 type PublishEligibilityResponse = {
@@ -212,8 +214,8 @@ const findRegistryWorkspaceEntries = (
   const host = hostId
     ? registry.find(entry => toNonEmptyString(entry.hostId) === hostId)
     : registry.find(entry =>
-        Array.isArray(entry.vms) &&
-        entry.vms.some(vm => toNonEmptyString(vm.deviceId) === deviceId)
+        Array.isArray(entry.devices) &&
+        entry.devices.some(device => toNonEmptyString(device.deviceId) === deviceId)
       );
 
   if (!host) {
@@ -228,15 +230,15 @@ const findRegistryWorkspaceEntries = (
     ? host.desktopRollout?.workspaces
     : [];
   if (deviceId) {
-    const matchedVm = Array.isArray(host.vms)
-      ? host.vms.find(vm => toNonEmptyString(vm.deviceId) === deviceId)
+    const matchedDevice = Array.isArray(host.devices)
+      ? host.devices.find(device => toNonEmptyString(device.deviceId) === deviceId)
       : null;
-    if (!matchedVm) {
+    if (!matchedDevice) {
       throw new Error(`Managed device not found under host in registry: ${deviceId}`);
     }
-    return Array.isArray(matchedVm.desktopRollout?.workspaces) &&
-      matchedVm.desktopRollout.workspaces.length > 0
-      ? matchedVm.desktopRollout.workspaces
+    return Array.isArray(matchedDevice.desktopRollout?.workspaces) &&
+      matchedDevice.desktopRollout.workspaces.length > 0
+      ? matchedDevice.desktopRollout.workspaces
       : hostWorkspaces;
   }
 

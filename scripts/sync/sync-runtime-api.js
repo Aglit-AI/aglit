@@ -434,6 +434,162 @@ const extractParams = (path) => {
   return matches.map(m => m.slice(1, -1));
 };
 
+const buildRemoteBrowserRoutes = (remoteSpec) => {
+  const lines = [];
+  const browserRoutes = remoteSpec?.['x-aglit-browser-routes'];
+  if (!browserRoutes || typeof browserRoutes !== 'object') {
+    return '';
+  }
+
+  const routeEntries = Object.entries(browserRoutes)
+    .map(([routeId, config]) => {
+      const normalized = config && typeof config === 'object' ? config : {};
+      const path = typeof normalized.path === 'string' ? normalized.path.trim() : '';
+      const page = typeof normalized.page === 'string' ? normalized.page.trim() : '';
+      if (!path || !page) {
+        return null;
+      }
+      const expressPath = toExpressPath(path);
+      return {
+        routeId,
+        page,
+        openApiPath: path,
+        expressPath,
+        params: extractParams(path),
+      };
+    })
+    .filter(Boolean);
+
+  if (routeEntries.length === 0) {
+    return '';
+  }
+
+  const pages = [...new Set(routeEntries.map(route => route.page))];
+
+  lines.push('');
+  lines.push('// =============================================================================');
+  lines.push('// Browser Remote Routes');
+  lines.push('// =============================================================================');
+  lines.push('');
+  lines.push(
+    `export type RemoteBrowserRoutePage = ${pages.map(page => JSON.stringify(page)).join(' | ')};`
+  );
+  lines.push('');
+  lines.push('export const REMOTE_ROUTE_PATTERNS = {');
+  for (const route of routeEntries) {
+    lines.push(`  ${route.routeId}: '${route.expressPath}',`);
+  }
+  lines.push('} as const;');
+  lines.push('');
+  lines.push(
+    'export type RemoteBrowserRouteId = keyof typeof REMOTE_ROUTE_PATTERNS;'
+  );
+  lines.push('');
+  lines.push('export interface RemoteBrowserRouteDefinition {');
+  lines.push('  page: RemoteBrowserRoutePage;');
+  lines.push('  openApiPath: string;');
+  lines.push('  expressPath: string;');
+  lines.push('  params: readonly string[];');
+  lines.push('}');
+  lines.push('');
+  lines.push(
+    'export const REMOTE_BROWSER_ROUTE_DEFS: Record<RemoteBrowserRouteId, RemoteBrowserRouteDefinition> = {'
+  );
+  for (const route of routeEntries) {
+    lines.push(`  ${route.routeId}: {`);
+    lines.push(`    page: ${JSON.stringify(route.page)},`);
+    lines.push(`    openApiPath: ${JSON.stringify(route.openApiPath)},`);
+    lines.push(`    expressPath: ${JSON.stringify(route.expressPath)},`);
+    lines.push(`    params: [${route.params.map(param => JSON.stringify(param)).join(', ')}] as const,`);
+    lines.push('  },');
+  }
+  lines.push('};');
+  lines.push('');
+  lines.push('export interface RemoteBrowserRouteParamsMap {');
+  for (const route of routeEntries) {
+    if (route.params.length === 0) {
+      lines.push(`  ${route.routeId}: Record<string, never>;`);
+      continue;
+    }
+    lines.push(
+      `  ${route.routeId}: { ${route.params.map(param => `${param}: string`).join('; ')} };`
+    );
+  }
+  lines.push('}');
+  lines.push('');
+  lines.push(
+    'export interface MatchedRemoteBrowserRoute<K extends RemoteBrowserRouteId = RemoteBrowserRouteId> {'
+  );
+  lines.push('  routeId: K;');
+  lines.push('  page: RemoteBrowserRoutePage;');
+  lines.push('  params: RemoteBrowserRouteParamsMap[K];');
+  lines.push('}');
+  lines.push('');
+  lines.push(
+    'const matchExpressStylePath = (expressPath: string, pathname: string): Record<string, string> | null => {'
+  );
+  lines.push("  const normalizedPath = pathname.trim() || '/';");
+  lines.push('  const regexStr = expressPath');
+  lines.push("    .replace(/:[^/]+/g, '([^/]+)')");
+  lines.push("    .replace(/\\//g, '\\\\/');");
+  lines.push('  const regex = new RegExp(`^${regexStr}$`);');
+  lines.push('  const match = normalizedPath.match(regex);');
+  lines.push('  if (!match) {');
+  lines.push('    return null;');
+  lines.push('  }');
+  lines.push('  const routeDef = Object.values(REMOTE_BROWSER_ROUTE_DEFS).find(');
+  lines.push('    def => def.expressPath === expressPath');
+  lines.push('  );');
+  lines.push('  if (!routeDef) {');
+  lines.push('    return null;');
+  lines.push('  }');
+  lines.push('  const params: Record<string, string> = {};');
+  lines.push('  routeDef.params.forEach((param, index) => {');
+  lines.push('    params[param] = decodeURIComponent(match[index + 1] || \'\');');
+  lines.push('  });');
+  lines.push('  return params;');
+  lines.push('};');
+  lines.push('');
+  lines.push('export function matchRemoteBrowserRoute(');
+  lines.push('  pathname: string');
+  lines.push('): MatchedRemoteBrowserRoute | null {');
+  lines.push("  const normalizedPath = pathname || '/';");
+  lines.push('  for (const [routeId, def] of Object.entries(REMOTE_BROWSER_ROUTE_DEFS) as Array<');
+  lines.push('    [RemoteBrowserRouteId, RemoteBrowserRouteDefinition]');
+  lines.push('  >) {');
+  lines.push('    const params = matchExpressStylePath(def.expressPath, normalizedPath);');
+  lines.push('    if (params) {');
+  lines.push('      return {');
+  lines.push('        routeId,');
+  lines.push('        page: def.page,');
+  lines.push('        params: params as RemoteBrowserRouteParamsMap[typeof routeId],');
+  lines.push('      };');
+  lines.push('    }');
+  lines.push('  }');
+  lines.push('  return null;');
+  lines.push('}');
+  lines.push('');
+  lines.push(
+    'export function buildRemoteBrowserRoutePath<K extends RemoteBrowserRouteId>('
+  );
+  lines.push('  routeId: K,');
+  lines.push('  params: RemoteBrowserRouteParamsMap[K]');
+  lines.push('): string {');
+  lines.push('  const def = REMOTE_BROWSER_ROUTE_DEFS[routeId];');
+  lines.push('  let path = def.expressPath;');
+  lines.push('  for (const key of def.params) {');
+  lines.push('    const value = (params as Record<string, string>)[key];');
+  lines.push("    if (value === undefined || value === null || value === '') {");
+  lines.push("      throw new Error(`Missing required browser route parameter '${key}' for route '${routeId}'`);");
+  lines.push('    }');
+  lines.push('    path = path.replace(`:${key}`, encodeURIComponent(String(value)));');
+  lines.push('  }');
+  lines.push('  return path;');
+  lines.push('}');
+
+  return lines.join('\n');
+};
+
 const buildContextRoutes = (baseOps, remoteOps) => {
   const lines = [];
 
@@ -993,6 +1149,9 @@ const main = () => {
 
   // Generate endpoint enum and metadata
   output.push(buildEndpointEnum(allOperations));
+
+  // Generate browser route helpers from the remote schema family
+  output.push(buildRemoteBrowserRoutes(remoteSpec));
 
   // Generate context-specific route lists
   output.push(buildContextRoutes(baseOps, remoteOps));

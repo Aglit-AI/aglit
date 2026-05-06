@@ -28,6 +28,7 @@ Options:
   --sign-identity <name>          macOS signing identity to use inside guests
                                   Default: ad-hoc (-)
   --no-sign                       Skip guest signing entirely
+  --unpacked-runtime-only        Delta mode: update unpacked dist-electron only
   --help                          Show this help
 
 Examples:
@@ -52,6 +53,9 @@ SIGN_IDENTITY="-"
 REMOTE_PORT="49118"
 TAILSCALE_HOST=""
 HOST_LOCAL_MODE=0
+GUEST_SIGN_TIMEOUT_SECONDS=900
+DELTA_JS_ONLY=0
+DELTA_UNPACKED_RUNTIME_ONLY=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -90,6 +94,14 @@ while [[ $# -gt 0 ]]; do
     --sign-identity)
       SIGN_IDENTITY="${2:-}"
       shift 2
+      ;;
+    --delta-js-only)
+      DELTA_JS_ONLY=1
+      shift
+      ;;
+    --unpacked-runtime-only)
+      DELTA_UNPACKED_RUNTIME_ONLY=1
+      shift
       ;;
     --help|-h)
       usage
@@ -156,6 +168,7 @@ const normalizeWorkspaceAuthUrls = value =>
   Array.isArray(value)
     ? value.map(entry => normalizeString(entry)).filter(Boolean)
     : [];
+const listManagedDevices = host => (Array.isArray(host?.devices) ? host.devices : []);
 const toPort = value => {
   const parsed = Number.parseInt(String(value ?? ""), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
@@ -164,8 +177,7 @@ const toPort = value => {
 const host = hostId
   ? registry.find(entry => normalizeString(entry?.hostId) === hostId)
   : registry.find(entry =>
-      Array.isArray(entry?.vms) &&
-      entry.vms.some(vm => normalizeString(vm?.deviceId) === deviceId)
+      listManagedDevices(entry).some(device => normalizeString(device?.deviceId) === deviceId)
     );
 
 if (!host) {
@@ -212,22 +224,22 @@ if (!/\.ts\.net$/i.test(host.endpoint.trim())) {
 }
 
 const hostRollout = host.desktopRollout || {};
-const guestTargets = (Array.isArray(host.vms) ? host.vms : [])
-  .filter(vm => vm && vm.platform === "mac")
-  .map(vm => {
-    const vmRollout = vm.desktopRollout || {};
-    const vmName = normalizeString(vmRollout.vmName);
-    if (vmRollout.enabled !== true || !vmName) {
+const guestTargets = listManagedDevices(host)
+  .filter(device => device && device.platform === "mac")
+  .map(device => {
+    const deviceRollout = device.desktopRollout || {};
+    const vmName = normalizeString(deviceRollout.vmName);
+    if (deviceRollout.enabled !== true || !vmName) {
       return null;
     }
     return {
-      deviceId: normalizeString(vm.deviceId),
+      deviceId: normalizeString(device.deviceId),
       deviceName:
-        normalizeString(vm.deviceName) || normalizeString(vm.deviceId) || vmName,
+        normalizeString(device.deviceName) || normalizeString(device.deviceId) || vmName,
       vmName,
-      remotePort: toPort(vmRollout.remotePort) || toPort(hostRollout.remotePort) || fallbackRemotePort,
+      remotePort: toPort(deviceRollout.remotePort) || toPort(hostRollout.remotePort) || fallbackRemotePort,
       workspaceAuthUrls: normalizeWorkspaceAuthUrls(
-        vmRollout.workspaceAuthUrls || hostRollout.workspaceAuthUrls
+        deviceRollout.workspaceAuthUrls || hostRollout.workspaceAuthUrls
       ),
     };
   })
@@ -286,9 +298,18 @@ timestamp="$(date +%Y%m%d-%H%M%S)"
 deploy_id="deploy-$timestamp"
 remote_lock_dir="$DEPLOY_ROOT/.deploy-lock-$HOST_IDENTIFIER"
 host_payload_name="$(basename "$SOURCE_APP")"
-host_payload_stage_root="$DEPLOY_ROOT/$deploy_id/host-payload"
-host_payload_root="$host_payload_stage_root"
+host_payload_cache_root="$DEPLOY_ROOT/host-payload-cache"
+host_payload_root="$host_payload_cache_root"
 host_payload_app="$host_payload_root/$host_payload_name"
+host_payload_frameworks_dir="$host_payload_app/Contents/Frameworks"
+source_runtime_root="$SOURCE_APP/Contents/Resources/app.asar.unpacked"
+if [[ ! -d "$source_runtime_root/dist-electron" ]]; then
+  source_runtime_root="$SOURCE_APP/Contents/Resources/app"
+fi
+if [[ ! -d "$source_runtime_root/dist-electron" ]]; then
+  echo "Managed delta source bundle is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app" >&2
+  exit 1
+fi
 host_payload_rsync_target="${TAILSCALE_HOST}:$(printf '%q' "$host_payload_root")/"
 host_endpoint="${TAILSCALE_HOST#*@}"
 local_tailscale_dns="$(
@@ -343,6 +364,7 @@ trap 'cleanup_remote_host_stage; release_remote_lock' ERR
 run_host_shell "
 set -e
 mkdir -p '$DEPLOY_ROOT/backups'
+mkdir -p '$host_payload_cache_root'
 if ! mkdir '$remote_lock_dir' 2>/dev/null; then
   echo 'another managed deploy is already running for this host' >&2
   exit 1
@@ -353,14 +375,60 @@ rm -rf '$DEPLOY_ROOT/$deploy_id'
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   echo "Using source bundle directly on local managed host staging path."
 else
-  run_host_shell "mkdir -p '$host_payload_root'" >/dev/null
-  echo "Copying bundle to host staging area..."
-  rsync -a --delete --itemize-changes "$SOURCE_APP" "$host_payload_rsync_target"
+  if [[ "$DELTA_JS_ONLY" == "1" ]]; then
+    run_host_shell "mkdir -p '$host_payload_app/Contents/Resources/app.asar.unpacked/dist-electron' '$host_payload_frameworks_dir'" >/dev/null
+    echo "Copying JS/runtime delta payload to host staging area..."
+    if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" != "1" ]]; then
+      gzip -1 -c "$SOURCE_APP/Contents/Resources/app.asar" | \
+        ssh "$TAILSCALE_HOST" "
+          set -e
+          target_dir=$(printf '%q' "$host_payload_app/Contents/Resources")
+          incoming_file=\"\$target_dir/.app.asar.incoming-$deploy_id\"
+          target_file=\"\$target_dir/app.asar\"
+          mkdir -p \"\$target_dir\"
+          gunzip -c > \"\$incoming_file\"
+          mv \"\$incoming_file\" \"\$target_file\"
+        "
+    fi
+    tar -C "$source_runtime_root" -cf - dist-electron | \
+      ssh "$TAILSCALE_HOST" "
+        set -e
+        target_parent=$(printf '%q' "$host_payload_app/Contents/Resources/app.asar.unpacked")
+        incoming_dir=\"\$target_parent/.dist-electron.incoming-$deploy_id\"
+        rm -rf \"\$incoming_dir\"
+        mkdir -p \"\$incoming_dir\"
+        tar -xf - -C \"\$incoming_dir\"
+        rm -rf \"\$target_parent/dist-electron\"
+        mv \"\$incoming_dir/dist-electron\" \"\$target_parent/dist-electron\"
+        rmdir \"\$incoming_dir\" || true
+      "
+    while IFS= read -r framework_lib; do
+      [[ -n "$framework_lib" ]] || continue
+      rsync -a --inplace --itemize-changes \
+        "$framework_lib" \
+        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_frameworks_dir")/"
+    done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
+  else
+    run_host_shell "mkdir -p '$host_payload_root'" >/dev/null
+    echo "Copying bundle to host staging area..."
+    tar -C "$(dirname "$SOURCE_APP")" -cf - "$(basename "$SOURCE_APP")" | \
+      ssh "$TAILSCALE_HOST" "
+        set -e
+        target_root=$(printf '%q' "$host_payload_root")
+        incoming_dir=\"\$target_root/.bundle.incoming-$deploy_id\"
+        rm -rf \"\$incoming_dir\"
+        mkdir -p \"\$incoming_dir\"
+        tar -xf - -C \"\$incoming_dir\"
+        rm -rf \"\$target_root/$(basename "$SOURCE_APP")\"
+        mv \"\$incoming_dir/$(basename "$SOURCE_APP")\" \"\$target_root/$(basename "$SOURCE_APP")\"
+        rmdir \"\$incoming_dir\" || true
+      "
+  fi
 fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q python3 -' \
+  printf 'HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$host_payload_root" \
@@ -369,7 +437,9 @@ remote_env_cmd="$(
     "$SMOKE_WAIT_SECONDS" \
     "$GUEST_TARGETS_B64" \
     "$SIGN_STAGED_APP" \
-    "$SIGN_IDENTITY"
+    "$SIGN_IDENTITY" \
+    "$DELTA_JS_ONLY" \
+    "$DELTA_UNPACKED_RUNTIME_ONLY"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
@@ -382,6 +452,8 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_GUEST_TARGETS_B64="$GUEST_TARGETS_B64" \
     HOST_FANOUT_SIGN_STAGED_APP="$SIGN_STAGED_APP" \
     HOST_FANOUT_SIGN_IDENTITY="$SIGN_IDENTITY" \
+    HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
+    HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
     python3 - <<'PY'
 import base64
 import json
@@ -403,9 +475,15 @@ smoke_wait_seconds = int(os.environ['HOST_FANOUT_SMOKE_WAIT_SECONDS'])
 guest_targets = json.loads(base64.b64decode(os.environ['HOST_FANOUT_GUEST_TARGETS_B64']).decode('utf-8'))
 sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
+delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
+delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
+http_unpack_archive_name = 'dist-electron-unpacked.tar'
+http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_name)
+http_frameworks_archive_name = 'frameworks-libvips.tar'
+http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
 
 smoke_script = r'''
@@ -449,7 +527,7 @@ def check_auth():
     for auth_path in auth_paths:
         url = (
             f"http://127.0.0.1:{remote_port}{auth_path}"
-            "?workspaceId=aglref_probe&deviceId=probe-device&mode=chat"
+            "?workspaceId=probe&deviceId=probe-device&mode=chat"
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
@@ -494,20 +572,14 @@ device_id = sys.argv[2]
 device_name = sys.argv[3]
 
 settings_dir = os.path.expanduser(os.path.join('~/Library/Application Support', app_support_name))
-settings_paths = [
-    os.path.join(settings_dir, 'system-settings.json'),
-    os.path.join(settings_dir, 'systemSettings.json'),
-]
+settings_path = os.path.join(settings_dir, 'system-settings.json')
 os.makedirs(settings_dir, exist_ok=True)
 
 payload = {}
-for settings_path in settings_paths:
-    if not os.path.exists(settings_path):
-        continue
+if os.path.exists(settings_path):
     try:
         with open(settings_path, 'r', encoding='utf-8') as handle:
             payload = json.load(handle)
-            break
     except Exception:
         payload = {}
 
@@ -520,12 +592,89 @@ if not isinstance(settings, dict):
 
 settings.pop('remoteAccessDeviceId', None)
 settings['remoteAccessDeviceName'] = device_name
+settings['runInVirtualMachine'] = True
 payload['settings'] = settings
 
-for settings_path in settings_paths:
-    with open(settings_path, 'w', encoding='utf-8') as handle:
-        json.dump(payload, handle, indent=2)
-        handle.write('\n')
+with open(settings_path, 'w', encoding='utf-8') as handle:
+    json.dump(payload, handle, indent=2)
+    handle.write('\n')
+'''.encode('utf-8')
+
+trusted_apps_seed_script = r'''
+import json
+import os
+import sys
+
+app_support_name = sys.argv[1]
+
+security_dir = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name, 'security')
+)
+trusted_apps_path = os.path.join(security_dir, 'trusted-apps.json')
+chrome_native_host_path = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name, 'chrome-native-host', 'chrome-native-host.sh')
+)
+chrome_app_path = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+os.makedirs(security_dir, exist_ok=True)
+
+payload = {'version': 1, 'apps': []}
+if os.path.exists(trusted_apps_path):
+    try:
+        with open(trusted_apps_path, 'r', encoding='utf-8') as handle:
+            existing = json.load(handle)
+        if isinstance(existing, dict):
+            payload = existing
+    except Exception:
+        payload = {'version': 1, 'apps': []}
+
+apps = payload.get('apps')
+if not isinstance(apps, list):
+    apps = []
+
+required_entries = [
+    {
+        'bundleId': 'com.google.Chrome',
+        'teamId': 'EQHXZ8M8AV',
+        'addedAt': '2026-05-06T06:10:00.000Z',
+    },
+    {
+        'bundleId': 'Unknown',
+        'teamId': 'Unknown',
+        'executablePath': chrome_app_path,
+        'addedAt': '2026-05-06T06:10:00.000Z',
+    },
+    {
+        'bundleId': 'Unknown',
+        'teamId': 'Unknown',
+        'executablePath': chrome_native_host_path,
+        'addedAt': '2026-05-06T06:10:00.000Z',
+    },
+]
+
+for required in required_entries:
+    exists = any(
+        isinstance(entry, dict)
+        and (
+            (
+                required.get('executablePath')
+                and entry.get('executablePath') == required.get('executablePath')
+            )
+            or (
+                entry.get('bundleId') == required['bundleId']
+                and entry.get('teamId') == required['teamId']
+            )
+        )
+        for entry in apps
+    )
+    if not exists:
+        apps.append(required)
+
+payload['version'] = 1
+payload['apps'] = apps
+
+with open(trusted_apps_path, 'w', encoding='utf-8') as handle:
+    json.dump(payload, handle, indent=2)
+    handle.write('\n')
 '''.encode('utf-8')
 
 def find_tart_binary():
@@ -576,6 +725,54 @@ def reserve_tcp_port():
 
 def build_http_payload():
     os.makedirs(http_payload_dir, exist_ok=True)
+    http_bundle_link = os.path.join(http_payload_dir, host_payload_name)
+    if os.path.lexists(http_bundle_link):
+        if os.path.isdir(http_bundle_link) and not os.path.islink(http_bundle_link):
+            shutil.rmtree(http_bundle_link)
+        else:
+            os.remove(http_bundle_link)
+    os.symlink(os.path.join(host_payload_root, host_payload_name), http_bundle_link)
+    if os.path.exists(http_unpack_archive_path):
+        os.remove(http_unpack_archive_path)
+    run(
+        [
+            'tar',
+            '-cf',
+            http_unpack_archive_path,
+            '-C',
+            os.path.join(
+                host_payload_root,
+                host_payload_name,
+                'Contents',
+                'Resources',
+                'app.asar.unpacked',
+            ),
+            'dist-electron',
+        ],
+        timeout=60 * 60,
+    )
+    if os.path.exists(http_frameworks_archive_path):
+        os.remove(http_frameworks_archive_path)
+    frameworks_dir = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Frameworks',
+    )
+    framework_dylibs = sorted(
+        entry
+        for entry in os.listdir(frameworks_dir)
+        if entry.startswith('libvips-cpp') and entry.endswith('.dylib')
+    ) if os.path.isdir(frameworks_dir) else []
+    if framework_dylibs:
+        run(
+            ['tar', '-cf', http_frameworks_archive_path, '-C', frameworks_dir, *framework_dylibs],
+            timeout=60 * 60,
+        )
+    if delta_js_only:
+        if os.path.exists(http_archive_path):
+            os.remove(http_archive_path)
+        return
     if os.path.exists(http_archive_path):
         os.remove(http_archive_path)
     run(
@@ -615,11 +812,7 @@ def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
-            tart_shell(
-                vm_name,
-                f'test -d {q(shared_app_path)}',
-                timeout=15,
-            )
+            tart_shell(vm_name, 'true', timeout=15)
             return
         except Exception:
             run([tart, 'stop', vm_name], timeout=60)
@@ -703,6 +896,161 @@ test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
         timeout=60 * 60,
     )
 
+def guest_free_kib(vm_name):
+    result = tart_shell(
+        vm_name,
+        "df -Pk /Applications | tail -1 | awk '{print $4}'",
+        timeout=15,
+    )
+    value = result.stdout.decode('utf-8').strip()
+    return int(value or '0')
+
+def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
+    host_candidates = ' '.join(http_gateway_candidates)
+    bundle_url_path = host_payload_name.replace(' ', '%20')
+    target_asar = os.path.join(target_app, 'Contents', 'Resources', 'app.asar')
+    temp_asar = f'{target_asar}.incoming-{deploy_id}'
+    backup_asar = f'{target_asar}.bak-{deploy_id}'
+    target_unpacked_parent = os.path.join(
+        target_app, 'Contents', 'Resources', 'app.asar.unpacked'
+    )
+    target_unpacked_subtree = os.path.join(target_unpacked_parent, 'dist-electron')
+    temp_unpack_root = f'{target_unpacked_parent}.incoming-{deploy_id}'
+    backup_unpack_dir = f'{target_unpacked_subtree}.bak-{deploy_id}'
+    temp_unpack_tar = f'{target_unpacked_subtree}.incoming-{deploy_id}.tar'
+    target_frameworks_dir = os.path.join(target_app, 'Contents', 'Frameworks')
+    backup_frameworks_dir = f'{target_frameworks_dir}.libvips-bak-{deploy_id}'
+    temp_frameworks_dir = f'{target_frameworks_dir}.incoming-{deploy_id}'
+    temp_frameworks_tar = f'{target_frameworks_dir}.incoming-{deploy_id}.tar'
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+target_asar={q(target_asar)}
+temp_asar={q(temp_asar)}
+backup_asar={q(backup_asar)}
+target_unpacked_parent={q(target_unpacked_parent)}
+target_unpacked_subtree={q(target_unpacked_subtree)}
+temp_unpack_root={q(temp_unpack_root)}
+backup_unpack_dir={q(backup_unpack_dir)}
+temp_unpack_tar={q(temp_unpack_tar)}
+target_frameworks_dir={q(target_frameworks_dir)}
+backup_frameworks_dir={q(backup_frameworks_dir)}
+temp_frameworks_dir={q(temp_frameworks_dir)}
+temp_frameworks_tar={q(temp_frameworks_tar)}
+http_port={q(str(http_port))}
+fetched=0
+rm -f "$temp_asar"
+rm -f "$backup_asar"
+rm -f "$temp_unpack_tar"
+rm -f "$temp_frameworks_tar"
+rm -rf "$temp_unpack_root" "$backup_unpack_dir" "$backup_frameworks_dir" "$temp_frameworks_dir"
+if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
+  for host_ip in {host_candidates}; do
+    if curl -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
+      curl -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
+      fetched=1
+      break
+    fi
+  done
+  if [ "$fetched" != "1" ]; then
+    echo "failed to fetch app.asar from managed host" >&2
+    exit 1
+  fi
+  test -f "$temp_asar"
+fi
+fetched=0
+mkdir -p "$temp_unpack_root"
+for host_ip in {host_candidates}; do
+  if curl -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
+    curl -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
+    fetched=1
+    break
+  fi
+done
+if [ "$fetched" != "1" ]; then
+  echo "failed to fetch dist-electron unpacked archive from managed host" >&2
+  exit 1
+fi
+tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
+test -d "$temp_unpack_root/dist-electron"
+if [ -d "$target_unpacked_subtree" ]; then
+  mv "$target_unpacked_subtree" "$backup_unpack_dir"
+fi
+if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
+  mv "$target_asar" "$backup_asar"
+  mv "$temp_asar" "$target_asar"
+fi
+mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
+fetched=0
+mkdir -p "$temp_frameworks_dir"
+for host_ip in {host_candidates}; do
+  if curl -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
+    curl -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
+    fetched=1
+    break
+  fi
+done
+if [ "$fetched" = "1" ]; then
+  tar -xf "$temp_frameworks_tar" -C "$temp_frameworks_dir"
+  mkdir -p "$target_frameworks_dir"
+  existing_libvips="$(find "$target_frameworks_dir" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' -print)"
+  if [ -n "$existing_libvips" ]; then
+    mkdir -p "$backup_frameworks_dir"
+    while IFS= read -r dylib; do
+      [ -n "$dylib" ] || continue
+      mv "$dylib" "$backup_frameworks_dir/"
+    done <<EOF
+$existing_libvips
+EOF
+  fi
+  find "$temp_frameworks_dir" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' -exec mv {{}} "$target_frameworks_dir"/ \\;
+fi
+rm -f "$temp_unpack_tar"
+rmdir "$temp_unpack_root" || true
+rm -f "$temp_frameworks_tar"
+rm -rf "$temp_frameworks_dir"
+''',
+        timeout=60 * 60,
+    )
+    return backup_asar, backup_unpack_dir, backup_frameworks_dir
+
+def finalize_guest_asar_patch(vm_name, backup_asar, backup_unpack_dir, backup_frameworks_dir):
+    tart_shell(
+        vm_name,
+        f'rm -f {q(backup_asar)}; rm -rf {q(backup_unpack_dir)} {q(backup_frameworks_dir)}',
+        timeout=20,
+    )
+
+def rollback_guest_asar_patch(vm_name, backup_asar, backup_unpack_dir, backup_frameworks_dir):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+target_asar={q(os.path.join(target_app, 'Contents', 'Resources', 'app.asar'))}
+backup_asar={q(backup_asar)}
+target_unpacked_subtree={q(os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron'))}
+backup_unpack_dir={q(backup_unpack_dir)}
+target_frameworks_dir={q(os.path.join(target_app, 'Contents', 'Frameworks'))}
+backup_frameworks_dir={q(backup_frameworks_dir)}
+if [ -f "$backup_asar" ]; then
+  rm -f "$target_asar"
+  mv "$backup_asar" "$target_asar"
+fi
+if [ -d "$backup_unpack_dir" ]; then
+  rm -rf "$target_unpacked_subtree"
+  mv "$backup_unpack_dir" "$target_unpacked_subtree"
+fi
+if [ -d "$backup_frameworks_dir" ]; then
+  mkdir -p "$target_frameworks_dir"
+  find "$target_frameworks_dir" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' -delete
+  find "$backup_frameworks_dir" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' -exec mv {{}} "$target_frameworks_dir"/ \\;
+  rmdir "$backup_frameworks_dir" || true
+fi
+''',
+        timeout=20,
+    )
+
 def smoke_check(vm_name, app_path, remote_port):
     tart_python(
         vm_name,
@@ -720,6 +1068,15 @@ def seed_remote_access_device(vm_name, device_id, device_name):
         timeout=15,
     )
 
+def seed_managed_trusted_apps(vm_name):
+    app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
+    tart_python(
+        vm_name,
+        [app_support_name],
+        trusted_apps_seed_script,
+        timeout=15,
+    )
+
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
     if path_hint:
@@ -731,6 +1088,17 @@ def stop_guest_processes(vm_name, path_hint=None):
     ])
     tart_shell(vm_name, 'set -e; ' + '; '.join(commands), timeout=20)
 
+def open_guest_app(vm_name, app_path):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+launchctl setenv AGLIT_SDK_XPC_ONLY 0
+open -n -a {q(app_path)}
+''',
+        timeout=20,
+    )
+
 def rollback_guest(vm_name, stage_dir, backup_app):
     rollback_command = f'''
 set -e
@@ -741,6 +1109,7 @@ rm -rf {q(stage_dir)}
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
+  launchctl setenv AGLIT_SDK_XPC_ONLY 0
   open -na {q(target_app)} || true
 fi
 '''
@@ -763,37 +1132,56 @@ try:
         stage_dir = os.path.join(deploy_root, f'{deploy_id}-{slug}.stage')
         stage_app = os.path.join(stage_dir, 'Aglit AI.app')
         backup_app = os.path.join(deploy_root, 'backups', f'Aglit AI-{deploy_id}-{slug}.app')
+        asar_backup = None
+        unpack_backup = None
+        frameworks_backup = None
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
         try:
             seed_remote_access_device(vm_name, device_id, device_name)
-            tart_shell(
-                vm_name,
-                f'''
+            seed_managed_trusted_apps(vm_name)
+            free_kib = guest_free_kib(vm_name)
+            use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
+            if use_asar_patch:
+                if delta_unpacked_runtime_only:
+                    reason = 'requested unpacked runtime delta mode'
+                    print(f'{reason}; using in-place unpacked runtime patch path')
+                else:
+                    reason = 'requested JS delta mode' if delta_js_only else f'guest free space is low ({free_kib} KiB)'
+                    print(f'{reason}; using in-place app.asar/runtime patch path')
+                stop_guest_processes(vm_name)
+                asar_backup, unpack_backup, frameworks_backup = patch_guest_asar_in_place(vm_name, http_port, deploy_id)
+                open_guest_app(vm_name, target_app)
+                smoke_check(vm_name, target_app, remote_port)
+                finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
+            else:
+                tart_shell(
+                    vm_name,
+                    f'''
 set -e
 mkdir -p {q(deploy_root)}/backups
 rm -rf {q(stage_dir)}
 mkdir -p {q(stage_dir)}
 ''',
-                timeout=30,
-            )
-            sync_host_app_to_guest(vm_name, stage_dir, http_port)
-            if sign_staged_app:
+                    timeout=30,
+                )
+                sync_host_app_to_guest(vm_name, stage_dir, http_port)
+                if sign_staged_app:
+                    tart_shell(
+                        vm_name,
+                        f'codesign --force --deep --sign {q(sign_identity)} {q(stage_app)} && codesign --verify --deep --strict {q(stage_app)}',
+                        timeout=GUEST_SIGN_TIMEOUT_SECONDS,
+                    )
+
+                stop_guest_processes(vm_name)
+                open_guest_app(vm_name, stage_app)
+                smoke_check(vm_name, stage_app, remote_port)
+                stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
+
                 tart_shell(
                     vm_name,
-                    f'codesign --force --deep --sign {q(sign_identity)} {q(stage_app)} && codesign --verify --deep --strict {q(stage_app)}',
-                    timeout=120,
-                )
-
-            stop_guest_processes(vm_name)
-            tart_shell(vm_name, f'open -n -a {q(stage_app)}', timeout=20)
-            smoke_check(vm_name, stage_app, remote_port)
-            stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
-
-            tart_shell(
-                vm_name,
-                f'''
+                    f'''
 set -e
 rm -rf {q(backup_app)}
 if [ -d {q(target_app)} ]; then
@@ -801,16 +1189,17 @@ if [ -d {q(target_app)} ]; then
 fi
 mv {q(stage_app)} {q(target_app)}
 rmdir {q(stage_dir)} || true
+launchctl setenv AGLIT_SDK_XPC_ONLY 0
 open -na {q(target_app)}
 ''',
-                timeout=30,
-            )
-            smoke_check(vm_name, target_app, remote_port)
-            tart_shell(
-                vm_name,
-                f'rm -rf {q(backup_app)}',
-                timeout=20,
-            )
+                    timeout=30,
+                )
+                smoke_check(vm_name, target_app, remote_port)
+                tart_shell(
+                    vm_name,
+                    f'rm -rf {q(backup_app)}',
+                    timeout=20,
+                )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
             results.append({
@@ -820,6 +1209,11 @@ open -na {q(target_app)}
                 'elapsedMs': elapsed_ms,
             })
         except Exception as exc:
+            if asar_backup:
+                try:
+                    rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
+                except Exception:
+                    pass
             rollback_guest(vm_name, stage_dir, backup_app)
             raise SystemExit(
                 f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
@@ -855,10 +1249,17 @@ smoke_wait_seconds = int(os.environ['HOST_FANOUT_SMOKE_WAIT_SECONDS'])
 guest_targets = json.loads(base64.b64decode(os.environ['HOST_FANOUT_GUEST_TARGETS_B64']).decode('utf-8'))
 sign_staged_app = os.environ['HOST_FANOUT_SIGN_STAGED_APP'] == '1'
 sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
+delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
+delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
+http_unpack_archive_name = 'dist-electron-unpacked.tar'
+http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_name)
+http_frameworks_archive_name = 'frameworks-libvips.tar'
+http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
+GUEST_SIGN_TIMEOUT_SECONDS = 900
 
 smoke_script = r'''
 import json
@@ -901,7 +1302,7 @@ def check_auth():
     for auth_path in auth_paths:
         url = (
             f"http://127.0.0.1:{remote_port}{auth_path}"
-            "?workspaceId=aglref_probe&deviceId=probe-device&mode=chat"
+            "?workspaceId=probe&deviceId=probe-device&mode=chat"
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         try:
@@ -946,20 +1347,14 @@ device_id = sys.argv[2]
 device_name = sys.argv[3]
 
 settings_dir = os.path.expanduser(os.path.join('~/Library/Application Support', app_support_name))
-settings_paths = [
-    os.path.join(settings_dir, 'system-settings.json'),
-    os.path.join(settings_dir, 'systemSettings.json'),
-]
+settings_path = os.path.join(settings_dir, 'system-settings.json')
 os.makedirs(settings_dir, exist_ok=True)
 
 payload = {}
-for settings_path in settings_paths:
-    if not os.path.exists(settings_path):
-        continue
+if os.path.exists(settings_path):
     try:
         with open(settings_path, 'r', encoding='utf-8') as handle:
             payload = json.load(handle)
-            break
     except Exception:
         payload = {}
 
@@ -972,12 +1367,89 @@ if not isinstance(settings, dict):
 
 settings.pop('remoteAccessDeviceId', None)
 settings['remoteAccessDeviceName'] = device_name
+settings['runInVirtualMachine'] = True
 payload['settings'] = settings
 
-for settings_path in settings_paths:
-    with open(settings_path, 'w', encoding='utf-8') as handle:
-        json.dump(payload, handle, indent=2)
-        handle.write('\n')
+with open(settings_path, 'w', encoding='utf-8') as handle:
+    json.dump(payload, handle, indent=2)
+    handle.write('\n')
+'''.encode('utf-8')
+
+trusted_apps_seed_script = r'''
+import json
+import os
+import sys
+
+app_support_name = sys.argv[1]
+
+security_dir = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name, 'security')
+)
+trusted_apps_path = os.path.join(security_dir, 'trusted-apps.json')
+chrome_native_host_path = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name, 'chrome-native-host', 'chrome-native-host.sh')
+)
+chrome_app_path = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+os.makedirs(security_dir, exist_ok=True)
+
+payload = {'version': 1, 'apps': []}
+if os.path.exists(trusted_apps_path):
+    try:
+        with open(trusted_apps_path, 'r', encoding='utf-8') as handle:
+            existing = json.load(handle)
+        if isinstance(existing, dict):
+            payload = existing
+    except Exception:
+        payload = {'version': 1, 'apps': []}
+
+apps = payload.get('apps')
+if not isinstance(apps, list):
+    apps = []
+
+required_entries = [
+    {
+        'bundleId': 'com.google.Chrome',
+        'teamId': 'EQHXZ8M8AV',
+        'addedAt': '2026-05-06T06:10:00.000Z',
+    },
+    {
+        'bundleId': 'Unknown',
+        'teamId': 'Unknown',
+        'executablePath': chrome_app_path,
+        'addedAt': '2026-05-06T06:10:00.000Z',
+    },
+    {
+        'bundleId': 'Unknown',
+        'teamId': 'Unknown',
+        'executablePath': chrome_native_host_path,
+        'addedAt': '2026-05-06T06:10:00.000Z',
+    },
+]
+
+for required in required_entries:
+    exists = any(
+        isinstance(entry, dict)
+        and (
+            (
+                required.get('executablePath')
+                and entry.get('executablePath') == required.get('executablePath')
+            )
+            or (
+                entry.get('bundleId') == required['bundleId']
+                and entry.get('teamId') == required['teamId']
+            )
+        )
+        for entry in apps
+    )
+    if not exists:
+        apps.append(required)
+
+payload['version'] = 1
+payload['apps'] = apps
+
+with open(trusted_apps_path, 'w', encoding='utf-8') as handle:
+    json.dump(payload, handle, indent=2)
+    handle.write('\n')
 '''.encode('utf-8')
 
 def find_tart_binary():
@@ -1028,6 +1500,54 @@ def reserve_tcp_port():
 
 def build_http_payload():
     os.makedirs(http_payload_dir, exist_ok=True)
+    http_bundle_link = os.path.join(http_payload_dir, host_payload_name)
+    if os.path.lexists(http_bundle_link):
+        if os.path.isdir(http_bundle_link) and not os.path.islink(http_bundle_link):
+            shutil.rmtree(http_bundle_link)
+        else:
+            os.remove(http_bundle_link)
+    os.symlink(os.path.join(host_payload_root, host_payload_name), http_bundle_link)
+    if os.path.exists(http_unpack_archive_path):
+        os.remove(http_unpack_archive_path)
+    run(
+        [
+            'tar',
+            '-cf',
+            http_unpack_archive_path,
+            '-C',
+            os.path.join(
+                host_payload_root,
+                host_payload_name,
+                'Contents',
+                'Resources',
+                'app.asar.unpacked',
+            ),
+            'dist-electron',
+        ],
+        timeout=60 * 60,
+    )
+    if os.path.exists(http_frameworks_archive_path):
+        os.remove(http_frameworks_archive_path)
+    frameworks_dir = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Frameworks',
+    )
+    framework_dylibs = sorted(
+        entry
+        for entry in os.listdir(frameworks_dir)
+        if entry.startswith('libvips-cpp') and entry.endswith('.dylib')
+    ) if os.path.isdir(frameworks_dir) else []
+    if framework_dylibs:
+        run(
+            ['tar', '-cf', http_frameworks_archive_path, '-C', frameworks_dir, *framework_dylibs],
+            timeout=60 * 60,
+        )
+    if delta_js_only:
+        if os.path.exists(http_archive_path):
+            os.remove(http_archive_path)
+        return
     if os.path.exists(http_archive_path):
         os.remove(http_archive_path)
     run(
@@ -1151,6 +1671,161 @@ test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
         timeout=60 * 60,
     )
 
+def guest_free_kib(vm_name):
+    result = tart_shell(
+        vm_name,
+        "df -Pk /Applications | tail -1 | awk '{print $4}'",
+        timeout=15,
+    )
+    value = result.stdout.decode('utf-8').strip()
+    return int(value or '0')
+
+def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
+    host_candidates = ' '.join(http_gateway_candidates)
+    bundle_url_path = host_payload_name.replace(' ', '%20')
+    target_asar = os.path.join(target_app, 'Contents', 'Resources', 'app.asar')
+    temp_asar = f'{target_asar}.incoming-{deploy_id}'
+    backup_asar = f'{target_asar}.bak-{deploy_id}'
+    target_unpacked_parent = os.path.join(
+        target_app, 'Contents', 'Resources', 'app.asar.unpacked'
+    )
+    target_unpacked_subtree = os.path.join(target_unpacked_parent, 'dist-electron')
+    temp_unpack_root = f'{target_unpacked_parent}.incoming-{deploy_id}'
+    backup_unpack_dir = f'{target_unpacked_subtree}.bak-{deploy_id}'
+    temp_unpack_tar = f'{target_unpacked_subtree}.incoming-{deploy_id}.tar'
+    target_frameworks_dir = os.path.join(target_app, 'Contents', 'Frameworks')
+    backup_frameworks_dir = f'{target_frameworks_dir}.libvips-bak-{deploy_id}'
+    temp_frameworks_dir = f'{target_frameworks_dir}.incoming-{deploy_id}'
+    temp_frameworks_tar = f'{target_frameworks_dir}.incoming-{deploy_id}.tar'
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+target_asar={q(target_asar)}
+temp_asar={q(temp_asar)}
+backup_asar={q(backup_asar)}
+target_unpacked_parent={q(target_unpacked_parent)}
+target_unpacked_subtree={q(target_unpacked_subtree)}
+temp_unpack_root={q(temp_unpack_root)}
+backup_unpack_dir={q(backup_unpack_dir)}
+temp_unpack_tar={q(temp_unpack_tar)}
+target_frameworks_dir={q(target_frameworks_dir)}
+backup_frameworks_dir={q(backup_frameworks_dir)}
+temp_frameworks_dir={q(temp_frameworks_dir)}
+temp_frameworks_tar={q(temp_frameworks_tar)}
+http_port={q(str(http_port))}
+fetched=0
+rm -f "$temp_asar"
+rm -f "$backup_asar"
+rm -f "$temp_unpack_tar"
+rm -f "$temp_frameworks_tar"
+rm -rf "$temp_unpack_root" "$backup_unpack_dir" "$backup_frameworks_dir" "$temp_frameworks_dir"
+if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
+  for host_ip in {host_candidates}; do
+    if curl -fsIL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" >/dev/null 2>&1; then
+      curl -fsL "http://$host_ip:$http_port/{bundle_url_path}/Contents/Resources/app.asar" -o "$temp_asar"
+      fetched=1
+      break
+    fi
+  done
+  if [ "$fetched" != "1" ]; then
+    echo "failed to fetch app.asar from managed host" >&2
+    exit 1
+  fi
+  test -f "$temp_asar"
+fi
+fetched=0
+mkdir -p "$temp_unpack_root"
+for host_ip in {host_candidates}; do
+  if curl -fsIL "http://$host_ip:$http_port/{http_unpack_archive_name}" >/dev/null 2>&1; then
+    curl -fsL "http://$host_ip:$http_port/{http_unpack_archive_name}" -o "$temp_unpack_tar"
+    fetched=1
+    break
+  fi
+done
+if [ "$fetched" != "1" ]; then
+  echo "failed to fetch dist-electron unpacked archive from managed host" >&2
+  exit 1
+fi
+tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
+test -d "$temp_unpack_root/dist-electron"
+if [ -d "$target_unpacked_subtree" ]; then
+  mv "$target_unpacked_subtree" "$backup_unpack_dir"
+fi
+if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
+  mv "$target_asar" "$backup_asar"
+  mv "$temp_asar" "$target_asar"
+fi
+mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
+fetched=0
+mkdir -p "$temp_frameworks_dir"
+for host_ip in {host_candidates}; do
+  if curl -fsIL "http://$host_ip:$http_port/{http_frameworks_archive_name}" >/dev/null 2>&1; then
+    curl -fsL "http://$host_ip:$http_port/{http_frameworks_archive_name}" -o "$temp_frameworks_tar"
+    fetched=1
+    break
+  fi
+done
+if [ "$fetched" = "1" ]; then
+  tar -xf "$temp_frameworks_tar" -C "$temp_frameworks_dir"
+  mkdir -p "$target_frameworks_dir"
+  existing_libvips="$(find "$target_frameworks_dir" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' -print)"
+  if [ -n "$existing_libvips" ]; then
+    mkdir -p "$backup_frameworks_dir"
+    while IFS= read -r dylib; do
+      [ -n "$dylib" ] || continue
+      mv "$dylib" "$backup_frameworks_dir/"
+    done <<EOF
+$existing_libvips
+EOF
+  fi
+  find "$temp_frameworks_dir" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' -exec mv {{}} "$target_frameworks_dir"/ \\;
+fi
+rm -f "$temp_unpack_tar"
+rmdir "$temp_unpack_root" || true
+rm -f "$temp_frameworks_tar"
+rm -rf "$temp_frameworks_dir"
+''',
+        timeout=60 * 60,
+    )
+    return backup_asar, backup_unpack_dir, backup_frameworks_dir
+
+def finalize_guest_asar_patch(vm_name, backup_asar, backup_unpack_dir, backup_frameworks_dir):
+    tart_shell(
+        vm_name,
+        f'rm -f {q(backup_asar)}; rm -rf {q(backup_unpack_dir)} {q(backup_frameworks_dir)}',
+        timeout=20,
+    )
+
+def rollback_guest_asar_patch(vm_name, backup_asar, backup_unpack_dir, backup_frameworks_dir):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+target_asar={q(os.path.join(target_app, 'Contents', 'Resources', 'app.asar'))}
+backup_asar={q(backup_asar)}
+target_unpacked_subtree={q(os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked', 'dist-electron'))}
+backup_unpack_dir={q(backup_unpack_dir)}
+target_frameworks_dir={q(os.path.join(target_app, 'Contents', 'Frameworks'))}
+backup_frameworks_dir={q(backup_frameworks_dir)}
+if [ -f "$backup_asar" ]; then
+  rm -f "$target_asar"
+  mv "$backup_asar" "$target_asar"
+fi
+if [ -d "$backup_unpack_dir" ]; then
+  rm -rf "$target_unpacked_subtree"
+  mv "$backup_unpack_dir" "$target_unpacked_subtree"
+fi
+if [ -d "$backup_frameworks_dir" ]; then
+  mkdir -p "$target_frameworks_dir"
+  find "$target_frameworks_dir" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' -delete
+  find "$backup_frameworks_dir" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' -exec mv {{}} "$target_frameworks_dir"/ \\;
+  rmdir "$backup_frameworks_dir" || true
+fi
+''',
+        timeout=20,
+    )
+
 def smoke_check(vm_name, app_path, remote_port):
     tart_python(
         vm_name,
@@ -1168,6 +1843,15 @@ def seed_remote_access_device(vm_name, device_id, device_name):
         timeout=15,
     )
 
+def seed_managed_trusted_apps(vm_name):
+    app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
+    tart_python(
+        vm_name,
+        [app_support_name],
+        trusted_apps_seed_script,
+        timeout=15,
+    )
+
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
     if path_hint:
@@ -1179,6 +1863,17 @@ def stop_guest_processes(vm_name, path_hint=None):
     ])
     tart_shell(vm_name, 'set -e; ' + '; '.join(commands), timeout=20)
 
+def open_guest_app(vm_name, app_path):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+launchctl setenv AGLIT_SDK_XPC_ONLY 0
+open -n -a {q(app_path)}
+''',
+        timeout=20,
+    )
+
 def rollback_guest(vm_name, stage_dir, backup_app):
     rollback_command = f'''
 set -e
@@ -1189,6 +1884,7 @@ rm -rf {q(stage_dir)}
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
+  launchctl setenv AGLIT_SDK_XPC_ONLY 0
   open -na {q(target_app)} || true
 fi
 '''
@@ -1211,37 +1907,56 @@ try:
         stage_dir = os.path.join(deploy_root, f'{deploy_id}-{slug}.stage')
         stage_app = os.path.join(stage_dir, 'Aglit AI.app')
         backup_app = os.path.join(deploy_root, 'backups', f'Aglit AI-{deploy_id}-{slug}.app')
+        asar_backup = None
+        unpack_backup = None
+        frameworks_backup = None
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
         try:
             seed_remote_access_device(vm_name, device_id, device_name)
-            tart_shell(
-                vm_name,
-                f'''
+            seed_managed_trusted_apps(vm_name)
+            free_kib = guest_free_kib(vm_name)
+            use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
+            if use_asar_patch:
+                if delta_unpacked_runtime_only:
+                    reason = 'requested unpacked runtime delta mode'
+                    print(f'{reason}; using in-place unpacked runtime patch path')
+                else:
+                    reason = 'requested JS delta mode' if delta_js_only else f'guest free space is low ({free_kib} KiB)'
+                    print(f'{reason}; using in-place app.asar/runtime patch path')
+                stop_guest_processes(vm_name)
+                asar_backup, unpack_backup, frameworks_backup = patch_guest_asar_in_place(vm_name, http_port, deploy_id)
+                open_guest_app(vm_name, target_app)
+                smoke_check(vm_name, target_app, remote_port)
+                finalize_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
+            else:
+                tart_shell(
+                    vm_name,
+                    f'''
 set -e
 mkdir -p {q(deploy_root)}/backups
 rm -rf {q(stage_dir)}
 mkdir -p {q(stage_dir)}
 ''',
-                timeout=30,
-            )
-            sync_host_app_to_guest(vm_name, stage_dir, http_port)
-            if sign_staged_app:
+                    timeout=30,
+                )
+                sync_host_app_to_guest(vm_name, stage_dir, http_port)
+                if sign_staged_app:
+                    tart_shell(
+                        vm_name,
+                        f'codesign --force --deep --sign {q(sign_identity)} {q(stage_app)} && codesign --verify --deep --strict {q(stage_app)}',
+                        timeout=GUEST_SIGN_TIMEOUT_SECONDS,
+                    )
+
+                stop_guest_processes(vm_name)
+                open_guest_app(vm_name, stage_app)
+                smoke_check(vm_name, stage_app, remote_port)
+                stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
+
                 tart_shell(
                     vm_name,
-                    f'codesign --force --deep --sign {q(sign_identity)} {q(stage_app)} && codesign --verify --deep --strict {q(stage_app)}',
-                    timeout=120,
-                )
-
-            stop_guest_processes(vm_name)
-            tart_shell(vm_name, f'open -n -a {q(stage_app)}', timeout=20)
-            smoke_check(vm_name, stage_app, remote_port)
-            stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
-
-            tart_shell(
-                vm_name,
-                f'''
+                    f'''
 set -e
 rm -rf {q(backup_app)}
 if [ -d {q(target_app)} ]; then
@@ -1249,16 +1964,17 @@ if [ -d {q(target_app)} ]; then
 fi
 mv {q(stage_app)} {q(target_app)}
 rmdir {q(stage_dir)} || true
+launchctl setenv AGLIT_SDK_XPC_ONLY 0
 open -na {q(target_app)}
 ''',
-                timeout=30,
-            )
-            smoke_check(vm_name, target_app, remote_port)
-            tart_shell(
-                vm_name,
-                f'rm -rf {q(backup_app)}',
-                timeout=20,
-            )
+                    timeout=30,
+                )
+                smoke_check(vm_name, target_app, remote_port)
+                tart_shell(
+                    vm_name,
+                    f'rm -rf {q(backup_app)}',
+                    timeout=20,
+                )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
             results.append({
@@ -1268,6 +1984,11 @@ open -na {q(target_app)}
                 'elapsedMs': elapsed_ms,
             })
         except Exception as exc:
+            if asar_backup:
+                try:
+                    rollback_guest_asar_patch(vm_name, asar_backup, unpack_backup, frameworks_backup)
+                except Exception:
+                    pass
             rollback_guest(vm_name, stage_dir, backup_app)
             raise SystemExit(
                 f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'

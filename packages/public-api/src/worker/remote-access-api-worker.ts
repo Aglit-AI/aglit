@@ -49,7 +49,6 @@ const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const REMOTE_WORKSPACE_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
 const DEFAULT_REMOTE_AGENT_ID = 'root-agent';
-const WORKSPACE_AGENT_ID_OMIT_SENTINEL = '__omit_workspace_agent__';
 
 /**
  * User tunnel registration from KV.
@@ -6061,29 +6060,6 @@ const handleWorkspaceBrandingLogoRequest = async (c: HonoRequestContext): Promis
   });
 };
 
-const shouldAutoAppendAgentIdToProxyTarget = (forwardedPath: string, target: URL): boolean => {
-  if (target.searchParams.has('agentId')) {
-    return false;
-  }
-
-  const normalizedPath = forwardedPath.trim();
-  if (normalizedPath.startsWith('/devices/')) {
-    return false;
-  }
-
-  if (normalizedPath.startsWith(REMOTE_WORKSPACE_API_PREFIX)) {
-    return (
-      normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/chats` ||
-      normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/chats/init` ||
-      normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/chats/stream` ||
-      normalizedPath.startsWith(`${REMOTE_WORKSPACE_API_PREFIX}/chats/`) ||
-      normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/tools/execute`
-    );
-  }
-
-  return true;
-};
-
 const handleChatRequest = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const url = new URL(c.req.url);
@@ -6133,15 +6109,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (agentIdFromPath && !url.searchParams.has('agentId')) {
       url.searchParams.set('agentId', agentIdFromPath);
     }
-  }
-
-  // Legacy mobile builds request this endpoint without ?agentId.
-  // Default to root-agent so routing and remote security can resolve the target agent.
-  if (
-    canonicalPathname === `${REMOTE_WORKSPACE_API_PREFIX}/system/package-resources/home-widgets` &&
-    !url.searchParams.has('agentId')
-  ) {
-    url.searchParams.set('agentId', 'root-agent');
   }
 
   url.pathname = canonicalPathname;
@@ -6236,8 +6203,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
   const isCanonicalDeviceRoute =
     /^\/devices\/[^/]+(?:\/|$)/.test(normalizedPathname) && !hasWorkspaceContext;
-  const agentIdForDesktop =
-    originalAgentId || (isCanonicalDeviceRoute ? DEFAULT_REMOTE_AGENT_ID : null); // Used when proxying to desktop
   if (normalizedPathname.startsWith(`${REMOTE_ACCESS_SHELL_PREFIX}/assets/`)) {
     const shellAssetResponse = await tryServeScopedAssetRequest(
       env,
@@ -7356,10 +7321,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   let currentAgentBaseUrl = agentBaseUrl;
   let tunnelRefreshAttempted = false;
-  let workspaceDesktopAgentIdOverride: string | null = null;
-  let workspaceRootAgentFallbackAttempted = false;
-  let workspaceAgentOmitFallbackAttempted = false;
-
   // Handle WebSocket upgrade requests (e.g., /voice/ws)
   const upgradeHeader = c.req.header('Upgrade');
   if (upgradeHeader?.toLowerCase() === 'websocket') {
@@ -7394,12 +7355,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${forwardedSearch}`);
-    const effectiveAgentIdForDesktop =
-      workspaceDesktopAgentIdOverride || agentIdForDesktop || workspacePrimaryAssistantAgentId;
-    if (effectiveAgentIdForDesktop && shouldAutoAppendAgentIdToProxyTarget(forwardedPath, target)) {
-      // Use original agentId (without device suffix) when proxying to desktop
-      target.searchParams.set('agentId', effectiveAgentIdForDesktop);
-    }
     if (shouldStripCrossDeviceRemoteSession) {
       target.searchParams.delete('remoteSession');
     }
@@ -7740,21 +7695,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   while (true) {
     const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
-    const effectiveAgentIdForDesktop =
-      workspaceDesktopAgentIdOverride || agentIdForDesktop || workspacePrimaryAssistantAgentId;
     const targetForwardedPath = forwardedPath;
     const target = new URL(`${proxyAgentOrigin}${targetForwardedPath}${forwardedSearch}`);
-    if (workspaceDesktopAgentIdOverride === WORKSPACE_AGENT_ID_OMIT_SENTINEL) {
-      target.searchParams.delete('agentId');
-    }
-    if (
-      effectiveAgentIdForDesktop &&
-      workspaceDesktopAgentIdOverride !== WORKSPACE_AGENT_ID_OMIT_SENTINEL &&
-      shouldAutoAppendAgentIdToProxyTarget(targetForwardedPath, target)
-    ) {
-      // Use original agentId (without device suffix) when proxying to desktop
-      target.searchParams.set('agentId', effectiveAgentIdForDesktop);
-    }
     const targetUrl = target.toString();
     const shouldRedirectWorkspaceFrameRequest =
       hasWorkspaceContext &&
@@ -7889,35 +7831,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           normalizedBody.includes('agent not found') ||
           normalizedBody.includes('code":"agent_not_found"') ||
           normalizedBody.includes('code":"aglit_agent_not_found"');
-        const shouldRetryWorkspaceWithRootAgent =
-          hasWorkspaceContext &&
-          !workspaceRootAgentFallbackAttempted &&
-          workspaceDesktopAgentIdOverride !== 'root-agent' &&
-          (response.status === 403 || (response.status === 404 && isAgentNotFound));
-        const shouldRetryWorkspaceWithoutAgentId =
-          hasWorkspaceContext &&
-          isAgentNotFound &&
-          workspaceRootAgentFallbackAttempted &&
-          !workspaceAgentOmitFallbackAttempted &&
-          workspaceDesktopAgentIdOverride !== WORKSPACE_AGENT_ID_OMIT_SENTINEL;
         console.warn('[RemoteChatProxy] Upstream returned error', {
           status: response.status,
           statusText: response.statusText,
           bodyPreview: bodyText.slice(0, 160),
           requestPath: url.pathname,
         });
-
-        if (shouldRetryWorkspaceWithRootAgent) {
-          workspaceDesktopAgentIdOverride = 'root-agent';
-          workspaceRootAgentFallbackAttempted = true;
-          continue;
-        }
-
-        if (shouldRetryWorkspaceWithoutAgentId) {
-          workspaceDesktopAgentIdOverride = WORKSPACE_AGENT_ID_OMIT_SENTINEL;
-          workspaceAgentOmitFallbackAttempted = true;
-          continue;
-        }
 
         if (
           isApiProxyRequest &&

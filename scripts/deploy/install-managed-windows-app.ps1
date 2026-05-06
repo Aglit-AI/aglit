@@ -1,0 +1,518 @@
+param(
+  [Parameter(Mandatory = $true)]
+  [string]$VmName,
+  [Parameter(Mandatory = $true)]
+  [string]$HostSource,
+  [string]$GuestUser = 'aglit',
+  [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
+  [switch]$UnpackedRuntimeOnly,
+  [int]$LaunchWaitSeconds = 8
+)
+
+$ErrorActionPreference = 'Stop'
+
+function New-GuestCredential {
+  param(
+    [string]$User,
+    [string]$Password
+  )
+
+  return New-Object System.Management.Automation.PSCredential(
+    $User,
+    (ConvertTo-SecureString $Password -AsPlainText -Force)
+  )
+}
+
+function Copy-AppArtifactToGuest {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential,
+    [string]$HostSource,
+    [string]$GuestTempPath
+  )
+
+  try {
+    Copy-VMFile -Name $VmName -SourcePath $HostSource -DestinationPath $GuestTempPath -CreateFullPath -FileSource Host -Force
+    return 'hyper-v-copy-vmfile'
+  } catch {
+    Write-Warning "Copy-VMFile failed ($($_.Exception.Message)). Falling back to PowerShell Direct file copy."
+  }
+
+  $session = $null
+  try {
+    $session = New-PSSession -VMName $VmName -Credential $Credential
+    $guestTempDir = Split-Path -Parent $GuestTempPath
+    Invoke-Command -Session $session -ArgumentList $guestTempDir -ScriptBlock {
+      param($TempDir)
+      if (-not (Test-Path -LiteralPath $TempDir)) {
+        New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
+      }
+    } | Out-Null
+    $copyArgs = @{
+      Path = $HostSource
+      Destination = $GuestTempPath
+      ToSession = $session
+      Force = $true
+    }
+    if (Test-Path -LiteralPath $HostSource -PathType Container) {
+      $copyArgs.Recurse = $true
+    }
+    Copy-Item @copyArgs
+    return 'powershell-direct-copy-item'
+  } finally {
+    if ($session) {
+      Remove-PSSession $session
+    }
+  }
+}
+
+if (-not (Test-Path -LiteralPath $HostSource)) {
+  throw "Host source not found: $HostSource"
+}
+
+$hostSourceIsDirectory = Test-Path -LiteralPath $HostSource -PathType Container
+
+$guestService = Get-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface' -ErrorAction Stop
+if (-not $guestService.Enabled) {
+  Enable-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface'
+}
+
+$cred = New-GuestCredential -User $GuestUser -Password $GuestPassword
+
+$guestStateJson = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
+  $usersRoot = 'C:\Users'
+  $credentialProfileRoot = Join-Path $usersRoot $using:GuestUser
+  if (-not (Test-Path -LiteralPath $credentialProfileRoot)) {
+    $credentialProfileRoot = Get-ChildItem -Path $usersRoot -Directory -ErrorAction Stop |
+      Where-Object { $_.Name -ieq $using:GuestUser -or $_.Name -like "$($using:GuestUser).*" } |
+      Sort-Object Name |
+      Select-Object -First 1 -ExpandProperty FullName
+  }
+  if ([string]::IsNullOrWhiteSpace($credentialProfileRoot)) {
+    throw "Unable to resolve profile root for guest user '$($using:GuestUser)'."
+  }
+
+  $appCandidates = Get-ChildItem -Path $usersRoot -Directory -ErrorAction Stop |
+    ForEach-Object { Join-Path $_.FullName 'Apps' } |
+    Where-Object { Test-Path $_ } |
+    ForEach-Object {
+      Get-ChildItem -Path $_ -Filter 'Aglit AI.exe' -File -Recurse -ErrorAction SilentlyContinue
+    } |
+    Sort-Object LastWriteTimeUtc -Descending
+
+  $preferredRuntimeUserNames = @('User', $using:GuestUser)
+  $runtimeAppExe = $null
+  foreach ($preferredUserName in $preferredRuntimeUserNames) {
+    $runtimeAppExe = $appCandidates | Where-Object {
+      $_.FullName -like "C:\Users\$preferredUserName\Apps\Aglit AI Prod\Aglit AI.exe" -or
+      $_.FullName -like "C:\Users\$preferredUserName.*\Apps\Aglit AI Prod\Aglit AI.exe"
+    } | Select-Object -First 1
+    if ($runtimeAppExe) {
+      break
+    }
+  }
+  if (-not $runtimeAppExe) {
+    $runtimeAppExe = $appCandidates | Select-Object -First 1
+  }
+  if (-not $runtimeAppExe) {
+    throw 'Unable to find any existing Aglit AI.exe inside the guest.'
+  }
+
+  $runtimeProfileRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $runtimeAppExe.FullName))
+  $runtimeUserName = Split-Path -Leaf $runtimeProfileRoot
+  $canonicalAppRoot = Join-Path $runtimeProfileRoot 'Apps\Aglit AI Prod'
+  $canonicalAppExe = Join-Path $canonicalAppRoot 'Aglit AI.exe'
+  $canonicalAppAsar = Join-Path $canonicalAppRoot 'resources\app.asar'
+  $canonicalUnpackedDistElectron = Join-Path $canonicalAppRoot 'resources\app.asar.unpacked\dist-electron'
+  $credentialStartupDir = Join-Path $credentialProfileRoot 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
+  $runtimeStartupDir = Join-Path $runtimeProfileRoot 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
+
+  $tempLeaf = if ($using:hostSourceIsDirectory) {
+    if ($using:UnpackedRuntimeOnly) {
+      "managed-runtime-{0}" -f [guid]::NewGuid().ToString('N')
+    } else {
+      "managed-fast-{0}" -f [guid]::NewGuid().ToString('N')
+    }
+  } else {
+    if ($using:UnpackedRuntimeOnly) {
+      "managed-runtime-{0}.tar" -f [guid]::NewGuid().ToString('N')
+    } else {
+      "app-{0}.asar.new" -f [guid]::NewGuid().ToString('N')
+    }
+  }
+  $tempPath = Join-Path $env:TEMP $tempLeaf
+  $tempDir = Split-Path -Parent $tempPath
+  if (-not (Test-Path $tempDir)) {
+    New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+  }
+
+  Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue | Stop-Process -Force
+
+  [ordered]@{
+    guestUser = $using:GuestUser
+    credentialProfileRoot = $credentialProfileRoot
+    runtimeUserName = $runtimeUserName
+    runtimeProfileRoot = $runtimeProfileRoot
+    seedAppRoot = Split-Path -Parent $runtimeAppExe.FullName
+    credentialStartupDir = $credentialStartupDir
+    appExe = $canonicalAppExe
+    appAsar = $canonicalAppAsar
+    appUnpackedDistElectron = $canonicalUnpackedDistElectron
+    startupDir = $runtimeStartupDir
+    tempPath = $tempPath
+  } | ConvertTo-Json -Compress
+}
+
+$guestState = $guestStateJson | ConvertFrom-Json
+
+$guestTemp = [string]$guestState.tempPath
+$guestDest = [string]$guestState.appAsar
+$guestUnpackedDistElectron = [string]$guestState.appUnpackedDistElectron
+$guestAppExe = [string]$guestState.appExe
+$guestSeedAppRoot = [string]$guestState.seedAppRoot
+$guestRuntimeUserName = [string]$guestState.runtimeUserName
+$guestRuntimeProfileRoot = [string]$guestState.runtimeProfileRoot
+$guestCredentialStartupDir = [string]$guestState.credentialStartupDir
+$guestStartupDir = [string]$guestState.startupDir
+
+if ([string]::IsNullOrWhiteSpace($guestTemp) -or [string]::IsNullOrWhiteSpace($guestDest) -or [string]::IsNullOrWhiteSpace($guestAppExe) -or [string]::IsNullOrWhiteSpace($guestUnpackedDistElectron) -or [string]::IsNullOrWhiteSpace($guestRuntimeUserName) -or [string]::IsNullOrWhiteSpace($guestRuntimeProfileRoot) -or [string]::IsNullOrWhiteSpace($guestStartupDir) -or [string]::IsNullOrWhiteSpace($guestCredentialStartupDir)) {
+  throw "Guest path discovery failed. appExe='$guestAppExe' appAsar='$guestDest' unpacked='$guestUnpackedDistElectron' runtimeUser='$guestRuntimeUserName' runtimeProfile='$guestRuntimeProfileRoot' startupDir='$guestStartupDir' credentialStartupDir='$guestCredentialStartupDir' tempPath='$guestTemp'"
+}
+
+$copyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $HostSource -GuestTempPath $guestTemp
+
+$result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
+  param($payloadJson)
+
+  $payload = $payloadJson | ConvertFrom-Json
+  $exePath = [string]$payload.exePath
+  $tempPath = [string]$payload.tempPath
+  $destPath = [string]$payload.destPath
+  $destUnpackedDistElectron = [string]$payload.destUnpackedDistElectron
+  $seedAppRoot = [string]$payload.seedAppRoot
+  $runtimeUserName = [string]$payload.runtimeUserName
+  $runtimeProfileRoot = [string]$payload.runtimeProfileRoot
+  $credentialStartupDir = [string]$payload.credentialStartupDir
+  $startupDir = [string]$payload.startupDir
+  $guestPassword = [string]$payload.guestPassword
+  $launchWaitSeconds = [int]$payload.launchWaitSeconds
+  $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
+  $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
+
+  $deadline = (Get-Date).AddSeconds(20)
+  while ((Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 500
+  }
+
+  $privacyPolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+  New-Item -Path $privacyPolicyKey -Force | Out-Null
+  New-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessCamera' -PropertyType DWord -Value 2 -Force | Out-Null
+  New-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessMicrophone' -PropertyType DWord -Value 2 -Force | Out-Null
+
+  foreach ($capability in @('webcam', 'microphone')) {
+    $consentRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$capability"
+    $nonPackagedRoot = Join-Path $consentRoot 'NonPackaged'
+    New-Item -Path $consentRoot -Force | Out-Null
+    New-ItemProperty -Path $consentRoot -Name 'Value' -PropertyType String -Value 'Deny' -Force | Out-Null
+    New-Item -Path $nonPackagedRoot -Force | Out-Null
+    New-ItemProperty -Path $nonPackagedRoot -Name 'Value' -PropertyType String -Value 'Deny' -Force | Out-Null
+  }
+
+  $appRoot = Split-Path -Parent $exePath
+  $appResourcesDir = Split-Path -Parent $destPath
+  $appRuntimeRoot = Split-Path -Parent $destUnpackedDistElectron
+  function Remove-DirectoryRobust {
+    param(
+      [string]$Path
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+      return
+    }
+
+    & cmd.exe /d /c "rmdir /s /q `"$Path`"" | Out-Null
+    if (Test-Path -LiteralPath $Path) {
+      Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+
+  if (-not (Test-Path -LiteralPath $appRoot)) {
+    if ([string]::IsNullOrWhiteSpace($seedAppRoot) -or -not (Test-Path -LiteralPath $seedAppRoot)) {
+      throw "Runtime app root is missing and no seed app root is available. target=$appRoot seed=$seedAppRoot"
+    }
+    $appRootParent = Split-Path -Parent $appRoot
+    if (-not (Test-Path -LiteralPath $appRootParent)) {
+      New-Item -ItemType Directory -Path $appRootParent -Force | Out-Null
+    }
+    Copy-Item -LiteralPath $seedAppRoot -Destination $appRoot -Recurse -Force
+  }
+  if (-not (Test-Path -LiteralPath $appResourcesDir)) {
+    New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
+  }
+  if (-not (Test-Path -LiteralPath (Split-Path -Parent $destUnpackedDistElectron))) {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $destUnpackedDistElectron) -Force | Out-Null
+  }
+
+  foreach ($stalePath in @(
+    (Join-Path $credentialStartupDir 'Bridge To User.cmd'),
+    (Join-Path $startupDir 'Bridge To User.cmd')
+  )) {
+    if (-not [string]::IsNullOrWhiteSpace($stalePath) -and (Test-Path -LiteralPath $stalePath)) {
+      Remove-Item -LiteralPath $stalePath -Force -ErrorAction SilentlyContinue
+    }
+  }
+  if ($credentialStartupDir -ne $startupDir) {
+    $staleCredentialStart = Join-Path $credentialStartupDir 'Start Aglit AI Prod.cmd'
+    if (Test-Path -LiteralPath $staleCredentialStart) {
+      Remove-Item -LiteralPath $staleCredentialStart -Force -ErrorAction SilentlyContinue
+    }
+  }
+
+  if ($hostSourceIsDirectory) {
+    if ($unpackedRuntimeOnly) {
+      $incomingDistElectron = Join-Path $tempPath 'dist-electron'
+      if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
+        $directDesktopMain = Join-Path $tempPath 'desktop-app\electron\main.js'
+        if (Test-Path -LiteralPath $directDesktopMain) {
+          $incomingDistElectron = $tempPath
+        }
+      }
+      if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
+        $incomingDistElectron = Join-Path $tempPath 'app.asar.unpacked\dist-electron'
+      }
+      if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
+        $incomingDistElectron = Join-Path $tempPath 'resources\app.asar.unpacked\dist-electron'
+      }
+      if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
+        throw "Managed runtime-only payload is missing dist-electron at $tempPath"
+      }
+
+      Remove-DirectoryRobust -Path $destUnpackedDistElectron
+      $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+      if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+        New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+      }
+      Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+      Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
+    } else {
+    $incomingAsar = $null
+    foreach ($candidate in @(
+      (Join-Path $tempPath 'app.asar'),
+      (Join-Path $tempPath 'resources\app.asar')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingAsar = $candidate
+        break
+      }
+    }
+    if (-not $incomingAsar) {
+      $incomingAsarMatch = Get-ChildItem -Path $tempPath -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'app.asar' } |
+        Select-Object -First 1
+      if ($incomingAsarMatch) {
+        $incomingAsar = $incomingAsarMatch.FullName
+      }
+    }
+    if ([string]::IsNullOrWhiteSpace($incomingAsar) -or -not (Test-Path -LiteralPath $incomingAsar)) {
+      throw "Managed fast payload is missing app.asar at $tempPath"
+    }
+
+    $incomingDistElectron = $null
+    foreach ($candidate in @(
+      (Join-Path $tempPath 'dist-electron'),
+      (Join-Path $tempPath 'app.asar.unpacked\dist-electron'),
+      (Join-Path $tempPath 'resources\app.asar.unpacked\dist-electron')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingDistElectron = $candidate
+        break
+      }
+    }
+    if (-not $incomingDistElectron) {
+      $mainCandidate = Get-ChildItem -Path $tempPath -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'main.js' -and $_.FullName -like '*dist-electron*desktop-app*electron*' } |
+        Select-Object -First 1
+      if ($mainCandidate) {
+        $incomingDistElectron = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $mainCandidate.FullName))
+      }
+    }
+
+    Move-Item -LiteralPath $incomingAsar -Destination $destPath -Force
+    if (-not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and (Test-Path -LiteralPath $incomingDistElectron)) {
+      Remove-DirectoryRobust -Path $destUnpackedDistElectron
+      $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+      if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+        New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+      }
+      Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+    }
+    Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  } else {
+    if ($unpackedRuntimeOnly) {
+      $extractRoot = "$tempPath.extracted"
+      if (Test-Path -LiteralPath $extractRoot) {
+        Remove-Item -LiteralPath $extractRoot -Recurse -Force
+      }
+      New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
+      & tar.exe -xf $tempPath -C $extractRoot
+      if ($LASTEXITCODE -ne 0) {
+        throw "Failed to extract managed runtime archive: $tempPath"
+      }
+
+      $incomingDistElectron = Join-Path $extractRoot 'dist-electron'
+      if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
+        $directDesktopMain = Join-Path $extractRoot 'desktop-app\electron\main.js'
+        if (Test-Path -LiteralPath $directDesktopMain) {
+          $incomingDistElectron = $extractRoot
+        }
+      }
+      if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
+        throw "Managed runtime archive is missing dist-electron at $extractRoot"
+      }
+
+      Remove-DirectoryRobust -Path $destUnpackedDistElectron
+      $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+      if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+        New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+      }
+      Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+      Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+    } else {
+      Move-Item -LiteralPath $tempPath -Destination $destPath -Force
+    }
+  }
+
+  if (-not (Test-Path -LiteralPath $startupDir)) {
+    New-Item -ItemType Directory -Path $startupDir -Force | Out-Null
+  }
+  $startupScriptPath = Join-Path $startupDir 'Start Aglit AI Prod.cmd'
+  $startupRunnerPath = Join-Path $startupDir 'Start Aglit AI Prod.ps1'
+  $startupLogPath = Join-Path $runtimeProfileRoot 'startup-marker.txt'
+  $startupPowerShell = @'
+$log = "__LOG__"
+$exe = "__EXE__"
+$wd = "__WD__"
+Add-Content -Path $log -Value ("exe-exists=" + (Test-Path -LiteralPath $exe))
+Add-Content -Path $log -Value ("wd-exists=" + (Test-Path -LiteralPath $wd))
+try {
+  $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
+  Add-Content -Path $log -Value ("pid=" + $p.Id)
+  Start-Sleep -Seconds 15
+  $p.Refresh()
+  Add-Content -Path $log -Value ("hasExited=" + $p.HasExited)
+  if ($p.HasExited) {
+    Add-Content -Path $log -Value ("exitCode=" + $p.ExitCode)
+  }
+} catch {
+  Add-Content -Path $log -Value ("start-error=" + $_.Exception.Message)
+}
+try {
+  Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue | ForEach-Object {
+    Add-Content -Path $log -Value ("proc=" + $_.Id)
+  }
+} catch {}
+try {
+  Get-NetTCPConnection -LocalPort 49117,49118,49120 -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
+    Add-Content -Path $log -Value ("listen=" + $_.LocalPort + ":" + $_.OwningProcess)
+  }
+} catch {}
+'@
+  $startupPowerShell = $startupPowerShell.Replace('__LOG__', $startupLogPath.Replace("'", "''"))
+  $startupPowerShell = $startupPowerShell.Replace('__EXE__', $exePath.Replace("'", "''"))
+  $startupPowerShell = $startupPowerShell.Replace('__WD__', $appRoot.Replace("'", "''"))
+  Set-Content -LiteralPath $startupRunnerPath -Value $startupPowerShell -Encoding UTF8
+  $startupScript = @"
+@echo off
+>> "$startupLogPath" echo ===== boot %DATE% %TIME% =====
+powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
+"@
+  Set-Content -LiteralPath $startupScriptPath -Value $startupScript -Encoding ASCII
+  $scheduledTaskName = 'Aglit AI Prod Startup'
+  $scheduledTaskAction = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$startupRunnerPath`""
+  & schtasks.exe /Create /TN $scheduledTaskName /TR $scheduledTaskAction /SC ONLOGON /RU $runtimeUserName /F | Out-Null
+  $bridgePath = Join-Path $startupDir 'Bridge To User.cmd'
+  if (Test-Path -LiteralPath $bridgePath) {
+    Remove-Item -LiteralPath $bridgePath -Force
+  }
+
+  & net.exe user $runtimeUserName $guestPassword | Out-Null
+  $winlogonKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+  New-ItemProperty -Path $winlogonKey -Name 'AutoAdminLogon' -PropertyType String -Value '1' -Force | Out-Null
+  New-ItemProperty -Path $winlogonKey -Name 'DefaultUserName' -PropertyType String -Value $runtimeUserName -Force | Out-Null
+  New-ItemProperty -Path $winlogonKey -Name 'DefaultPassword' -PropertyType String -Value $guestPassword -Force | Out-Null
+  New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value '' -Force | Out-Null
+  New-ItemProperty -Path $winlogonKey -Name 'LastUsedUsername' -PropertyType String -Value $runtimeUserName -Force | Out-Null
+
+  $launchProcess = Start-Process -FilePath $exePath -WorkingDirectory $appRoot -PassThru
+  Start-Sleep -Seconds $launchWaitSeconds
+  $launchProcess.Refresh()
+
+  $health = $null
+  $healthDeadline = (Get-Date).AddSeconds([Math]::Max(10, $launchWaitSeconds + 12))
+  do {
+    try {
+      $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/health' -TimeoutSec 3 |
+        Select-Object -ExpandProperty Content
+      break
+    } catch {
+      Start-Sleep -Seconds 2
+    }
+  } while ((Get-Date) -lt $healthDeadline)
+
+  [ordered]@{
+    appExe = $exePath
+    appAsar = $destPath
+    appAsarSize = (Get-Item -LiteralPath $destPath).Length
+    runtimeUserName = $runtimeUserName
+    runtimeProfileRoot = $runtimeProfileRoot
+    startupScriptPath = $startupScriptPath
+    startupRunnerPath = $startupRunnerPath
+    startupLogPath = $startupLogPath
+    startupScheduledTask = $scheduledTaskName
+    copyMethod = $payload.copyMethod
+    health = $health
+    launch = [ordered]@{
+      pid = $launchProcess.Id
+      hasExited = $launchProcess.HasExited
+      exitCode = $(if ($launchProcess.HasExited) { $launchProcess.ExitCode } else { $null })
+    }
+    processes = @(
+      Get-Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProcessName -like 'Aglit*' -or $_.ProcessName -like 'cloudflared*' } |
+        Select-Object ProcessName, Id, Path
+    )
+    appPrivacy = [ordered]@{
+      policyKey = $privacyPolicyKey
+      letAppsAccessCamera = (Get-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessCamera').LetAppsAccessCamera
+      letAppsAccessMicrophone = (Get-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessMicrophone').LetAppsAccessMicrophone
+      webcamConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam' -Name 'Value').Value
+      webcamDesktopConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged' -Name 'Value').Value
+      microphoneConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone' -Name 'Value').Value
+      microphoneDesktopConsent = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged' -Name 'Value').Value
+    }
+  }
+} -ArgumentList (@(
+  (
+    [ordered]@{
+      exePath = $guestAppExe
+      tempPath = $guestTemp
+      destPath = $guestDest
+      destUnpackedDistElectron = $guestUnpackedDistElectron
+      seedAppRoot = $guestSeedAppRoot
+      runtimeUserName = $guestRuntimeUserName
+      runtimeProfileRoot = $guestRuntimeProfileRoot
+      credentialStartupDir = $guestCredentialStartupDir
+      startupDir = $guestStartupDir
+      guestPassword = $GuestPassword
+      launchWaitSeconds = $LaunchWaitSeconds
+      copyMethod = $copyMethod
+      hostSourceIsDirectory = $hostSourceIsDirectory
+      unpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+    } | ConvertTo-Json -Compress
+  )
+))
+
+$result | ConvertTo-Json -Depth 6
