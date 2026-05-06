@@ -1,7 +1,7 @@
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { execFileSync } from 'child_process';
 import { pathToFileURL } from 'url';
 
 import express from 'express';
@@ -1545,6 +1545,30 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
+  it('accepts consolidated remote-access IPC paths for package references', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    createPackageResourcesRouter(
+      {
+        storageManager: storage as any,
+      },
+      {
+        prefix: 'system/package-resources',
+      } as any
+    );
+
+    const response = await BaseRouter.handleApiRequest({
+      method: 'GET',
+      path: '/remote-access/api/system/package-resources/references?includeInternal=1',
+    });
+
+    expect(response).toEqual(
+      expect.objectContaining({
+        success: true,
+      })
+    );
+  });
+
   it('returns resource lists for a tracked reference with workspace-scoped IDs', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
@@ -2047,7 +2071,7 @@ describe('package-resources router pointer mode', () => {
       });
 
       const packageRoot = createFixturePackage({
-        workspaceId: 'aglref_fixture_sync_pinned_workspace_123456',
+        workspaceId: 'fixture_sync_pinned_workspace_123456',
       });
       const metadataPath = path.join(packageRoot, 'dist', 'defaults', 'metadata.json');
       const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
@@ -2135,7 +2159,7 @@ describe('package-resources router pointer mode', () => {
         expect(response.body.references).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              id: 'aglref_fixture_sync_pinned_workspace_123456',
+              id: 'fixture_sync_pinned_workspace_123456',
               sourceReference: packageRoot,
             }),
           ])
@@ -2143,14 +2167,14 @@ describe('package-resources router pointer mode', () => {
 
         const pinnedReference = await storage.get(
           'package-resources',
-          'reference:aglref_fixture_sync_pinned_workspace_123456'
+          'reference:fixture_sync_pinned_workspace_123456'
         );
         const staleGeneratedReference = await storage.get(
           'package-resources',
           'reference:ws_fixture_generated_sync'
         );
 
-        expect((pinnedReference as any)?.id).toBe('aglref_fixture_sync_pinned_workspace_123456');
+        expect((pinnedReference as any)?.id).toBe('fixture_sync_pinned_workspace_123456');
         expect((staleGeneratedReference as any)?.enabled).toBe(false);
       } finally {
         (global as any).fetch = originalFetch;
@@ -2172,13 +2196,13 @@ describe('package-resources router pointer mode', () => {
         },
       });
 
-      await storage.put('package-resources', 'reference:aglref_empty_patterns', {
-        id: 'aglref_empty_patterns',
+      await storage.put('package-resources', 'reference:empty_patterns', {
+        id: 'empty_patterns',
         slug: 'meridian-ai-aglit',
         displayName: 'Meridian',
         sourceType: 'zip_url',
         sourceReference:
-          'https://app.aglit.ai/api/users/me/workspaces/aglref_empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
+          'https://app.aglit.ai/api/users/me/workspaces/empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
         origin: 'server',
         updatePreference: 'latest',
         enabled: true,
@@ -2209,12 +2233,12 @@ describe('package-resources router pointer mode', () => {
           success: true,
           effectiveReferences: [
             {
-              id: 'aglref_empty_patterns',
+              id: 'empty_patterns',
               scopeType: 'company',
               scopeId: 'meridian.ai',
               sourceType: 'zip_url',
               source:
-                'https://app.aglit.ai/api/users/me/workspaces/aglref_empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
+                'https://app.aglit.ai/api/users/me/workspaces/empty_patterns/artifact?scopeType=company&scopeId=meridian.ai',
               slug: 'meridian-ai-aglit',
               displayName: 'Meridian',
               version: '1.0.0',
@@ -2253,10 +2277,7 @@ describe('package-resources router pointer mode', () => {
         expect(response.status).toBe(200);
         expect(response.body.success).toBe(true);
 
-        const syncedReference = await storage.get(
-          'package-resources',
-          'reference:aglref_empty_patterns'
-        );
+        const syncedReference = await storage.get('package-resources', 'reference:empty_patterns');
         expect((syncedReference as any)?.remoteAccessAllowedEmailPatterns ?? []).toEqual([]);
       } finally {
         (global as any).fetch = originalFetch;
@@ -2269,7 +2290,7 @@ describe('package-resources router pointer mode', () => {
       const storage = new InMemoryStorageManager();
       container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
       const packageRoot = createFixturePackage({
-        workspaceId: 'aglref_fixture_pinned_workspace_123456',
+        workspaceId: 'fixture_pinned_workspace_123456',
       });
 
       const app = express();
@@ -2290,9 +2311,7 @@ describe('package-resources router pointer mode', () => {
         .post('/system/package-resources/references')
         .send({ packagePath: packageRoot });
       expect(initialCreateResponse.status).toBe(201);
-      expect(initialCreateResponse.body.reference?.id).toBe(
-        'aglref_fixture_pinned_workspace_123456'
-      );
+      expect(initialCreateResponse.body.reference?.id).toBe('fixture_pinned_workspace_123456');
 
       await storage.put('package-resources', 'reference:ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', {
         ...(initialCreateResponse.body.reference as Record<string, unknown>),
@@ -2307,17 +2326,17 @@ describe('package-resources router pointer mode', () => {
         .post('/system/package-resources/import')
         .send({ packagePath: packageRoot });
       expect(importResponse.status).toBe(200);
-      expect(importResponse.body.reference?.id).toBe('aglref_fixture_pinned_workspace_123456');
+      expect(importResponse.body.reference?.id).toBe('fixture_pinned_workspace_123456');
 
       const pinnedReference = await storage.get(
         'package-resources',
-        'reference:aglref_fixture_pinned_workspace_123456'
+        'reference:fixture_pinned_workspace_123456'
       );
       const disabledLegacyReference = await storage.get(
         'package-resources',
         'reference:ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
       );
-      expect((pinnedReference as any)?.id).toBe('aglref_fixture_pinned_workspace_123456');
+      expect((pinnedReference as any)?.id).toBe('fixture_pinned_workspace_123456');
       expect((disabledLegacyReference as any)?.enabled).toBe(false);
     });
   });

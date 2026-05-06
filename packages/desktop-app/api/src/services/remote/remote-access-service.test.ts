@@ -230,6 +230,50 @@ describe('checkTunnelReachability', () => {
   });
 });
 
+describe('getUserRemoteAccessSetting', () => {
+  let storageManager: any;
+  let remoteAccessService: RemoteAccessService;
+
+  beforeEach(() => {
+    storageManager = HeartbeatTestUtils.createTestStorageManager();
+    remoteAccessService = new RemoteAccessService(storageManager);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    if (remoteAccessService) {
+      await remoteAccessService.shutdown();
+    }
+    storageManager.cleanup();
+  });
+
+  test('allows default-user anywhere access when system flag is false', async () => {
+    await storageManager.put('users', 'default-user', {
+      id: 'default-user',
+      enableAnywhereAccess: true,
+    });
+    (remoteAccessService as any).resolveSystemSettingsService = jest.fn().mockResolvedValue({
+      isAnywhereAccessEnabled: jest.fn().mockResolvedValue(false),
+    });
+
+    await expect(remoteAccessService.getUserRemoteAccessSetting('default-user')).resolves.toBe(
+      true
+    );
+  });
+
+  test('keeps non-default users blocked when system flag is false', async () => {
+    await storageManager.put('users', 'google_123', {
+      id: 'google_123',
+      enableAnywhereAccess: true,
+    });
+    (remoteAccessService as any).resolveSystemSettingsService = jest.fn().mockResolvedValue({
+      isAnywhereAccessEnabled: jest.fn().mockResolvedValue(false),
+    });
+
+    await expect(remoteAccessService.getUserRemoteAccessSetting('google_123')).resolves.toBe(false);
+  });
+});
+
 describe('public chat session TTLs', () => {
   let storageManager: any;
   let remoteAccessService: RemoteAccessService;

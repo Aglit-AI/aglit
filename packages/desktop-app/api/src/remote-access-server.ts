@@ -23,14 +23,13 @@ import * as path from 'path';
 import { Readable } from 'stream';
 import { container } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from './config/app-scheme.js';
+import { PathManager } from './utils/path-manager.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
 import type { RemoteAccessRequest } from './middleware/remote-api-access-security-middleware.js';
-import {
-  createRemoteAccessChatRouters,
-  resolvePublicRouteAuthState,
-} from './routers/remote-access-scoped-chat-router.js';
+import { resolvePublicRouteAuthState } from './routers/remote-access-public-auth.js';
 import { createChatsRouter } from './routers/chats-router.js';
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
+import { createRemoteAccessRouter } from './routers/remote-access-router.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
 import type {
@@ -62,10 +61,14 @@ import { verifyRemoteWorkerIdentity } from './utils/remote-worker-identity.js';
 import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator.js';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
+import {
+  PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
+  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
+  PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
+} from '@aglit-ai/public-api-client';
 
 const REMOTE_ACCESS_WORKSPACE_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
-const PUBLIC_CHAT_SESSION_HEADER = 'x-aglit-public-chat-session';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
 const LOOPBACK_HOST_WEBRTC_PROXY_PREFIX = '/remote-desktop-host';
 
@@ -95,10 +98,11 @@ const getFirstTrimmedString = (...values: unknown[]): string | null => {
 
 const extractPublicChatSessionId = (req: any): string | null =>
   getFirstTrimmedString(
-    req.headers[PUBLIC_CHAT_SESSION_HEADER],
-    (req.query as Record<string, unknown> | undefined)?.publicChatSessionId,
-    (req.query as Record<string, unknown> | undefined)?.public_chat_session_id,
-    (req as any).cookies?.[PUBLIC_CHAT_SESSION_COOKIE]
+    req.headers[PUBLIC_API_REMOTE_AUTH_SESSION_HEADER],
+    (req.query as Record<string, unknown> | undefined)?.[
+      PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM
+    ],
+    (req as any).cookies?.[PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE]
   );
 
 type LoopbackHostRemoteContext = {
@@ -494,6 +498,32 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     });
     if (req.method === 'OPTIONS') {
       return res.sendStatus(200);
+    }
+    next();
+  });
+
+  app.use((req, _res, next) => {
+    const requestPath =
+      typeof req.originalUrl === 'string'
+        ? req.originalUrl
+        : typeof req.url === 'string'
+          ? req.url
+          : '';
+    if (
+      /\/devices\/[^/]+\/(computer|terminal)(?:[/?]|$)/.test(requestPath) ||
+      requestPath.startsWith('/assets/') ||
+      requestPath.startsWith('/devices/assets/') ||
+      requestPath.startsWith('/remote-access/assets/') ||
+      requestPath.startsWith('/chats/assets/')
+    ) {
+      console.error('[RemoteAccess][Request]', {
+        method: req.method,
+        url: requestPath,
+        hasRemoteSessionHeader:
+          typeof req.headers['x-aglit-remote-session'] === 'string' &&
+          req.headers['x-aglit-remote-session'].trim().length > 0,
+        userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+      });
     }
     next();
   });
@@ -1365,7 +1395,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
-    createRemoteAccessChatRouters();
+    createRemoteAccessRouter();
   const loopbackChatsRouter = createChatsRouter();
   // Expose the real chats router to the loopback-only host page first so WebRTC
   // host polling/answering uses the same session store as the viewer routes.
@@ -1606,7 +1636,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   // NOTE: agent metadata and chat-config routes are handled by the canonical remote router.
-  // are now handled by the scoped remote chat router
 
   // Provider settings endpoints for remote access
   const getSystemSettingsService = (): SystemSettingsService | null => {
@@ -1730,30 +1759,89 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const distDir = resolveDesktopDistDir();
 
-  // Serve built assets ahead of auth-protected routers so hashed bundles bypass authentication middleware
-  try {
-    const assetsDir = path.join(distDir, 'assets');
-    if (fs.existsSync(assetsDir)) {
-      const assetStaticOptions = {
-        index: false,
-        maxAge: 0,
-        setHeaders: (res: Response) => {
-          res.set('Access-Control-Allow-Origin', '*');
-          res.set('Access-Control-Allow-Methods', 'GET');
-          res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
-          res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-          res.set('Pragma', 'no-cache');
-        },
-      } satisfies Parameters<typeof express.static>[1];
+  // Serve built assets ahead of auth-protected routers so hashed bundles bypass authentication
+  // middleware. Resolve the dist directory per request because dev rebuilds can swap between
+  // dist-dev and dist after the server has already booted.
+  const applyRemoteAssetHeaders = (res: Response): void => {
+    res.set('Access-Control-Allow-Origin', '*');
+    res.set('Access-Control-Allow-Methods', 'GET');
+    res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.set('Pragma', 'no-cache');
+  };
 
-      ['/assets', '/chats/assets', '/remote-access/assets', '/devices/assets'].forEach(
-        mountPoint => {
-          app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
-        }
-      );
-    } else {
-      console.warn(`⚠️ [RemoteAccess] Assets directory not found at ${assetsDir}`);
+  const resolveDesktopAssetPath = (relativePath: string): string | null => {
+    const attempted = new Set<string>();
+    const candidates: string[] = [];
+    const addCandidate = (candidate: string | null | undefined) => {
+      if (!candidate) {
+        return;
+      }
+      const resolved = path.resolve(candidate);
+      if (attempted.has(resolved)) {
+        return;
+      }
+      attempted.add(resolved);
+      candidates.push(resolved);
+    };
+
+    const currentDistDir = resolveDesktopDistDir();
+    addCandidate(path.join(currentDistDir, 'assets', relativePath));
+
+    const workspaceRoot = PathManager.findWorkspaceRoot?.() ?? process.cwd();
+    addCandidate(path.join(workspaceRoot, 'packages/desktop-app/dist-dev/assets', relativePath));
+    addCandidate(path.join(workspaceRoot, 'packages/desktop-app/dist/assets', relativePath));
+    addCandidate(path.join(process.cwd(), 'packages/desktop-app/dist-dev/assets', relativePath));
+    addCandidate(path.join(process.cwd(), 'packages/desktop-app/dist/assets', relativePath));
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
     }
+
+    return null;
+  };
+
+  const createDynamicAssetsHandler = (mountPoint: string): RequestHandler => {
+    const normalizedMountPoint = mountPoint.replace(/\/+$/, '');
+    const escapedMountPoint = normalizedMountPoint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const mountPointPattern = new RegExp(`^${escapedMountPoint}\\/?`, 'i');
+    return (req, res, next) => {
+      try {
+        const requestPath = (req.originalUrl || req.url || req.path || '/').split('?')[0] || '/';
+        const relativePath = requestPath.replace(mountPointPattern, '').replace(/^\/+/, '');
+        if (!relativePath) {
+          next();
+          return;
+        }
+
+        const assetPath = resolveDesktopAssetPath(relativePath);
+        if (!assetPath) {
+          next();
+          return;
+        }
+
+        applyRemoteAssetHeaders(res);
+        res.sendFile(assetPath, error => {
+          if (error) {
+            next(error);
+          }
+        });
+      } catch (error) {
+        console.error(
+          `❌ [RemoteAccess] Failed to serve asset from ${normalizedMountPoint}:`,
+          error
+        );
+        next(error);
+      }
+    };
+  };
+
+  try {
+    ['/assets', '/chats/assets', '/remote-access/assets', '/devices/assets'].forEach(mountPoint => {
+      app.use(mountPoint, createDynamicAssetsHandler(mountPoint));
+    });
   } catch (error) {
     console.error('❌ [RemoteAccess] Failed to configure static asset serving:', error);
   }
@@ -1767,32 +1855,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   } else {
     console.warn(`⚠️ [RemoteAccess] logo.png not found at ${logoPath}`);
   }
-
-  const buildForwardHeaders = (req: any): Record<string, string> => {
-    const headers: Record<string, string> = {
-      ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-      ...(req.headers['x-aglit-authorization']
-        ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
-        : {}),
-      ...(req.headers['x-aglit-user-token']
-        ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
-        : {}),
-      ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-    };
-    const cloudflareEmailHeader =
-      (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-      (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-    if (cloudflareEmailHeader) {
-      headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
-    }
-    if (typeof req.headers['x-aglit-user-email'] === 'string') {
-      headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
-    }
-    if (typeof req.headers['content-type'] === 'string') {
-      headers['Content-Type'] = req.headers['content-type'] as string;
-    }
-    return headers;
-  };
 
   const workspaceRoutePrefixes = ['/system/package-resources', '/system/package-resources/'];
 
@@ -1830,7 +1892,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     if (expectedReferenceId || resolvedAgentId) {
       return serveRemoteChatPage(req, res, next);
     }
-    return res.redirect(302, '/public-agents');
+    return res.redirect(302, '/chats');
   });
 
   // Route agent-scoped chat pages to the appropriate scope
@@ -1967,40 +2029,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
   const getMainServerUrl = () => `http://${getMainServerHost()}:${getMainServerPort()}`;
 
-  const REMOTE_ROUTE_VARIANTS = [
-    {
-      prefix: REMOTE_ACCESS_WORKSPACE_API_PREFIX,
-      middlewares: [requireApiKey] as RequestHandler[],
-      isShared: true,
-    },
-  ] as const;
-  const RUNTIME_API_PREFIXES = REMOTE_ROUTE_VARIANTS.map(variant => variant.prefix);
-  const withRuntimeApiPrefixes = (register: (prefix: string) => void) => {
-    RUNTIME_API_PREFIXES.forEach(register);
-  };
-  const withRemoteRouteVariants = (
-    register: (variant: (typeof REMOTE_ROUTE_VARIANTS)[number]) => void
-  ) => {
-    REMOTE_ROUTE_VARIANTS.forEach(register);
-  };
-
-  /**
-   * Helper to register canonical remote chat routes with the shared middleware chain.
-   *
-   * @param method - HTTP method ('get', 'post', 'put', 'delete')
-   * @param path - Route path (without prefix, e.g., '/agents/:agentId/tools/execute')
-   * @param handler - Request handler function
-   */
-  type HttpMethod = 'get' | 'post' | 'put' | 'delete' | 'patch';
-  const registerChatRoute = (
-    method: HttpMethod,
-    routePath: string,
-    handler: (req: any, res: any) => Promise<void> | void
-  ) => {
-    withRemoteRouteVariants(({ prefix, middlewares }) => {
-      app[method](`${prefix}${routePath}`, ...middlewares, handler);
-    });
-  };
+  const remoteApiMiddlewares = [requireApiKey] as const;
 
   const proxyRequestToMainServer = async (req: any, res: any) => {
     try {
@@ -2422,55 +2451,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   });
 
-  // Proxy /session-assets requests to the main server
-  // Public chat uses API key, user chat uses OAuth/session validation
-  const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
-  const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
-  const getSessionOwnerTokenFromRequest = (req: any): string | null => {
-    const headerValue = req.headers?.[SESSION_OWNER_HEADER];
-    if (typeof headerValue === 'string' && headerValue.trim().length > 0) {
-      return headerValue.trim();
-    }
-    if (Array.isArray(headerValue)) {
-      const first = headerValue.find(value => typeof value === 'string' && value.trim().length > 0);
-      if (first) {
-        return first.trim();
-      }
-    }
-
-    const queryValue = req.query?.[SESSION_OWNER_QUERY_PARAM];
-    if (typeof queryValue === 'string' && queryValue.trim().length > 0) {
-      return queryValue.trim();
-    }
-    if (Array.isArray(queryValue)) {
-      const first = queryValue.find(value => typeof value === 'string' && value.trim().length > 0);
-      if (first) {
-        return first.trim();
-      }
-    }
-
-    return null;
-  };
-
-  const sessionAssetsHandler = async (req: any, res: any, next: NextFunction) => {
+  const sessionAssetsHandler = async (req: any, res: any) => {
     try {
-      const resolvedAgentId =
-        typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '';
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-      const isLoopbackSessionAssetsScope =
-        typeof req.baseUrl === 'string' &&
-        req.baseUrl.startsWith(LOOPBACK_SESSION_ASSETS_PROXY_PREFIX);
-      const shouldBypassToScopedLiveStreamRoute =
-        (!isLoopbackSessionAssetsScope &&
-          /^\/[^/]+\/live-streams\/state\.json(?:$|[/?#])/i.test(normalizedPath)) ||
-        (!isLoopbackSessionAssetsScope &&
-          /^\/[^/]+\/live-streams\/frame\/[^/]+(?:$|[/?#])/i.test(normalizedPath));
-      if (shouldBypassToScopedLiveStreamRoute) {
-        return next();
-      }
-
-      // Security: Block path traversal attempts
       if (normalizedPath.includes('..')) {
         return res.status(403).json({
           error: 'Forbidden',
@@ -2478,315 +2462,48 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      if (isLoopbackSessionAssetsScope) {
-        const context = resolveLoopbackHostRemoteContext(req);
-        if (!context) {
-          return res.status(401).json({
-            error: 'Unauthorized',
-            message: 'Loopback host remote context is unavailable',
-          });
-        }
-
-        const targetUrl = buildLoopbackWorkspaceProxyUrl(
-          context,
-          `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/session-assets${normalizedPath}`
-        );
-        const response = await fetch(targetUrl, {
-          method: req.method,
-          headers: {
-            Accept: String(req.headers?.accept || '*/*'),
-            ...(context.apiKey ? { 'X-Api-Key': context.apiKey } : {}),
-            ...(typeof req.headers?.cookie === 'string' && req.headers.cookie.trim().length > 0
-              ? { cookie: req.headers.cookie }
-              : {}),
-          },
-        });
-
-        if (!response.ok && response.status !== 304) {
-          const errorBody = await response.text();
-          return res.status(response.status).send(errorBody);
-        }
-
-        const buffer = Buffer.from(await response.arrayBuffer());
-        res.status(response.status);
-        response.headers.forEach((value, key) => {
-          if (
-            key.toLowerCase() === 'transfer-encoding' ||
-            key.toLowerCase() === 'content-encoding' ||
-            key.toLowerCase() === 'content-length'
-          ) {
-            return;
-          }
-          res.setHeader(key, value);
-        });
-        res.end(buffer);
-        return;
-      }
-
-      const isWorkspaceScope =
-        typeof req.baseUrl === 'string' &&
-        req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
-
-      const segments = normalizedPath.split('/').filter(Boolean);
-      const expectsScopedSessionAssetPath = isWorkspaceScope || isLoopbackSessionAssetsScope;
-      if (segments.length < (expectsScopedSessionAssetPath ? 1 : 2)) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session asset request',
+      const context = resolveLoopbackHostRemoteContext(req);
+      if (!context) {
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Loopback host remote context is unavailable',
         });
       }
 
-      let requestedAgentId = '';
-      let requestedSessionId: string | null = null;
-      let requestedAssetSuffix = '';
-
-      if (expectsScopedSessionAssetPath) {
-        try {
-          requestedSessionId = decodeURIComponent(segments[0] ?? '').trim() || null;
-        } catch {
-          requestedSessionId = (segments[0] ?? '').trim() || null;
-        }
-        requestedAssetSuffix = segments.slice(1).join('/');
-        const persistedAgentCandidates = resolvePersistedSessionAgentCandidates(
-          requestedSessionId ?? '',
-          resolvedAgentId
-        );
-        requestedAgentId = persistedAgentCandidates[0] ?? '';
-        if (!requestedAgentId && isLoopbackSessionAssetsScope && resolvedAgentId) {
-          requestedAgentId = resolvedAgentId;
-        }
-      } else {
-        try {
-          requestedAgentId = decodeURIComponent(segments[0] ?? '').trim();
-        } catch {
-          requestedAgentId = (segments[0] ?? '').trim();
-        }
-        try {
-          requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
-        } catch {
-          requestedSessionId = (segments[1] ?? '').trim() || null;
-        }
-        requestedAssetSuffix = segments.slice(2).join('/');
-      }
-
-      if (!requestedAgentId) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session asset request',
-        });
-      }
-
-      if (!requestedSessionId) {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'Session ID is required for session asset requests',
-        });
-      }
-
-      // In public reference-scoped mode, stream frames can be generated for the concrete workspace
-      // agent while the resolved auth scope is reference-scoped. In that case, authorize against the
-      // requested asset agent and enforce ownership via sessionOwnerToken below.
-      const effectiveAgentId =
-        resolvedAgentId && requestedAgentId === resolvedAgentId
-          ? resolvedAgentId
-          : isWorkspaceScope || isLoopbackSessionAssetsScope
-            ? requestedAgentId
-            : '';
-      if (!effectiveAgentId) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session asset request',
-        });
-      }
-
-      const mapping = await getRemoteAccessService().getRemoteAccessMapping(effectiveAgentId);
-      const allowedSessionIds = new Set<string>();
-
-      const addAllowedSessionId = (value: string | null) => {
-        if (typeof value === 'string' && value.trim().length > 0) {
-          allowedSessionIds.add(value.trim());
-        }
-      };
-
-      const collectSnapshotSessionIds = (snapshot: any) => {
-        if (!snapshot) {
-          return;
-        }
-
-        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.sessionId));
-        addAllowedSessionId(extractSessionIdFromCandidate(snapshot.src));
-
-        const metadata = snapshot.metadata;
-        if (metadata && typeof metadata === 'object') {
-          addAllowedSessionId(
-            extractSessionIdFromCandidate(
-              metadata.sessionId ?? metadata.session_id ?? metadata['session-id']
-            )
-          );
-
-          const metadataCandidates: Array<unknown> = [
-            metadata.sessionAssetUri,
-            metadata.sessionAssetURL,
-            metadata.screenshotPath,
-            metadata.hostScreenshotPath,
-            metadata.fileUri,
-            metadata.capturePath,
-          ];
-
-          metadataCandidates.forEach(candidate => {
-            const sessionId = extractSessionIdFromCandidate(candidate);
-            if (sessionId) {
-              addAllowedSessionId(sessionId);
-            }
-          });
-        }
-      };
-
-      const collectFromCollection = (collection: unknown) => {
-        if (!collection) {
-          return;
-        }
-        if (Array.isArray(collection)) {
-          collection.forEach(collectSnapshotSessionIds);
-          return;
-        }
-        if (typeof collection === 'object') {
-          Object.values(collection as Record<string, unknown>).forEach(entry => {
-            collectFromCollection(entry);
-          });
-        }
-      };
-
-      collectFromCollection(mapping?.browserSnapshotsBySession);
-      collectFromCollection(mapping?.terminalSnapshotsBySession);
-
-      if (
-        !isLoopbackSessionAssetsScope &&
-        allowedSessionIds.size > 0 &&
-        !allowedSessionIds.has(requestedSessionId)
-      ) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Requested session asset is not available for this remote chat session',
-        });
-      }
-
-      const proxyPath = expectsScopedSessionAssetPath
-        ? `/${encodeURIComponent(effectiveAgentId)}/${encodeURIComponent(requestedSessionId)}${
-            requestedAssetSuffix ? `/${requestedAssetSuffix}` : ''
-          }`
-        : effectiveAgentId && requestedAgentId !== effectiveAgentId
-          ? normalizedPath.replace(/^\/[^/]+/, `/${encodeURIComponent(effectiveAgentId)}`)
-          : normalizedPath;
-
-      const queryParams = new URLSearchParams();
-      for (const [key, value] of Object.entries(req.query || {})) {
-        if (Array.isArray(value)) {
-          value.forEach(entry => queryParams.append(key, String(entry)));
-        } else if (value !== undefined && value !== null) {
-          queryParams.append(key, String(value));
-        }
-      }
-
-      const query = (req.query ?? {}) as Record<string, unknown>;
-      const hasUrlSignature = hasSignedAssetUrlQuery(query);
-
-      const requestSessionAssetFromMain = async (
-        targetAgentId: string,
-        targetSessionId: string,
-        targetAssetSuffix: string
-      ): Promise<globalThis.Response> => {
-        const fallbackProxyPath = expectsScopedSessionAssetPath
-          ? `/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(targetSessionId)}${
-              targetAssetSuffix ? `/${targetAssetSuffix}` : ''
-            }`
-          : `/${encodeURIComponent(targetAgentId)}/${encodeURIComponent(targetSessionId)}${
-              targetAssetSuffix ? `/${targetAssetSuffix}` : ''
-            }`;
-
-        const localTargetUrl = buildLocalSessionAssetsTargetUrl(
-          req,
-          fallbackProxyPath,
-          queryParams
-        );
-        return fetch(localTargetUrl, {
-          method: req.method,
-          headers: buildSessionAssetProxyHeaders(req),
-        });
-      };
-
-      let response = await requestSessionAssetFromMain(
-        effectiveAgentId,
-        requestedSessionId,
-        requestedAssetSuffix
+      const targetUrl = buildLoopbackWorkspaceProxyUrl(
+        context,
+        `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/session-assets${normalizedPath}`
       );
-
-      if (
-        response.status === 404 &&
-        !isLoopbackSessionAssetsScope &&
-        expectsScopedSessionAssetPath
-      ) {
-        const assetScopedCandidates = resolvePersistedSessionAgentCandidates(
-          requestedSessionId,
-          resolvedAgentId
-        );
-        if (assetScopedCandidates.length > 1) {
-          for (const candidate of assetScopedCandidates) {
-            if (candidate === effectiveAgentId) {
-              continue;
-            }
-            const retryResponse = await requestSessionAssetFromMain(
-              candidate,
-              requestedSessionId,
-              requestedAssetSuffix
-            );
-            if (retryResponse.status !== 404) {
-              response = retryResponse;
-              requestedAgentId = candidate;
-              break;
-            }
-          }
-        }
-      }
+      const response = await fetch(targetUrl, {
+        method: req.method,
+        headers: {
+          Accept: String(req.headers?.accept || '*/*'),
+          ...(context.apiKey ? { 'X-Api-Key': context.apiKey } : {}),
+          ...(typeof req.headers?.cookie === 'string' && req.headers.cookie.trim().length > 0
+            ? { cookie: req.headers.cookie }
+            : {}),
+        },
+      });
 
       if (!response.ok && response.status !== 304) {
         const errorBody = await response.text();
         return res.status(response.status).send(errorBody);
       }
 
-      const remoteReq = req as RemoteAccessRequest;
-      const encryptionKey = remoteReq.encryptionKey ?? null;
-      const shouldReturnRawAsset = hasUrlSignature;
-
-      if (shouldReturnRawAsset) {
-        await streamRawUpstreamResponse(req, res, response);
-        return;
-      }
-
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      if (encryptionKey && !shouldReturnRawAsset) {
-        const remoteSessionService = container.resolve(RemoteSessionService);
-        const contentType = response.headers.get('content-type') || 'application/octet-stream';
-        const cacheControl = response.headers.get('cache-control') || 'private, max-age=60';
-        const filename = segments.length > 0 ? segments[segments.length - 1] : 'asset.bin';
-        const envelope = remoteSessionService.encryptBinaryPayload(encryptionKey, buffer, {
-          contentType,
-          cacheControl,
-          filename,
-        });
-        res.setHeader('Content-Type', 'application/json');
-        res.setHeader('X-Aglit-Encrypted', '1');
-        ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
-        return res.status(response.status).json(envelope);
-      }
-
+      const buffer = Buffer.from(await response.arrayBuffer());
       res.status(response.status);
       response.headers.forEach((value, key) => {
+        if (
+          key.toLowerCase() === 'transfer-encoding' ||
+          key.toLowerCase() === 'content-encoding' ||
+          key.toLowerCase() === 'content-length'
+        ) {
+          return;
+        }
         res.setHeader(key, value);
       });
       res.end(buffer);
+      return;
     } catch (error) {
       console.error('❌ [RemoteAccess] Failed to proxy session asset request:', error);
       res.status(500).json({
@@ -2795,747 +2512,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   };
-  // Register session-assets routes with proper middleware for each scope
-  withRemoteRouteVariants(({ prefix, middlewares }) => {
-    app.use(`${prefix}/session-assets`, ...middlewares, sessionAssetsHandler);
-    app.use(`${prefix}/api/session-assets`, ...middlewares, sessionAssetsHandler);
-  });
   app.use(LOOPBACK_SESSION_ASSETS_PROXY_PREFIX, requireLoopbackHost, sessionAssetsHandler);
-
-  // Proxy session live stream requests to the main server
-  // Handler for proxying session-live-streams
-  const sessionLiveStreamsHandler = async (req: any, res: any) => {
-    try {
-      const resolvedAgentId =
-        typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '';
-      if (!resolvedAgentId) {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'Agent ID could not be determined from subdomain',
-        });
-      }
-
-      const rawPath = req.path || '';
-      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-      const segments = normalizedPath.split('/').filter(Boolean);
-      if (segments.length < 2) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session live stream request',
-        });
-      }
-
-      let requestedAgentId = '';
-      try {
-        requestedAgentId = decodeURIComponent(segments[0] ?? '').trim();
-      } catch {
-        requestedAgentId = (segments[0] ?? '').trim();
-      }
-      let requestedSessionId = '';
-      try {
-        requestedSessionId = decodeURIComponent(segments[1] ?? '').trim();
-      } catch {
-        requestedSessionId = (segments[1] ?? '').trim();
-      }
-      if (!requestedAgentId || !requestedSessionId) {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'Agent ID and session ID are required for session live stream requests',
-        });
-      }
-
-      const isWorkspaceScope =
-        typeof req.baseUrl === 'string' &&
-        req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
-      const requestedAgentSessionExists = doesSessionExistForAgent(
-        requestedAgentId,
-        requestedSessionId
-      );
-      // Published workspace sessions can store live-stream state under the concrete workspace
-      // agent even when auth resolved through a reference-scoped package key.
-      const effectiveAgentId =
-        resolvedAgentId && requestedAgentId === resolvedAgentId
-          ? resolvedAgentId
-          : isWorkspaceScope
-            ? requestedAgentSessionExists
-              ? requestedAgentId
-              : (resolvedAgentId ?? requestedAgentId)
-            : '';
-      if (!effectiveAgentId) {
-        return res.status(403).json({
-          error: 'Forbidden',
-          message: 'Agent ID mismatch for session live stream request',
-        });
-      }
-
-      const proxyPath =
-        effectiveAgentId && requestedAgentId !== effectiveAgentId
-          ? normalizedPath.replace(/^\/[^/]+/, `/${encodeURIComponent(effectiveAgentId)}`)
-          : normalizedPath;
-
-      const queryParams = new URLSearchParams();
-      Object.entries(req.query || {}).forEach(([key, value]) => {
-        if (Array.isArray(value)) {
-          value.forEach(entry => queryParams.append(key, String(entry)));
-        } else if (value !== undefined && value !== null) {
-          queryParams.append(key, String(value));
-        }
-      });
-
-      const targetPath = `/session-live-streams${proxyPath}`;
-      const targetUrl = `${getMainServerUrl()}${targetPath}${
-        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-      }`;
-
-      const headers: Record<string, string> = {};
-      const acceptHeader = req.headers['accept'];
-      if (typeof acceptHeader === 'string') {
-        headers.Accept = acceptHeader;
-      }
-
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers,
-      });
-
-      const contentType = response.headers.get('content-type');
-      res.status(response.status);
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-
-      if (response.status === 204 || req.method === 'HEAD') {
-        res.end();
-        return;
-      }
-
-      if (!response.body) {
-        const buffer = await response.arrayBuffer();
-        res.end(Buffer.from(buffer));
-        return;
-      }
-
-      const reader = response.body.getReader();
-      const remoteReq = req as RemoteAccessRequest;
-      const encryptionKey = remoteReq.encryptionKey ?? null;
-
-      if (contentType?.includes('text/event-stream')) {
-        res.setHeader('Content-Type', 'text/event-stream');
-        res.setHeader('Cache-Control', 'no-cache');
-        res.setHeader('Connection', 'keep-alive');
-        if (encryptionKey) {
-          res.setHeader('X-Aglit-Encrypted', '1');
-          ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
-        }
-
-        if (encryptionKey) {
-          await pipeEncryptedSseStream(reader, res, encryptionKey, 'session-live-streams');
-        } else {
-          const decoder = new TextDecoder();
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              res.write(decoder.decode(value));
-            }
-          } catch (streamError) {
-            console.error('Stream relay error (session-live-streams):', streamError);
-          } finally {
-            res.end();
-          }
-        }
-        return;
-      }
-
-      const decoder = new TextDecoder();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          res.write(decoder.decode(value));
-        }
-      } catch (streamError) {
-        console.error('Stream relay error:', streamError);
-      } finally {
-        res.end();
-      }
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to proxy session live stream request:', error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message:
-          error instanceof Error ? error.message : 'Failed to proxy session live stream request',
-      });
-    }
-  };
-  // Register session-live-streams routes with proper middleware for each scope
-  // Explicit OPTIONS handler to ensure browser preflights succeed even if upstream/proxy behavior changes.
-  // Some clients attach custom headers (signing / remote auth) which triggers preflight.
-  // Note: Using {*splat} syntax for path-to-regexp v8+ compatibility (/* is no longer valid)
-  withRemoteRouteVariants(({ prefix, middlewares }) => {
-    app.options(`${prefix}/session-live-streams{/*splat}`, (req: any, res: any) => {
-      applyBrowserCorsHeaders(req, res);
-      res.sendStatus(200);
-    });
-    app.use(`${prefix}/session-live-streams`, ...middlewares, sessionLiveStreamsHandler);
-  });
-
-  // session-layout routes removed (no longer exposed)
-  // live-stream-interactions routes now go through /chats/live-streams/* via the main chats proxy
-
-  // Proxy /terminal/* endpoints for terminal SSE streams and interactions
-  const terminalProxyHandler = async (req: any, res: any) => {
-    try {
-      const rawPath = req.path || '';
-      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-
-      const isWorkspaceScope =
-        typeof req.baseUrl === 'string' &&
-        req.baseUrl.startsWith(REMOTE_ACCESS_WORKSPACE_API_PREFIX);
-
-      if (isWorkspaceScope) {
-        const requestedSessionId =
-          typeof req.query?.sessionId === 'string' && req.query.sessionId.trim().length > 0
-            ? req.query.sessionId.trim()
-            : null;
-        if (requestedSessionId) {
-          const ownerToken = getSessionOwnerTokenFromRequest(req);
-          if (!ownerToken) {
-            return res.status(403).json({
-              success: false,
-              error: 'session_owner_required',
-              message: 'Session owner token is required for this request',
-            });
-          }
-
-          const requestedAgentId =
-            typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
-              ? req.query.agentId.trim()
-              : typeof req.resolvedAgent?.agentId === 'string' &&
-                  req.resolvedAgent.agentId.trim().length > 0
-                ? req.resolvedAgent.agentId.trim()
-                : '';
-
-          if (!requestedAgentId) {
-            return res.status(400).json({
-              success: false,
-              error: 'agent_required',
-              message: 'Agent ID is required for public terminal session requests',
-            });
-          }
-
-          const isValid = getRemoteAccessService().validatePublicChatSessionOwner(
-            requestedAgentId,
-            requestedSessionId,
-            ownerToken
-          );
-          if (!isValid) {
-            return res.status(403).json({
-              success: false,
-              error: 'session_owner_invalid',
-              message: 'Session owner token is invalid or expired',
-            });
-          }
-        }
-      }
-
-      const queryParams = new URLSearchParams();
-      Object.entries(req.query || {}).forEach(([key, value]) => {
-        if (Array.isArray(value)) {
-          value.forEach(entry => queryParams.append(key, String(entry)));
-        } else if (value !== undefined && value !== null) {
-          queryParams.append(key, String(value));
-        }
-      });
-
-      const targetPath = `/terminal${normalizedPath}`;
-      const targetUrl = `${getMainServerUrl()}${targetPath}${
-        queryParams.size > 0 ? `?${queryParams.toString()}` : ''
-      }`;
-
-      const headers: Record<string, string> = {};
-      const acceptHeader = req.headers['accept'];
-      if (typeof acceptHeader === 'string') {
-        headers.Accept = acceptHeader;
-      }
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        headers['Content-Type'] = 'application/json';
-      }
-
-      let body: string | undefined;
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        body = JSON.stringify(req.body ?? {});
-      }
-
-      const response = await fetch(targetUrl, {
-        method: req.method,
-        headers,
-        body,
-      });
-
-      const contentType = response.headers.get('content-type');
-      response.headers.forEach((value, key) => {
-        res.setHeader(key, value);
-      });
-
-      res.status(response.status);
-
-      // Handle SSE streams for terminal output
-      if (contentType?.includes('text/event-stream')) {
-        const remoteReq = req as RemoteAccessRequest;
-        const encryptionKey = remoteReq.encryptionKey ?? null;
-        res.setHeader('Content-Type', 'text/event-stream');
-        res.setHeader('Cache-Control', 'no-cache');
-        res.setHeader('Connection', 'keep-alive');
-        if (encryptionKey) {
-          res.setHeader('X-Aglit-Encrypted', '1');
-          ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
-        }
-
-        const reader = response.body?.getReader();
-        if (!reader) {
-          res.end();
-          return;
-        }
-
-        if (encryptionKey) {
-          await pipeEncryptedSseStream(reader, res, encryptionKey, 'terminal-stream');
-        } else {
-          const decoder = new TextDecoder();
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              res.write(decoder.decode(value));
-            }
-          } catch (streamError) {
-            console.error('Stream relay error (terminal):', streamError);
-          } finally {
-            res.end();
-          }
-        }
-        return;
-      }
-
-      if (response.status === 204 || req.method === 'HEAD') {
-        res.end();
-        return;
-      }
-
-      if (contentType?.includes('application/json')) {
-        const data = await response.json();
-        res.json(data);
-      } else {
-        const text = await response.text();
-        res.send(text);
-      }
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Failed to proxy terminal request:', error);
-      res.status(500).json({
-        error: 'Proxy Error',
-        message: error instanceof Error ? error.message : 'Failed to proxy terminal request',
-      });
-    }
-  };
-  // Register terminal routes with proper middleware for each scope
-  withRemoteRouteVariants(({ prefix, middlewares }) => {
-    app.use(`${prefix}/terminal`, ...middlewares, terminalProxyHandler);
-    app.use(`${prefix}/api/terminal`, ...middlewares, terminalProxyHandler);
-  });
-
-  // Proxy /chats/* provider stream endpoints (agent ID derived from subdomain)
-  // Requires API key authentication
-  withRuntimeApiPrefixes(prefix => {
-    if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
-      // Workspace routes use the scoped router directly; do not mount
-      // unified invocation proxies under /remote-access/api.
-      return;
-    }
-
-    const handleProviderInvocationProxy = async (req: any, res: any) => {
-      if (isReferenceScopedRemoteAccess(req)) {
-        return rejectReferenceScopedAccess(res, 'provider invocation routes');
-      }
-      const agentId = req.resolvedAgent?.agentId;
-
-      if (!agentId) {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'Agent ID could not be determined from subdomain',
-        });
-      }
-
-      const path = req.path || '/';
-      let normalizedPath = path.startsWith('/') ? path : `/${path}`;
-
-      // Canonical main-server route shape: /chats/stream?agentId=...
-      let streamAgentId = agentId;
-      const legacyAgentRouteMatch = normalizedPath.match(/^\/([^/]+)\/stream$/);
-      if (normalizedPath === '/stream' || normalizedPath === '/current/stream') {
-        normalizedPath = '/stream';
-      } else if (legacyAgentRouteMatch) {
-        const legacyAgentId = decodeURIComponent(legacyAgentRouteMatch[1] || '').trim();
-        if (legacyAgentId) {
-          streamAgentId = legacyAgentId;
-        }
-        normalizedPath = '/stream';
-      }
-
-      const fullPath = `/chats${normalizedPath}`;
-
-      try {
-        const url = `${getMainServerUrl()}${fullPath}`;
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-        };
-
-        const acceptHeader = req.headers['accept'];
-        if (typeof acceptHeader === 'string' && acceptHeader.trim()) {
-          headers.Accept = acceptHeader;
-        }
-
-        const queryParams = new URLSearchParams();
-        for (const [key, value] of Object.entries(req.query || {})) {
-          if (Array.isArray(value)) {
-            value.forEach(entry => queryParams.append(key, String(entry)));
-          } else if (value !== undefined && value !== null) {
-            queryParams.append(key, String(value));
-          }
-        }
-        if (!queryParams.has('agentId') && streamAgentId) {
-          queryParams.set('agentId', streamAgentId);
-        }
-
-        const fetchStream = async () => {
-          try {
-            const response = await fetch(
-              `${url}${queryParams.size > 0 ? `?${queryParams.toString()}` : ''}`,
-              {
-                method: req.method,
-                headers,
-                body:
-                  req.method !== 'GET' && req.method !== 'HEAD'
-                    ? JSON.stringify(req.body)
-                    : undefined,
-              }
-            );
-
-            const contentType = response.headers.get('content-type');
-            response.headers.forEach((value, key) => {
-              res.setHeader(key, value);
-            });
-
-            res.status(response.status);
-
-            if (contentType?.includes('text/event-stream')) {
-              const remoteReq = req as RemoteAccessRequest;
-              const encryptionKey = remoteReq.encryptionKey ?? null;
-              res.setHeader('Content-Type', 'text/event-stream');
-              res.setHeader('Cache-Control', 'no-cache');
-              res.setHeader('Connection', 'keep-alive');
-              if (encryptionKey) {
-                res.setHeader('X-Aglit-Encrypted', '1');
-                ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
-              }
-
-              const reader = response.body?.getReader();
-              if (!reader) {
-                res.end();
-                return;
-              }
-
-              if (encryptionKey) {
-                await pipeEncryptedSseStream(reader, res, encryptionKey, 'chat-events');
-              } else {
-                const decoder = new TextDecoder();
-                try {
-                  while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) {
-                      break;
-                    }
-                    if (value) {
-                      res.write(decoder.decode(value));
-                    }
-                  }
-                } catch (streamError) {
-                  console.error('Stream error (chats):', streamError);
-                  throw streamError;
-                } finally {
-                  res.end();
-                }
-              }
-              return;
-            }
-
-            if (contentType?.includes('application/json')) {
-              const data = await response.json();
-              res.json(data);
-              return;
-            }
-
-            if (contentType?.startsWith('text/')) {
-              const text = await response.text();
-              res.send(text);
-              return;
-            }
-
-            const buffer = await response.arrayBuffer();
-            res.end(Buffer.from(buffer));
-          } catch (error) {
-            if (!res.writableEnded) {
-              console.error(`Stream error (chats):`, error);
-              res.status(502).json({ error: 'Proxy Error', message: 'Stream terminated' });
-            }
-          }
-        };
-
-        await fetchStream();
-      } catch (error) {
-        console.error(`❌ [RemoteAccess] Proxy error for ${fullPath}:`, error);
-        res.status(500).json({
-          error: 'Proxy Error',
-          message: error instanceof Error ? error.message : 'Failed to proxy request',
-        });
-      }
-    };
-
-    app.use(`${prefix}/chats`, requireApiKey, handleProviderInvocationProxy);
-  });
-
-  const shouldBypassSessionProxy = (path: string): boolean =>
-    path === '/auth' || path.startsWith('/auth/') || path.endsWith('/history');
-
-  const proxySessionRequest = async (req: any, res: any) => {
-    if (isReferenceScopedRemoteAccess(req)) {
-      return rejectReferenceScopedAccess(res, 'chat sessions');
-    }
-    const agentId =
-      req.resolvedAgent?.agentId ||
-      (typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
-        ? req.query.agentId.trim()
-        : null);
-
-    if (!agentId) {
-      res.status(400).json({
-        error: 'Bad Request',
-        message: 'Agent ID could not be determined from subdomain',
-      });
-      return;
-    }
-
-    const rawPath = req.path || '/';
-    const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-
-    // POST /chats/init (or legacy /init) is scoped under the agent router.
-    // All other chat endpoints live under the chats router and expect an agentId query.
-    let targetPath: string;
-    if (req.method === 'POST' && (normalizedPath === '/init' || normalizedPath === '/chats/init')) {
-      targetPath = `/agents/${agentId}/sessions/init`;
-    } else {
-      targetPath = `/chats${normalizedPath}`;
-    }
-
-    const queryParams = new URLSearchParams();
-    for (const [key, value] of Object.entries(req.query || {})) {
-      if (Array.isArray(value)) {
-        value.forEach(v => queryParams.append(key, String(v)));
-      } else if (value !== undefined && value !== null) {
-        queryParams.append(key, String(value));
-      }
-    }
-
-    if (!queryParams.has('agentId') && targetPath.startsWith('/chats')) {
-      queryParams.append('agentId', agentId);
-    }
-
-    const queryString = queryParams.toString();
-    const fullPath = `${targetPath}${queryString ? `?${queryString}` : ''}`;
-
-    const contentTypeHeader = req.headers['content-type'];
-    const contentTypeValue = Array.isArray(contentTypeHeader)
-      ? contentTypeHeader[0]
-      : typeof contentTypeHeader === 'string'
-        ? contentTypeHeader
-        : 'application/json';
-
-    const isMultipart =
-      typeof contentTypeValue === 'string' &&
-      contentTypeValue.toLowerCase().includes('multipart/form-data');
-    const isBinaryStream =
-      isMultipart ||
-      (typeof contentTypeValue === 'string' &&
-        (contentTypeValue.toLowerCase().includes('application/octet-stream') ||
-          contentTypeValue.toLowerCase().includes('audio/') ||
-          contentTypeValue.toLowerCase().includes('video/')));
-
-    const url = `${getMainServerUrl()}${fullPath}`;
-    const forwardHeaders: Record<string, string> = {
-      ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-      ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
-    };
-    if (typeof contentTypeValue === 'string' && contentTypeValue.trim()) {
-      forwardHeaders['Content-Type'] = contentTypeValue;
-    }
-    const contentLengthHeader = req.headers['content-length'];
-    if (
-      contentLengthHeader &&
-      !isBinaryStream &&
-      typeof contentLengthHeader === 'string' &&
-      contentLengthHeader.trim()
-    ) {
-      forwardHeaders['Content-Length'] = contentLengthHeader;
-    }
-
-    let requestBody: any = undefined;
-    let requiresDuplex = false;
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      if (isBinaryStream) {
-        requestBody = req;
-        requiresDuplex = true;
-      } else if (
-        typeof contentTypeValue === 'string' &&
-        contentTypeValue.toLowerCase().includes('application/x-www-form-urlencoded')
-      ) {
-        if (typeof req.body === 'string') {
-          requestBody = req.body;
-        } else if (req.body && typeof req.body === 'object') {
-          const params = new URLSearchParams();
-          Object.entries(req.body).forEach(([key, value]) => {
-            if (Array.isArray(value)) {
-              value.forEach(entry => params.append(key, String(entry)));
-            } else if (value !== undefined && value !== null) {
-              params.append(key, String(value));
-            }
-          });
-          requestBody = params.toString();
-        } else {
-          requestBody = '';
-        }
-      } else if (
-        typeof contentTypeValue === 'string' &&
-        contentTypeValue.toLowerCase().includes('application/json')
-      ) {
-        requestBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
-      } else {
-        requestBody = req;
-        requiresDuplex = true;
-      }
-    }
-
-    const fetchOptions: RequestInit & { duplex?: 'half' } = {
-      method: req.method,
-      headers: forwardHeaders,
-    };
-
-    if (requestBody !== undefined) {
-      fetchOptions.body = requestBody;
-      if (requiresDuplex) {
-        fetchOptions.duplex = 'half';
-      }
-    }
-
-    const response = await fetch(url, fetchOptions);
-
-    const contentType = response.headers.get('content-type');
-    response.headers.forEach((value, key) => {
-      res.setHeader(key, value);
-    });
-
-    res.status(response.status);
-
-    if (contentType?.includes('text/event-stream')) {
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
-      const remoteReq = req as RemoteAccessRequest;
-      const encryptionKey = remoteReq.encryptionKey ?? null;
-      if (encryptionKey) {
-        res.setHeader('X-Aglit-Encrypted', '1');
-        ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
-      }
-
-      const reader = response.body?.getReader();
-      if (!reader) {
-        res.end();
-        return;
-      }
-
-      if (encryptionKey) {
-        await pipeEncryptedSseStream(reader, res, encryptionKey, 'provider-stream');
-      } else {
-        const decoder = new TextDecoder();
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) {
-              break;
-            }
-            if (value) {
-              res.write(decoder.decode(value));
-            }
-          }
-        } catch (streamError) {
-          console.error('Stream aborted:', streamError);
-        } finally {
-          res.end();
-        }
-      }
-      return;
-    }
-
-    if (contentType?.includes('application/json')) {
-      const data = await response.json();
-      res.json(data);
-      return;
-    }
-
-    if (contentType?.startsWith('text/')) {
-      const text = await response.text();
-      res.send(text);
-      return;
-    }
-
-    const buffer = await response.arrayBuffer();
-    res.end(Buffer.from(buffer));
-  };
-
-  // Proxy /chats/* endpoints (agent ID derived from subdomain)
-  withRuntimeApiPrefixes(prefix => {
-    if (prefix === REMOTE_ACCESS_WORKSPACE_API_PREFIX) {
-      // Workspace routes use the scoped router directly; do not mount
-      // unified session proxy routes under /remote-access/api.
-      return;
-    }
-
-    app.use(`${prefix}/chats`, (req: any, res: any, next: NextFunction) => {
-      const rawPath = req.path || '/';
-      const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
-
-      if (shouldBypassSessionProxy(normalizedPath)) {
-        return next();
-      }
-
-      const runProxy = () => {
-        proxySessionRequest(req, res).catch(error => {
-          console.error(
-            `❌ [RemoteAccess] Proxy error for session request (${req.method} ${req.originalUrl}):`,
-            error
-          );
-          if (!res.headersSent) {
-            res.status(500).json({
-              error: 'Proxy Error',
-              message: error instanceof Error ? error.message : 'Failed to proxy request',
-            });
-          }
-        });
-      };
-
-      requireApiKey(req, res, runProxy);
-    });
-  });
 
   const handleToolApproval = async (
     req: any,
@@ -3702,27 +2679,27 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  // Tool approval routes - shared remote routes use API key/session ownership, user routes use
-  // authenticated remote session middleware.
-  withRemoteRouteVariants(({ prefix, middlewares }) => {
-    app.post(
-      `${prefix}/tools/approval/:toolExecutionId/approve`,
-      ...middlewares,
-      async (req: any, res: any) => {
-        await handleToolApproval(req, res, 'approve');
-      }
-    );
-    app.post(
-      `${prefix}/tools/approval/:toolExecutionId/reject`,
-      ...middlewares,
-      async (req: any, res: any) => {
-        await handleToolApproval(req, res, 'reject');
-      }
-    );
-    app.post(`${prefix}/tools/approval/approve-all`, ...middlewares, async (req: any, res: any) => {
+  app.post(
+    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/tools/approval/:toolExecutionId/approve`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
+      await handleToolApproval(req, res, 'approve');
+    }
+  );
+  app.post(
+    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/tools/approval/:toolExecutionId/reject`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
+      await handleToolApproval(req, res, 'reject');
+    }
+  );
+  app.post(
+    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/tools/approval/approve-all`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
       await handleToolApproval(req, res, 'approve_all');
-    });
-  });
+    }
+  );
 
   // Proxy tool execution for live stream interact mode (file editing, terminal typing, etc.)
   //
@@ -3733,51 +2710,56 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Route pattern:
   // - /agents/:agentId/tools/execute - explicit agent ID (validated against subdomain)
 
-  // NOTE: /agents/:agentId/tools/execute is now handled by the dedicated routers:
-  // - User: remote-access-user-chat-router.ts (POST /agents/:agentId/tools/execute)
-  // - Shared remote routes: scoped remote chat router (POST /tools/execute - no agentId)
+  // NOTE: /agents/:agentId/tools/execute is now handled through the unified remote-access router
+  // and the shared remote-access API forwarding path.
 
   // Proxy agent-mode (auto-approve) toggle to main server
-  registerChatRoute('patch', '/chats/:sessionId/agent-mode', async (req: any, res: any) => {
-    const { sessionId } = req.params;
-    const agentId = req.query?.agentId || req.body?.agentId;
+  app.patch(
+    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/chats/:sessionId/agent-mode`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
+      const { sessionId } = req.params;
+      const agentId = req.query?.agentId || req.body?.agentId;
 
-    if (!sessionId || !agentId) {
-      return res.status(400).json({
-        success: false,
-        error: 'sessionId and agentId are required',
-      });
+      if (!sessionId || !agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId and agentId are required',
+        });
+      }
+
+      const targetPath = `/chats/${encodeURIComponent(sessionId as string)}/agent-mode?agentId=${encodeURIComponent(agentId as string)}`;
+
+      try {
+        const url = `${getMainServerUrl()}${targetPath}`;
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+        };
+
+        const response = await fetch(url, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify(req.body ?? {}),
+        });
+
+        const data = await response.json();
+        res.status(response.status).json(data);
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Agent-mode proxy error:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to update autopilot',
+        });
+      }
     }
-
-    const targetPath = `/chats/${encodeURIComponent(sessionId as string)}/agent-mode?agentId=${encodeURIComponent(agentId as string)}`;
-
-    try {
-      const url = `${getMainServerUrl()}${targetPath}`;
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-      };
-
-      const response = await fetch(url, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify(req.body ?? {}),
-      });
-
-      const data = await response.json();
-      res.status(response.status).json(data);
-    } catch (error) {
-      console.error('❌ [RemoteAccess] Agent-mode proxy error:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to update autopilot',
-      });
-    }
-  });
+  );
 
   // Proxy session hydration endpoint with agent context.
-  withRemoteRouteVariants(({ prefix, middlewares }) => {
-    app.get(`${prefix}/remote-session/:sessionId`, ...middlewares, async (req: any, res: any) => {
+  app.get(
+    `${REMOTE_ACCESS_WORKSPACE_API_PREFIX}/remote-session/:sessionId`,
+    ...remoteApiMiddlewares,
+    async (req: any, res: any) => {
       const agentId = req.resolvedAgent?.agentId;
       const { sessionId } = req.params;
 
@@ -3827,8 +2809,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             error instanceof Error ? error.message : 'Failed to proxy session hydration request',
         });
       }
-    });
-  });
+    }
+  );
 
   // Mount the MCP router at the root
   const mcpRouter = createRemoteAccessMcpRouter();
@@ -3857,63 +2839,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       timestamp: new Date().toISOString(),
     });
   });
-
-  // Public pages - proxy to Vite dev server in dev mode, serve static in production
-  if (isDev) {
-    // In development, proxy to Vite dev server for HMR
-    app.get('/public-agents', async (_req, res) => {
-      try {
-        const viteUrl = `http://localhost:${VITE_DEV_PORT}/public-agents`;
-        const response = await fetch(viteUrl);
-        const html = await response.text();
-        res.setHeader('Content-Type', 'text/html');
-        res.send(html);
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to proxy to Vite dev server:', error);
-        res
-          .status(500)
-          .send(
-            'Failed to load page from dev server. Is Vite running on port ' + VITE_DEV_PORT + '?'
-          );
-      }
-    });
-
-    app.get('/public-chats', async (_req, res) => {
-      try {
-        const viteUrl = `http://localhost:${VITE_DEV_PORT}/public-chats`;
-        const response = await fetch(viteUrl);
-        const html = await response.text();
-        res.setHeader('Content-Type', 'text/html');
-        res.send(html);
-      } catch (error) {
-        console.error('❌ [RemoteAccess] Failed to proxy to Vite dev server:', error);
-        res
-          .status(500)
-          .send(
-            'Failed to load page from dev server. Is Vite running on port ' + VITE_DEV_PORT + '?'
-          );
-      }
-    });
-  } else {
-    // In production, serve from dist
-    app.get('/public-agents', (_req, res) => {
-      const indexPath = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexPath)) {
-        res.sendFile(indexPath);
-      } else {
-        res.status(404).send('Application bundle not found');
-      }
-    });
-
-    app.get('/public-chats', (_req, res) => {
-      const indexPath = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexPath)) {
-        res.sendFile(indexPath);
-      } else {
-        res.status(404).send('Application bundle not found');
-      }
-    });
-  }
 
   app.use(
     '/',
@@ -4053,7 +2978,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
             // Check header first (from worker proxy), then query params (direct connection in local dev)
             const remoteSessionToken =
               (request.headers['x-aglit-remote-session'] as string | undefined)?.trim() ||
-              url.searchParams.get('remoteSession')?.trim() ||
+              url.searchParams.get('session')?.trim() ||
               '';
             const signature = url.searchParams.get('_sig')?.trim();
             const nonce = url.searchParams.get('_nonce')?.trim();
@@ -4067,7 +2992,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
               // Get user email from headers (forwarded by worker) or query param (local dev WebSocket)
               const userEmail =
                 (request.headers['x-aglit-user-email'] as string | undefined)?.trim() ||
-                url.searchParams.get('userEmail')?.trim() ||
+                url.searchParams.get('email')?.trim() ||
                 'websocket-session@local.invalid';
               const clientInstanceId =
                 (request.headers['x-aglit-client-instance'] as string | undefined)?.trim() ||

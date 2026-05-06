@@ -1,5 +1,8 @@
 import 'reflect-metadata';
 
+const MANAGED_FAST_DEPLOY_PROBE = '2026-05-06T10:26:00Z';
+void MANAGED_FAST_DEPLOY_PROBE;
+
 /**
  * Core API services and routers for Aglit AI
  */
@@ -34,8 +37,7 @@ export {
   createRemoteAccessMcpRouter,
   getMCPRouterManager,
 } from './routers/remote-access-mcp-router';
-export { createRemoteAccessScopedChatRouters } from './routers/remote-access-scoped-chat-router';
-export { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router';
+export { createRemoteAccessRouter } from './routers/remote-access-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 export { createPackageResourcesRouter } from './routers/package-resources-router';
 export { createPublicApiRouter } from './routers/public-api-router';

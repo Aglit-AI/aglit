@@ -48,8 +48,6 @@ jest.mock('../tool/first-party-tools-provider-service', () => ({
 (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
 
 import type { ToolId } from '@aglit-ai/types';
-import type { ProviderTool } from '../tool/tool-provider-types';
-import type { ToolsProviderService } from '../tool/tools-provider-service';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { AgentManagementService } =
@@ -249,9 +247,9 @@ describe('Desktop IPC Harness - Agent Management', () => {
         references: [],
         agents: [
           {
-            id: 'ws_aglref_1234567890abcdef-fixture-meridian-agent',
+            id: '1234567890abcdef-fixture-meridian-agent',
             agent: {
-              id: 'ws_aglref_1234567890abcdef-fixture-meridian-agent',
+              id: '123abcdef-fixture-meridian-agent',
               name: 'Meridian Lucas',
               shortDescription: 'Managed Meridian agent',
               systemPrompt: 'Test managed prompt',
@@ -265,14 +263,14 @@ describe('Desktop IPC Harness - Agent Management', () => {
               },
               managedSource: {
                 slug: 'meridian-ai-aglit',
-                resourceId: 'ws_aglref_1234567890abcdef-fixture-meridian-agent',
+                resourceId: '123abcdef-fixture-meridian-agent',
               },
             } as any,
             source: {
-              workspaceId: 'aglref_1234567890abcdef',
+              workspaceId: '1234567890abcdef',
               slug: 'meridian-ai-aglit',
               sourcePath: '/tmp/meridian-ai-aglit',
-              deepLink: 'aglit-ai://aglits/aglref_1234567890abcdef',
+              deepLink: 'aglit-ai://aglits/1234567890abcdef',
             },
           },
         ],

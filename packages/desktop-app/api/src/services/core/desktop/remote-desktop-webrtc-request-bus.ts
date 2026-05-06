@@ -30,7 +30,14 @@ const getListeners = (): Set<RemoteDesktopWebRtcRequestListener> => {
 export const emitRemoteDesktopWebRtcRequest = (
   payload: RemoteDesktopWebRtcRequestPayload
 ): void => {
-  for (const listener of getListeners()) {
+  const listeners = getListeners();
+  console.log('[RemoteDesktopWebRtcRequestBus] emit', {
+    sessionId: payload.chatSessionId,
+    webrtcSessionId: payload.webrtcSessionId,
+    streamId: payload.streamId,
+    listenerCount: listeners.size,
+  });
+  for (const listener of listeners) {
     try {
       void listener(payload);
     } catch (error) {

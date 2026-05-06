@@ -165,7 +165,14 @@ export function createSubscriptionRouter(
         ? await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(deps.storageManager)
         : null;
 
-      const requestPayload: PublicApiRouteInput<'/subscriptions/checkout'> = {
+      const requestPayload: {
+        plan: Plan;
+        redirectUri: string;
+        email?: string;
+        googleAccessToken?: string;
+        seatQuantity?: number;
+        seatAction?: 'addSeats';
+      } = {
         plan,
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
@@ -185,7 +192,7 @@ export function createSubscriptionRouter(
 
       const result = await createDesktopPublicApiClient().invoke(
         '/subscriptions/checkout',
-        requestPayload
+        requestPayload as PublicApiRouteInput<'/subscriptions/checkout'>
       );
 
       res.json({

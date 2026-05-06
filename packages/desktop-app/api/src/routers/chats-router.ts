@@ -56,6 +56,8 @@ import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
 import { PersonalizationService } from '../services/home/personalization-service';
+import { resolveManagedWorkspacePrimaryAgentId } from '../services/package/managed-aglit-pointer-service';
+import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { TaskService } from '../services/task/task-service';
 import {
   buildActiveSessionStateMap,
@@ -69,6 +71,13 @@ import { RemoteCameraService } from '../services/core/camera/remote-camera-servi
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 import { buildHomePersonalizationScopeId } from '../utils/home-personalization-scope';
 import { resolveToolIcon } from '@aglit-ai/types';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
+import {
+  applyRemoteSseHeaders,
+  wrapRemoteSseWrite,
+  writeRemoteSseComment,
+  writeRemoteSseData,
+} from './remote-access-sse.js';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -80,6 +89,42 @@ const toFiniteNumber = (value: unknown): number | null =>
 
 const toTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+const extractWorkspaceIdFromRequest = (req: Request): string | null => {
+  const queryWorkspaceId = Array.isArray(req.query?.workspaceId)
+    ? req.query.workspaceId[0]
+    : req.query?.workspaceId;
+  const bodyWorkspaceId =
+    req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? (req.body as { workspaceId?: unknown }).workspaceId
+      : null;
+
+  return toTrimmedString(bodyWorkspaceId) ?? toTrimmedString(queryWorkspaceId);
+};
+
+const decryptRemoteAccessBodyIfNeeded = (req: Request, res: Response): boolean => {
+  const remoteReq = req as Request & { encryptionKey?: Buffer };
+  if (!remoteReq.encryptionKey) {
+    return true;
+  }
+
+  const remoteSessionService = container.resolve(RemoteSessionService);
+  if (!remoteSessionService.isEncryptedEnvelope(req.body)) {
+    return true;
+  }
+
+  try {
+    req.body = remoteSessionService.decryptPayloadWithKey(remoteReq.encryptionKey, req.body);
+    return true;
+  } catch (error) {
+    console.error('❌ [ChatsRouter] Failed to decrypt remote-access request body:', error);
+    res.status(400).json({
+      success: false,
+      error: 'Encrypted payload could not be decrypted.',
+    });
+    return false;
+  }
+};
 
 const parseWebRtcInputTarget = (value: unknown): WebRtcInputTarget | null => {
   if (!value || typeof value !== 'object') {
@@ -371,6 +416,60 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const agentLearningService = container.resolve(AgentLearningService);
   const proactiveExamplePhrasesService = container.resolve(ProactiveExamplePhrasesService);
   const taskService = container.resolve(TaskService);
+
+  const resolveInstalledAgentId = async (agentId: string): Promise<string | null> => {
+    const trimmedAgentId = agentId.trim();
+    if (!trimmedAgentId) {
+      return null;
+    }
+
+    const directAgent = await agentManagementService.getAgent(trimmedAgentId, {
+      skipProviderHydration: true,
+    });
+    if (directAgent?.id) {
+      return directAgent.id;
+    }
+
+    const allAgents = await agentManagementService.getAllAgents(true);
+    const importMatch = allAgents.find(candidate => {
+      const importSourceAgentId =
+        typeof (candidate as { importSource?: { agentId?: unknown } }).importSource?.agentId ===
+          'string' &&
+        (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          .length > 0
+          ? (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
+          : null;
+      return importSourceAgentId === trimmedAgentId;
+    });
+
+    return importMatch?.id ?? null;
+  };
+
+  const resolveInitSessionAgentId = async (
+    explicitAgentId: string | null,
+    workspaceId: string | null
+  ): Promise<string | null> => {
+    if (explicitAgentId?.trim()) {
+      const trimmedAgentId = explicitAgentId.trim();
+      return (await resolveInstalledAgentId(trimmedAgentId)) ?? trimmedAgentId;
+    }
+
+    if (!workspaceId?.trim()) {
+      return null;
+    }
+
+    const workspacePrimaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
+      storageManager,
+      workspaceId
+    );
+    if (!workspacePrimaryAgentId?.trim()) {
+      return null;
+    }
+
+    return (
+      (await resolveInstalledAgentId(workspacePrimaryAgentId)) ?? workspacePrimaryAgentId.trim()
+    );
+  };
   const chatHistoryService = container.resolve(ChatHistoryService);
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
@@ -509,35 +608,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     async (req, res) => {
       // BaseRouter already applies and flushes SSE headers, so simply start streaming payloads.
       verboseLog('✅ [ActiveSessionsStream] Client connected');
+      const remoteReq = req as RemoteAccessRequest;
+      applyRemoteSseHeaders(remoteReq, res);
 
       // Get agent ID from query param for remote chat mode filtering
       const filterAgentId = req.query?.agentId as string | undefined;
-
-      // Helper to safely write to the response with error handling and backpressure support
-      const safeWrite = (data: string): boolean => {
-        if (res.writableEnded) {
-          return false;
-        }
-        try {
-          const ok = res.write(data);
-          if (!ok && req.socket) {
-            req.socket.once('drain', () =>
-              verboseLog('💧 [ActiveSessionsStream] Backpressure drained for client')
-            );
-          }
-          return true;
-        } catch (error) {
-          console.error('❌ [ActiveSessionsStream] Write failed:', error);
-          return false;
-        }
-      };
 
       // Send initial list of active sessions (filtered by agent if provided)
       let initialSessions = getActiveProviderInvocations();
       if (filterAgentId) {
         initialSessions = initialSessions.filter(s => s.agentId === filterAgentId);
       }
-      safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
+      writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: initialSessions });
 
       let cleanedUp = false;
       let subscriber: ((sessions: any[], changeReason: ActiveSessionsChangeReason) => void) | null =
@@ -565,22 +647,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const filteredSessions = filterAgentId
           ? sessions.filter(s => s.agentId === filterAgentId)
           : sessions;
-        if (
-          !safeWrite(
-            `data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`
-          )
-        ) {
+        if (!writeRemoteSseData(remoteReq, res, { type: 'sessions', sessions: filteredSessions })) {
           cleanup();
           return;
         }
         if (changeReason !== 'session-refresh') {
           if (
-            !safeWrite(
-              `data: ${JSON.stringify({
-                type: 'history_refresh',
-                reason: changeReason,
-              })}\n\n`
-            )
+            !writeRemoteSseData(remoteReq, res, {
+              type: 'history_refresh',
+              reason: changeReason,
+            })
           ) {
             cleanup();
           }
@@ -592,9 +668,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       globalSub = (sid, aid, evt) => {
         if (filterAgentId && aid !== filterAgentId) return;
         if (
-          !safeWrite(
-            `data: ${JSON.stringify({ type: 'session_event', sessionId: sid, agentId: aid, event: evt })}\n\n`
-          )
+          !writeRemoteSseData(remoteReq, res, {
+            type: 'session_event',
+            sessionId: sid,
+            agentId: aid,
+            event: evt,
+          })
         ) {
           cleanup();
         }
@@ -607,7 +686,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           cleanup();
           return;
         }
-        if (!safeWrite(': keep-alive\n\n')) {
+        if (!writeRemoteSseComment(remoteReq, res)) {
           clearInterval(keepAlive);
           cleanup();
         }
@@ -626,31 +705,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const sessionEventsStreamHandler = createTypedHandler<'/chats/{sessionId}/events/stream', 'get'>(
     async (req, res) => {
       const { sessionId } = req.params;
-
-      // Helper to safely write to the response with error handling and backpressure support
-      const safeWrite = (data: string): boolean => {
-        if (res.writableEnded) {
-          return false;
-        }
-        try {
-          const ok = res.write(data);
-          if (!ok && req.socket) {
-            req.socket.once('drain', () =>
-              verboseLog(`💧 [SessionEventsStream] Backpressure drained for ${sessionId}`)
-            );
-          }
-          return true;
-        } catch (error) {
-          console.error(`❌ [SessionEventsStream] Write failed for session ${sessionId}:`, error);
-          return false;
-        }
-      };
+      const remoteReq = req as RemoteAccessRequest;
+      applyRemoteSseHeaders(remoteReq, res);
 
       if (!sessionId) {
         // SSE headers are already set by BaseRouter, so use SSE format for errors
-        safeWrite(
-          `data: ${JSON.stringify({ type: 'error', error: 'Session ID is required' })}\n\n`
-        );
+        writeRemoteSseData(remoteReq, res, { type: 'error', error: 'Session ID is required' });
         res.end();
         return;
       }
@@ -692,14 +752,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           return;
         }
         try {
-          const payload = `data: ${JSON.stringify(event)}\n\n`;
-          const ok = res.write(payload);
-          if (!ok && req.socket) {
-            req.socket.once('drain', () =>
-              verboseLog(`💧 [SessionEventsStream] Backpressure drained for ${sessionId}`)
-            );
-          }
+          const ok = writeRemoteSseData(remoteReq, res, event);
           consecutiveWriteFailures = 0;
+          if (!ok) {
+            throw new Error('Failed to write SSE payload');
+          }
         } catch (error) {
           consecutiveWriteFailures++;
           console.error(
@@ -749,15 +806,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         if (!agentIdForSession) {
           // Session doesn't exist at all - send stop
           console.log(`⚠️ [SSE] Session not found, sending stop: ${sessionId}`);
-          safeWrite(
-            `data: ${JSON.stringify({
-              type: 'session_stop',
-              sessionId,
-              reason: 'completed',
-              message: 'Session not found',
-              timestamp: new Date().toISOString(),
-            })}\n\n`
-          );
+          writeRemoteSseData(remoteReq, res, {
+            type: 'session_stop',
+            sessionId,
+            reason: 'completed',
+            message: 'Session not found',
+            timestamp: new Date().toISOString(),
+          });
           res.end();
           return;
         }
@@ -888,12 +943,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         const subscribed = addSubscriber(currentStreamId, sessionEventSubscriber);
         if (!subscribed) {
           verboseLog(`⚠️ [SessionEventsStream] Failed to subscribe to stream: ${currentStreamId}`);
-          safeWrite(
-            `data: ${JSON.stringify({
-              type: 'error',
-              error: 'Failed to subscribe to session events',
-            })}\n\n`
-          );
+          writeRemoteSseData(remoteReq, res, {
+            type: 'error',
+            error: 'Failed to subscribe to session events',
+          });
           res.end();
           return;
         }
@@ -999,7 +1052,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
       const keepAliveInterval: ReturnType<typeof setInterval> = setInterval(() => {
         if (res.writableEnded) return clearInterval(keepAliveInterval);
-        if (!safeWrite(': keep-alive\n\n')) {
+        if (!writeRemoteSseComment(remoteReq, res)) {
           clearInterval(keepAliveInterval);
           handleDisconnect();
         }
@@ -1177,6 +1230,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const providerStreamAliasHandler = async (req: Request, res: Response) => {
+    const remoteReq = req as RemoteAccessRequest;
     const agentIdQuery = req.query?.agentId;
     const agentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
     if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
@@ -1244,6 +1298,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return;
     }
 
+    applyRemoteSseHeaders(remoteReq, res);
+    wrapRemoteSseWrite(remoteReq, res);
     req.params.agentId = agentId.trim();
     await executeInvocationHandler(req as any, res as any);
   };
@@ -1362,14 +1418,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const initSessionHandler = async (req: Request, res: Response) => {
     const agentIdQuery = req.query?.agentId;
-    const agentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
-    if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
-      return res.status(400).json({ error: 'agentId is required' });
+    const explicitAgentId = toTrimmedString(
+      Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery
+    );
+    const workspaceId = extractWorkspaceIdFromRequest(req);
+    const normalizedAgentId = await resolveInitSessionAgentId(explicitAgentId, workspaceId);
+    if (!normalizedAgentId) {
+      return res.status(400).json({ error: 'agentId or workspaceId is required' });
     }
     const { provider, model, context, userInitiated, focus, autoApproveTools, remoteAuth } =
       req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
-    const normalizedAgentId = agentId.trim();
     const result = await initializeAgentSession(
       {
         agentId: normalizedAgentId,
@@ -1990,16 +2049,22 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
           ? req.body.agentId.trim()
           : '';
+      const requestScopedAgentId =
+        typeof (req as Request & { agentId?: unknown }).agentId === 'string' &&
+        (req as Request & { agentId?: string }).agentId!.trim().length > 0
+          ? (req as Request & { agentId?: string }).agentId!.trim()
+          : '';
+      const resolvedAgentId = requestedAgentId || requestScopedAgentId || 'root-agent';
       const displayId =
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId
           : null;
       const streamTransport = req.body?.streamTransport === 'frames' ? 'frames' : 'webrtc';
 
-      if (!sessionId || !requestedAgentId) {
+      if (!sessionId) {
         return res.status(400).json({
           success: false,
-          error: 'sessionId and agentId are required',
+          error: 'sessionId is required',
         });
       }
       if (!desktopService) {
@@ -2015,7 +2080,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const captureTarget = { type: 'display' as const, displayId: resolvedDisplayId };
 
       await desktopService.ensureDesktopStreamStarted({
-        agentId: requestedAgentId,
+        agentId: resolvedAgentId,
         sessionId,
         streamId,
         label,
@@ -2025,7 +2090,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
 
       const interactiveResult = await desktopService.startInteractiveCapture({
-        agentId: requestedAgentId,
+        agentId: resolvedAgentId,
         sessionId,
         streamId,
         streamType: 'desktop',
@@ -2059,6 +2124,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const createRemoteDesktopWebRtcSessionHandler = async (req: Request, res: Response) => {
     try {
+      if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+        return;
+      }
       const { sessionId } = req.params;
       const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
       const streamType =
@@ -2073,6 +2141,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId
           : null;
+      console.log('[ChatsRouter] createRemoteDesktopWebRtcSessionHandler:request', {
+        originalUrl: req.originalUrl,
+        path: req.path,
+        params: req.params,
+        query: req.query,
+        body: req.body,
+      });
       if (!sessionId || !streamId) {
         return res
           .status(400)
@@ -2158,6 +2233,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const submitRemoteDesktopWebRtcOfferHandler = async (req: Request, res: Response) => {
+    if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+      return;
+    }
     const { sessionId, webrtcSessionId } = req.params;
     const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
     const from = req.body?.from === 'host' ? 'host' : 'viewer';
@@ -2175,6 +2253,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const submitRemoteDesktopWebRtcAnswerHandler = async (req: Request, res: Response) => {
+    if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+      return;
+    }
     const { sessionId, webrtcSessionId } = req.params;
     const rawBody = (req as Request & { rawBody?: Buffer | string }).rawBody;
     const sdp =
@@ -2205,6 +2286,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const submitRemoteDesktopWebRtcIceHandler = async (req: Request, res: Response) => {
+    if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+      return;
+    }
     const { sessionId, webrtcSessionId } = req.params;
     const from = req.body?.from === 'host' ? 'host' : 'viewer';
     const candidate = req.body?.candidate;
@@ -2235,6 +2319,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const dispatchRemoteDesktopWebRtcInputHandler = async (req: Request, res: Response) => {
     try {
+      if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+        return;
+      }
       const { sessionId } = req.params;
       const requestAgentId =
         typeof (req as { agentId?: unknown }).agentId === 'string' &&

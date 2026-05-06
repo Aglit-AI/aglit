@@ -402,6 +402,7 @@ type ScopedRemoteDeviceRecord = {
   lastSeen?: string;
   lastUpdated?: string;
   registeredAt?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   managedWorkspaces?: Array<{
     workspaceId?: string;
     companyId?: string;

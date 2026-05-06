@@ -9,7 +9,6 @@ type RouteValidationConfig = {
   label: string;
   routes: RouteLike[];
   mapPath: (path: string) => string;
-  exemptRouteKeys?: Iterable<string>;
 };
 
 const withServicePrefix = (path: string, prefix: string): string =>
@@ -42,27 +41,24 @@ const collectRegisteredRouteKeys = (config: RouteValidationConfig): Set<string> 
 
 export const validatePublicApiRouteSpecCoverage = (options: {
   topLevelRouteKeys: Iterable<string>;
-  topLevelExemptRouteKeys?: Iterable<string>;
   serviceConfigs: RouteValidationConfig[];
 }): void => {
   const expectedRouteKeys = buildExpectedRouteKeys();
-  const topLevelExemptRouteKeys = new Set(options.topLevelExemptRouteKeys ?? []);
   const registeredRouteKeys = new Set<string>();
   const unexpectedRouteKeys: string[] = [];
 
   for (const routeKey of options.topLevelRouteKeys) {
     registeredRouteKeys.add(routeKey);
-    if (!expectedRouteKeys.has(routeKey) && !topLevelExemptRouteKeys.has(routeKey)) {
+    if (!expectedRouteKeys.has(routeKey)) {
       unexpectedRouteKeys.push(`[top-level] ${routeKey}`);
     }
   }
 
   for (const config of options.serviceConfigs) {
-    const exemptRouteKeys = new Set(config.exemptRouteKeys ?? []);
     const routeKeys = collectRegisteredRouteKeys(config);
     for (const routeKey of routeKeys) {
       registeredRouteKeys.add(routeKey);
-      if (expectedRouteKeys.has(routeKey) || exemptRouteKeys.has(routeKey)) {
+      if (expectedRouteKeys.has(routeKey)) {
         continue;
       }
       unexpectedRouteKeys.push(`[${config.label}] ${routeKey}`);
@@ -100,31 +96,16 @@ export const validatePublicApiRouteSpecCoverage = (options: {
 
 export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
   topLevelRouteKeys: ['POST /api/demo-requests', 'POST /auth/apple/callback', 'GET /health'],
-  topLevelExemptRouteKeys: [] as string[],
   serviceConfigs: [
     {
       label: 'users-root',
       routes: [] as RouteLike[],
       mapPath: (path: string) => path,
-      exemptRouteKeys: [
-        'GET /me/workspaces/persistent-device',
-        'GET /me/workspaces/persistent-device/connection',
-        'POST /me/workspaces/persistent-device/ensure',
-        'GET /me/devices/scoped/company-config',
-        'POST /me/devices/scoped/company-config',
-      ],
     },
     {
       label: 'users-api',
       routes: [] as RouteLike[],
       mapPath: (path: string) => withServicePrefix(path, '/api/users'),
-      exemptRouteKeys: [
-        'GET /api/users/me/workspaces/persistent-device',
-        'GET /api/users/me/workspaces/persistent-device/connection',
-        'POST /api/users/me/workspaces/persistent-device/ensure',
-        'GET /api/users/me/devices/scoped/company-config',
-        'POST /api/users/me/devices/scoped/company-config',
-      ],
     },
     {
       label: 'companies',

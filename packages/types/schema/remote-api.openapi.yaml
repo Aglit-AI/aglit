@@ -2,7 +2,17 @@ openapi: 3.1.0
 info:
   title: Aglit Remote API
   version: 1.0.0
-  description: Unified browser remote API for device access.
+  description: |
+    Unified remote API for chat, terminal, and desktop device access.
+
+    Canonical auth contract:
+    - OAuth bearer token in `Authorization` or `X-Aglit-Authorization`
+    - Remote user hint in `X-Aglit-User-Email` or `email`
+    - Optional established session in `X-Aglit-Remote-Session` or `session`
+    - Optional request signing via `x-aglit-request-nonce` and `x-aglit-request-signature`
+
+    Legacy `remoteUserEmail`, `userEmail`, spoof-email cookies, and workspace-scoped public-remote
+    variants are not part of the supported contract.
 servers:
   - url: http://127.0.0.1:{port}/remote-access/api
     description: Remote Access
@@ -40,22 +50,46 @@ components:
     oauth:
       type: http
       scheme: bearer
-      description: OAuth token from Cloudflare Access
+      description: OAuth bearer token for authenticated remote user access
     apiKey:
       type: apiKey
       in: header
       name: x-api-key
-      description: API key for public workspace access
+      description: API key for remote chat/bootstrap routes that still support API-key auth
     twoFactor:
       type: apiKey
       in: header
       name: X-Aglit-Remote-Session
-      description: 2FA session token
+      description: Established remote session token for 2FA-completed remote access
     requestSigning:
       type: apiKey
       in: header
-      name: X-Aglit-Request-Signature
-      description: HMAC signature for request integrity
+      name: x-aglit-request-signature
+      description: Detached request signature sent with `x-aglit-request-nonce` for signed device requests
+    parameters:
+      RemoteUserEmailHeader:
+        name: X-Aglit-User-Email
+        in: header
+        required: false
+        schema:
+          type: string
+          format: email
+        description: Canonical remote user email hint. Use this or `email`, not both.
+      RemoteUserEmailQuery:
+        name: email
+        in: query
+        required: false
+        schema:
+          type: string
+          format: email
+        description: Canonical query email hint for page/bootstrap requests when headers cannot be set directly.
+      RemoteSessionQuery:
+        name: session
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Canonical query session hint for bootstrap and WebSocket requests when headers cannot be set directly.
   schemas:
     AgentId:
       $ref: runtime-api.openapi.yaml#/components/schemas/AgentId
@@ -1295,12 +1329,16 @@ paths:
   /chats/auth:
     get:
       operationId: checkAuth
-      summary: Check authentication status
+      summary: Check remote auth/bootstrap status
       tags:
         - Auth
+      parameters:
+        - $ref: "#/components/parameters/RemoteUserEmailHeader"
+        - $ref: "#/components/parameters/RemoteUserEmailQuery"
+        - $ref: "#/components/parameters/RemoteSessionQuery"
       responses:
         "200":
-          description: Auth status
+          description: Remote auth status
           content:
             application/json:
               schema:
@@ -1316,15 +1354,19 @@ paths:
                     type: string
                   cryptoEnabled:
                     type: boolean
-                    description: Whether symmetric encryption is enabled for public chat sessions
+                    description: Whether symmetric encryption is enabled for the remote auth session
                   keyHint:
                     type: string
                     description: Hint for the encryption key (when crypto is enabled)
     post:
       operationId: authenticate
-      summary: Authenticate with 2FA code or API key
+      summary: Create or complete a remote auth session
       tags:
         - Auth
+      parameters:
+        - $ref: "#/components/parameters/RemoteUserEmailHeader"
+        - $ref: "#/components/parameters/RemoteUserEmailQuery"
+        - $ref: "#/components/parameters/RemoteSessionQuery"
       requestBody:
         content:
           application/json:
@@ -1339,7 +1381,7 @@ paths:
                   type: string
                 cryptoEnabled:
                   type: boolean
-                  description: Enable symmetric encryption for public chat sessions
+                  description: Enable symmetric encryption for the remote auth session
                 signingPublicKey:
                   type: string
                   description: Base64-encoded public key for request signing
@@ -1376,7 +1418,7 @@ paths:
                     nullable: true
                   cryptoEnabled:
                     type: boolean
-                    description: Whether symmetric encryption is enabled for public chat sessions
+                    description: Whether symmetric encryption is enabled for the remote auth session
                   keyHint:
                     type: string
                     description: Hint for the encryption key (when crypto is enabled)

@@ -575,7 +575,7 @@ function resolvePinnedWorkspaceIdFromManifest(
     return undefined;
   }
 
-  return `aglref_${createHash('sha256')
+  return `${createHash('sha256')
     .update(`enterprise-workspace:${normalizedSlug}:${normalizedCompanyId}`)
     .digest('hex')
     .slice(0, 32)}`;

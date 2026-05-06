@@ -4243,7 +4243,7 @@ export const en = {
         workspaceUrlDialogDescription:
           'Register or remove a workspace vanity URL. This is reserved for the employee admin console.',
         workspaceUrlWorkspaceId: 'Workspace ID',
-        workspaceUrlWorkspaceIdPlaceholder: 'aglref_example_workspace',
+        workspaceUrlWorkspaceIdPlaceholder: 'example_workspace',
         workspaceUrlHash: 'Workspace hash',
         workspaceUrlHashPlaceholder: 'demo account hash or workspace hash',
         workspaceUrlSubdomain: 'Subdomain',

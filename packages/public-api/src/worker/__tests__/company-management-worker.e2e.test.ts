@@ -334,7 +334,7 @@ describe('Company management worker', () => {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
-          workspaceId: 'aglref_meridian_1',
+          workspaceId: 'meridian_1',
           scopeType: 'team',
           scopeId: 'team-alpha',
           companyId: 'meridian.ai',
@@ -871,7 +871,6 @@ describe('Company management worker', () => {
     expect(approvedPayload.membership?.scopeId).toBe('team-alpha');
   });
 
-
   it('limits pending join-request visibility and rejection to the exact scoped admins', async () => {
     const env = createEnv();
     await allowlistCompany(env, 'meridian.ai');
@@ -1075,7 +1074,7 @@ describe('Company management worker', () => {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
-          workspaceId: 'aglref_team_alpha',
+          workspaceId: 'team_alpha',
           scopeType: 'team',
           scopeId: 'team-alpha',
           companyId: 'meridian.ai',

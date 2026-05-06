@@ -484,7 +484,10 @@ export async function createApp(
   // Helper to mount routers with validation
   const mountRouter = (path: string, router: any, name: string) => {
     if (typeof router === 'function') {
-      const handler = options.hotSwap?.wrapRouter(path, router, name) ?? router;
+      const handler =
+        path === '/api' || name === 'OAuth API'
+          ? router
+          : (options.hotSwap?.wrapRouter(path, router, name) ?? router);
       app.use(path, handler);
       console.log(`[API] Mounted ${name} router at ${path}`);
     } else {
@@ -502,6 +505,13 @@ export async function createApp(
       mountRouter(alias, router, `${entry.name} (alias)`);
     });
   });
+
+  const oauthApiRouter = createUserOAuthRouter(
+    { storageManager: services.storageManager },
+    { prefix: '' }
+  );
+  app.use('/api', oauthApiRouter);
+  console.log('[API] Mounted OAuth API router at /api');
 
   // Register global IPC handler (for compatibility with existing code)
   BaseRouter.registerGlobalIPCHandler();

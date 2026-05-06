@@ -190,11 +190,19 @@ export class RemoteDesktopWebRtcService {
       if (
         parsed.version !== 2 ||
         typeof parsed.ownerPid !== 'number' ||
-        typeof parsed.processStartedAt !== 'number' ||
-        parsed.ownerPid !== process.pid ||
-        parsed.processStartedAt !== this.processStartedAt
+        typeof parsed.processStartedAt !== 'number'
       ) {
         return new Map();
+      }
+      if (parsed.ownerPid !== process.pid) {
+        return new Map();
+      }
+      // API HMR can re-evaluate this singleton within the same PID, producing a fresh
+      // constructor-time processStartedAt while the global session map is still valid.
+      // Treat same-PID state as compatible so a newer generation does not clear sessions
+      // that an older route closure just created.
+      if (parsed.processStartedAt !== this.processStartedAt) {
+        return new Map(this.sessions);
       }
       const entries =
         parsed &&

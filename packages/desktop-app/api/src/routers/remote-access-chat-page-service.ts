@@ -15,7 +15,7 @@ import type {
   ChatStreamPreferences,
   RemoteAccessChatConfig,
 } from '../services/remote/remote-access-service.js';
-import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
+import { resolveDesktopHtmlPath } from '../utils/dist-path-resolver.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import type { SystemSettings } from '../services/system-settings-service.js';
 import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service.js';
@@ -371,6 +371,7 @@ export interface RenderChatPageOptions {
   res: Response;
   scope?: RemoteChatScope;
   aglitAccess?: AglitReferenceAccess | null;
+  preferBundledIndexHtml?: boolean;
 }
 
 type BootstrappedWorkspaceResources = {
@@ -388,10 +389,23 @@ const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
 
 const loadRemoteChatIndexHtml = async (
   contextLabel: string,
-  fallbackErrorMessage: string
+  fallbackErrorMessage: string,
+  options?: {
+    preferBundledIndexHtml?: boolean;
+  }
 ): Promise<string> => {
-  const distIndexPath = resolveDesktopIndexHtmlPath();
+  const distIndexPath = resolveDesktopHtmlPath(['chat.html', 'index.html']);
   const viteOrigins = [`http://localhost:${VITE_DEV_PORT}`];
+  const ensureViteClientScript = (markup: string, viteOrigin: string): string => {
+    if (markup.includes(`${viteOrigin}/@vite/client`) || markup.includes('/@vite/client')) {
+      return markup;
+    }
+    const viteClientTag = `    <script type="module" src="${viteOrigin}/@vite/client"></script>\n`;
+    if (markup.includes('</head>')) {
+      return markup.replace('</head>', `${viteClientTag}</head>`);
+    }
+    return `${viteClientTag}${markup}`;
+  };
   const absolutizeViteDevPaths = (markup: string, viteOrigin: string): string => {
     const prefixPatterns = [
       '/@vite/',
@@ -422,10 +436,13 @@ const loadRemoteChatIndexHtml = async (
       'gi'
     );
     output = output.replace(absoluteViteOriginPattern, viteOrigin);
+    if (output.includes(`${viteOrigin}/src/`) && !output.includes(`${viteOrigin}/@vite/client`)) {
+      output = ensureViteClientScript(output, viteOrigin);
+    }
     return output;
   };
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.NODE_ENV !== 'production' && options?.preferBundledIndexHtml !== true) {
     for (const viteOrigin of viteOrigins) {
       try {
         const response = await fetch(`${viteOrigin}/`, { cache: 'no-store' });
@@ -453,7 +470,21 @@ const loadRemoteChatIndexHtml = async (
   try {
     const fs = await import('fs');
     console.log(`🧭 [${contextLabel}] Using dist HTML from ${distIndexPath}`);
-    return fs.readFileSync(distIndexPath, 'utf-8');
+    const bundledHtml = fs.readFileSync(distIndexPath, 'utf-8');
+    if (process.env.NODE_ENV !== 'production' && options?.preferBundledIndexHtml !== true) {
+      const preferredViteOrigin = viteOrigins[0];
+      if (
+        bundledHtml.includes('/src/') ||
+        bundledHtml.includes('/@vite/') ||
+        bundledHtml.includes('/@react-refresh')
+      ) {
+        console.log(
+          `🧭 [${contextLabel}] Rewriting bundled dev HTML module paths to ${preferredViteOrigin}`
+        );
+        return absolutizeViteDevPaths(bundledHtml, preferredViteOrigin);
+      }
+    }
+    return bundledHtml;
   } catch (error) {
     console.error(`❌ [${contextLabel}] Failed to read dist/index.html:`, error);
     console.error(`❌ [${contextLabel}] Attempted path:`, distIndexPath);
@@ -519,12 +550,15 @@ export async function renderChatPage({
   res,
   scope = 'public',
   aglitAccess = null,
+  preferBundledIndexHtml = false,
 }: RenderChatPageOptions): Promise<void> {
   const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
   const isDemoComputer = await getSystemSettingsService().isDemoComputer();
   const bootstrapResources = await loadBootstrappedWorkspaceResources(aglitAccess);
 
-  let html = await loadRemoteChatIndexHtml('ChatPage', 'Failed to load chat interface');
+  let html = await loadRemoteChatIndexHtml('ChatPage', 'Failed to load chat interface', {
+    preferBundledIndexHtml,
+  });
 
   // Strip Cloudflare RUM beacon in dev/local to avoid CORS noise
   html = html.replace(
@@ -533,7 +567,7 @@ export async function renderChatPage({
   );
 
   const pageBasePath = scope === 'user' ? '/remote-access' : '/devices';
-  const apiBasePath = '/remote-access/api';
+  const apiBasePath = REMOTE_ACCESS_PREFIXES.remote;
 
   const bootstrapStyle = `
     <style id="remote-chat-bootstrap-style">
@@ -877,28 +911,6 @@ export async function renderChatPage({
           window.__API_BASE_URL__ = ${serializedApiBasePath};
         }
       })();
-      (function() {
-        const hideSplash = function() {
-          try {
-            const splash = document.getElementById('initial-startup-screen');
-            if (!splash) {
-              return;
-            }
-            splash.classList.add('startup-hidden');
-            window.setTimeout(function() {
-              splash.remove();
-            }, 350);
-          } catch {
-            // best effort
-          }
-        };
-        if (document.readyState === 'loading') {
-          document.addEventListener('DOMContentLoaded', hideSplash, { once: true });
-          window.setTimeout(hideSplash, 1200);
-        } else {
-          hideSplash();
-        }
-      })();
       window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
     </script>
   </head>`;
@@ -1118,28 +1130,6 @@ export async function render2FAPage({
           }
         } catch {
           window.__API_BASE_URL__ = ${serializedApiBasePath};
-        }
-      })();
-      (function() {
-        const hideSplash = function() {
-          try {
-            const splash = document.getElementById('initial-startup-screen');
-            if (!splash) {
-              return;
-            }
-            splash.classList.add('startup-hidden');
-            window.setTimeout(function() {
-              splash.remove();
-            }, 350);
-          } catch {
-            // best effort
-          }
-        };
-        if (document.readyState === 'loading') {
-          document.addEventListener('DOMContentLoaded', hideSplash, { once: true });
-          window.setTimeout(hideSplash, 1200);
-        } else {
-          hideSplash();
         }
       })();
     </script>

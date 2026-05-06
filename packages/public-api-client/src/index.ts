@@ -1,7 +1,6 @@
 import type {
   ComputerMetricsSnapshot,
   CreateUserWithOAuthRequest,
-  CreateUserWithOAuthResponse,
   DeleteUserResponse,
   DeviceRegistrationRequest,
   DeviceRegistrationResponse,
@@ -13,19 +12,26 @@ import type {
   PushNotificationDeliveryResult,
   PushNotificationPayload,
   ToolExecutionRequest,
-  ToolExecutionResponse,
   User,
-  UserDevicesResponse,
 } from '@aglit-ai/types';
 import type { PublicApiClientRoutePath as SchemaPublicApiClientRoutePath } from '@aglit-ai/types/generated/public-api-types';
+import type { GeneratedPublicApiRoutes } from './generated-routes';
 
 type MaybePromise<T> = T | Promise<T>;
-type HeadersInput = HeadersInit | undefined;
+export type HeadersInput = HeadersInit | undefined;
+export const PUBLIC_API_ROUTE_USERS_ME_AGENT_TOOLS_EXECUTE =
+  '/users/me/agents/:agentId/tools/execute' as const;
+export const PUBLIC_API_ROUTE_ME_AGENT_TOOLS_EXECUTE = '/me/agents/:agentId/tools/execute' as const;
 type QueryValue = string | number | boolean | null | undefined;
 type QueryRecord = Record<string, QueryValue | QueryValue[]>;
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type TargetKind = 'api' | 'root';
 type ResponseKind = 'json' | 'arrayBuffer' | 'text' | 'void';
+
+export const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
+export const PUBLIC_API_REMOTE_AUTH_SESSION_HEADER = 'x-aglit-public-chat-session';
+export const PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM = 'sessionId';
+export const PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER = 'x-aglit-user-email';
 
 export type RemoteDesktopDevice = {
   deviceId: string;
@@ -102,14 +108,22 @@ export type PublicApiScopedReference = {
   remoteAccessAllowedEmailPatterns?: string[];
 };
 
-export type PublicApiUserResponse = {
-  user: User & {
-    company?: {
-      companyId: string;
-      companyName?: string;
-      organizationId?: string;
-    };
+export type PublicApiUserProfile = {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  profilePicture?: string;
+  plan?: string;
+  company?: {
+    companyId: string;
+    companyName?: string;
+    organizationId?: string;
   };
+};
+
+export type PublicApiUserResponse = {
+  user: PublicApiUserProfile;
 };
 
 export type PublicApiEmailCodeRequestResponse = {
@@ -132,6 +146,15 @@ export type PublicApiEmailVerifyCodeResponse = {
   csrfToken: string;
   message: string;
   authMethod: 'email_code';
+};
+
+export type PublicApiSessionTransferResponse = {
+  sessionId?: string;
+  csrfToken?: string | null;
+  accessToken?: string | null;
+  refreshToken?: string | null;
+  accessTokenExpiresAt?: string | null;
+  [key: string]: unknown;
 };
 
 export type PublicApiXClientConfigResponse = {
@@ -416,346 +439,120 @@ export type PublicApiTelemetryResponse = {
   message?: string;
 };
 
-export interface PublicApiRoutes {
-  '/auth/email/request-code': {
-    input: { email: string };
-    output: PublicApiEmailCodeRequestResponse;
-  };
-  '/auth/email/demo-eligibility': {
-    input: { email: string };
-    output: PublicApiEmailDemoEligibilityResponse;
-  };
-  '/auth/email/verify-code': {
-    input: { email: string; code: string };
-    output: PublicApiEmailVerifyCodeResponse;
-  };
-  '/demo-requests': {
-    input: { email: string };
-    output: { success?: boolean; message?: string };
-  };
-  '/users/create-with-oauth': {
-    input: CreateUserWithOAuthRequest;
-    output: CreateUserWithOAuthResponse;
-  };
-  '/users/refresh-token': {
-    input: {
-      refreshToken: string;
-      provider?: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';
-      userEmail?: string;
-    };
-    output: PublicApiRefreshTokenResponse;
-  };
-  '/users/me': {
-    input: {};
-    output: PublicApiUserResponse;
-  };
-  '/users/me/logout': {
-    input: {};
-    output: PublicApiLogoutResponse;
-  };
-  '/users/me/delete-account': {
-    input: { reason?: string };
-    output: PublicApiDeleteAccountResponse;
-  };
-  '/spoof/current': {
-    input: {} | { targetEmail: string };
-    output: PublicApiSpoofTokenResponse;
-  };
-  '/users/me/demo-eligibility': {
-    input: {};
-    output: PublicApiPublishEligibility;
-  };
-  '/users/me/devices': {
-    input: {} | PublicApiRemoteDeviceRegistrationInput;
-    output: PublicApiDeviceListResponse | PublicApiDeviceMutationResponse;
-  };
-  '/users/me/devices/scoped': {
-    input: PublicApiScopedRemoteDeviceRegistrationInput | PublicApiScopedRemoteDeviceDeleteInput;
-    output: PublicApiDeviceMutationResponse | PublicApiDeviceDeleteResponse;
-  };
-  '/users/me/devices/scoped/scope': {
-    input:
-      | PublicApiScopedRemoteDeviceListInput
-      | PublicApiScopedRemoteDeviceRegistrationInput
-      | PublicApiScopedRemoteDeviceDeleteInput;
-    output:
-      | PublicApiScopedRemoteDeviceListResponse
-      | PublicApiDeviceMutationResponse
-      | PublicApiDeviceDeleteResponse;
-  };
-  '/users/me/devices/scoped/scope/registrations': {
-    input: PublicApiScopedRemoteDeviceListInput;
-    output: PublicApiScopedRemoteDeviceRegistrationListResponse;
-  };
-  '/users/me/devices/:deviceId': {
-    input: { deviceId: string };
-    output: PublicApiDeviceDeleteResponse;
-  };
-  '/users/me/agents': {
-    input: { remoteDeviceId?: string };
-    output: unknown;
-  };
-  '/users/me/agents/:agentId/tools/execute': {
-    input: {
-      agentId: string;
-      request: ToolExecutionRequest;
-      remoteDeviceId?: string;
-    };
-    output: ToolExecutionResponse;
-  };
-  '/users/me/chats': {
-    input: { limit?: number; offset?: number; remoteDeviceId?: string };
-    output: unknown;
-  };
-  '/users/me/chats/search': {
-    input: { q: string; limit?: number; remoteDeviceId?: string };
-    output: unknown;
-  };
-  '/users/me/provider-settings': {
-    input: {} | { providerSettings: ProviderModelSettings };
-    output: PublicApiProviderSettingsResponse;
-  };
-  '/users/me/provider-models': {
-    input: {};
-    output: PublicApiProviderModelsResponse;
-  };
-  '/users/me/computer-metrics': {
-    input: {};
-    output: PublicApiComputerMetricsResponse;
-  };
-  '/users/me/push/diagnostic': {
-    input: Record<string, unknown>;
-    output: PublicApiPushDiagnosticResponse;
-  };
-  '/users/me/push/devices': {
-    input: {} | DeviceRegistrationRequest;
-    output: UserDevicesResponse | PublicApiPushDeviceRegistrationResponse;
-  };
-  '/users/me/push/devices/:deviceId': {
-    input: { deviceId: string };
-    output: DeviceUnregistrationResponse;
-  };
-  '/users/me/push/send': {
-    input: {
-      payload?: PushNotificationPayload;
-      perDevicePayloads?: Array<{ deviceId: string; payload: PushNotificationPayload }>;
-    };
-    output: PublicApiPushSendResponse;
-  };
-  '/users/me/workspaces': {
-    input:
-      | {
-          companyId?: string;
-          organizationId?: string;
-          teamId?: string;
-          workspaceId?: string;
-        }
-      | {
-          scopeType: 'company' | 'organization' | 'team';
-          scopeId: string;
-          sourceType: PublicApiReferenceSourceType;
-          source: string;
-          displayName?: string;
-          version?: string;
-          slug?: string;
-          companyId?: string;
-          organizationId?: string;
-          teamId?: string;
-          companyName?: string;
-          organizationName?: string;
-          teamName?: string;
-          companyLogoUrl?: string;
-          remoteAccessAllowedEmailPatterns?: string[];
-        };
-    output: PublicApiEffectiveReferencesResponse | PublicApiReferenceMutationResponse;
-  };
-  '/users/me/workspaces/company-allowlist': {
-    input: {};
-    output: { success: boolean; companies?: Array<Record<string, unknown>> };
-  };
-  '/users/me/workspaces/:workspaceId': {
-    input:
-      | {
-          workspaceId: string;
-          scopeType?: 'company' | 'organization' | 'team';
-          scopeId?: string;
-          displayName?: string;
-          version?: string;
-          checksum?: string;
-          idPrefix?: string;
-          enabled?: boolean;
-          lastIndexedAt?: string;
-          lastError?: string;
-          metadata?: Record<string, unknown>;
-        }
-      | {
-          workspaceId: string;
-          scopeType?: 'company' | 'organization' | 'team';
-          scopeId?: string;
-        };
-    output: PublicApiReferenceMutationResponse;
-  };
-  '/users/me/workspaces/:workspaceId/artifact': {
-    input:
-      | {
-          workspaceId: string;
-          scopeType: 'company' | 'organization' | 'team';
-          scopeId: string;
-        }
-      | {
-          workspaceId: string;
-          scopeType: 'company' | 'organization' | 'team';
-          scopeId: string;
-          artifact: Uint8Array | ArrayBuffer;
-          metadata: Record<string, unknown>;
-        };
-    output: ArrayBuffer | PublicApiReferenceMutationResponse;
-  };
-  '/users/me/workspaces/:workspaceId/history': {
-    input: { workspaceId: string };
-    output: PublicApiReferenceHistoryResponse;
-  };
-  '/users/me/workspaces/:workspaceId/refresh': {
-    input: {
-      workspaceId: string;
-      scopeType?: 'company' | 'organization' | 'team';
-      scopeId?: string;
-      version?: string;
-      checksum?: string;
-      lastIndexedAt?: string;
-      lastError?: string;
-      metadata?: Record<string, unknown>;
-    };
-    output: PublicApiReferenceMutationResponse;
-  };
-  '/users/oauth/x/client-config': {
-    input: {};
-    output: PublicApiXClientConfigResponse;
-  };
-  '/users/oauth/x/request-token': {
-    input: { callbackUrl: string };
-    output: PublicApiXRequestTokenResponse;
-  };
-  '/users/oauth/microsoft/client-config': {
-    input: {};
-    output: PublicApiMicrosoftClientConfigResponse;
-  };
-  '/users/oauth/meta/exchange': {
-    input: {
-      provider: 'facebook';
-      authorizationCode: string;
-      redirectUri: string;
-    };
-    output: PublicApiMetaExchangeResponse;
-  };
-  '/users/telemetry': {
-    input: PublicApiTelemetryRequest;
-    output: PublicApiTelemetryResponse;
-  };
-  '/companies/me/roles': {
-    input: {};
-    output: {
-      success: boolean;
-      roles?: PublicApiCompanyRole[];
-    };
-  };
-  '/companies/members': {
-    input: {
-      companyId: string;
-      limit?: number;
-      cursor?: string | number;
-    };
-    output: unknown;
-  };
-  '/companies/join-options': {
-    input: {
-      companyId: string;
-    };
-    output: unknown;
-  };
-  '/companies/join-requests': {
-    input:
-      | {
-          companyId: string;
-        }
-      | {
-          companyId: string;
-          scopeType: 'organization' | 'team';
-          scopeId: string;
-          organizationId?: string;
-        };
-    output: unknown;
-  };
-  '/companies/join-requests/pending': {
-    input: {
-      companyId: string;
-    };
-    output: unknown;
-  };
-  '/companies/join-requests/:requestId/approve': {
-    input: {
-      requestId: string;
-    };
-    output: unknown;
-  };
-  '/companies/join-requests/:requestId/reject': {
-    input: {
-      requestId: string;
-      reason?: string;
-    };
-    output: unknown;
-  };
-  '/subscriptions/checkout': {
-    input: {
-      plan: Plan;
-      redirectUri?: string;
-      email?: string;
-      googleAccessToken?: string;
-      seatQuantity?: number;
-      seatAction?: 'addSeats';
-    };
-    output: PublicApiSubscriptionCheckoutResponse;
-  };
-  '/subscriptions/upgrade': {
-    input: Record<string, unknown>;
-    output: PublicApiSubscriptionMutationResponse;
-  };
-  '/subscriptions/cancel': {
-    input: Record<string, unknown>;
-    output: PublicApiSubscriptionMutationResponse;
-  };
-  '/subscriptions/status': {
-    input: {};
-    output: PublicApiSubscriptionStatusResponse;
-  };
-  '/subscriptions/receipts': {
-    input: {};
-    output: PublicApiSubscriptionReceiptsResponse;
-  };
-  '/users/:userId/agents/:agentId': {
-    input: {
-      userId: string;
-      agentId: string;
-      archive?: Uint8Array | ArrayBuffer;
-      contentType?: string;
-    };
-    output: unknown;
-  };
-  '/users/:userId/agents/:agentId/info': {
-    input: {
-      userId: string;
-      agentId: string;
-    };
-    output: unknown;
-  };
-  '/users/:userId/agents/:agentId/picture': {
-    input: {
-      userId: string;
-      agentId: string;
-    };
-    output: unknown;
-  };
-}
+type PublicApiDemoRequestInput = { email: string };
+type PublicApiCreateUserWithOAuthInput = CreateUserWithOAuthRequest;
+export type PublicApiCreateUserWithOAuthResponse = {
+  user: PublicApiUserResponse['user'];
+  sessionId: string;
+  message: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresIn?: number;
+  accessTokenExpiresAt?: string;
+  scopes?: string[];
+  csrfToken?: string;
+  seatWarning?: string;
+};
+type PublicApiDeleteAccountInput = { reason?: string };
+type PublicApiSpoofCurrentInput = { targetEmail?: string };
+type PublicApiRemoteAgentListInput = { remoteDeviceId?: string };
+type PublicApiToolExecuteInput = {
+  agentId: string;
+  request: ToolExecutionRequest;
+  remoteDeviceId?: string;
+};
+type PublicApiChatListInput = { limit?: number; offset?: number; remoteDeviceId?: string };
+type PublicApiChatSearchInput = { q: string; limit?: number; remoteDeviceId?: string };
+type PublicApiProviderSettingsInput = { providerSettings?: ProviderModelSettings };
+type PublicApiPushDiagnosticInput = Record<string, unknown>;
+type PublicApiPushSendInput = {
+  payload?: PushNotificationPayload;
+  perDevicePayloads?: Array<{ deviceId: string; payload: PushNotificationPayload }>;
+};
+type PublicApiWorkspaceScopeType = 'company' | 'organization' | 'team';
+type PublicApiWorkspaceListInput = {
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  workspaceId?: string;
+  scopeType?: PublicApiWorkspaceScopeType;
+  scopeId?: string;
+  sourceType?: PublicApiReferenceSourceType;
+  source?: string;
+  displayName?: string;
+  version?: string;
+  slug?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
+};
+type PublicApiWorkspaceMutationInput = {
+  workspaceId: string;
+  scopeType?: PublicApiWorkspaceScopeType;
+  scopeId?: string;
+  displayName?: string;
+  version?: string;
+  checksum?: string;
+  idPrefix?: string;
+  enabled?: boolean;
+  lastIndexedAt?: string;
+  lastError?: string;
+  metadata?: Record<string, unknown>;
+};
+type PublicApiWorkspaceArtifactInput = {
+  workspaceId: string;
+  scopeType?: PublicApiWorkspaceScopeType;
+  scopeId?: string;
+  artifact?: Uint8Array | ArrayBuffer;
+  metadata?: Record<string, unknown>;
+};
+type PublicApiWorkspaceRefreshInput = {
+  workspaceId: string;
+  scopeType?: PublicApiWorkspaceScopeType;
+  scopeId?: string;
+  version?: string;
+  checksum?: string;
+  lastIndexedAt?: string;
+  lastError?: string;
+  metadata?: Record<string, unknown>;
+};
+type PublicApiMetaExchangeInput = {
+  provider: 'facebook';
+  authorizationCode: string;
+  redirectUri: string;
+};
+type PublicApiCompaniesMembersInput = {
+  companyId: string;
+  limit?: number;
+  cursor?: string | number;
+};
+type PublicApiCompaniesJoinOptionsInput = { companyId: string };
+type PublicApiCompaniesJoinRequestsInput = {
+  companyId: string;
+  scopeType?: 'organization' | 'team';
+  scopeId?: string;
+  organizationId?: string;
+};
+type PublicApiJoinRequestRejectInput = { requestId: string; reason?: string };
+type PublicApiSubscriptionCheckoutInput = {
+  plan: Plan;
+  redirectUri?: string;
+  email?: string;
+  googleAccessToken?: string;
+  seatQuantity?: number;
+  seatAction?: 'addSeats';
+};
+type PublicApiSubscriptionMutationInput = Record<string, unknown>;
+type PublicApiUserAgentArchiveInput = {
+  userId: string;
+  agentId: string;
+  archive?: Uint8Array | ArrayBuffer;
+  contentType?: string;
+};
+
+export type PublicApiRoutes = GeneratedPublicApiRoutes;
 
 export type PublicApiRoutePath = keyof PublicApiRoutes;
 export type PublicApiRouteInput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['input'];
@@ -923,35 +720,42 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'root',
     responseKind: 'json',
     buildPath: () => '/auth/email/request-code',
-    buildJsonBody: input => ({ email: input.email }),
+    buildJsonBody: input => ({
+      email: (input as PublicApiDemoRequestInput).email,
+    }),
   },
   '/auth/email/demo-eligibility': {
     method: 'POST',
     target: 'root',
     responseKind: 'json',
     buildPath: () => '/auth/email/demo-eligibility',
-    buildJsonBody: input => ({ email: input.email }),
+    buildJsonBody: input => ({
+      email: (input as PublicApiDemoRequestInput).email,
+    }),
   },
   '/auth/email/verify-code': {
     method: 'POST',
     target: 'root',
     responseKind: 'json',
     buildPath: () => '/auth/email/verify-code',
-    buildJsonBody: input => ({ email: input.email, code: input.code }),
+    buildJsonBody: (input: PublicApiRouteInput<'/auth/email/verify-code'>) => ({
+      email: input.email,
+      code: input.code,
+    }),
   },
   '/demo-requests': {
     method: 'POST',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/demo-requests',
-    buildJsonBody: input => ({ email: input.email }),
+    buildJsonBody: input => ({ email: (input as PublicApiDemoRequestInput).email }),
   },
   '/users/create-with-oauth': {
     method: 'POST',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/create-with-oauth',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiCreateUserWithOAuthInput,
   },
   '/users/refresh-token': {
     method: 'POST',
@@ -966,6 +770,342 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/users/me',
   },
+  '/users/me/session-transfer': {
+    method: 'GET',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: () => '/users/me/session-transfer',
+  },
+  '/me/session-transfer': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/session-transfer',
+  },
+  '/me/logout': {
+    method: 'POST',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/logout',
+    buildJsonBody: () => ({}),
+  },
+  '/me/delete-account': {
+    method: 'POST',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/delete-account',
+    buildJsonBody: input => input as PublicApiDeleteAccountInput,
+  },
+  '/me/demo-eligibility': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/demo-eligibility',
+  },
+  '/me/devices': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/devices',
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiRemoteDeviceRegistrationInput;
+      return 'deviceId' in typedInput
+        ? {
+            deviceId: typedInput.deviceId,
+            deviceName: typedInput.deviceName,
+            tunnelUrl: typedInput.tunnelUrl,
+            enabled: typedInput.enabled,
+          }
+        : undefined;
+    },
+  },
+  '/me/devices/scoped': {
+    method: 'POST',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/devices/scoped',
+    buildQuery: input => {
+      const typedInput = input as
+        | PublicApiScopedRemoteDeviceRegistrationInput
+        | PublicApiScopedRemoteDeviceDeleteInput;
+      return 'tunnelUrl' in typedInput
+        ? undefined
+        : {
+            deviceId: typedInput.deviceId,
+            scopeType: typedInput.scopeType,
+            scopeId: typedInput.scopeId,
+            companyId: typedInput.companyId,
+            organizationId: typedInput.organizationId,
+            teamId: typedInput.teamId,
+          };
+    },
+    buildJsonBody: input =>
+      'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
+        ? (input as PublicApiScopedRemoteDeviceRegistrationInput)
+        : undefined,
+  },
+  '/me/devices/scoped/scope': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/devices/scoped/scope',
+    buildQuery: input => {
+      const typedInput = input as
+        | PublicApiScopedRemoteDeviceListInput
+        | PublicApiScopedRemoteDeviceRegistrationInput
+        | PublicApiScopedRemoteDeviceDeleteInput;
+      return 'tunnelUrl' in typedInput
+        ? undefined
+        : {
+            deviceId: 'deviceId' in typedInput ? typedInput.deviceId : undefined,
+            scopeType: typedInput.scopeType,
+            scopeId: typedInput.scopeId,
+            companyId: typedInput.companyId,
+            organizationId: typedInput.organizationId,
+            teamId: typedInput.teamId,
+          };
+    },
+    buildJsonBody: input =>
+      'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
+        ? (input as PublicApiScopedRemoteDeviceRegistrationInput)
+        : undefined,
+  },
+  '/me/devices/scoped/scope/registrations': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/devices/scoped/scope/registrations',
+    buildQuery: input => {
+      const typedInput = input as PublicApiScopedRemoteDeviceListInput;
+      return {
+        scopeType: typedInput.scopeType,
+        scopeId: typedInput.scopeId,
+        companyId: typedInput.companyId,
+        organizationId: typedInput.organizationId,
+        teamId: typedInput.teamId,
+      };
+    },
+  },
+  '/me/devices/:deviceId': {
+    method: 'DELETE',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: input => buildPathWithParams('/me/devices/:deviceId', { deviceId: input.deviceId }),
+  },
+  '/me/agents': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/agents',
+    buildQuery: input => ({
+      remoteDeviceId: (input as PublicApiRemoteAgentListInput).remoteDeviceId,
+    }),
+  },
+  '/me/agents/:agentId/tools/execute': {
+    method: 'POST',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/me/agents/:agentId/tools/execute', {
+        agentId: (input as PublicApiToolExecuteInput).agentId,
+      }),
+    buildQuery: input => ({ remoteDeviceId: (input as PublicApiToolExecuteInput).remoteDeviceId }),
+    buildJsonBody: input => (input as PublicApiToolExecuteInput).request,
+  },
+  '/me/chats': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/chats',
+    buildQuery: input => {
+      const typedInput = input as PublicApiChatListInput;
+      return {
+        limit: typedInput.limit,
+        offset: typedInput.offset,
+        remoteDeviceId: typedInput.remoteDeviceId,
+      };
+    },
+  },
+  '/me/chats/search': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/chats/search',
+    buildQuery: input => {
+      const typedInput = input as PublicApiChatSearchInput;
+      return {
+        q: typedInput.q,
+        limit: typedInput.limit,
+        remoteDeviceId: typedInput.remoteDeviceId,
+      };
+    },
+  },
+  '/me/provider-settings': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/provider-settings',
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiProviderSettingsInput;
+      return typeof typedInput.providerSettings !== 'undefined'
+        ? { providerSettings: typedInput.providerSettings }
+        : undefined;
+    },
+  },
+  '/me/provider-models': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/provider-models',
+  },
+  '/me/computer-metrics': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/computer-metrics',
+  },
+  '/me/push/diagnostic': {
+    method: 'POST',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/push/diagnostic',
+    buildJsonBody: input => input as PublicApiPushDiagnosticInput,
+  },
+  '/me/push/devices': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/push/devices',
+    buildJsonBody: input =>
+      'pushToken' in (input as DeviceRegistrationRequest)
+        ? (input as DeviceRegistrationRequest)
+        : undefined,
+  },
+  '/me/push/devices/:deviceId': {
+    method: 'DELETE',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/me/push/devices/:deviceId', { deviceId: input.deviceId }),
+  },
+  '/me/push/send': {
+    method: 'POST',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/push/send',
+    buildJsonBody: input => input as PublicApiPushSendInput,
+  },
+  '/me/workspaces': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/workspaces',
+    buildQuery: input => {
+      const typedInput = input as PublicApiWorkspaceListInput;
+      return {
+        companyId: typedInput.companyId,
+        organizationId: typedInput.organizationId,
+        teamId: typedInput.teamId,
+        workspaceId: typedInput.workspaceId,
+      };
+    },
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiWorkspaceListInput;
+      return typedInput.scopeType ? typedInput : undefined;
+    },
+  },
+  '/me/workspaces/company-allowlist': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: () => '/me/workspaces/company-allowlist',
+  },
+  '/me/workspaces/:workspaceId': {
+    method: 'PUT',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/me/workspaces/:workspaceId', {
+        workspaceId: input.workspaceId,
+      }),
+    buildQuery: input => {
+      const typedInput = input as PublicApiWorkspaceMutationInput;
+      return {
+        scopeType: typedInput.scopeType,
+        scopeId: typedInput.scopeId,
+      };
+    },
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiWorkspaceMutationInput;
+      return typeof typedInput.displayName !== 'undefined' ||
+        typeof typedInput.version !== 'undefined' ||
+        typeof typedInput.checksum !== 'undefined' ||
+        typeof typedInput.idPrefix !== 'undefined' ||
+        typeof typedInput.enabled !== 'undefined' ||
+        typeof typedInput.lastIndexedAt !== 'undefined' ||
+        typeof typedInput.lastError !== 'undefined' ||
+        typeof typedInput.metadata !== 'undefined'
+        ? typedInput
+        : undefined;
+    },
+  },
+  '/me/workspaces/:workspaceId/artifact': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'arrayBuffer',
+    buildPath: input =>
+      buildPathWithParams('/me/workspaces/:workspaceId/artifact', {
+        workspaceId: input.workspaceId,
+      }),
+    buildQuery: input => {
+      const typedInput = input as PublicApiWorkspaceArtifactInput;
+      return {
+        scopeType: typedInput.scopeType,
+        scopeId: typedInput.scopeId,
+      };
+    },
+    buildBody: input => {
+      const typedInput = input as PublicApiWorkspaceArtifactInput;
+      return typedInput.artifact ? toBinaryBody(typedInput.artifact) : undefined;
+    },
+    buildHeaders: input => {
+      const typedInput = input as PublicApiWorkspaceArtifactInput;
+      return typedInput.artifact
+        ? {
+            'Content-Type': 'application/zip',
+            'X-Aglit-Reference-Metadata': encodeURIComponent(
+              JSON.stringify(typedInput.metadata ?? {})
+            ),
+          }
+        : undefined;
+    },
+  },
+  '/me/workspaces/:workspaceId/history': {
+    method: 'GET',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/me/workspaces/:workspaceId/history', {
+        workspaceId: input.workspaceId,
+      }),
+  },
+  '/me/workspaces/:workspaceId/refresh': {
+    method: 'POST',
+    target: 'root',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/me/workspaces/:workspaceId/refresh', {
+        workspaceId: input.workspaceId,
+      }),
+    buildQuery: input => {
+      const typedInput = input as PublicApiWorkspaceRefreshInput;
+      return {
+        scopeType: typedInput.scopeType,
+        scopeId: typedInput.scopeId,
+      };
+    },
+    buildJsonBody: input => input as PublicApiWorkspaceRefreshInput,
+  },
   '/users/me/logout': {
     method: 'POST',
     target: 'api',
@@ -978,15 +1118,17 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/delete-account',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiDeleteAccountInput,
   },
   '/spoof/current': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/spoof/current',
-    buildJsonBody: input =>
-      'targetEmail' in input ? { targetEmail: input.targetEmail } : undefined,
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiSpoofCurrentInput;
+      return typedInput.targetEmail ? { targetEmail: typedInput.targetEmail } : undefined;
+    },
   },
   '/users/me/demo-eligibility': {
     method: 'GET',
@@ -999,64 +1141,84 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/devices',
-    buildJsonBody: input =>
-      'deviceId' in input
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiRemoteDeviceRegistrationInput;
+      return 'deviceId' in typedInput
         ? {
-            deviceId: input.deviceId,
-            deviceName: input.deviceName,
-            tunnelUrl: input.tunnelUrl,
-            enabled: input.enabled,
+            deviceId: typedInput.deviceId,
+            deviceName: typedInput.deviceName,
+            tunnelUrl: typedInput.tunnelUrl,
+            enabled: typedInput.enabled,
           }
-        : undefined,
+        : undefined;
+    },
   },
   '/users/me/devices/scoped': {
     method: 'POST',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/devices/scoped',
-    buildQuery: input =>
-      'tunnelUrl' in input
+    buildQuery: input => {
+      const typedInput = input as
+        | PublicApiScopedRemoteDeviceRegistrationInput
+        | PublicApiScopedRemoteDeviceDeleteInput;
+      return 'tunnelUrl' in typedInput
         ? undefined
         : {
-            deviceId: input.deviceId,
-            scopeType: input.scopeType,
-            scopeId: input.scopeId,
-            companyId: input.companyId,
-            organizationId: input.organizationId,
-            teamId: input.teamId,
-          },
-    buildJsonBody: input => ('tunnelUrl' in input ? input : undefined),
+            deviceId: typedInput.deviceId,
+            scopeType: typedInput.scopeType,
+            scopeId: typedInput.scopeId,
+            companyId: typedInput.companyId,
+            organizationId: typedInput.organizationId,
+            teamId: typedInput.teamId,
+          };
+    },
+    buildJsonBody: input =>
+      'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
+        ? (input as PublicApiScopedRemoteDeviceRegistrationInput)
+        : undefined,
   },
   '/users/me/devices/scoped/scope': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/devices/scoped/scope',
-    buildQuery: input =>
-      'tunnelUrl' in input
+    buildQuery: input => {
+      const typedInput = input as
+        | PublicApiScopedRemoteDeviceListInput
+        | PublicApiScopedRemoteDeviceRegistrationInput
+        | PublicApiScopedRemoteDeviceDeleteInput;
+      return 'tunnelUrl' in typedInput
         ? undefined
         : {
-            deviceId: 'deviceId' in input ? input.deviceId : undefined,
-            scopeType: input.scopeType,
-            scopeId: input.scopeId,
-            companyId: input.companyId,
-            organizationId: input.organizationId,
-            teamId: input.teamId,
-          },
-    buildJsonBody: input => ('tunnelUrl' in input ? input : undefined),
+            deviceId: 'deviceId' in typedInput ? typedInput.deviceId : undefined,
+            scopeType: typedInput.scopeType,
+            scopeId: typedInput.scopeId,
+            companyId: typedInput.companyId,
+            organizationId: typedInput.organizationId,
+            teamId: typedInput.teamId,
+          };
+    },
+    buildJsonBody: input =>
+      'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
+        ? (input as PublicApiScopedRemoteDeviceRegistrationInput)
+        : undefined,
   },
   '/users/me/devices/scoped/scope/registrations': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/devices/scoped/scope/registrations',
-    buildQuery: input => ({
-      scopeType: input.scopeType,
-      scopeId: input.scopeId,
-      companyId: input.companyId,
-      organizationId: input.organizationId,
-      teamId: input.teamId,
-    }),
+    buildQuery: input => {
+      const typedInput = input as PublicApiScopedRemoteDeviceListInput;
+      return {
+        scopeType: typedInput.scopeType,
+        scopeId: typedInput.scopeId,
+        companyId: typedInput.companyId,
+        organizationId: typedInput.organizationId,
+        teamId: typedInput.teamId,
+      };
+    },
   },
   '/users/me/devices/:deviceId': {
     method: 'DELETE',
@@ -1070,46 +1232,60 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/agents',
-    buildQuery: input => ({ remoteDeviceId: input.remoteDeviceId }),
+    buildQuery: input => ({
+      remoteDeviceId: (input as PublicApiRemoteAgentListInput).remoteDeviceId,
+    }),
   },
   '/users/me/agents/:agentId/tools/execute': {
     method: 'POST',
     target: 'api',
     responseKind: 'json',
     buildPath: input =>
-      buildPathWithParams('/users/me/agents/:agentId/tools/execute', { agentId: input.agentId }),
-    buildQuery: input => ({ remoteDeviceId: input.remoteDeviceId }),
-    buildJsonBody: input => input.request,
+      buildPathWithParams('/users/me/agents/:agentId/tools/execute', {
+        agentId: (input as PublicApiToolExecuteInput).agentId,
+      }),
+    buildQuery: input => ({ remoteDeviceId: (input as PublicApiToolExecuteInput).remoteDeviceId }),
+    buildJsonBody: input => (input as PublicApiToolExecuteInput).request,
   },
   '/users/me/chats': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/chats',
-    buildQuery: input => ({
-      limit: input.limit,
-      offset: input.offset,
-      remoteDeviceId: input.remoteDeviceId,
-    }),
+    buildQuery: input => {
+      const typedInput = input as PublicApiChatListInput;
+      return {
+        limit: typedInput.limit,
+        offset: typedInput.offset,
+        remoteDeviceId: typedInput.remoteDeviceId,
+      };
+    },
   },
   '/users/me/chats/search': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/chats/search',
-    buildQuery: input => ({
-      q: input.q,
-      limit: input.limit,
-      remoteDeviceId: input.remoteDeviceId,
-    }),
+    buildQuery: input => {
+      const typedInput = input as PublicApiChatSearchInput;
+      return {
+        q: typedInput.q,
+        limit: typedInput.limit,
+        remoteDeviceId: typedInput.remoteDeviceId,
+      };
+    },
   },
   '/users/me/provider-settings': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/provider-settings',
-    buildJsonBody: input =>
-      'providerSettings' in input ? { providerSettings: input.providerSettings } : undefined,
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiProviderSettingsInput;
+      return typeof typedInput.providerSettings !== 'undefined'
+        ? { providerSettings: typedInput.providerSettings }
+        : undefined;
+    },
   },
   '/users/me/provider-models': {
     method: 'GET',
@@ -1128,14 +1304,17 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/push/diagnostic',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiPushDiagnosticInput,
   },
   '/users/me/push/devices': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/push/devices',
-    buildJsonBody: input => ('pushToken' in input ? input : undefined),
+    buildJsonBody: input =>
+      'pushToken' in (input as DeviceRegistrationRequest)
+        ? (input as DeviceRegistrationRequest)
+        : undefined,
   },
   '/users/me/push/devices/:deviceId': {
     method: 'DELETE',
@@ -1149,20 +1328,26 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/push/send',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiPushSendInput,
   },
   '/users/me/workspaces': {
     method: 'GET',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/me/workspaces',
-    buildQuery: input => ({
-      companyId: (input as Record<string, QueryValue>).companyId,
-      organizationId: (input as Record<string, QueryValue>).organizationId,
-      teamId: (input as Record<string, QueryValue>).teamId,
-      workspaceId: (input as Record<string, QueryValue>).workspaceId,
-    }),
-    buildJsonBody: input => ('scopeType' in input ? input : undefined),
+    buildQuery: input => {
+      const typedInput = input as PublicApiWorkspaceListInput;
+      return {
+        companyId: typedInput.companyId,
+        organizationId: typedInput.organizationId,
+        teamId: typedInput.teamId,
+        workspaceId: typedInput.workspaceId,
+      };
+    },
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiWorkspaceListInput;
+      return typedInput.scopeType ? typedInput : undefined;
+    },
   },
   '/users/me/workspaces/company-allowlist': {
     method: 'GET',
@@ -1178,21 +1363,26 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
       buildPathWithParams('/users/me/workspaces/:workspaceId', {
         workspaceId: input.workspaceId,
       }),
-    buildQuery: input => ({
-      scopeType: (input as Record<string, QueryValue>).scopeType,
-      scopeId: (input as Record<string, QueryValue>).scopeId,
-    }),
-    buildJsonBody: input =>
-      'displayName' in input ||
-      'version' in input ||
-      'checksum' in input ||
-      'idPrefix' in input ||
-      'enabled' in input ||
-      'lastIndexedAt' in input ||
-      'lastError' in input ||
-      'metadata' in input
-        ? input
-        : undefined,
+    buildQuery: input => {
+      const typedInput = input as PublicApiWorkspaceMutationInput;
+      return {
+        scopeType: typedInput.scopeType,
+        scopeId: typedInput.scopeId,
+      };
+    },
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiWorkspaceMutationInput;
+      return typeof typedInput.displayName !== 'undefined' ||
+        typeof typedInput.version !== 'undefined' ||
+        typeof typedInput.checksum !== 'undefined' ||
+        typeof typedInput.idPrefix !== 'undefined' ||
+        typeof typedInput.enabled !== 'undefined' ||
+        typeof typedInput.lastIndexedAt !== 'undefined' ||
+        typeof typedInput.lastError !== 'undefined' ||
+        typeof typedInput.metadata !== 'undefined'
+        ? typedInput
+        : undefined;
+    },
   },
   '/users/me/workspaces/:workspaceId/artifact': {
     method: 'GET',
@@ -1202,18 +1392,28 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
       buildPathWithParams('/users/me/workspaces/:workspaceId/artifact', {
         workspaceId: input.workspaceId,
       }),
-    buildQuery: input => ({
-      scopeType: input.scopeType,
-      scopeId: input.scopeId,
-    }),
-    buildBody: input => ('artifact' in input ? toBinaryBody(input.artifact) : undefined),
-    buildHeaders: input =>
-      'artifact' in input
+    buildQuery: input => {
+      const typedInput = input as PublicApiWorkspaceArtifactInput;
+      return {
+        scopeType: typedInput.scopeType,
+        scopeId: typedInput.scopeId,
+      };
+    },
+    buildBody: input => {
+      const typedInput = input as PublicApiWorkspaceArtifactInput;
+      return typedInput.artifact ? toBinaryBody(typedInput.artifact) : undefined;
+    },
+    buildHeaders: input => {
+      const typedInput = input as PublicApiWorkspaceArtifactInput;
+      return typedInput.artifact
         ? {
             'Content-Type': 'application/zip',
-            'X-Aglit-Reference-Metadata': encodeURIComponent(JSON.stringify(input.metadata)),
+            'X-Aglit-Reference-Metadata': encodeURIComponent(
+              JSON.stringify(typedInput.metadata ?? {})
+            ),
           }
-        : undefined,
+        : undefined;
+    },
   },
   '/users/me/workspaces/:workspaceId/history': {
     method: 'GET',
@@ -1232,11 +1432,14 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
       buildPathWithParams('/users/me/workspaces/:workspaceId/refresh', {
         workspaceId: input.workspaceId,
       }),
-    buildQuery: input => ({
-      scopeType: input.scopeType,
-      scopeId: input.scopeId,
-    }),
-    buildJsonBody: input => input,
+    buildQuery: input => {
+      const typedInput = input as PublicApiWorkspaceRefreshInput;
+      return {
+        scopeType: typedInput.scopeType,
+        scopeId: typedInput.scopeId,
+      };
+    },
+    buildJsonBody: input => input as PublicApiWorkspaceRefreshInput,
   },
   '/users/oauth/x/client-config': {
     method: 'GET',
@@ -1249,7 +1452,9 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/oauth/x/request-token',
-    buildQuery: input => ({ callbackUrl: input.callbackUrl }),
+    buildQuery: (input: PublicApiRouteInput<'/users/oauth/x/request-token'>) => ({
+      callbackUrl: input.callbackUrl,
+    }),
   },
   '/users/oauth/microsoft/client-config': {
     method: 'GET',
@@ -1262,14 +1467,14 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/oauth/meta/exchange',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiMetaExchangeInput,
   },
   '/users/telemetry': {
     method: 'POST',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/users/telemetry',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiTelemetryRequest,
   },
   '/companies/me/roles': {
     method: 'GET',
@@ -1282,11 +1487,14 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/companies/members',
-    buildQuery: input => ({
-      companyId: input.companyId,
-      limit: input.limit,
-      cursor: input.cursor,
-    }),
+    buildQuery: input => {
+      const typedInput = input as PublicApiCompaniesMembersInput;
+      return {
+        companyId: typedInput.companyId,
+        limit: typedInput.limit,
+        cursor: typedInput.cursor,
+      };
+    },
   },
   '/companies/join-options': {
     method: 'GET',
@@ -1294,7 +1502,7 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/companies/join-options',
     buildQuery: input => ({
-      companyId: input.companyId,
+      companyId: (input as PublicApiCompaniesJoinOptionsInput).companyId,
     }),
   },
   '/companies/join-requests': {
@@ -1302,21 +1510,25 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/companies/join-requests',
-    buildQuery: input =>
-      'scopeType' in input
+    buildQuery: input => {
+      const typedInput = input as PublicApiCompaniesJoinRequestsInput;
+      return typedInput.scopeType
         ? undefined
         : {
-            companyId: input.companyId,
-          },
-    buildJsonBody: input =>
-      'scopeType' in input
+            companyId: typedInput.companyId,
+          };
+    },
+    buildJsonBody: input => {
+      const typedInput = input as PublicApiCompaniesJoinRequestsInput;
+      return typedInput.scopeType
         ? {
-            companyId: input.companyId,
-            scopeType: input.scopeType,
-            scopeId: input.scopeId,
-            organizationId: input.organizationId,
+            companyId: typedInput.companyId,
+            scopeType: typedInput.scopeType,
+            scopeId: typedInput.scopeId,
+            organizationId: typedInput.organizationId,
           }
-        : undefined,
+        : undefined;
+    },
   },
   '/companies/join-requests/pending': {
     method: 'GET',
@@ -1324,7 +1536,7 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/companies/join-requests/pending',
     buildQuery: input => ({
-      companyId: input.companyId,
+      companyId: (input as PublicApiCompaniesJoinOptionsInput).companyId,
     }),
   },
   '/companies/join-requests/:requestId/approve': {
@@ -1346,7 +1558,7 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
         requestId: input.requestId,
       }),
     buildJsonBody: input => ({
-      reason: input.reason,
+      reason: (input as PublicApiJoinRequestRejectInput).reason,
     }),
   },
   '/subscriptions/checkout': {
@@ -1354,21 +1566,21 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/subscriptions/checkout',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiSubscriptionCheckoutInput,
   },
   '/subscriptions/upgrade': {
     method: 'POST',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/subscriptions/upgrade',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiSubscriptionMutationInput,
   },
   '/subscriptions/cancel': {
     method: 'POST',
     target: 'api',
     responseKind: 'json',
     buildPath: () => '/subscriptions/cancel',
-    buildJsonBody: input => input,
+    buildJsonBody: input => input as PublicApiSubscriptionMutationInput,
   },
   '/subscriptions/status': {
     method: 'GET',
@@ -1388,21 +1600,24 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: input =>
       buildPathWithParams('/users/:userId/agents/:agentId', {
-        userId: input.userId,
-        agentId: input.agentId,
+        userId: (input as PublicApiUserAgentArchiveInput).userId,
+        agentId: (input as PublicApiUserAgentArchiveInput).agentId,
       }),
     buildBody: input => {
-      if (!input.archive) {
+      const typedInput = input as PublicApiUserAgentArchiveInput;
+      if (!typedInput.archive) {
         return undefined;
       }
-      return toBinaryBody(input.archive);
+      return toBinaryBody(typedInput.archive);
     },
-    buildHeaders: input =>
-      input.archive
+    buildHeaders: input => {
+      const typedInput = input as PublicApiUserAgentArchiveInput;
+      return typedInput.archive
         ? {
-            'Content-Type': input.contentType || 'application/octet-stream',
+            'Content-Type': typedInput.contentType || 'application/octet-stream',
           }
-        : undefined,
+        : undefined;
+    },
   },
   '/users/:userId/agents/:agentId/info': {
     method: 'GET',
@@ -1438,7 +1653,25 @@ const PUBLIC_API_CLIENT_SCHEMA_CHECK: PublicApiClientRoutesMissingFromSchema ext
   : never = true;
 void PUBLIC_API_CLIENT_SCHEMA_CHECK;
 
+type SchemaPublicApiClientRoutesMissingFromClient = Exclude<
+  SchemaPublicApiClientRoutePath,
+  keyof PublicApiRoutes
+>;
+const PUBLIC_API_SCHEMA_CLIENT_CHECK: SchemaPublicApiClientRoutesMissingFromClient extends never
+  ? true
+  : never = true;
+void PUBLIC_API_SCHEMA_CLIENT_CHECK;
+
 const routeMethodVariants: Partial<Record<PublicApiRoutePath, HttpMethod[]>> = {
+  '/me/devices': ['POST'],
+  '/me/devices/scoped': ['DELETE'],
+  '/me/devices/scoped/scope': ['POST', 'DELETE'],
+  '/me/provider-settings': ['PUT'],
+  '/me/push/devices': ['POST'],
+  '/me/workspaces': ['POST'],
+  '/me/workspaces/company-allowlist': ['POST'],
+  '/me/workspaces/:workspaceId': ['DELETE'],
+  '/me/workspaces/:workspaceId/artifact': ['PUT'],
   '/users/me/devices': ['POST'],
   '/users/me/devices/scoped': ['DELETE'],
   '/users/me/devices/scoped/scope': ['POST', 'DELETE'],
@@ -1476,55 +1709,90 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   path: Path,
   input: NoInfer<PublicApiRouteInput<Path>>
 ): HttpMethod => {
-  if (path === '/users/me/devices' && 'deviceId' in input) {
-    return 'POST';
-  }
-  if (path === '/users/me/devices/scoped' && !('tunnelUrl' in input)) {
-    return 'DELETE';
-  }
-  if (path === '/users/me/devices/scoped/scope' && 'tunnelUrl' in input) {
-    return 'POST';
-  }
-  if (path === '/users/me/devices/scoped/scope' && 'deviceId' in input) {
-    return 'DELETE';
-  }
-  if (path === '/users/me/provider-settings' && 'providerSettings' in input) {
-    return 'PUT';
-  }
-  if (path === '/spoof/current' && 'targetEmail' in input) {
-    return 'POST';
-  }
-  if (path === '/spoof/current' && !('targetEmail' in input)) {
-    return 'DELETE';
-  }
-  if (path === '/users/me/push/devices' && 'pushToken' in input) {
-    return 'POST';
-  }
-  if (path === '/users/me/workspaces' && 'scopeType' in input) {
+  if (
+    (path === '/users/me/devices' || path === '/me/devices') &&
+    'deviceId' in (input as PublicApiRemoteDeviceRegistrationInput)
+  ) {
     return 'POST';
   }
   if (
-    path === '/users/me/workspaces/:workspaceId' &&
-    !('displayName' in input) &&
-    !('metadata' in input) &&
-    !('enabled' in input) &&
-    !('version' in input) &&
-    !('checksum' in input) &&
-    !('idPrefix' in input) &&
-    !('lastIndexedAt' in input) &&
-    !('lastError' in input)
+    (path === '/users/me/devices/scoped' || path === '/me/devices/scoped') &&
+    !('tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput))
   ) {
     return 'DELETE';
   }
-  if (path === '/users/me/workspaces/:workspaceId/artifact' && 'artifact' in input) {
+  if (
+    (path === '/users/me/devices/scoped/scope' || path === '/me/devices/scoped/scope') &&
+    'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
+  ) {
+    return 'POST';
+  }
+  if (
+    (path === '/users/me/devices/scoped/scope' || path === '/me/devices/scoped/scope') &&
+    'deviceId' in (input as PublicApiScopedRemoteDeviceDeleteInput)
+  ) {
+    return 'DELETE';
+  }
+  if (
+    (path === '/users/me/provider-settings' || path === '/me/provider-settings') &&
+    'providerSettings' in (input as PublicApiProviderSettingsInput)
+  ) {
     return 'PUT';
   }
-  if (path === '/companies/join-requests' && 'scopeType' in input) {
+  if (path === '/spoof/current' && !!(input as PublicApiSpoofCurrentInput).targetEmail) {
+    return 'POST';
+  }
+  if (path === '/spoof/current' && !(input as PublicApiSpoofCurrentInput).targetEmail) {
+    return 'DELETE';
+  }
+  if (
+    (path === '/users/me/push/devices' || path === '/me/push/devices') &&
+    'pushToken' in (input as DeviceRegistrationRequest)
+  ) {
+    return 'POST';
+  }
+  if (
+    (path === '/users/me/workspaces' || path === '/me/workspaces') &&
+    !!(input as PublicApiWorkspaceListInput).scopeType
+  ) {
+    return 'POST';
+  }
+  if (
+    (path === '/users/me/workspaces/company-allowlist' ||
+      path === '/me/workspaces/company-allowlist') &&
+    !!(input as PublicApiWorkspaceListInput).scopeType
+  ) {
+    return 'POST';
+  }
+  if (
+    (path === '/users/me/workspaces/:workspaceId' || path === '/me/workspaces/:workspaceId') &&
+    typeof (input as PublicApiWorkspaceMutationInput).displayName === 'undefined' &&
+    typeof (input as PublicApiWorkspaceMutationInput).metadata === 'undefined' &&
+    typeof (input as PublicApiWorkspaceMutationInput).enabled === 'undefined' &&
+    typeof (input as PublicApiWorkspaceMutationInput).version === 'undefined' &&
+    typeof (input as PublicApiWorkspaceMutationInput).checksum === 'undefined' &&
+    typeof (input as PublicApiWorkspaceMutationInput).idPrefix === 'undefined' &&
+    typeof (input as PublicApiWorkspaceMutationInput).lastIndexedAt === 'undefined' &&
+    typeof (input as PublicApiWorkspaceMutationInput).lastError === 'undefined'
+  ) {
+    return 'DELETE';
+  }
+  if (
+    (path === '/users/me/workspaces/:workspaceId/artifact' ||
+      path === '/me/workspaces/:workspaceId/artifact') &&
+    !!(input as PublicApiWorkspaceArtifactInput).artifact
+  ) {
+    return 'PUT';
+  }
+  if (
+    path === '/companies/join-requests' &&
+    !!(input as PublicApiCompaniesJoinRequestsInput).scopeType
+  ) {
     return 'POST';
   }
   if (
     path === '/users/:userId/agents/:agentId' &&
-    Boolean((input as PublicApiRouteInput<'/users/:userId/agents/:agentId'>).archive)
+    Boolean((input as PublicApiUserAgentArchiveInput).archive)
   ) {
     return 'PUT';
   }
@@ -1535,13 +1803,15 @@ const resolveResponseKind = <Path extends PublicApiRoutePath>(
   path: Path,
   input: NoInfer<PublicApiRouteInput<Path>>
 ): ResponseKind => {
-  if (path === '/users/me/workspaces/:workspaceId/artifact' && 'artifact' in input) {
+  if (
+    (path === '/users/me/workspaces/:workspaceId/artifact' ||
+      path === '/me/workspaces/:workspaceId/artifact') &&
+    !!(input as PublicApiWorkspaceArtifactInput).artifact
+  ) {
     return 'json';
   }
   if (path === '/users/:userId/agents/:agentId') {
-    return (input as PublicApiRouteInput<'/users/:userId/agents/:agentId'>).archive
-      ? 'json'
-      : 'arrayBuffer';
+    return (input as PublicApiUserAgentArchiveInput).archive ? 'json' : 'arrayBuffer';
   }
   return getRouteSpec(path).responseKind;
 };
@@ -1653,3 +1923,21 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
 };
 
 export type PublicApiClient = ReturnType<typeof createPublicApiClient>;
+export {
+  REMOTE_SESSION_AUTH_REQUIRED_EVENT,
+  REMOTE_SESSION_SETUP_REASONS,
+  appendQueryParamIfMissing,
+  buildRemoteSessionHeaders,
+  buildRemoteSessionSetupError,
+  dispatchRemoteSessionAuthRequired,
+  hasHeader,
+  isRemoteSessionSetupRequiredError,
+  isRemoteSessionSetupRequiredReason,
+  withRemoteSessionDecryption,
+  withRemoteSessionDecryptionSync,
+  withRemoteSessionEncryption,
+  withRemoteSessionEncryptionSync,
+  type RemoteSessionAuthRequiredReason,
+  type RemoteSessionErrorShape,
+  type RemoteSessionHeaderBuildOptions,
+} from './remote-session-client';

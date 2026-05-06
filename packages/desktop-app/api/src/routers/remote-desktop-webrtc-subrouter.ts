@@ -16,6 +16,7 @@ import {
 } from '../services/core/desktop/remote-desktop-webrtc-input-dispatch.js';
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus.js';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository.js';
+import { RemoteSessionService } from '../services/remote/remote-session-service.js';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];
@@ -28,6 +29,33 @@ const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRt
 const getDesktopService = () => container.resolve(DesktopService);
 const getBrowserService = () => container.resolve(BrowserService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
+
+const decryptRemoteAccessBodyIfNeeded = (
+  req: RemoteAccessRequest,
+  res: Response,
+  logPrefix: string
+): boolean => {
+  if (!req.encryptionKey) {
+    return true;
+  }
+
+  const remoteSessionService = container.resolve(RemoteSessionService);
+  if (!remoteSessionService.isEncryptedEnvelope(req.body)) {
+    return true;
+  }
+
+  try {
+    req.body = remoteSessionService.decryptPayloadWithKey(req.encryptionKey, req.body);
+    return true;
+  } catch (error) {
+    console.error(`❌ [${logPrefix}] Failed to decrypt remote-access request body:`, error);
+    res.status(400).json({
+      success: false,
+      error: 'Encrypted payload could not be decrypted.',
+    });
+    return false;
+  }
+};
 
 const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | undefined => {
   if (!body || typeof body !== 'object') {
@@ -331,6 +359,9 @@ export function addRemoteDesktopWebRtcRoutes(
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       try {
+        if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
+          return;
+        }
         const chatSessionId = req.params?.sessionId;
         const requestAgentId =
           typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
@@ -425,6 +456,9 @@ export function addRemoteDesktopWebRtcRoutes(
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
       try {
+        if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
+          return;
+        }
         const chatSessionId = req.params?.sessionId;
         const requestAgentId =
           typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0
@@ -461,6 +495,9 @@ export function addRemoteDesktopWebRtcRoutes(
     '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/offer',
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
+      if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
+        return;
+      }
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
       const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
@@ -492,6 +529,9 @@ export function addRemoteDesktopWebRtcRoutes(
     '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer',
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
+      if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
+        return;
+      }
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
       const sdp = getSubmittedSdp(req).trim();
@@ -523,6 +563,9 @@ export function addRemoteDesktopWebRtcRoutes(
     '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice',
     ...middleware,
     async (req: RemoteAccessRequest, res: Response) => {
+      if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
+        return;
+      }
       const chatSessionId = req.params?.sessionId;
       const webrtcSessionId = req.params?.webrtcSessionId;
       const from = req.body?.from === 'host' ? 'host' : 'viewer';
@@ -558,6 +601,42 @@ export function addRemoteDesktopWebRtcRoutes(
         success: true,
         sessionId: session.sessionId,
         updatedAt: session.updatedAt,
+      });
+    }
+  );
+
+  router.get(
+    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const chatSessionId = req.params?.sessionId;
+      const webrtcSessionId = req.params?.webrtcSessionId;
+
+      if (!chatSessionId || !webrtcSessionId) {
+        return res
+          .status(400)
+          .json({ success: false, error: 'sessionId and webrtcSessionId are required' });
+      }
+      if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+        return;
+      }
+
+      const webrtc = getRemoteDesktopWebRtcService();
+      const session = webrtc.getSession(webrtcSessionId);
+      if (!session || session.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+
+      return res.json({
+        success: true,
+        sessionId: session.sessionId,
+        chatSessionId: session.chatSessionId,
+        streamId: session.streamId,
+        target: session.target,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        hasOffer: Boolean(session.offerSdp),
+        hasAnswer: Boolean(session.answerSdp),
       });
     }
   );

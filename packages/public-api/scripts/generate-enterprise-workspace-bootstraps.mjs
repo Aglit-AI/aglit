@@ -1,6 +1,6 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,7 +46,7 @@ const MANUAL_NON_ENTERPRISE_COMPANIES = [
 const MANUAL_NON_ENTERPRISE_WORKSPACES = [
   {
     workspaceKey: 'anthropic-aglit-workspace',
-    workspaceId: 'aglref_18df716c703c4945ae6ba96fd38dae86',
+    workspaceId: '18df716c703c4945ae6ba96fd38dae86',
     vanitySubdomains: ['anthropic'],
     slug: 'anthropic-aglit',
     displayName: 'Anthropic',
@@ -63,7 +63,7 @@ const STANDALONE_WORKSPACES = [
     packageDirName: 'aglit-workspace',
     fallbackSlug: 'aglit-workspace',
     aliasHints: ['aglit'],
-    workspaceId: 'aglref_5c380cb04542b8c3a1d56ae108cd7c7d',
+    workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
     vanitySubdomains: ['aglit'],
     includeBootstrapResources: true,
     allowlistCompanyLogoUrl: 'https://app.aglit.ai/logo.png',
@@ -114,7 +114,7 @@ const buildPinnedWorkspaceId = (workspaceSlug, companyId, explicitWorkspaceId) =
   }
   const normalizedWorkspaceSlug = workspaceSlug.trim().toLowerCase();
   const normalizedCompanyId = companyId.trim().toLowerCase();
-  return `aglref_${crypto
+  return `${crypto
     .createHash('sha256')
     .update(`enterprise-workspace:${normalizedWorkspaceSlug}:${normalizedCompanyId}`)
     .digest('hex')

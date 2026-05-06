@@ -27,6 +27,8 @@ import { SystemSettingsService } from '../system-settings-service';
 import { RSAKeypair as RSAKeypairType } from './rsa-key-manager-service';
 import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
 import { registerLocalTunnelPort } from './tunnel-providers/local-tunnel-provider.js';
+
+const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 import {
   LocalTunnelProvider,
   TryCloudflareTunnelProvider,
@@ -302,7 +304,7 @@ export interface TunnelStatusEvent {
   timestamp: Date;
 }
 
-export const PUBLIC_CHAT_SESSION_COOKIE = 'aglit_public_chat_session';
+export const PUBLIC_CHAT_SESSION_COOKIE = PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE;
 export const PUBLIC_CHAT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const PUBLIC_CHAT_EMAIL_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const PUBLIC_CHAT_SESSION_OWNER_TTL_MS = PUBLIC_CHAT_SESSION_TTL_MS;
@@ -360,6 +362,7 @@ const isFatalTunnelStartupOutput = (output: string): boolean => {
 interface PublicChatSession {
   sessionId: string;
   agentId: string;
+  deviceId?: string | null;
   authMode: PublicChatAuthMode;
   apiKey?: string;
   authenticatedEmail?: string;
@@ -1533,7 +1536,11 @@ export class RemoteAccessService extends EventEmitter {
   createPublicChatSession(
     agentId: string,
     apiKey: string,
-    options?: { cryptoEnabled?: boolean; aglitAccess?: AglitReferenceAccess | null }
+    options?: {
+      cryptoEnabled?: boolean;
+      aglitAccess?: AglitReferenceAccess | null;
+      deviceId?: string | null;
+    }
   ): { sessionId: string; expiresAt: number; keyHint?: string; cryptoEnabled: boolean } {
     const trimmedAgentId = agentId?.trim();
     const trimmedApiKey = apiKey?.trim();
@@ -1561,6 +1568,7 @@ export class RemoteAccessService extends EventEmitter {
     sessionMap.set(sessionId, {
       sessionId,
       agentId: trimmedAgentId,
+      deviceId: options?.deviceId?.trim() || null,
       authMode: 'api_key',
       apiKey: trimmedApiKey,
       createdAt: now,
@@ -1578,7 +1586,11 @@ export class RemoteAccessService extends EventEmitter {
   createPublicChatEmailSession(
     agentId: string,
     authenticatedEmail: string,
-    options?: { aglitAccess?: AglitReferenceAccess | null; ttlMs?: number }
+    options?: {
+      aglitAccess?: AglitReferenceAccess | null;
+      ttlMs?: number;
+      deviceId?: string | null;
+    }
   ): { sessionId: string; expiresAt: number } {
     const trimmedAgentId = agentId?.trim();
     const normalizedEmail = authenticatedEmail?.trim().toLowerCase();
@@ -1608,6 +1620,7 @@ export class RemoteAccessService extends EventEmitter {
     sessionMap.set(sessionId, {
       sessionId,
       agentId: trimmedAgentId,
+      deviceId: options?.deviceId?.trim() || null,
       authMode: 'email',
       authenticatedEmail: normalizedEmail,
       createdAt: now,
@@ -1621,6 +1634,7 @@ export class RemoteAccessService extends EventEmitter {
       instanceId: this.debugInstanceId,
       agentId: trimmedAgentId,
       sessionIdPreview: sessionId.slice(0, 12),
+      deviceId: options?.deviceId?.trim() || null,
       workspaceId: options?.aglitAccess?.workspaceId ?? null,
       authenticatedEmail: normalizedEmail,
     });
@@ -1792,6 +1806,7 @@ export class RemoteAccessService extends EventEmitter {
     authMode: PublicChatAuthMode;
     apiKey: string | null;
     authenticatedEmail: string | null;
+    deviceId?: string | null;
     expiresAt: number;
     cryptoEnabled: boolean;
     keyHint?: string;
@@ -1831,11 +1846,78 @@ export class RemoteAccessService extends EventEmitter {
       authMode: session.authMode,
       apiKey: session.apiKey ?? null,
       authenticatedEmail: session.authenticatedEmail ?? null,
+      deviceId: session.deviceId ?? null,
       expiresAt: session.expiresAt,
       cryptoEnabled: session.cryptoEnabled,
       keyHint: session.keyHint,
       aglitAccess: session.aglitAccess ?? null,
     };
+  }
+
+  validatePublicChatSessionByDeviceId(
+    deviceId: string,
+    sessionId: string
+  ): {
+    agentId: string;
+    authMode: PublicChatAuthMode;
+    apiKey: string | null;
+    authenticatedEmail: string | null;
+    deviceId?: string | null;
+    expiresAt: number;
+    cryptoEnabled: boolean;
+    keyHint?: string;
+    aglitAccess?: AglitReferenceAccess | null;
+  } | null {
+    const trimmedDeviceId = deviceId?.trim();
+    const trimmedSessionId = sessionId?.trim();
+
+    if (!trimmedDeviceId || !trimmedSessionId) {
+      return null;
+    }
+
+    const resolveFromMaps = () => {
+      for (const [agentId, sessionMap] of this.publicChatSessions.entries()) {
+        const session = sessionMap.get(trimmedSessionId);
+        if (!session) {
+          continue;
+        }
+        if ((session.deviceId?.trim() || '') !== trimmedDeviceId) {
+          continue;
+        }
+        if (session.expiresAt <= Date.now()) {
+          sessionMap.delete(trimmedSessionId);
+          this.persistPublicChatSessionsToDisk();
+          return null;
+        }
+
+        const now = Date.now();
+        session.lastUsedAt = now;
+        if (session.authMode !== 'email') {
+          session.expiresAt = now + this.getPublicChatSessionTtlMs(session.authMode);
+        }
+        this.persistPublicChatSessionsToDisk();
+        return {
+          agentId,
+          authMode: session.authMode,
+          apiKey: session.apiKey ?? null,
+          authenticatedEmail: session.authenticatedEmail ?? null,
+          deviceId: session.deviceId ?? null,
+          expiresAt: session.expiresAt,
+          cryptoEnabled: session.cryptoEnabled,
+          keyHint: session.keyHint,
+          aglitAccess: session.aglitAccess ?? null,
+        };
+      }
+      return null;
+    };
+
+    const inMemory = resolveFromMaps();
+    if (inMemory) {
+      return inMemory;
+    }
+
+    this.loadPersistedPublicChatSessionsFromDisk();
+    return resolveFromMaps();
   }
 
   validatePublicChatSessionByWorkspaceId(
@@ -1927,6 +2009,7 @@ export class RemoteAccessService extends EventEmitter {
 
   resolveWorkspacePublicChatSession(sessionId: string): {
     agentId: string;
+    deviceId?: string | null;
     workspaceId: string;
     authMode: PublicChatAuthMode;
     apiKey: string | null;
@@ -1966,6 +2049,7 @@ export class RemoteAccessService extends EventEmitter {
         this.persistPublicChatSessionsToDisk();
         return {
           agentId,
+          deviceId: session.deviceId ?? null,
           workspaceId,
           authMode: session.authMode,
           apiKey: session.apiKey ?? null,
@@ -7385,7 +7469,7 @@ export class RemoteAccessService extends EventEmitter {
       const systemSettingsService = await this.resolveSystemSettingsService();
       if (systemSettingsService) {
         const systemEnabled = await systemSettingsService.isAnywhereAccessEnabled();
-        if (systemEnabled === false) {
+        if (systemEnabled === false && userId !== 'default-user') {
           return false;
         }
       }

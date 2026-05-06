@@ -21,7 +21,7 @@ import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { RemoteAccessService } from '../services/remote/remote-access-service';
-import { normalizePreviewFramePathForRemote } from './remote-access-user-chat-router';
+import { normalizePreviewFramePathForRemote } from './remote-preview-frame-path';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { standardRateLimit } from '../middleware/rate-limit-middleware';
 import {

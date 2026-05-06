@@ -30,7 +30,7 @@ const mockTaskService = {
   getTask: jest.fn(async (taskId: string) => ({
     id: taskId,
     name: 'SOTA Basic Eval',
-    source: 'workspace:aglref_46fb942c6f30c888a746928b04a33b7a',
+    source: 'workspace:46fb942c6f30c888a746928b04a33b7a',
     status: 'active',
     trigger: [],
     sequence: {},
@@ -39,7 +39,7 @@ const mockTaskService = {
     {
       id: 'xai-sample-benchmark-on-demand',
       name: 'SOTA Basic Eval',
-      source: 'workspace:aglref_46fb942c6f30c888a746928b04a33b7a',
+      source: 'workspace:46fb942c6f30c888a746928b04a33b7a',
       status: 'active',
       trigger: [],
       sequence: {},
@@ -70,7 +70,7 @@ const mockTaskSchedulerService = {
 };
 
 jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
-  remoteChatSecurity: jest.fn(),
+  remoteAccessSecurity: jest.fn(),
 }));
 jest.mock('../config/remote-config.js', () => ({
   getRemoteInfraConfig: () => ({
@@ -125,9 +125,9 @@ jest.mock('tsyringe', () => ({
   delay: (factory: any) => factory,
 }));
 
-import { __testOnly__ } from './remote-access-scoped-chat-router';
+import { __testOnly__ } from './remote-access-workspace-task-fast-path';
 
-describe('remote-access-scoped-chat-router task fast path', () => {
+describe('remote-access-workspace-task-fast-path', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -141,8 +141,8 @@ describe('remote-access-scoped-chat-router task fast path', () => {
         arguments: {
           action: 'run',
           taskId: 'xai-sample-benchmark-on-demand',
-          workspaceId: 'aglref_46fb942c6f30c888a746928b04a33b7a',
-          defaultWorkspaceId: 'aglref_46fb942c6f30c888a746928b04a33b7a',
+          workspaceId: '46fb942c6f30c888a746928b04a33b7a',
+          defaultWorkspaceId: '46fb942c6f30c888a746928b04a33b7a',
         },
       },
     };
@@ -154,7 +154,7 @@ describe('remote-access-scoped-chat-router task fast path', () => {
 
     const handled = await __testOnly__.tryHandleDirectWorkspaceTaskToolExecution(
       payload as any,
-      'aglref_46fb942c6f30c888a746928b04a33b7a',
+      '46fb942c6f30c888a746928b04a33b7a',
       response
     );
 

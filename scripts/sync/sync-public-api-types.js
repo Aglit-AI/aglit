@@ -8,6 +8,10 @@ const yaml = require('yaml');
 const rootDir = path.resolve(__dirname, '..', '..');
 const schemaPath = path.join(rootDir, 'packages/types/schema/public-api.openapi.yaml');
 const outputPath = path.join(rootDir, 'packages/types/src/generated/public-api-types.ts');
+const publicApiClientGeneratedOutputPath = path.join(
+  rootDir,
+  'packages/public-api-client/src/generated-routes.ts'
+);
 
 function ensureDirectoryExists(filePath) {
   const dir = path.dirname(filePath);
@@ -28,23 +32,27 @@ function getTarget(openApiPath) {
   return openApiPath.startsWith('/api/') ? 'api' : 'root';
 }
 
-const EXCLUDED_PUBLIC_API_CLIENT_PATHS = new Set([
-  '/auth/apple/callback',
-  '/api/companies/aglits/proposals',
-  '/api/companies/aglits/proposals/{proposalId}/approve',
-  '/api/companies/aglits/proposals/{proposalId}/reject',
-  '/api/companies/memberships',
-  '/api/subscriptions/webhook',
-  '/api/users/me/aglits/company-allowlist',
-  '/api/users/me/aglits/references/{workspaceId}',
-  '/api/users/me/aglits/references/{workspaceId}/refresh',
-  '/api/users/me/chats/{sessionId}',
-  '/api/users/me/default-workspace',
-  '/api/users/me/remote-access',
-  '/api/users/auth/email/demo-eligibility',
-  '/api/users/auth/email/request-code',
-  '/api/users/auth/email/verify-code',
-]);
+function readPublicApiClientExposureConfig(spec) {
+  const raw = spec?.['x-aglit-public-api-client'];
+  if (!raw || typeof raw !== 'object') {
+    throw new Error(
+      'Missing required x-aglit-public-api-client config in packages/types/schema/public-api.openapi.yaml'
+    );
+  }
+
+  const normalizeList = value =>
+    Array.isArray(value) ? value.map(entry => String(entry || '').trim()).filter(Boolean) : [];
+
+  const includePrefixes = normalizeList(raw.includePrefixes);
+  const includeExact = normalizeList(raw.includeExact);
+  const exclude = new Set(normalizeList(raw.exclude));
+
+  return {
+    includePrefixes,
+    includeExact: new Set(includeExact),
+    exclude,
+  };
+}
 
 function normalizeDescription(value) {
   if (typeof value !== 'string') {
@@ -60,6 +68,88 @@ function normalizeDescription(value) {
   return trimmed;
 }
 
+function openApiRefToTs(ref) {
+  const schemaMatch = /^#\/components\/schemas\/(.+)$/.exec(ref || '');
+  if (schemaMatch) {
+    return `components['schemas']['${schemaMatch[1]}']`;
+  }
+  return 'unknown';
+}
+
+function schemaToTs(schema) {
+  if (!schema || typeof schema !== 'object') {
+    return 'unknown';
+  }
+  if (schema.$ref) {
+    return openApiRefToTs(schema.$ref);
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    const literalUnion = schema.enum
+      .map(value => (value === null ? 'null' : JSON.stringify(value)))
+      .join(' | ');
+    return schema.nullable && !schema.enum.includes(null) ? `${literalUnion} | null` : literalUnion;
+  }
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    return schema.oneOf.map(entry => schemaToTs(entry)).join(' | ');
+  }
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    return schema.anyOf.map(entry => schemaToTs(entry)).join(' | ');
+  }
+  if (schema.type === 'string') {
+    return schema.nullable ? 'string | null' : 'string';
+  }
+  if (schema.type === 'integer' || schema.type === 'number') {
+    return schema.nullable ? 'number | null' : 'number';
+  }
+  if (schema.type === 'boolean') {
+    return schema.nullable ? 'boolean | null' : 'boolean';
+  }
+  if (schema.type === 'array') {
+    return `${schemaToTs(schema.items)}[]`;
+  }
+  if (schema.type === 'object' || schema.properties || schema.additionalProperties) {
+    const properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
+    const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const entries = Object.entries(properties).map(([key, value]) => {
+      const optional = required.has(key) ? '' : '?';
+      return `${JSON.stringify(key)}${optional}: ${schemaToTs(value)}`;
+    });
+    if (schema.additionalProperties === true && entries.length === 0) {
+      return 'Record<string, unknown>';
+    }
+    if (
+      schema.additionalProperties &&
+      typeof schema.additionalProperties === 'object' &&
+      entries.length === 0
+    ) {
+      return `Record<string, ${schemaToTs(schema.additionalProperties)}>`;
+    }
+    if (entries.length === 0) {
+      return 'Record<string, unknown>';
+    }
+    const body = entries.map(entry => `  ${entry};`).join('\n');
+    return `{\n${body}\n}`;
+  }
+  return 'unknown';
+}
+
+function parametersToTs(parameters, location) {
+  const filtered = Array.isArray(parameters)
+    ? parameters.filter(parameter => parameter && parameter.in === location)
+    : [];
+  if (!filtered.length) {
+    return null;
+  }
+  const body = filtered
+    .map(parameter => {
+      const key = JSON.stringify(parameter.name);
+      const optional = parameter.required ? '' : '?';
+      return `  ${key}${optional}: ${schemaToTs(parameter.schema)};`;
+    })
+    .join('\n');
+  return `{\n${body}\n}`;
+}
+
 function buildRouteDefinitions(spec) {
   const routes = [];
   for (const [openApiPath, pathItem] of Object.entries(spec.paths || {})) {
@@ -73,6 +163,7 @@ function buildRouteDefinitions(spec) {
 
     const firstOperation = pathItem[methods[0].toLowerCase()] || {};
     routes.push({
+      openApiPath,
       externalPath: openApiPath.replace(/\{([^}]+)\}/g, ':$1'),
       clientPath: toClientPath(openApiPath),
       target: getTarget(openApiPath),
@@ -96,18 +187,15 @@ function toOpenApiPath(externalPath) {
   return externalPath.replace(/:([^/]+)/g, '{$1}');
 }
 
-function isPublicApiClientRoute(route) {
+function isPublicApiClientRoute(route, exposureConfig) {
   const openApiPath = toOpenApiPath(route.externalPath);
-  return (
-    !EXCLUDED_PUBLIC_API_CLIENT_PATHS.has(openApiPath) &&
-    (route.externalPath.startsWith('/auth/') ||
-      route.externalPath === '/api/demo-requests' ||
-      (route.externalPath.startsWith('/api/users/') &&
-        !route.externalPath.startsWith('/api/users/auth/email/')) ||
-      route.externalPath.startsWith('/api/companies/') ||
-      route.externalPath.startsWith('/api/spoof/') ||
-      route.externalPath.startsWith('/api/subscriptions/'))
-  );
+  if (exposureConfig.exclude.has(openApiPath)) {
+    return false;
+  }
+  if (exposureConfig.includeExact.has(openApiPath)) {
+    return true;
+  }
+  return exposureConfig.includePrefixes.some(prefix => openApiPath.startsWith(prefix));
 }
 
 function generateTypes() {
@@ -124,7 +212,37 @@ function generateTypes() {
   const generatedContent = fs.readFileSync(outputPath, 'utf8');
   const spec = yaml.parse(fs.readFileSync(schemaPath, 'utf8'));
   const routeDefinitions = buildRouteDefinitions(spec);
-  const clientRouteDefinitions = routeDefinitions.filter(isPublicApiClientRoute);
+  const exposureConfig = readPublicApiClientExposureConfig(spec);
+  const clientRouteDefinitions = routeDefinitions.filter(route =>
+    isPublicApiClientRoute(route, exposureConfig)
+  );
+  const clientRouteTypeMetadata = clientRouteDefinitions.map(route => {
+    const pathItem = spec.paths?.[route.openApiPath] || {};
+    return {
+      ...route,
+      operations: route.methods.map(method => {
+        const lowerMethod = method.toLowerCase();
+        const operation = pathItem[lowerMethod] || {};
+        const allParameters = [
+          ...(Array.isArray(pathItem.parameters) ? pathItem.parameters : []),
+          ...(Array.isArray(operation.parameters) ? operation.parameters : []),
+        ];
+        const successResponseSchema =
+          operation.responses?.['200']?.content?.['application/json']?.schema ??
+          operation.responses?.['201']?.content?.['application/json']?.schema;
+        return {
+          method: lowerMethod,
+          operationId: operation.operationId,
+          pathType: parametersToTs(allParameters, 'path'),
+          queryType: parametersToTs(allParameters, 'query'),
+          requestBodyType: operation.requestBody?.content?.['application/json']
+            ? schemaToTs(operation.requestBody.content['application/json'].schema)
+            : null,
+          responseType: successResponseSchema ? schemaToTs(successResponseSchema) : 'unknown',
+        };
+      }),
+    };
+  });
 
   const helperTypes = `
 
@@ -163,6 +281,7 @@ export type PublicApiSchemaResponseBody<P extends PublicApiSchemaPaths, M extend
     : unknown;
 
 export type PublicApiSchemaRouteDefinition = {
+  openApiPath: string;
   externalPath: string;
   clientPath: string;
   target: 'api' | 'root';
@@ -185,6 +304,41 @@ export const PUBLIC_API_CLIENT_ROUTE_DEFINITIONS = ${JSON.stringify(
 export type PublicApiClientRoutePath = (typeof PUBLIC_API_CLIENT_ROUTE_DEFINITIONS)[number]['clientPath'];
 `;
 
+  const generatedClientRoutes = `import type { components } from '@aglit-ai/types/generated/public-api-types';
+
+export interface GeneratedPublicApiRoutes {
+${clientRouteTypeMetadata
+  .map(route => {
+    const inputTypes = route.operations.map(operation => {
+      const pieces = [];
+      if (operation.pathType) {
+        pieces.push(operation.pathType);
+      }
+      if (operation.queryType) {
+        pieces.push(operation.queryType);
+      }
+      if (operation.requestBodyType) {
+        pieces.push(operation.requestBodyType);
+      }
+      if (!pieces.length) {
+        return '{}';
+      }
+      if (pieces.length === 1) {
+        return pieces[0];
+      }
+      return pieces.join(' & ');
+    });
+    const outputTypes = route.operations.map(operation => {
+      return operation.responseType || 'unknown';
+    });
+    const inputType = inputTypes.length === 1 ? inputTypes[0] : inputTypes.join(' | ');
+    const outputType = outputTypes.length === 1 ? outputTypes[0] : outputTypes.join(' | ');
+    return `  '${route.clientPath}': {\n    input: ${inputType};\n    output: ${outputType};\n  };`;
+  })
+  .join('\n')}
+}
+`;
+
   if (!generatedContent.includes('Helper Types for Public API Path Inference')) {
     fs.writeFileSync(outputPath, generatedContent + helperTypes);
   } else {
@@ -197,7 +351,14 @@ export type PublicApiClientRoutePath = (typeof PUBLIC_API_CLIENT_ROUTE_DEFINITIO
     );
   }
 
+  ensureDirectoryExists(publicApiClientGeneratedOutputPath);
+  fs.writeFileSync(publicApiClientGeneratedOutputPath, generatedClientRoutes);
+
   console.log('[sync-public-api-types] Generated Public API types at:', outputPath);
+  console.log(
+    '[sync-public-api-types] Generated public-api-client route types at:',
+    publicApiClientGeneratedOutputPath
+  );
 }
 
 generateTypes();

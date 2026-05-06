@@ -216,11 +216,7 @@ describe('persistent workspace device flow', () => {
       given_name: 'Test',
       family_name: 'User',
     };
-    await putWorkspaceDynamicWorkspaceConfig(
-      env,
-      'aglref_5c380cb04542b8c3a1d56ae108cd7c7d',
-      'aglit.ai'
-    );
+    await putWorkspaceDynamicWorkspaceConfig(env, '5c380cb04542b8c3a1d56ae108cd7c7d', 'aglit.ai');
     await putUserRecord(env, { id: 'user-123', email: 'user@aglit.ai' });
     await putCompanyMembership(env, {
       userId: 'user-123',
@@ -249,7 +245,7 @@ describe('persistent workspace device flow', () => {
     );
 
     const withWorkspaceResponse = await workspaceApp.request(
-      'https://example.test/me/workspaces?companyId=aglit.ai&workspaceId=aglref_5c380cb04542b8c3a1d56ae108cd7c7d',
+      'https://example.test/me/workspaces?companyId=aglit.ai&workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d',
       {
         headers: { Authorization: 'Bearer test-token' },
       },

@@ -8,6 +8,44 @@ servers:
     description: Production public API origin
   - url: http://localhost:8787
     description: Local development public API origin
+x-aglit-public-api-client:
+  includePrefixes:
+    - /auth/
+    - /me/
+    - /api/users/
+    - /api/companies/
+    - /api/spoof/
+    - /api/subscriptions/
+  includeExact:
+    - /api/demo-requests
+    - /me/session-transfer
+  exclude:
+    - /api/companies/aglits/proposals
+    - /api/companies/aglits/proposals/{proposalId}/approve
+    - /api/companies/aglits/proposals/{proposalId}/reject
+    - /api/companies/memberships
+    - /api/subscriptions/webhook
+    - /auth/apple/callback
+    - /api/users/me/aglits/company-allowlist
+    - /api/users/me/aglits/references/{workspaceId}
+    - /api/users/me/aglits/references/{workspaceId}/refresh
+    - /api/users/me/chats/{sessionId}
+    - /api/users/me/default-workspace
+    - /api/users/me/devices/scoped/company-config
+    - /api/users/me/remote-access
+    - /api/users/me/workspaces/persistent-device
+    - /api/users/me/workspaces/persistent-device/connection
+    - /api/users/me/workspaces/persistent-device/ensure
+    - /me/chats/{sessionId}
+    - /me/default-workspace
+    - /me/devices/scoped/company-config
+    - /me/remote-access
+    - /me/workspaces/persistent-device
+    - /me/workspaces/persistent-device/connection
+    - /me/workspaces/persistent-device/ensure
+    - /api/users/auth/email/demo-eligibility
+    - /api/users/auth/email/request-code
+    - /api/users/auth/email/verify-code
 paths:
   /{userId}/agents/{agentId}:
     delete:
@@ -341,7 +379,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiCompanyRolesResponse'
   /api/companies/members:
     get:
       operationId: get_api_companies_members
@@ -389,7 +427,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiSpoofTokenResponse'
     get:
       operationId: get_api_spoof_current
       summary: GET /api/spoof/current
@@ -400,18 +438,24 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiSpoofTokenResponse'
     post:
       operationId: post_api_spoof_current
       summary: POST /api/spoof/current
       description: Schema entry for POST /api/spoof/current.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiSpoofTokenRequest'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiSpoofTokenResponse'
   /api/subscriptions/cancel:
     post:
       operationId: post_api_subscriptions_cancel
@@ -715,13 +759,19 @@ paths:
       operationId: post_api_users_create_with_oauth
       summary: POST /api/users/create-with-oauth
       description: Schema entry for POST /api/users/create-with-oauth.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiCreateUserWithOAuthRequest'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiCreateUserWithOAuthResponse'
   /api/users/me:
     delete:
       operationId: delete_api_users_me
@@ -744,7 +794,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiUserResponse'
     put:
       operationId: put_api_users_me
       summary: PUT /api/users/me
@@ -767,7 +817,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiSessionTransferResponse'
   /api/users/me/agents:
     get:
       operationId: get_api_users_me_agents
@@ -815,6 +865,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/workspaces/persistent-device:
+    get:
+      operationId: get_api_users_me_workspaces_persistent_device
+      summary: GET /api/users/me/workspaces/persistent-device
+      description: Schema entry for GET /api/users/me/workspaces/persistent-device.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/workspaces/persistent-device/ensure:
+    post:
+      operationId: post_api_users_me_workspaces_persistent_device_ensure
+      summary: POST /api/users/me/workspaces/persistent-device/ensure
+      description: Schema entry for POST /api/users/me/workspaces/persistent-device/ensure.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/workspaces/persistent-device/connection:
+    get:
+      operationId: get_api_users_me_workspaces_persistent_device_connection
+      summary: GET /api/users/me/workspaces/persistent-device/connection
+      description: Schema entry for GET /api/users/me/workspaces/persistent-device/connection.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/workspaces/company-allowlist:
     get:
       operationId: get_api_users_me_workspaces_company_allowlist
@@ -831,6 +917,29 @@ paths:
       operationId: post_api_users_me_workspaces_company_allowlist
       summary: POST /api/users/me/workspaces/company-allowlist
       description: Schema entry for POST /api/users/me/workspaces/company-allowlist.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/devices/scoped/company-config:
+    get:
+      operationId: get_api_users_me_devices_scoped_company_config
+      summary: GET /api/users/me/devices/scoped/company-config
+      description: Schema entry for GET /api/users/me/devices/scoped/company-config.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_api_users_me_devices_scoped_company_config
+      summary: POST /api/users/me/devices/scoped/company-config
+      description: Schema entry for POST /api/users/me/devices/scoped/company-config.
       responses:
         '200':
           description: Success
@@ -1339,25 +1448,37 @@ paths:
       operationId: get_api_users_oauth_x_request_token
       summary: GET /api/users/oauth/x/request-token
       description: Schema entry for GET /api/users/oauth/x/request-token.
+      parameters:
+        - in: query
+          name: callbackUrl
+          required: true
+          schema:
+            type: string
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiXRequestTokenResponse'
   /api/users/refresh-token:
     post:
       operationId: post_api_users_refresh_token
       summary: POST /api/users/refresh-token
       description: Schema entry for POST /api/users/refresh-token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiRefreshTokenRequest'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiRefreshTokenResponse'
   /api/users/telemetry:
     post:
       operationId: post_api_users_telemetry
@@ -1387,37 +1508,55 @@ paths:
       operationId: post_auth_email_demo_eligibility
       summary: POST /auth/email/demo-eligibility
       description: Schema entry for POST /auth/email/demo-eligibility.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiEmailRequest'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiEmailDemoEligibilityResponse'
   /auth/email/request-code:
     post:
       operationId: post_auth_email_request_code
       summary: POST /auth/email/request-code
       description: Schema entry for POST /auth/email/request-code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiEmailRequest'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiEmailCodeRequestResponse'
   /auth/email/verify-code:
     post:
       operationId: post_auth_email_verify_code
       summary: POST /auth/email/verify-code
       description: Schema entry for POST /auth/email/verify-code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiEmailVerifyCodeRequest'
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiEmailVerifyCodeResponse'
   /create-with-oauth:
     post:
       operationId: post_create_with_oauth
@@ -1671,6 +1810,42 @@ paths:
           content:
             application/json:
               schema:
+                $ref: '#/components/schemas/PublicApiSessionTransferResponse'
+  /me/workspaces/persistent-device:
+    get:
+      operationId: get_me_workspaces_persistent_device
+      summary: GET /me/workspaces/persistent-device
+      description: Schema entry for GET /me/workspaces/persistent-device.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/workspaces/persistent-device/ensure:
+    post:
+      operationId: post_me_workspaces_persistent_device_ensure
+      summary: POST /me/workspaces/persistent-device/ensure
+      description: Schema entry for POST /me/workspaces/persistent-device/ensure.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/workspaces/persistent-device/connection:
+    get:
+      operationId: get_me_workspaces_persistent_device_connection
+      summary: GET /me/workspaces/persistent-device/connection
+      description: Schema entry for GET /me/workspaces/persistent-device/connection.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
                 $ref: '#/components/schemas/GenericObject'
   /me/chats:
     get:
@@ -1865,6 +2040,29 @@ paths:
       operationId: get_me_devices_scoped_scope_registrations
       summary: GET /me/devices/scoped/scope/registrations
       description: Schema entry for GET /me/devices/scoped/scope/registrations.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/devices/scoped/company-config:
+    get:
+      operationId: get_me_devices_scoped_company_config
+      summary: GET /me/devices/scoped/company-config
+      description: Schema entry for GET /me/devices/scoped/company-config.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+    post:
+      operationId: post_me_devices_scoped_company_config
+      summary: POST /me/devices/scoped/company-config
+      description: Schema entry for POST /me/devices/scoped/company-config.
       responses:
         '200':
           description: Success
@@ -2095,3 +2293,407 @@ components:
     GenericObject:
       type: object
       additionalProperties: true
+    PublicApiEmailRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+    PublicApiEmailCodeRequestResponse:
+      type: object
+      required:
+        - success
+        - codeSent
+        - expiresInSeconds
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        codeSent:
+          type: boolean
+          enum: [true]
+        expiresInSeconds:
+          type: number
+    PublicApiEmailDemoEligibilityResponse:
+      type: object
+      required:
+        - success
+        - eligible
+        - companyDomain
+      properties:
+        success:
+          type: boolean
+          enum: [true]
+        eligible:
+          type: boolean
+        companyDomain:
+          type: string
+          nullable: true
+        companyId:
+          type: string
+        companyName:
+          type: string
+    PublicApiEmailVerifyCodeRequest:
+      type: object
+      required:
+        - email
+        - code
+      properties:
+        email:
+          type: string
+        code:
+          type: string
+    PublicApiEmailVerifyCodeResponse:
+      type: object
+      required:
+        - user
+        - sessionId
+        - csrfToken
+        - message
+        - authMethod
+      properties:
+        user:
+          $ref: '#/components/schemas/PublicApiUser'
+        sessionId:
+          type: string
+        csrfToken:
+          type: string
+        message:
+          type: string
+        authMethod:
+          type: string
+          enum: [email_code]
+    PublicApiSessionTransferResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        sessionId:
+          type: string
+        csrfToken:
+          type: string
+          nullable: true
+        accessToken:
+          type: string
+          nullable: true
+        refreshToken:
+          type: string
+          nullable: true
+        accessTokenExpiresAt:
+          type: string
+          nullable: true
+      additionalProperties: true
+    PublicApiRefreshTokenRequest:
+      type: object
+      required:
+        - refreshToken
+      properties:
+        refreshToken:
+          type: string
+        provider:
+          type: string
+          enum:
+            - google
+            - apple
+            - facebook
+            - x
+            - microsoft
+        userEmail:
+          type: string
+    PublicApiRefreshTokenResponse:
+      type: object
+      required:
+        - accessToken
+        - success
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: number
+        scopes:
+          type: array
+          items:
+            type: string
+        success:
+          type: boolean
+          enum: [true]
+        user:
+          $ref: '#/components/schemas/PublicApiUser'
+          nullable: true
+    PublicApiAssociatedCompany:
+      type: object
+      required:
+        - companyId
+      properties:
+        companyId:
+          type: string
+        companyName:
+          type: string
+        organizationId:
+          type: string
+    PublicApiUser:
+      type: object
+      required:
+        - id
+        - email
+        - firstName
+        - lastName
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        profilePicture:
+          type: string
+        plan:
+          type: string
+        company:
+          $ref: '#/components/schemas/PublicApiAssociatedCompany'
+    PublicApiUserResponse:
+      type: object
+      required:
+        - user
+      properties:
+        user:
+          $ref: '#/components/schemas/PublicApiUser'
+    PublicApiCreateUserWithOAuthGoogleRequest:
+      type: object
+      required:
+        - provider
+        - authorizationCode
+      properties:
+        provider:
+          type: string
+          enum: [google]
+        authorizationCode:
+          type: string
+        redirectUri:
+          type: string
+    PublicApiCreateUserWithOAuthAppleRequest:
+      type: object
+      required:
+        - provider
+        - identityToken
+      properties:
+        provider:
+          type: string
+          enum: [apple]
+        identityToken:
+          type: string
+        authorizationCode:
+          type: string
+        redirectUri:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+    PublicApiCreateUserWithOAuthFacebookRequest:
+      type: object
+      required:
+        - provider
+        - authorizationCode
+        - redirectUri
+      properties:
+        provider:
+          type: string
+          enum: [facebook]
+        authorizationCode:
+          type: string
+        redirectUri:
+          type: string
+    PublicApiCreateUserWithOAuthXOAuth1Request:
+      type: object
+      required:
+        - provider
+        - oauthToken
+        - oauthVerifier
+        - oauthTokenSecret
+      properties:
+        provider:
+          type: string
+          enum: [x]
+        oauthToken:
+          type: string
+        oauthVerifier:
+          type: string
+        oauthTokenSecret:
+          type: string
+    PublicApiCreateUserWithOAuthXOAuth2Request:
+      type: object
+      required:
+        - provider
+        - authorizationCode
+        - redirectUri
+        - codeVerifier
+      properties:
+        provider:
+          type: string
+          enum: [x]
+        authorizationCode:
+          type: string
+        redirectUri:
+          type: string
+        codeVerifier:
+          type: string
+    PublicApiCreateUserWithOAuthMicrosoftRequest:
+      type: object
+      required:
+        - provider
+        - authorizationCode
+        - redirectUri
+      properties:
+        provider:
+          type: string
+          enum: [microsoft]
+        authorizationCode:
+          type: string
+        redirectUri:
+          type: string
+        codeVerifier:
+          type: string
+    PublicApiCreateUserWithOAuthRequest:
+      oneOf:
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthGoogleRequest'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthAppleRequest'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthFacebookRequest'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthXOAuth1Request'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthXOAuth2Request'
+        - $ref: '#/components/schemas/PublicApiCreateUserWithOAuthMicrosoftRequest'
+    PublicApiCreateUserWithOAuthResponse:
+      type: object
+      required:
+        - user
+        - sessionId
+        - message
+      properties:
+        user:
+          $ref: '#/components/schemas/PublicApiUser'
+        sessionId:
+          type: string
+        message:
+          type: string
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: number
+        accessTokenExpiresAt:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+        csrfToken:
+          type: string
+        seatWarning:
+          type: string
+    PublicApiXRequestTokenResponse:
+      type: object
+      required:
+        - oauthToken
+        - oauthTokenSecret
+        - authUrl
+      properties:
+        oauthToken:
+          type: string
+        oauthTokenSecret:
+          type: string
+        authUrl:
+          type: string
+    PublicApiCompanyRole:
+      type: object
+      properties:
+        companyId:
+          type: string
+        organizationId:
+          type: string
+        teamId:
+          type: string
+        role:
+          type: string
+          nullable: true
+          enum:
+            - admin
+            - owner
+            - member
+            - team_admin
+            - team_member
+        companyName:
+          type: string
+        organizationName:
+          type: string
+        teamName:
+          type: string
+    PublicApiSpoofActor:
+      type: object
+      required:
+        - email
+      properties:
+        userId:
+          type: string
+        email:
+          type: string
+    PublicApiSpoofSubject:
+      type: object
+      required:
+        - email
+      properties:
+        userId:
+          type: string
+        email:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        picture:
+          type: string
+    PublicApiSpoofTokenRequest:
+      type: object
+      required:
+        - targetEmail
+      properties:
+        targetEmail:
+          type: string
+    PublicApiSpoofTokenResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+        spoofToken:
+          type: string
+        expiresAt:
+          type: string
+          nullable: true
+        active:
+          type: boolean
+        actor:
+          $ref: '#/components/schemas/PublicApiSpoofActor'
+        subject:
+          $ref: '#/components/schemas/PublicApiSpoofSubject'
+        error:
+          type: string
+        message:
+          type: string
+    PublicApiCompanyRolesResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicApiCompanyRole'

@@ -133,6 +133,11 @@ const normalizeManagedWorkspaces = value =>
     ? value.map(normalizeManagedWorkspaceEntry).filter(Boolean)
     : [];
 
+const normalizeAllowedEmailPatterns = value =>
+  Array.isArray(value)
+    ? value.map(entry => normalizeOptionalString(entry).toLowerCase()).filter(Boolean)
+    : [];
+
 const normalizeRemoteAccessEntry = (entry, fallback) => {
   if (!entry || typeof entry !== 'object') {
     return null;
@@ -170,8 +175,55 @@ const normalizeRemoteAccessEntry = (entry, fallback) => {
       normalizeOptionalString(record.registeredByEmail).toLowerCase() || ownerEmail,
     registeredByRole:
       normalizeOptionalString(record.registeredByRole) || 'aglit_employee',
+    remoteAccessAllowedEmailPatterns: normalizeAllowedEmailPatterns(
+      fallback.remoteAccessAllowedEmailPatterns
+    ),
     managedWorkspaces: normalizeManagedWorkspaces(fallback.managedWorkspaces),
   };
+};
+
+const dedupeRemoteAccessEntries = entries => {
+  const seen = new Set();
+  const results = [];
+  for (const entry of entries) {
+    if (!entry) {
+      continue;
+    }
+    const key = [
+      normalizeOptionalString(entry.deviceId),
+      normalizeOptionalString(entry.scopeType),
+      normalizeOptionalString(entry.scopeId),
+      normalizeOptionalString(entry.ownerUserId),
+    ].join('::');
+    if (!key || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    results.push(entry);
+  }
+  return results;
+};
+
+const expandManagedWorkspaceCompanyScopes = entry => {
+  if (!entry || entry.scopeType !== 'company') {
+    return entry ? [entry] : [];
+  }
+
+  const results = [entry];
+  const managedWorkspaces = Array.isArray(entry.managedWorkspaces) ? entry.managedWorkspaces : [];
+  for (const workspace of managedWorkspaces) {
+    const companyId = normalizeOptionalString(workspace?.companyId).toLowerCase();
+    if (!companyId || companyId === entry.scopeId) {
+      continue;
+    }
+    results.push({
+      ...entry,
+      scopeType: 'company',
+      scopeId: companyId,
+      companyId,
+    });
+  }
+  return dedupeRemoteAccessEntries(results);
 };
 
 const collectRegistryRemoteAccessEntries = registry => {
@@ -186,31 +238,35 @@ const collectRegistryRemoteAccessEntries = registry => {
       deviceId: normalizeOptionalString(hostRecord.deviceId),
       deviceName: normalizeOptionalString(hostRecord.deviceName),
       platform: hostPlatform,
+      remoteAccessAllowedEmailPatterns: hostRecord.desktopRollout?.remoteAccessAllowedEmailPatterns,
       managedWorkspaces: hostRecord.desktopRollout?.workspaces,
     });
     if (hostRemoteAccess) {
-      results.push(hostRemoteAccess);
+      results.push(...expandManagedWorkspaceCompanyScopes(hostRemoteAccess));
     }
-    const vms = Array.isArray(hostRecord.vms) ? hostRecord.vms : [];
-    for (const vm of vms) {
-      if (!vm || typeof vm !== 'object') {
+    const devices = Array.isArray(hostRecord.devices) ? hostRecord.devices : [];
+    for (const device of devices) {
+      if (!device || typeof device !== 'object') {
         continue;
       }
-      const vmRecord = vm;
-      const vmPlatform = normalizeOptionalString(vmRecord.platform) || hostPlatform;
-      const vmRemoteAccess = normalizeRemoteAccessEntry(vmRecord.remoteAccess, {
-        deviceId: vmRecord.deviceId,
-        deviceName: vmRecord.deviceName,
-        platform: vmPlatform,
+      const deviceRecord = device;
+      const devicePlatform = normalizeOptionalString(deviceRecord.platform) || hostPlatform;
+      const deviceRemoteAccess = normalizeRemoteAccessEntry(deviceRecord.remoteAccess, {
+        deviceId: deviceRecord.deviceId,
+        deviceName: deviceRecord.deviceName,
+        platform: devicePlatform,
+        remoteAccessAllowedEmailPatterns:
+          deviceRecord.desktopRollout?.remoteAccessAllowedEmailPatterns ||
+          hostRecord.desktopRollout?.remoteAccessAllowedEmailPatterns,
         managedWorkspaces:
-          vmRecord.desktopRollout?.workspaces || hostRecord.desktopRollout?.workspaces,
+          deviceRecord.desktopRollout?.workspaces || hostRecord.desktopRollout?.workspaces,
       });
-      if (vmRemoteAccess) {
-        results.push(vmRemoteAccess);
+      if (deviceRemoteAccess) {
+        results.push(...expandManagedWorkspaceCompanyScopes(deviceRemoteAccess));
       }
     }
   }
-  return results;
+  return dedupeRemoteAccessEntries(results);
 };
 
 const findSourceDevice = (tunnelRecord, entry) => {
@@ -311,6 +367,9 @@ const buildScopedRemoteDeviceRecord = (entry, tunnelRecord) => {
     registeredByEmail: entry.registeredByEmail,
     registeredByRole: entry.registeredByRole,
     managedByRegistry: true,
+    ...(entry.remoteAccessAllowedEmailPatterns.length > 0
+      ? { remoteAccessAllowedEmailPatterns: entry.remoteAccessAllowedEmailPatterns }
+      : {}),
     ...(entry.managedWorkspaces.length > 0 ? { managedWorkspaces: entry.managedWorkspaces } : {}),
   };
 };
@@ -338,9 +397,11 @@ const main = () => {
     return;
   }
 
+  const desiredKeys = new Set();
   const desiredKeysByScopePrefix = new Map();
   for (const entry of entries) {
     const { key, scopePrefix } = syncEntry(entry);
+    desiredKeys.add(key);
     const keys = desiredKeysByScopePrefix.get(scopePrefix) ?? new Set();
     keys.add(key);
     desiredKeysByScopePrefix.set(scopePrefix, keys);
@@ -353,6 +414,27 @@ const main = () => {
       if (!keyName || desiredKeys.has(keyName)) {
         continue;
       }
+      kvDelete('SCOPED_REMOTE_DEVICES', keyName);
+    }
+  }
+
+  const existingManagedScopedKeys = kvList('SCOPED_REMOTE_DEVICES', 'workspace-device:scope:');
+  for (const record of existingManagedScopedKeys) {
+    const keyName = normalizeOptionalString(record?.name);
+    if (!keyName || desiredKeys.has(keyName)) {
+      continue;
+    }
+    const raw = kvGet('SCOPED_REMOTE_DEVICES', keyName);
+    if (!raw) {
+      continue;
+    }
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (parsed && parsed.managedByRegistry === true) {
       kvDelete('SCOPED_REMOTE_DEVICES', keyName);
     }
   }

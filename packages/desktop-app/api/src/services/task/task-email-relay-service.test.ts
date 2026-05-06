@@ -1,20 +1,20 @@
 /// <reference types="jest" />
 
 import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import * as os from 'os';
+import * as path from 'path';
 import { container } from 'tsyringe';
 
 (globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
 (globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
 (globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
 
-import { TaskEmailRelayService, matchesInboundEmailTrigger } from './task-email-relay-service';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
-import { PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } from '../remote/remote-access-service';
 import * as ManagedAglitPointerService from '../package/managed-aglit-pointer-service';
+import { PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } from '../remote/remote-access-service';
+import { TaskEmailRelayService, matchesInboundEmailTrigger } from './task-email-relay-service';
 
 function decodeBase64Url(value: string): string {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
@@ -218,7 +218,7 @@ describe('TaskEmailRelayService', () => {
       {
         agentName: 'Agle',
         examplePhrases: ['Pull the latest dashboard numbers'],
-        workspaceLink: 'https://openai.aglit.ai/workspaces/aglref_openai?workspaceId=aglref_openai',
+        workspaceLink: 'https://openai.aglit.ai/workspaces/openai?workspaceId=openai',
         auditLink: {
           url: 'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1',
           expiresAt: '2026-04-27T00:00:00.000Z',
@@ -250,9 +250,7 @@ describe('TaskEmailRelayService', () => {
       'https://app.aglit.ai/agents/aglit-agle-agent/chats/session-1?audit=1'
     );
     expect(rawMime).toContain('View Workspace');
-    expect(rawMime).toContain(
-      'https://openai.aglit.ai/workspaces/aglref_openai?workspaceId=aglref_openai'
-    );
+    expect(rawMime).toContain('https://openai.aglit.ai/workspaces/openai?workspaceId=openai');
     expect(rawMime).toContain(
       'mailto:ops@example.com?subject=Need+approval&body=Pull+the+latest+dashboard+numbers'
     );
@@ -1497,9 +1495,7 @@ describe('TaskEmailRelayService', () => {
     expect(rawMime).toContain('https://app.aglit.ai/logo-icon.png');
     expect(rawMime).toContain('alt="Lucas"');
     expect((rawMime.match(/class="email-card"/g) ?? []).length).toBe(2);
-    expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(
-      rawMime.indexOf('Audit')
-    );
+    expect(rawMime.indexOf('Try asking next')).toBeGreaterThan(rawMime.indexOf('Audit'));
   });
 
   it('creates one-time email login links for audit access', async () => {
@@ -1631,7 +1627,7 @@ describe('TaskEmailRelayService', () => {
         {
           id: 'agent-audit-workspace',
           source: {
-            workspaceId: 'aglref_workspace_cartesia',
+            workspaceId: 'workspace_cartesia',
             slug: 'cartesia-aglit',
             companyId: 'cartesia.ai',
           },
@@ -1663,7 +1659,7 @@ describe('TaskEmailRelayService', () => {
     );
     expect(auditLink).not.toBeNull();
     expect(auditLink?.url).toContain(
-      'https://cartesia.aglit.ai/remote-access/workspaces?workspaceId=aglref_workspace_cartesia'
+      'https://cartesia.aglit.ai/remote-access/workspaces?workspaceId=workspace_cartesia'
     );
     expect(auditLink?.url).toContain('sessionId=session-audit-workspace-1');
     expect(auditLink?.url).toContain('audit=1');
@@ -1695,7 +1691,7 @@ describe('TaskEmailRelayService', () => {
         {
           id: 'aglit-agle-agent',
           source: {
-            workspaceId: 'aglref_workspace_aglit',
+            workspaceId: 'workspace_aglit',
             slug: 'aglit-workspace',
             companyId: 'aglit.ai',
           },
@@ -1724,7 +1720,7 @@ describe('TaskEmailRelayService', () => {
     const auditLink = await service.createAuditLink('aglit-agle-agent', 'session-audit-aglit-1');
     expect(auditLink).not.toBeNull();
     expect(auditLink?.url).toContain(
-      'https://aglit.aglit.ai/workspaces/aglref_workspace_aglit?workspaceId=aglref_workspace_aglit'
+      'https://aglit.aglit.ai/workspaces/workspace_aglit?workspaceId=workspace_aglit'
     );
     expect(auditLink?.url).toContain('sessionId=session-audit-aglit-1');
     expect(auditLink?.url).toContain('audit=1');

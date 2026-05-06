@@ -1076,14 +1076,14 @@ class VoiceWebSocketService {
 
     // Check for E2E encryption flag in query params (passed by client)
     const url = new URL(req.url || '', `http://${req.headers.host}`);
-    const remoteSessionKey = url.searchParams.get('remoteSession');
+    const remoteSessionKey = url.searchParams.get('session');
     const clientInstanceKey = url.searchParams.get('clientInstanceId');
     const connectionKey = remoteSessionKey || clientInstanceKey || 'local';
     const e2eEnabled = url.searchParams.get('e2e') === '1';
 
     // Detect if this is a remote session (requires E2E encryption)
     const isRemoteSession =
-      url.pathname.startsWith('/remote-access/') || url.searchParams.has('remoteSession');
+      url.pathname.startsWith('/remote-access/') || url.searchParams.has('session');
 
     // Check if encryption key was attached by remote-access-server or proxy headers
     const headerKey = req.headers['x-aglit-voice-e2e-key'];

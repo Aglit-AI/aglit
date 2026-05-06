@@ -8,10 +8,10 @@ import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
-  remoteChatSecurity,
+  remoteAccessSecurity,
 } from './middleware/remote-api-access-security-middleware.js';
 import { createSubdomainResolver } from './middleware/subdomain-resolver-middleware.js';
-import { createRemoteAccessChatRouters } from './routers/remote-access-scoped-chat-router.js';
+import { createRemoteAccessRouter } from './routers/remote-access-router.js';
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { FileStorageManager } from './services/core/file-storage-manager.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
@@ -344,7 +344,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   }
 
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
-    createRemoteAccessChatRouters();
+    createRemoteAccessRouter();
   const serveRemoteChatPage = (req: any, res: any, next: NextFunction) => {
     const originalUrl = req.url;
     const originalBaseUrl = req.baseUrl;
@@ -364,8 +364,8 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.use(REMOTE_ACCESS_API_PREFIX, workspaceRuntimeApiRouter);
   app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
   app.use('/devices', workspaceChatStaticRouter);
-  app.get('/chats', remoteChatSecurity, serveRemoteChatPage);
-  app.get('/chats/:sessionId', remoteChatSecurity, serveRemoteChatPage);
+  app.get('/chats', remoteAccessSecurity, serveRemoteChatPage);
+  app.get('/chats/:sessionId', remoteAccessSecurity, serveRemoteChatPage);
 
   const proxyApprovalRoute = (mountPath: string) => {
     app.post(`${mountPath}/tools/approval/:toolExecutionId/approve`, async (req, res) => {
@@ -558,7 +558,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     });
   };
 
-  registerAgentMetadataRoute(`${REMOTE_ACCESS_API_PREFIX}/agents/:agentId`, remoteChatSecurity);
+  registerAgentMetadataRoute(`${REMOTE_ACCESS_API_PREFIX}/agents/:agentId`, remoteAccessSecurity);
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', server: 'remote-chat', timestamp: new Date().toISOString() });

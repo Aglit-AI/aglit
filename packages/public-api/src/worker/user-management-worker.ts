@@ -8,11 +8,6 @@
 import {
   CreateUserWithOAuthRequest,
   CreateUserWithOAuthResponse,
-  type PhysicalDeviceWorkspaceRoutingTarget,
-  type WorkspaceGuestImage,
-  type WorkspaceHostRegistration,
-  type WorkspaceRecord,
-  type WorkspaceResourceSpec,
   EnterpriseSeatRecord,
   PublishableAgentInfo,
   PushNotificationPayload,
@@ -22,15 +17,30 @@ import {
   User,
   validateAgentInfo,
   validateToolName,
+  type PhysicalDeviceWorkspaceRoutingTarget,
+  type WorkspaceGuestImage,
+  type WorkspaceHostRegistration,
+  type WorkspaceRecord,
+  type WorkspaceResourceSpec,
 } from '@aglit-ai/types';
 import { unzipSync, zipSync } from 'fflate';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { SubscriptionService } from '../core/services/subscription-service';
-import { UserInformationService } from '../core/services/user-information-service';
+import type { DatadogLogsEnv } from '../core/datadog-logs';
+import { sendDatadogLogs } from '../core/datadog-logs';
+import type { DatadogMetricInput, DatadogMetricsEnv } from '../core/datadog-metrics';
+import { sendDatadogMetrics } from '../core/datadog-metrics';
+import {
+  redactDatadogAttributes,
+  redactDatadogTag,
+  redactDatadogText,
+} from '../core/datadog-redaction';
+import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import { FetchWorkspaceHostAgentClient } from '../core/services/host-agent-client';
 import { KvWorkspaceOrchestratorStore } from '../core/services/kv-workspace-orchestrator-store';
+import { SubscriptionService } from '../core/services/subscription-service';
+import { UserInformationService } from '../core/services/user-information-service';
 import { WorkspaceHostRegistryService } from '../core/services/workspace-host-registry-service';
 import { WorkspaceOrchestratorService } from '../core/services/workspace-orchestrator-service';
 import { AuthorizationService } from '../services/authorization-service';
@@ -43,28 +53,20 @@ import {
   normalizeCompanyDomain,
   normalizeCompanyScopeDescriptor,
   resolveApprovalRoleForScope,
-  resolveRequiredApprovalRole,
   resolveRequiredAglitAdminRole,
+  resolveRequiredApprovalRole,
   type AuthenticatedScopeUser,
   type MemberRole,
   type ScopeMembershipRecord,
 } from '../services/company-scope-access-service';
-import type { DatadogMetricInput, DatadogMetricsEnv } from '../core/datadog-metrics';
-import { sendDatadogMetrics } from '../core/datadog-metrics';
-import type { DatadogLogsEnv } from '../core/datadog-logs';
-import { sendDatadogLogs } from '../core/datadog-logs';
-import {
-  redactDatadogAttributes,
-  redactDatadogTag,
-  redactDatadogText,
-} from '../core/datadog-redaction';
-import { infoLog, initializeInfoLogging } from '../core/info-logging';
+import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
+import managedDeviceRegistryRaw from './managed-device-registry.json';
 import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
-import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
-import managedDeviceRegistryRaw from './managed-device-registry.json';
+import type { PushNotificationManagementWorkerDependencies } from './push-notification-management-worker';
+import type { RemoteComputerWorkerDependencies } from './remote-computer-worker';
 import {
   type AgentEmailBox,
   type DeviceRegistration,
@@ -76,8 +78,6 @@ import {
   type RemoteComputerContext,
   type UserTunnelRecord,
 } from './remote-computer-worker-types';
-import type { RemoteComputerWorkerDependencies } from './remote-computer-worker';
-import type { PushNotificationManagementWorkerDependencies } from './push-notification-management-worker';
 import type { WorkspaceManagementWorkerDependencies } from './workspace-management-worker';
 
 // Import Cloudflare Workers types
@@ -476,7 +476,7 @@ const normalizeHardcodedCompanyVmDeviceId = (deviceId: string): string => {
 const isHardcodedCompanyVmDeviceId = (deviceId: string): boolean => {
   const normalizedDeviceId = normalizeHardcodedCompanyVmDeviceId(deviceId);
   return MANAGED_DEVICE_REGISTRY.some(host =>
-    host.vms.some(vm => vm.deviceId === normalizedDeviceId)
+    host.devices.some(device => device.deviceId === normalizedDeviceId)
   );
 };
 
@@ -567,7 +567,7 @@ type ScopedRemoteDeviceListRow = {
   registeredByRole?: MemberRole | 'aglit_employee';
 };
 
-type ManagedVmRegistryEntry = {
+type ManagedDeviceRegistryEntry = {
   deviceId: string;
   deviceName: string;
   platform: 'mac' | 'win' | 'linux';
@@ -579,7 +579,7 @@ type ManagedHostRegistryEntry = {
   platform: 'mac' | 'win' | 'linux';
   user: string;
   endpoint: string;
-  vms: ManagedVmRegistryEntry[];
+  devices: ManagedDeviceRegistryEntry[];
 };
 
 const normalizeManagedDeviceRegistry = (value: unknown): ManagedHostRegistryEntry[] => {
@@ -611,40 +611,41 @@ const normalizeManagedDeviceRegistry = (value: unknown): ManagedHostRegistryEntr
         typeof record.endpoint === 'string' && record.endpoint.trim().length > 0
           ? record.endpoint.trim()
           : '';
-      const vms = Array.isArray(record.vms)
-        ? record.vms
-            .map(vm => {
-              if (!vm || typeof vm !== 'object') {
+      const devices = Array.isArray(record.devices)
+        ? record.devices
+            .map(device => {
+              if (!device || typeof device !== 'object') {
                 return null;
               }
-              const vmRecord = vm as Record<string, unknown>;
+              const deviceRecord = device as Record<string, unknown>;
               const deviceId =
-                typeof vmRecord.deviceId === 'string' && vmRecord.deviceId.trim().length > 0
-                  ? vmRecord.deviceId.trim()
+                typeof deviceRecord.deviceId === 'string' && deviceRecord.deviceId.trim().length > 0
+                  ? deviceRecord.deviceId.trim()
                   : '';
-              const vmDeviceName =
-                typeof vmRecord.deviceName === 'string' && vmRecord.deviceName.trim().length > 0
-                  ? vmRecord.deviceName.trim()
+              const registryDeviceName =
+                typeof deviceRecord.deviceName === 'string' &&
+                deviceRecord.deviceName.trim().length > 0
+                  ? deviceRecord.deviceName.trim()
                   : '';
-              const vmPlatform =
-                vmRecord.platform === 'mac' ||
-                vmRecord.platform === 'win' ||
-                vmRecord.platform === 'linux'
-                  ? vmRecord.platform
+              const devicePlatform =
+                deviceRecord.platform === 'mac' ||
+                deviceRecord.platform === 'win' ||
+                deviceRecord.platform === 'linux'
+                  ? deviceRecord.platform
                   : null;
-              if (!deviceId || !vmDeviceName || !vmPlatform) {
+              if (!deviceId || !registryDeviceName || !devicePlatform) {
                 return null;
               }
               return {
                 deviceId,
-                deviceName: vmDeviceName,
-                platform: vmPlatform,
-              } satisfies ManagedVmRegistryEntry;
+                deviceName: registryDeviceName,
+                platform: devicePlatform,
+              } satisfies ManagedDeviceRegistryEntry;
             })
-            .filter((vm): vm is ManagedVmRegistryEntry => !!vm)
+            .filter((device): device is ManagedDeviceRegistryEntry => !!device)
         : [];
 
-      if (!hostId || !deviceName || !platform || !user || !endpoint || vms.length === 0) {
+      if (!hostId || !deviceName || !platform || !user || !endpoint || devices.length === 0) {
         return null;
       }
 
@@ -654,7 +655,7 @@ const normalizeManagedDeviceRegistry = (value: unknown): ManagedHostRegistryEntr
         platform,
         user,
         endpoint,
-        vms,
+        devices,
       } satisfies ManagedHostRegistryEntry;
     })
     .filter((entry): entry is ManagedHostRegistryEntry => !!entry);
@@ -2039,7 +2040,7 @@ const forwardRemoteSessionHeaders = async (
     c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session') ?? null;
   let source = remoteSession ? 'header' : 'none';
 
-  // If not in header, check the cookie (consistent with remote-chat-proxy-worker)
+  // If not in header, check the cookie (consistent with remote-access-api-worker)
   if (!remoteSession) {
     const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
     if (cookieHeader) {
@@ -4312,7 +4313,7 @@ const sha256Hex = async (value: ArrayBuffer): Promise<string> => {
 
 const createAglitReferenceId = async (seed: string): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed));
-  return `aglref_${toHex(digest).slice(0, 12)}`;
+  return `${toHex(digest).slice(0, 12)}`;
 };
 
 const createAglitReferenceAuditEntry = (params: {

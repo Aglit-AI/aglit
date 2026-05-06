@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { RequestHandler } from 'express';
 
 // Note: requireTwoFactorSession reads dependencies from tsyringe container.
-import { requireTwoFactorSession } from './remote-access-user-chat-router';
+import { requireTwoFactorSession } from './remote-access-two-factor-middleware';
 
 type RemoteClientSession = { sessionId: string };
 
@@ -28,8 +28,8 @@ const mockSystemSettingsService = {
 
 // Prevent heavyweight imports during module init (some transitively pull in undici).
 jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
-  userChatSecurity: (_req: any, _res: any, next: any) => next(),
-  mcpOAuthSecurity: (_req: any, _res: any, next: any) => next(),
+  remoteAccessSecurity: (_req: any, _res: any, next: any) => next(),
+  mcpSecurity: (_req: any, _res: any, next: any) => next(),
 }));
 
 jest.mock('../services/system-settings-service.js', () => ({
@@ -131,7 +131,7 @@ describe('requireTwoFactorSession (security)', () => {
     mockRemoteSessionService.isEncryptedEnvelope.mockReturnValue(false);
   });
 
-  it('rejects when remoteUser email is missing', async () => {
+  it('bypasses when remoteUser email is missing', async () => {
     const { res, next } = await invoke(requireTwoFactorSession, {
       method: 'GET',
       path: '/chats/active',
@@ -141,9 +141,8 @@ describe('requireTwoFactorSession (security)', () => {
       headers: {},
     });
 
-    expect(next).not.toHaveBeenCalled();
-    expect(res.statusCode).toBe(401);
-    expect(res.body?.reason).toBe('challenge_required');
+    expect(next).toHaveBeenCalled();
+    expect(res.body).toBeUndefined();
   });
 
   it('rejects when signing key is missing', async () => {

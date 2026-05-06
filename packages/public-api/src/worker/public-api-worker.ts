@@ -28,7 +28,10 @@ import {
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace, R2Bucket } from '@cloudflare/workers-types';
-import { applyRemoteChatRoutes, type RemoteChatVariables } from './remote-chat-proxy-worker';
+import {
+  applyRemoteAccessApiRoutes,
+  type RemoteAccessApiVariables,
+} from './remote-access-api-worker';
 import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
@@ -62,7 +65,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 }
 
 // Create main Hono app
-const app = new Hono<{ Bindings: Env; Variables: RemoteChatVariables }>();
+const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>();
 const remoteComputerApp = createRemoteComputerWorker(createRemoteComputerWorkerDependencies());
 const pushNotificationManagementApp = createPushNotificationManagementWorker(
   createPushNotificationManagementWorkerDependencies()
@@ -189,7 +192,7 @@ app.use('*', async (c, next) => {
   // In local dev, wrangler rewrites URLs to match production routes, so we also
   // need to check for any hostname with /agents/* path (excludes /api/agents/*)
   const isStoreSubdomain = hostname === 'store.aglit.ai';
-  // Exclude /agents/*/chats* paths - those are Anywhere Access chat routes handled by remote chat proxy
+  // Exclude /agents/*/chats* paths - those are Anywhere Access routes handled by remote access API
   const isAgentsChatPath = /^\/agents\/[^/]+\/chats/.test(path);
   const isAgentsPath =
     path.startsWith('/agents/') && !path.startsWith('/api/') && !isAgentsChatPath;
@@ -371,7 +374,7 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#039;');
 }
 
-applyRemoteChatRoutes(app);
+applyRemoteAccessApiRoutes(app);
 
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
@@ -590,7 +593,6 @@ app.post('/auth/apple/callback', async c => {
 
 validatePublicApiRouteSpecCoverage({
   topLevelRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
-  topLevelExemptRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelExemptRouteKeys,
   serviceConfigs: [
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[0],

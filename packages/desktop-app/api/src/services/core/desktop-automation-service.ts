@@ -1574,27 +1574,27 @@ export class DesktopService {
         }
 
         // Stop any existing capture loop before starting a new one.
-        // For WebRTC, keep only the live-stream state entry and interactive mode.
-        // Running the legacy frame loop in parallel causes capture contention and
-        // undermines the low-latency path we actually want.
+        // Even for WebRTC we keep a low-rate frame loop alive as a recovery path:
+        // mobile/WebView viewers can negotiate signaling successfully but still fail
+        // to surface a usable remote video track. In that case, the stored frames
+        // are the only audit/debug surface left, so do not leave the stream with
+        // zero visual fallback.
         await this.stopDesktopCaptureForStream(key);
 
-        if (requestedTransport !== 'webrtc') {
-          void this.startDesktopStreamCaptureLoop({
-            agentId,
-            sessionId,
-            streamId,
-            streamType,
-            label,
-          });
-        }
+        void this.startDesktopStreamCaptureLoop({
+          agentId,
+          sessionId,
+          streamId,
+          streamType,
+          label,
+        });
 
         // Enable interactive mode for faster frame broadcasts
         this.liveStreamControllerService!.setInteractiveMode(agentId, sessionId, streamId, true);
 
         if (requestedTransport === 'webrtc') {
           console.log(
-            `✅ [DesktopService] Started interactive WebRTC transport for ${streamId} with capture loop`
+            `✅ [DesktopService] Started interactive WebRTC transport for ${streamId} with fallback capture loop`
           );
           return { success: true };
         }

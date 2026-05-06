@@ -1,0 +1,31 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "@aglit-ai/public-api-client",
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/public-api-client",
+        "commands": [
+          {
+            "command": "pnpm run build",
+            "forwardAllArgs": false
+          }
+        ]
+      },
+      "outputs": ["{projectRoot}/dist"]
+    },
+    "type-check": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/public-api-client",
+        "commands": [
+          {
+            "command": "pnpm run type-check",
+            "forwardAllArgs": false
+          }
+        ]
+      }
+    }
+  }
+}

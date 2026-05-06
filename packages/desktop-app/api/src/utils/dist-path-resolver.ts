@@ -9,7 +9,7 @@ import path from 'path';
  * TypeScript sources, the compiled dist directory, or a packaged Electron bundle. This helper
  * normalises that lookup so remote access routes can reliably serve the chat UI assets.
  */
-export function resolveDesktopDistDir(): string {
+export function resolveDesktopDistDir(htmlCandidates: string[] = ['index.html']): string {
   const seen = new Set<string>();
   const candidates: string[] = [];
 
@@ -73,12 +73,33 @@ export function resolveDesktopDistDir(): string {
 
   for (const candidate of candidates) {
     try {
-      if (fs.existsSync(path.join(candidate, 'index.html'))) {
-        if (process.env.AGLIT_DEBUG_DIST_RESOLVER === '1') {
-          console.log('🔍 [DistResolver] Using desktop dist directory:', candidate);
+      let matchedHtmlPath: string | null = null;
+      for (const htmlFile of htmlCandidates) {
+        const htmlPath = path.join(candidate, htmlFile);
+        if (!fs.existsSync(htmlPath)) {
+          continue;
         }
-        return candidate;
+        const stats = fs.statSync(htmlPath);
+        if (!stats.isFile() || stats.size === 0) {
+          if (process.env.AGLIT_DEBUG_DIST_RESOLVER === '1') {
+            console.warn('⚠️ [DistResolver] Skipping empty desktop HTML file:', htmlPath);
+          }
+          continue;
+        }
+        matchedHtmlPath = htmlPath;
+        break;
       }
+      if (!matchedHtmlPath) {
+        continue;
+      }
+      if (process.env.AGLIT_DEBUG_DIST_RESOLVER === '1') {
+        console.log('🔍 [DistResolver] Using desktop dist directory:', candidate, {
+          htmlPath: matchedHtmlPath,
+        });
+      }
+      if (!fs.existsSync(matchedHtmlPath)) {
+      }
+      return candidate;
     } catch (error) {
       console.warn('⚠️ [DistResolver] Failed to check candidate path:', candidate, error);
     }
@@ -94,4 +115,15 @@ export function resolveDesktopDistDir(): string {
 
 export function resolveDesktopIndexHtmlPath(): string {
   return path.join(resolveDesktopDistDir(), 'index.html');
+}
+
+export function resolveDesktopHtmlPath(htmlCandidates: string[] = ['index.html']): string {
+  const distDir = resolveDesktopDistDir(htmlCandidates);
+  for (const htmlFile of htmlCandidates) {
+    const htmlPath = path.join(distDir, htmlFile);
+    if (fs.existsSync(htmlPath)) {
+      return htmlPath;
+    }
+  }
+  return path.join(distDir, htmlCandidates[0] ?? 'index.html');
 }

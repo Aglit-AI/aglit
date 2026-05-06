@@ -114,6 +114,16 @@ const YELLOW = '\x1b[33m';
 const GREEN = '\x1b[32m';
 const CYAN = '\x1b[36m';
 
+function ensureOpenApiGeneratedTypesAreCurrent() {
+  console.log(
+    `${CYAN}[public-api] Syncing OpenAPI-generated types before worker dev startup...${RESET}`
+  );
+  execSync('pnpm --filter @aglit-ai/types run build', {
+    cwd: REPO_ROOT,
+    stdio: 'inherit',
+  });
+}
+
 function isPidAlive(pid) {
   const numericPid = Number.parseInt(String(pid), 10);
   if (!Number.isFinite(numericPid) || numericPid <= 0) {
@@ -262,6 +272,8 @@ function writePublicApiDevLock() {
     'utf-8'
   );
 }
+
+ensureOpenApiGeneratedTypesAreCurrent();
 
 function clearPublicApiDevLock() {
   const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);

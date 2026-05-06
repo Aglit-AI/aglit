@@ -10,6 +10,7 @@ import { Request, Response } from 'express';
 import * as path from 'path';
 import { inject, injectable } from 'tsyringe';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { ChatHistoryService } from '../services/chat/chat-history-service';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
@@ -22,6 +23,7 @@ import {
 } from '../utils/public-api-client';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
+import { normalizePreviewFramePathForRemote } from './remote-preview-frame-path';
 
 // Cache for validated access tokens to avoid repeated Google API calls
 // TTL: 60 seconds (tokens are validated once per minute max)
@@ -386,6 +388,157 @@ export class UserOAuthRouter {
 
     // Disable automatic periodic cleanup - only cleanup when refresh tokens are confirmed invalid
     // setInterval(() => this.cleanupExpiredSessions(), 2 * 60 * 60 * 1000);
+  }
+
+  private async getLocalDevRemoteDevice(): Promise<{
+    deviceId: string;
+    deviceName: string;
+    tunnelUrl: string;
+  } | null> {
+    try {
+      const { container } = await import('tsyringe');
+      const remoteAccessService = container.resolve<any>('RemoteAccessService');
+      const systemSettingsService = container.resolve<any>('SystemSettingsService');
+      const status = await remoteAccessService?.getUserRemoteAccessInfo?.();
+      const tunnelUrl = typeof status?.tunnelUrl === 'string' ? status.tunnelUrl.trim() : '';
+      if (!status?.enabled || !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(tunnelUrl)) {
+        return null;
+      }
+
+      const storedDeviceId =
+        (await systemSettingsService
+          ?.getSetting?.('remoteAccessDeviceId')
+          ?.then((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
+          ?.catch?.(() => '')) || '';
+      const storedDeviceName =
+        (await systemSettingsService
+          ?.getSetting?.('remoteAccessDeviceName')
+          ?.then((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
+          ?.catch?.(() => '')) || '';
+      const { getDeviceInfo } = await import('../services/remote/remote-access-service');
+      const detectedDeviceName = getDeviceInfo(storedDeviceName || null).deviceName;
+      if (!storedDeviceId) {
+        return null;
+      }
+
+      return {
+        deviceId: storedDeviceId,
+        deviceName: storedDeviceName || detectedDeviceName || 'This Mac',
+        tunnelUrl,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async requestAuthenticatedPublicApi(
+    route: string,
+    input: unknown,
+    options?: {
+      timeoutMs?: number;
+      authRequiredMessage?: string;
+    }
+  ): Promise<
+    { ok: true; status: number; payload: any } | { ok: false; status: number; payload: any }
+  > {
+    const session = await this.getCurrentActiveSession();
+    if (!session?.tokens?.accessToken) {
+      return {
+        ok: false,
+        status: 401,
+        payload: {
+          error: options?.authRequiredMessage ?? 'Authentication required',
+        },
+      };
+    }
+
+    const publicApiClient = createDesktopPublicApiClient() as unknown as {
+      request: (
+        path: string,
+        input: unknown,
+        requestOptions?: unknown
+      ) => Promise<globalThis.Response>;
+    };
+    const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
+    const response = await publicApiClient.request(route, input, {
+      headers: publicApiHeaders,
+      signal: AbortSignal.timeout(options?.timeoutMs ?? 10000),
+    });
+
+    const text = await response.text();
+    const payload = text.length > 0 ? JSON.parse(text) : {};
+    return response.ok
+      ? { ok: true, status: response.status, payload }
+      : { ok: false, status: response.status, payload };
+  }
+
+  private async buildLocalDevRemoteAgentsPayload(userEmail: string) {
+    const { container } = await import('tsyringe');
+    const agentManagementService = container.resolve<any>('AgentManagementService');
+    const agents = await agentManagementService.getAllAgents();
+    return {
+      success: true,
+      agents: agents.map((agent: any) => ({
+        id: agent.id,
+        name: agent.name,
+        shortDescription: agent.shortDescription,
+        description: agent.description,
+        picture: agent.picture,
+        tags: agent.tags,
+        examplePhrases: agent.examplePhrases,
+        version: agent.version,
+      })),
+      totalCount: agents.length,
+      userEmail,
+    };
+  }
+
+  private async buildLocalDevRemoteChatsPayload(
+    req: Request,
+    userEmail: string
+  ): Promise<Record<string, unknown>> {
+    const { container } = await import('tsyringe');
+    const sessionsService = container.resolve(ChatHistoryService);
+    const query = {
+      agentId: typeof req.query.agentId === 'string' ? req.query.agentId : undefined,
+      limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
+      sortBy: (req.query.sortBy as any) || 'lastActivity',
+      sortOrder: (req.query.sortOrder as any) || 'desc',
+      includeMessages: false,
+      includeToolExecutions: false,
+    };
+
+    const result = await sessionsService.getRecentConversations(query);
+    const conversations = (result.conversations || []).map((conversation: any) => {
+      const sessionContext =
+        typeof conversation.sessionContext === 'object' && conversation.sessionContext !== null
+          ? ({ ...(conversation.sessionContext as Record<string, unknown>) } as Record<
+              string,
+              unknown
+            >)
+          : undefined;
+      const rawRecentPreviewFramePath =
+        typeof sessionContext?.recentPreviewFramePath === 'string' &&
+        sessionContext.recentPreviewFramePath.trim().length > 0
+          ? sessionContext.recentPreviewFramePath.trim()
+          : undefined;
+      if (sessionContext && rawRecentPreviewFramePath) {
+        sessionContext.recentPreviewFramePath = normalizePreviewFramePathForRemote(
+          rawRecentPreviewFramePath,
+          String(conversation.agentId ?? ''),
+          String(conversation.id ?? '')
+        );
+      }
+      return sessionContext ? { ...conversation, sessionContext } : conversation;
+    });
+
+    return {
+      success: true,
+      conversations,
+      totalCount: result.totalCount,
+      lastScanTime: result.lastScanTime,
+      userEmail,
+    };
   }
 
   /**
@@ -1166,10 +1319,7 @@ export class UserOAuthRouter {
       }
 
       // Use Cloudflare worker first; if unreachable, fall back to local Google exchange.
-      const requestPayload: Extract<
-        PublicApiRouteInput<'/users/create-with-oauth'>,
-        { provider: 'google' }
-      > = {
+      const requestPayload = {
         provider: 'google',
         authorizationCode: code as string,
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
@@ -1181,7 +1331,7 @@ export class UserOAuthRouter {
       try {
         const workerResponse = await createDesktopPublicApiClient().request(
           '/users/create-with-oauth',
-          requestPayload,
+          requestPayload as PublicApiRouteInput<'/users/create-with-oauth'>,
           {
             signal: AbortSignal.timeout(10000),
           }
@@ -1326,10 +1476,7 @@ export class UserOAuthRouter {
         });
       }
 
-      const requestPayload: Extract<
-        PublicApiRouteInput<'/users/create-with-oauth'>,
-        { provider: 'facebook' }
-      > = {
+      const requestPayload = {
         provider: 'facebook',
         authorizationCode: code as string,
         redirectUri: UserOAuthRouter.FACEBOOK_REDIRECT_URI,
@@ -1337,7 +1484,7 @@ export class UserOAuthRouter {
 
       const workerResponse = await createDesktopPublicApiClient().request(
         '/users/create-with-oauth',
-        requestPayload
+        requestPayload as PublicApiRouteInput<'/users/create-with-oauth'>
       );
 
       if (!workerResponse.ok) {
@@ -2082,6 +2229,27 @@ export class UserOAuthRouter {
     }
   }
 
+  private async proxyAuthenticatedPublicApiRequest(
+    res: Response,
+    route: string,
+    input: unknown,
+    options?: {
+      timeoutMs?: number;
+      authRequiredMessage?: string;
+      failureMessage?: string;
+    }
+  ) {
+    try {
+      const response = await this.requestAuthenticatedPublicApi(route, input, options);
+      return res.status(response.status).json(response.payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: options?.failureMessage ?? 'Failed to proxy public API request',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
   private async proxyCompanyApi(
     req: Request,
     res: Response,
@@ -2187,24 +2355,101 @@ export class UserOAuthRouter {
 
   private async getRemoteDevices(_req: Request, res: Response) {
     try {
-      const session = await this.getCurrentActiveSession();
-      if (!session?.tokens?.accessToken) {
-        return res.status(401).json({ error: 'Authentication required' });
+      const response = await this.requestAuthenticatedPublicApi('/users/me/devices', {}, {});
+      const payload =
+        response.payload && typeof response.payload === 'object' ? response.payload : {};
+      const localDevDevice = await this.getLocalDevRemoteDevice();
+      const currentSession = await this.getCurrentActiveSession();
+      const currentUserEmail =
+        typeof currentSession?.user?.email === 'string'
+          ? currentSession.user.email.trim().toLowerCase()
+          : '';
+      const currentUserId =
+        typeof currentSession?.user?.id === 'string' ? currentSession.user.id.trim() : '';
+      const rawRegistrations = Array.isArray((payload as any).registrations)
+        ? [...(payload as any).registrations]
+        : [];
+      const ownedRegistrations = rawRegistrations.filter((registration: any) => {
+        if (registration?.registrationType !== 'personal') {
+          return false;
+        }
+
+        const ownerEmail =
+          typeof registration?.ownerEmail === 'string'
+            ? registration.ownerEmail.trim().toLowerCase()
+            : '';
+        const ownerUserId =
+          typeof registration?.ownerUserId === 'string' ? registration.ownerUserId.trim() : '';
+
+        if (currentUserEmail && ownerEmail === currentUserEmail) {
+          return true;
+        }
+
+        if (currentUserId && ownerUserId === currentUserId) {
+          return true;
+        }
+
+        return false;
+      });
+      const ownedDeviceIds = new Set(
+        ownedRegistrations
+          .map((registration: any) =>
+            typeof registration?.deviceId === 'string' ? registration.deviceId.trim() : ''
+          )
+          .filter(Boolean)
+      );
+      const devices = Array.isArray((payload as any).devices)
+        ? [...(payload as any).devices].filter(
+            (device: any) =>
+              typeof device?.deviceId === 'string' && ownedDeviceIds.has(device.deviceId.trim())
+          )
+        : [];
+      const registrations = [...ownedRegistrations];
+      if (!localDevDevice) {
+        return res.status(response.status).json({
+          ...(payload as object),
+          success: true,
+          devices,
+          registrations,
+          totalDevices: devices.length,
+          totalRegistrations: registrations.length,
+        });
       }
 
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
-      const response = await createDesktopPublicApiClient().request(
-        '/users/me/devices',
-        {},
-        {
-          headers: publicApiHeaders,
-          signal: AbortSignal.timeout(10000),
-        }
+      const hasDevice = devices.some(
+        (device: any) =>
+          typeof device?.deviceId === 'string' && device.deviceId === localDevDevice.deviceId
       );
+      if (!hasDevice) {
+        devices.unshift({
+          deviceId: localDevDevice.deviceId,
+          deviceName: localDevDevice.deviceName,
+          enabled: true,
+          shared: false,
+          lastSeen: new Date().toISOString(),
+          lastUpdated: new Date().toISOString(),
+        });
+        registrations.unshift({
+          registrationType: 'personal',
+          deviceId: localDevDevice.deviceId,
+          deviceName: localDevDevice.deviceName,
+          enabled: true,
+          shared: false,
+          lastSeen: new Date().toISOString(),
+          lastUpdated: new Date().toISOString(),
+          ownerEmail: currentSession?.user?.email ?? null,
+          ownerUserId: currentSession?.user?.id ?? null,
+        });
+      }
 
-      const text = await response.text();
-      const payload = text.length > 0 ? JSON.parse(text) : {};
-      return res.status(response.status).json(payload);
+      return res.status(response.status).json({
+        ...(payload as object),
+        success: true,
+        devices,
+        registrations,
+        totalDevices: devices.length,
+        totalRegistrations: registrations.length,
+      });
     } catch (error) {
       return res.status(500).json({
         error: 'Failed to load remote devices',
@@ -2214,36 +2459,175 @@ export class UserOAuthRouter {
   }
 
   private async registerRemoteDevice(req: Request, res: Response) {
-    try {
-      const session = await this.getCurrentActiveSession();
-      if (!session?.tokens?.accessToken) {
-        return res.status(401).json({ error: 'Authentication required' });
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/devices',
+      {
+        ...(req.body ?? {}),
+      },
+      {
+        failureMessage: 'Failed to register remote device',
       }
+    );
+  }
 
-      const publicApiClient = createDesktopPublicApiClient() as unknown as {
-        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
-      };
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
-      const response = await publicApiClient.request(
-        '/users/me/devices',
-        {
-          ...(req.body ?? {}),
-        },
-        {
-          headers: publicApiHeaders,
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-
-      const text = await response.text();
-      const payload = text.length > 0 ? JSON.parse(text) : {};
-      return res.status(response.status).json(payload);
-    } catch (error) {
-      return res.status(500).json({
-        error: 'Failed to register remote device',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
+  private async deleteRemoteDevice(req: Request, res: Response) {
+    const deviceId = typeof req.params.deviceId === 'string' ? req.params.deviceId.trim() : '';
+    if (!deviceId) {
+      return res.status(400).json({ error: 'deviceId is required' });
     }
+
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/devices/:deviceId',
+      { deviceId },
+      {
+        failureMessage: 'Failed to delete remote device',
+      }
+    );
+  }
+
+  private async getMyAgents(req: Request, res: Response) {
+    const remoteDeviceId =
+      typeof req.query.remoteDeviceId === 'string' ? req.query.remoteDeviceId : undefined;
+    const localDevDevice = await this.getLocalDevRemoteDevice();
+    if (remoteDeviceId && localDevDevice?.deviceId === remoteDeviceId) {
+      const session = await this.getCurrentActiveSession();
+      return res
+        .status(200)
+        .json(await this.buildLocalDevRemoteAgentsPayload(session?.user?.email ?? ''));
+    }
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/agents',
+      {
+        ...(remoteDeviceId ? { remoteDeviceId } : {}),
+      } satisfies PublicApiRouteInput<'/users/me/agents'>,
+      {
+        failureMessage: 'Failed to load agents',
+      }
+    );
+  }
+
+  private async getMyChats(req: Request, res: Response) {
+    const remoteDeviceId =
+      typeof req.query.remoteDeviceId === 'string' ? req.query.remoteDeviceId : undefined;
+    const localDevDevice = await this.getLocalDevRemoteDevice();
+    if (remoteDeviceId && localDevDevice?.deviceId === remoteDeviceId) {
+      const session = await this.getCurrentActiveSession();
+      return res
+        .status(200)
+        .json(await this.buildLocalDevRemoteChatsPayload(req, session?.user?.email ?? ''));
+    }
+    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const offsetRaw = typeof req.query.offset === 'string' ? Number(req.query.offset) : undefined;
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/chats',
+      {
+        ...(Number.isFinite(limitRaw) ? { limit: limitRaw } : {}),
+        ...(Number.isFinite(offsetRaw) ? { offset: offsetRaw } : {}),
+        ...(remoteDeviceId ? { remoteDeviceId } : {}),
+      } satisfies PublicApiRouteInput<'/users/me/chats'>,
+      {
+        failureMessage: 'Failed to load chats',
+      }
+    );
+  }
+
+  private async searchMyChats(req: Request, res: Response) {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!q) {
+      return res.status(400).json({ error: 'q is required' });
+    }
+
+    const remoteDeviceId =
+      typeof req.query.remoteDeviceId === 'string' ? req.query.remoteDeviceId : undefined;
+    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/chats/search',
+      {
+        q,
+        ...(Number.isFinite(limitRaw) ? { limit: limitRaw } : {}),
+        ...(remoteDeviceId ? { remoteDeviceId } : {}),
+      } satisfies PublicApiRouteInput<'/users/me/chats/search'>,
+      {
+        failureMessage: 'Failed to search chats',
+      }
+    );
+  }
+
+  private async getProviderSettings(_req: Request, res: Response) {
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/provider-settings',
+      {},
+      {
+        failureMessage: 'Failed to load provider settings',
+      }
+    );
+  }
+
+  private async updateProviderSettings(req: Request, res: Response) {
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/provider-settings',
+      {
+        ...(req.body ?? {}),
+      },
+      {
+        failureMessage: 'Failed to update provider settings',
+      }
+    );
+  }
+
+  private async getProviderModels(_req: Request, res: Response) {
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/provider-models',
+      {},
+      {
+        failureMessage: 'Failed to load provider models',
+      }
+    );
+  }
+
+  private async getComputerMetrics(_req: Request, res: Response) {
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/computer-metrics',
+      {},
+      {
+        failureMessage: 'Failed to load computer metrics',
+      }
+    );
+  }
+
+  private async createPushDiagnostic(req: Request, res: Response) {
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/push/diagnostic',
+      {
+        ...(req.body ?? {}),
+      },
+      {
+        failureMessage: 'Failed to write push diagnostic',
+      }
+    );
+  }
+
+  private async registerPushDevice(req: Request, res: Response) {
+    return this.proxyAuthenticatedPublicApiRequest(
+      res,
+      '/users/me/push/devices',
+      {
+        ...(req.body ?? {}),
+      },
+      {
+        failureMessage: 'Failed to register push device',
+      }
+    );
   }
 
   private async registerScopedRemoteDevice(req: Request, res: Response) {
@@ -3534,10 +3918,11 @@ export function createUserOAuthRouter(
   config?: BaseRouterConfig
 ) {
   const { storageManager } = deps;
+  const routePrefix = typeof config?.prefix === 'string' ? config.prefix : 'oauth';
 
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: 'oauth',
+    prefix: routePrefix,
     mode: 'both', // Support both REST (for callbacks) and IPC (for frontend calls)
   });
 
@@ -3643,6 +4028,13 @@ export function createUserOAuthRouter(
       },
     },
     {
+      path: '/users/me',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getCurrentUser'](req, res);
+      },
+    },
+    {
       path: '/logout',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
@@ -3671,7 +4063,21 @@ export function createUserOAuthRouter(
       },
     },
     {
+      path: '/companies/me/roles',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getCompanyRoles'](req, res);
+      },
+    },
+    {
       path: '/remote-devices',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getRemoteDevices'](req, res);
+      },
+    },
+    {
+      path: '/users/me/devices',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['getRemoteDevices'](req, res);
@@ -3682,6 +4088,83 @@ export function createUserOAuthRouter(
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['registerRemoteDevice'](req, res);
+      },
+    },
+    {
+      path: '/users/me/devices',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['registerRemoteDevice'](req, res);
+      },
+    },
+    {
+      path: '/users/me/devices/:deviceId',
+      method: 'DELETE',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['deleteRemoteDevice'](req, res);
+      },
+    },
+    {
+      path: '/users/me/agents',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getMyAgents'](req, res);
+      },
+    },
+    {
+      path: '/users/me/chats',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getMyChats'](req, res);
+      },
+    },
+    {
+      path: '/users/me/chats/search',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['searchMyChats'](req, res);
+      },
+    },
+    {
+      path: '/users/me/provider-settings',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getProviderSettings'](req, res);
+      },
+    },
+    {
+      path: '/users/me/provider-settings',
+      method: 'PUT',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['updateProviderSettings'](req, res);
+      },
+    },
+    {
+      path: '/users/me/provider-models',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getProviderModels'](req, res);
+      },
+    },
+    {
+      path: '/users/me/computer-metrics',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getComputerMetrics'](req, res);
+      },
+    },
+    {
+      path: '/users/me/push/diagnostic',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['createPushDiagnostic'](req, res);
+      },
+    },
+    {
+      path: '/users/me/push/devices',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['registerPushDevice'](req, res);
       },
     },
     {
@@ -3700,6 +4183,13 @@ export function createUserOAuthRouter(
     },
     {
       path: '/company/devices/scoped',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getScopedRemoteDevicesForScope'](req, res);
+      },
+    },
+    {
+      path: '/users/me/devices/scoped/scope',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['getScopedRemoteDevicesForScope'](req, res);

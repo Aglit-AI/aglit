@@ -1,12 +1,12 @@
-import { createHash, randomUUID } from 'crypto';
 import { execFileSync, spawnSync } from 'child_process';
+import { createHash, randomUUID } from 'crypto';
 import { promises as fs, type Dirent } from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 
+import { type AglitWidgetDataDocument, type AglitWidgetDefinition } from '@aglit-ai/types';
 import type { Request, Response } from 'express';
 import { container } from 'tsyringe';
-import { type AglitWidgetDataDocument, type AglitWidgetDefinition } from '@aglit-ai/types';
 
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -898,7 +898,7 @@ function resolvePinnedWorkspaceIdFromManifest(
     return undefined;
   }
 
-  return `aglref_${createHash('sha256')
+  return `${createHash('sha256')
     .update(
       `enterprise-workspace:${normalizedSlug.toLowerCase()}:${normalizedCompanyId.toLowerCase()}`
     )
@@ -2592,11 +2592,12 @@ function buildScopedReferenceArtifactEndpointCandidates(
   scopeId: string
 ): string[] {
   return [
-    createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/workspaces/:workspaceId/artifact', {
-      workspaceId,
-      scopeType,
-      scopeId,
-    }),
+    `${createDesktopPublicApiClient(baseUrl).resolveUrl(
+      '/users/me/workspaces/:workspaceId/artifact',
+      {
+        workspaceId,
+      }
+    )}?scopeType=${encodeURIComponent(scopeType)}&scopeId=${encodeURIComponent(scopeId)}`,
   ];
 }
 

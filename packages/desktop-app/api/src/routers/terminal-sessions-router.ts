@@ -4,6 +4,8 @@ import {
   TerminalService,
   TerminalSecurityOptions,
 } from '../services/core/terminal/terminal-automation-service';
+import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
+import { applyRemoteSseHeaders, writeRemoteSseData } from './remote-access-sse.js';
 
 export interface TerminalSessionsRouterDependencies {
   terminalService: TerminalService;
@@ -243,6 +245,7 @@ export function createTerminalSessionsRouter(
     const { windowId } = req.params;
     const conversationSessionId =
       typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined;
+    const remoteReq = req as RemoteAccessRequest;
 
     if (!windowId) {
       res.status(400).json({ error: 'windowId is required' });
@@ -258,18 +261,17 @@ export function createTerminalSessionsRouter(
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
+    applyRemoteSseHeaders(remoteReq, res);
     if (typeof res.flushHeaders === 'function') {
       res.flushHeaders();
     }
 
     // Send initial status
-    res.write(
-      `data: ${JSON.stringify({
-        type: 'status',
-        status: isLive ? 'live' : 'replay',
-        windowId,
-      })}\n\n`
-    );
+    writeRemoteSseData(remoteReq, res, {
+      type: 'status',
+      status: isLive ? 'live' : 'replay',
+      windowId,
+    });
 
     let unsubscribe: (() => void) | null = null;
     let closed = false;
@@ -298,13 +300,11 @@ export function createTerminalSessionsRouter(
         }
 
         try {
-          res.write(
-            `data: ${JSON.stringify({
-              type: 'output',
-              content: payload.rawChunk ?? payload.chunk,
-              sequence: payload.sequence,
-            })}\n\n`
-          );
+          writeRemoteSseData(remoteReq, res, {
+            type: 'output',
+            content: payload.rawChunk ?? payload.chunk,
+            sequence: payload.sequence,
+          });
         } catch (error) {
           console.warn('[TerminalSessionsRouter] Failed to write SSE chunk:', error);
           cleanup();
@@ -318,12 +318,10 @@ export function createTerminalSessionsRouter(
       // Give time for the async history load to complete
       setTimeout(() => {
         if (!closed && !res.writableEnded) {
-          res.write(
-            `data: ${JSON.stringify({
-              type: 'ended',
-              reason: 'session_inactive',
-            })}\n\n`
-          );
+          writeRemoteSseData(remoteReq, res, {
+            type: 'ended',
+            reason: 'session_inactive',
+          });
           res.end();
           cleanup();
         }

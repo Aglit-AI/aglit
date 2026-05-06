@@ -58,10 +58,9 @@ describe('getResolvedAgentId', () => {
 
     const req = {
       resolvedAgent: undefined,
-      originalUrl:
-        '/remote-access/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      originalUrl: '/remote-access/api/chats/auth?workspaceId=workspace123&deviceId=device123',
       query: {
-        workspaceId: 'aglref_workspace123',
+        workspaceId: 'workspace123',
       },
       get: (header: string) => {
         const normalized = header.toLowerCase();
@@ -85,10 +84,9 @@ describe('getResolvedAgentId', () => {
 
     const req = {
       resolvedAgent: undefined,
-      originalUrl:
-        '/remote-access/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      originalUrl: '/remote-access/api/chats/auth?workspaceId=workspace123&deviceId=device123',
       query: {
-        workspaceId: 'aglref_workspace123',
+        workspaceId: 'workspace123',
       },
       get: (header: string) => {
         const normalized = header.toLowerCase();
@@ -108,10 +106,9 @@ describe('getResolvedAgentId', () => {
 
     const req = {
       resolvedAgent: undefined,
-      originalUrl:
-        '/remote-access/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      originalUrl: '/remote-access/api/chats/auth?workspaceId=workspace123&deviceId=device123',
       query: {
-        workspaceId: 'aglref_workspace123',
+        workspaceId: 'workspace123',
       },
       get: (header: string) => {
         const normalized = header.toLowerCase();
@@ -146,10 +143,9 @@ describe('createSubdomainResolver', () => {
     const req = {
       method: 'GET',
       path: '/remote-access/api/chats/auth',
-      originalUrl:
-        '/remote-access/api/chats/auth?workspaceId=aglref_workspace123&deviceId=device123',
+      originalUrl: '/remote-access/api/chats/auth?workspaceId=workspace123&deviceId=device123',
       query: {
-        workspaceId: 'aglref_workspace123',
+        workspaceId: 'workspace123',
       },
       headers: {},
       get: (header: string) => {

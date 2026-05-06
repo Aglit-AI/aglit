@@ -3,6 +3,12 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import {
+  PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
+  PUBLIC_API_REMOTE_AUTH_SESSION_HEADER,
+  PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
+  PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER,
+} from '@aglit-ai/public-api-client';
 import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, REMOTE_ACCESS_ERRORS } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
@@ -12,10 +18,6 @@ import {
   BUILTIN_COMPANY_ALLOWLIST,
   type BuiltinCompanyAllowlistEntry,
 } from './builtin-company-allowlist';
-import {
-  requestEmailLoginChallengeCode,
-  verifyEmailLoginChallengeCode,
-} from './email-login-shared';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 
 type HonoRequestContext = Context;
@@ -46,6 +48,8 @@ type DeviceRegistration = {
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const REMOTE_WORKSPACE_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
+const DEFAULT_REMOTE_AGENT_ID = 'root-agent';
+const WORKSPACE_AGENT_ID_OMIT_SENTINEL = '__omit_workspace_agent__';
 
 /**
  * User tunnel registration from KV.
@@ -310,7 +314,7 @@ type Variables = {
   authService: AuthorizationService;
   userService: UserInformationService;
 };
-export type RemoteChatVariables = Variables;
+export type RemoteAccessApiVariables = Variables;
 
 type CompanyMembershipScopeRecord = {
   userId: string;
@@ -338,6 +342,7 @@ type ScopedRemoteDeviceRecord = {
   companyId?: string;
   organizationId?: string;
   teamId?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
   managedWorkspaces?: Array<{
     slug?: string;
     workspaceId?: string;
@@ -1377,17 +1382,15 @@ export const buildWorkspaceBootstrapAuthFallback = (params: {
   const allowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
     params.remoteAccessAllowedEmailPatterns
   );
-  const workspacePrefersEmail = allowedEmailPatterns.length > 0;
   const emailAuthenticated = isAllowedEmailForPatterns(signedInEmail, allowedEmailPatterns);
-  const authenticated = workspacePrefersEmail
-    ? (params.allowSignedInUserBypass && params.hasSignedInUser) || emailAuthenticated
-    : true;
+  const authenticated =
+    (params.allowSignedInUserBypass && params.hasSignedInUser) || emailAuthenticated;
 
   return {
     authenticated,
-    requiresApiKey: !authenticated && !workspacePrefersEmail,
-    requiresEmail: workspacePrefersEmail && !authenticated,
-    authMode: workspacePrefersEmail ? 'email' : signedInEmail ? 'user' : 'api_key',
+    requiresApiKey: false,
+    requiresEmail: !authenticated,
+    authMode: signedInEmail ? 'user' : 'email',
     allowedEmailPatterns,
     authenticatedEmail: emailAuthenticated ? signedInEmail : null,
   };
@@ -1585,8 +1588,10 @@ const resolveManagedWorkspaceAccessPatch = (
     return null;
   }
 
-  const remoteAccessAllowedEmailPatterns = Array.isArray(match.remoteAccessAllowedEmailPatterns)
-    ? normalizeRemoteAccessAllowedEmailPatterns(match.remoteAccessAllowedEmailPatterns)
+  const remoteAccessAllowedEmailPatterns = Array.isArray(
+    scopedDeviceRecord.remoteAccessAllowedEmailPatterns
+  )
+    ? normalizeRemoteAccessAllowedEmailPatterns(scopedDeviceRecord.remoteAccessAllowedEmailPatterns)
     : null;
 
   return {
@@ -1605,7 +1610,7 @@ const resolveManagedWorkspaceAccessPatch = (
       : {}),
     ...(remoteAccessAllowedEmailPatterns
       ? { remoteAccessAllowedEmailPatterns }
-      : Array.isArray(match.remoteAccessAllowedEmailPatterns)
+      : Array.isArray(scopedDeviceRecord.remoteAccessAllowedEmailPatterns)
         ? { remoteAccessAllowedEmailPatterns: [] }
         : {}),
   };
@@ -1715,7 +1720,7 @@ const buildWorkspaceBootstrapHeaders = (request: Request): Headers => {
   }
   const spoofTargetEmail = request.headers.get('x-aglit-user-email')?.trim();
   if (spoofTargetEmail) {
-    headers.set('x-aglit-user-email', spoofTargetEmail);
+    headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, spoofTargetEmail);
   }
   return headers;
 };
@@ -1784,16 +1789,16 @@ const SAFE_COOKIE_NAMES = new Set([
   'aglit_access_token',
   'aglit_refresh_token',
   'aglit_access_token_expires_at',
-  'aglit_public_chat_session',
+  PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
   'aglit_remote_session', // 2FA session token for Anywhere Access
   'CF_Authorization',
 ]);
 const REMOTE_SESSION_COOKIE_NAMES = new Set([
-  'aglit_public_chat_session',
+  PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE,
   'aglit_remote_session',
   'aglit_remote_session_token',
 ]);
-const PUBLIC_CHAT_SESSION_COOKIE_NAMES = new Set(['aglit_public_chat_session']);
+const PUBLIC_CHAT_SESSION_COOKIE_NAMES = new Set([PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE]);
 const REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY';
 const REMOTE_WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const REMOTE_WORKER_IDENTITY_VERSION = 'v1';
@@ -2377,10 +2382,7 @@ const filterSafeCookies = (cookieHeader: string | null | undefined): string | nu
 };
 
 const readPublicChatSessionIdFromRequest = (request: Request): string | null => {
-  const headerSession =
-    request.headers.get('x-aglit-public-chat-session')?.trim() ||
-    request.headers.get('X-Aglit-Public-Chat-Session')?.trim() ||
-    null;
+  const headerSession = request.headers.get(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER)?.trim() || null;
   if (headerSession) {
     return headerSession;
   }
@@ -2388,9 +2390,7 @@ const readPublicChatSessionIdFromRequest = (request: Request): string | null => 
   try {
     const url = new URL(request.url);
     const querySession =
-      url.searchParams.get('publicChatSessionId')?.trim() ||
-      url.searchParams.get('public_chat_session_id')?.trim() ||
-      null;
+      url.searchParams.get(PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM)?.trim() || null;
     if (querySession) {
       return querySession;
     }
@@ -2400,7 +2400,7 @@ const readPublicChatSessionIdFromRequest = (request: Request): string | null => 
 
   return parseCookieValue(
     request.headers.get('cookie') ?? request.headers.get('Cookie'),
-    'aglit_public_chat_session'
+    PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE
   );
 };
 
@@ -2486,24 +2486,6 @@ const getAppBaseUrl = (env: RemoteChatEnv): string => {
     return webAppOrigin || 'http://localhost:6173';
   }
   return 'https://app.aglit.ai';
-};
-
-const resolveClientIp = (req: Context['req']): string => {
-  const cfIp = req.header('cf-connecting-ip')?.trim();
-  if (cfIp) {
-    return cfIp;
-  }
-  const forwarded = req.header('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded
-      .split(',')
-      .map(part => part.trim())
-      .find(Boolean);
-    if (first) {
-      return first;
-    }
-  }
-  return 'unknown';
 };
 
 const buildSecurityHeaders = (
@@ -5287,7 +5269,7 @@ const createProxiedRequest = async (
   headers.delete('Cookie');
   headers.delete('cf-access-authenticated-user-email');
   headers.delete('x-cloudflare-oauth-email');
-  headers.delete('x-aglit-user-email');
+  headers.delete(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER);
   headers.delete('x-aglit-user-id');
   headers.delete('x-aglit-user-token');
   headers.delete('x-aglit-auth-mode');
@@ -5299,23 +5281,25 @@ const createProxiedRequest = async (
   if (requestScopedApiKey && !headers.get('x-api-key')) {
     headers.set('x-api-key', requestScopedApiKey);
   }
-  if (normalizedPublicChatSessionHeader && !headers.get('x-aglit-public-chat-session')) {
-    headers.set('x-aglit-public-chat-session', normalizedPublicChatSessionHeader);
+  if (normalizedPublicChatSessionHeader && !headers.get(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER)) {
+    headers.set(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER, normalizedPublicChatSessionHeader);
   }
   if (
     explicitPublicChatSessionHeader?.startsWith('workspace:') &&
     normalizedPublicChatSessionHeader &&
     normalizedPublicChatSessionHeader !== explicitPublicChatSessionHeader
   ) {
-    targetUrlObj.searchParams.delete('publicChatSessionId');
-    targetUrlObj.searchParams.delete('public_chat_session_id');
+    targetUrlObj.searchParams.delete(PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM);
   }
   if (
     normalizedPublicChatSessionHeader &&
     targetUrlObj.pathname.startsWith(`${REMOTE_WORKSPACE_API_PREFIX}/`) &&
-    !targetUrlObj.searchParams.has('publicChatSessionId')
+    !targetUrlObj.searchParams.has(PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM)
   ) {
-    targetUrlObj.searchParams.set('publicChatSessionId', normalizedPublicChatSessionHeader);
+    targetUrlObj.searchParams.set(
+      PUBLIC_API_REMOTE_AUTH_SESSION_QUERY_PARAM,
+      normalizedPublicChatSessionHeader
+    );
   }
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
@@ -5339,7 +5323,7 @@ const createProxiedRequest = async (
   if (user && options?.suppressUserAuthHeaders !== true) {
     headers.set('cf-access-authenticated-user-email', user.email);
     headers.set('x-cloudflare-oauth-email', user.email);
-    headers.set('x-aglit-user-email', user.email);
+    headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, user.email);
     if (user.id) {
       headers.set('x-aglit-user-id', user.id);
     }
@@ -5350,7 +5334,7 @@ const createProxiedRequest = async (
     }
   }
   if (options?.workerIdentity) {
-    headers.set('x-aglit-user-email', options.workerIdentity.email);
+    headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, options.workerIdentity.email);
     headers.delete('cf-access-authenticated-user-email');
     headers.delete('x-cloudflare-oauth-email');
     if (options.workerIdentity.userId?.trim()) {
@@ -5432,7 +5416,7 @@ const createProxiedRequest = async (
     (user?.id ? 'oauth' : requestScopedApiKey ? 'api_key' : null);
 
   if (options?.workerIdentity && workerIdentityEmail) {
-    headers.set('x-aglit-user-email', workerIdentityEmail);
+    headers.set(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER, workerIdentityEmail);
   }
 
   if (shouldAttachRemoteWorkerIdentity(targetUrl) && workerIdentityEmail && workerIdentityMode) {
@@ -5630,7 +5614,7 @@ const serveStaticChatPage = async (
     trimOptionalString(publishedWorkspaceAccessPayload?.primaryAssistantAgentId) || null;
   const bootstrapAgentId =
     trimOptionalString(agentId) ||
-    (isWorkspaceRoute ? workspacePrimaryAssistantAgentId : null) ||
+    (isWorkspaceRoute ? workspacePrimaryAssistantAgentId : DEFAULT_REMOTE_AGENT_ID) ||
     null;
   const workspaceBrandLabel =
     trimOptionalString(publishedWorkspaceAccessPayload?.displayName) ||
@@ -6083,29 +6067,18 @@ const shouldAutoAppendAgentIdToProxyTarget = (forwardedPath: string, target: URL
   }
 
   const normalizedPath = forwardedPath.trim();
-  if (
-    normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/tools/execute` ||
-    normalizedPath.startsWith(`${REMOTE_WORKSPACE_API_PREFIX}/chats/`)
-  ) {
+  if (normalizedPath.startsWith('/devices/')) {
     return false;
   }
-  if (
-    (normalizedPath.startsWith('/devices/') ||
-      normalizedPath.startsWith(REMOTE_WORKSPACE_API_PREFIX)) &&
-    !(
+
+  if (normalizedPath.startsWith(REMOTE_WORKSPACE_API_PREFIX)) {
+    return (
       normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/chats` ||
       normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/chats/init` ||
       normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/chats/stream` ||
+      normalizedPath.startsWith(`${REMOTE_WORKSPACE_API_PREFIX}/chats/`) ||
       normalizedPath === `${REMOTE_WORKSPACE_API_PREFIX}/tools/execute`
-    )
-  ) {
-    return false;
-  }
-  const chatSessionPath = new RegExp(
-    `^${escapeRegex(REMOTE_WORKSPACE_API_PREFIX)}\\/chats\\/[^/]+$`
-  );
-  if (chatSessionPath.test(normalizedPath)) {
-    return false;
+    );
   }
 
   return true;
@@ -6177,9 +6150,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentOptionalPaths = new Set([
     `${REMOTE_WORKSPACE_API_PREFIX}/chats`,
     `${REMOTE_WORKSPACE_API_PREFIX}/chats/auth`,
+    `${REMOTE_WORKSPACE_API_PREFIX}/chats/init`,
     `${REMOTE_WORKSPACE_API_PREFIX}/chats/search`,
     `${REMOTE_WORKSPACE_API_PREFIX}/chats/stream`,
     `${REMOTE_WORKSPACE_API_PREFIX}/chats/active`,
+    `${REMOTE_WORKSPACE_API_PREFIX}/tools/execute`,
   ]);
   const explicitPublicChatSessionHeader =
     c.req.header('x-aglit-public-chat-session')?.trim() ??
@@ -6255,11 +6230,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   // Use compositeAgentId for routing (passed to resolveAgentBaseUrl to determine tunnel)
   // Use originalAgentId when forwarding to desktop (desktop expects plain agentId)
   const agentId = compositeAgentId; // Used for tunnel resolution
-  const agentIdForDesktop = originalAgentId; // Used when proxying to desktop
   const env = getRemoteEnv(c);
   const requestOrigin = c.req.header('Origin');
 
   const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
+  const isCanonicalDeviceRoute =
+    /^\/devices\/[^/]+(?:\/|$)/.test(normalizedPathname) && !hasWorkspaceContext;
+  const agentIdForDesktop =
+    originalAgentId || (isCanonicalDeviceRoute ? DEFAULT_REMOTE_AGENT_ID : null); // Used when proxying to desktop
   if (normalizedPathname.startsWith(`${REMOTE_ACCESS_SHELL_PREFIX}/assets/`)) {
     const shellAssetResponse = await tryServeScopedAssetRequest(
       env,
@@ -6921,121 +6899,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         console.warn('[RemoteChatProxy] Failed to parse auth body for challengeId', error);
       }
     }
-    const isExplicitWorkspaceEmailAuthSubmission =
-      hasWorkspaceContext &&
-      isVerifyRequest &&
-      (parsedAuthBody?.requestCode === true || typeof parsedAuthBody?.code === 'string');
-    const workspaceEmailAuthEmail =
-      typeof parsedAuthBody?.email === 'string' ? parsedAuthBody.email.trim().toLowerCase() : '';
-    const workspaceEmailAuthCode =
-      typeof parsedAuthBody?.code === 'string' ? parsedAuthBody.code.trim() : '';
-    const workspaceEmailAuthRequestCode = parsedAuthBody?.requestCode === true;
-    const workerSignedWorkspaceEmail =
-      isExplicitWorkspaceEmailAuthSubmission &&
-      workspaceEmailAuthEmail &&
-      !workspaceEmailAuthRequestCode &&
-      workspaceEmailAuthCode
-        ? workspaceEmailAuthEmail
-        : null;
-    if (isExplicitWorkspaceEmailAuthSubmission) {
-      const clientIp = resolveClientIp(c.req);
-      const authModeHint =
-        Array.isArray(publishedWorkspaceAccessPayload?.remoteAccessAllowedEmailPatterns) &&
-        publishedWorkspaceAccessPayload.remoteAccessAllowedEmailPatterns.length > 0
-          ? 'email'
-          : 'api_key';
-      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(availableWorkspaceDevices);
-      const selectedBootstrapDevice = selectPrimaryDevice(orderedBootstrapDevices);
-      let bootstrapPayload: Record<string, unknown> = buildPublicRemoteBootstrapPayload({
-        requestedDeviceId,
-        selectedDevice: selectedBootstrapDevice,
-        devices: orderedBootstrapDevices,
-        authModeHint,
-      }) as unknown as Record<string, unknown>;
-      if (publishedWorkspaceAccessPayload) {
-        bootstrapPayload = {
-          ...bootstrapPayload,
-          aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccessPayload),
-        };
-      }
-
-      if (!workspaceEmailAuthEmail) {
-        return new Response(
-          JSON.stringify({
-            ...bootstrapPayload,
-            authenticated: false,
-            requiresEmail: true,
-            authMode: 'email',
-            error: 'invalid_email',
-            message: 'A valid email is required.',
-          }),
-          {
-            status: 400,
-            headers: { 'content-type': 'application/json; charset=UTF-8' },
-          }
-        );
-      }
-
-      try {
-        if (workspaceEmailAuthRequestCode) {
-          await requestEmailLoginChallengeCode(env, workspaceEmailAuthEmail, clientIp);
-          return new Response(
-            JSON.stringify({
-              ...bootstrapPayload,
-              authenticated: false,
-              requiresEmail: true,
-              authMode: 'email',
-              codeSent: true,
-            }),
-            {
-              status: 200,
-              headers: { 'content-type': 'application/json; charset=UTF-8' },
-            }
-          );
-        }
-
-        if (!workspaceEmailAuthCode) {
-          return new Response(
-            JSON.stringify({
-              ...bootstrapPayload,
-              authenticated: false,
-              requiresEmail: true,
-              authMode: 'email',
-              error: 'code_required',
-              message: 'Verification code is required.',
-            }),
-            {
-              status: 400,
-              headers: { 'content-type': 'application/json; charset=UTF-8' },
-            }
-          );
-        }
-
-        await verifyEmailLoginChallengeCode(
-          env,
-          workspaceEmailAuthEmail,
-          workspaceEmailAuthCode,
-          clientIp
-        );
-      } catch (error) {
-        return new Response(
-          JSON.stringify({
-            ...bootstrapPayload,
-            authenticated: false,
-            requiresEmail: true,
-            authMode: 'email',
-            error: 'invalid_code',
-            message:
-              error instanceof Error ? error.message : 'Invalid or expired verification code.',
-          }),
-          {
-            status: 401,
-            headers: { 'content-type': 'application/json; charset=UTF-8' },
-          }
-        );
-      }
-    }
-
     const authRouteResolution = hasWorkspaceContext
       ? await resolveAnonymousWorkspaceTunnelRegistration(
           c,
@@ -7172,19 +7035,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             targetUrl,
             proxiedAuthenticatedUser,
             agentId,
-            workerSignedWorkspaceEmail ? new TextEncoder().encode('{}').buffer : authBodyBuffer,
+            authBodyBuffer,
             {
               stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
               remoteSessionOverride: remoteSessionHeaderOverride,
-              suppressUserAuthHeaders: isExplicitWorkspaceEmailAuthSubmission,
-              ...(workerSignedWorkspaceEmail
-                ? {
-                    workerIdentity: {
-                      email: workerSignedWorkspaceEmail,
-                      authMode: 'email' as const,
-                    },
-                  }
-                : {}),
             }
           );
           const response = await fetch(proxyRequest);
@@ -7502,6 +7356,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   let currentAgentBaseUrl = agentBaseUrl;
   let tunnelRefreshAttempted = false;
+  let workspaceDesktopAgentIdOverride: string | null = null;
+  let workspaceRootAgentFallbackAttempted = false;
+  let workspaceAgentOmitFallbackAttempted = false;
 
   // Handle WebSocket upgrade requests (e.g., /voice/ws)
   const upgradeHeader = c.req.header('Upgrade');
@@ -7537,7 +7394,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${forwardedSearch}`);
-    const effectiveAgentIdForDesktop = agentIdForDesktop || workspacePrimaryAssistantAgentId;
+    const effectiveAgentIdForDesktop =
+      workspaceDesktopAgentIdOverride || agentIdForDesktop || workspacePrimaryAssistantAgentId;
     if (effectiveAgentIdForDesktop && shouldAutoAppendAgentIdToProxyTarget(forwardedPath, target)) {
       // Use original agentId (without device suffix) when proxying to desktop
       target.searchParams.set('agentId', effectiveAgentIdForDesktop);
@@ -7860,6 +7718,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const method = c.req.raw.method.toUpperCase();
   const hasBody = !SAFE_HTTP_METHODS.has(method);
   let bodyBuffer: ArrayBuffer | null = null;
+
   if (hasBody) {
     try {
       bodyBuffer = await c.req.raw.arrayBuffer();
@@ -7881,11 +7740,16 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   while (true) {
     const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
-    const effectiveAgentIdForDesktop = agentIdForDesktop || workspacePrimaryAssistantAgentId;
+    const effectiveAgentIdForDesktop =
+      workspaceDesktopAgentIdOverride || agentIdForDesktop || workspacePrimaryAssistantAgentId;
     const targetForwardedPath = forwardedPath;
     const target = new URL(`${proxyAgentOrigin}${targetForwardedPath}${forwardedSearch}`);
+    if (workspaceDesktopAgentIdOverride === WORKSPACE_AGENT_ID_OMIT_SENTINEL) {
+      target.searchParams.delete('agentId');
+    }
     if (
       effectiveAgentIdForDesktop &&
+      workspaceDesktopAgentIdOverride !== WORKSPACE_AGENT_ID_OMIT_SENTINEL &&
       shouldAutoAppendAgentIdToProxyTarget(targetForwardedPath, target)
     ) {
       // Use original agentId (without device suffix) when proxying to desktop
@@ -8021,12 +7885,39 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const bodyText = await response.text().catch(() => '');
         const normalizedBody = bodyText.toLowerCase();
         const isApiProxyRequest = forwardedPath.startsWith(REMOTE_WORKSPACE_API_PREFIX);
+        const isAgentNotFound =
+          normalizedBody.includes('agent not found') ||
+          normalizedBody.includes('code":"agent_not_found"') ||
+          normalizedBody.includes('code":"aglit_agent_not_found"');
+        const shouldRetryWorkspaceWithRootAgent =
+          hasWorkspaceContext &&
+          !workspaceRootAgentFallbackAttempted &&
+          workspaceDesktopAgentIdOverride !== 'root-agent' &&
+          (response.status === 403 || (response.status === 404 && isAgentNotFound));
+        const shouldRetryWorkspaceWithoutAgentId =
+          hasWorkspaceContext &&
+          isAgentNotFound &&
+          workspaceRootAgentFallbackAttempted &&
+          !workspaceAgentOmitFallbackAttempted &&
+          workspaceDesktopAgentIdOverride !== WORKSPACE_AGENT_ID_OMIT_SENTINEL;
         console.warn('[RemoteChatProxy] Upstream returned error', {
           status: response.status,
           statusText: response.statusText,
           bodyPreview: bodyText.slice(0, 160),
           requestPath: url.pathname,
         });
+
+        if (shouldRetryWorkspaceWithRootAgent) {
+          workspaceDesktopAgentIdOverride = 'root-agent';
+          workspaceRootAgentFallbackAttempted = true;
+          continue;
+        }
+
+        if (shouldRetryWorkspaceWithoutAgentId) {
+          workspaceDesktopAgentIdOverride = WORKSPACE_AGENT_ID_OMIT_SENTINEL;
+          workspaceAgentOmitFallbackAttempted = true;
+          continue;
+        }
 
         if (
           isApiProxyRequest &&
@@ -8101,10 +7992,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
 
         if (response.status === 404) {
-          const isAgentNotFound =
-            normalizedBody.includes('agent not found') ||
-            normalizedBody.includes('code":"agent_not_found"') ||
-            normalizedBody.includes('code":"aglit_agent_not_found"');
           const tunnelDown =
             normalizedBody.includes('cannot get /remote-access') ||
             (!isAgentNotFound && normalizedBody.includes('not found')) ||
@@ -8486,7 +8373,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 };
 
-export function applyRemoteChatRoutes(
+export function applyRemoteAccessApiRoutes(
   targetApp: Hono<any>,
   options: { standalone?: boolean } = {}
 ) {
@@ -8555,7 +8442,7 @@ export function applyRemoteChatRoutes(
       const env = getRemoteEnv(c);
       return c.json({
         status: 'ok',
-        service: 'remote-chat-proxy',
+        service: 'remote-access-api',
         environment: env.ENVIRONMENT,
         timestamp: new Date().toISOString(),
       });
@@ -8609,7 +8496,7 @@ export function applyRemoteChatRoutes(
       c.json(
         {
           error: 'Not Found',
-          message: `Route ${c.req.method} ${c.req.path} not handled by remote chat proxy`,
+          message: `Route ${c.req.method} ${c.req.path} not handled by remote access API`,
         },
         404
       )
@@ -8617,4 +8504,4 @@ export function applyRemoteChatRoutes(
   }
 }
 
-applyRemoteChatRoutes(app, { standalone: true });
+applyRemoteAccessApiRoutes(app, { standalone: true });

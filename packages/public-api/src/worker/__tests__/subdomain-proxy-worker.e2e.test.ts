@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { SubdomainRegistration } from '@aglit-ai/types';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import app from '../subdomain-proxy-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
-const AGLIT_WORKSPACE_ID = 'aglref_5c380cb04542b8c3a1d56ae108cd7c7d';
+const AGLIT_WORKSPACE_ID = '5c380cb04542b8c3a1d56ae108cd7c7d';
 
 const createEnv = () => ({
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
@@ -51,7 +51,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://xai.aglit.ai/devices/device123/workspaces/aglref_workspace123/chats?surface=new-chat',
+      'https://xai.aglit.ai/devices/device123/workspaces/workspace123/chats?surface=new-chat',
       { method: 'GET' },
       env
     );
@@ -60,7 +60,7 @@ describe('subdomain proxy worker', () => {
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'https://xai.aglit.ai/devices/device123/workspaces/aglref_workspace123/chats?surface=new-chat&workspaceId=aglref_workspace123&deviceId=device123'
+      'https://xai.aglit.ai/devices/device123/workspaces/workspace123/chats?surface=new-chat&workspaceId=workspace123&deviceId=device123'
     );
   });
 
@@ -74,7 +74,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=aglref_workspace_123&deviceId=device123',
+      'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=workspace_123&deviceId=device123',
       { method: 'GET' },
       env
     );
@@ -174,7 +174,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'http://anthropic.localhost:8788/devices/device123/workspaces/aglref_workspace123/chats',
+      'http://anthropic.localhost:8788/devices/device123/workspaces/workspace123/chats',
       { method: 'GET' },
       env
     );
@@ -183,7 +183,7 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'http://localhost:5174/devices/device123/workspaces/aglref_workspace123/chats?workspaceId=aglref_workspace123&deviceId=device123'
+      'http://localhost:5174/devices/device123/workspaces/workspace123/chats?workspaceId=workspace123&deviceId=device123'
     );
   });
 
