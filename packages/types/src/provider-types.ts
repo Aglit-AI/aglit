@@ -85,6 +85,7 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'claude-opus-4-6', name: 'claude-opus-4-6', supportsVision: true },
     { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6', supportsVision: true },
     { id: 'claude-haiku-4-6', name: 'claude-haiku-4-6', supportsVision: true },
+    { id: 'gpt-5.5', name: 'gpt-5.5', supportsVision: true },
     { id: 'gpt-5.4', name: 'gpt-5.4', supportsVision: true },
     { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex', supportsVision: true },
     { id: 'gpt-5.3-codex-spark', name: 'gpt-5.3-codex-spark', supportsVision: true },
@@ -119,11 +120,16 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   ],
   codex: [
     {
-      id: 'gpt-5.4',
-      name: 'gpt-5.4',
+      id: 'gpt-5.5',
+      name: 'gpt-5.5',
       supportsVision: true,
       isDefault: true,
       isDefaultVision: true,
+    },
+    {
+      id: 'gpt-5.4',
+      name: 'gpt-5.4',
+      supportsVision: true,
     },
     {
       id: 'gpt-5.3-codex',

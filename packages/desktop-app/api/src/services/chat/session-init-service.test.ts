@@ -242,7 +242,7 @@ describe('initializeAgentSession', () => {
         },
       }),
       getSettings: jest.fn().mockResolvedValue({
-        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
       }),
       reserveWarmSession: jest.fn().mockResolvedValue(null),
     });
@@ -275,7 +275,7 @@ describe('initializeAgentSession', () => {
         version: 7,
         toolIds: ['custom_tool_1'],
         startDirectory: '~/Projects/aglit-ai',
-        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
       }),
       reserveWarmSession: jest.fn().mockResolvedValue(null),
     });
@@ -301,7 +301,7 @@ describe('initializeAgentSession', () => {
         version: 5,
         toolIds: ['custom_tool_1'],
         startDirectory: 'C:\\Users\\tester\\Projects\\aglit-ai',
-        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
       }),
       reserveWarmSession: jest.fn().mockResolvedValue(null),
     });
@@ -333,7 +333,7 @@ describe('initializeAgentSession', () => {
         securityConfig: {
           terminalProfileId: 'agent-specific-sandbox',
         },
-        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
       }),
       reserveWarmSession: jest.fn().mockResolvedValue(null),
     });
@@ -362,7 +362,7 @@ describe('initializeAgentSession', () => {
         version: 2,
         toolIds: ['custom_tool_1'],
         enableAutopilotByDefault: true,
-        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
       }),
       reserveWarmSession: jest.fn().mockResolvedValue(null),
     });
@@ -389,7 +389,7 @@ describe('initializeAgentSession', () => {
         version: 2,
         toolIds: ['custom_tool_1'],
         enableAutopilotByDefault: true,
-        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
       }),
       reserveWarmSession: jest.fn().mockResolvedValue(null),
     });
@@ -420,7 +420,7 @@ describe('initializeAgentSession', () => {
         id: 'agent-fallback-terminal',
         version: 4,
         toolIds: ['p1_terminal'],
-        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.4' },
+        providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
       }),
       reserveWarmSession: jest.fn().mockResolvedValue(null),
       listProfiles,

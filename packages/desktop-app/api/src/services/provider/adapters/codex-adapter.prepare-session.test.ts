@@ -109,9 +109,9 @@ describe('CodexAdapter prepareSession', () => {
 
   it('strips null bytes from prompt and provider args before spawn', () => {
     const adapter = new CodexAdapter();
-    const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.4'], 'hello\u0000world');
+    const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.5'], 'hello\u0000world');
 
-    expect(sanitized.cliArgs).toContain('gpt-5.4');
+    expect(sanitized.cliArgs).toContain('gpt-5.5');
     expect(sanitized.cliArgs).toContain('helloworld');
     expect(sanitized.promptText).toBe('helloworld');
     expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);

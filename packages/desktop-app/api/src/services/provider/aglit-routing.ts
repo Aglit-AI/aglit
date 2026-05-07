@@ -15,6 +15,7 @@ const AUTO_ROUTE_MODEL_IDS = new Set(['', 'smart-auto']);
 export type AglitResolvedCandidate = {
   provider: AglitRouteTarget;
   model: string | null;
+  transport?: 'local' | 'public-model-proxy';
 };
 
 type ResolveAglitProviderCandidatesOptions = {
@@ -24,6 +25,10 @@ type ResolveAglitProviderCandidatesOptions = {
   availableProviders?: Iterable<AglitRouteTarget>;
   excludeProviders?: Iterable<AglitRouteTarget>;
   providerPlanPriority?: Partial<Record<AglitRouteTarget, number>>;
+};
+
+type ResolveAglitProviderCandidatesWithProxyOptions = ResolveAglitProviderCandidatesOptions & {
+  publicModelProxyAvailable?: boolean;
 };
 
 const CHAT_PRIORITY_PAID: AglitRouteTarget[] = [
@@ -144,4 +149,39 @@ export const resolveAglitProviderCandidates = (
     candidates.push({ provider, model });
   }
   return candidates;
+};
+
+export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
+  options: ResolveAglitProviderCandidatesWithProxyOptions
+): AglitResolvedCandidate[] => {
+  const localCandidates = resolveAglitProviderCandidates(options).map(candidate => ({
+    ...candidate,
+    transport: 'local' as const,
+  }));
+
+  if (!options.publicModelProxyAvailable) {
+    return localCandidates;
+  }
+
+  const routeTargets = getAglitRouteTargets(options.providerSettings);
+  if (!routeTargets.includes('codex')) {
+    return localCandidates;
+  }
+
+  const proxyCandidate = resolveAglitProviderCandidates({
+    ...options,
+    availableProviders: ['codex'],
+  }).find(candidate => candidate.provider === 'codex');
+
+  if (!proxyCandidate) {
+    return localCandidates;
+  }
+
+  return [
+    {
+      ...proxyCandidate,
+      transport: 'public-model-proxy' as const,
+    },
+    ...localCandidates,
+  ];
 };

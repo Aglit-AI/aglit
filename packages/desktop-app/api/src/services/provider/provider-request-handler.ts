@@ -103,7 +103,10 @@ import { SystemSettingsService } from '../system-settings-service';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 import { ScreenVisionService } from '../vision/screen-vision-service';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
-import { resolveAglitProviderCandidates, type AglitResolvedCandidate } from './aglit-routing';
+import {
+  resolveAglitProviderCandidatesWithPublicModelProxyFirst,
+  type AglitResolvedCandidate,
+} from './aglit-routing';
 import { getProviderCliStatusSnapshot } from './provider-auth-status';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
@@ -3068,12 +3071,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             )
           : false;
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
-        const codexLocallyAvailable = availableProviders.has('codex');
         const aglitPublicModelProxyToken =
           await resolveAglitPublicModelProxyAccessToken(storageManager);
-        if (aglitPublicModelProxyToken) {
-          availableProviders.add('codex');
-        }
         const providerPlanInfo = resolveAglitProviderPlanInfo(
           sessionOrchestratorService,
           availableProviders
@@ -3084,20 +3083,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             planInfo?.priority ?? 0,
           ])
         ) as Partial<Record<AglitRouteTarget, number>>;
-        aglitRouteCandidates = resolveAglitProviderCandidates({
+        aglitRouteCandidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
           providerSettings: effectiveAgentProviderSettings,
           requestedModel: effectiveModelForAgent,
           requiresVision: requiresAglitVisionRouting,
           availableProviders,
           providerPlanPriority,
+          publicModelProxyAvailable: Boolean(aglitPublicModelProxyToken),
         });
 
         if (aglitRouteCandidates.length === 0) {
           const routeTargets = effectiveAgentProviderSettings?.aglitRouteTargets ?? [];
           const configuredTargets =
-            routeTargets.length > 0
-              ? routeTargets.join(', ')
-              : 'claude, codex, gemini, copilot, ollama';
+            routeTargets.length > 0 ? routeTargets.join(', ') : 'claude, codex, gemini, copilot';
           const errorMsg = `Aglit could not find an available routed provider. Configure at least one enabled route target and sign in to one of: ${configuredTargets}.`;
           verboseLog(`❌ [ProviderInvocationRouter] ${errorMsg}`);
           res.write(`data: ${JSON.stringify({ type: 'error', error: errorMsg })}\n\n`);
@@ -3109,16 +3107,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         aglitRoutedAttempt = true;
         effectiveProviderForAgent = aglitRouteCandidates[0].provider;
         effectiveModelForAgent = aglitRouteCandidates[0].model;
-        if (effectiveProviderForAgent === 'codex' && aglitPublicModelProxyToken) {
-          aglitModelProxyCandidateIndex = 0;
+        const publicModelProxyCandidateIndex = aglitRouteCandidates.findIndex(
+          candidate => candidate.transport === 'public-model-proxy'
+        );
+        if (publicModelProxyCandidateIndex >= 0 && aglitPublicModelProxyToken) {
+          aglitModelProxyCandidateIndex = publicModelProxyCandidateIndex;
           aglitModelProxyEnv = {
             AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
             AGLIT_PUBLIC_API_ACCESS_TOKEN: aglitPublicModelProxyToken,
             AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
           };
-          if (codexLocallyAvailable) {
-            aglitRouteCandidates = [aglitRouteCandidates[0], ...aglitRouteCandidates];
-          }
         }
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Routed Aglit -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) with ${aglitRouteCandidates.length} candidate(s)`

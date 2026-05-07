@@ -1,5 +1,4 @@
 import {
-  constants,
   createHash,
   createPublicKey,
   timingSafeEqual,
@@ -26,7 +25,7 @@ const DEFAULT_PORT = 49280;
 const DEFAULT_HOST = '127.0.0.1';
 const DISPATCH_SIGNATURE_TOLERANCE_SECONDS = 300;
 const TRUSTED_WORKER_PUBLIC_KEY =
-  'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
+  'MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAoxN5PpTscWfpUx66keaErsa6xNa2Vv8LgOUTOGZ9eegzGQPLLEoyiPf3PmA805jalvZlUIOgkOAHE+CfvpdXfh1HlmkNpF/5KMAMLj7XAAITLm2IfrR5rTjcDz1Wzc6DASjKTRuVOcjuKQLcrVBUnCb4VCf1k6gP2VabcK1Mh9qkKx+Yx1JH+eeYJ0V2DwfNVIiXSHCW8yZjf8EfAtpmSfdA+r15H+Fzt+3hzLqHI+qlZvdFurvsqIQaYlVGIiWfDlQF2UhkLnkCJUWkz17/geiaCuwWeVC4qNYee2m+n1nrtpMeZ0NM5AHXHhwG2nJXAnJAYbUzLSysNGhyvb0Qj5YPPZnA7AoHO+XXnzQWsY5epuwzqDhnEwwee2M1NrReg1xoTmTfcDyx4STghbwvhfn9R3ZhFrFXYPYPpDZ9HE++RoUd0rCVpfYgNSUxMlrplTyMXRuskLfeE+xbeh2KthLHaiffpOvbvxWhyugTOvjBtYUsoGDOhwYQywyf+f0kYe8aELayqETsK+s3mIAKwFNDGBPOV8oYFJFp8ufY5mF/dwappKHHdmGYgTn4pDy1pE5n5A2oAFIEPSVWEts6ktyf6IZRfg7ejpP8CC2nQFX1AVuOFNIOU/8Ak1HpDOvtEIwhs2CBkQ6VHC/1b3JE+2ovgaiIB+9Dp40noi19cS8CAwEAAQ==';
 
 const readBody = async (req: IncomingMessage): Promise<Buffer> => {
   const chunks: Buffer[] = [];
@@ -63,10 +62,10 @@ const verifyRsaSha256 = (
       type: 'spki',
     });
     return verifySignature(
-      'RSA-SHA256',
-      Buffer.from(canonical),
-      { key: publicKey, padding: constants.RSA_PKCS1_PADDING },
-      Buffer.from(signature, 'base64url')
+      'sha256',
+      Buffer.from(canonical, 'utf8'),
+      publicKey,
+      Buffer.from(signature, 'base64')
     );
   } catch {
     return false;
@@ -167,6 +166,7 @@ const verifyDispatch = (
   const nonce = singleHeader(req.headers, 'x-aglit-request-nonce');
   const workerId = singleHeader(req.headers, 'x-aglit-worker-id');
   const suppliedBodySha = singleHeader(req.headers, 'x-aglit-body-sha256');
+  const signedPath = singleHeader(req.headers, 'x-aglit-signed-path');
   const signature = singleHeader(req.headers, 'x-aglit-request-signature');
   const algorithm = singleHeader(req.headers, 'x-aglit-signature-algorithm');
   const version = singleHeader(req.headers, 'x-aglit-signature-version');
@@ -189,9 +189,12 @@ const verifyDispatch = (
   }
 
   const requestUrl = req.url || '/';
+  if (signedPath && signedPath !== requestUrl) {
+    return { ok: false, status: 401, message: 'Dispatch signed path mismatch.' };
+  }
   const canonical = buildCanonicalDispatch({
     method: req.method || 'GET',
-    path: requestUrl,
+    path: signedPath ?? requestUrl,
     timestamp,
     nonce,
     workerId,
@@ -236,6 +239,7 @@ const stripHopByHopHeaders = (headers: IncomingHttpHeaders): Headers => {
     'x-aglit-request-nonce',
     'x-aglit-request-signature',
     'x-aglit-request-timestamp',
+    'x-aglit-signed-path',
     'x-aglit-signature-algorithm',
     'x-aglit-signature-version',
     'x-aglit-worker-id',
@@ -305,7 +309,7 @@ const handleCodexResponsesRequest = async (
     '-c',
     'tools.view_image=false',
     '-c',
-    'model_reasoning_effort=low',
+    'model_reasoning_effort=medium',
     ...(model ? ['--model', model] : []),
     prompt,
   ];
@@ -402,6 +406,24 @@ const handleCodexResponsesRequest = async (
         text: finalText,
       });
       sse(res, {
+        type: 'response.content_part.done',
+        item_id: outputItemId,
+        output_index: 0,
+        content_index: 0,
+        part: { type: 'output_text', text: finalText },
+      });
+      sse(res, {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: {
+          id: outputItemId,
+          type: 'message',
+          status: 'completed',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: finalText }],
+        },
+      });
+      sse(res, {
         type: 'response.completed',
         response: {
           id: responseId,
@@ -442,6 +464,26 @@ const handleProxyRequest = async (
   res: ServerResponse,
   config: ServiceConfig
 ) => {
+  const requestStartedAt = Date.now();
+  const dispatchId = singleHeader(req.headers, 'x-aglit-dispatch-id');
+  const companyTier = singleHeader(req.headers, 'x-aglit-company-tier');
+  res.on('finish', () => {
+    if (req.url === '/health') {
+      return;
+    }
+    console.log(
+      JSON.stringify({
+        event: 'model_proxy_request',
+        method: req.method,
+        url: req.url,
+        statusCode: res.statusCode,
+        dispatchId,
+        companyTier,
+        durationMs: Date.now() - requestStartedAt,
+      })
+    );
+  });
+
   if (req.url === '/health') {
     json(res, 200, { ok: true });
     return;

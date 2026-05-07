@@ -17,6 +17,12 @@ type ModelCompanyAllowlistRecord = {
   tier: 'demo' | 'business';
 };
 
+type ModelDemoAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
+  email: string;
+  allowedCompanyIds?: string[];
+  deviceIds?: string[];
+};
+
 type ModelsWorkerEnv = {
   MODEL_COMPANY_ALLOWLIST?: KVNamespace;
   MODEL_WORKER_BASE_URL?: string;
@@ -165,6 +171,16 @@ const resolveAllowlistRecord = async (
     return proxyError(403, 'invalid_company_domain', 'Authenticated user email is invalid.');
   }
 
+  const normalizedEmail = user.email.trim().toLowerCase();
+  const demoAccountRecord =
+    await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDemoAccountAllowlistRecord>(
+      `demo-account:${normalizedEmail}`,
+      { type: 'json' }
+    );
+  if (demoAccountRecord?.company?.id && demoAccountRecord?.tier) {
+    return { user, record: demoAccountRecord };
+  }
+
   const record = await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelCompanyAllowlistRecord>(
     `company:${domain}`,
     { type: 'json' }
@@ -246,6 +262,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   headers.set('x-aglit-dispatch-id', dispatchId);
   headers.set('x-aglit-request-timestamp', timestamp);
   headers.set('x-aglit-request-nonce', nonce);
+  headers.set('x-aglit-signed-path', proxyPath);
   headers.set('x-aglit-body-sha256', bodySha256);
   headers.set('x-aglit-authenticated-user-id', allowlist.user.userId ?? allowlist.user.id ?? '');
   headers.set('x-aglit-authenticated-user-email', allowlist.user.email ?? '');
