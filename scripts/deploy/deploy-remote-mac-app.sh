@@ -150,6 +150,8 @@ fi
 resolved_host_json="$(
   node -e '
 const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 const registryPath = process.argv[1];
 const hostId = process.argv[2];
@@ -169,6 +171,18 @@ const normalizeWorkspaceAuthUrls = value =>
     ? value.map(entry => normalizeString(entry)).filter(Boolean)
     : [];
 const listManagedDevices = host => (Array.isArray(host?.devices) ? host.devices : []);
+const derivePublicKeyFingerprint = publicKeyPem => {
+  const crypto = require("crypto");
+  const der = crypto.createPublicKey(publicKeyPem).export({ type: "spki", format: "der" });
+  return crypto.createHash("sha256").update(der).digest("hex");
+};
+const normalizePublicKeyPem = publicKeyPem => {
+  const crypto = require("crypto");
+  return crypto.createPublicKey(publicKeyPem).export({ type: "spki", format: "pem" }).toString();
+};
+const managedIdentityRoot = process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()
+  ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
+  : path.join(os.homedir(), ".aglit-ai", "managed-device-identities");
 const toPort = value => {
   const parsed = Number.parseInt(String(value ?? ""), 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
@@ -232,6 +246,52 @@ const guestTargets = listManagedDevices(host)
     if (deviceRollout.enabled !== true || !vmName) {
       return null;
     }
+    const identity = device?.deviceIdentity && typeof device.deviceIdentity === "object"
+      ? device.deviceIdentity
+      : null;
+    const publicKey = normalizeString(identity?.publicKey);
+    const publicKeyFingerprint = normalizeString(identity?.publicKeyFingerprint);
+    const privateKeyPath = normalizeString(device?.deviceId)
+      ? path.join(managedIdentityRoot, normalizeString(device.deviceId), "app-rsa-key.pem")
+      : "";
+    let privateKeyBase64 = "";
+    if (privateKeyPath && fs.existsSync(privateKeyPath)) {
+      const privateKeyPem = fs.readFileSync(privateKeyPath, "utf8");
+      const derivedPublicKey = require("crypto")
+        .createPublicKey(privateKeyPem)
+        .export({ type: "spki", format: "pem" })
+        .toString();
+      const derivedFingerprint = derivePublicKeyFingerprint(derivedPublicKey);
+      const registryPublicKeyFingerprint = publicKey
+        ? derivePublicKeyFingerprint(publicKey)
+        : "";
+      const expectedFingerprint = publicKeyFingerprint || registryPublicKeyFingerprint;
+      if (
+        publicKeyFingerprint &&
+        registryPublicKeyFingerprint &&
+        publicKeyFingerprint !== registryPublicKeyFingerprint
+      ) {
+        console.error(
+          `Managed device identity registry metadata mismatch for "${normalizeString(device.deviceId)}". ` +
+            `Regenerate with scripts/deploy/seed-managed-device-identities.mjs.`
+        );
+        process.exit(8);
+      }
+      if (expectedFingerprint && expectedFingerprint !== derivedFingerprint) {
+        console.error(
+          `Managed device identity fingerprint mismatch for "${normalizeString(device.deviceId)}". ` +
+            `Regenerate with scripts/deploy/seed-managed-device-identities.mjs.`
+        );
+        process.exit(9);
+      }
+      privateKeyBase64 = Buffer.from(privateKeyPem, "utf8").toString("base64");
+    } else if (publicKey || publicKeyFingerprint) {
+      console.error(
+        `Managed device "${normalizeString(device.deviceId)}" has registry deviceIdentity metadata ` +
+          `but no local private key at ${privateKeyPath}.`
+      );
+      process.exit(10);
+    }
     return {
       deviceId: normalizeString(device.deviceId),
       deviceName:
@@ -241,6 +301,13 @@ const guestTargets = listManagedDevices(host)
       workspaceAuthUrls: normalizeWorkspaceAuthUrls(
         deviceRollout.workspaceAuthUrls || hostRollout.workspaceAuthUrls
       ),
+      deviceIdentity: publicKey || publicKeyFingerprint || privateKeyBase64
+        ? {
+            ...(publicKey ? { publicKey } : {}),
+            ...(publicKeyFingerprint ? { publicKeyFingerprint } : {}),
+            ...(privateKeyBase64 ? { privateKeyBase64 } : {}),
+          }
+        : null,
     };
   })
   .filter(Boolean);
@@ -677,6 +744,52 @@ with open(trusted_apps_path, 'w', encoding='utf-8') as handle:
     handle.write('\n')
 '''.encode('utf-8')
 
+device_identity_seed_script = r'''
+import base64
+import os
+import stat
+import sys
+
+app_support_name = sys.argv[1]
+private_key_b64 = sys.argv[2]
+
+if not private_key_b64:
+    raise SystemExit(0)
+
+private_key_pem = base64.b64decode(private_key_b64.encode('utf-8')).decode('utf-8')
+app_support_dir = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name)
+)
+os.makedirs(app_support_dir, exist_ok=True)
+key_path = os.path.join(app_support_dir, 'app-rsa-key.pem')
+with open(key_path, 'w', encoding='utf-8') as handle:
+    handle.write(private_key_pem)
+os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+'''.encode('utf-8')
+
+device_identity_seed_script = r'''
+import base64
+import os
+import stat
+import sys
+
+app_support_name = sys.argv[1]
+private_key_b64 = sys.argv[2]
+
+if not private_key_b64:
+    raise SystemExit(0)
+
+private_key_pem = base64.b64decode(private_key_b64.encode('utf-8')).decode('utf-8')
+app_support_dir = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name)
+)
+os.makedirs(app_support_dir, exist_ok=True)
+key_path = os.path.join(app_support_dir, 'app-rsa-key.pem')
+with open(key_path, 'w', encoding='utf-8') as handle:
+    handle.write(private_key_pem)
+os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+'''.encode('utf-8')
+
 def find_tart_binary():
     candidates = [
         shutil.which('tart'),
@@ -1077,6 +1190,32 @@ def seed_managed_trusted_apps(vm_name):
         timeout=15,
     )
 
+def seed_guest_device_identity(vm_name, guest):
+    identity = guest.get('deviceIdentity') or {}
+    private_key_b64 = identity.get('privateKeyBase64') or ''
+    if not private_key_b64:
+        return
+    app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
+    tart_python(
+        vm_name,
+        [app_support_name, private_key_b64],
+        device_identity_seed_script,
+        timeout=15,
+    )
+
+def seed_guest_device_identity(vm_name, guest):
+    identity = guest.get('deviceIdentity') or {}
+    private_key_b64 = identity.get('privateKeyBase64') or ''
+    if not private_key_b64:
+        return
+    app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
+    tart_python(
+        vm_name,
+        [app_support_name, private_key_b64],
+        device_identity_seed_script,
+        timeout=15,
+    )
+
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
     if path_hint:
@@ -1140,6 +1279,7 @@ try:
         ensure_vm_running(vm_name)
         try:
             seed_remote_access_device(vm_name, device_id, device_name)
+            seed_guest_device_identity(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             free_kib = guest_free_kib(vm_name)
             use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
@@ -1452,6 +1592,29 @@ with open(trusted_apps_path, 'w', encoding='utf-8') as handle:
     handle.write('\n')
 '''.encode('utf-8')
 
+device_identity_seed_script = r'''
+import base64
+import os
+import stat
+import sys
+
+app_support_name = sys.argv[1]
+private_key_b64 = sys.argv[2]
+
+if not private_key_b64:
+    raise SystemExit(0)
+
+private_key_pem = base64.b64decode(private_key_b64.encode('utf-8')).decode('utf-8')
+app_support_dir = os.path.expanduser(
+    os.path.join('~/Library/Application Support', app_support_name)
+)
+os.makedirs(app_support_dir, exist_ok=True)
+key_path = os.path.join(app_support_dir, 'app-rsa-key.pem')
+with open(key_path, 'w', encoding='utf-8') as handle:
+    handle.write(private_key_pem)
+os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+'''.encode('utf-8')
+
 def find_tart_binary():
     candidates = [
         shutil.which('tart'),
@@ -1852,6 +2015,19 @@ def seed_managed_trusted_apps(vm_name):
         timeout=15,
     )
 
+def seed_guest_device_identity(vm_name, guest):
+    identity = guest.get('deviceIdentity') or {}
+    private_key_b64 = identity.get('privateKeyBase64') or ''
+    if not private_key_b64:
+        return
+    app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
+    tart_python(
+        vm_name,
+        [app_support_name, private_key_b64],
+        device_identity_seed_script,
+        timeout=15,
+    )
+
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
     if path_hint:
@@ -1915,6 +2091,7 @@ try:
         ensure_vm_running(vm_name)
         try:
             seed_remote_access_device(vm_name, device_id, device_name)
+            seed_guest_device_identity(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             free_kib = guest_free_kib(vm_name)
             use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)

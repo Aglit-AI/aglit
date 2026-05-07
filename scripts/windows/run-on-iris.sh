@@ -7,7 +7,7 @@ ROOT_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 
 HOST="${IRIS_HOST:-iris.tailnet.ts.net}"
 USER_NAME="${IRIS_USER:-aglit}"
-PASSWORD="${IRIS_PASSWORD:-REDACTED_GUEST_PASSWORD}"
+PASSWORD="${IRIS_PASSWORD:-}"
 SSH_RETRY_COUNT="${IRIS_SSH_RETRY_COUNT:-5}"
 SSH_RETRY_DELAY_SECONDS="${IRIS_SSH_RETRY_DELAY_SECONDS:-2}"
 
@@ -26,11 +26,6 @@ esac
 
 if [[ ! -f "${SCRIPT_PATH}" ]]; then
   echo "Script not found: ${SCRIPT_PATH}" >&2
-  exit 1
-fi
-
-if ! command -v sshpass >/dev/null 2>&1; then
-  echo "Missing required command: sshpass" >&2
   exit 1
 fi
 
@@ -59,48 +54,34 @@ ENCODED_COMMAND="$(
   iconv -f utf-8 -t utf-16le "${SCRIPT_PATH}" | base64 | tr -d '\n'
 )"
 
+SSH_ARGS=(-o ConnectTimeout=5 -o NumberOfPasswordPrompts=1 -o StrictHostKeyChecking=no)
+if ssh -G "${HOST}" 2>/dev/null | grep -qi '^warnweakcrypto '; then
+  SSH_ARGS+=(-o WarnWeakCrypto=no)
+fi
+
+if [[ -n "${PASSWORD}" ]]; then
+  if ! command -v sshpass >/dev/null 2>&1; then
+    echo "Missing required command: sshpass" >&2
+    exit 1
+  fi
+  SSH_CMD=(sshpass -p "${PASSWORD}" ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SSH_ARGS[@]}" "${USER_NAME}@${HOST}")
+else
+  SSH_CMD=(ssh -o BatchMode=yes "${SSH_ARGS[@]}" "${USER_NAME}@${HOST}")
+fi
+
 if ((${#ENCODED_COMMAND} < 8000)); then
-  run_with_retries sshpass -p "${PASSWORD}" \
-    ssh \
-    -o ConnectTimeout=5 \
-    -o StrictHostKeyChecking=no \
-    -o PreferredAuthentications=password,keyboard-interactive \
-    -o PubkeyAuthentication=no \
-    -o KbdInteractiveAuthentication=yes \
-    "${USER_NAME}@${HOST}" \
-    "powershell -NoProfile -EncodedCommand ${ENCODED_COMMAND}" "$@"
+  run_with_retries "${SSH_CMD[@]}" "powershell -NoProfile -EncodedCommand ${ENCODED_COMMAND}" "$@"
 else
   REMOTE_SCRIPT_WIN="C:\\Users\\${USER_NAME}\\codex-run-$$-$(basename "${SCRIPT_PATH}")"
-  cat "${SCRIPT_PATH}" | run_with_retries sshpass -p "${PASSWORD}" \
-    ssh \
-    -o ConnectTimeout=5 \
-    -o StrictHostKeyChecking=no \
-    -o PreferredAuthentications=password,keyboard-interactive \
-    -o PubkeyAuthentication=no \
-    -o KbdInteractiveAuthentication=yes \
-    "${USER_NAME}@${HOST}" \
+  cat "${SCRIPT_PATH}" | run_with_retries "${SSH_CMD[@]}" \
     "powershell -NoProfile -Command \"[System.IO.File]::WriteAllText('${REMOTE_SCRIPT_WIN}', [Console]::In.ReadToEnd())\""
 
   cleanup() {
-    run_with_retries sshpass -p "${PASSWORD}" \
-      ssh \
-      -o ConnectTimeout=5 \
-      -o StrictHostKeyChecking=no \
-      -o PreferredAuthentications=password,keyboard-interactive \
-      -o PubkeyAuthentication=no \
-      -o KbdInteractiveAuthentication=yes \
-      "${USER_NAME}@${HOST}" \
+    run_with_retries "${SSH_CMD[@]}" \
       "powershell -NoProfile -Command \"Remove-Item -LiteralPath '${REMOTE_SCRIPT_WIN}' -Force -ErrorAction SilentlyContinue\"" >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
 
-  run_with_retries sshpass -p "${PASSWORD}" \
-    ssh \
-    -o ConnectTimeout=5 \
-    -o StrictHostKeyChecking=no \
-    -o PreferredAuthentications=password,keyboard-interactive \
-    -o PubkeyAuthentication=no \
-    -o KbdInteractiveAuthentication=yes \
-    "${USER_NAME}@${HOST}" \
+  run_with_retries "${SSH_CMD[@]}" \
     "powershell -NoProfile -ExecutionPolicy Bypass -File \"${REMOTE_SCRIPT_WIN}\"" "$@"
 fi

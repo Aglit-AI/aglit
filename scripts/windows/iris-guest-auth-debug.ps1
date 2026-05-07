@@ -4,7 +4,9 @@ $cred = New-Object System.Management.Automation.PSCredential(
 )
 
 Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
-  $appDataDir = Join-Path $env:APPDATA 'Aglit AI'
+  $runtimeProfileRoot = 'C:\Users\User'
+  $runtimeAppData = Join-Path $runtimeProfileRoot 'AppData\Roaming'
+  $appDataDir = Join-Path $runtimeAppData 'Aglit AI'
   $securityDir = Join-Path $appDataDir 'security'
   $sessionsDir = Join-Path $appDataDir 'sessions'
   $usersDir = Join-Path $appDataDir 'users'
@@ -26,9 +28,10 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
   }
 
   $interestingFiles = @(
-    Join-Path $sessionsDir 'oauth-storage.json',
-    Join-Path $securityDir 'master-password-state.json',
-    Join-Path $usersDir 'google_100000000000000000001.json'
+    (Join-Path $sessionsDir 'oauth-storage.json'),
+    (Join-Path $securityDir 'master-password-state.json'),
+    (Join-Path $usersDir 'google_100000000000000000001.json'),
+    (Join-Path $usersDir 'default-user.json')
   )
 
   $contents = [ordered]@{}
@@ -40,6 +43,7 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
 
   [ordered]@{
     User = (whoami)
+    ProcessRuntimeProfileRoot = $runtimeProfileRoot
     AppDataDir = $appDataDir
     SessionsDirExists = (Test-Path $sessionsDir)
     UsersDirExists = (Test-Path $usersDir)

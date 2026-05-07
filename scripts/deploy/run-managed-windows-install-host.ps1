@@ -1,24 +1,53 @@
 param(
-  [Parameter(Mandatory = $true)]
-  [string]$InstallScriptPath,
-  [Parameter(Mandatory = $true)]
-  [string]$VmName,
-  [Parameter(Mandatory = $true)]
-  [string]$HostSource,
-  [Parameter(Mandatory = $true)]
-  [string]$GuestUser,
-  [Parameter(Mandatory = $true)]
-  [string]$GuestPassword,
-  [Parameter(Mandatory = $true)]
-  [string]$StdoutPath,
-  [Parameter(Mandatory = $true)]
-  [string]$StderrPath,
-  [Parameter(Mandatory = $true)]
-  [string]$ExitCodePath,
+  [string]$ConfigPath = '',
+  [string]$InstallScriptPath = '',
+  [string]$VmName = '',
+  [string]$HostSource = '',
+  [string]$GuestUser = '',
+  [string]$GuestPassword = '',
+  [string]$ManagedDeviceId = '',
+  [string]$ManagedDeviceName = '',
+  [string]$ManagedDevicePrivateKeyBase64 = '',
+  [string]$StdoutPath = '',
+  [string]$StderrPath = '',
+  [string]$ExitCodePath = '',
   [switch]$UnpackedRuntimeOnly
 )
 
 $ErrorActionPreference = 'Stop'
+
+$useUnpackedRuntimeOnly = [bool]$UnpackedRuntimeOnly
+if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
+  $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+  $InstallScriptPath = [string]$config.installScriptPath
+  $VmName = [string]$config.vmName
+  $HostSource = [string]$config.hostSource
+  $GuestUser = [string]$config.guestUser
+  $GuestPassword = [string]$config.guestPassword
+  $ManagedDeviceId = [string]$config.managedDeviceId
+  $ManagedDeviceName = [string]$config.managedDeviceName
+  $ManagedDevicePrivateKeyBase64 = [string]$config.managedDevicePrivateKeyBase64
+  $StdoutPath = [string]$config.stdoutPath
+  $StderrPath = [string]$config.stderrPath
+  $ExitCodePath = [string]$config.exitCodePath
+  $useUnpackedRuntimeOnly = [bool]$config.unpackedRuntimeOnly
+}
+
+$requiredValues = @{
+  InstallScriptPath = $InstallScriptPath
+  VmName = $VmName
+  HostSource = $HostSource
+  GuestUser = $GuestUser
+  GuestPassword = $GuestPassword
+  StdoutPath = $StdoutPath
+  StderrPath = $StderrPath
+  ExitCodePath = $ExitCodePath
+}
+foreach ($entry in $requiredValues.GetEnumerator()) {
+  if ([string]::IsNullOrWhiteSpace([string]$entry.Value)) {
+    throw "Missing required managed Windows install runner value: $($entry.Key)"
+  }
+}
 
 foreach ($path in @($StdoutPath, $StderrPath, $ExitCodePath)) {
   if (Test-Path -LiteralPath $path) {
@@ -26,31 +55,37 @@ foreach ($path in @($StdoutPath, $StderrPath, $ExitCodePath)) {
   }
 }
 
-$argumentList = @(
-  '-ExecutionPolicy', 'Bypass',
-  '-NoProfile',
-  '-File', $InstallScriptPath,
-  '-VmName', $VmName,
-  '-HostSource', $HostSource,
-  '-GuestUser', $GuestUser,
-  '-GuestPassword', $GuestPassword
-)
-
-if ($UnpackedRuntimeOnly) {
-  $argumentList += '-UnpackedRuntimeOnly'
+$scriptParams = @{
+  VmName = $VmName
+  HostSource = $HostSource
+  GuestUser = $GuestUser
+  GuestPassword = $GuestPassword
 }
 
-$process = Start-Process -FilePath 'powershell.exe' `
-  -ArgumentList $argumentList `
-  -WindowStyle Hidden `
-  -RedirectStandardOutput $StdoutPath `
-  -RedirectStandardError $StderrPath `
-  -PassThru
-
-while (-not $process.HasExited) {
-  Start-Sleep -Milliseconds 500
-  $process.Refresh()
+if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceId)) {
+  $scriptParams.ManagedDeviceId = $ManagedDeviceId
+}
+if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceName)) {
+  $scriptParams.ManagedDeviceName = $ManagedDeviceName
+}
+if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
+  $scriptParams.ManagedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
 }
 
-Set-Content -LiteralPath $ExitCodePath -Value ([string]$process.ExitCode) -NoNewline
-exit $process.ExitCode
+if ($useUnpackedRuntimeOnly) {
+  $scriptParams.UnpackedRuntimeOnly = $true
+}
+
+$exitCode = 0
+try {
+  & $InstallScriptPath @scriptParams > $StdoutPath 2> $StderrPath
+  if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) {
+    $exitCode = [int]$global:LASTEXITCODE
+  }
+} catch {
+  $_ | Out-File -LiteralPath $StderrPath -Append -Encoding UTF8
+  $exitCode = 1
+}
+
+Set-Content -LiteralPath $ExitCodePath -Value ([string]$exitCode) -NoNewline
+exit $exitCode

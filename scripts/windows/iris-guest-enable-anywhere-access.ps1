@@ -1,11 +1,10 @@
 $ErrorActionPreference = 'Stop'
 
-Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
-  New-Object System.Management.Automation.PSCredential(
-    'WinDev2407Eval\aglit',
-    (ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force)
-  )
-) -ScriptBlock {
+$managedDeviceId = '7ff0961a4b103a28'
+$managedDeviceName = 'Demo Windows'
+$password = ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force
+$credentialCandidates = @('User', 'aglit')
+$scriptBlock = {
   function Invoke-Json {
     param(
       [string]$Method,
@@ -29,9 +28,12 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
     return $response.Content | ConvertFrom-Json
   }
 
-  $update = Invoke-Json -Method 'PUT' -Url 'http://127.0.0.1:49117/system/settings/anywhere-access' -Body @{
+  $update = Invoke-Json -Method 'PUT' -Url 'http://127.0.0.1:49117/system/user-settings' -Body @{
     enableAnywhereAccess = $true
-    requireTwoFactor = $true
+    isDemoComputer = $true
+    demoModeEnabled = $true
+    remoteAccessDeviceId = $managedDeviceId
+    remoteAccessDeviceName = $managedDeviceName
   }
 
   Start-Sleep -Seconds 8
@@ -49,3 +51,16 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
     Cloudflared = $cloudflared
   } | ConvertTo-Json -Depth 10
 }
+
+$lastError = $null
+foreach ($userName in $credentialCandidates) {
+  try {
+    $cred = New-Object System.Management.Automation.PSCredential($userName, $password)
+    Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock $scriptBlock
+    return
+  } catch {
+    $lastError = $_
+  }
+}
+
+throw $lastError

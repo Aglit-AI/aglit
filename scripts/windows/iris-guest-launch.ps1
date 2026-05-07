@@ -39,10 +39,19 @@ $scriptBlock = {
       Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
     }
   }
-  $cmdLine = "`"$exe`" 1>`"$stdoutPath`" 2>`"$stderrPath`""
+  $cmdLine = "set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && `"$exe`" --enable-logging --v=1 1>`"$stdoutPath`" 2>`"$stderrPath`""
   $launch = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $appRoot -PassThru
-  Start-Sleep -Seconds 8
-  $launch.Refresh()
+  $health = $null
+  $deadline = (Get-Date).AddSeconds(45)
+  do {
+    Start-Sleep -Seconds 3
+    $launch.Refresh()
+    try {
+      $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/health' -TimeoutSec 3 |
+        Select-Object -ExpandProperty Content
+      break
+    } catch {}
+  } while ((Get-Date) -lt $deadline -and -not $launch.HasExited)
 
   $appProcess = @(Get-Process -ErrorAction SilentlyContinue |
       Where-Object { $_.ProcessName -like 'Aglit*' -or $_.ProcessName -like 'cloudflared*' } |
@@ -67,6 +76,7 @@ $scriptBlock = {
       HasExited = $launch.HasExited
       ExitCode = $(if ($launch.HasExited) { $launch.ExitCode } else { $null })
     }
+    Health = $health
     RecentAppEvents = @(
       Get-WinEvent -FilterHashtable @{
         LogName = 'Application'

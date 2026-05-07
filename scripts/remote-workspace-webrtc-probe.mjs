@@ -8,6 +8,14 @@ const keepOpen = process.env.KEEP_OPEN === '1';
 const headed = process.env.HEADLESS === '0';
 const verificationEmail = process.env.VERIFICATION_EMAIL?.trim() || '';
 const verificationCode = process.env.VERIFICATION_CODE?.trim() || '';
+const chromeExecutablePath = process.env.CHROME_EXECUTABLE_PATH?.trim() || '';
+
+const browserLaunchOptions = {
+  headless: !headed,
+  viewport: { width: 1600, height: 1000 },
+  args: ['--use-fake-ui-for-media-stream'],
+  ...(chromeExecutablePath ? { executablePath: chromeExecutablePath } : {}),
+};
 
 if (!targetUrl) {
   console.error('TARGET_URL is required');
@@ -19,15 +27,15 @@ let context;
 
 if (persistentContextDir) {
   fs.mkdirSync(path.resolve(persistentContextDir), { recursive: true });
-  context = await chromium.launchPersistentContext(path.resolve(persistentContextDir), {
-    headless: !headed,
-    viewport: { width: 1600, height: 1000 },
-    args: ['--use-fake-ui-for-media-stream'],
-  });
+  context = await chromium.launchPersistentContext(
+    path.resolve(persistentContextDir),
+    browserLaunchOptions
+  );
 } else {
   browser = await chromium.launch({
     headless: !headed,
     args: ['--use-fake-ui-for-media-stream'],
+    ...(chromeExecutablePath ? { executablePath: chromeExecutablePath } : {}),
   });
   context = await browser.newContext({
     viewport: { width: 1600, height: 1000 },
@@ -108,65 +116,169 @@ const buildWorkspaceAuthApiUrl = () => {
 
 const workspaceAuthApiUrl = buildWorkspaceAuthApiUrl();
 
-if (verificationEmail && !verificationCode) {
-  const requestResponse = await context.request.post(workspaceAuthApiUrl, {
-    data: {
-      email: verificationEmail,
-      requestCode: true,
-    },
-  });
-  console.log(`[auth] request-code ${requestResponse.status()} ${workspaceAuthApiUrl}`);
-}
-
-if (verificationEmail && verificationCode) {
-  const verifyResponse = await context.request.post(workspaceAuthApiUrl, {
-    data: {
-      email: verificationEmail,
-      code: verificationCode,
-    },
-  });
-  console.log(`[auth] verify-code ${verifyResponse.status()} ${workspaceAuthApiUrl}`);
-  if (!verifyResponse.ok()) {
-    let bodyText = '';
-    try {
-      bodyText = await verifyResponse.text();
-    } catch {}
-    console.error(`[auth] verify-code body ${bodyText}`);
+const parseSetCookieHeader = (headerValue, originUrl) => {
+  if (!headerValue || typeof headerValue !== 'string') {
+    return null;
   }
-}
+  const parts = headerValue.split(';').map(part => part.trim()).filter(Boolean);
+  if (parts.length === 0) {
+    return null;
+  }
+  const [nameValue, ...attributes] = parts;
+  const separatorIndex = nameValue.indexOf('=');
+  if (separatorIndex <= 0) {
+    return null;
+  }
+  const name = nameValue.slice(0, separatorIndex).trim();
+  const value = nameValue.slice(separatorIndex + 1).trim();
+  if (!name) {
+    return null;
+  }
+  const url = new URL(originUrl);
+  const cookie = {
+    name,
+    value,
+    domain: url.hostname,
+    path: '/',
+    httpOnly: false,
+    secure: url.protocol === 'https:',
+  };
+  for (const attribute of attributes) {
+    const [rawKey, ...rawValueParts] = attribute.split('=');
+    const key = rawKey.trim().toLowerCase();
+    const attributeValue = rawValueParts.join('=').trim();
+    if (key === 'domain' && attributeValue) {
+      cookie.domain = attributeValue.startsWith('.') ? attributeValue : `.${attributeValue}`;
+    } else if (key === 'path' && attributeValue) {
+      cookie.path = attributeValue;
+    } else if (key === 'httponly') {
+      cookie.httpOnly = true;
+    } else if (key === 'secure') {
+      cookie.secure = true;
+    }
+  }
+  return cookie;
+};
+
+const waitForEmailVerificationUi = async () => {
+  await page.waitForFunction(() => document.body.innerText.includes('Email Verification'), {
+    timeout: 30000,
+  });
+};
+
+const findFirstVisible = async locators => {
+  for (const locator of locators) {
+    if ((await locator.count()) > 0 && (await locator.first().isVisible().catch(() => false))) {
+      return locator.first();
+    }
+  }
+  return null;
+};
+
+const requestCodeThroughUi = async email => {
+  await waitForEmailVerificationUi();
+  const emailInput = await findFirstVisible([
+    page.getByLabel('Email', { exact: true }),
+    page.getByPlaceholder(/email/i),
+    page.locator('input[type="email"]'),
+    page.locator('input').filter({ has: page.locator('..') }),
+  ]);
+  if (!emailInput) {
+    throw new Error('Email input not found');
+  }
+  await emailInput.fill(email);
+  const sendCodeButton = await findFirstVisible([
+    page.getByRole('button', { name: /send code/i }),
+    page.getByText(/send code/i),
+  ]);
+  if (!sendCodeButton) {
+    throw new Error('Send Code button not found');
+  }
+  await Promise.all([
+    page.waitForResponse(
+      response => response.url().includes('/remote-access/api/chats/auth') && response.request().method() === 'POST',
+      { timeout: 30000 }
+    ).catch(() => null),
+    sendCodeButton.click(),
+  ]);
+};
+
+const verifyCodeThroughUi = async code => {
+  await page.waitForFunction(
+    () =>
+      document.body.innerText.includes('Verify') ||
+      document.body.innerText.includes('verification code') ||
+      document.body.innerText.includes('six-digit'),
+    { timeout: 30000 }
+  );
+
+  const codeInput = await findFirstVisible([
+    page.locator('input[inputmode="numeric"]'),
+    page.locator('input[autocomplete="one-time-code"]'),
+    page.getByLabel(/code/i),
+    page.getByPlaceholder(/code/i),
+  ]);
+  if (!codeInput) {
+    throw new Error('Verification code input not found');
+  }
+  await codeInput.fill(code);
+
+  const verifyButton = await findFirstVisible([
+    page.getByRole('button', { name: /verify/i }),
+    page.getByText(/verify and connect/i),
+    page.getByText(/^verify$/i),
+  ]);
+  if (!verifyButton) {
+    throw new Error('Verify button not found');
+  }
+
+  await Promise.all([
+    page.waitForResponse(
+      response => response.url().includes('/remote-access/api/chats/auth') && response.request().method() === 'POST',
+      { timeout: 30000 }
+    ).catch(() => null),
+    verifyButton.click(),
+  ]);
+};
 
 await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 120000 });
 await page.waitForTimeout(8000);
 
 const pageText = await page.evaluate(() => document.body.innerText);
 if (pageText.includes('Email Verification')) {
-  if (verificationEmail) {
-    const emailInput = page.locator('input[type="email"]').first();
-    if ((await emailInput.count()) > 0) {
-      await emailInput.fill(verificationEmail);
-      const sendCodeButton = page.getByRole('button', { name: /send code|resend code/i }).first();
-      if ((await sendCodeButton.count()) > 0) {
-        await sendCodeButton.click();
-        await page
-          .locator('input[placeholder="123456"], input[inputmode="numeric"]')
-          .first()
-          .waitFor({ state: 'visible', timeout: 15000 })
-          .catch(() => {});
-        await page.waitForTimeout(500);
-      }
-    }
+  if (verificationEmail && !verificationCode) {
+    await requestCodeThroughUi(verificationEmail);
+    console.log(`[auth] request-code ui ${workspaceAuthApiUrl}`);
+    await page.waitForTimeout(1000);
   }
 
   if (verificationCode) {
-    const codeInput = page.locator('input[placeholder="123456"], input[inputmode="numeric"]').first();
-    if ((await codeInput.count()) > 0) {
-      await codeInput.fill(verificationCode);
-      const verifyButton = page.getByRole('button', { name: /verify & access/i }).first();
-      if ((await verifyButton.count()) > 0) {
-        await verifyButton.click();
-        await page.waitForTimeout(6000);
+    if (verificationEmail) {
+      const emailInput = await findFirstVisible([
+        page.getByLabel('Email', { exact: true }),
+        page.getByPlaceholder(/email/i),
+        page.locator('input[type="email"]'),
+      ]);
+      if (emailInput) {
+        await emailInput.fill(verificationEmail);
       }
     }
+    const hasVerificationInput = await page.evaluate(() =>
+      Boolean(
+        document.querySelector('input[autocomplete="one-time-code"]') ||
+          document.querySelector('input[inputmode="numeric"]')
+      )
+    );
+    if (!hasVerificationInput) {
+      if (!verificationEmail) {
+        throw new Error('VERIFICATION_EMAIL is required when verification UI is not already open');
+      }
+      await requestCodeThroughUi(verificationEmail);
+      await page.waitForTimeout(1000);
+    }
+    await verifyCodeThroughUi(verificationCode);
+    console.log(`[auth] verify-code ui ${workspaceAuthApiUrl}`);
+    await page.waitForTimeout(6000);
   }
 }
 

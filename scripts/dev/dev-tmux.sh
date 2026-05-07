@@ -17,6 +17,10 @@ export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-49219}"
 export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-49220}"
 export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
 export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-49218}"
+export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-0}"
+export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-0}"
+export AGLIT_DEV_WATCH_INTERFACES="${AGLIT_DEV_WATCH_INTERFACES:-1}"
+export AGLIT_DEV_WATCH_PUBLIC_CHAT="${AGLIT_DEV_WATCH_PUBLIC_CHAT:-1}"
 
 # Run GCP setup/check before tmux so prompts stay in the main terminal
 if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
@@ -197,8 +201,12 @@ tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP =
 # Pane 1 (top-right): Public API
 tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API ===' && pnpm --filter @aglit-ai/public-api run dev" C-m
 
-# Pane 2 (bottom-left): Web App
-tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev" C-m
+# Pane 2 (bottom-left): Web App (opt-in; disabled by default to reduce local memory pressure)
+if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]]; then
+  tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev" C-m
+else
+  tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP DISABLED (set AGLIT_DEV_WITH_WEB=1 to enable) ==='" C-m
+fi
 
 # Pane 3 (bottom-right): Mobile (platform-specific)
 if [[ "$MOBILE_PLATFORM" == "ios" ]]; then

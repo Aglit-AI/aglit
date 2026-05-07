@@ -1,11 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
-Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
-  New-Object System.Management.Automation.PSCredential(
-    'WinDev2407Eval\aglit',
-    (ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force)
-  )
-) -ScriptBlock {
+$password = ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force
+$credentialCandidates = @('User', 'aglit')
+$scriptBlock = {
   function Invoke-Json {
     param(
       [string]$Method,
@@ -49,3 +46,16 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
     Auth = $auth
   } | ConvertTo-Json -Depth 10
 }
+
+$lastError = $null
+foreach ($userName in $credentialCandidates) {
+  try {
+    $cred = New-Object System.Management.Automation.PSCredential($userName, $password)
+    Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock $scriptBlock
+    return
+  } catch {
+    $lastError = $_
+  }
+}
+
+throw $lastError

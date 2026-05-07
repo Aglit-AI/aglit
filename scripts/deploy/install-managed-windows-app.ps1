@@ -5,6 +5,9 @@ param(
   [string]$HostSource,
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
+  [string]$ManagedDeviceId = '',
+  [string]$ManagedDeviceName = '',
+  [string]$ManagedDevicePrivateKeyBase64 = '',
   [switch]$UnpackedRuntimeOnly,
   [int]$LaunchWaitSeconds = 8
 )
@@ -199,6 +202,9 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
   $launchWaitSeconds = [int]$payload.launchWaitSeconds
   $hostSourceIsDirectory = [bool]$payload.hostSourceIsDirectory
   $unpackedRuntimeOnly = [bool]$payload.unpackedRuntimeOnly
+  $managedDeviceId = [string]$payload.managedDeviceId
+  $managedDeviceName = [string]$payload.managedDeviceName
+  $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
 
   $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
@@ -222,6 +228,49 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
   $appRoot = Split-Path -Parent $exePath
   $appResourcesDir = Split-Path -Parent $destPath
   $appRuntimeRoot = Split-Path -Parent $destUnpackedDistElectron
+  $runtimeUserDataRoot = Join-Path $runtimeProfileRoot 'AppData\Roaming\Aglit AI'
+  if (-not (Test-Path -LiteralPath $runtimeUserDataRoot)) {
+    New-Item -ItemType Directory -Path $runtimeUserDataRoot -Force | Out-Null
+  }
+  $systemSettingsPath = Join-Path $runtimeUserDataRoot 'systemSettings.json'
+  if (-not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64)) {
+    $privateKeyPath = Join-Path $runtimeUserDataRoot 'app-rsa-key.pem'
+    $privateKeyBytes = [System.Convert]::FromBase64String($managedDevicePrivateKeyBase64)
+    [System.IO.File]::WriteAllBytes($privateKeyPath, $privateKeyBytes)
+  }
+  if (-not [string]::IsNullOrWhiteSpace($managedDeviceId) -or -not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
+    $existingSystemSettings = $null
+    if (Test-Path -LiteralPath $systemSettingsPath) {
+      try {
+        $existingRaw = Get-Content -LiteralPath $systemSettingsPath -Raw -ErrorAction Stop
+        if (-not [string]::IsNullOrWhiteSpace($existingRaw)) {
+          $existingSystemSettings = $existingRaw | ConvertFrom-Json -Depth 50
+        }
+      } catch {}
+    }
+    if ($null -eq $existingSystemSettings) {
+      $existingSystemSettings = [pscustomobject]@{}
+    }
+    if (-not $existingSystemSettings.PSObject.Properties['settings']) {
+      $existingSystemSettings | Add-Member -NotePropertyName settings -NotePropertyValue ([pscustomobject]@{})
+    }
+    $settingsObject = $existingSystemSettings.settings
+    if ($null -eq $settingsObject) {
+      $settingsObject = [pscustomobject]@{}
+      $existingSystemSettings | Add-Member -NotePropertyName settings -NotePropertyValue $settingsObject -Force
+    }
+    $settingsObject | Add-Member -NotePropertyName enableAnywhereAccess -NotePropertyValue $true -Force
+    $settingsObject | Add-Member -NotePropertyName isDemoComputer -NotePropertyValue $true -Force
+    $settingsObject | Add-Member -NotePropertyName demoModeEnabled -NotePropertyValue $true -Force
+    if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
+      $settingsObject | Add-Member -NotePropertyName remoteAccessDeviceId -NotePropertyValue $managedDeviceId -Force
+    }
+    if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
+      $settingsObject | Add-Member -NotePropertyName remoteAccessDeviceName -NotePropertyValue $managedDeviceName -Force
+    }
+    $settingsObject | Add-Member -NotePropertyName updatedAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+    $existingSystemSettings | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $systemSettingsPath -Encoding UTF8
+  }
   function Remove-DirectoryRobust {
     param(
       [string]$Path
@@ -271,6 +320,16 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
 
   if ($hostSourceIsDirectory) {
     if ($unpackedRuntimeOnly) {
+      $incomingRuntimeRoot = $null
+      foreach ($candidate in @(
+        (Join-Path $tempPath 'app.asar.unpacked'),
+        (Join-Path $tempPath 'resources\app.asar.unpacked')
+      )) {
+        if (Test-Path -LiteralPath $candidate) {
+          $incomingRuntimeRoot = $candidate
+          break
+        }
+      }
       $incomingDistElectron = Join-Path $tempPath 'dist-electron'
       if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
         $directDesktopMain = Join-Path $tempPath 'desktop-app\electron\main.js'
@@ -288,66 +347,87 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
         throw "Managed runtime-only payload is missing dist-electron at $tempPath"
       }
 
-      Remove-DirectoryRobust -Path $destUnpackedDistElectron
-      $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
-      if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-        New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+      if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeRoot) -and (Test-Path -LiteralPath $incomingRuntimeRoot)) {
+        Remove-DirectoryRobust -Path $appRuntimeRoot
+        if (-not (Test-Path -LiteralPath $appResourcesDir)) {
+          New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
+        }
+        Move-Item -LiteralPath $incomingRuntimeRoot -Destination $appRuntimeRoot -Force
+      } else {
+        Remove-DirectoryRobust -Path $destUnpackedDistElectron
+        $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+        if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+          New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+        }
+        Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
       }
-      Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
       Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
     } else {
-    $incomingAsar = $null
-    foreach ($candidate in @(
-      (Join-Path $tempPath 'app.asar'),
-      (Join-Path $tempPath 'resources\app.asar')
-    )) {
-      if (Test-Path -LiteralPath $candidate) {
-        $incomingAsar = $candidate
-        break
+      $incomingAsar = $null
+      foreach ($candidate in @(
+        (Join-Path $tempPath 'app.asar'),
+        (Join-Path $tempPath 'resources\app.asar')
+      )) {
+        if (Test-Path -LiteralPath $candidate) {
+          $incomingAsar = $candidate
+          break
+        }
       }
-    }
-    if (-not $incomingAsar) {
-      $incomingAsarMatch = Get-ChildItem -Path $tempPath -Recurse -Force -ErrorAction SilentlyContinue |
-        Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'app.asar' } |
-        Select-Object -First 1
-      if ($incomingAsarMatch) {
-        $incomingAsar = $incomingAsarMatch.FullName
+      if (-not $incomingAsar) {
+        $incomingAsarMatch = Get-ChildItem -Path $tempPath -Recurse -Force -ErrorAction SilentlyContinue |
+          Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'app.asar' } |
+          Select-Object -First 1
+        if ($incomingAsarMatch) {
+          $incomingAsar = $incomingAsarMatch.FullName
+        }
       }
-    }
-    if ([string]::IsNullOrWhiteSpace($incomingAsar) -or -not (Test-Path -LiteralPath $incomingAsar)) {
-      throw "Managed fast payload is missing app.asar at $tempPath"
-    }
 
-    $incomingDistElectron = $null
-    foreach ($candidate in @(
-      (Join-Path $tempPath 'dist-electron'),
-      (Join-Path $tempPath 'app.asar.unpacked\dist-electron'),
-      (Join-Path $tempPath 'resources\app.asar.unpacked\dist-electron')
-    )) {
-      if (Test-Path -LiteralPath $candidate) {
-        $incomingDistElectron = $candidate
-        break
+      $incomingDistElectron = $null
+      foreach ($candidate in @(
+        (Join-Path $tempPath 'dist-electron'),
+        (Join-Path $tempPath 'app.asar.unpacked\dist-electron'),
+        (Join-Path $tempPath 'resources\app.asar.unpacked\dist-electron')
+      )) {
+        if (Test-Path -LiteralPath $candidate) {
+          $incomingDistElectron = $candidate
+          break
+        }
       }
-    }
-    if (-not $incomingDistElectron) {
-      $mainCandidate = Get-ChildItem -Path $tempPath -Recurse -Force -ErrorAction SilentlyContinue |
-        Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'main.js' -and $_.FullName -like '*dist-electron*desktop-app*electron*' } |
-        Select-Object -First 1
-      if ($mainCandidate) {
-        $incomingDistElectron = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $mainCandidate.FullName))
+      if (-not $incomingDistElectron) {
+        $mainCandidate = Get-ChildItem -Path $tempPath -Recurse -Force -ErrorAction SilentlyContinue |
+          Where-Object { -not $_.PSIsContainer -and $_.Name -eq 'main.js' -and $_.FullName -like '*dist-electron*desktop-app*electron*' } |
+          Select-Object -First 1
+        if ($mainCandidate) {
+          $incomingDistElectron = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $mainCandidate.FullName))
+        }
       }
-    }
 
-    Move-Item -LiteralPath $incomingAsar -Destination $destPath -Force
-    if (-not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and (Test-Path -LiteralPath $incomingDistElectron)) {
-      Remove-DirectoryRobust -Path $destUnpackedDistElectron
-      $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
-      if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-        New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+      if (-not [string]::IsNullOrWhiteSpace($incomingAsar) -and (Test-Path -LiteralPath $incomingAsar)) {
+        Move-Item -LiteralPath $incomingAsar -Destination $destPath -Force
+        if (-not [string]::IsNullOrWhiteSpace($incomingDistElectron) -and (Test-Path -LiteralPath $incomingDistElectron)) {
+          Remove-DirectoryRobust -Path $destUnpackedDistElectron
+          $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+          if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+            New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+          }
+          Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
+        }
+      } else {
+        $plainResourcesRoot = $tempPath
+        if (Test-Path -LiteralPath (Join-Path $tempPath 'resources')) {
+          $plainResourcesRoot = Join-Path $tempPath 'resources'
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $plainResourcesRoot 'app'))) {
+          throw "Managed fast payload is missing both app.asar and plain-file resources/app at $tempPath"
+        }
+        Remove-DirectoryRobust -Path $appResourcesDir
+        $appResourcesParent = Split-Path -Parent $appResourcesDir
+        if (-not (Test-Path -LiteralPath $appResourcesParent)) {
+          New-Item -ItemType Directory -Path $appResourcesParent -Force | Out-Null
+        }
+        Move-Item -LiteralPath $plainResourcesRoot -Destination $appResourcesDir -Force
       }
-      Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
-    }
-    Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $tempPath -Recurse -Force -ErrorAction SilentlyContinue
     }
   } else {
     if ($unpackedRuntimeOnly) {
@@ -361,6 +441,16 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
         throw "Failed to extract managed runtime archive: $tempPath"
       }
 
+      $incomingRuntimeRoot = $null
+      foreach ($candidate in @(
+        (Join-Path $extractRoot 'app.asar.unpacked'),
+        (Join-Path $extractRoot 'resources\app.asar.unpacked')
+      )) {
+        if (Test-Path -LiteralPath $candidate) {
+          $incomingRuntimeRoot = $candidate
+          break
+        }
+      }
       $incomingDistElectron = Join-Path $extractRoot 'dist-electron'
       if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
         $directDesktopMain = Join-Path $extractRoot 'desktop-app\electron\main.js'
@@ -369,15 +459,29 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
         }
       }
       if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
+        $incomingDistElectron = Join-Path $extractRoot 'app.asar.unpacked\dist-electron'
+      }
+      if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
+        $incomingDistElectron = Join-Path $extractRoot 'resources\app.asar.unpacked\dist-electron'
+      }
+      if (-not (Test-Path -LiteralPath $incomingDistElectron)) {
         throw "Managed runtime archive is missing dist-electron at $extractRoot"
       }
 
-      Remove-DirectoryRobust -Path $destUnpackedDistElectron
-      $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
-      if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
-        New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+      if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeRoot) -and (Test-Path -LiteralPath $incomingRuntimeRoot)) {
+        Remove-DirectoryRobust -Path $appRuntimeRoot
+        if (-not (Test-Path -LiteralPath $appResourcesDir)) {
+          New-Item -ItemType Directory -Path $appResourcesDir -Force | Out-Null
+        }
+        Move-Item -LiteralPath $incomingRuntimeRoot -Destination $appRuntimeRoot -Force
+      } else {
+        Remove-DirectoryRobust -Path $destUnpackedDistElectron
+        $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
+        if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
+          New-Item -ItemType Directory -Path $destUnpackedParent -Force | Out-Null
+        }
+        Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
       }
-      Move-Item -LiteralPath $incomingDistElectron -Destination $destUnpackedDistElectron -Force
       Remove-Item -LiteralPath $extractRoot -Recurse -Force -ErrorAction SilentlyContinue
       Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
     } else {
@@ -395,10 +499,30 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
 $log = "__LOG__"
 $exe = "__EXE__"
 $wd = "__WD__"
+$stdout = "__STDOUT__"
+$stderr = "__STDERR__"
+$managedDeviceId = "__MANAGED_DEVICE_ID__"
+$managedDeviceName = "__MANAGED_DEVICE_NAME__"
 Add-Content -Path $log -Value ("exe-exists=" + (Test-Path -LiteralPath $exe))
 Add-Content -Path $log -Value ("wd-exists=" + (Test-Path -LiteralPath $wd))
 try {
-  $p = Start-Process -FilePath $exe -WorkingDirectory $wd -PassThru
+  foreach ($path in @($stdout, $stderr)) {
+    if (Test-Path -LiteralPath $path) {
+      Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
+  }
+  $managedDeviceIdCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
+    "set `"AGLIT_REMOTE_ACCESS_DEVICE_ID=$managedDeviceId`" && "
+  } else {
+    ''
+  }
+  $managedDeviceNameCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
+    "set `"AGLIT_REMOTE_ACCESS_DEVICE_NAME=$managedDeviceName`" && "
+  } else {
+    ''
+  }
+  $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exe`" --enable-logging --v=1 1>`"$stdout`" 2>`"$stderr`""
+  $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
   Add-Content -Path $log -Value ("pid=" + $p.Id)
   Start-Sleep -Seconds 15
   $p.Refresh()
@@ -423,6 +547,14 @@ try {
   $startupPowerShell = $startupPowerShell.Replace('__LOG__', $startupLogPath.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__EXE__', $exePath.Replace("'", "''"))
   $startupPowerShell = $startupPowerShell.Replace('__WD__', $appRoot.Replace("'", "''"))
+  $startupStdoutPath = Join-Path $runtimeProfileRoot 'aglit-startup-stdout.log'
+  $startupStderrPath = Join-Path $runtimeProfileRoot 'aglit-startup-stderr.log'
+  $startupPowerShell = $startupPowerShell.Replace('__STDOUT__', $startupStdoutPath.Replace("'", "''"))
+  $startupPowerShell = $startupPowerShell.Replace('__STDERR__', $startupStderrPath.Replace("'", "''"))
+  $managedDeviceIdForStartup = if ($null -ne $managedDeviceId) { $managedDeviceId } else { '' }
+  $managedDeviceNameForStartup = if ($null -ne $managedDeviceName) { $managedDeviceName } else { '' }
+  $startupPowerShell = $startupPowerShell.Replace('__MANAGED_DEVICE_ID__', $managedDeviceIdForStartup.Replace("'", "''"))
+  $startupPowerShell = $startupPowerShell.Replace('__MANAGED_DEVICE_NAME__', $managedDeviceNameForStartup.Replace("'", "''"))
   Set-Content -LiteralPath $startupRunnerPath -Value $startupPowerShell -Encoding UTF8
   $startupScript = @"
 @echo off
@@ -431,8 +563,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
 "@
   Set-Content -LiteralPath $startupScriptPath -Value $startupScript -Encoding ASCII
   $scheduledTaskName = 'Aglit AI Prod Startup'
-  $scheduledTaskAction = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$startupRunnerPath`""
-  & schtasks.exe /Create /TN $scheduledTaskName /TR $scheduledTaskAction /SC ONLOGON /RU $runtimeUserName /F | Out-Null
+  $scheduledTaskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$startupRunnerPath`""
+  $scheduledTaskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $runtimeUserName
+  Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger $scheduledTaskTrigger -User $runtimeUserName -Force | Out-Null
   $bridgePath = Join-Path $startupDir 'Bridge To User.cmd'
   if (Test-Path -LiteralPath $bridgePath) {
     Remove-Item -LiteralPath $bridgePath -Force
@@ -446,7 +579,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   New-ItemProperty -Path $winlogonKey -Name 'DefaultDomainName' -PropertyType String -Value '' -Force | Out-Null
   New-ItemProperty -Path $winlogonKey -Name 'LastUsedUsername' -PropertyType String -Value $runtimeUserName -Force | Out-Null
 
-  $launchProcess = Start-Process -FilePath $exePath -WorkingDirectory $appRoot -PassThru
+  $launchStdoutPath = Join-Path $runtimeProfileRoot 'aglit-install-launch-stdout.log'
+  $launchStderrPath = Join-Path $runtimeProfileRoot 'aglit-install-launch-stderr.log'
+  $managedDeviceIdCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
+    "set `"AGLIT_REMOTE_ACCESS_DEVICE_ID=$managedDeviceId`" && "
+  } else {
+    ''
+  }
+  $managedDeviceNameCmd = if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
+    "set `"AGLIT_REMOTE_ACCESS_DEVICE_NAME=$managedDeviceName`" && "
+  } else {
+    ''
+  }
+  foreach ($path in @($launchStdoutPath, $launchStderrPath)) {
+    if (Test-Path -LiteralPath $path) {
+      Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
+  }
+  $launchCmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}`"$exePath`" --enable-logging --v=1 1>`"$launchStdoutPath`" 2>`"$launchStderrPath`""
+  $launchProcess = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $launchCmdLine -WorkingDirectory $appRoot -PassThru
   Start-Sleep -Seconds $launchWaitSeconds
   $launchProcess.Refresh()
 
@@ -462,6 +613,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     }
   } while ((Get-Date) -lt $healthDeadline)
 
+  $managedRemoteAccessUpdate = $null
+  $remoteUserAccessStatus = $null
+  if (-not [string]::IsNullOrWhiteSpace($managedDeviceId) -or -not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
+    $managedSettingsBody = @{
+      enableAnywhereAccess = $true
+      isDemoComputer = $true
+      demoModeEnabled = $true
+    }
+    if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
+      $managedSettingsBody.remoteAccessDeviceId = $managedDeviceId
+    }
+    if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
+      $managedSettingsBody.remoteAccessDeviceName = $managedDeviceName
+    }
+    try {
+      $managedRemoteAccessUpdate = Invoke-WebRequest -UseBasicParsing -Method PUT -Uri 'http://127.0.0.1:49117/system/user-settings' -ContentType 'application/json' -Body ($managedSettingsBody | ConvertTo-Json -Depth 6 -Compress) |
+        Select-Object -ExpandProperty Content
+      Start-Sleep -Seconds 8
+      $remoteUserAccessStatus = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -TimeoutSec 5 |
+        Select-Object -ExpandProperty Content
+    } catch {
+      $managedRemoteAccessUpdate = "ERROR: $($_.Exception.Message)"
+    }
+  }
+
   [ordered]@{
     appExe = $exePath
     appAsar = $destPath
@@ -472,8 +648,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     startupRunnerPath = $startupRunnerPath
     startupLogPath = $startupLogPath
     startupScheduledTask = $scheduledTaskName
+    startupStdoutPath = $startupStdoutPath
+    startupStderrPath = $startupStderrPath
     copyMethod = $payload.copyMethod
     health = $health
+    managedRemoteAccessUpdate = $managedRemoteAccessUpdate
+    remoteUserAccessStatus = $remoteUserAccessStatus
     launch = [ordered]@{
       pid = $launchProcess.Id
       hasExited = $launchProcess.HasExited
@@ -507,6 +687,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       credentialStartupDir = $guestCredentialStartupDir
       startupDir = $guestStartupDir
       guestPassword = $GuestPassword
+      managedDeviceId = $ManagedDeviceId
+      managedDeviceName = $ManagedDeviceName
+      managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
       launchWaitSeconds = $LaunchWaitSeconds
       copyMethod = $copyMethod
       hostSourceIsDirectory = $hostSourceIsDirectory

@@ -1,11 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
-Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
-  New-Object System.Management.Automation.PSCredential(
-    'WinDev2407Eval\aglit',
-    (ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force)
-  )
-) -ScriptBlock {
+$password = ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force
+$credentialCandidates = @('User', 'aglit')
+$scriptBlock = {
   $appData = Join-Path $env:APPDATA 'Aglit AI'
   $devData = Join-Path $env:APPDATA 'Aglit AI (Dev)'
   $roots = @($appData, $devData) | Where-Object { Test-Path $_ }
@@ -41,3 +38,16 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
     ApiMentions = $apiMentions
   } | ConvertTo-Json -Depth 6
 }
+
+$lastError = $null
+foreach ($userName in $credentialCandidates) {
+  try {
+    $cred = New-Object System.Management.Automation.PSCredential($userName, $password)
+    Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock $scriptBlock
+    return
+  } catch {
+    $lastError = $_
+  }
+}
+
+throw $lastError
