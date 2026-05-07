@@ -909,6 +909,15 @@ type RegisteredCompanyDomain = {
   lastSeenEmail?: string;
 };
 
+type ModelDemoAccountAllowlistRecord = {
+  email: string;
+  company?: {
+    id?: string;
+    name?: string;
+  };
+  tier?: 'demo' | 'business';
+};
+
 type CompanyMembershipScopeRecord = ScopeMembershipRecord & {
   id?: string;
   userId?: string;
@@ -2087,6 +2096,28 @@ const resolveExperimentalPersistentWorkspaceTunnelUrlFromConfig = async (
 
 const getCompanyDirectoryKey = (companyDomain: string): string =>
   `${AGLIT_COMPANY_DIRECTORY_PREFIX}${companyDomain}`;
+
+const resolveModelDemoAccountCompany = async (
+  env: Env,
+  email: string
+): Promise<{ companyId: string; companyName: string } | null> => {
+  const normalizedEmail = normalizeEmailAddress(email);
+  if (!normalizedEmail || !env.MODEL_COMPANY_ALLOWLIST) {
+    return null;
+  }
+  const record = await env.MODEL_COMPANY_ALLOWLIST.get<ModelDemoAccountAllowlistRecord>(
+    `demo-account:${normalizedEmail}`,
+    { type: 'json' }
+  );
+  const companyId = normalizeCompanyDomain(record?.company?.id);
+  if (!companyId) {
+    return null;
+  }
+  return {
+    companyId,
+    companyName: normalizeCompanyName(record?.company?.name) || companyId,
+  };
+};
 
 const resolveRegisteredCompany = async (
   env: Env,
@@ -4541,6 +4572,17 @@ app.post('/auth/email/demo-eligibility', async c => {
       );
     }
 
+    const demoAccountCompany = await resolveModelDemoAccountCompany(c.env, normalizedEmail);
+    if (demoAccountCompany) {
+      return c.json({
+        success: true,
+        eligible: true,
+        companyDomain: demoAccountCompany.companyId,
+        companyId: demoAccountCompany.companyId,
+        companyName: demoAccountCompany.companyName,
+      });
+    }
+
     const companyDomain = normalizeCompanyDomain(getEmailDomain(normalizedEmail));
     if (!companyDomain) {
       return c.json({
@@ -6180,6 +6222,17 @@ app.get('/me/demo-eligibility', requireAuth, async c => {
       },
       401
     );
+  }
+
+  const demoAccountCompany = await resolveModelDemoAccountCompany(c.env, authenticatedUser.email);
+  if (demoAccountCompany) {
+    return c.json({
+      success: true,
+      eligible: true,
+      companyDomain: demoAccountCompany.companyId,
+      companyId: demoAccountCompany.companyId,
+      companyName: demoAccountCompany.companyName,
+    });
   }
 
   const companyDomain = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));

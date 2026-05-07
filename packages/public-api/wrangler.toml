@@ -67,7 +67,7 @@ STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
 STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"
 STRIPE_ENTERPRISE_PRICE_ID = "price_1SDqGkEwtBHbiQViEw0ty6rd"
 DOMAIN_NAME = "aglit.ai"
-MODEL_WORKER_BASE_URL = "https://models.aglit.ai"
+MODEL_WORKER_BASE_URL = "https://mike.tailnet.ts.net"
 
 # KV namespaces for main API worker
 [[kv_namespaces]]
