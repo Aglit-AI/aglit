@@ -5,14 +5,20 @@ import {
   timingSafeEqual,
   verify as verifySignature,
 } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import { URL } from 'node:url';
 
 type ServiceConfig = {
   host: string;
   port: number;
-  upstreamBaseUrl: string;
+  upstreamBaseUrl: string | null;
   upstreamAuthorization: string | null;
+  backend?: 'proxy' | 'codex';
+  codexCliPath?: string;
+  codexHome?: string;
+  codexExtraPath?: string | null;
+  allowUnsignedRequests?: boolean;
   trustedWorkerPublicKey?: string;
 };
 
@@ -97,6 +103,51 @@ const json = (res: ServerResponse, status: number, body: Record<string, unknown>
     'Content-Length': Buffer.byteLength(payload),
   });
   res.end(payload);
+};
+
+const sse = (res: ServerResponse, event: Record<string, unknown>) => {
+  res.write(`data: ${JSON.stringify(event)}\n\n`);
+};
+
+const extractPromptText = (payload: unknown): string => {
+  if (!payload || typeof payload !== 'object') {
+    return '';
+  }
+  const input = (payload as Record<string, unknown>).input;
+  if (typeof input === 'string') {
+    return input;
+  }
+  if (!Array.isArray(input)) {
+    return '';
+  }
+  const chunks: string[] = [];
+  for (const item of input) {
+    if (!item || typeof item !== 'object') continue;
+    const content = (item as Record<string, unknown>).content;
+    if (typeof content === 'string') {
+      chunks.push(content);
+    } else if (Array.isArray(content)) {
+      for (const part of content) {
+        if (
+          part &&
+          typeof part === 'object' &&
+          typeof (part as Record<string, unknown>).text === 'string'
+        ) {
+          chunks.push((part as Record<string, string>).text);
+        }
+      }
+    }
+  }
+  return chunks.join('\n').trim();
+};
+
+const parseJsonLine = (line: string): Record<string, unknown> | null => {
+  try {
+    const parsed = JSON.parse(line);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 };
 
 const singleHeader = (headers: IncomingHttpHeaders, name: string): string | null => {
@@ -212,6 +263,180 @@ const copyHeaders = (source: Headers, res: ServerResponse) => {
   });
 };
 
+const handleCodexResponsesRequest = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: Buffer,
+  config: ServiceConfig
+) => {
+  let payload: Record<string, unknown>;
+  try {
+    payload = body.length ? (JSON.parse(body.toString('utf8')) as Record<string, unknown>) : {};
+  } catch {
+    json(res, 400, { error: 'Bad Request', message: 'Request body must be valid JSON.' });
+    return;
+  }
+
+  const prompt = extractPromptText(payload);
+  if (!prompt) {
+    json(res, 400, { error: 'Bad Request', message: 'Responses request input is required.' });
+    return;
+  }
+
+  const model =
+    typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : null;
+  const responseId = `resp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const outputItemId = `msg_${Date.now().toString(36)}`;
+  const codexCliPath = config.codexCliPath || 'codex';
+  const codexHome = config.codexHome || `${process.env.HOME}/.codex`;
+  const env = {
+    ...process.env,
+    ...(config.codexExtraPath
+      ? { PATH: `${config.codexExtraPath}:${process.env.PATH ?? ''}` }
+      : {}),
+    CODEX_HOME: codexHome,
+  };
+  const args = [
+    'exec',
+    '--skip-git-repo-check',
+    '--experimental-json',
+    '-c',
+    'features.unified_exec=false',
+    '-c',
+    'tools.view_image=false',
+    '-c',
+    'model_reasoning_effort=low',
+    ...(model ? ['--model', model] : []),
+    prompt,
+  ];
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+  });
+  sse(res, {
+    type: 'response.created',
+    response: {
+      id: responseId,
+      object: 'response',
+      status: 'in_progress',
+      model: model ?? 'codex',
+      output: [],
+    },
+  });
+  sse(res, {
+    type: 'response.output_item.added',
+    output_index: 0,
+    item: {
+      id: outputItemId,
+      type: 'message',
+      status: 'in_progress',
+      role: 'assistant',
+      content: [],
+    },
+  });
+  sse(res, {
+    type: 'response.content_part.added',
+    item_id: outputItemId,
+    output_index: 0,
+    content_index: 0,
+    part: { type: 'output_text', text: '' },
+  });
+
+  const child = spawn(codexCliPath, args, {
+    cwd: process.cwd(),
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdoutBuffer = '';
+  let stderrBuffer = '';
+  let finalText = '';
+  let completed = false;
+
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', chunk => {
+    stdoutBuffer += chunk;
+    const lines = stdoutBuffer.split(/\r?\n/);
+    stdoutBuffer = lines.pop() ?? '';
+    for (const line of lines) {
+      const event = parseJsonLine(line);
+      const item = event?.item;
+      if (event?.type === 'item.completed' && item && typeof item === 'object') {
+        const record = item as Record<string, unknown>;
+        if (record.type === 'agent_message' && typeof record.text === 'string' && record.text) {
+          finalText += record.text;
+          sse(res, {
+            type: 'response.output_text.delta',
+            item_id: outputItemId,
+            output_index: 0,
+            content_index: 0,
+            delta: record.text,
+          });
+        }
+      }
+    }
+  });
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', chunk => {
+    stderrBuffer += chunk;
+  });
+  child.on('error', error => {
+    if (completed) return;
+    completed = true;
+    sse(res, {
+      type: 'response.failed',
+      response: { id: responseId, status: 'failed', error: { message: error.message } },
+    });
+    res.end();
+  });
+  child.on('close', code => {
+    if (completed) return;
+    completed = true;
+    if (code === 0) {
+      sse(res, {
+        type: 'response.output_text.done',
+        item_id: outputItemId,
+        output_index: 0,
+        content_index: 0,
+        text: finalText,
+      });
+      sse(res, {
+        type: 'response.completed',
+        response: {
+          id: responseId,
+          object: 'response',
+          status: 'completed',
+          model: model ?? 'codex',
+          output: [
+            {
+              id: outputItemId,
+              type: 'message',
+              status: 'completed',
+              role: 'assistant',
+              content: [{ type: 'output_text', text: finalText }],
+            },
+          ],
+        },
+      });
+      res.end('data: [DONE]\n\n');
+      return;
+    }
+    sse(res, {
+      type: 'response.failed',
+      response: {
+        id: responseId,
+        status: 'failed',
+        error: { message: stderrBuffer.trim() || `Codex exited with code ${code ?? 'unknown'}.` },
+      },
+    });
+    res.end();
+  });
+  req.on('close', () => {
+    if (!completed) child.kill('SIGTERM');
+  });
+};
+
 const handleProxyRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
@@ -223,11 +448,30 @@ const handleProxyRequest = async (
   }
 
   const body = await readBody(req);
-  const verification = verifyDispatch(req, body, config);
-  if (!verification.ok) {
-    json(res, verification.status, {
-      error: 'Unauthorized',
-      message: verification.message,
+  if (!config.allowUnsignedRequests) {
+    const verification = verifyDispatch(req, body, config);
+    if (!verification.ok) {
+      json(res, verification.status, {
+        error: 'Unauthorized',
+        message: verification.message,
+      });
+      return;
+    }
+  }
+
+  if (
+    config.backend === 'codex' &&
+    req.method === 'POST' &&
+    (req.url === '/v1/responses' || req.url?.startsWith('/v1/responses?'))
+  ) {
+    await handleCodexResponsesRequest(req, res, body, config);
+    return;
+  }
+
+  if (!config.upstreamBaseUrl) {
+    json(res, 502, {
+      error: 'Bad Gateway',
+      message: 'No upstream is configured for this model proxy route.',
     });
     return;
   }
@@ -290,16 +534,22 @@ export const createModelProxyServer = (config: ServiceConfig) =>
   });
 
 export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): ServiceConfig => {
-  const upstreamBaseUrl = env.MODEL_PROXY_UPSTREAM_BASE_URL?.trim();
-  if (!upstreamBaseUrl) {
-    throw new Error('MODEL_PROXY_UPSTREAM_BASE_URL is required.');
+  const backend = env.MODEL_PROXY_BACKEND === 'codex' ? 'codex' : 'proxy';
+  const upstreamBaseUrl = env.MODEL_PROXY_UPSTREAM_BASE_URL?.trim() || null;
+  if (backend === 'proxy' && !upstreamBaseUrl) {
+    throw new Error('MODEL_PROXY_UPSTREAM_BASE_URL is required when MODEL_PROXY_BACKEND is proxy.');
   }
 
   return {
     host: env.MODEL_PROXY_HOST?.trim() || DEFAULT_HOST,
     port: Number.parseInt(env.MODEL_PROXY_PORT || String(DEFAULT_PORT), 10),
-    upstreamBaseUrl: upstreamBaseUrl.replace(/\/+$/, ''),
+    upstreamBaseUrl: upstreamBaseUrl ? upstreamBaseUrl.replace(/\/+$/, '') : null,
     upstreamAuthorization: env.MODEL_PROXY_UPSTREAM_AUTHORIZATION?.trim() || null,
+    backend,
+    codexCliPath: env.MODEL_PROXY_CODEX_CLI_PATH?.trim() || 'codex',
+    codexHome: env.MODEL_PROXY_CODEX_HOME?.trim() || `${process.env.HOME}/.codex`,
+    codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
+    allowUnsignedRequests: env.MODEL_PROXY_ALLOW_UNSIGNED_REQUESTS === '1',
   };
 };
 
@@ -308,7 +558,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const server = createModelProxyServer(config);
   server.listen(config.port, config.host, () => {
     console.log(
-      `[ModelProxy] Listening on http://${config.host}:${config.port} -> ${config.upstreamBaseUrl}`
+      `[ModelProxy] Listening on http://${config.host}:${config.port} backend=${config.backend ?? 'proxy'}`
     );
   });
 }

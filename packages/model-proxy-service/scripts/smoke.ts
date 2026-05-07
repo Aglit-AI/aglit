@@ -70,6 +70,11 @@ const proxy = createModelProxyServer({
   port: 0,
   upstreamBaseUrl: `http://127.0.0.1:${upstreamPort}`,
   upstreamAuthorization: null,
+  backend: 'proxy',
+  codexCliPath: 'codex',
+  codexHome: `${process.env.HOME}/.codex`,
+  codexExtraPath: null,
+  allowUnsignedRequests: false,
   trustedWorkerPublicKey: workerPublicKey,
 });
 const proxyPort = await listen(proxy);
