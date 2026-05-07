@@ -54,23 +54,33 @@ const requireAuth = async (c: any, next: () => Promise<void>) => {
   c.set('authenticatedUser', {
     id: 'user_test',
     userId: 'public_user_test',
-    email: 'mike@example.com',
+    email: c.req.header('x-smoke-user-email') || 'mike@example.com',
   });
   await next();
 };
 
 const allowlist = {
   async get(key: string) {
-    if (key !== 'company:example.com') {
-      return null;
+    if (key === 'company:example.com') {
+      return {
+        company: {
+          id: 'example.com',
+          name: 'Example',
+        },
+        tier: 'business',
+      };
     }
-    return {
-      company: {
-        id: 'example.com',
-        name: 'Example',
-      },
-      tier: 'business',
-    };
+    if (key === 'demo-account:allen@aglit.ai') {
+      return {
+        email: 'allen@aglit.ai',
+        company: {
+          id: 'aglit.ai',
+          name: 'Aglit AI',
+        },
+        tier: 'demo',
+      };
+    }
+    return null;
   },
 };
 
@@ -115,6 +125,27 @@ const main = async () => {
     }
     if (upstreamSawAuthorization) {
       throw new Error('Public API caller Authorization header leaked to upstream.');
+    }
+    const demoResponse = await app.fetch(
+      new Request('https://app.aglit.ai/api/models/v1/responses', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer public-api-user-token',
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          'x-smoke-user-email': 'allen@aglit.ai',
+        },
+        body: JSON.stringify({ model: 'codex', input: 'hello from demo', stream: true }),
+      }),
+      {
+        MODEL_COMPANY_ALLOWLIST: allowlist,
+        MODEL_WORKER_BASE_URL: `http://127.0.0.1:${modelProxyPort}`,
+        AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: workerPrivateKey,
+      } as any
+    );
+    const demoText = await readText(demoResponse);
+    if (!demoResponse.ok || !demoText.includes('[DONE]')) {
+      throw new Error(`Unexpected demo account proxy response: ${demoResponse.status} ${demoText}`);
     }
     console.log('[public-api model proxy smoke] passed');
   } finally {

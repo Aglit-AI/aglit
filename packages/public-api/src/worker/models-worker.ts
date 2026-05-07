@@ -225,6 +225,7 @@ const stripHopByHopHeaders = (headers: Headers): Headers => {
     'transfer-encoding',
     'upgrade',
     'x-api-key',
+    'x-smoke-user-email',
   ].forEach(header => forwarded.delete(header));
   return forwarded;
 };
