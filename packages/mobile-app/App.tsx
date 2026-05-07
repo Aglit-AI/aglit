@@ -81,7 +81,6 @@ import {
   ROOT_AGENT_CONTEXT_IDS,
   ROOT_AGENT_ID,
   ROOT_AGENT_NAME,
-  ROOT_AGENT_TAGLINE,
   SIGNING_KEYS_STORAGE_KEY,
   SLIDE_OVER_ANIMATION_DURATION_MS,
   SharedKeychainModule,
@@ -1232,6 +1231,9 @@ function AppContent(): React.JSX.Element {
     desktopUnreachable: DESKTOP_UNREACHABLE,
     deviceSetupRequired: DEVICE_SETUP_REQUIRED,
     hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
+    selectedChatLandingAglitIdRef,
+    selectedChatLandingAglitId,
+    defaultChatLandingAglitId: DEFAULT_CHAT_LANDING_AGLIT_ID,
   });
 
   const { loadTasks, loadHomeReferences, refreshChatLandingAglits, loadHomeWidgets } =
@@ -1387,7 +1389,6 @@ function AppContent(): React.JSX.Element {
     availableHomeReferences,
     rootAgentId: ROOT_AGENT_ID,
     rootAgentName: ROOT_AGENT_NAME,
-    rootAgentTagline: ROOT_AGENT_TAGLINE,
     defaultChatLandingAglitId: DEFAULT_CHAT_LANDING_AGLIT_ID,
     selectedChatLandingAglitId,
     hasSession,

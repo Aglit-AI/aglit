@@ -132,8 +132,6 @@ export function MobileNavigationDrawer(props: any) {
             Dashboard
           </Text>
         </TouchableOpacity>
-      </View>
-      <View style={styles.drawerPrimaryNav}>
         <TouchableOpacity
           style={[
             styles.drawerPrimaryNavButton,

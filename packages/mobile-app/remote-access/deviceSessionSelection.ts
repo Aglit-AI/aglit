@@ -1,6 +1,7 @@
 export type RemoteDesktopDevice = {
   deviceId: string;
   deviceName: string;
+  platform?: 'mac' | 'win' | 'linux';
   enabled?: boolean;
   shared?: boolean;
   registeredAt?: string;
@@ -25,9 +26,9 @@ export const hasStoredRemoteSessionForDevice = (
   const record = sessionMap[normalizedDeviceId];
   return Boolean(
     record?.sessionId &&
-      record?.sessionToken &&
-      typeof record.serverPublicKey === 'string' &&
-      record.serverPublicKey.trim().length > 0
+    record?.sessionToken &&
+    typeof record.serverPublicKey === 'string' &&
+    record.serverPublicKey.trim().length > 0
   );
 };
 

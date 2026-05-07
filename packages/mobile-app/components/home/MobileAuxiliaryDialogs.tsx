@@ -12,7 +12,17 @@ import {
 } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react-native';
+import {
+  AlertTriangle,
+  Apple,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Computer,
+  Monitor,
+  RefreshCw,
+  X,
+} from 'lucide-react-native';
 
 type PickerSection = {
   key: string;
@@ -31,6 +41,12 @@ type ChatLandingPickerTab = 'workspaces' | 'computers';
 type PickerDevice = {
   deviceId: string;
   deviceName: string;
+  platform?: 'mac' | 'win' | 'linux';
+};
+
+const renderDevicePlatformIcon = (platform: PickerDevice['platform'], color: string) => {
+  const Icon = platform === 'mac' ? Apple : platform === 'win' ? Monitor : Computer;
+  return <Icon size={17} color={color} strokeWidth={2.1} />;
 };
 
 type ApprovalItem = {
@@ -358,9 +374,10 @@ export function ChatLandingAglitPickerModal({
                                 isSelected && styles.chatLandingPickerOptionBadgeActive,
                               ]}
                             >
-                              <Text style={styles.chatLandingPickerOptionBadgeText}>
-                                {deviceLabel.slice(0, 1).toUpperCase()}
-                              </Text>
+                              {renderDevicePlatformIcon(
+                                device.platform,
+                                isSelected ? '#e0f2fe' : '#7dd3fc'
+                              )}
                             </View>
                             <View style={styles.chatLandingPickerOptionText}>
                               <Text style={styles.chatLandingPickerOptionTitle} numberOfLines={1}>

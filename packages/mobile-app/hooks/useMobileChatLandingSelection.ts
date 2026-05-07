@@ -269,7 +269,6 @@ export function useMobileChatLandingSelection(props: any) {
     accessibleCompanyRoles,
     rootAgentId,
     rootAgentName,
-    rootAgentTagline,
     defaultChatLandingAglitId,
     selectedChatLandingAglitId,
     hasSession,
@@ -305,10 +304,8 @@ export function useMobileChatLandingSelection(props: any) {
       ({
         id: rootAgentId,
         name: rootAgentName,
-        shortDescription: rootAgentTagline,
-        description: rootAgentTagline,
       } as AgentSummary),
-    [agents, rootAgentId, rootAgentName, rootAgentTagline]
+    [agents, rootAgentId, rootAgentName]
   );
 
   const {
@@ -326,7 +323,6 @@ export function useMobileChatLandingSelection(props: any) {
     rootChatLandingAssistant,
     rootAgentId,
     rootAgentName,
-    rootAgentTagline,
     defaultChatLandingAglitId,
     selectedChatLandingAglitId,
   });
@@ -617,12 +613,10 @@ export function useMobileChatLandingSelection(props: any) {
       firstNonEmptyString(
         selectedChatLandingAgentSummary?.shortDescription,
         selectedChatLandingAgentSummary?.description,
-        selectedChatLandingAglit.primaryAssistantShortDescription,
-        rootAgentTagline
-      ) ?? rootAgentTagline,
+        selectedChatLandingAglit.primaryAssistantShortDescription
+      ) ?? '',
     [
       firstNonEmptyString,
-      rootAgentTagline,
       selectedChatLandingAgentSummary,
       selectedChatLandingAglit.primaryAssistantShortDescription,
     ]

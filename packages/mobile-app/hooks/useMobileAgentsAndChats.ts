@@ -1,5 +1,9 @@
 import { useCallback, useMemo } from 'react';
-import { RuntimeApiEndpoint, buildRuntimeApiUrl } from '@aglit-ai/types';
+import {
+  RuntimeApiEndpoint,
+  buildRuntimeApiUrl,
+  buildRuntimeApiUrlFromInput,
+} from '@aglit-ai/types';
 
 export function useMobileAgentsAndChats(props: any) {
   const {
@@ -52,6 +56,9 @@ export function useMobileAgentsAndChats(props: any) {
     desktopUnreachable,
     deviceSetupRequired,
     hasOpenChatTarget,
+    selectedChatLandingAglitIdRef,
+    selectedChatLandingAglitId,
+    defaultChatLandingAglitId,
   } = props;
   const remoteAccessRootUrl = useMemo(
     () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
@@ -59,12 +66,40 @@ export function useMobileAgentsAndChats(props: any) {
   );
   const buildRemoteRuntimeUrl = useCallback(
     (
-      endpoint: typeof RuntimeApiEndpoint.LIST_AGENTS | typeof RuntimeApiEndpoint.LIST_CHATS,
+      endpoint: typeof RuntimeApiEndpoint.LIST_CHATS,
       query: Record<string, string | number | boolean | null | undefined>
     ) =>
       buildRuntimeApiUrl(endpoint, {}, { baseUrl: remoteAccessRootUrl, query, context: 'remote' }),
     [remoteAccessRootUrl]
   );
+  const buildRemoteRuntimeUrlFromInput = useCallback(
+    (
+      endpoint: typeof RuntimeApiEndpoint.LIST_AGENTS,
+      input: { workspaceId: string },
+      query: Record<string, string | number | boolean | null | undefined>
+    ) =>
+      buildRuntimeApiUrlFromInput(endpoint, input, {
+        baseUrl: remoteAccessRootUrl,
+        query,
+        context: 'remote',
+      }),
+    [remoteAccessRootUrl]
+  );
+  const resolveAgentListWorkspaceId = useCallback(() => {
+    const reservedDefaultId =
+      typeof defaultChatLandingAglitId === 'string' ? defaultChatLandingAglitId.trim() : '';
+    const candidates = [
+      typeof selectedChatLandingAglitIdRef?.current === 'string'
+        ? selectedChatLandingAglitIdRef.current
+        : '',
+      typeof selectedChatLandingAglitId === 'string' ? selectedChatLandingAglitId : '',
+    ];
+    const selectedWorkspaceId =
+      candidates
+        .map(value => value.trim())
+        .find(value => value.length > 0 && value !== reservedDefaultId) ?? '';
+    return selectedWorkspaceId || 'personal';
+  }, [defaultChatLandingAglitId, selectedChatLandingAglitId, selectedChatLandingAglitIdRef]);
   const fetchRemoteRuntime = useCallback(
     (url: string) =>
       fetch(url, {
@@ -89,13 +124,19 @@ export function useMobileAgentsAndChats(props: any) {
 
     try {
       const fetchAgentsWithDevice = async (deviceIdOverride: string) => {
-        const agentsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_AGENTS, {
-          deviceId: deviceIdOverride,
-        });
+        const workspaceId = resolveAgentListWorkspaceId();
+        const agentsUrl = buildRemoteRuntimeUrlFromInput(
+          RuntimeApiEndpoint.LIST_AGENTS,
+          { workspaceId },
+          {
+            deviceId: deviceIdOverride,
+          }
+        );
         if (__DEV__) {
           console.log('[loadAgents] requesting agents list', {
             activeDeviceId: activeRemoteDeviceIdRef.current,
             deviceId: deviceIdOverride,
+            workspaceId,
             url: agentsUrl,
           });
         }
@@ -236,7 +277,7 @@ export function useMobileAgentsAndChats(props: any) {
 
       const filteredAgents = listCandidates.filter((agent: any) => {
         const { agentId: baseId } = parseCompositeAgentId(agent.id);
-        return !builderAgentIds.has(baseId);
+        return !builderAgentIds.has(baseId) && agent?.hidden !== true;
       });
 
       setAgentsError(null);

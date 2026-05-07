@@ -369,7 +369,6 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     rootChatLandingAssistant,
     rootAgentId,
     rootAgentName,
-    rootAgentTagline,
     defaultChatLandingAglitId,
     selectedChatLandingAglitId,
   } = props;
@@ -396,7 +395,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     }
 
     if (accessibleCompanyRoles.length === 0) {
-      return [];
+      return managedReferences;
     }
 
     const matchingReferences = managedReferences.filter((reference: HomeTrackedReference) =>
@@ -430,7 +429,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
       })),
     });
 
-    return matchingReferences;
+    return matchingReferences.length > 0 ? matchingReferences : managedReferences;
   }, [accessibleCompanyRoles, activeRemoteDeviceShared, availableHomeReferences]);
   const stableVisibleHomeReferences = useMemo(() => {
     const shouldApplyManagedWorkspaceFiltering =
@@ -463,9 +462,8 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
         primaryAssistantShortDescription:
           firstLocalNonEmptyString(
             rootChatLandingAssistant.shortDescription,
-            rootChatLandingAssistant.description,
-            rootAgentTagline
-          ) ?? rootAgentTagline,
+            rootChatLandingAssistant.description
+          ) ?? '',
       });
     }
 
@@ -527,9 +525,8 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
             explicitAssistant?.description,
             reference.primaryAssistantShortDescription,
             resolvedAssistant.shortDescription,
-            resolvedAssistant.description,
-            rootAgentTagline
-          ) ?? rootAgentTagline,
+            resolvedAssistant.description
+          ) ?? '',
         ...(Array.isArray(reference.primaryAssistantExamplePhrases) &&
         reference.primaryAssistantExamplePhrases.length > 0
           ? {
@@ -590,7 +587,6 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     hasManagedWorkspaceOptions,
     rootAgentId,
     rootAgentName,
-    rootAgentTagline,
     rootChatLandingAssistant,
     stableVisibleHomeReferences,
   ]);
@@ -630,7 +626,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
         kind: 'default',
         primaryAssistantAgentId: rootChatLandingAssistant.id || rootAgentId,
         primaryAssistantName: rootAgentName,
-        primaryAssistantShortDescription: rootAgentTagline,
+        primaryAssistantShortDescription: '',
       },
     [
       chatLandingAglitOptions,
@@ -638,7 +634,6 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
       preferredChatLandingAglitId,
       rootAgentId,
       rootAgentName,
-      rootAgentTagline,
       rootChatLandingAssistant.id,
       selectedChatLandingAglitId,
     ]

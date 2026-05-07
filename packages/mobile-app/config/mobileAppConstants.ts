@@ -87,7 +87,6 @@ export const CHAT_LANDING_SUGGESTION_SCROLL_SPEED_PX_PER_SECOND = 30;
 export const MOBILE_HOME_BACKGROUND_ROTATE_INTERVAL_MS = 12000;
 export const MAX_AGENT_EXAMPLE_PHRASE_RAIL_ITEMS = 6;
 export const MAX_RAIL_EXAMPLE_PHRASE_CHARS = 80;
-export const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
 export const ANDROID_STATUS_BAR_HEIGHT =
   Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
 

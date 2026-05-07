@@ -120,7 +120,17 @@ resolvedChatHostUrl = stripTrailingSlashes(resolvedChatHostUrl);
 export const API_BASE_URL = resolvedApiBaseUrl;
 export const CHAT_HOST_URL = resolvedChatHostUrl;
 export const APP_DOMAIN = resolvePlatformEnv('DOMAIN', 'aglit.ai');
-export const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/api`;
+const resolvePublicApiOrigin = (apiBaseUrl: string, chatHostUrl: string): string => {
+  try {
+    return new URL(apiBaseUrl).origin.replace(/\/+$/, '');
+  } catch {
+    return chatHostUrl.replace(/\/+$/, '');
+  }
+};
+export const REMOTE_ACCESS_API_URL = `${resolvePublicApiOrigin(
+  API_BASE_URL,
+  CHAT_HOST_URL
+)}/remote-access/api`;
 
 export const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||

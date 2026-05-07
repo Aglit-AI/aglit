@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as SecureStore from 'expo-secure-store';
-import type { PublicApiDeviceListResponse, RemoteDesktopDevice as PublicApiRemoteDesktopDevice } from '@aglit-ai/public-api-client';
+import type {
+  PublicApiDeviceListResponse,
+  RemoteDesktopDevice as PublicApiRemoteDesktopDevice,
+} from '@aglit-ai/public-api-client';
 
 import {
   hasStoredRemoteSessionForDevice,
@@ -27,10 +30,16 @@ const normalizeRemoteDesktopDevice = (
   if (!deviceId) {
     return null;
   }
+  const rawPlatform = (device as { platform?: unknown } | null | undefined)?.platform;
+  const platform =
+    rawPlatform === 'mac' || rawPlatform === 'win' || rawPlatform === 'linux'
+      ? rawPlatform
+      : undefined;
 
   return {
     deviceId,
     deviceName: normalizeDeviceName(device?.deviceName, deviceId),
+    platform,
     enabled: device?.enabled !== false,
     shared: device?.shared === true,
     registeredAt: typeof device?.registeredAt === 'string' ? device.registeredAt : undefined,
@@ -83,7 +92,9 @@ export function useMobileRemoteDevices(props: any) {
       }
       const parsed = JSON.parse(stored);
       return Array.isArray(parsed)
-        ? normalizeRemoteDesktopDevices(parsed as Array<PublicApiRemoteDesktopDevice | RemoteDesktopDevice>)
+        ? normalizeRemoteDesktopDevices(
+            parsed as Array<PublicApiRemoteDesktopDevice | RemoteDesktopDevice>
+          )
         : [];
     } catch {
       return [];
@@ -129,7 +140,8 @@ export function useMobileRemoteDevices(props: any) {
         )
       ) as Record<string, RemoteSessionRecord>;
       if (
-        Object.keys(prunedSessionMap).length !== Object.keys(remoteSessionByDeviceRef.current).length
+        Object.keys(prunedSessionMap).length !==
+        Object.keys(remoteSessionByDeviceRef.current).length
       ) {
         persistRemoteSessionMap(prunedSessionMap);
       }
@@ -163,9 +175,9 @@ export function useMobileRemoteDevices(props: any) {
       const nextActiveDeviceId = hasPinnedDevice
         ? effectivePinnedDeviceId
         : (preferredDeviceId ??
-            (hasExistingActive && (existingActiveHasSession || !preferredDeviceHasSession)
-              ? existingActive
-              : firstAvailableDeviceId ?? null));
+          (hasExistingActive && (existingActiveHasSession || !preferredDeviceHasSession)
+            ? existingActive
+            : (firstAvailableDeviceId ?? null)));
 
       const legacySessionForNextActiveDevice =
         nextActiveDeviceId &&

@@ -3154,6 +3154,11 @@ export const mobileAppStyles = StyleSheet.create({
     flex: 1,
     marginRight: 10,
   },
+  devicePickerItemTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   devicePickerItemTitle: {
     color: '#f8fafc',
     fontSize: 14,

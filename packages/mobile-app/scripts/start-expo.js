@@ -1015,7 +1015,10 @@ function readRawEnvFile(filePath) {
     if (!key) {
       return;
     }
-    env[key] = trimmed.slice(equalsIndex + 1).trim().replace(/^['"]|['"]$/g, '');
+    env[key] = trimmed
+      .slice(equalsIndex + 1)
+      .trim()
+      .replace(/^['"]|['"]$/g, '');
   });
   return env;
 }
@@ -1051,19 +1054,7 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
     // Keep the default dev public origin when the configured API URL is malformed.
   }
 
-  let chatHostOrigin = publicOrigin;
-  try {
-    const parsedPublicOrigin = new URL(publicOrigin);
-    if (
-      (parsedPublicOrigin.hostname === 'localhost' || parsedPublicOrigin.hostname === '127.0.0.1') &&
-      parsedPublicOrigin.port === '8787'
-    ) {
-      parsedPublicOrigin.port = '8788';
-      chatHostOrigin = parsedPublicOrigin.origin;
-    }
-  } catch {
-    // Keep the public origin when the configured dev host is malformed.
-  }
+  const chatHostOrigin = publicOrigin;
 
   const publicApiUrlKeys = [
     'EXPO_PUBLIC_API_BASE_URL',

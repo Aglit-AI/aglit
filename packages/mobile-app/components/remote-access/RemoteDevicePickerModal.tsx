@@ -12,13 +12,19 @@ import {
   View,
 } from 'react-native';
 
-import { ChevronRight, X } from 'lucide-react-native';
+import { Apple, ChevronRight, Computer, Monitor, X } from 'lucide-react-native';
 
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 
 export type RemoteDevicePickerEntry = {
   deviceId: string;
   deviceName: string;
+  platform?: 'mac' | 'win' | 'linux';
+};
+
+const renderDevicePlatformIcon = (platform: RemoteDevicePickerEntry['platform'], color: string) => {
+  const Icon = platform === 'mac' ? Apple : platform === 'win' ? Monitor : Computer;
+  return <Icon size={17} color={color} strokeWidth={2.1} />;
 };
 
 type DeviceSwipeRowProps = {
@@ -141,7 +147,10 @@ const DeviceSwipeRow = ({
           disabled={isDeleting}
         >
           <View style={styles.devicePickerItemText}>
-            <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>
+            <View style={styles.devicePickerItemTitleRow}>
+              {renderDevicePlatformIcon(device.platform, '#7dd3fc')}
+              <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>
+            </View>
             <Text style={styles.devicePickerItemSubtitle}>
               {isLinked ? 'Connected' : 'Not connected yet'}
             </Text>
