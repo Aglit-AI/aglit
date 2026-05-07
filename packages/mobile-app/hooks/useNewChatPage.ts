@@ -3,6 +3,9 @@ import { Alert } from 'react-native';
 
 import { ClipboardCheck, MessageSquare, Terminal } from 'lucide-react-native';
 
+import { buildWorkspaceReferenceAssetPath } from '@aglit-ai/types';
+
+import { REMOTE_ACCESS_API_URL } from '../config/mobileRuntimeConfig';
 import {
   MOBILE_MYRA_PERSONALIZATION_AGENT_ID,
   runMobilePersonalizationRefresh,
@@ -121,6 +124,92 @@ const toObjectRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
+const normalizeWorkspaceBrandingAssetPath = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value
+    .trim()
+    .replace(/^\/+/, '')
+    .replace(/^assets[/\\]+/i, '')
+    .trim();
+  return normalized.length > 0 ? normalized : null;
+};
+
+const buildMobileWorkspaceBrandingAssetUrl = (
+  workspaceId: unknown,
+  assetPath: unknown
+): string | null => {
+  const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
+  const normalizedAssetPath = normalizeWorkspaceBrandingAssetPath(assetPath);
+  if (!normalizedWorkspaceId || !normalizedAssetPath) {
+    return null;
+  }
+  try {
+    return new URL(
+      buildWorkspaceReferenceAssetPath(normalizedWorkspaceId, normalizedAssetPath),
+      REMOTE_ACCESS_API_URL
+    ).toString();
+  } catch {
+    return null;
+  }
+};
+
+const buildMobileWorkspaceBrandingPersonalization = (
+  selectedChatLandingAglit: Record<string, unknown>,
+  existingPersonalization: Record<string, unknown> | null
+): Record<string, unknown> | null => {
+  const websiteBranding = toObjectRecord(selectedChatLandingAglit.websiteBranding);
+  const background = toObjectRecord(websiteBranding?.background);
+  const assetUrl = buildMobileWorkspaceBrandingAssetUrl(
+    selectedChatLandingAglit.id,
+    background?.path
+  );
+  if (!assetUrl) {
+    return existingPersonalization;
+  }
+
+  const existingBackgrounds = Array.isArray(existingPersonalization?.backgrounds)
+    ? existingPersonalization.backgrounds
+    : [];
+  const hasExistingBackgrounds = existingBackgrounds.some(backgroundItem =>
+    Boolean(firstNonEmptyString((toObjectRecord(backgroundItem) ?? {}).assetUrl as string))
+  );
+  if (hasExistingBackgrounds) {
+    return existingPersonalization;
+  }
+
+  return {
+    version: 1,
+    updatedAt:
+      firstNonEmptyString(
+        typeof websiteBranding?.capturedAt === 'string' ? websiteBranding.capturedAt : undefined,
+        typeof existingPersonalization?.updatedAt === 'string'
+          ? existingPersonalization.updatedAt
+          : undefined
+      ) ?? new Date(0).toISOString(),
+    ...(existingPersonalization ?? {}),
+    backgrounds: [
+      {
+        mediaType: 'image',
+        assetUrl,
+        thumbnailAssetUrl: assetUrl,
+        provider: 'workspace-branding',
+        imageGenProvider: 'workspace-branding',
+        source: 'generated',
+        toolName: 'workspace_branding',
+        prompt:
+          firstNonEmptyString(
+            typeof selectedChatLandingAglit.label === 'string'
+              ? `${selectedChatLandingAglit.label} workspace background`
+              : undefined,
+            typeof background?.sourceUrl === 'string' ? background.sourceUrl : undefined
+          ) ?? 'Workspace background',
+      },
+    ],
+  };
+};
+
 export function useNewChatPage(props: Record<string, unknown>) {
   const chatLandingFeedTaskItems = (props.chatLandingFeedTaskItems as TaskRecord[]) ?? [];
   const chatLandingSortedTasks = (props.chatLandingSortedTasks as TaskRecord[]) ?? [];
@@ -144,6 +233,14 @@ export function useNewChatPage(props: Record<string, unknown>) {
     selectedChatLandingAglit.companyLogoUrl.trim().length > 0
       ? selectedChatLandingAglit.companyLogoUrl.trim()
       : null;
+  const effectiveChatLandingPersonalization = useMemo(
+    () =>
+      buildMobileWorkspaceBrandingPersonalization(
+        selectedChatLandingAglit,
+        chatLandingPersonalization
+      ),
+    [chatLandingPersonalization, selectedChatLandingAglit]
+  );
   const handleSubmitChatLanding = props.handleSubmitChatLanding as (
     message?: string,
     options?: { provider?: unknown }
@@ -188,14 +285,12 @@ export function useNewChatPage(props: Record<string, unknown>) {
   const hasLoadedChatLandingWorkspacePreferenceRef =
     props.hasLoadedChatLandingWorkspacePreferenceRef as { current: boolean };
   const chatLandingAglitOptions = (props.chatLandingAglitOptions as unknown[]) ?? [];
-  const selectedChatLandingAglitId = (props.selectedChatLandingAglitId as string) ?? '';
-  const preferredChatLandingAglitId = (props.preferredChatLandingAglitId as string | null) ?? null;
-  const hasUserSelectedChatLandingAglitRef = props.hasUserSelectedChatLandingAglitRef as {
+  const selectedWorkspaceId = (props.selectedWorkspaceId as string) ?? '';
+  const preferredWorkspaceId = (props.preferredWorkspaceId as string | null) ?? null;
+  const hasUserSelectedWorkspaceRef = props.hasUserSelectedWorkspaceRef as {
     current: boolean;
   };
-  const setSelectedChatLandingAglitId = props.setSelectedChatLandingAglitId as (
-    value: string
-  ) => void;
+  const setSelectedWorkspaceId = props.setSelectedWorkspaceId as (value: string) => void;
   const setSelectedHomeScopeValue = props.setSelectedHomeScopeValue as (value: string) => void;
   const buildHomeScopeValueForChatLandingAglit = props.buildHomeScopeValueForChatLandingAglit as (
     option: unknown
@@ -304,19 +399,19 @@ export function useNewChatPage(props: Record<string, unknown>) {
   ]);
 
   const resolvedChatLandingPersonalization = useMemo(() => {
-    if (!chatLandingPersonalization) {
+    if (!effectiveChatLandingPersonalization) {
       return null;
     }
 
-    const backgrounds = Array.isArray(chatLandingPersonalization.backgrounds)
-      ? chatLandingPersonalization.backgrounds
+    const backgrounds = Array.isArray(effectiveChatLandingPersonalization.backgrounds)
+      ? effectiveChatLandingPersonalization.backgrounds
       : [];
-    const music = Array.isArray(chatLandingPersonalization.music)
-      ? chatLandingPersonalization.music
+    const music = Array.isArray(effectiveChatLandingPersonalization.music)
+      ? effectiveChatLandingPersonalization.music
       : [];
 
     return {
-      ...chatLandingPersonalization,
+      ...effectiveChatLandingPersonalization,
       backgrounds: backgrounds
         .map(background => {
           const record = toObjectRecord(background) ?? {};
@@ -352,10 +447,10 @@ export function useNewChatPage(props: Record<string, unknown>) {
         };
       }),
     };
-  }, [chatLandingPersonalization, resolveChatLandingRenderableAssetUrl]);
+  }, [effectiveChatLandingPersonalization, resolveChatLandingRenderableAssetUrl]);
 
   const resolvedChatLandingBackgroundPersonalization = useMobileChatLandingBackgroundSelection({
-    chatLandingPersonalization,
+    chatLandingPersonalization: effectiveChatLandingPersonalization,
     defaultChatLandingBackgroundPersonalization,
     selectedChatLandingAglitKind: selectedChatLandingAglit.kind,
     resolveChatLandingRenderableAssetUrl,
@@ -517,10 +612,10 @@ export function useNewChatPage(props: Record<string, unknown>) {
   useMobileChatLandingPickerEffects({
     hasLoadedChatLandingWorkspacePreferenceRef,
     chatLandingAglitOptions,
-    selectedChatLandingAglitId,
-    preferredChatLandingAglitId,
-    hasUserSelectedChatLandingAglitRef,
-    setSelectedChatLandingAglitId,
+    selectedWorkspaceId,
+    preferredWorkspaceId,
+    hasUserSelectedWorkspaceRef,
+    setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
     buildHomeScopeValueForChatLandingAglit,
     hasSession,

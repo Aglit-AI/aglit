@@ -12,17 +12,9 @@ import {
 } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-import {
-  AlertTriangle,
-  Apple,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Computer,
-  Monitor,
-  RefreshCw,
-  X,
-} from 'lucide-react-native';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-react-native';
+
+import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
 
 type PickerSection = {
   key: string;
@@ -45,8 +37,7 @@ type PickerDevice = {
 };
 
 const renderDevicePlatformIcon = (platform: PickerDevice['platform'], color: string) => {
-  const Icon = platform === 'mac' ? Apple : platform === 'win' ? Monitor : Computer;
-  return <Icon size={17} color={color} strokeWidth={2.1} />;
+  return <DevicePlatformBrandIcon platform={platform} size={17} color={color} />;
 };
 
 type ApprovalItem = {

@@ -64,6 +64,14 @@ export function useHomeResourcesScope({
   scopedHomeWidgets: MobileHomeWidgetItem[];
   chatLandingSortedTasks: TaskSummary[];
 } {
+  const selectedWorkspaceScopeValue = useMemo(
+    () => buildHomeScopeValueForChatLandingAglit(selectedChatLandingAglit),
+    [buildHomeScopeValueForChatLandingAglit, selectedChatLandingAglit]
+  );
+  const selectedHomeScopeIsCurrentWorkspace =
+    selectedChatLandingAglit.kind === 'reference' &&
+    selectedWorkspaceScopeValue === selectedHomeScopeValue;
+
   const companyScopedHomeReferences = useMemo(
     () =>
       availableHomeReferences.filter(
@@ -143,11 +151,20 @@ export function useHomeResourcesScope({
   );
 
   useEffect(() => {
+    if (selectedHomeScopeIsCurrentWorkspace) {
+      return;
+    }
     if (homeScopeOptions.some(option => option.value === selectedHomeScopeValue)) {
       return;
     }
     setSelectedHomeScopeValue(allScopeValue);
-  }, [allScopeValue, homeScopeOptions, selectedHomeScopeValue, setSelectedHomeScopeValue]);
+  }, [
+    allScopeValue,
+    homeScopeOptions,
+    selectedHomeScopeIsCurrentWorkspace,
+    selectedHomeScopeValue,
+    setSelectedHomeScopeValue,
+  ]);
 
   const selectedHomeScope = useMemo<HomeScopeOption>(() => {
     const found = homeScopeOptions.find(option => option.value === selectedHomeScopeValue);
@@ -199,11 +216,7 @@ export function useHomeResourcesScope({
       return tasks;
     }
 
-    const selectedWorkspaceScopeValue =
-      buildHomeScopeValueForChatLandingAglit(selectedChatLandingAglit);
-    const shouldApplyWorkspaceTaskFallback =
-      selectedChatLandingAglit.kind === 'reference' &&
-      selectedWorkspaceScopeValue === selectedHomeScopeValue;
+    const shouldApplyWorkspaceTaskFallback = selectedHomeScopeIsCurrentWorkspace;
 
     return tasks.filter(task => {
       const record = task as unknown as Record<string, unknown>;
@@ -223,10 +236,10 @@ export function useHomeResourcesScope({
       return Boolean(taskAgentId && matchesAgentId(selectedChatLandingAgentId, taskAgentId));
     });
   }, [
-    buildHomeScopeValueForChatLandingAglit,
     matchesAgentId,
     selectedChatLandingAgentId,
     selectedChatLandingAglit,
+    selectedHomeScopeIsCurrentWorkspace,
     selectedHomeScope.kind,
     selectedHomeScopeValue,
     tasks,

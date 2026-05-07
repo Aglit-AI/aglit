@@ -12,7 +12,9 @@ import {
   View,
 } from 'react-native';
 
-import { Apple, ChevronRight, Computer, Monitor, X } from 'lucide-react-native';
+import { ChevronRight, X } from 'lucide-react-native';
+
+import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
 
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 
@@ -23,8 +25,7 @@ export type RemoteDevicePickerEntry = {
 };
 
 const renderDevicePlatformIcon = (platform: RemoteDevicePickerEntry['platform'], color: string) => {
-  const Icon = platform === 'mac' ? Apple : platform === 'win' ? Monitor : Computer;
-  return <Icon size={17} color={color} strokeWidth={2.1} />;
+  return <DevicePlatformBrandIcon platform={platform} size={17} color={color} />;
 };
 
 type DeviceSwipeRowProps = {

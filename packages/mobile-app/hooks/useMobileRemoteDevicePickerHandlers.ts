@@ -15,6 +15,12 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
     pinnedRemoteDeviceIdRef,
     applyRemoteSessionForDevice,
     deleteRemoteDevice,
+    loadAgents,
+    loadChats,
+    loadTasks,
+    loadHomeReferences,
+    loadHomeWidgets,
+    chatFetchLimit,
     styles,
     devices,
     remoteDevicesLoading,
@@ -42,6 +48,11 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
             if (reused) {
               setAgentsError(null);
               setChatsError(null);
+              void loadAgents?.();
+              void loadChats?.(chatFetchLimit, { reset: true });
+              void loadTasks?.();
+              void loadHomeReferences?.();
+              void loadHomeWidgets?.();
               return;
             }
             suppressAutoTwoFactorDialogRef.current = false;
@@ -64,11 +75,21 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
           if (reused) {
             setAgentsError(null);
             setChatsError(null);
+            void loadAgents?.();
+            void loadChats?.(chatFetchLimit, { reset: true });
+            void loadTasks?.();
+            void loadHomeReferences?.();
+            void loadHomeWidgets?.();
             return;
           }
           applyRemoteSessionForDevice(device.deviceId);
           setAgentsError(null);
           setChatsError(null);
+          void loadAgents?.();
+          void loadChats?.(chatFetchLimit, { reset: true });
+          void loadTasks?.();
+          void loadHomeReferences?.();
+          void loadHomeWidgets?.();
         } finally {
           if (suppressAutoTwoFactorDialogRef.current) {
             suppressAutoTwoFactorDialogRef.current = false;
@@ -78,7 +99,13 @@ export function useMobileRemoteDevicePickerHandlers(props: any) {
     },
     [
       applyRemoteSessionForDevice,
+      chatFetchLimit,
       devicePickerMode,
+      loadAgents,
+      loadChats,
+      loadHomeReferences,
+      loadHomeWidgets,
+      loadTasks,
       logAppEvent,
       openTwoFactorDialogForDevice,
       pinnedRemoteDeviceIdRef,

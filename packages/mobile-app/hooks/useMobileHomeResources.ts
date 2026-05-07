@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
+import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
 const LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY = 'aglit_last_known_home_references';
 
@@ -148,9 +149,9 @@ export function useMobileHomeResources(props: any) {
   const {
     hasSession,
     executeTaskTool,
-    selectedChatLandingAglitIdRef,
-    selectedChatLandingAglitId,
-    preferredChatLandingAglitId,
+    selectedWorkspaceIdRef,
+    selectedWorkspaceId,
+    preferredWorkspaceId,
     fetchWithRetry,
     appendRemoteAccessDeviceId,
     buildAuthHeaders,
@@ -183,6 +184,9 @@ export function useMobileHomeResources(props: any) {
   );
   const setChatLandingAglitRefreshing = useChatLandingPickerStateStore(
     state => state.setChatLandingAglitRefreshing
+  );
+  const selectedRemoteWorkspaceId = useMobileRemoteSelectionStore(
+    state => state.selectedWorkspaceId
   );
   const clearDesktopUnreachableIfHealthy = useCallback(() => {
     if (typeof setAgentsError === 'function') {
@@ -230,21 +234,22 @@ export function useMobileHomeResources(props: any) {
 
     setTasksLoading(true);
     try {
+      const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId;
       const workspaceCandidates = [
-        typeof selectedChatLandingAglitIdRef?.current === 'string'
-          ? selectedChatLandingAglitIdRef.current
-          : null,
-        typeof selectedChatLandingAglitId === 'string' ? selectedChatLandingAglitId : null,
-        typeof preferredChatLandingAglitId === 'string' ? preferredChatLandingAglitId : null,
+        currentSelection,
+        typeof selectedWorkspaceIdRef?.current === 'string' ? selectedWorkspaceIdRef.current : null,
+        selectedRemoteWorkspaceId,
+        typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : null,
+        typeof preferredWorkspaceId === 'string' ? preferredWorkspaceId : null,
       ];
-      const selectedWorkspaceId =
+      const resolvedWorkspaceId =
         workspaceCandidates
           .map(value => (typeof value === 'string' ? value.trim() : ''))
           .find(value => value.length > 0 && value !== DEFAULT_CHAT_LANDING_AGLIT_ID) ?? null;
       const result = await executeTaskTool(
         {
           action: 'list',
-          ...(selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : {}),
+          ...(resolvedWorkspaceId ? { workspaceId: resolvedWorkspaceId } : {}),
         },
         'UI: List mobile home tasks'
       );
@@ -270,9 +275,10 @@ export function useMobileHomeResources(props: any) {
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
-    preferredChatLandingAglitId,
-    selectedChatLandingAglitId,
-    selectedChatLandingAglitIdRef,
+    preferredWorkspaceId,
+    selectedWorkspaceId,
+    selectedWorkspaceIdRef,
+    selectedRemoteWorkspaceId,
     setTasks,
     setTasksLoading,
   ]);

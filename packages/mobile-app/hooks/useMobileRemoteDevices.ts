@@ -109,17 +109,7 @@ export function useMobileRemoteDevices(props: any) {
     setRemoteDevicesLoading(true);
     setRemoteDevicesError(null);
     try {
-      const response = await publicApiClient.request('/users/me/devices', {}, {});
-
-      if (!response.ok) {
-        const errorPayload = await response.json().catch(() => null);
-        setRemoteDevicesError(errorPayload?.message || 'Failed to load devices');
-        const storedDevices = await loadStoredRemoteDevices();
-        setRemoteDevices(current => (current.length > 0 ? current : storedDevices));
-        return;
-      }
-
-      const payload = await response.json().catch(() => null);
+      const payload = await publicApiClient.invoke('/me/devices', {});
       const fetchedDevices = Array.isArray((payload as PublicApiDeviceListResponse | null)?.devices)
         ? normalizeRemoteDesktopDevices((payload as PublicApiDeviceListResponse).devices)
         : [];

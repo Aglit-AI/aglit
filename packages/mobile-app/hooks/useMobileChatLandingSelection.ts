@@ -269,8 +269,8 @@ export function useMobileChatLandingSelection(props: any) {
     accessibleCompanyRoles,
     rootAgentId,
     rootAgentName,
-    defaultChatLandingAglitId,
-    selectedChatLandingAglitId,
+    defaultWorkspaceId,
+    selectedWorkspaceId,
     hasSession,
     resolveAgentTarget,
     activeRemoteDeviceId,
@@ -280,7 +280,7 @@ export function useMobileChatLandingSelection(props: any) {
     mountedChatTarget,
     setMountedChatTarget,
     selectedChatLandingAgentIdRef,
-    selectedChatLandingAglitIdRef,
+    selectedWorkspaceIdRef,
     chatLandingFeedRequestIdRef,
     executeFileTool,
     appendRemoteAccessDeviceId,
@@ -311,7 +311,7 @@ export function useMobileChatLandingSelection(props: any) {
   const {
     chatLandingAglitOptions,
     chatLandingAglitSections,
-    preferredChatLandingAglitId,
+    preferredWorkspaceId,
     selectedChatLandingAglit,
     chatLandingBadgeTitle,
     chatLandingBadgeSubtitle,
@@ -323,8 +323,8 @@ export function useMobileChatLandingSelection(props: any) {
     rootChatLandingAssistant,
     rootAgentId,
     rootAgentName,
-    defaultChatLandingAglitId,
-    selectedChatLandingAglitId,
+    defaultWorkspaceId,
+    selectedWorkspaceId,
   });
 
   const workspacePrimaryAssistantId =
@@ -447,19 +447,19 @@ export function useMobileChatLandingSelection(props: any) {
 
   useEffect(() => {
     selectedChatLandingAgentIdRef.current = selectedChatLandingAgentId;
-    selectedChatLandingAglitIdRef.current = selectedChatLandingAglit.id;
+    selectedWorkspaceIdRef.current = selectedChatLandingAglit.id;
   }, [
     selectedChatLandingAgentId,
     selectedChatLandingAgentIdRef,
     selectedChatLandingAglit.id,
-    selectedChatLandingAglitIdRef,
+    selectedWorkspaceIdRef,
   ]);
 
   const { loadChatLandingFeed } = useMobileChatLandingFeed({
     hasSession,
     chatLandingFeedRequestIdRef,
     selectedChatLandingAgentIdRef,
-    selectedChatLandingAglitIdRef,
+    selectedWorkspaceIdRef,
     chatLandingLastResolvedFeedKeyRef,
     setChatLandingPersonalization,
     setChatLandingFeedTaskItems,
@@ -475,7 +475,7 @@ export function useMobileChatLandingSelection(props: any) {
     handleAccountDeleted,
     decryptResponseData,
     homePersonalizationSessionId,
-    defaultChatLandingAglitId,
+    defaultWorkspaceId,
     getRemoteSessionErrorReason,
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
@@ -729,7 +729,7 @@ export function useMobileChatLandingSelection(props: any) {
   return {
     chatLandingAglitOptions,
     chatLandingAglitSections,
-    preferredChatLandingAglitId,
+    preferredWorkspaceId,
     selectedChatLandingAglit,
     selectedChatLandingAgentId,
     selectedChatLandingAgentName,

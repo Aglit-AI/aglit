@@ -75,6 +75,7 @@ export function useMobileRemoteAuthTransport(props: any) {
     const headers: Record<string, string> = {};
     if (normalizedUserEmail) {
       headers['X-Aglit-User-Email'] = normalizedUserEmail;
+      headers['x-cloudflare-oauth-email'] = normalizedUserEmail;
     }
     if (csrfToken && csrfToken.length > 0) {
       headers['X-AGLIT-CSRF'] = csrfToken;

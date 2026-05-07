@@ -11,10 +11,10 @@ type UseHomePreferencesProps = {
   selectedHomeScopeValue: string;
   setSelectedHomeScopeValue: (value: string) => void;
   hasLoadedHomeScopePreferenceRef: MutableRefObject<boolean>;
-  selectedChatLandingAglitId: string;
-  setSelectedChatLandingAglitId: (value: string) => void;
+  selectedWorkspaceId: string;
+  setSelectedWorkspaceId: (value: string) => void;
   hasLoadedChatLandingWorkspacePreferenceRef: MutableRefObject<boolean>;
-  hasUserSelectedChatLandingAglitRef: MutableRefObject<boolean>;
+  hasUserSelectedWorkspaceRef: MutableRefObject<boolean>;
 };
 
 export function useHomePreferences(props: UseHomePreferencesProps): void {
@@ -22,10 +22,10 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
     selectedHomeScopeValue,
     setSelectedHomeScopeValue,
     hasLoadedHomeScopePreferenceRef,
-    selectedChatLandingAglitId,
-    setSelectedChatLandingAglitId,
+    selectedWorkspaceId,
+    setSelectedWorkspaceId,
     hasLoadedChatLandingWorkspacePreferenceRef,
-    hasUserSelectedChatLandingAglitRef,
+    hasUserSelectedWorkspaceRef,
   } = props;
 
   useEffect(() => {
@@ -57,8 +57,8 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
         const stored = await SecureStore.getItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY);
         if (!cancelled && typeof stored === 'string' && stored.trim().length > 0) {
           const normalizedStoredWorkspaceId = stored.trim();
-          setSelectedChatLandingAglitId(normalizedStoredWorkspaceId);
-          hasUserSelectedChatLandingAglitRef.current =
+          setSelectedWorkspaceId(normalizedStoredWorkspaceId);
+          hasUserSelectedWorkspaceRef.current =
             normalizedStoredWorkspaceId !== DEFAULT_CHAT_LANDING_AGLIT_ID;
         }
       } catch {
@@ -75,8 +75,8 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
     };
   }, [
     hasLoadedChatLandingWorkspacePreferenceRef,
-    hasUserSelectedChatLandingAglitRef,
-    setSelectedChatLandingAglitId,
+    hasUserSelectedWorkspaceRef,
+    setSelectedWorkspaceId,
   ]);
 
   useEffect(() => {
@@ -94,11 +94,10 @@ export function useHomePreferences(props: UseHomePreferencesProps): void {
     if (!hasLoadedChatLandingWorkspacePreferenceRef.current) {
       return;
     }
-    void SecureStore.setItemAsync(
-      CHAT_LANDING_WORKSPACE_STORAGE_KEY,
-      selectedChatLandingAglitId
-    ).catch(() => {
-      // Ignore preference write failures.
-    });
-  }, [hasLoadedChatLandingWorkspacePreferenceRef, selectedChatLandingAglitId]);
+    void SecureStore.setItemAsync(CHAT_LANDING_WORKSPACE_STORAGE_KEY, selectedWorkspaceId).catch(
+      () => {
+        // Ignore preference write failures.
+      }
+    );
+  }, [hasLoadedChatLandingWorkspacePreferenceRef, selectedWorkspaceId]);
 }

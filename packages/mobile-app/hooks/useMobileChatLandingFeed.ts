@@ -96,7 +96,7 @@ export function useMobileChatLandingFeed(props: any) {
     hasSession,
     chatLandingFeedRequestIdRef,
     selectedChatLandingAgentIdRef,
-    selectedChatLandingAglitIdRef,
+    selectedWorkspaceIdRef,
     chatLandingLastResolvedFeedKeyRef,
     setChatLandingPersonalization,
     setChatLandingFeedTaskItems,
@@ -111,7 +111,7 @@ export function useMobileChatLandingFeed(props: any) {
     handleAccountDeleted,
     decryptResponseData,
     homePersonalizationSessionId,
-    defaultChatLandingAglitId,
+    defaultWorkspaceId,
     getRemoteSessionErrorReason,
     isEncryptionKeyMismatchError,
     remoteCredentialResetReasons,
@@ -124,7 +124,7 @@ export function useMobileChatLandingFeed(props: any) {
       const requestId = ++chatLandingFeedRequestIdRef.current;
       const normalizedReferenceId =
         typeof workspaceId === 'string' && workspaceId.trim().length > 0 ? workspaceId.trim() : '';
-      const requestFeedKey = `${normalizedAgentId}::${normalizedReferenceId || defaultChatLandingAglitId}`;
+      const requestFeedKey = `${normalizedAgentId}::${normalizedReferenceId || defaultWorkspaceId}`;
       const applyCachedFeed = (): boolean => {
         const cachedFeed = chatLandingFeedCache.get(requestFeedKey);
         if (!cachedFeed) {
@@ -255,8 +255,8 @@ export function useMobileChatLandingFeed(props: any) {
         const isStaleRequest =
           chatLandingFeedRequestIdRef.current !== requestId ||
           selectedChatLandingAgentIdRef.current !== normalizedAgentId ||
-          selectedChatLandingAglitIdRef.current !==
-            (normalizedReferenceId.length > 0 ? normalizedReferenceId : defaultChatLandingAglitId);
+          selectedWorkspaceIdRef.current !==
+            (normalizedReferenceId.length > 0 ? normalizedReferenceId : defaultWorkspaceId);
         if (isStaleRequest) {
           return;
         }
@@ -305,7 +305,7 @@ export function useMobileChatLandingFeed(props: any) {
       chatLandingFeedRequestIdRef,
       chatLandingLastResolvedFeedKeyRef,
       decryptResponseData,
-      defaultChatLandingAglitId,
+      defaultWorkspaceId,
       fetchWithRetry,
       getRemoteSessionErrorReason,
       handleAccountDeleted,
@@ -318,7 +318,7 @@ export function useMobileChatLandingFeed(props: any) {
       resetRemoteAccessCredentials,
       resolveAgentTarget,
       selectedChatLandingAgentIdRef,
-      selectedChatLandingAglitIdRef,
+      selectedWorkspaceIdRef,
       setChatLandingFeedTaskItems,
       setChatLandingPersonalization,
       setChatLandingUseWorkspaceTaskRailOnly,

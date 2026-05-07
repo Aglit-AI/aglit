@@ -133,7 +133,7 @@ export function useAuthSession(props: any) {
     closeChatModal,
     setInfoModal,
     setChatLandingDraft,
-    hasUserSelectedChatLandingAglitRef,
+    hasUserSelectedWorkspaceRef,
     setAgentsPage,
     setAuthError,
     setHasSession,
@@ -220,7 +220,7 @@ export function useAuthSession(props: any) {
       setInfoModal(null);
       resetSelectedMainSection();
       setChatLandingDraft('');
-      hasUserSelectedChatLandingAglitRef.current = false;
+      hasUserSelectedWorkspaceRef.current = false;
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
       setAgentsPage(0);
@@ -256,7 +256,7 @@ export function useAuthSession(props: any) {
       derivedAesKeyRef,
       encryptionKeysRef,
       ENCRYPTION_KEYS_STORAGE_KEY,
-      hasUserSelectedChatLandingAglitRef,
+      hasUserSelectedWorkspaceRef,
       oauthProviderRef,
       OAUTH_PROVIDER_STORAGE_KEY,
       pendingChatTargetRef,

@@ -2,7 +2,9 @@ import { useCallback, useEffect, type MutableRefObject } from 'react';
 import { Alert } from 'react-native';
 import type { MobileAnalyticsParams } from '../analytics';
 import type { TypedTFunction } from '../i18n';
+import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
+import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 import type { ActiveChatTarget } from '../types/mobileApp';
 
 type TaskRecord = {
@@ -21,7 +23,7 @@ type UseMobileHomeTaskRunnerProps = {
   logAppEvent: (eventName: string, params?: MobileAnalyticsParams) => void;
   executeTaskTool: (args: Record<string, unknown>, reason: string) => Promise<TaskRunPayload>;
   selectedChatLandingAgentIdRef: MutableRefObject<string | null>;
-  selectedChatLandingAglitIdRef: MutableRefObject<string | null>;
+  selectedWorkspaceIdRef: MutableRefObject<string | null>;
   resolveAgentTarget: (
     agentId: string,
     fallbackDeviceId: string | null
@@ -229,7 +231,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
     logAppEvent,
     executeTaskTool,
     selectedChatLandingAgentIdRef,
-    selectedChatLandingAglitIdRef,
+    selectedWorkspaceIdRef,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
     rootAgentId,
@@ -241,10 +243,17 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
     t,
   } = props;
   const setTaskRunnerState = useMobileTaskRunnerStore(state => state.setTaskRunnerState);
+  const selectedRemoteWorkspaceId = useMobileRemoteSelectionStore(
+    state => state.selectedWorkspaceId
+  );
 
   const runTaskFromHome = useCallback(
     async (task: TaskRecord) => {
-      const selectedWorkspaceId = toTrimmedString(selectedChatLandingAglitIdRef.current);
+      const selectedWorkspaceId =
+        toTrimmedString(selectedRemoteWorkspaceId) === DEFAULT_CHAT_LANDING_AGLIT_ID
+          ? null
+          : (toTrimmedString(selectedRemoteWorkspaceId) ??
+            toTrimmedString(selectedWorkspaceIdRef.current));
       const taskToolWorkspaceArgs = selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : {};
       console.log('[mobile task launch] enter runTaskFromHome', {
         tappedTaskId: task.id,
@@ -343,7 +352,7 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             sessionId: launchedSessionId,
             agentId: launchedAgentId,
             selectedChatLandingAgentId: selectedChatLandingAgentIdRef.current,
-            selectedChatLandingAglitId: selectedChatLandingAglitIdRef.current,
+            selectedWorkspaceId: selectedWorkspaceIdRef.current,
           });
           const resolvedAgent = resolveAgentTarget(
             launchedAgentId || rootAgentId,
@@ -400,7 +409,8 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
       rootAgentId,
       runningTaskId,
       selectedChatLandingAgentIdRef,
-      selectedChatLandingAglitIdRef,
+      selectedWorkspaceIdRef,
+      selectedRemoteWorkspaceId,
       setRunningTaskId,
       suppressAutoTwoFactorDialogRef,
       t,

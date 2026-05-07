@@ -8,10 +8,10 @@ export function useMobileChatLandingPickerEffects(props: any) {
   const {
     hasLoadedChatLandingWorkspacePreferenceRef,
     chatLandingAglitOptions,
-    selectedChatLandingAglitId,
-    preferredChatLandingAglitId,
-    hasUserSelectedChatLandingAglitRef,
-    setSelectedChatLandingAglitId,
+    selectedWorkspaceId,
+    preferredWorkspaceId,
+    hasUserSelectedWorkspaceRef,
+    setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
     buildHomeScopeValueForChatLandingAglit,
     hasSession,
@@ -34,23 +34,20 @@ export function useMobileChatLandingPickerEffects(props: any) {
       return;
     }
     const hasSelectedOption = chatLandingAglitOptions.some(
-      (option: any) => option.id === selectedChatLandingAglitId
+      (option: any) => option.id === selectedWorkspaceId
     );
     const preferredOption =
-      chatLandingAglitOptions.find((option: any) => option.id === preferredChatLandingAglitId) ??
-      null;
+      chatLandingAglitOptions.find((option: any) => option.id === preferredWorkspaceId) ?? null;
     const shouldAdoptPreferredWorkspace =
       Boolean(preferredOption) &&
-      preferredOption.id !== selectedChatLandingAglitId &&
-      (!hasUserSelectedChatLandingAglitRef.current ||
-        !selectedChatLandingAglitId ||
-        selectedChatLandingAglitId === DEFAULT_CHAT_LANDING_AGLIT_ID) &&
+      preferredOption.id !== selectedWorkspaceId &&
+      !hasUserSelectedWorkspaceRef.current &&
       (!hasSelectedOption ||
-        !selectedChatLandingAglitId ||
-        selectedChatLandingAglitId === DEFAULT_CHAT_LANDING_AGLIT_ID);
+        !selectedWorkspaceId ||
+        selectedWorkspaceId === DEFAULT_CHAT_LANDING_AGLIT_ID);
     if (!hasSelectedOption || shouldAdoptPreferredWorkspace) {
-      hasUserSelectedChatLandingAglitRef.current = false;
-      setSelectedChatLandingAglitId(preferredChatLandingAglitId);
+      hasUserSelectedWorkspaceRef.current = false;
+      setSelectedWorkspaceId(preferredWorkspaceId);
       if (preferredOption) {
         setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
       }
@@ -59,10 +56,10 @@ export function useMobileChatLandingPickerEffects(props: any) {
     buildHomeScopeValueForChatLandingAglit,
     chatLandingAglitOptions,
     hasLoadedChatLandingWorkspacePreferenceRef,
-    hasUserSelectedChatLandingAglitRef,
-    preferredChatLandingAglitId,
-    selectedChatLandingAglitId,
-    setSelectedChatLandingAglitId,
+    hasUserSelectedWorkspaceRef,
+    preferredWorkspaceId,
+    selectedWorkspaceId,
+    setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
   ]);
 

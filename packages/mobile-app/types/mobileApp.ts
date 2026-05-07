@@ -75,6 +75,29 @@ export type HomeTrackedReference = {
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
+  websiteBranding?: WorkspaceWebsiteBranding;
+};
+
+export type WorkspaceWebsiteBranding = {
+  capturedAt?: string;
+  sourcePageUrl?: string;
+  brandColors?: {
+    primary?: string;
+    secondary?: string;
+    accent?: string;
+    textOnPrimary?: string;
+  };
+  background?: {
+    path?: string;
+    sourceUrl?: string;
+  };
+  fonts?: Array<{
+    family?: string;
+    weight?: string;
+    style?: string;
+    path?: string;
+    sourceUrl?: string;
+  }>;
 };
 
 export type CompanyRoleRecord = {
@@ -104,6 +127,7 @@ export type ChatLandingAglitOption = {
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
   primaryAssistantExamplePhrases?: string[];
+  websiteBranding?: WorkspaceWebsiteBranding;
 };
 
 export type MobileManagedSource = {

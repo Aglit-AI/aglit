@@ -43,10 +43,7 @@ const resolveChatLandingWorkspaceLogoUri = (
     ? `${iconPath}?agentId=${encodeURIComponent(trimmedRootAgentId)}`
     : iconPath;
 
-  return appendRemoteAccessDeviceId(
-    iconUrl,
-    activeRemoteDeviceId
-  );
+  return appendRemoteAccessDeviceId(iconUrl, activeRemoteDeviceId);
 };
 
 export function useMobileWorkspaceAndDevicePicker(props: any) {
@@ -61,15 +58,22 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl,
     rootAgentId,
-    hasUserSelectedChatLandingAglitRef,
-    setSelectedChatLandingAglitId,
+    hasUserSelectedWorkspaceRef,
+    selectedWorkspaceIdRef,
+    setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
     buildHomeScopeValueForChatLandingAglit,
     styles,
     remoteDevicesLoading,
-    selectedChatLandingAglitId,
+    selectedWorkspaceId,
     refreshChatLandingAglits,
     openTwoFactorDialogForDevice,
+    loadAgents,
+    loadChats,
+    loadTasks,
+    loadHomeReferences,
+    loadHomeWidgets,
+    chatFetchLimit,
   } = props;
   const devicePickerMode = useRemoteDevicePickerStateStore(state => state.devicePickerMode);
   const setDevicePickerMode = useRemoteDevicePickerStateStore(state => state.setDevicePickerMode);
@@ -105,7 +109,9 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     if (!activeId) {
       return null;
     }
-    const activeDevice = remoteDevices.find((device: RemoteDesktopDevice) => device.deviceId === activeId);
+    const activeDevice = remoteDevices.find(
+      (device: RemoteDesktopDevice) => device.deviceId === activeId
+    );
     return normalizeMobileDeviceName(activeDevice?.deviceName) ?? fallbackActiveDeviceName;
   }, [activeRemoteDeviceId, fallbackActiveDeviceName, remoteDevices]);
   const unifiedRemoteDevices = useMemo(() => {
@@ -226,16 +232,31 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       if (!option) {
         return;
       }
-      hasUserSelectedChatLandingAglitRef.current = true;
-      setSelectedChatLandingAglitId(option.id);
+      hasUserSelectedWorkspaceRef.current = true;
+      if (selectedWorkspaceIdRef) {
+        selectedWorkspaceIdRef.current = option.id;
+      }
+      setSelectedWorkspaceId(option.id);
       setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(option));
       setShowChatLandingAglitPicker(false);
+      void loadAgents?.();
+      void loadChats?.(chatFetchLimit, { reset: true });
+      void loadTasks?.();
+      void loadHomeReferences?.();
+      void loadHomeWidgets?.();
     },
     [
       buildHomeScopeValueForChatLandingAglit,
       chatLandingAglitOptions,
-      hasUserSelectedChatLandingAglitRef,
-      setSelectedChatLandingAglitId,
+      chatFetchLimit,
+      hasUserSelectedWorkspaceRef,
+      selectedWorkspaceIdRef,
+      loadAgents,
+      loadChats,
+      loadHomeReferences,
+      loadHomeWidgets,
+      loadTasks,
+      setSelectedWorkspaceId,
       setSelectedHomeScopeValue,
       setShowChatLandingAglitPicker,
     ]
@@ -259,7 +280,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     setChatLandingPickerDialogData({
       styles,
       sections: chatLandingPickerSections,
-      selectedId: selectedChatLandingAglitId,
+      selectedId: selectedWorkspaceId,
       devices: unifiedRemoteDevices,
       remoteDevicesLoading,
       activeDeviceId: activeRemoteDeviceId ?? null,
@@ -284,7 +305,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     unifiedRemoteDevices,
     refreshChatLandingAglits,
     remoteDevicesLoading,
-    selectedChatLandingAglitId,
+    selectedWorkspaceId,
     setChatLandingPickerDialogData,
     styles,
   ]);

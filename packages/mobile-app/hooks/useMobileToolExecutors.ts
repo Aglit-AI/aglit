@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, type MutableRefObject } from 'react';
 import {
   RuntimeApiEndpoint,
   buildRuntimeApiUrl,
@@ -6,7 +6,41 @@ import {
   type ToolExecutionResponse,
 } from '@aglit-ai/types';
 
-export function useMobileToolExecutors(props: any) {
+type RemoteSessionRequest = {
+  headers: Record<string, string>;
+  jsonBody: unknown;
+};
+
+type ResolvedAgentTarget = {
+  agentId: string;
+  baseAgentId: string;
+  deviceId: string | null;
+};
+
+type MobileToolName = 'p1_task' | 'p1_chat' | 'p1_agent' | 'p1_system' | 'p1_file';
+
+type UseMobileToolExecutorsProps = {
+  hasSession: boolean;
+  remoteAccessApiUrl: string;
+  prepareRemoteSessionRequest: (
+    body: unknown,
+    options?: { encrypt?: boolean }
+  ) => RemoteSessionRequest;
+  refreshAccessTokenSafely: () => Promise<void>;
+  resolveAgentTarget: (agentId: string, fallbackDeviceId: string | null) => ResolvedAgentTarget;
+  rootAgentId: string;
+  activeRemoteDeviceIdRef: MutableRefObject<string | null>;
+};
+
+const toTrimmedString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
   const {
     hasSession,
     remoteAccessApiUrl,
@@ -15,7 +49,6 @@ export function useMobileToolExecutors(props: any) {
     resolveAgentTarget,
     rootAgentId,
     activeRemoteDeviceIdRef,
-    handleAccountDeleted,
   } = props;
   const remoteAccessRootUrl = useMemo(
     () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
@@ -98,7 +131,7 @@ export function useMobileToolExecutors(props: any) {
 
   const executeToolEnvelope = useCallback(
     async (
-      toolName: 'p1_task' | 'p1_chat' | 'p1_agent' | 'p1_system' | 'p1_file',
+      toolName: MobileToolName,
       args: Record<string, unknown>,
       reason: string,
       missingSessionMessage: string,
@@ -111,6 +144,7 @@ export function useMobileToolExecutors(props: any) {
 
       const executeOnce = async (): Promise<Response> => {
         const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
+        const workspaceId = toTrimmedString(args.workspaceId);
         const requestPayload: ToolExecutionRequest = {
           jsonrpc: '2.0',
           id: `mobile-${toolName}-${Date.now().toString(36)}`,
@@ -123,18 +157,29 @@ export function useMobileToolExecutors(props: any) {
           },
         };
         const request = prepareRemoteSessionRequest(requestPayload, { encrypt: true });
+        const query: Record<string, string> = {};
+        if (resolvedAgent.deviceId) {
+          query.deviceId = resolvedAgent.deviceId;
+        }
+        if (workspaceId) {
+          query.workspaceId = workspaceId;
+        }
         const url = buildRuntimeApiUrl(
           RuntimeApiEndpoint.EXECUTE_AGENT_TOOL,
           { agentId: resolvedAgent.baseAgentId },
           {
             baseUrl: remoteAccessRootUrl,
-            query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
+            query: Object.keys(query).length > 0 ? query : undefined,
             context: 'remote',
           }
         );
+        const headers = {
+          ...request.headers,
+          ...(workspaceId ? { 'x-aglit-workspace-id': workspaceId } : {}),
+        };
         return fetch(url, {
           method: 'POST',
-          headers: request.headers,
+          headers,
           credentials: 'include',
           body: JSON.stringify(request.jsonBody),
         });
@@ -196,7 +241,7 @@ export function useMobileToolExecutors(props: any) {
 
   const executeStructuredTool = useCallback(
     async (
-      toolName: 'p1_task' | 'p1_chat' | 'p1_agent' | 'p1_system',
+      toolName: Exclude<MobileToolName, 'p1_file'>,
       args: Record<string, unknown>,
       reason: string,
       missingSessionMessage: string,

@@ -7,7 +7,7 @@ import type {
 } from '../types/mobileApp';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
-const DEFAULT_WORKSPACE_LABEL = 'User';
+const DEFAULT_WORKSPACE_LABEL = 'Personal workspace';
 
 const isDefaultScopePlaceholder = (value?: string | null): boolean => {
   const normalized = value?.trim().toLowerCase() || '';
@@ -369,13 +369,13 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     rootChatLandingAssistant,
     rootAgentId,
     rootAgentName,
-    defaultChatLandingAglitId,
-    selectedChatLandingAglitId,
+    defaultWorkspaceId,
+    selectedWorkspaceId,
   } = props;
   const lastValidVisibleHomeReferencesRef = useRef<HomeTrackedReference[]>([]);
   const visibleHomeReferences = useMemo(() => {
     const shouldApplyManagedWorkspaceFiltering =
-      activeRemoteDeviceShared || accessibleCompanyRoles.length > 0;
+      activeRemoteDeviceShared && accessibleCompanyRoles.length > 0;
     const managedReferences = shouldApplyManagedWorkspaceFiltering
       ? availableHomeReferences.filter((reference: HomeTrackedReference) =>
           Boolean(
@@ -433,7 +433,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
   }, [accessibleCompanyRoles, activeRemoteDeviceShared, availableHomeReferences]);
   const stableVisibleHomeReferences = useMemo(() => {
     const shouldApplyManagedWorkspaceFiltering =
-      activeRemoteDeviceShared || accessibleCompanyRoles.length > 0;
+      activeRemoteDeviceShared && accessibleCompanyRoles.length > 0;
     if (!shouldApplyManagedWorkspaceFiltering) {
       return visibleHomeReferences;
     }
@@ -447,25 +447,23 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
       lastValidVisibleHomeReferencesRef.current = visibleHomeReferences;
     }
   }, [visibleHomeReferences]);
-  const hasManagedWorkspaceOptions = stableVisibleHomeReferences.length > 0;
-
   const chatLandingAglitOptions = useMemo(() => {
     const byId = new Map<string, any>();
-    if (!hasManagedWorkspaceOptions) {
-      byId.set(defaultChatLandingAglitId, {
-        id: defaultChatLandingAglitId,
-        label: DEFAULT_WORKSPACE_LABEL,
-        kind: 'default',
-        primaryAssistantAgentId: rootChatLandingAssistant.id || rootAgentId,
-        primaryAssistantName:
-          firstLocalNonEmptyString(rootChatLandingAssistant.name, rootAgentName) ?? rootAgentName,
-        primaryAssistantShortDescription:
-          firstLocalNonEmptyString(
-            rootChatLandingAssistant.shortDescription,
-            rootChatLandingAssistant.description
-          ) ?? '',
-      });
-    }
+    byId.set(defaultWorkspaceId, {
+      id: defaultWorkspaceId,
+      label: DEFAULT_WORKSPACE_LABEL,
+      primaryLabel: DEFAULT_WORKSPACE_LABEL,
+      scopeLabel: 'Personal',
+      kind: 'default',
+      primaryAssistantAgentId: rootChatLandingAssistant.id || rootAgentId,
+      primaryAssistantName:
+        firstLocalNonEmptyString(rootChatLandingAssistant.name, rootAgentName) ?? rootAgentName,
+      primaryAssistantShortDescription:
+        firstLocalNonEmptyString(
+          rootChatLandingAssistant.shortDescription,
+          rootChatLandingAssistant.description
+        ) ?? '',
+    });
 
     for (const reference of stableVisibleHomeReferences) {
       if (!reference.id || byId.has(reference.id)) {
@@ -517,6 +515,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
         organizationName: reference.organizationName,
         teamName: reference.teamName,
         companyLogoUrl: reference.companyLogoUrl,
+        websiteBranding: reference.websiteBranding,
         primaryAssistantAgentId: resolvedAssistantId,
         primaryAssistantName: stripAssistantCompanySuffix(resolvedAssistantName, reference),
         primaryAssistantShortDescription:
@@ -543,10 +542,10 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     }
 
     return Array.from(byId.values()).sort((left, right) => {
-      if (left.id === defaultChatLandingAglitId) {
+      if (left.id === defaultWorkspaceId) {
         return -1;
       }
-      if (right.id === defaultChatLandingAglitId) {
+      if (right.id === defaultWorkspaceId) {
         return 1;
       }
 
@@ -583,8 +582,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
     });
   }, [
     agents,
-    defaultChatLandingAglitId,
-    hasManagedWorkspaceOptions,
+    defaultWorkspaceId,
     rootAgentId,
     rootAgentName,
     rootChatLandingAssistant,
@@ -593,7 +591,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
 
   const chatLandingAglitSections = useMemo(() => {
     const definitions = [
-      { key: 'user', label: 'User' },
+      { key: 'user', label: 'Personal' },
       { key: 'team', label: 'Team' },
       { key: 'organization', label: 'Organization' },
       { key: 'company', label: 'Company' },
@@ -609,17 +607,17 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
       .filter(section => section.options.length > 0);
   }, [chatLandingAglitOptions]);
 
-  const preferredChatLandingAglitId = useMemo(
-    () => getPreferredWorkspaceId(chatLandingAglitOptions, defaultChatLandingAglitId),
-    [chatLandingAglitOptions, defaultChatLandingAglitId]
+  const preferredWorkspaceId = useMemo(
+    () => getPreferredWorkspaceId(chatLandingAglitOptions, defaultWorkspaceId),
+    [chatLandingAglitOptions, defaultWorkspaceId]
   );
 
   const selectedChatLandingAglit = useMemo(
     () =>
-      chatLandingAglitOptions.find((option: any) => option.id === selectedChatLandingAglitId) ??
-      chatLandingAglitOptions.find((option: any) => option.id === preferredChatLandingAglitId) ??
+      chatLandingAglitOptions.find((option: any) => option.id === selectedWorkspaceId) ??
+      chatLandingAglitOptions.find((option: any) => option.id === preferredWorkspaceId) ??
       chatLandingAglitOptions[0] ?? {
-        id: defaultChatLandingAglitId,
+        id: defaultWorkspaceId,
         label: DEFAULT_WORKSPACE_LABEL,
         primaryLabel: DEFAULT_WORKSPACE_LABEL,
         scopeLabel: 'Personal',
@@ -630,12 +628,12 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
       },
     [
       chatLandingAglitOptions,
-      defaultChatLandingAglitId,
-      preferredChatLandingAglitId,
+      defaultWorkspaceId,
+      preferredWorkspaceId,
       rootAgentId,
       rootAgentName,
       rootChatLandingAssistant.id,
-      selectedChatLandingAglitId,
+      selectedWorkspaceId,
     ]
   );
 
@@ -646,7 +644,7 @@ export function useMobileChatLandingWorkspaceSelector(props: any) {
   return {
     chatLandingAglitOptions,
     chatLandingAglitSections,
-    preferredChatLandingAglitId,
+    preferredWorkspaceId,
     selectedChatLandingAglit,
     chatLandingBadgeTitle,
     chatLandingBadgeSubtitle,

@@ -211,6 +211,7 @@ import { useMobileHomeRefreshStore } from './stores/mobile-home-refresh-store';
 import { useMobileInfoWebDialogStore } from './stores/mobile-info-web-dialog-store';
 import { useMobileMainSectionStore } from './stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from './stores/mobile-nav-drawer-store';
+import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-store';
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type {
   ActiveChatTarget,
@@ -239,7 +240,7 @@ function AppContent(): React.JSX.Element {
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const pendingChatTargetRef = useRef<ActiveChatTarget | null>(null);
   const selectedChatLandingAgentIdRef = useRef<string | null>(null);
-  const selectedChatLandingAglitIdRef = useRef<string | null>(null);
+  const selectedWorkspaceIdRef = useRef<string | null>(null);
   const chatLandingFeedRequestIdRef = useRef(0);
   const pendingChatInteractionRef = useRef<ReturnType<
     typeof InteractionManager.runAfterInteractions
@@ -343,7 +344,8 @@ function AppContent(): React.JSX.Element {
     Record<string, RemoteSessionRecord>
   >({});
   const remoteDevicesRef = useRef<RemoteDesktopDevice[]>([]);
-  const [activeRemoteDeviceId, setActiveRemoteDeviceId] = useState<string | null>(null);
+  const activeRemoteDeviceId = useMobileRemoteSelectionStore(state => state.selectedDeviceId);
+  const setActiveRemoteDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
   const activeRemoteDeviceIdRef = useRef<string | null>(null);
   const pinnedRemoteDeviceIdRef = useRef<string | null>(null);
   const twoFactorTargetDeviceIdRef = useRef<string | null>(null);
@@ -376,8 +378,11 @@ function AppContent(): React.JSX.Element {
   const [agentsPage, setAgentsPage] = useState(0);
   const isAglitEmployee = isAglitEmployeeEmail(userEmail);
 
-  const [selectedChatLandingAglitId, setSelectedChatLandingAglitId] = useState('');
-  const hasUserSelectedChatLandingAglitRef = useRef(false);
+  const selectedWorkspaceId = useMobileRemoteSelectionStore(state => state.selectedWorkspaceId);
+  const setSelectedWorkspaceId = useMobileRemoteSelectionStore(
+    state => state.setSelectedWorkspaceId
+  );
+  const hasUserSelectedWorkspaceRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
   const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
@@ -996,7 +1001,7 @@ function AppContent(): React.JSX.Element {
     closeChatModal: closeChatModalFromRef,
     setInfoModal,
     setChatLandingDraft,
-    hasUserSelectedChatLandingAglitRef,
+    hasUserSelectedWorkspaceRef,
     setAgentsPage,
     setAuthError,
     setHasSession,
@@ -1141,7 +1146,6 @@ function AppContent(): React.JSX.Element {
     resolveAgentTarget,
     rootAgentId: ROOT_AGENT_ID,
     activeRemoteDeviceIdRef,
-    handleAccountDeleted,
   });
 
   const {
@@ -1231,18 +1235,18 @@ function AppContent(): React.JSX.Element {
     desktopUnreachable: DESKTOP_UNREACHABLE,
     deviceSetupRequired: DEVICE_SETUP_REQUIRED,
     hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
-    selectedChatLandingAglitIdRef,
-    selectedChatLandingAglitId,
-    defaultChatLandingAglitId: DEFAULT_CHAT_LANDING_AGLIT_ID,
+    selectedWorkspaceIdRef,
+    selectedWorkspaceId,
+    defaultWorkspaceId: DEFAULT_CHAT_LANDING_AGLIT_ID,
   });
 
   const { loadTasks, loadHomeReferences, refreshChatLandingAglits, loadHomeWidgets } =
     useMobileHomeResources({
       hasSession,
       executeTaskTool,
-      selectedChatLandingAglitIdRef,
-      selectedChatLandingAglitId,
-      preferredChatLandingAglitId: selectedChatLandingAglitIdRef.current,
+      selectedWorkspaceIdRef,
+      selectedWorkspaceId,
+      preferredWorkspaceId: selectedWorkspaceIdRef.current,
       fetchWithRetry,
       appendRemoteAccessDeviceId,
       buildAuthHeaders,
@@ -1275,10 +1279,10 @@ function AppContent(): React.JSX.Element {
     selectedHomeScopeValue,
     setSelectedHomeScopeValue,
     hasLoadedHomeScopePreferenceRef,
-    selectedChatLandingAglitId,
-    setSelectedChatLandingAglitId,
+    selectedWorkspaceId,
+    setSelectedWorkspaceId,
     hasLoadedChatLandingWorkspacePreferenceRef,
-    hasUserSelectedChatLandingAglitRef,
+    hasUserSelectedWorkspaceRef,
   });
 
   useUserSettingsActions({
@@ -1303,7 +1307,7 @@ function AppContent(): React.JSX.Element {
     logAppEvent,
     executeTaskTool,
     selectedChatLandingAgentIdRef,
-    selectedChatLandingAglitIdRef,
+    selectedWorkspaceIdRef,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
     rootAgentId: ROOT_AGENT_ID,
@@ -1360,7 +1364,7 @@ function AppContent(): React.JSX.Element {
   const {
     chatLandingAglitOptions,
     chatLandingAglitSections,
-    preferredChatLandingAglitId,
+    preferredWorkspaceId,
     selectedChatLandingAglit,
     selectedChatLandingAgentId,
     selectedChatLandingAgentName,
@@ -1389,8 +1393,8 @@ function AppContent(): React.JSX.Element {
     availableHomeReferences,
     rootAgentId: ROOT_AGENT_ID,
     rootAgentName: ROOT_AGENT_NAME,
-    defaultChatLandingAglitId: DEFAULT_CHAT_LANDING_AGLIT_ID,
-    selectedChatLandingAglitId,
+    defaultWorkspaceId: DEFAULT_CHAT_LANDING_AGLIT_ID,
+    selectedWorkspaceId,
     hasSession,
     resolveAgentTarget,
     activeRemoteDeviceId,
@@ -1402,7 +1406,7 @@ function AppContent(): React.JSX.Element {
     mountedChatTarget,
     setMountedChatTarget,
     selectedChatLandingAgentIdRef,
-    selectedChatLandingAglitIdRef,
+    selectedWorkspaceIdRef,
     chatLandingFeedRequestIdRef,
     executeFileTool,
     appendRemoteAccessDeviceId,
@@ -1419,6 +1423,29 @@ function AppContent(): React.JSX.Element {
     remoteCredentialResetReasons: REMOTE_CREDENTIAL_RESET_REASONS,
     resetRemoteAccessCredentials,
   });
+
+  const lastWorkspaceResourceRefreshKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hasSession || !selectedChatLandingAglit?.id) {
+      return;
+    }
+    const refreshKey = `${activeRemoteDeviceId ?? ''}:${selectedChatLandingAglit.id}`;
+    if (lastWorkspaceResourceRefreshKeyRef.current === refreshKey) {
+      return;
+    }
+    lastWorkspaceResourceRefreshKeyRef.current = refreshKey;
+    void loadAgents();
+    void loadTasks();
+    void loadHomeWidgets({ silent: true });
+  }, [
+    activeRemoteDeviceId,
+    hasSession,
+    loadAgents,
+    loadHomeWidgets,
+    loadTasks,
+    selectedChatLandingAglit?.id,
+  ]);
+
   const effectiveRemoteDevices = remoteDevices;
   const effectiveRemoteDevicesLoading = remoteDevicesLoading;
   const chatLandingComposerPlaceholder = useChatLandingComposerPlaceholder({
@@ -1426,8 +1453,50 @@ function AppContent(): React.JSX.Element {
     selectedAgentName: selectedChatLandingAgentName,
   });
 
+  const chatLandingWorkspaceTheme = useMemo(() => {
+    const websiteBranding =
+      selectedChatLandingAglit?.websiteBranding &&
+      typeof selectedChatLandingAglit.websiteBranding === 'object'
+        ? (selectedChatLandingAglit.websiteBranding as {
+            brandColors?: {
+              primary?: string;
+              secondary?: string;
+              accent?: string;
+              textOnPrimary?: string;
+            };
+          })
+        : null;
+    const brandColors = websiteBranding?.brandColors;
+    const primary = typeof brandColors?.primary === 'string' ? brandColors.primary.trim() : '';
+    if (!primary) {
+      return chatLandingPersonalization?.theme;
+    }
+    const secondary =
+      typeof brandColors?.secondary === 'string' && brandColors.secondary.trim().length > 0
+        ? brandColors.secondary.trim()
+        : primary;
+    const accent =
+      typeof brandColors?.accent === 'string' && brandColors.accent.trim().length > 0
+        ? brandColors.accent.trim()
+        : secondary;
+    const textOnPrimary =
+      typeof brandColors?.textOnPrimary === 'string' && brandColors.textOnPrimary.trim().length > 0
+        ? brandColors.textOnPrimary.trim()
+        : undefined;
+    return {
+      ...chatLandingPersonalization?.theme,
+      accentGradient: [primary, secondary, accent],
+      buttonGradient: [primary, secondary, accent],
+      borderColor: `${primary}66`,
+      composerBorderColor: `${primary}66`,
+      surfaceTint: `${primary}24`,
+      composerBackground: `${secondary}24`,
+      ...(textOnPrimary ? { titleColor: textOnPrimary } : {}),
+    };
+  }, [chatLandingPersonalization?.theme, selectedChatLandingAglit]);
+
   const chatLandingThemeStyles = useChatLandingThemeStyles({
-    theme: chatLandingPersonalization?.theme,
+    theme: chatLandingWorkspaceTheme,
     desktopTitleFontFamily: DESKTOP_TITLE_FONT_FAMILY,
     desktopBodyFontFamily: DESKTOP_BODY_FONT_FAMILY,
     desktopChatTitleFontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
@@ -1552,15 +1621,22 @@ function AppContent(): React.JSX.Element {
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
     rootAgentId: ROOT_AGENT_ID,
-    hasUserSelectedChatLandingAglitRef,
-    setSelectedChatLandingAglitId,
+    hasUserSelectedWorkspaceRef,
+    selectedWorkspaceIdRef,
+    setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
     buildHomeScopeValueForChatLandingAglit,
     styles,
     remoteDevicesLoading: effectiveRemoteDevicesLoading,
-    selectedChatLandingAglitId: selectedChatLandingAglit.id ?? '',
+    selectedWorkspaceId: selectedChatLandingAglit.id ?? '',
     refreshChatLandingAglits,
     openTwoFactorDialogForDevice,
+    loadAgents,
+    loadChats,
+    loadTasks,
+    loadHomeReferences,
+    loadHomeWidgets,
+    chatFetchLimit: CHAT_FETCH_LIMIT,
   });
   const agentsSectionTitle = t('home.agentsSection.title');
   const { deleteRemoteDevice, tryReuseServerSessionForDevice } =
@@ -1614,6 +1690,12 @@ function AppContent(): React.JSX.Element {
     devices: devicePickerDevices,
     remoteDevicesLoading,
     linkedDeviceIds,
+    loadAgents,
+    loadChats,
+    loadTasks,
+    loadHomeReferences,
+    loadHomeWidgets,
+    chatFetchLimit: CHAT_FETCH_LIMIT,
   });
 
   const handleOpenHomeWidgetLink = useCallback((url: string) => {
@@ -1694,10 +1776,10 @@ function AppContent(): React.JSX.Element {
     executeTaskTool,
     hasLoadedChatLandingWorkspacePreferenceRef,
     chatLandingAglitOptions,
-    selectedChatLandingAglitId,
-    preferredChatLandingAglitId,
-    hasUserSelectedChatLandingAglitRef,
-    setSelectedChatLandingAglitId,
+    selectedWorkspaceId,
+    preferredWorkspaceId,
+    hasUserSelectedWorkspaceRef,
+    setSelectedWorkspaceId,
     setSelectedHomeScopeValue,
     buildHomeScopeValueForChatLandingAglit,
     chatLandingPersonalizationWasRunningRef,

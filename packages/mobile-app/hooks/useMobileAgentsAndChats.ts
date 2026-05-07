@@ -4,6 +4,8 @@ import {
   buildRuntimeApiUrl,
   buildRuntimeApiUrlFromInput,
 } from '@aglit-ai/types';
+import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
+import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 
 export function useMobileAgentsAndChats(props: any) {
   const {
@@ -56,13 +58,16 @@ export function useMobileAgentsAndChats(props: any) {
     desktopUnreachable,
     deviceSetupRequired,
     hasOpenChatTarget,
-    selectedChatLandingAglitIdRef,
-    selectedChatLandingAglitId,
-    defaultChatLandingAglitId,
+    selectedWorkspaceIdRef,
+    selectedWorkspaceId,
+    defaultWorkspaceId,
   } = props;
   const remoteAccessRootUrl = useMemo(
     () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
     [remoteAccessApiUrl]
+  );
+  const selectedRemoteWorkspaceId = useMobileRemoteSelectionStore(
+    state => state.selectedWorkspaceId
   );
   const buildRemoteRuntimeUrl = useCallback(
     (
@@ -87,19 +92,25 @@ export function useMobileAgentsAndChats(props: any) {
   );
   const resolveAgentListWorkspaceId = useCallback(() => {
     const reservedDefaultId =
-      typeof defaultChatLandingAglitId === 'string' ? defaultChatLandingAglitId.trim() : '';
+      typeof defaultWorkspaceId === 'string' ? defaultWorkspaceId.trim() : '';
+    const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId;
     const candidates = [
-      typeof selectedChatLandingAglitIdRef?.current === 'string'
-        ? selectedChatLandingAglitIdRef.current
-        : '',
-      typeof selectedChatLandingAglitId === 'string' ? selectedChatLandingAglitId : '',
+      currentSelection,
+      typeof selectedWorkspaceIdRef?.current === 'string' ? selectedWorkspaceIdRef.current : '',
+      selectedRemoteWorkspaceId,
+      typeof selectedWorkspaceId === 'string' ? selectedWorkspaceId : '',
     ];
-    const selectedWorkspaceId =
+    const resolvedWorkspaceId =
       candidates
         .map(value => value.trim())
-        .find(value => value.length > 0 && value !== reservedDefaultId) ?? '';
-    return selectedWorkspaceId || 'personal';
-  }, [defaultChatLandingAglitId, selectedChatLandingAglitId, selectedChatLandingAglitIdRef]);
+        .find(
+          value =>
+            value.length > 0 &&
+            value !== reservedDefaultId &&
+            value !== DEFAULT_CHAT_LANDING_AGLIT_ID
+        ) ?? '';
+    return resolvedWorkspaceId || 'personal';
+  }, [defaultWorkspaceId, selectedWorkspaceId, selectedWorkspaceIdRef, selectedRemoteWorkspaceId]);
   const fetchRemoteRuntime = useCallback(
     (url: string) =>
       fetch(url, {
