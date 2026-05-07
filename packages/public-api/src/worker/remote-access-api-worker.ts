@@ -1759,21 +1759,24 @@ const importRemoteWorkerIdentityPrivateKey = async (env: RemoteChatEnv): Promise
 };
 
 const serializeTunnelRequestBody = (body: unknown): string => {
+  const canonicalizeJsonText = (value: string): string => {
+    try {
+      return JSON.stringify(JSON.parse(value));
+    } catch {
+      return value;
+    }
+  };
   if (body == null) {
     return '';
   }
   if (typeof body === 'string') {
-    return body;
+    return canonicalizeJsonText(body);
   }
   if (body instanceof Uint8Array) {
-    let text = '';
-    for (let index = 0; index < body.length; index += 1) {
-      text += String.fromCharCode(body[index]);
-    }
-    return text;
+    return canonicalizeJsonText(new TextDecoder().decode(body));
   }
   if (body instanceof ArrayBuffer) {
-    return new TextDecoder().decode(new Uint8Array(body));
+    return canonicalizeJsonText(new TextDecoder().decode(new Uint8Array(body)));
   }
   return JSON.stringify(body);
 };
@@ -5326,6 +5329,7 @@ const createProxiedRequest = async (
     headers.set('x-aglit-worker-identity-algorithm', REMOTE_WORKER_IDENTITY_ALGORITHM);
     headers.set('x-aglit-worker-identity-timestamp', timestamp);
     headers.set('x-aglit-worker-identity-nonce', nonce);
+    headers.set('x-aglit-worker-identity-path', identityPath);
     headers.set(
       'x-aglit-worker-identity-signature',
       btoa(String.fromCharCode(...new Uint8Array(signature)))
