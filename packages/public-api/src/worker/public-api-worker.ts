@@ -8,6 +8,7 @@
 import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import userManagementApp, {
+  createAuthenticatedPublicApiWorkerDependencies,
   createPushNotificationManagementWorkerDependencies,
 } from './user-management-worker';
 import companyManagementApp from './company-management-worker';
@@ -15,6 +16,8 @@ import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
 import { createPushNotificationManagementWorker } from './push-notification-management-worker';
+import { createDesktopReleaseWorker } from './desktop-release-worker';
+import { createModelsWorker } from './models-worker';
 import {
   PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG,
   validatePublicApiRouteSpecCoverage,
@@ -42,6 +45,11 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   AGLIT_ARTIFACTS?: R2Bucket;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
+  MODEL_COMPANY_ALLOWLIST?: KVNamespace;
+  MODEL_WORKER_BASE_URL?: string;
+  MODEL_WORKER_CF_ACCESS_CLIENT_ID?: string;
+  MODEL_WORKER_CF_ACCESS_CLIENT_SECRET?: string;
+  AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   DEMO_REQUESTS: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
@@ -69,6 +77,10 @@ const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>();
 const pushNotificationManagementApp = createPushNotificationManagementWorker(
   createPushNotificationManagementWorkerDependencies()
 );
+const desktopReleaseApp = createDesktopReleaseWorker(
+  createAuthenticatedPublicApiWorkerDependencies()
+);
+const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
 const userManagementRootRoutes = userManagementApp.routes;
 const userManagementApiRoutes = userManagementApp.routes;
 
@@ -215,23 +227,34 @@ applyRemoteAccessApiRoutes(app);
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
+app.route('/', desktopReleaseApp);
 app.route('/api/users', userManagementApp);
 app.route('/api/users', pushNotificationManagementApp);
+app.route('/api/users', desktopReleaseApp);
 app.route('/api/companies', companyManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/subdomains', subdomainManagementApp);
 app.route('/api/push', pushNotificationApp);
+app.route('/api/models', modelsApp);
 
 validatePublicApiRouteSpecCoverage({
   topLevelRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
   serviceConfigs: [
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[0],
-      routes: [...userManagementRootRoutes, ...pushNotificationManagementApp.routes],
+      routes: [
+        ...userManagementRootRoutes,
+        ...pushNotificationManagementApp.routes,
+        ...desktopReleaseApp.routes,
+      ],
     },
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
-      routes: [...userManagementApiRoutes, ...pushNotificationManagementApp.routes],
+      routes: [
+        ...userManagementApiRoutes,
+        ...pushNotificationManagementApp.routes,
+        ...desktopReleaseApp.routes,
+      ],
     },
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[2],
@@ -240,6 +263,10 @@ validatePublicApiRouteSpecCoverage({
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[3],
       routes: subscriptionManagementApp.routes,
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[4],
+      routes: modelsApp.routes,
     },
   ],
 });

@@ -41,8 +41,17 @@ describe('subdomain proxy worker', () => {
     jest.restoreAllMocks();
   });
 
-  it('routes canonical device workspace pages through the public api worker', async () => {
+  it('forwards vanity host pages through the public api worker without URL ID injection', async () => {
     const env = createEnv();
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:aglit.ai:device:device-shared',
+      JSON.stringify({
+        deviceId: 'device-shared',
+        enabled: true,
+        lastSeen: new Date().toISOString(),
+        tunnelUrl: 'https://device-tunnel.example',
+      })
+    );
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
       new Response('<!DOCTYPE html><title>workspace</title>', {
         status: 200,
@@ -51,7 +60,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://xai.aglit.ai/devices/device123/workspaces/workspace123/chats?surface=new-chat',
+      'https://aglit.aglit.ai/chats?surface=new-chat',
       { method: 'GET' },
       env
     );
@@ -59,106 +68,50 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
     const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect((request as Request).url).toBe(
-      'https://xai.aglit.ai/devices/device123/workspaces/workspace123/chats?surface=new-chat&workspaceId=workspace123&deviceId=device123'
+    expect((request as Request).url).toBe('https://aglit.aglit.ai/chats?surface=new-chat');
+    expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('aglit');
+    expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
+      AGLIT_WORKSPACE_ID
+    );
+    expect((request as Request).headers.get('x-aglit-resolved-device-id')).toBe('device-shared');
+    expect((request as Request).headers.get('x-aglit-resolved-tunnel-url')).toBe(
+      'https://device-tunnel.example'
     );
   });
 
-  it('keeps canonical remote api workspace auth requests on the public api worker', async () => {
+  it('strips forged internal resolution headers before forwarding vanity requests', async () => {
     const env = createEnv();
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
-      new Response(JSON.stringify({ authenticated: true }), {
+      new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       }) as never
     );
 
     const response = await app.request(
-      'https://aglit.aglit.ai/remote-access/api/chats/auth?workspaceId=workspace_123&deviceId=device123',
-      { method: 'GET' },
+      'https://aglit.aglit.ai/remote-access/api/chats/auth',
+      {
+        method: 'GET',
+        headers: {
+          'x-aglit-vanity-subdomain': 'evil',
+          'x-aglit-resolved-workspace-id': 'evil-workspace',
+          'x-aglit-resolved-device-id': 'evil-device',
+          'x-aglit-resolved-tunnel-url': 'https://evil.example',
+        },
+      },
       env
     );
 
     expect(response.status).toBe(200);
     expect(env.PUBLIC_API.fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('redirects vanity workspace hosts on /workspaces to the canonical device workspace route', async () => {
-    const env = createEnv();
-    await env.SCOPED_REMOTE_DEVICES.put(
-      'workspace-device:scope:company:aglit.ai:device:device-shared',
-      JSON.stringify({
-        deviceId: 'device-shared',
-        enabled: true,
-        lastSeen: '2026-05-03T01:00:00.000Z',
-      })
+    const [request] = (env.PUBLIC_API.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('https://aglit.aglit.ai/remote-access/api/chats/auth');
+    expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('aglit');
+    expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
+      AGLIT_WORKSPACE_ID
     );
-
-    const response = await app.request(
-      'https://aglit.aglit.ai/workspaces?mode=chat',
-      {
-        method: 'GET',
-      },
-      env
-    );
-
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe(
-      `https://aglit.aglit.ai/devices/device-shared/workspaces/${AGLIT_WORKSPACE_ID}?mode=chat`
-    );
-    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
-  });
-
-  it('redirects vanity workspace hosts on /remote-access/workspaces to the canonical device workspace route', async () => {
-    const env = createEnv();
-    await env.SCOPED_REMOTE_DEVICES.put(
-      'workspace-device:scope:company:openai.com:device:device-shared',
-      JSON.stringify({
-        deviceId: 'device-shared',
-        enabled: true,
-        lastSeen: '2026-05-03T01:00:00.000Z',
-      })
-    );
-
-    const response = await app.request(
-      'https://openai.aglit.ai/remote-access/workspaces?workspaceId=a9b8cf38f60a4b03b1ab0cda8a6ca69c&deviceId=7ff0961a4b103a28&surface=chat&mode=chat',
-      {
-        method: 'GET',
-      },
-      env
-    );
-
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe(
-      'https://openai.aglit.ai/devices/7ff0961a4b103a28/workspaces/a9b8cf38f60a4b03b1ab0cda8a6ca69c?surface=chat&mode=chat'
-    );
-    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
-  });
-
-  it('redirects vanity root login requests to the canonical device workspace route', async () => {
-    const env = createEnv();
-    await env.SCOPED_REMOTE_DEVICES.put(
-      'workspace-device:scope:company:aglit.ai:device:device-shared',
-      JSON.stringify({
-        deviceId: 'device-shared',
-        enabled: true,
-        lastSeen: '2026-05-03T01:00:00.000Z',
-      })
-    );
-
-    const response = await app.request(
-      'https://aglit.aglit.ai/?login=1&redirectTo=https%3A%2F%2Faglit.aglit.ai%2Fworkspaces',
-      {
-        method: 'GET',
-      },
-      env
-    );
-
-    expect(response.status).toBe(302);
-    expect(response.headers.get('location')).toBe(
-      `https://aglit.aglit.ai/devices/device-shared/workspaces/${AGLIT_WORKSPACE_ID}?mode=chat`
-    );
-    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
+    expect((request as Request).headers.get('x-aglit-resolved-device-id')).toBeNull();
+    expect((request as Request).headers.get('x-aglit-resolved-tunnel-url')).toBeNull();
   });
 
   it('routes vanity workspace user session sync through the public api worker', async () => {
@@ -188,7 +141,7 @@ describe('subdomain proxy worker', () => {
     );
   });
 
-  it('routes local canonical device workspace pages to vite in development', async () => {
+  it('routes local vanity hosts to the local public api in development', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';
 
@@ -199,17 +152,15 @@ describe('subdomain proxy worker', () => {
       })
     );
 
-    const response = await app.request(
-      'http://anthropic.localhost:8788/devices/device123/workspaces/workspace123/chats',
-      { method: 'GET' },
-      env
-    );
+    const response = await app.request('http://aglit.localhost:8788/chats', { method: 'GET' }, env);
 
     expect(response.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
-    expect((request as Request).url).toBe(
-      'http://localhost:5174/devices/device123/workspaces/workspace123/chats?workspaceId=workspace123&deviceId=device123'
+    expect((request as Request).url).toBe('http://localhost:8787/chats');
+    expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('aglit');
+    expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
+      AGLIT_WORKSPACE_ID
     );
   });
 

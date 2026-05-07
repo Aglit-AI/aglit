@@ -4,7 +4,6 @@ import type {
   DeleteUserResponse,
   DeviceRegistrationRequest,
   DeviceRegistrationResponse,
-  DeviceUnregistrationResponse,
   DeviceRegistrationResponse as PushDeviceRegistrationResponse,
   Plan,
   ProviderModelInfo,
@@ -187,18 +186,16 @@ export type PublicApiRemoteDeviceRegistrationInput = {
   deviceName: string;
   tunnelUrl: string;
   enabled?: boolean;
+  agentEmailBoxes?: unknown;
+  appVersion?: string;
+  platform?: 'mac' | 'win' | 'linux';
+  specs?: Record<string, unknown>;
 };
 
 export type PublicApiDeviceMutationResponse = DeviceRegistrationResponse & {
   deviceName?: string;
   message?: string;
   totalDevices?: number;
-};
-
-export type PublicApiDeviceDeleteResponse = DeviceUnregistrationResponse & {
-  deviceId?: string;
-  message?: string;
-  remainingDevices?: number;
 };
 
 export type PublicApiProviderSettingsResponse = {
@@ -575,6 +572,22 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     buildPath: () => '/demo-requests',
     buildJsonBody: input => ({ email: (input as PublicApiDemoRequestInput).email }),
   },
+  '/models/:proxyPath': {
+    method: 'GET',
+    target: 'api',
+    responseKind: 'json',
+    buildPath: input =>
+      buildPathWithParams('/models/:proxyPath', {
+        proxyPath: (input as { proxyPath: string }).proxyPath,
+      }),
+    buildJsonBody: input => {
+      const { proxyPath: _proxyPath, ...body } = input as { proxyPath: string } & Record<
+        string,
+        unknown
+      >;
+      return Object.keys(body).length > 0 ? body : undefined;
+    },
+  },
   '/users/create-with-oauth': {
     method: 'POST',
     target: 'api',
@@ -638,6 +651,10 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
         ? {
             deviceId: typedInput.deviceId,
             deviceName: typedInput.deviceName,
+            agentEmailBoxes: typedInput.agentEmailBoxes,
+            appVersion: typedInput.appVersion,
+            platform: typedInput.platform,
+            specs: typedInput.specs,
             tunnelUrl: typedInput.tunnelUrl,
             enabled: typedInput.enabled,
           }
@@ -743,6 +760,10 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
         ? {
             deviceId: typedInput.deviceId,
             deviceName: typedInput.deviceName,
+            agentEmailBoxes: typedInput.agentEmailBoxes,
+            appVersion: typedInput.appVersion,
+            platform: typedInput.platform,
+            specs: typedInput.specs,
             tunnelUrl: typedInput.tunnelUrl,
             enabled: typedInput.enabled,
           }

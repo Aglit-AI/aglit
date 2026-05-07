@@ -149,5 +149,12 @@ export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
       mapPath: (path: string) => withServicePrefix(path, '/api/subscriptions'),
       expectedRouteKeys: () => buildExpectedRouteKeysForPrefix('/api/subscriptions/'),
     },
+    {
+      label: 'models',
+      routes: [] as RouteLike[],
+      mapPath: (path: string) =>
+        withServicePrefix(path === '/*' ? '/:proxyPath' : path, '/api/models'),
+      expectedRouteKeys: () => buildExpectedRouteKeysForPrefix('/api/models/'),
+    },
   ],
 } as const;

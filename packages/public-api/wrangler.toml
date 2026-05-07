@@ -16,6 +16,8 @@ routes = [
   { pattern = "app.aglit.ai/api/subscriptions*", zone_name = "aglit.ai" },
   # Push notification relay routes
   { pattern = "app.aglit.ai/api/push/*", zone_name = "aglit.ai" },
+  # Hosted model endpoint proxy
+  { pattern = "app.aglit.ai/api/models/*", zone_name = "aglit.ai" },
   # Marketing demo request capture
   { pattern = "app.aglit.ai/api/demo-requests*", zone_name = "aglit.ai" },
   # Email auth routes for public workspace verification
@@ -65,6 +67,7 @@ STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
 STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"
 STRIPE_ENTERPRISE_PRICE_ID = "price_1SDqGkEwtBHbiQViEw0ty6rd"
 DOMAIN_NAME = "aglit.ai"
+MODEL_WORKER_BASE_URL = "https://models.aglit.ai"
 
 # KV namespaces for main API worker
 [[kv_namespaces]]
@@ -90,6 +93,11 @@ id = "4124fec10b344c7faf0a7c7236bd7d17"
 [[kv_namespaces]]
 binding = "SUBSCRIPTION_REGISTRY"
 id = "8b7cbaf8212d47cfa5841df12e3f057f"
+
+# Hosted model access allowlist synced from generated enterprise workspaces.
+[[kv_namespaces]]
+binding = "MODEL_COMPANY_ALLOWLIST"
+id = "fea2f730c2eb4a8faf1b925aa0e898b4"
 
 # Demo requests from marketing site
 # Keys: demo-request:{normalizedEmail} -> DemoRequestRecord

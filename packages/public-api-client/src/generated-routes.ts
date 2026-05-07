@@ -37,6 +37,30 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/models/:proxyPath': {
+    input:
+      | {
+          proxyPath: string;
+        }
+      | {
+          proxyPath: string;
+        }
+      | ({
+          proxyPath: string;
+        } & components['schemas']['GenericObject'])
+      | ({
+          proxyPath: string;
+        } & components['schemas']['GenericObject'])
+      | ({
+          proxyPath: string;
+        } & components['schemas']['GenericObject']);
+    output:
+      | components['schemas']['GenericObject']
+      | components['schemas']['GenericObject']
+      | components['schemas']['GenericObject']
+      | components['schemas']['GenericObject']
+      | components['schemas']['GenericObject'];
+  };
   '/subscriptions/cancel': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -102,7 +126,7 @@ export interface GeneratedPublicApiRoutes {
     output: unknown;
   };
   '/users/me/devices': {
-    input: {} | {};
+    input: {} | components['schemas']['GenericObject'];
     output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
   };
   '/users/me/logout': {
@@ -203,7 +227,7 @@ export interface GeneratedPublicApiRoutes {
     output: unknown;
   };
   '/me/devices': {
-    input: {} | {};
+    input: {} | components['schemas']['GenericObject'];
     output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
   };
   '/me/logout': {

@@ -9,25 +9,6 @@ export type ManagedRegistryWorkspace = {
   remoteAccessAllowedEmailPatterns?: string[];
 };
 
-export type ManagedRegistryDesktopRollout = {
-  enabled?: boolean;
-  vmName?: string;
-  remotePort?: number;
-  workspaceAuthUrls?: string[];
-  remoteAccessAllowedEmailPatterns?: string[];
-  workspaces?: ManagedRegistryWorkspace[];
-};
-
-export type ManagedRegistryHost = {
-  hostId?: string;
-  deviceName: string;
-  tags?: string[];
-  platform: ManagedRegistryPlatform;
-  user: string;
-  endpoint: string;
-  desktopRollout?: ManagedRegistryDesktopRollout;
-};
-
 export type ManagedRegistryRemoteAccess = {
   enabled?: boolean;
   scopeType?: 'company' | 'organization' | 'team';
@@ -52,11 +33,14 @@ export type ManagedRegistryDeviceIdentity = {
 export type ManagedDeviceRegistryEntry = {
   deviceId?: string;
   deviceName: string;
+  dns?: string;
   tags?: string[];
   platform: ManagedRegistryPlatform;
-  host?: ManagedRegistryHost;
   remoteAccess?: ManagedRegistryRemoteAccess;
-  desktopRollout?: ManagedRegistryDesktopRollout;
+  rolloutEnabled?: boolean;
+  vmName?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
+  workspaces?: ManagedRegistryWorkspace[];
   deviceIdentity?: ManagedRegistryDeviceIdentity;
 };
 
@@ -71,25 +55,29 @@ const normalizeStringArray = (value: unknown): string[] =>
 const isManagedRegistryPlatform = (value: unknown): value is ManagedRegistryPlatform =>
   value === 'mac' || value === 'win' || value === 'linux';
 
-const normalizeDesktopRollout = (value: unknown): ManagedRegistryDesktopRollout | undefined => {
+const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null => {
   if (!value || typeof value !== 'object') {
-    return undefined;
+    return null;
   }
   const record = value as Record<string, unknown>;
-  const remotePort =
-    typeof record.remotePort === 'number'
-      ? record.remotePort
-      : typeof record.remotePort === 'string'
-        ? Number.parseInt(record.remotePort, 10)
-        : undefined;
+  const platform = isManagedRegistryPlatform(record.platform) ? record.platform : null;
+  const deviceName = normalizeOptionalString(record.deviceName);
+  if (!platform || !deviceName) {
+    return null;
+  }
   return {
-    ...record,
-    enabled: record.enabled === true,
+    deviceId: normalizeOptionalString(record.deviceId) || undefined,
+    deviceName,
+    dns: normalizeOptionalString(record.dns) || undefined,
+    tags: normalizeStringArray(record.tags),
+    platform,
+    ...(record.remoteAccess && typeof record.remoteAccess === 'object'
+      ? { remoteAccess: record.remoteAccess as ManagedRegistryRemoteAccess }
+      : {}),
+    rolloutEnabled: record.rolloutEnabled === true,
     ...(normalizeOptionalString(record.vmName)
       ? { vmName: normalizeOptionalString(record.vmName) }
       : {}),
-    ...(Number.isFinite(remotePort) ? { remotePort } : {}),
-    workspaceAuthUrls: normalizeStringArray(record.workspaceAuthUrls),
     remoteAccessAllowedEmailPatterns: normalizeStringArray(record.remoteAccessAllowedEmailPatterns),
     workspaces: Array.isArray(record.workspaces)
       ? record.workspaces.filter(
@@ -99,66 +87,6 @@ const normalizeDesktopRollout = (value: unknown): ManagedRegistryDesktopRollout 
             normalizeOptionalString((workspace as Record<string, unknown>).slug).length > 0
         )
       : [],
-  };
-};
-
-const normalizeHost = (
-  value: unknown,
-  fallback: Partial<ManagedRegistryHost> = {}
-): ManagedRegistryHost | undefined => {
-  const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
-  const platform = isManagedRegistryPlatform(record.platform) ? record.platform : fallback.platform;
-  const deviceName = normalizeOptionalString(record.deviceName) || fallback.deviceName || '';
-  const user = normalizeOptionalString(record.user) || fallback.user || '';
-  const endpoint = normalizeOptionalString(record.endpoint) || fallback.endpoint || '';
-  if (!platform || !deviceName || !user || !endpoint) {
-    return undefined;
-  }
-  return {
-    hostId: normalizeOptionalString(record.hostId) || fallback.hostId,
-    deviceName,
-    tags:
-      normalizeStringArray(record.tags).length > 0
-        ? normalizeStringArray(record.tags)
-        : fallback.tags,
-    platform,
-    user,
-    endpoint,
-    desktopRollout: normalizeDesktopRollout(record.desktopRollout) || fallback.desktopRollout,
-  };
-};
-
-const normalizeFlatDevice = (
-  value: unknown,
-  fallbackHost?: ManagedRegistryHost
-): ManagedDeviceRegistryEntry | null => {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  const platform = isManagedRegistryPlatform(record.platform)
-    ? record.platform
-    : fallbackHost?.platform;
-  const deviceName = normalizeOptionalString(record.deviceName);
-  if (!platform || !deviceName) {
-    return null;
-  }
-  const host =
-    normalizeHost(record.host, fallbackHost) ||
-    normalizeHost(
-      record,
-      fallbackHost ? { ...fallbackHost, desktopRollout: fallbackHost.desktopRollout } : {}
-    );
-  return {
-    deviceId: normalizeOptionalString(record.deviceId) || undefined,
-    deviceName,
-    tags: normalizeStringArray(record.tags),
-    platform,
-    ...(host ? { host } : {}),
-    ...(record.remoteAccess && typeof record.remoteAccess === 'object'
-      ? { remoteAccess: record.remoteAccess as ManagedRegistryRemoteAccess }
-      : {}),
-    desktopRollout: normalizeDesktopRollout(record.desktopRollout),
     ...(record.deviceIdentity && typeof record.deviceIdentity === 'object'
       ? { deviceIdentity: record.deviceIdentity as ManagedRegistryDeviceIdentity }
       : {}),
@@ -175,15 +103,7 @@ export const normalizeManagedDeviceRegistry = (value: unknown): ManagedDeviceReg
       return [];
     }
     const record = entry as Record<string, unknown>;
-    const legacyDevices = Array.isArray(record.devices) ? record.devices : null;
-    if (!legacyDevices) {
-      const device = normalizeFlatDevice(record);
-      return device ? [device] : [];
-    }
-
-    const host = normalizeHost(record);
-    return legacyDevices
-      .map(device => normalizeFlatDevice(device, host))
-      .filter((device): device is ManagedDeviceRegistryEntry => !!device);
+    const device = normalizeFlatDevice(record);
+    return device ? [device] : [];
   });
 };

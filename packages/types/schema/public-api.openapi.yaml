@@ -14,6 +14,7 @@ x-aglit-public-api-client:
     - /me/
     - /api/users/
     - /api/companies/
+    - /api/models/
     - /api/subscriptions/
   includeExact:
     - /api/demo-requests
@@ -34,6 +35,90 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /api/models/{proxyPath}:
+    parameters:
+      - name: proxyPath
+        in: path
+        required: true
+        description: Provider-native model endpoint path under /api/models.
+        schema:
+          type: string
+    get:
+      operationId: get_api_models_proxyPath
+      summary: Proxy a provider-native model GET request.
+      description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response.
+      responses:
+        "200":
+          description: Provider-native response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    post:
+      operationId: post_api_models_proxyPath
+      summary: Proxy a provider-native model POST request.
+      description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response or stream.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Provider-native response or stream.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+            text/event-stream:
+              schema:
+                type: string
+    put:
+      operationId: put_api_models_proxyPath
+      summary: Proxy a provider-native model PUT request.
+      description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Provider-native response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    patch:
+      operationId: patch_api_models_proxyPath
+      summary: Proxy a provider-native model PATCH request.
+      description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
+      responses:
+        "200":
+          description: Provider-native response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
+    delete:
+      operationId: delete_api_models_proxyPath
+      summary: Proxy a provider-native model DELETE request.
+      description: Authenticates, allowlists, rate-gates, and forwards the request to the configured model worker without changing the provider-native response.
+      responses:
+        "200":
+          description: Provider-native response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericObject"
   /api/companies/aglits/proposals:
     get:
       operationId: get_api_companies_aglits_proposals
@@ -547,7 +632,13 @@ paths:
     post:
       operationId: post_api_users_me_devices
       summary: POST /api/users/me/devices
-      description: Schema entry for POST /api/users/me/devices.
+      description: Register or update the authenticated user's remote access device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
       responses:
         "200":
           description: Success
@@ -1021,7 +1112,13 @@ paths:
     post:
       operationId: post_me_devices
       summary: POST /me/devices
-      description: Schema entry for POST /me/devices.
+      description: Register or update the authenticated user's remote access device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenericObject"
       responses:
         "200":
           description: Success

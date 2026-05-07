@@ -20,7 +20,7 @@ import {
   type WorkspaceRecord,
   type WorkspaceResourceSpec,
 } from '@aglit-ai/types';
-import type { Context } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { DatadogLogsEnv } from '../core/datadog-logs';
@@ -54,23 +54,19 @@ import {
 } from '../services/company-scope-access-service';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
+import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
 import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
 import type { PushNotificationManagementWorkerDependencies } from './push-notification-management-worker';
-import type { RemoteComputerWorkerDependencies } from './remote-computer-worker';
 import {
   type AgentEmailBox,
   type DeviceRegistration,
-  type ProxyAttemptRawResult,
-  type ProxyAttemptResult,
-  type ProxyRequestFactory,
   type RegisteredDevicePlatform,
   type RegisteredDeviceSpecs,
-  type RemoteComputerContext,
   type UserTunnelRecord,
-} from './remote-computer-worker-types';
+} from './remote-access-device-types';
 import type { WorkspaceManagementWorkerDependencies } from './workspace-management-worker';
 
 // Import Cloudflare Workers types
@@ -115,6 +111,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_SESSIONS: KVNamespace;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
+  MODEL_COMPANY_ALLOWLIST?: KVNamespace;
   PUSH_DEVICES: KVNamespace;
   ENTERPRISE_SEATS?: KVNamespace;
   ENVIRONMENT: string;
@@ -219,14 +216,6 @@ const ensureMutableResponse = (c: Context) => {
       headers: new Headers(c.res.headers),
     });
   }
-};
-
-const toStatusCode = (status: number): ContentfulStatusCode => {
-  const normalized = Math.min(599, Math.max(200, status));
-  if (normalized === 204 || normalized === 205 || normalized === 304) {
-    return 200 as ContentfulStatusCode;
-  }
-  return normalized as ContentfulStatusCode;
 };
 
 type CompanyDynamicWorkspaceDeviceConfig = {
@@ -442,9 +431,7 @@ const normalizeHardcodedCompanyVmDeviceId = (deviceId: string): string => {
 
 const isHardcodedCompanyVmDeviceId = (deviceId: string): boolean => {
   const normalizedDeviceId = normalizeHardcodedCompanyVmDeviceId(deviceId);
-  return MANAGED_DEVICE_REGISTRY.some(host =>
-    host.devices.some(device => device.deviceId === normalizedDeviceId)
-  );
+  return MANAGED_DEVICE_REGISTRY.some(device => device.deviceId === normalizedDeviceId);
 };
 
 const syncDemoSubdomainRegistration = async (
@@ -532,100 +519,6 @@ type ScopedRemoteDeviceListRow = {
   registeredByUserId?: string;
   registeredByEmail?: string;
   registeredByRole?: MemberRole | 'aglit_employee';
-};
-
-type ManagedDeviceRegistryEntry = {
-  deviceId: string;
-  deviceName: string;
-  platform: 'mac' | 'win' | 'linux';
-};
-
-type ManagedHostRegistryEntry = {
-  hostId: string;
-  deviceName: string;
-  platform: 'mac' | 'win' | 'linux';
-  user: string;
-  endpoint: string;
-  devices: ManagedDeviceRegistryEntry[];
-};
-
-const normalizeManagedDeviceRegistry = (value: unknown): ManagedHostRegistryEntry[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return value
-    .map(entry => {
-      if (!entry || typeof entry !== 'object') {
-        return null;
-      }
-      const record = entry as Record<string, unknown>;
-      const hostId =
-        typeof record.hostId === 'string' && record.hostId.trim().length > 0
-          ? record.hostId.trim()
-          : '';
-      const deviceName =
-        typeof record.deviceName === 'string' && record.deviceName.trim().length > 0
-          ? record.deviceName.trim()
-          : '';
-      const platform =
-        record.platform === 'mac' || record.platform === 'win' || record.platform === 'linux'
-          ? record.platform
-          : null;
-      const user =
-        typeof record.user === 'string' && record.user.trim().length > 0 ? record.user.trim() : '';
-      const endpoint =
-        typeof record.endpoint === 'string' && record.endpoint.trim().length > 0
-          ? record.endpoint.trim()
-          : '';
-      const devices = Array.isArray(record.devices)
-        ? record.devices
-            .map(device => {
-              if (!device || typeof device !== 'object') {
-                return null;
-              }
-              const deviceRecord = device as Record<string, unknown>;
-              const deviceId =
-                typeof deviceRecord.deviceId === 'string' && deviceRecord.deviceId.trim().length > 0
-                  ? deviceRecord.deviceId.trim()
-                  : '';
-              const registryDeviceName =
-                typeof deviceRecord.deviceName === 'string' &&
-                deviceRecord.deviceName.trim().length > 0
-                  ? deviceRecord.deviceName.trim()
-                  : '';
-              const devicePlatform =
-                deviceRecord.platform === 'mac' ||
-                deviceRecord.platform === 'win' ||
-                deviceRecord.platform === 'linux'
-                  ? deviceRecord.platform
-                  : null;
-              if (!deviceId || !registryDeviceName || !devicePlatform) {
-                return null;
-              }
-              return {
-                deviceId,
-                deviceName: registryDeviceName,
-                platform: devicePlatform,
-              } satisfies ManagedDeviceRegistryEntry;
-            })
-            .filter((device): device is ManagedDeviceRegistryEntry => !!device)
-        : [];
-
-      if (!hostId || !deviceName || !platform || !user || !endpoint || devices.length === 0) {
-        return null;
-      }
-
-      return {
-        hostId,
-        deviceName,
-        platform,
-        user,
-        endpoint,
-        devices,
-      } satisfies ManagedHostRegistryEntry;
-    })
-    .filter((entry): entry is ManagedHostRegistryEntry => !!entry);
 };
 
 /**
@@ -857,7 +750,7 @@ const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
 const COMPANY_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:company:';
 const WORKSPACE_DEVICE_ALLOCATION_CONFIG_PREFIX = 'device-allocation-config:workspace:';
 const LEGACY_COMPANY_DYNAMIC_WORKSPACE_DEVICE_CONFIG_PREFIX = 'workspace-device-config:company:';
-const MANAGED_DEVICE_REGISTRY = normalizeManagedDeviceRegistry(managedDeviceRegistryRaw);
+const MANAGED_DEVICE_REGISTRY = normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw);
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(
@@ -940,8 +833,6 @@ const getDeviceSortTimestamp = (device: {
   return Number.isFinite(timestamp) ? timestamp : 0;
 };
 
-const MAX_TUNNEL_PROXY_ATTEMPTS = 5;
-const TUNNEL_PROXY_RETRY_DELAY_MS = 1000;
 // Apple mobile bundle ID - must match app.json and Info.plist
 // Loaded from env (APPLE_BUNDLE_ID in worker env), falls back to production value
 const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
@@ -957,12 +848,6 @@ const requiresSandboxInDevelopment = (env: Env): boolean =>
 const PUSH_DEVICE_PREFIX = 'push-device:'; // {userId}:{deviceId} -> RegisteredPushDevice
 const PUSH_USER_DEVICES_PREFIX = 'push-user-devices:'; // {userId} -> string[] (device IDs)
 const PUSH_TOKEN_TO_DEVICE_PREFIX = 'push-token:'; // {tokenHash} -> {userId}:{deviceId}
-const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:'; // {userId}:{sessionTokenHash} -> {deviceId}
-const DEVICE_SESSION_TOKEN_PREFIX = 'device-session-token:'; // {userId}:{deviceId} -> {sessionToken}
-const DEVICE_SESSION_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
-const REMOTE_CHAT_DEVICE_COOKIE = 'aglit_chat_device_id';
-const REMOTE_CHAT_DEVICE_COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
-const REMOTE_SESSION_COOKIE_NAMES = ['aglit_remote_session', 'aglit_remote_session_token'] as const;
 const AGLIT_REFERENCE_PREFIX = 'aglit-reference:';
 const AGLIT_REFERENCE_BY_ID_PREFIX = 'aglit-reference-by-id:';
 const AGLIT_ARTIFACT_PREFIX = 'aglit-artifact/';
@@ -1080,193 +965,6 @@ function base64urlEncode(input: string | Uint8Array): string {
     base64 = btoa(binary);
   }
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
-}
-
-const REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY';
-const REMOTE_WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
-const REMOTE_WORKER_IDENTITY_VERSION = 'v1';
-let remoteWorkerIdentityPrivateKeyPromise: Promise<CryptoKey> | null = null;
-
-function decodeBase64DerOrPem(input: string, pemLabel: string): Uint8Array {
-  const trimmed = input.trim();
-  const normalized = trimmed.includes(`BEGIN ${pemLabel}`)
-    ? trimmed
-        .replace(new RegExp(`-----BEGIN ${pemLabel}-----`, 'g'), '')
-        .replace(new RegExp(`-----END ${pemLabel}-----`, 'g'), '')
-        .replace(/\s/g, '')
-    : trimmed.replace(/\s/g, '');
-
-  const binaryString = atob(normalized);
-  const bytes = new Uint8Array(binaryString.length);
-  for (let index = 0; index < binaryString.length; index += 1) {
-    bytes[index] = binaryString.charCodeAt(index);
-  }
-  return bytes;
-}
-
-async function importRemoteWorkerIdentityPrivateKey(env: Env): Promise<CryptoKey> {
-  if (!remoteWorkerIdentityPrivateKeyPromise) {
-    const privateKeyMaterial = env[REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV]?.trim();
-    if (!privateKeyMaterial) {
-      throw new Error(`${REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV} is not configured`);
-    }
-    const keyBytes = decodeBase64DerOrPem(privateKeyMaterial, 'PRIVATE KEY');
-    const keyBuffer = new ArrayBuffer(keyBytes.byteLength);
-    new Uint8Array(keyBuffer).set(keyBytes);
-    remoteWorkerIdentityPrivateKeyPromise = crypto.subtle.importKey(
-      'pkcs8',
-      keyBuffer,
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['sign']
-    );
-  }
-  return remoteWorkerIdentityPrivateKeyPromise;
-}
-
-function serializeTunnelRequestBody(body: unknown): string {
-  if (body == null) {
-    return '';
-  }
-  const canonicalizeJsonText = (value: string): string => {
-    try {
-      return JSON.stringify(JSON.parse(value));
-    } catch {
-      return value;
-    }
-  };
-  if (typeof body === 'string') {
-    return canonicalizeJsonText(body);
-  }
-  if (body instanceof Uint8Array) {
-    let text = '';
-    for (let index = 0; index < body.length; index += 1) {
-      text += String.fromCharCode(body[index]);
-    }
-    return canonicalizeJsonText(text);
-  }
-  return JSON.stringify(body);
-}
-
-async function sha256Base64url(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return base64urlEncode(new Uint8Array(digest));
-}
-
-function buildRemoteWorkerIdentityPayload(input: {
-  method: string;
-  path: string;
-  email: string;
-  userId: string;
-  authMode: string;
-  timestamp: string;
-  nonce: string;
-  bodyHash: string;
-}): string {
-  return [
-    `version=${REMOTE_WORKER_IDENTITY_VERSION}`,
-    `method=${input.method.toUpperCase()}`,
-    `path=${input.path}`,
-    `email=${input.email}`,
-    `userId=${input.userId}`,
-    `authMode=${input.authMode}`,
-    `timestamp=${input.timestamp}`,
-    `nonce=${input.nonce}`,
-    `bodyHash=${input.bodyHash}`,
-  ].join('\n');
-}
-
-async function attachRemoteWorkerIdentityHeaders(
-  env: Env,
-  headers: Record<string, string>,
-  input: {
-    method: string;
-    path: string;
-    body?: unknown;
-    email: string;
-    userId: string;
-    authMode: string;
-  }
-): Promise<void> {
-  const privateKey = await importRemoteWorkerIdentityPrivateKey(env);
-  const timestamp = String(Date.now());
-  const nonceBytes = new Uint8Array(16);
-  crypto.getRandomValues(nonceBytes);
-  const nonce = Array.from(nonceBytes)
-    .map(byte => byte.toString(16).padStart(2, '0'))
-    .join('');
-  const bodyHash = await sha256Base64url(serializeTunnelRequestBody(input.body));
-  const payload = buildRemoteWorkerIdentityPayload({
-    method: input.method,
-    path: input.path,
-    email: input.email.trim().toLowerCase(),
-    userId: input.userId.trim(),
-    authMode: input.authMode.trim().toLowerCase(),
-    timestamp,
-    nonce,
-    bodyHash,
-  });
-  const signature = await crypto.subtle.sign(
-    { name: 'RSASSA-PKCS1-v1_5' },
-    privateKey,
-    new TextEncoder().encode(payload)
-  );
-
-  headers['x-aglit-worker-identity-version'] = REMOTE_WORKER_IDENTITY_VERSION;
-  headers['x-aglit-worker-identity-algorithm'] = REMOTE_WORKER_IDENTITY_ALGORITHM;
-  headers['x-aglit-worker-identity-timestamp'] = timestamp;
-  headers['x-aglit-worker-identity-nonce'] = nonce;
-  headers['x-aglit-worker-identity-signature'] = btoa(
-    String.fromCharCode(...new Uint8Array(signature))
-  );
-}
-
-async function createSignedTunnelAuthHeaders(
-  c: WorkerContext,
-  input: {
-    oauthEmail: string;
-    userId: string;
-    path: string;
-    method: string;
-    body?: unknown;
-  }
-): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    accept: 'application/json, text/plain, */*',
-    'cf-access-authenticated-user-email': input.oauthEmail,
-    'x-cloudflare-oauth-email': input.oauthEmail,
-    'x-aglit-user-email': input.oauthEmail,
-    'x-aglit-user-id': input.userId,
-    'x-aglit-auth-mode': 'oauth',
-  };
-  const originalAuthorization = c.req.header('Authorization');
-  if (originalAuthorization?.trim()) {
-    headers.Authorization = originalAuthorization;
-    headers['x-aglit-user-token'] = originalAuthorization.replace(/^Bearer\s+/i, '').trim();
-    headers['X-Aglit-Authorization'] = originalAuthorization;
-  }
-  const originalCookie = c.req.header('Cookie') ?? c.req.header('cookie');
-  if (originalCookie?.trim()) {
-    headers.Cookie = originalCookie;
-  }
-  const originalUrl = new URL(c.req.url);
-  headers['x-forwarded-host'] = originalUrl.host;
-  headers['x-forwarded-proto'] = originalUrl.protocol.replace(':', '');
-  headers['x-aglit-original-host'] = originalUrl.host;
-  forwardRemoteUserToken(c, headers);
-  await attachRemoteWorkerIdentityHeaders(c.env, headers, {
-    method: input.method,
-    path: input.path,
-    body: input.body,
-    email: input.oauthEmail,
-    userId: input.userId,
-    authMode: 'oauth',
-  });
-  console.log(
-    `🔏 [Proxy] Signed worker identity: method=${input.method.toUpperCase()} path=${input.path} email=${input.oauthEmail.trim().toLowerCase()} userId=${input.userId.trim()} bodyHash=${await sha256Base64url(serializeTunnelRequestBody(input.body))}`
-  );
-  return headers;
 }
 
 /**
@@ -1692,8 +1390,6 @@ async function sendFcmNotification(
   return { success: false, error: errorMessage, statusCode: response.status };
 }
 
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
 const DEFAULT_ALLOWED_TUNNEL_SUFFIXES = ['.trycloudflare.com', '.cfargotunnel.com'];
 const RESERVED_TUNNEL_HOSTNAMES = new Set(['api.trycloudflare.com']);
 
@@ -1761,291 +1457,6 @@ const normalizeTunnelOrigin = (
   }
 };
 
-const ensureTunnelUrl = (tunnelUrl: string, env: Env): string => {
-  const normalized = normalizeTunnelOrigin(tunnelUrl, env);
-  return normalized.origin ?? tunnelUrl;
-};
-
-const buildTunnelPath = (tunnelUrl: string, path: string, env: Env): string => {
-  const normalizedBase = ensureTunnelUrl(tunnelUrl, env);
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return `${normalizedBase}${normalizedPath}`;
-};
-
-const loadUserTunnelRecord = async (
-  c: WorkerContext,
-  userId: string
-): Promise<UserTunnelRecord | null> => {
-  const tunnelDataStr = await c.env.USER_TUNNELS.get(userId, {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
-
-  if (!tunnelDataStr) {
-    return null;
-  }
-
-  try {
-    return JSON.parse(tunnelDataStr) as UserTunnelRecord;
-  } catch (error) {
-    console.error(`❌ [Proxy] Failed to parse tunnel data for user ${userId}:`, error);
-    return null;
-  }
-};
-
-const forwardRemoteSessionHeaders = async (
-  c: WorkerContext,
-  headers: Record<string, string>,
-  options: { userId: string; requestedDeviceId?: string | null; endpoint: string }
-): Promise<{ remoteSession: string | null; source: string }> => {
-  // Check header first, then fall back to cookie
-  let remoteSession =
-    c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session') ?? null;
-  let source = remoteSession ? 'header' : 'none';
-
-  // If not in header, check the cookie (consistent with remote-access-api-worker)
-  if (!remoteSession) {
-    const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
-    if (cookieHeader) {
-      remoteSession =
-        parseCookieValue(cookieHeader, 'aglit_remote_session') ??
-        parseCookieValue(cookieHeader, 'aglit_remote_session_token');
-      if (remoteSession) {
-        source = 'cookie';
-      }
-    }
-  }
-
-  const requestedDeviceId = options.requestedDeviceId?.trim() || null;
-  if (remoteSession && requestedDeviceId) {
-    const mappedDeviceId = await loadRemoteSessionDeviceMapping(
-      c.env,
-      options.userId,
-      remoteSession
-    );
-    if (mappedDeviceId && mappedDeviceId !== requestedDeviceId) {
-      const replacementToken = await loadDeviceSessionTokenMapping(
-        c.env,
-        options.userId,
-        requestedDeviceId
-      );
-      if (replacementToken) {
-        const replacementMappedDeviceId = await loadRemoteSessionDeviceMapping(
-          c.env,
-          options.userId,
-          replacementToken
-        );
-        if (replacementMappedDeviceId === requestedDeviceId) {
-          infoLog('[UserManagement] Reusing cached session token for explicit device request', {
-            endpoint: options.endpoint,
-            requestedDeviceId,
-            mappedDeviceId,
-            source,
-          });
-          remoteSession = replacementToken;
-          source = 'device-cache';
-        } else {
-          infoLog('[UserManagement] Dropping cross-device remote session token', {
-            endpoint: options.endpoint,
-            requestedDeviceId,
-            mappedDeviceId,
-            source,
-            reason: 'cached-token-mismatch',
-          });
-          remoteSession = null;
-          source = 'dropped-mismatch';
-        }
-      } else {
-        // Never remap an explicit device request to another device via stale session cookie.
-        // A mismatched session token must be ignored so the target device handles auth/2FA directly.
-        infoLog('[UserManagement] Dropping cross-device remote session token', {
-          endpoint: options.endpoint,
-          requestedDeviceId,
-          mappedDeviceId,
-          source,
-        });
-        remoteSession = null;
-        source = 'dropped-mismatch';
-      }
-    }
-  }
-
-  if (remoteSession) {
-    headers['x-aglit-remote-session'] = remoteSession;
-  }
-  const nonce = c.req.header('x-aglit-request-nonce') ?? c.req.header('X-Aglit-Request-Nonce');
-  const signature =
-    c.req.header('x-aglit-request-signature') ?? c.req.header('X-Aglit-Request-Signature');
-  const encrypted = c.req.header('x-aglit-encrypted') ?? c.req.header('X-Aglit-Encrypted');
-
-  // Always forward request-signing headers when present.
-  // Desktop can authenticate by signature even if the stale remote session token is dropped
-  // during explicit cross-device routing.
-  if (nonce) {
-    headers['x-aglit-request-nonce'] = nonce;
-  }
-  if (signature) {
-    headers['x-aglit-request-signature'] = signature;
-  }
-  if (encrypted) {
-    headers['x-aglit-encrypted'] = encrypted;
-  }
-  return { remoteSession, source };
-};
-
-const logProxyAuthFailure = async (
-  label: string,
-  response: Response,
-  userId: string
-): Promise<void> => {
-  try {
-    const contentType = response.headers.get('content-type') ?? '';
-    const isJson = contentType.toLowerCase().includes('application/json');
-    const cloned = response.clone();
-    if (isJson) {
-      const payload = await cloned.json().catch(() => null);
-      if (payload) {
-        console.warn(`⚠️ [Proxy] ${label} auth failed for user ${userId}`, payload);
-        return;
-      }
-    }
-    const rawText = await cloned.text().catch(() => '');
-    console.warn(`⚠️ [Proxy] ${label} auth failed for user ${userId}`, {
-      status: response.status,
-      contentType,
-      bodyPreview: rawText.slice(0, 300),
-    });
-  } catch (error) {
-    console.warn(`⚠️ [Proxy] ${label} auth failure logging errored for user ${userId}`, error);
-  }
-};
-
-const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
-const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
-const CLOUDFLARE_ORIGIN_DNS_ERROR_CODE = /error code:\s*1016/i;
-const CLOUDFLARE_ORIGIN_DNS_ERROR_TEXT = /origin dns error/i;
-
-const buildProxyResponseSnippet = (responseText: string): string =>
-  responseText.slice(0, 200).replace(/\s+/g, ' ').trim();
-
-const isCloudflareOriginDnsError = (
-  status: number,
-  contentType: string,
-  snippet: string
-): boolean => {
-  if (status !== 530) {
-    return false;
-  }
-
-  const normalizedContentType = contentType.toLowerCase();
-  const textLikeContentType =
-    normalizedContentType.includes('text/plain') || normalizedContentType.includes('text/html');
-  if (!textLikeContentType) {
-    return false;
-  }
-
-  return (
-    CLOUDFLARE_ORIGIN_DNS_ERROR_CODE.test(snippet) || CLOUDFLARE_ORIGIN_DNS_ERROR_TEXT.test(snippet)
-  );
-};
-
-const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration | null => {
-  if (!devices.length) {
-    return null;
-  }
-  const sorted = [...devices].sort((a, b) => {
-    const aTime = Date.parse(a.lastUpdated || a.registeredAt || '') || 0;
-    const bTime = Date.parse(b.lastUpdated || b.registeredAt || '') || 0;
-    return bTime - aTime;
-  });
-  return sorted[0];
-};
-
-const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistration[] => {
-  const primary = selectPrimaryDevice(devices);
-  if (!primary) {
-    return [];
-  }
-  const rest = devices.filter(device => device.deviceId !== primary.deviceId);
-  return [primary, ...rest];
-};
-
-const findDeviceById = (record: UserTunnelRecord, deviceId: string): DeviceRegistration | null => {
-  const trimmed = deviceId.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  if (record.devices && record.devices.length > 0) {
-    return record.devices.find(device => device.deviceId === trimmed && device.enabled) ?? null;
-  }
-
-  return null;
-};
-
-const proxyDesktopWithDeviceFallback = async (
-  c: WorkerContext,
-  userId: string,
-  tunnelRecord: UserTunnelRecord,
-  devices: DeviceRegistration[],
-  requestFactory: ProxyRequestFactory,
-  logLabel: string
-): Promise<ProxyAttemptRawResult> => {
-  const orderedDevices = orderDevicesForFallback(devices);
-  if (orderedDevices.length === 0) {
-    return {
-      ok: false,
-      reason: 'missing',
-      details: 'No enabled devices available',
-    };
-  }
-
-  let lastError: ProxyAttemptRawResult | null = null;
-
-  for (const device of orderedDevices) {
-    const proxyResult = await proxyDesktopWithRetriesRaw(
-      c,
-      userId,
-      {
-        userId: tunnelRecord.userId,
-        devices: [device],
-      },
-      requestFactory
-    );
-
-    if (!proxyResult.ok) {
-      lastError = proxyResult;
-      if (proxyResult.reason === 'missing' || proxyResult.reason === 'disabled') {
-        return proxyResult;
-      }
-      continue;
-    }
-
-    const response = proxyResult.response;
-    if (response.ok || !isTransientTunnelStatus(response.status)) {
-      return proxyResult;
-    }
-
-    console.warn(
-      `⚠️ [Proxy] ${logLabel} device ${device.deviceId} returned ${response.status}; trying next device`
-    );
-    await response.body?.cancel();
-    lastError = {
-      ok: false,
-      reason: 'network',
-      details: `Transient status ${response.status}`,
-    };
-  }
-
-  return (
-    lastError ?? {
-      ok: false,
-      reason: 'invalid',
-      details: 'Unable to obtain valid response from any device',
-    }
-  );
-};
-
 const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
   if (!cookieHeader) {
     return null;
@@ -2061,50 +1472,6 @@ const parseCookieValue = (cookieHeader: string | null, name: string): string | n
 };
 
 const SPOOF_TOKEN_COOKIE_NAME = 'aglit_spoof_token';
-
-const appendRemoteChatDeviceCookie = (
-  headers: Headers,
-  requestUrl: string,
-  deviceId: string | null | undefined
-): void => {
-  const normalizedDeviceId = deviceId?.trim();
-  if (!normalizedDeviceId) {
-    return;
-  }
-  const secureFlag = isSecureRequest(requestUrl) ? ' Secure;' : '';
-  headers.append(
-    'Set-Cookie',
-    `${REMOTE_CHAT_DEVICE_COOKIE}=${encodeURIComponent(normalizedDeviceId)}; Path=/remote-access; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=${REMOTE_CHAT_DEVICE_COOKIE_MAX_AGE_SECONDS}`
-  );
-};
-
-const clearRemoteSessionCookies = (headers: Headers, requestUrl: string): void => {
-  const secureFlag = isSecureRequest(requestUrl) ? ' Secure;' : '';
-  let hostname: string | null = null;
-  try {
-    const parsed = new URL(requestUrl);
-    hostname = parsed.hostname.trim().toLowerCase();
-  } catch {
-    hostname = null;
-  }
-  const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
-  const domainPart = hostname && !isLocalHost ? ` Domain=${hostname};` : '';
-  const paths = ['/', '/remote-access'];
-  for (const cookieName of REMOTE_SESSION_COOKIE_NAMES) {
-    for (const path of paths) {
-      headers.append(
-        'Set-Cookie',
-        `${cookieName}=; Path=${path}; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
-      );
-      if (domainPart) {
-        headers.append(
-          'Set-Cookie',
-          `${cookieName}=;${domainPart} Path=${path}; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
-        );
-      }
-    }
-  }
-};
 
 const toHex = (bytes: ArrayBuffer): string =>
   Array.from(new Uint8Array(bytes))
@@ -3126,129 +2493,9 @@ const loadScopedSharedDeviceByDeviceId = async (
   return null;
 };
 
-const resolveRemoteComputerContext = async (
-  c: WorkerContext,
-  options: {
-    viewer: AuthenticatedContextUser;
-    requestedDeviceId?: string | null;
-    endpoint: string;
-  }
-): Promise<RemoteComputerContext | null> => {
-  const requestedDeviceId = options.requestedDeviceId?.trim() || null;
-  const directTunnelRecord = await loadUserTunnelRecord(c, options.viewer.id);
-
-  if (!requestedDeviceId) {
-    if (!directTunnelRecord) {
-      return null;
-    }
-    const enabledDevices = getEnabledDevices(directTunnelRecord);
-    const deviceRecord = enabledDevices.length === 1 ? enabledDevices[0] : null;
-    return {
-      viewerUserId: options.viewer.id,
-      viewerEmail: options.viewer.email,
-      selectedDeviceId: null,
-      ownerUserId: options.viewer.id,
-      ownerEmail: options.viewer.email,
-      isSharedDevice: false,
-      tunnelRecord: directTunnelRecord,
-      deviceRecord,
-      sharedDeviceRecord: null,
-    };
-  }
-
-  const directDevice = directTunnelRecord
-    ? findDeviceById(directTunnelRecord, requestedDeviceId)
-    : null;
-  if (directTunnelRecord && directDevice) {
-    return {
-      viewerUserId: options.viewer.id,
-      viewerEmail: options.viewer.email,
-      selectedDeviceId: requestedDeviceId,
-      ownerUserId: options.viewer.id,
-      ownerEmail: options.viewer.email,
-      isSharedDevice: false,
-      tunnelRecord: directTunnelRecord,
-      deviceRecord: directDevice,
-      sharedDeviceRecord: null,
-    };
-  }
-
-  const sharedDeviceRecord =
-    (await loadScopedSharedDeviceForUser(c.env, options.viewer.id, requestedDeviceId)) ??
-    (await loadCompanyScopedSharedDeviceForEmailDomain(
-      c.env,
-      options.viewer.email,
-      requestedDeviceId
-    )) ??
-    (await loadScopedSharedDeviceByDeviceId(c.env, requestedDeviceId));
-  const sharedOwnerUserId = sharedDeviceRecord?.ownerUserId?.trim() || '';
-
-  if (!sharedDeviceRecord || !sharedOwnerUserId) {
-    return directTunnelRecord
-      ? {
-          viewerUserId: options.viewer.id,
-          viewerEmail: options.viewer.email,
-          selectedDeviceId: requestedDeviceId,
-          ownerUserId: options.viewer.id,
-          ownerEmail: options.viewer.email,
-          isSharedDevice: false,
-          tunnelRecord: directTunnelRecord,
-          deviceRecord: null,
-          sharedDeviceRecord: null,
-        }
-      : null;
-  }
-
-  if (sharedOwnerUserId === options.viewer.id && directTunnelRecord) {
-    return {
-      viewerUserId: options.viewer.id,
-      viewerEmail: options.viewer.email,
-      selectedDeviceId: requestedDeviceId,
-      ownerUserId: options.viewer.id,
-      ownerEmail: options.viewer.email,
-      isSharedDevice: false,
-      tunnelRecord: directTunnelRecord,
-      deviceRecord: findDeviceById(directTunnelRecord, requestedDeviceId) ?? null,
-      sharedDeviceRecord,
-    };
-  }
-
-  const ownerTunnelRecord = await loadUserTunnelRecord(c, sharedOwnerUserId);
-  const ownerDevice = ownerTunnelRecord
-    ? findDeviceById(ownerTunnelRecord, requestedDeviceId)
-    : null;
-  if (!ownerTunnelRecord || !ownerDevice) {
-    return directTunnelRecord
-      ? {
-          viewerUserId: options.viewer.id,
-          viewerEmail: options.viewer.email,
-          selectedDeviceId: requestedDeviceId,
-          ownerUserId: options.viewer.id,
-          ownerEmail: options.viewer.email,
-          isSharedDevice: false,
-          tunnelRecord: directTunnelRecord,
-          deviceRecord: null,
-          sharedDeviceRecord,
-        }
-      : null;
-  }
-
-  infoLog(
-    `🧭 [RemoteComputer] Resolved shared device owner for ${options.endpoint}: viewer=${options.viewer.id} owner=${sharedOwnerUserId} device=${requestedDeviceId}`
-  );
-
-  return {
-    viewerUserId: options.viewer.id,
-    viewerEmail: options.viewer.email,
-    selectedDeviceId: requestedDeviceId,
-    ownerUserId: sharedOwnerUserId,
-    ownerEmail: sharedDeviceRecord.ownerEmail?.trim() || null,
-    isSharedDevice: true,
-    tunnelRecord: ownerTunnelRecord,
-    deviceRecord: ownerDevice,
-    sharedDeviceRecord,
-  };
-};
+void loadScopedSharedDeviceForUser;
+void loadCompanyScopedSharedDeviceForEmailDomain;
+void loadScopedSharedDeviceByDeviceId;
 
 const listScopedRemoteDevicesForScope = async (
   env: Env,
@@ -3925,414 +3172,6 @@ const matchesRequestedAglitCriteria = (
     return false;
   }
   return true;
-};
-
-const hashRemoteSessionToken = async (token: string): Promise<string | null> => {
-  const trimmed = token.trim();
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed));
-    return toHex(digest);
-  } catch (error) {
-    console.warn('[UserManagement] Failed to hash remote session token', error);
-    return null;
-  }
-};
-
-const buildRemoteSessionDeviceKey = (userId: string, tokenHash: string): string =>
-  `${REMOTE_SESSION_DEVICE_PREFIX}${userId}:${tokenHash}`;
-
-const loadRemoteSessionDeviceMapping = async (
-  env: Env,
-  userId: string,
-  sessionToken: string
-): Promise<string | null> => {
-  const tokenHash = await hashRemoteSessionToken(sessionToken);
-  if (!tokenHash) {
-    return null;
-  }
-  try {
-    const stored = await env.USER_SESSIONS.get(
-      buildRemoteSessionDeviceKey(userId, tokenHash),
-      'json'
-    );
-    if (stored && typeof (stored as any).deviceId === 'string') {
-      return String((stored as any).deviceId);
-    }
-  } catch (error) {
-    console.warn('[UserManagement] Failed to load remote-session->device mapping', error);
-  }
-  return null;
-};
-
-const buildDeviceSessionTokenKey = (userId: string, deviceId: string): string =>
-  `${DEVICE_SESSION_TOKEN_PREFIX}${userId}:${deviceId}`;
-
-const loadDeviceSessionTokenMapping = async (
-  env: Env,
-  userId: string,
-  deviceId: string
-): Promise<string | null> => {
-  const normalizedDeviceId = deviceId.trim();
-  if (!normalizedDeviceId) {
-    return null;
-  }
-  try {
-    const stored = await env.USER_SESSIONS.get(
-      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
-      'json'
-    );
-    if (stored && typeof (stored as any).sessionToken === 'string') {
-      const token = String((stored as any).sessionToken).trim();
-      return token.length > 0 ? token : null;
-    }
-  } catch (error) {
-    console.warn('[UserManagement] Failed to load device->session mapping', error);
-  }
-  return null;
-};
-
-const storeDeviceSessionTokenMapping = async (
-  env: Env,
-  userId: string,
-  deviceId: string,
-  sessionToken: string
-): Promise<void> => {
-  const normalizedDeviceId = deviceId.trim();
-  const normalizedToken = sessionToken.trim();
-  if (!normalizedDeviceId || !normalizedToken) {
-    return;
-  }
-  try {
-    await env.USER_SESSIONS.put(
-      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
-      JSON.stringify({
-        sessionToken: normalizedToken,
-        storedAt: new Date().toISOString(),
-      }),
-      { expirationTtl: DEVICE_SESSION_TOKEN_TTL_SECONDS }
-    );
-  } catch (error) {
-    console.warn('[UserManagement] Failed to persist device->session mapping', error);
-  }
-};
-
-const forwardRemoteUserToken = (c: WorkerContext, headers: Record<string, string>): void => {
-  const existingAuth = headers.Authorization?.trim();
-  if (existingAuth) {
-    return;
-  }
-  const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
-  const accessToken = parseCookieValue(cookieHeader, 'aglit_access_token');
-  if (!accessToken) {
-    return;
-  }
-  const bearer = `Bearer ${accessToken}`;
-  headers.Authorization = bearer;
-  headers['X-Aglit-Authorization'] = bearer;
-  headers['X-Aglit-User-Token'] = accessToken;
-  if (!headers.Cookie) {
-    headers.Cookie = `aglit_access_token=${encodeURIComponent(accessToken)}`;
-  }
-};
-
-const proxyDesktopWithRetries = async (
-  c: WorkerContext,
-  userId: string,
-  initialTunnelData: UserTunnelRecord,
-  requestFactory: ProxyRequestFactory
-): Promise<ProxyAttemptResult> => {
-  let tunnelData: UserTunnelRecord | null = initialTunnelData;
-  const pinnedDeviceId =
-    tunnelData?.devices && tunnelData.devices.length === 1 ? tunnelData.devices[0].deviceId : null;
-
-  for (let attempt = 1; attempt <= MAX_TUNNEL_PROXY_ATTEMPTS; attempt++) {
-    if (!tunnelData) {
-      return {
-        ok: false,
-        reason: 'missing',
-        details: 'Tunnel mapping is unavailable',
-      };
-    }
-
-    // Get tunnel URL from first enabled device
-    const effectiveDevice = getEnabledDevices(tunnelData)[0];
-    const effectiveTunnelUrl = effectiveDevice?.tunnelUrl;
-    if (!effectiveTunnelUrl) {
-      return {
-        ok: false,
-        reason: 'missing',
-        details: 'No tunnel URL available',
-      };
-    }
-
-    const normalizedTunnel = normalizeTunnelOrigin(effectiveTunnelUrl, c.env);
-    if (!normalizedTunnel.origin) {
-      return {
-        ok: false,
-        reason: 'invalid',
-        details: `Invalid tunnel URL (${normalizedTunnel.reason ?? 'unknown'})`,
-      };
-    }
-
-    const { url, init } = requestFactory(normalizedTunnel.origin);
-    infoLog(
-      `🔁 [Proxy] Attempt ${attempt}/${MAX_TUNNEL_PROXY_ATTEMPTS} for user ${userId} to ${url}`
-    );
-
-    try {
-      const response = await fetch(url, {
-        ...init,
-        headers: { ...(init.headers || {}) },
-      });
-      const responseText = await response.text();
-      const contentType = response.headers.get('content-type') ?? '';
-      const isJsonContent = /json/i.test(contentType);
-      const snippet = buildProxyResponseSnippet(responseText);
-      const transientTunnelStatus = isTransientTunnelStatus(response.status);
-      const cloudflareOriginDnsError = isCloudflareOriginDnsError(
-        response.status,
-        contentType,
-        snippet
-      );
-      const transientTunnelResponse = transientTunnelStatus || cloudflareOriginDnsError;
-
-      if (isJsonContent) {
-        try {
-          const data = JSON.parse(responseText);
-          return {
-            ok: true,
-            status: response.status,
-            data,
-          };
-        } catch (parseError) {
-          console.error(
-            `❌ [Proxy] Failed to parse JSON from ${url} (attempt ${attempt}):`,
-            snippet
-          );
-        }
-      } else if (transientTunnelResponse) {
-        console.warn(`[Proxy] Transient tunnel response from ${url} (attempt ${attempt}):`, {
-          status: response.status,
-          contentType,
-          snippet,
-        });
-      } else {
-        console.error(`[Proxy] Unexpected content-type from ${url} (attempt ${attempt}):`, {
-          status: response.status,
-          contentType,
-          snippet,
-        });
-      }
-
-      if (attempt === MAX_TUNNEL_PROXY_ATTEMPTS) {
-        if (transientTunnelResponse) {
-          return {
-            ok: false,
-            reason: 'network',
-            details: cloudflareOriginDnsError
-              ? 'Cloudflare tunnel origin DNS error (1016)'
-              : `Transient tunnel response ${response.status}`,
-          };
-        }
-        return {
-          ok: false,
-          reason: 'invalid',
-          details: 'Response did not contain valid JSON after retries',
-        };
-      }
-    } catch (error: any) {
-      console.error(
-        `❌ [Proxy] Tunnel fetch failed for user ${userId} on attempt ${attempt}:`,
-        error
-      );
-
-      if (attempt === MAX_TUNNEL_PROXY_ATTEMPTS) {
-        return {
-          ok: false,
-          reason: 'network',
-          details: error instanceof Error ? error.message : String(error),
-        };
-      }
-    }
-
-    await sleep(TUNNEL_PROXY_RETRY_DELAY_MS * attempt);
-
-    const latestTunnelData = await loadUserTunnelRecord(c, userId);
-    if (!latestTunnelData) {
-      return {
-        ok: false,
-        reason: 'missing',
-        details: 'Tunnel mapping removed during retry',
-      };
-    }
-
-    if (pinnedDeviceId) {
-      const pinnedDevice = latestTunnelData.devices?.find(
-        device => device.deviceId === pinnedDeviceId && device.enabled
-      );
-      if (!pinnedDevice) {
-        return {
-          ok: false,
-          reason: 'disabled',
-          details: 'Target device is no longer enabled',
-        };
-      }
-      const latestUrl = pinnedDevice.tunnelUrl;
-      if (latestUrl && latestUrl !== effectiveTunnelUrl) {
-        infoLog(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
-      }
-      tunnelData = {
-        userId: latestTunnelData.userId,
-        devices: [pinnedDevice],
-      };
-    } else {
-      const enabledDevices = getEnabledDevices(latestTunnelData);
-      if (enabledDevices.length === 0) {
-        return {
-          ok: false,
-          reason: 'disabled',
-          details: 'No enabled devices during retry',
-        };
-      }
-      const latestUrl = enabledDevices[0]?.tunnelUrl;
-      if (latestUrl && latestUrl !== effectiveTunnelUrl) {
-        infoLog(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
-      }
-      tunnelData = latestTunnelData;
-    }
-  }
-
-  return {
-    ok: false,
-    reason: 'invalid',
-    details: 'Unable to obtain valid response from desktop tunnel',
-  };
-};
-
-const proxyDesktopWithRetriesRaw = async (
-  c: WorkerContext,
-  userId: string,
-  initialTunnelData: UserTunnelRecord,
-  requestFactory: ProxyRequestFactory
-): Promise<ProxyAttemptRawResult> => {
-  let tunnelData: UserTunnelRecord | null = initialTunnelData;
-  const pinnedDeviceId =
-    tunnelData?.devices && tunnelData.devices.length === 1 ? tunnelData.devices[0].deviceId : null;
-
-  for (let attempt = 1; attempt <= MAX_TUNNEL_PROXY_ATTEMPTS; attempt++) {
-    if (!tunnelData) {
-      return {
-        ok: false,
-        reason: 'missing',
-        details: 'Tunnel mapping is unavailable',
-      };
-    }
-
-    // Get tunnel URL from first enabled device
-    const effectiveDevice = getEnabledDevices(tunnelData)[0];
-    const effectiveTunnelUrl = effectiveDevice?.tunnelUrl;
-    if (!effectiveTunnelUrl) {
-      return {
-        ok: false,
-        reason: 'missing',
-        details: 'No tunnel URL available',
-      };
-    }
-
-    const normalizedTunnel = normalizeTunnelOrigin(effectiveTunnelUrl, c.env);
-    if (!normalizedTunnel.origin) {
-      return {
-        ok: false,
-        reason: 'invalid',
-        details: `Invalid tunnel URL (${normalizedTunnel.reason ?? 'unknown'})`,
-      };
-    }
-
-    const { url, init } = requestFactory(normalizedTunnel.origin);
-    infoLog(
-      `🔁 [Proxy] Raw attempt ${attempt}/${MAX_TUNNEL_PROXY_ATTEMPTS} for user ${userId} to ${url}`
-    );
-
-    try {
-      const response = await fetch(url, {
-        ...init,
-        headers: { ...(init.headers || {}) },
-      });
-
-      return {
-        ok: true,
-        response,
-      };
-    } catch (error: any) {
-      console.error(
-        `❌ [Proxy] Raw tunnel fetch failed for user ${userId} on attempt ${attempt}:`,
-        error
-      );
-
-      if (attempt === MAX_TUNNEL_PROXY_ATTEMPTS) {
-        return {
-          ok: false,
-          reason: 'network',
-          details: error instanceof Error ? error.message : String(error),
-        };
-      }
-    }
-
-    await sleep(TUNNEL_PROXY_RETRY_DELAY_MS * attempt);
-
-    const latestTunnelData = await loadUserTunnelRecord(c, userId);
-    if (!latestTunnelData) {
-      return {
-        ok: false,
-        reason: 'missing',
-        details: 'Tunnel mapping removed during retry',
-      };
-    }
-
-    if (pinnedDeviceId) {
-      const pinnedDevice = latestTunnelData.devices?.find(
-        device => device.deviceId === pinnedDeviceId && device.enabled
-      );
-      if (!pinnedDevice) {
-        return {
-          ok: false,
-          reason: 'disabled',
-          details: 'Target device is no longer enabled',
-        };
-      }
-      const latestUrl = pinnedDevice.tunnelUrl;
-      if (latestUrl && latestUrl !== effectiveTunnelUrl) {
-        infoLog(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
-      }
-      tunnelData = {
-        userId: latestTunnelData.userId,
-        devices: [pinnedDevice],
-      };
-    } else {
-      const enabledDevices = getEnabledDevices(latestTunnelData);
-      if (enabledDevices.length === 0) {
-        return {
-          ok: false,
-          reason: 'disabled',
-          details: 'No enabled devices during retry',
-        };
-      }
-      const latestUrl = enabledDevices[0]?.tunnelUrl;
-      if (latestUrl && latestUrl !== effectiveTunnelUrl) {
-        infoLog(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
-      }
-      tunnelData = latestTunnelData;
-    }
-  }
-
-  return {
-    ok: false,
-    reason: 'invalid',
-    details: 'Unable to obtain valid response from desktop tunnel',
-  };
 };
 
 // Note: CORS is handled by the main public-api-worker.ts
@@ -7898,14 +6737,7 @@ app.get('/me/remote-access', requireAuth, async c => {
 
 /**
  * POST /me/devices
- * Register or update a device for remote access.
- * A user can have multiple devices registered.
- *
- * Request body:
- *   - deviceId: string - Stable hash of machine identifiers
- *   - deviceName: string - Human-readable name (e.g., "Allens-MacBook-Pro")
- *   - tunnelUrl: string - The device's tunnel URL
- *   - enabled: boolean - Whether the device is enabled
+ * Register or update a user-owned device for remote access.
  */
 app.post('/me/devices', requireAuth, async c => {
   try {
@@ -7921,42 +6753,16 @@ app.post('/me/devices', requireAuth, async c => {
       );
     }
 
-    const {
-      deviceId,
-      deviceName,
-      agentEmailBoxes,
-      appVersion,
-      platform,
-      specs,
-      tunnelUrl,
-      enabled,
-    } = await c.req.json();
+    const body = (await c.req.json()) as Record<string, unknown>;
+    const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+    const deviceName = typeof body.deviceName === 'string' ? body.deviceName.trim() : '';
+    const tunnelUrl = typeof body.tunnelUrl === 'string' ? body.tunnelUrl.trim() : '';
 
-    if (!deviceId || typeof deviceId !== 'string') {
+    if (!deviceId || !deviceName || !tunnelUrl) {
       return c.json(
         {
           error: 'Bad Request',
-          message: 'deviceId is required and must be a string',
-        },
-        400
-      );
-    }
-
-    if (!deviceName || typeof deviceName !== 'string') {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'deviceName is required and must be a string',
-        },
-        400
-      );
-    }
-
-    if (!tunnelUrl || typeof tunnelUrl !== 'string') {
-      return c.json(
-        {
-          error: 'Bad Request',
-          message: 'tunnelUrl is required and must be a string',
+          message: 'deviceId, deviceName, and tunnelUrl are required',
         },
         400
       );
@@ -7973,94 +6779,50 @@ app.post('/me/devices', requireAuth, async c => {
       );
     }
 
-    // Load existing record
     const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
       type: 'text',
       cacheTtlBypass: true,
     } as any);
-
     const record: UserTunnelRecord = existingStr
       ? JSON.parse(existingStr)
       : { userId: authenticatedUser.id };
-
-    // Ensure devices array exists
     if (!record.devices) {
       record.devices = [];
     }
 
-    // Migrate legacy single-device record (top-level tunnelUrl/enabled) into multi-device format.
-    // Keep a synthetic "legacy" device so older registrations continue to work alongside new devices.
-    if (
-      record.devices.length === 0 &&
-      typeof record.tunnelUrl === 'string' &&
-      record.tunnelUrl.length > 0 &&
-      (record.enabled ?? true)
-    ) {
-      const now = new Date().toISOString();
-      record.devices.push({
-        deviceId: 'legacy',
-        deviceName: 'Desktop',
-        tunnelUrl: record.tunnelUrl,
-        enabled: true,
-        registeredAt: typeof record.registeredAt === 'string' ? record.registeredAt : now,
-        lastUpdated: now,
-        lastSeen: now,
-      });
-    }
-
-    // Find existing device or create new one
-    const existingIndex = record.devices.findIndex(d => d.deviceId === deviceId);
+    const existingIndex = record.devices.findIndex(device => device.deviceId === deviceId);
+    const existingDevice = existingIndex >= 0 ? record.devices[existingIndex] : null;
     const now = new Date().toISOString();
-    const normalizedAgentEmailBoxes = normalizeAgentEmailBoxes(agentEmailBoxes);
-    const normalizedPlatform = normalizeRegisteredDevicePlatform(platform);
-    const normalizedSpecs = normalizeRegisteredDeviceSpecs(specs);
+    const normalizedAgentEmailBoxes = normalizeAgentEmailBoxes(body.agentEmailBoxes);
+    const appVersion =
+      normalizeDeviceAppVersion(body.appVersion) ||
+      normalizeDeviceAppVersion(existingDevice?.appVersion);
+    const normalizedPlatform =
+      normalizeRegisteredDevicePlatform(body.platform) ||
+      normalizeRegisteredDevicePlatform(existingDevice?.platform);
+    const normalizedSpecs =
+      normalizeRegisteredDeviceSpecs(body.specs) ||
+      normalizeRegisteredDeviceSpecs(existingDevice?.specs);
 
     const newDevice: DeviceRegistration = {
+      ...(existingDevice ?? {}),
       deviceId,
       deviceName,
-      ...(normalizedAgentEmailBoxes
-        ? { agentEmailBoxes: normalizedAgentEmailBoxes }
-        : existingIndex >= 0 &&
-            normalizeAgentEmailBoxes(record.devices[existingIndex].agentEmailBoxes)
-          ? {
-              agentEmailBoxes: normalizeAgentEmailBoxes(
-                record.devices[existingIndex].agentEmailBoxes
-              ),
-            }
-          : {}),
-      ...(normalizeDeviceAppVersion(appVersion)
-        ? { appVersion: normalizeDeviceAppVersion(appVersion) }
-        : existingIndex >= 0 && normalizeDeviceAppVersion(record.devices[existingIndex].appVersion)
-          ? { appVersion: normalizeDeviceAppVersion(record.devices[existingIndex].appVersion) }
-          : {}),
-      ...(normalizedPlatform
-        ? { platform: normalizedPlatform }
-        : existingIndex >= 0 &&
-            normalizeRegisteredDevicePlatform(record.devices[existingIndex].platform)
-          ? { platform: normalizeRegisteredDevicePlatform(record.devices[existingIndex].platform) }
-          : {}),
-      ...(normalizedSpecs
-        ? { specs: normalizedSpecs }
-        : existingIndex >= 0 && normalizeRegisteredDeviceSpecs(record.devices[existingIndex].specs)
-          ? { specs: normalizeRegisteredDeviceSpecs(record.devices[existingIndex].specs) }
-          : {}),
+      ...(normalizedAgentEmailBoxes ? { agentEmailBoxes: normalizedAgentEmailBoxes } : {}),
+      ...(appVersion ? { appVersion } : {}),
+      ...(normalizedPlatform ? { platform: normalizedPlatform } : {}),
+      ...(normalizedSpecs ? { specs: normalizedSpecs } : {}),
       tunnelUrl: normalizedTunnel.origin,
-      enabled: enabled ?? true,
-      registeredAt: existingIndex >= 0 ? record.devices[existingIndex].registeredAt : now,
+      enabled: body.enabled === false ? false : true,
+      registeredAt: existingDevice?.registeredAt || now,
       lastUpdated: now,
       lastSeen: now,
     };
 
     if (existingIndex >= 0) {
       record.devices[existingIndex] = newDevice;
-      infoLog(
-        `📱 [UserManagement] Updated device ${deviceId} for user ${authenticatedUser.id}: ${deviceName}`
-      );
     } else {
       record.devices.push(newDevice);
-      infoLog(
-        `📱 [UserManagement] Registered new device ${deviceId} for user ${authenticatedUser.id}: ${deviceName}`
-      );
     }
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
@@ -8145,54 +6907,6 @@ app.get('/me/devices', requireAuth, async c => {
       500
     );
   }
-});
-
-export const createRemoteComputerWorkerDependencies = (): RemoteComputerWorkerDependencies => ({
-  requireAuth,
-  loadUserTunnelRecord,
-  findDeviceById,
-  getEnabledDevices,
-  createSignedTunnelAuthHeaders,
-  forwardRemoteSessionHeaders,
-  proxyDesktopWithRetriesRaw: (c, userId, tunnelRecord, requestFactory) =>
-    proxyDesktopWithRetriesRaw(
-      c as WorkerContext,
-      userId,
-      tunnelRecord,
-      tunnelUrl => requestFactory(tunnelUrl) as ReturnType<ProxyRequestFactory>
-    ),
-  proxyDesktopWithDeviceFallback: (
-    c,
-    userId,
-    tunnelRecord,
-    enabledDevices,
-    requestFactory,
-    debugLabel
-  ) =>
-    proxyDesktopWithDeviceFallback(
-      c as WorkerContext,
-      userId,
-      tunnelRecord,
-      enabledDevices,
-      tunnelUrl => requestFactory(tunnelUrl) as ReturnType<ProxyRequestFactory>,
-      debugLabel
-    ),
-  proxyDesktopWithRetries: (c, userId, tunnelRecord, requestFactory) =>
-    proxyDesktopWithRetries(
-      c as WorkerContext,
-      userId,
-      tunnelRecord,
-      tunnelUrl => requestFactory(tunnelUrl) as ReturnType<ProxyRequestFactory>
-    ),
-  appendRemoteChatDeviceCookie,
-  clearRemoteSessionCookies,
-  storeDeviceSessionTokenMapping: (env, userId, deviceId, remoteSession) =>
-    storeDeviceSessionTokenMapping(env as Env, userId, deviceId, remoteSession),
-  buildTunnelPath: (tunnelUrl, path, env) => buildTunnelPath(tunnelUrl, path, env as Env),
-  logProxyAuthFailure,
-  resolveRemoteComputerContext: (c, input) =>
-    resolveRemoteComputerContext(c as WorkerContext, input),
-  toStatusCode,
 });
 
 // =============================================================================
@@ -9818,6 +8532,12 @@ export const createPushNotificationManagementWorkerDependencies =
     pushUserDevicesPrefix: PUSH_USER_DEVICES_PREFIX,
     pushTokenToDevicePrefix: PUSH_TOKEN_TO_DEVICE_PREFIX,
   });
+
+export const createAuthenticatedPublicApiWorkerDependencies = (): {
+  requireAuth: MiddlewareHandler;
+} => ({
+  requireAuth,
+});
 
 export const createWorkspaceManagementWorkerDependencies =
   (): WorkspaceManagementWorkerDependencies => ({

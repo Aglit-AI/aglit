@@ -2,10 +2,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createHash, createPublicKey, verify } from 'crypto';
 import { Hono } from 'hono';
 import { zipSync } from 'fflate';
-import userManagementApp, {
-  createRemoteComputerWorkerDependencies,
-} from '../user-management-worker';
-import { createRemoteComputerWorker } from '../remote-computer-worker';
+import userManagementApp from '../user-management-worker';
 import { createInMemoryKV, type InMemoryKV } from './helpers/in-memory-kv';
 
 type CryptoLike = { randomUUID: () => string };
@@ -98,9 +95,7 @@ let currentUserId = 'user-123';
 let currentUserEmail = 'user@example.com';
 
 const app = new Hono();
-const remoteComputerApp = createRemoteComputerWorker(createRemoteComputerWorkerDependencies());
 app.route('/', userManagementApp);
-app.route('/', remoteComputerApp);
 
 jest.mock('../../services/authorization-service', () => {
   return {

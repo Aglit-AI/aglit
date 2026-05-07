@@ -1,7 +1,6 @@
 export type AuthzMatrixWorker =
   | 'company-management-worker'
   | 'push-notification-management-worker'
-  | 'remote-computer-worker'
   | 'user-management-worker'
   | 'workspace-management-worker';
 
@@ -331,74 +330,6 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     path: '/me/default-workspace',
     authn: 'Bearer token via requireAuth.',
     authz: 'Authenticated user may list only archives published under their own internal user id.',
-    coveredBy: ['authz-route-matrix.test.ts'],
-  },
-  {
-    worker: 'remote-computer-worker',
-    method: 'GET',
-    path: '/me/agents',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Authenticated user may proxy only to their own registered tunnel record and selected enabled device.',
-    coveredBy: ['authz-route-matrix.test.ts'],
-  },
-  {
-    worker: 'remote-computer-worker',
-    method: 'GET',
-    path: '/me/chats',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Authenticated user may proxy only to their own registered tunnel record and selected enabled device.',
-    coveredBy: ['authz-route-matrix.test.ts'],
-  },
-  {
-    worker: 'remote-computer-worker',
-    method: 'GET',
-    path: '/me/chats/search',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Authenticated user may proxy only to their own registered tunnel record and selected enabled device.',
-    coveredBy: ['authz-route-matrix.test.ts'],
-  },
-  {
-    worker: 'remote-computer-worker',
-    method: 'GET',
-    path: '/me/chats/:sessionId',
-    authn: 'Bearer token via requireAuth.',
-    authz:
-      'Authenticated user may proxy only to their own registered tunnel record and selected enabled device.',
-    coveredBy: ['authz-route-matrix.test.ts'],
-  },
-  {
-    worker: 'remote-computer-worker',
-    method: 'GET',
-    path: '/me/provider-settings',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Authenticated user may proxy only to their own registered tunnel record.',
-    coveredBy: ['authz-route-matrix.test.ts'],
-  },
-  {
-    worker: 'remote-computer-worker',
-    method: 'PUT',
-    path: '/me/provider-settings',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Authenticated user may proxy updates only to their own registered tunnel record.',
-    coveredBy: ['authz-route-matrix.test.ts'],
-  },
-  {
-    worker: 'remote-computer-worker',
-    method: 'GET',
-    path: '/me/provider-models',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Authenticated user may proxy only to their own registered tunnel record.',
-    coveredBy: ['authz-route-matrix.test.ts'],
-  },
-  {
-    worker: 'remote-computer-worker',
-    method: 'GET',
-    path: '/me/computer-metrics',
-    authn: 'Bearer token via requireAuth.',
-    authz: 'Authenticated user may proxy only to their own registered tunnel record.',
     coveredBy: ['authz-route-matrix.test.ts'],
   },
   {
