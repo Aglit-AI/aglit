@@ -749,27 +749,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/users/me/demo-eligibility',
   },
-  '/users/me/devices': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/devices',
-    buildJsonBody: input => {
-      const typedInput = input as PublicApiRemoteDeviceRegistrationInput;
-      return 'deviceId' in typedInput
-        ? {
-            deviceId: typedInput.deviceId,
-            deviceName: typedInput.deviceName,
-            agentEmailBoxes: typedInput.agentEmailBoxes,
-            appVersion: typedInput.appVersion,
-            platform: typedInput.platform,
-            specs: typedInput.specs,
-            tunnelUrl: typedInput.tunnelUrl,
-            enabled: typedInput.enabled,
-          }
-        : undefined;
-    },
-  },
   '/users/me/push/diagnostic': {
     method: 'POST',
     target: 'api',
@@ -1017,7 +996,6 @@ void PUBLIC_API_SCHEMA_CLIENT_CHECK;
 const routeMethodVariants: Partial<Record<PublicApiRoutePath, HttpMethod[]>> = {
   '/me/devices': ['POST'],
   '/me/push/devices': ['POST'],
-  '/users/me/devices': ['POST'],
   '/users/me/push/devices': ['POST'],
   '/companies/join-requests': ['POST'],
 };
@@ -1046,10 +1024,7 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   path: Path,
   input: NoInfer<PublicApiRouteInput<Path>>
 ): HttpMethod => {
-  if (
-    (path === '/users/me/devices' || path === '/me/devices') &&
-    'deviceId' in (input as PublicApiRemoteDeviceRegistrationInput)
-  ) {
+  if (path === '/me/devices' && 'deviceId' in (input as PublicApiRemoteDeviceRegistrationInput)) {
     return 'POST';
   }
   if (

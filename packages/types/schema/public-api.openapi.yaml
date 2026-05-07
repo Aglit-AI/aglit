@@ -617,35 +617,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GenericObject"
-  /api/users/me/devices:
-    get:
-      operationId: get_api_users_me_devices
-      summary: GET /api/users/me/devices
-      description: Schema entry for GET /api/users/me/devices.
-      responses:
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GenericObject"
-    post:
-      operationId: post_api_users_me_devices
-      summary: POST /api/users/me/devices
-      description: Register or update the authenticated user's remote access device.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/GenericObject"
-      responses:
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/GenericObject"
   /api/users/me/logout:
     post:
       operationId: post_api_users_me_logout

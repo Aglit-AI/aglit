@@ -81,8 +81,11 @@ const desktopReleaseApp = createDesktopReleaseWorker(
   createAuthenticatedPublicApiWorkerDependencies()
 );
 const modelsApp = createModelsWorker(createAuthenticatedPublicApiWorkerDependencies());
+const legacyApiUsersRemoteDevicePaths = new Set(['/me/devices']);
 const userManagementRootRoutes = userManagementApp.routes;
-const userManagementApiRoutes = userManagementApp.routes;
+const userManagementApiRoutes = userManagementApp.routes.filter(
+  route => !legacyApiUsersRemoteDevicePaths.has(route.path)
+);
 
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
@@ -223,6 +226,15 @@ app.use('*', async (c, next) => {
 
 applyRemoteAccessApiRoutes(app);
 
+app.all('/api/users/me/devices', c =>
+  c.json(
+    {
+      error: 'Gone',
+      message: 'Use /me/devices for remote device registration and listing.',
+    },
+    410
+  )
+);
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.route('/', userManagementApp);

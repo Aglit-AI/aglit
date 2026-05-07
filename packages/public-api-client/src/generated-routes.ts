@@ -125,10 +125,6 @@ export interface GeneratedPublicApiRoutes {
     };
     output: unknown;
   };
-  '/users/me/devices': {
-    input: {} | components['schemas']['GenericObject'];
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
-  };
   '/users/me/logout': {
     input: {};
     output: components['schemas']['GenericObject'];
