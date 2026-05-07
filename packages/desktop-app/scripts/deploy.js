@@ -3981,13 +3981,6 @@ function readManagedDeviceRegistry() {
   return raw;
 }
 
-function normalizeWorkspaceAuthUrls(rawUrls) {
-  if (!Array.isArray(rawUrls)) {
-    return [];
-  }
-  return rawUrls.map(entry => normalizeOptionalString(entry)).filter(Boolean);
-}
-
 function normalizeTags(rawTags) {
   if (!Array.isArray(rawTags)) {
     return [];
@@ -4000,108 +3993,36 @@ function toManagedRolloutHosts(entry) {
     return [];
   }
 
-  if (Array.isArray(entry.devices)) {
-    return toManagedRolloutHostsFromHost(entry);
-  }
-
   return toManagedRolloutHostsFromFlatDevice(entry);
 }
 
-function toManagedRolloutHostsFromHost(entry) {
-  if (!entry || !['mac', 'win'].includes(entry.platform)) {
-    return [];
-  }
-  const rollout = entry.desktopRollout;
-  if (!rollout || rollout.enabled !== true) {
-    return [];
-  }
-
-  const registryDevices = Array.isArray(entry.devices) ? entry.devices : [];
-  const devices = registryDevices
-    .filter(device => {
-      if (!device || device.platform !== entry.platform) {
-        return false;
-      }
-      const rollout = device.desktopRollout;
-      const vmName = normalizeOptionalString(rollout?.vmName);
-      return rollout?.enabled === true && !!vmName;
-    })
-    .map(device => ({
-      deviceId: normalizeOptionalString(device.deviceId) || '',
-      deviceName:
-        normalizeOptionalString(device.deviceName) ||
-        normalizeOptionalString(device.deviceId) ||
-        normalizeOptionalString(device.desktopRollout?.vmName) ||
-        'Managed Mac VM',
-      tags: normalizeTags(device.tags),
-      vmName: normalizeOptionalString(device.desktopRollout?.vmName) || '',
-      remotePort:
-        parseOptionalInt(device.desktopRollout?.remotePort, null) ||
-        parseOptionalInt(rollout.remotePort, 49118) ||
-        49118,
-      workspaceAuthUrls: normalizeWorkspaceAuthUrls(
-        device.desktopRollout?.workspaceAuthUrls || rollout.workspaceAuthUrls
-      ),
-    }));
-
-  if (devices.length === 0) {
-    return [];
-  }
-
-  return [
-    {
-      hostId:
-        normalizeOptionalString(entry.hostId) || normalizeOptionalString(entry.endpoint) || '',
-      deviceName: normalizeOptionalString(entry.deviceName) || 'Managed Mac Host',
-      tags: normalizeTags(entry.tags),
-      platform: entry.platform,
-      endpoint: normalizeOptionalString(entry.endpoint) || '',
-      user: normalizeOptionalString(entry.user) || '',
-      devices,
-    },
-  ];
-}
-
 function toManagedRolloutHostsFromFlatDevice(entry) {
-  const host = entry.host && typeof entry.host === 'object' ? entry.host : entry;
-  const hostPlatform = host.platform;
-  const devicePlatform = entry.platform || hostPlatform;
-  if (!['mac', 'win'].includes(hostPlatform) || devicePlatform !== hostPlatform) {
+  const platform = entry.platform;
+  const dns = normalizeOptionalString(entry.dns);
+  const vmName = normalizeOptionalString(entry.vmName);
+  if (!['mac', 'win'].includes(platform) || entry.rolloutEnabled !== true || !dns || !vmName) {
     return [];
   }
 
-  const hostRollout = host.desktopRollout || {};
-  const deviceRollout = entry.desktopRollout || {};
-  const vmName = normalizeOptionalString(deviceRollout.vmName);
-  if (hostRollout.enabled !== true || deviceRollout.enabled !== true || !vmName) {
-    return [];
-  }
+  const deviceId = normalizeOptionalString(entry.deviceId) || '';
+  const deviceName =
+    normalizeOptionalString(entry.deviceName) || deviceId || vmName || 'Managed VM';
 
   return [
     {
-      hostId: normalizeOptionalString(host.hostId) || normalizeOptionalString(host.endpoint) || '',
-      deviceName: normalizeOptionalString(host.deviceName) || 'Managed Host',
-      tags: normalizeTags(host.tags),
-      platform: hostPlatform,
-      endpoint: normalizeOptionalString(host.endpoint) || '',
-      user: normalizeOptionalString(host.user) || '',
+      hostId: dns,
+      hostAliases: [`managed-host:${dns.split('.')[0]}`],
+      deviceName,
+      tags: normalizeTags(entry.tags),
+      platform,
+      endpoint: dns,
+      user: 'aglit',
       devices: [
         {
-          deviceId: normalizeOptionalString(entry.deviceId) || '',
-          deviceName:
-            normalizeOptionalString(entry.deviceName) ||
-            normalizeOptionalString(entry.deviceId) ||
-            vmName ||
-            'Managed VM',
+          deviceId,
+          deviceName,
           tags: normalizeTags(entry.tags),
           vmName,
-          remotePort:
-            parseOptionalInt(deviceRollout.remotePort, null) ||
-            parseOptionalInt(hostRollout.remotePort, 49118) ||
-            49118,
-          workspaceAuthUrls: normalizeWorkspaceAuthUrls(
-            deviceRollout.workspaceAuthUrls || hostRollout.workspaceAuthUrls
-          ),
         },
       ],
     },
@@ -4170,7 +4091,12 @@ function resolveManagedRolloutHosts({
   }
 
   if (managedHostId) {
-    const host = rolloutHosts.find(entry => entry.hostId === managedHostId);
+    const host = rolloutHosts.find(
+      entry =>
+        entry.hostId === managedHostId ||
+        entry.endpoint === managedHostId ||
+        (Array.isArray(entry.hostAliases) && entry.hostAliases.includes(managedHostId))
+    );
     if (!host) {
       throw new Error(`Managed rollout host not found: ${managedHostId}`);
     }

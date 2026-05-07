@@ -286,6 +286,26 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
     }
   }
 
+  function Grant-RuntimeAppAccess {
+    param(
+      [string]$Path,
+      [string]$UserName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+      return
+    }
+    if ([string]::IsNullOrWhiteSpace($UserName)) {
+      return
+    }
+
+    & icacls.exe $Path /inheritance:e | Out-Null
+    & icacls.exe $Path /grant "${UserName}:(OI)(CI)RX" /T /C | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      throw "Failed to grant runtime app access to $UserName for $Path"
+    }
+  }
+
   if (-not (Test-Path -LiteralPath $appRoot)) {
     if ([string]::IsNullOrWhiteSpace($seedAppRoot) -or -not (Test-Path -LiteralPath $seedAppRoot)) {
       throw "Runtime app root is missing and no seed app root is available. target=$appRoot seed=$seedAppRoot"
@@ -488,6 +508,8 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
       Move-Item -LiteralPath $tempPath -Destination $destPath -Force
     }
   }
+
+  Grant-RuntimeAppAccess -Path $appRoot -UserName $runtimeUserName
 
   if (-not (Test-Path -LiteralPath $startupDir)) {
     New-Item -ItemType Directory -Path $startupDir -Force | Out-Null

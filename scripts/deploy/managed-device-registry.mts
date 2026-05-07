@@ -1,0 +1,267 @@
+#!/usr/bin/env node
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+type Platform = 'mac' | 'win' | 'linux';
+
+type ManagedRegistryWorkspace = {
+  slug: string;
+  workspaceId?: string;
+  companyId?: string;
+  companyName?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
+};
+
+type ManagedRegistryDeviceIdentity = {
+  publicKey?: string;
+  publicKeyFingerprint?: string;
+};
+
+type ManagedRegistryDevice = {
+  deviceId?: string;
+  deviceName: string;
+  dns: string;
+  tags?: string[];
+  platform: Platform;
+  rolloutEnabled?: boolean;
+  vmName?: string;
+  remoteAccessAllowedEmailPatterns?: string[];
+  workspaces?: ManagedRegistryWorkspace[];
+  deviceIdentity?: ManagedRegistryDeviceIdentity;
+};
+
+const DEFAULT_HOST_USER = 'aglit';
+const DEFAULT_REMOTE_PORT = 49118;
+
+const normalizeString = (value: unknown): string =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+
+const normalizeStringArray = (value: unknown): string[] =>
+  Array.isArray(value) ? value.map(normalizeString).filter(Boolean) : [];
+
+const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const platform =
+    record.platform === 'mac' || record.platform === 'win' || record.platform === 'linux'
+      ? record.platform
+      : null;
+  const deviceName = normalizeString(record.deviceName);
+  const dns = normalizeString(record.dns);
+  const rolloutEnabled = record.rolloutEnabled === true;
+  const vmName = normalizeString(record.vmName);
+
+  if (!platform || !deviceName || !dns) {
+    return null;
+  }
+
+  return {
+    deviceId: normalizeString(record.deviceId) || undefined,
+    deviceName,
+    dns,
+    tags: Array.isArray(record.tags) ? record.tags.map(normalizeString).filter(Boolean) : [],
+    platform,
+    rolloutEnabled,
+    vmName: vmName || undefined,
+    remoteAccessAllowedEmailPatterns: normalizeStringArray(record.remoteAccessAllowedEmailPatterns),
+    workspaces: Array.isArray(record.workspaces)
+      ? (record.workspaces as ManagedRegistryWorkspace[])
+      : [],
+    deviceIdentity:
+      record.deviceIdentity && typeof record.deviceIdentity === 'object'
+        ? (record.deviceIdentity as ManagedRegistryDeviceIdentity)
+        : undefined,
+  };
+};
+
+const readRegistry = (registryPath: string): ManagedRegistryDevice[] => {
+  const raw = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as unknown;
+  if (!Array.isArray(raw)) {
+    throw new Error(`Managed device registry is not an array: ${registryPath}`);
+  }
+  return raw
+    .map(entry => normalizeDevice(entry))
+    .filter((entry): entry is ManagedRegistryDevice => Boolean(entry));
+};
+
+const resolveIdentityRoot = (): string =>
+  process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()
+    ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
+    : path.join(os.homedir(), '.aglit-ai', 'managed-device-identities');
+
+const derivePublicKeyFingerprint = (publicKeyPem: string): string => {
+  const der = crypto.createPublicKey(publicKeyPem).export({ type: 'spki', format: 'der' });
+  return crypto.createHash('sha256').update(der).digest('hex');
+};
+
+const loadPrivateKeyBase64 = (device: ManagedRegistryDevice): string => {
+  const deviceId = normalizeString(device.deviceId);
+  const publicKey = normalizeString(device.deviceIdentity?.publicKey);
+  const publicKeyFingerprint = normalizeString(device.deviceIdentity?.publicKeyFingerprint);
+  if (!deviceId) {
+    return '';
+  }
+  const privateKeyPath = path.join(resolveIdentityRoot(), deviceId, 'app-rsa-key.pem');
+  if (!fs.existsSync(privateKeyPath)) {
+    if (publicKey || publicKeyFingerprint) {
+      throw new Error(
+        `Managed device "${deviceId}" has registry deviceIdentity metadata but no local private key at ${privateKeyPath}.`
+      );
+    }
+    return '';
+  }
+
+  const privateKeyPem = fs.readFileSync(privateKeyPath, 'utf8');
+  const derivedPublicKey = crypto
+    .createPublicKey(privateKeyPem)
+    .export({ type: 'spki', format: 'pem' })
+    .toString();
+  const derivedFingerprint = derivePublicKeyFingerprint(derivedPublicKey);
+  const registryPublicKeyFingerprint = publicKey ? derivePublicKeyFingerprint(publicKey) : '';
+  const expectedFingerprint = publicKeyFingerprint || registryPublicKeyFingerprint;
+  if (
+    publicKeyFingerprint &&
+    registryPublicKeyFingerprint &&
+    publicKeyFingerprint !== registryPublicKeyFingerprint
+  ) {
+    throw new Error(
+      `Managed device identity registry metadata mismatch for "${deviceId}". Regenerate with scripts/deploy/seed-managed-device-identities.mjs.`
+    );
+  }
+  if (expectedFingerprint && expectedFingerprint !== derivedFingerprint) {
+    throw new Error(
+      `Managed device identity fingerprint mismatch for "${deviceId}". Regenerate with scripts/deploy/seed-managed-device-identities.mjs.`
+    );
+  }
+  return Buffer.from(privateKeyPem, 'utf8').toString('base64');
+};
+
+const findRolloutDevice = (
+  registry: ManagedRegistryDevice[],
+  platform: Platform,
+  selector: { hostId?: string; deviceId?: string }
+): ManagedRegistryDevice | null => {
+  const normalizedHostId = normalizeString(selector.hostId);
+  const normalizedDeviceId = normalizeString(selector.deviceId);
+  return (
+    registry.find(device => {
+      if (device.platform !== platform || device.rolloutEnabled !== true || !device.vmName) {
+        return false;
+      }
+      if (normalizedDeviceId) {
+        return device.deviceId === normalizedDeviceId;
+      }
+      return device.dns === normalizedHostId;
+    }) ?? null
+  );
+};
+
+const parseArgs = (): Record<string, string> => {
+  const args = process.argv.slice(3);
+  const parsed: Record<string, string> = {};
+  for (let index = 0; index < args.length; index += 1) {
+    const name = args[index];
+    if (!name.startsWith('--')) {
+      continue;
+    }
+    parsed[name.slice(2)] = args[index + 1] ?? '';
+    index += 1;
+  }
+  return parsed;
+};
+
+const command = process.argv[2] ?? '';
+const args = parseArgs();
+const registryPath = normalizeString(args.registry);
+if (!registryPath) {
+  throw new Error('--registry is required');
+}
+
+const registry = readRegistry(registryPath);
+
+if (command === 'resolve-windows') {
+  const device = findRolloutDevice(registry, 'win', {
+    hostId: args['host-id'],
+    deviceId: args['device-id'],
+  });
+  if (!device) {
+    throw new Error(
+      args['host-id']
+        ? `Managed host not found: ${args['host-id']}`
+        : `Managed device not found: ${args['device-id']}`
+    );
+  }
+  process.stdout.write(
+    JSON.stringify({
+      sshHost: `${DEFAULT_HOST_USER}@${device.dns}`,
+      hostUser: DEFAULT_HOST_USER,
+      hostId: device.dns,
+      hostName: device.dns,
+      vmName: device.vmName,
+      managedDeviceId: device.deviceId ?? '',
+      managedDeviceName: device.deviceName,
+      managedDevicePrivateKeyBase64: loadPrivateKeyBase64(device),
+    })
+  );
+} else if (command === 'resolve-mac') {
+  const selector = { hostId: args['host-id'], deviceId: args['device-id'] };
+  const selectedDevice = findRolloutDevice(registry, 'mac', selector);
+  if (!selectedDevice) {
+    throw new Error(
+      args['host-id']
+        ? `Managed host not found: ${args['host-id']}`
+        : `Managed device not found: ${args['device-id']}`
+    );
+  }
+  const guestTargets = registry
+    .filter(
+      device =>
+        device.platform === 'mac' &&
+        device.rolloutEnabled === true &&
+        device.vmName &&
+        device.dns === selectedDevice.dns
+    )
+    .map(device => {
+      const privateKeyBase64 = loadPrivateKeyBase64(device);
+      const identity =
+        device.deviceIdentity || privateKeyBase64
+          ? {
+              ...(device.deviceIdentity?.publicKey
+                ? { publicKey: device.deviceIdentity.publicKey }
+                : {}),
+              ...(device.deviceIdentity?.publicKeyFingerprint
+                ? { publicKeyFingerprint: device.deviceIdentity.publicKeyFingerprint }
+                : {}),
+              ...(privateKeyBase64 ? { privateKeyBase64 } : {}),
+            }
+          : null;
+      return {
+        deviceId: device.deviceId ?? '',
+        deviceName: device.deviceName || device.deviceId || device.vmName,
+        vmName: device.vmName,
+        remotePort: DEFAULT_REMOTE_PORT,
+        deviceIdentity: identity,
+      };
+    });
+  process.stdout.write(
+    JSON.stringify({
+      sshHost: `${DEFAULT_HOST_USER}@${selectedDevice.dns}`,
+      hostId: selectedDevice.dns,
+      hostName: selectedDevice.dns,
+      guestTargets,
+    })
+  );
+} else if (command === 'resolve-ssh') {
+  const device = registry.find(entry => entry.deviceId === args['device-id']);
+  if (!device) {
+    throw new Error(`Managed device not found: ${args['device-id']}`);
+  }
+  process.stdout.write(`${DEFAULT_HOST_USER}@${device.dns}`);
+} else {
+  throw new Error(`Unknown command: ${command}`);
+}

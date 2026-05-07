@@ -94,35 +94,10 @@ if [[ ! -f "$MANAGED_DEVICE_REGISTRY_PATH" ]]; then
 fi
 
 resolved_host_json="$(
-  node -e '
-const fs = require("fs");
-const registryPath = process.argv[1];
-const deviceId = process.argv[2];
-const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
-const host = Array.isArray(registry)
-  ? registry.find(entry => Array.isArray(entry?.devices) && entry.devices.some(device => device?.deviceId === deviceId))
-  : null;
-if (!host) {
-  console.error(`Managed device "${deviceId}" was not found in ${registryPath}`);
-  process.exit(2);
-}
-if (host.platform !== "mac") {
-  console.error(
-    `Managed device "${deviceId}" is hosted on platform "${host.platform}". ` +
-      "verify-remote-mac-anywhere-access.sh only supports mac hosts."
-  );
-  process.exit(3);
-}
-if (typeof host.user !== "string" || !host.user.trim() || typeof host.endpoint !== "string" || !host.endpoint.trim()) {
-  console.error(`Managed host entry for "${deviceId}" is missing user or endpoint.`);
-  process.exit(4);
-}
-if (!/\\.ts\\.net$/i.test(host.endpoint.trim())) {
-  console.error(`Managed host entry for "${deviceId}" must use a Tailscale endpoint. Received "${host.endpoint}".`);
-  process.exit(5);
-}
-process.stdout.write(`${host.user.trim()}@${host.endpoint.trim()}`);
-' "$MANAGED_DEVICE_REGISTRY_PATH" "$DEVICE_ID"
+  node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" \
+    resolve-ssh \
+    --registry "$MANAGED_DEVICE_REGISTRY_PATH" \
+    --device-id "$DEVICE_ID"
 )"
 TAILSCALE_HOST="$resolved_host_json"
 

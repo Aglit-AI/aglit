@@ -140,13 +140,7 @@ const flattenRegistryDevices = registry =>
     if (!entry || typeof entry !== 'object') {
       return [];
     }
-    const legacyDevices = Array.isArray(entry.devices) ? entry.devices : null;
-    if (!legacyDevices) {
-      return [{ deviceRecord: entry, hostRecord: entry.host || {} }];
-    }
-    return legacyDevices
-      .filter(device => device && typeof device === 'object')
-      .map(device => ({ deviceRecord: device, hostRecord: entry }));
+    return [entry];
   });
 
 const normalizeOptionalString = value =>
@@ -280,18 +274,14 @@ const expandManagedWorkspaceCompanyScopes = entry => {
 
 const collectRegistryRemoteAccessEntries = registry => {
   const results = [];
-  for (const { deviceRecord, hostRecord } of flattenRegistryDevices(registry)) {
-    const hostPlatform = normalizeOptionalString(hostRecord.platform);
-    const devicePlatform = normalizeOptionalString(deviceRecord.platform) || hostPlatform;
+  for (const deviceRecord of flattenRegistryDevices(registry)) {
+    const devicePlatform = normalizeOptionalString(deviceRecord.platform);
     const deviceRemoteAccess = normalizeRemoteAccessEntry(deviceRecord.remoteAccess, {
       deviceId: deviceRecord.deviceId,
       deviceName: deviceRecord.deviceName,
       platform: devicePlatform,
-      remoteAccessAllowedEmailPatterns:
-        deviceRecord.desktopRollout?.remoteAccessAllowedEmailPatterns ||
-        hostRecord.desktopRollout?.remoteAccessAllowedEmailPatterns,
-      managedWorkspaces:
-        deviceRecord.desktopRollout?.workspaces || hostRecord.desktopRollout?.workspaces,
+      remoteAccessAllowedEmailPatterns: deviceRecord.remoteAccessAllowedEmailPatterns,
+      managedWorkspaces: deviceRecord.workspaces,
     });
     if (deviceRemoteAccess) {
       results.push(...expandManagedWorkspaceCompanyScopes(deviceRemoteAccess));

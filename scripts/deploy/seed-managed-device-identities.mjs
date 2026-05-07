@@ -30,9 +30,6 @@ const flattenRegistryDevices = entries =>
     if (!entry || typeof entry !== 'object') {
       return [];
     }
-    if (Array.isArray(entry.devices)) {
-      return entry.devices.filter(device => device && typeof device === 'object');
-    }
     return [entry];
   });
 
@@ -87,7 +84,7 @@ for (const device of flattenRegistryDevices(registry)) {
     typeof device?.deviceId === 'string' && device.deviceId.trim().length > 0
       ? device.deviceId.trim()
       : '';
-  const rolloutEnabled = device?.desktopRollout?.enabled === true;
+  const rolloutEnabled = device?.rolloutEnabled === true;
   if (!deviceId || !rolloutEnabled) {
     continue;
   }

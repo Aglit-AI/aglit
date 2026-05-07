@@ -187,122 +187,15 @@ if [[ ! -f "$REMOTE_HOST_RUNNER_SCRIPT" ]]; then
   exit 1
 fi
 
+resolve_args=(resolve-windows --registry "$MANAGED_DEVICE_REGISTRY_PATH")
+if [[ -n "$HOST_ID" ]]; then
+  resolve_args+=(--host-id "$HOST_ID")
+fi
+if [[ -n "$TARGET_DEVICE_ID" ]]; then
+  resolve_args+=(--device-id "$TARGET_DEVICE_ID")
+fi
 resolved_host_json="$(
-  node -e '
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
-const crypto = require("crypto");
-
-const registryPath = process.argv[1];
-const hostId = process.argv[2];
-const deviceId = process.argv[3];
-const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
-
-const normalizeString = value =>
-  typeof value === "string" && value.trim().length > 0 ? value.trim() : "";
-const derivePublicKeyFingerprint = publicKeyPem => {
-  const der = crypto.createPublicKey(publicKeyPem).export({ type: "spki", format: "der" });
-  return crypto.createHash("sha256").update(der).digest("hex");
-};
-const normalizePublicKeyPem = publicKeyPem =>
-  crypto.createPublicKey(publicKeyPem).export({ type: "spki", format: "pem" }).toString();
-const managedIdentityRoot = process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()
-  ? path.resolve(process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT.trim())
-  : path.join(os.homedir(), ".aglit-ai", "managed-device-identities");
-
-const host = hostId
-  ? registry.find(entry => normalizeString(entry?.hostId) === hostId)
-  : registry.find(entry =>
-      Array.isArray(entry?.devices) &&
-      entry.devices.some(device => normalizeString(device?.deviceId) === deviceId)
-    );
-
-if (!host) {
-  console.error(hostId ? `Managed host not found: ${hostId}` : `Managed device not found: ${deviceId}`);
-  process.exit(2);
-}
-if (host.platform !== "win") {
-  console.error(`Managed host ${normalizeString(host.hostId) || normalizeString(host.deviceName)} is not a Windows host.`);
-  process.exit(3);
-}
-if (host.desktopRollout?.enabled !== true) {
-  console.error(`Managed host ${normalizeString(host.hostId) || normalizeString(host.deviceName)} is not enabled for desktop rollout.`);
-  process.exit(4);
-}
-if (!/\.ts\.net$/i.test(normalizeString(host.endpoint))) {
-  console.error(`Managed host must use a Tailscale endpoint. Received "${host.endpoint}".`);
-  process.exit(5);
-}
-
-const device = (Array.isArray(host.devices) ? host.devices : []).find(entry => {
-  if (!entry || entry.platform !== "win") return false;
-  const rollout = entry.desktopRollout || {};
-  return rollout.enabled === true && normalizeString(rollout.vmName).length > 0;
-});
-if (!device) {
-  console.error(`Managed host ${normalizeString(host.hostId) || normalizeString(host.deviceName)} has no rollout-enabled Windows device.`);
-  process.exit(6);
-}
-
-const identity = device?.deviceIdentity && typeof device.deviceIdentity === "object"
-  ? device.deviceIdentity
-  : null;
-const publicKey = normalizeString(identity?.publicKey);
-const publicKeyFingerprint = normalizeString(identity?.publicKeyFingerprint);
-const privateKeyPath = normalizeString(device?.deviceId)
-  ? path.join(managedIdentityRoot, normalizeString(device.deviceId), "app-rsa-key.pem")
-  : "";
-let privateKeyBase64 = "";
-if (privateKeyPath && fs.existsSync(privateKeyPath)) {
-  const privateKeyPem = fs.readFileSync(privateKeyPath, "utf8");
-  const derivedPublicKey = crypto
-    .createPublicKey(privateKeyPem)
-    .export({ type: "spki", format: "pem" })
-    .toString();
-  const derivedFingerprint = derivePublicKeyFingerprint(derivedPublicKey);
-  const registryPublicKeyFingerprint = publicKey
-    ? derivePublicKeyFingerprint(publicKey)
-    : "";
-  const expectedFingerprint = publicKeyFingerprint || registryPublicKeyFingerprint;
-  if (
-    publicKeyFingerprint &&
-    registryPublicKeyFingerprint &&
-    publicKeyFingerprint !== registryPublicKeyFingerprint
-  ) {
-    console.error(
-      `Managed device identity registry metadata mismatch for "${normalizeString(device.deviceId)}". ` +
-        `Regenerate with scripts/deploy/seed-managed-device-identities.mjs.`
-    );
-    process.exit(7);
-  }
-  if (expectedFingerprint && expectedFingerprint !== derivedFingerprint) {
-    console.error(
-      `Managed device identity fingerprint mismatch for "${normalizeString(device.deviceId)}". ` +
-        `Regenerate with scripts/deploy/seed-managed-device-identities.mjs.`
-    );
-    process.exit(8);
-  }
-  privateKeyBase64 = Buffer.from(privateKeyPem, "utf8").toString("base64");
-} else if (publicKey || publicKeyFingerprint) {
-  console.error(
-    `Managed device "${normalizeString(device.deviceId)}" has registry deviceIdentity metadata ` +
-      `but no local private key at ${privateKeyPath}.`
-  );
-  process.exit(9);
-}
-
-process.stdout.write(JSON.stringify({
-  sshHost: `${host.user}@${host.endpoint}`,
-  hostUser: normalizeString(host.user),
-  hostId: normalizeString(host.hostId),
-  hostName: normalizeString(host.deviceName),
-  vmName: normalizeString(device.desktopRollout?.vmName),
-  managedDeviceId: normalizeString(device.deviceId),
-  managedDeviceName: normalizeString(device.deviceName),
-  managedDevicePrivateKeyBase64: privateKeyBase64,
-}));
-' "$MANAGED_DEVICE_REGISTRY_PATH" "$HOST_ID" "$TARGET_DEVICE_ID"
+  node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" "${resolve_args[@]}"
 )"
 
 SSH_HOST="$(
