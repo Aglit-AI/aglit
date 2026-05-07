@@ -1,11 +1,10 @@
 import {
   getApiUrl,
-  getPublicRuntimeApiKey,
   getRemoteAuthSessionId,
   getRemoteSessionOwnerToken,
   getRemoteDeviceId,
   getRemoteWorkspaceIdFromLocation,
-  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+  REMOTE_API_PREFIX,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -36,11 +35,9 @@ import {
   hasHeader,
   IpcCache,
   isExpectedSubscriptionAuthIpcEnvelope,
-  isPublicAuthRecoveryError,
   isRecord,
   isSessionOwnerTokenError,
   type APIRequest,
-  refreshPublicAuthSession,
 } from './api-client-helpers';
 
 /**
@@ -98,36 +95,36 @@ class ApiClient {
         : null);
     const extractWorkspaceContextFromPath = (
       candidatePath?: string
-    ): { workspaceId: string | null; deviceId: string | null; isWorkspaceScoped: boolean } => {
+    ): { workspaceId: string | null; deviceId: string | null; isScopedRemote: boolean } => {
       const fallbackWorkspaceId = getRemoteWorkspaceIdFromLocation();
       const fallbackDeviceId = getRemoteDeviceId();
       if (!candidatePath || typeof candidatePath !== 'string') {
         return {
           workspaceId: fallbackWorkspaceId,
           deviceId: fallbackDeviceId,
-          isWorkspaceScoped: Boolean(fallbackWorkspaceId),
+          isScopedRemote: Boolean(fallbackWorkspaceId),
         };
       }
       try {
         const parsed = new URL(candidatePath, 'http://localhost');
         const workspaceId = parsed.searchParams.get('workspaceId')?.trim() || fallbackWorkspaceId;
         const deviceId = parsed.searchParams.get('deviceId')?.trim() || fallbackDeviceId;
-        const isWorkspaceScoped = parsed.pathname.startsWith('/devices/') || Boolean(workspaceId);
+        const isScopedRemote = Boolean(workspaceId);
         return {
           workspaceId: workspaceId || null,
           deviceId: deviceId || null,
-          isWorkspaceScoped,
+          isScopedRemote,
         };
       } catch {
         return {
           workspaceId: fallbackWorkspaceId,
           deviceId: fallbackDeviceId,
-          isWorkspaceScoped: Boolean(fallbackWorkspaceId),
+          isScopedRemote: Boolean(fallbackWorkspaceId),
         };
       }
     };
     const workspaceContext = extractWorkspaceContextFromPath(requestPath);
-    if (workspaceContext.isWorkspaceScoped) {
+    if (workspaceContext.isScopedRemote) {
       return false;
     }
     const authPath = (() => {
@@ -138,21 +135,16 @@ class ApiClient {
       if (workspaceContext.deviceId) {
         searchParams.set('deviceId', workspaceContext.deviceId);
       }
-      if (scopedAgentId && !workspaceContext.isWorkspaceScoped) {
+      if (scopedAgentId && !workspaceContext.isScopedRemote) {
         searchParams.set('agentId', scopedAgentId);
       }
       const search = searchParams.toString();
       return `/chats/auth?${search}`;
     })();
-    const apiKey = getPublicRuntimeApiKey();
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...getRemoteUserAuthHeaders(),
     };
-
-    if (apiKey && !hasHeader(headers, 'x-api-key')) {
-      headers['x-api-key'] = apiKey;
-    }
 
     if (requestHeaders) {
       for (const [key, value] of Object.entries(requestHeaders)) {
@@ -277,9 +269,7 @@ class ApiClient {
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
     const isWorkspaceBootstrapPath =
       normalizedPath.startsWith('/system/package-resources/references') ||
-      normalizedPath.startsWith(
-        `${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/system/package-resources/references`
-      );
+      normalizedPath.startsWith(`${REMOTE_API_PREFIX}/system/package-resources/references`);
     if (!isWorkspaceBootstrapPath) {
       return false;
     }
@@ -311,18 +301,15 @@ class ApiClient {
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
     const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
     const runtime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
-    const isWorkspaceApiKeyMode = Boolean(runtime?.workspaceId) || pathname.startsWith('/devices/');
-    const isRemoteChatMode =
-      !runtime?.workspaceId && !pathname.startsWith('/devices/') && pathname.startsWith('/chats');
-    if (isRemoteChatMode && !normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)) {
+    const isWorkspaceApiKeyMode = Boolean(runtime?.workspaceId);
+    const isRemoteChatMode = !runtime?.workspaceId && pathname.startsWith('/chats');
+    if (isRemoteChatMode && !normalized.startsWith(REMOTE_API_PREFIX)) {
       return true;
     }
-    if (isWorkspaceApiKeyMode && !normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)) {
+    if (isWorkspaceApiKeyMode && !normalized.startsWith(REMOTE_API_PREFIX)) {
       return true;
     }
-    return (
-      normalized.startsWith('/chats') || normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)
-    );
+    return normalized.startsWith('/chats') || normalized.startsWith(REMOTE_API_PREFIX);
   }
 
   private extractChatSessionIdFromPath(path: string): string | null {
@@ -358,8 +345,8 @@ class ApiClient {
       return path;
     }
     const normalized = path.startsWith('/') ? path : `/${path}`;
-    if (normalized.startsWith(REMOTE_WORKSPACE_RUNTIME_API_PREFIX)) {
-      return normalized.slice(REMOTE_WORKSPACE_RUNTIME_API_PREFIX.length) || '/';
+    if (normalized.startsWith(REMOTE_API_PREFIX)) {
+      return normalized.slice(REMOTE_API_PREFIX.length) || '/';
     }
     return normalized;
   }
@@ -533,14 +520,12 @@ class ApiClient {
         ((!remoteRuntime?.workspaceId && !isWorkspaceRemotePath) ||
           normalizedResolvedPath.startsWith('/chats'));
       const isSymmetricRemoteMode = isRemoteChatMode;
-      const isRemoteApiKeyMode = isSymmetricRemoteMode || isDeviceRemoteMode;
       if (isRemoteSessionMode) {
         const clientInstanceId = getRemoteSessionClientId();
         if (clientInstanceId && !hasHeader(headers, 'x-aglit-client-instance')) {
           headers['X-Aglit-Client-Instance'] = clientInstanceId;
         }
       }
-      const publicRuntimeApiKey = getPublicRuntimeApiKey();
       const remoteAuthSessionId = getRemoteAuthSessionId();
       const hasPublicSymmetricKey =
         isSymmetricRemoteMode && remoteAuthSessionId
@@ -548,20 +533,11 @@ class ApiClient {
           : false;
       const isPublicAuthPath =
         normalizedResolvedPath === '/chats/auth' ||
-        normalizedResolvedPath === `${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/chats/auth`;
+        normalizedResolvedPath === `${REMOTE_API_PREFIX}/chats/auth`;
       const chatSessionId = this.extractChatSessionIdFromPath(normalizedResolvedPath);
       const ownerTokenForSession = chatSessionId ? getRemoteSessionOwnerToken(chatSessionId) : null;
-      const shouldAttachKeyHeader =
-        isDeviceRemoteMode || !remoteAuthSessionId || isPublicAuthPath || !ownerTokenForSession;
-      if (
-        isRemoteApiKeyMode &&
-        publicRuntimeApiKey &&
-        shouldAttachKeyHeader &&
-        this.shouldAttachRemoteApiKey(resolvedPath) &&
-        !hasHeader(headers, 'x-api-key')
-      ) {
-        headers['x-api-key'] = publicRuntimeApiKey;
-      }
+      void isPublicAuthPath;
+      void ownerTokenForSession;
       if (isSymmetricRemoteMode) {
         if (
           remoteAuthSessionId &&
@@ -781,22 +757,6 @@ class ApiClient {
           errorMessage = isHtmlError ? `Tunnel Error (HTTP ${response.status})` : trimmed;
         } else {
           errorMessage = `REST API error: ${response.status} ${response.statusText}`;
-        }
-
-        const shouldRetryWithPublicAuth =
-          isRemoteApiKeyMode &&
-          !isDeviceRemoteMode &&
-          request.publicAuthRecoveryAttempted !== true &&
-          response.status === 401 &&
-          isPublicAuthRecoveryError(errorBody);
-        if (shouldRetryWithPublicAuth) {
-          const refreshed = await refreshPublicAuthSession(normalizedResolvedPath);
-          if (refreshed) {
-            return this.call({
-              ...request,
-              publicAuthRecoveryAttempted: true,
-            });
-          }
         }
 
         const shouldRetryWithFreshOwnerToken =

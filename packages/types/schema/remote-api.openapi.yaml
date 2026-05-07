@@ -55,21 +55,6 @@ x-aglit-browser-routes:
   deviceTerminal:
     path: /devices/{deviceId}/terminal
     page: terminal
-  workspaceNewChat:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/chats
-    page: new-chat
-  workspaceChatSession:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}
-    page: chat
-  workspaceComputer:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/computer
-    page: computer
-  workspaceTerminal:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/terminal
-    page: terminal
-  workspaceDashboard:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/dashboard
-    page: home
   remoteChat:
     path: /chats
     page: new-chat
@@ -3222,6 +3207,14 @@ paths:
       summary: List available agents
       tags:
         - Agents
+      parameters:
+        - name: workspaceId
+          in: query
+          required: true
+          description: Workspace scope to list agents for. Use a concrete workspace ID, or reserved scopes `personal` and `all`.
+          schema:
+            type: string
+            minLength: 1
       responses:
         "200":
           description: List of agents

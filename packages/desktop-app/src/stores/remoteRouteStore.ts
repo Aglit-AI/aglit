@@ -4,10 +4,10 @@ import { create } from 'zustand';
 import {
   buildCanonicalRemoteDevicePath,
   buildCanonicalRemoteDeviceViewPath,
-  buildCanonicalRemoteWorkspaceViewPath,
+  buildRemoteAccessViewPath,
   getRemoteDeviceId,
   getRemoteWorkspaceIdFromLocation,
-  getRemoteWorkspaceRouteState,
+  getRemoteRouteState,
 } from '../config/api';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { getRemoteRuntime } from '../config/remote-runtime';
@@ -75,7 +75,7 @@ export const parseRemoteRouteFromWindow = (): Omit<
   }
 
   const url = new URL(window.location.href);
-  const routeState = getRemoteWorkspaceRouteState(url.pathname);
+  const routeState = getRemoteRouteState(url.pathname);
   const deviceId = getRemoteDeviceId();
   const workspaceIdFromLocation = getRemoteWorkspaceIdFromLocation();
   const runtimeWorkspaceId = getRemoteRuntime().workspaceId;
@@ -106,7 +106,7 @@ const writeRemoteRouteToHistory = (
   const workspaceId = nextState.workspaceId;
   const deviceId = nextState.deviceId;
   if (workspaceId && deviceId) {
-    url.pathname = buildCanonicalRemoteWorkspaceViewPath(deviceId, workspaceId, {
+    url.pathname = buildRemoteAccessViewPath(deviceId, workspaceId, {
       page: nextState.view,
       sessionId: nextState.sessionId,
     });

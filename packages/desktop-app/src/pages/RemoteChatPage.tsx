@@ -32,7 +32,7 @@ import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
-  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+  REMOTE_API_PREFIX,
   clearPublicChatAuthSessionId,
   clearPublicRuntimeApiKey,
   clearRemoteSessionToken,
@@ -47,8 +47,8 @@ import {
   getRemoteUserAuthHeaders,
   getRemoteWorkspaceIdFromLocation,
   getResolvedPublicAuthContext,
+  isRemoteAccessPagePath,
   isRemoteChatPagePath,
-  isRemoteWorkspacePagePath,
   setPublicRuntimeApiKey,
   setRemoteSessionId,
   setStoredRemoteWorkspaceDeviceId,
@@ -196,18 +196,18 @@ const normalizeStreamSnapshot = (snapshot: PersistedStreamSnapshot): LiveStream 
   return snapshot;
 };
 
-const isWorkspaceScopedRemoteChatRoute = (): boolean => {
+const isScopedRemoteChatRoute = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
   return (
-    isRemoteWorkspacePagePath(window.location?.pathname ?? '') ||
+    isRemoteAccessPagePath(window.location?.pathname ?? '') ||
     Boolean(getRemoteRuntime().workspaceId)
   );
 };
 
-const isWorkspaceScopedRemoteChatReady = (): boolean => {
-  if (!isWorkspaceScopedRemoteChatRoute()) {
+const isScopedRemoteChatReady = (): boolean => {
+  if (!isScopedRemoteChatRoute()) {
     return false;
   }
   return getRemoteRuntime().authReady === true;
@@ -218,7 +218,7 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
     return false;
   }
 
-  if (!isWorkspaceScopedRemoteChatRoute()) {
+  if (!isScopedRemoteChatRoute()) {
     return false;
   }
 
@@ -227,11 +227,11 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
     return true;
   }
 
-  // Local vanity/device workspace routes already bootstrap scoped auth through the
-  // remote workspace runtime. Re-running the legacy RemoteChatPage auth gate here
+  // Local vanity/device remote-access routes already bootstrap scoped auth through the
+  // remote-access runtime. Re-running the legacy RemoteChatPage auth gate here
   // causes false 401/403 states, "Failed to load", and sign-in prompts while the
   // real session history is still hydrating successfully through the proxy.
-  return isWorkspaceScopedRemoteChatReady();
+  return isScopedRemoteChatReady();
 };
 
 interface TwoFactorChallengePayload {
@@ -944,16 +944,16 @@ export function RemoteChatPage() {
     if (isRemoteChatPagePath(path)) {
       return 'public';
     }
-    if (isRemoteWorkspacePagePath(path)) {
+    if (isRemoteAccessPagePath(path)) {
       return 'user';
     }
 
     return 'public';
   };
   const [agent, setAgent] = useState<ApiAgent | null>(null);
-  const [isInitializing, setIsInitializing] = useState(() => !isWorkspaceScopedRemoteChatReady());
+  const [isInitializing, setIsInitializing] = useState(() => !isScopedRemoteChatReady());
   const [hasCompletedInitialAuthValidation, setHasCompletedInitialAuthValidation] = useState(() =>
-    isWorkspaceScopedRemoteChatReady()
+    isScopedRemoteChatReady()
   );
   const [error, setError] = useState<string | null>(null);
   const [, setConnectionNotice] = useState<string | null>(null);
@@ -962,7 +962,7 @@ export function RemoteChatPage() {
   // Loading screen transition state
   const readyEventDispatchedRef = useRef(false);
   const [agentId, setAgentId] = useState<string | null>(() => readInjectedAgentId());
-  const [isAuthenticated, setIsAuthenticated] = useState(() => isWorkspaceScopedRemoteChatReady());
+  const [isAuthenticated, setIsAuthenticated] = useState(() => isScopedRemoteChatReady());
   const [showLoginDialog, setShowLoginDialog] = useState(false);
   const [streamPreferencesOverride, setStreamPreferencesOverride] = useState<{
     browser?: boolean;
@@ -1726,7 +1726,7 @@ export function RemoteChatPage() {
       // Update local state immediately
       setChatModeParam(newMode);
 
-      if (typeof window !== 'undefined' && isWorkspaceScopedRemoteChatRoute()) {
+      if (typeof window !== 'undefined' && isScopedRemoteChatRoute()) {
         return;
       }
 
@@ -1794,11 +1794,11 @@ export function RemoteChatPage() {
   const resolvedChatMode = useMemo<'user' | 'public'>(() => resolveChatMode(), []);
 
   const remoteRuntimeApiBasePath = useMemo(() => {
-    const defaultApiBase = REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
+    const defaultApiBase = REMOTE_API_PREFIX;
     if (typeof window === 'undefined') {
       return defaultApiBase;
     }
-    if (isWorkspaceScopedRemoteChatRoute()) {
+    if (isScopedRemoteChatRoute()) {
       const injected = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
       if (typeof injected === 'string' && injected.trim().length > 0) {
         return injected.replace(/\/$/, '');
@@ -1816,7 +1816,7 @@ export function RemoteChatPage() {
     return defaultApiBase;
   }, [resolvedChatMode]);
 
-  const isWorkspaceRemoteChat = isWorkspaceScopedRemoteChatRoute();
+  const isScopedRemoteChat = isScopedRemoteChatRoute();
   const isPublicChat = resolvedChatMode === 'public';
   const cacheScope = useMemo<'user' | 'public'>(
     () => (isPublicChat ? 'public' : 'user'),
@@ -1839,7 +1839,7 @@ export function RemoteChatPage() {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !isRemoteWorkspacePagePath(window.location.pathname)) {
+    if (typeof window === 'undefined' || !isRemoteAccessPagePath(window.location.pathname)) {
       return;
     }
     const url = new URL(window.location.href);
@@ -1882,7 +1882,7 @@ export function RemoteChatPage() {
       if (typeof window === 'undefined') {
         return;
       }
-      if (!isWorkspaceScopedRemoteChatRoute()) {
+      if (!isScopedRemoteChatRoute()) {
         return;
       }
 
@@ -1920,7 +1920,7 @@ export function RemoteChatPage() {
   }, [remoteRuntimeApiBasePath, sessionIdParam, urlRewriteRevision]);
 
   const shouldPreserveVerifiedWorkspaceSession = useCallback((): boolean => {
-    return isWorkspaceScopedRemoteChatReady();
+    return isScopedRemoteChatReady();
   }, []);
 
   const shouldPreserveRecentWorkspaceValidation = useCallback(
@@ -1970,8 +1970,8 @@ export function RemoteChatPage() {
     }
 
     const params = new URLSearchParams(window.location.search);
-    const isWorkspaceScopedRoute = isWorkspaceScopedRemoteChatRoute();
-    if (isWorkspaceScopedRoute) {
+    const isScopedRemoteRoute = isScopedRemoteChatRoute();
+    if (isScopedRemoteRoute) {
       let didRewriteWorkspaceQuery = false;
       if (params.has('workspaceId')) {
         params.delete('workspaceId');
@@ -2008,7 +2008,7 @@ export function RemoteChatPage() {
       }
     }
     const pathParams = extractChatRouteParams(window.location.pathname);
-    const routeSessionId = isRemoteWorkspacePagePath(window.location.pathname)
+    const routeSessionId = isRemoteAccessPagePath(window.location.pathname)
       ? remoteRouteSessionId
       : null;
     const forkParam = params.get('forkSession');
@@ -2017,7 +2017,7 @@ export function RemoteChatPage() {
       hasExplicitForkParamRef.current = true;
     }
     setForkSessionId(normalizedForkParam);
-    const sessionParam = isRemoteWorkspacePagePath(window.location.pathname)
+    const sessionParam = isRemoteAccessPagePath(window.location.pathname)
       ? null
       : params.get('sessionId');
     const normalizedSessionParam =
@@ -2086,7 +2086,7 @@ export function RemoteChatPage() {
       return;
     }
 
-    if (isRemoteWorkspacePagePath(window.location.pathname)) {
+    if (isRemoteAccessPagePath(window.location.pathname)) {
       const pathParams = extractChatRouteParams(window.location.pathname);
       const requestedAgentId = remoteRouteAgentId || pathParams.agentId;
       const requestedSessionId = remoteRouteSessionId || pathParams.sessionId;
@@ -2100,7 +2100,7 @@ export function RemoteChatPage() {
       );
       keys.forEach(key => window.localStorage.removeItem(key));
       cacheHydratedRef.current = true;
-      console.log('[RemoteChatPage] Disabled cached chat restore for workspace route');
+      console.log('[RemoteChatPage] Disabled cached chat restore for remote-access route');
       return;
     }
 
@@ -2226,7 +2226,7 @@ export function RemoteChatPage() {
     if (typeof window === 'undefined') {
       return;
     }
-    if (isRemoteWorkspacePagePath(window.location.pathname)) {
+    if (isRemoteAccessPagePath(window.location.pathname)) {
       return;
     }
     if (!agent && !persistedSnapshotConfig && !initialSessionSnapshot) {
@@ -2429,14 +2429,13 @@ export function RemoteChatPage() {
         responseStatus?: number;
       }): boolean => {
         const isScopedSessionRoute =
-          Boolean(sessionIdParam && sessionIdParam.trim().length > 0) &&
-          isWorkspaceScopedRemoteChatRoute();
-        const isLocalVanityWorkspaceRoute =
+          Boolean(sessionIdParam && sessionIdParam.trim().length > 0) && isScopedRemoteChatRoute();
+        const isLocalVanityRemoteRoute =
           typeof window !== 'undefined' &&
           window.location.hostname.trim().toLowerCase().endsWith('.localhost') &&
           isScopedSessionRoute;
 
-        if (!isLocalVanityWorkspaceRoute || isPublicChat) {
+        if (!isLocalVanityRemoteRoute || isPublicChat) {
           return false;
         }
 
@@ -3243,12 +3242,12 @@ export function RemoteChatPage() {
         const isNetworkError =
           isTimeout ||
           (validationError instanceof TypeError && /fetch|network/i.test(validationError.message));
-        const isLocalVanityWorkspaceRoute =
+        const isLocalVanityRemoteRoute =
           typeof window !== 'undefined' &&
           window.location.hostname.trim().toLowerCase().endsWith('.localhost') &&
-          isWorkspaceScopedRemoteChatRoute();
+          isScopedRemoteChatRoute();
 
-        if (isNetworkError && isLocalVanityWorkspaceRoute) {
+        if (isNetworkError && isLocalVanityRemoteRoute) {
           setError(null);
           setShowLoginDialog(false);
           setIsAuthenticated(true);
@@ -3422,7 +3421,7 @@ export function RemoteChatPage() {
       }
 
       if (isPublicChat) {
-        if (isWorkspaceScopedRemoteChatRoute()) {
+        if (isScopedRemoteChatRoute()) {
           if (!hasCompletedInitialAuthValidation) {
             void runSessionValidation({ silent: true, bypassInFlightGuard: true });
             return;
@@ -3863,7 +3862,7 @@ export function RemoteChatPage() {
 
   // Only subscribe to active sessions stream for user-remote context.
   // Workspace and public remote routes have their own scoped session/bootstrap flow.
-  useActiveSessionsStream(isAuthenticated && !isPublicChat && !isWorkspaceRemoteChat);
+  useActiveSessionsStream(isAuthenticated && !isPublicChat && !isScopedRemoteChat);
 
   // Track connection state for reconnection indicator
   useActiveSessionsConnectionState();
@@ -4145,7 +4144,7 @@ export function RemoteChatPage() {
       return;
     }
 
-    if (typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname)) {
+    if (typeof window !== 'undefined' && isRemoteAccessPagePath(window.location.pathname)) {
       return;
     }
 
@@ -4374,8 +4373,8 @@ export function RemoteChatPage() {
           return ((result as any)?.conversation as SessionConversation | undefined) ?? null;
         };
 
-        const maxAttempts = isRemoteWorkspacePagePath(pathname) ? 3 : 15;
-        const retryDelayMs = isRemoteWorkspacePagePath(pathname) ? 250 : 1000;
+        const maxAttempts = isRemoteAccessPagePath(pathname) ? 3 : 15;
+        const retryDelayMs = isRemoteAccessPagePath(pathname) ? 250 : 1000;
         let conversation: SessionConversation | null = null;
         for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
           try {
@@ -4444,7 +4443,7 @@ export function RemoteChatPage() {
       return;
     }
 
-    const useSingleWorkspacePoll = isRemoteWorkspacePagePath(pathname);
+    const useSingleWorkspacePoll = isRemoteAccessPagePath(pathname);
 
     let cancelled = false;
     let pollTimer: number | null = null;
@@ -4574,7 +4573,7 @@ export function RemoteChatPage() {
         attemptedAgentId = effectiveId;
 
         if (!effectiveId) {
-          if (isRemoteWorkspacePagePath(window.location.pathname)) {
+          if (isRemoteAccessPagePath(window.location.pathname)) {
             setError(null);
             setIsInitializing(false);
             return;
@@ -4606,7 +4605,7 @@ export function RemoteChatPage() {
 
         setAgentId(effectiveId);
 
-        if (isRemoteWorkspacePagePath(window.location.pathname) && activeWorkspaceAccess) {
+        if (isRemoteAccessPagePath(window.location.pathname) && activeWorkspaceAccess) {
           const fallbackName =
             (activeWorkspaceAccess.primaryAssistantName ?? '').trim() || effectiveId;
           const fallbackDescription =
@@ -4634,7 +4633,7 @@ export function RemoteChatPage() {
           setAgent(normalizeAgentForRemoteChat(resolvedAgent));
           setError(null);
         } else {
-          if (isRemoteWorkspacePagePath(window.location.pathname)) {
+          if (isRemoteAccessPagePath(window.location.pathname)) {
             setAgent(
               normalizeAgentForRemoteChat({
                 id: effectiveId,
@@ -4656,7 +4655,7 @@ export function RemoteChatPage() {
           fetchedAgentIdsRef.current.delete(attemptedAgentId);
         }
         console.error('Failed to load agent:', error);
-        if (isRemoteWorkspacePagePath(window.location.pathname) && attemptedAgentId) {
+        if (isRemoteAccessPagePath(window.location.pathname) && attemptedAgentId) {
           const fallbackName =
             (activeWorkspaceAccess?.primaryAssistantName ?? '').trim() || attemptedAgentId;
           const fallbackDescription =
@@ -5069,7 +5068,7 @@ export function RemoteChatPage() {
     'flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-transparent';
   const remoteChatDialogKey = `${agentId ?? 'root-agent'}:${sessionIdParam ?? 'latest'}`;
   const showInitialAuthOverlay =
-    isPublicChat && !isWorkspaceScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;
+    isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;
 
   return (
     <div className={rootContainerClassName} style={remoteWorkspaceSurfaceStyle}>

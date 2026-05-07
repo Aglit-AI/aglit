@@ -138,7 +138,7 @@ export const getRemoteSessionClientId = (): string => {
   return stored.remoteSessionClientId;
 };
 
-export const isRemoteWorkspacePagePath = (pathname: string): boolean =>
+export const isRemoteAccessPagePath = (pathname: string): boolean =>
   pathname.startsWith('/workspaces') ||
   /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/.*)?$/.test(pathname);
 

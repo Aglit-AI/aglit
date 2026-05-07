@@ -2,7 +2,7 @@ import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { getRuntimeAPI } from '../api/runtime-api';
-import { isRemoteWorkspaceAuthReady, setPublicChatSessionOwnerToken } from '../config/api';
+import { isRemoteAccessAuthReady, setPublicChatSessionOwnerToken } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
@@ -67,7 +67,7 @@ const hasUsableRemoteWorkspaceAuth = (): boolean => {
   if (!getRemoteRuntime().workspaceId) {
     return true;
   }
-  return isRemoteWorkspaceAuthReady();
+  return isRemoteAccessAuthReady();
 };
 
 const isUnsupportedRemotePublicHistoryError = (error: unknown): boolean => {

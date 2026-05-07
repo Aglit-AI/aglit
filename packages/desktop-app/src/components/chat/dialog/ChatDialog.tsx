@@ -14,7 +14,7 @@ import { Loader2 } from 'lucide-react';
 import analyticsService from '../../../analytics';
 import { apiClient } from '../../../api/api-client';
 import { runtimeAPI } from '../../../api/runtime-api';
-import { getRemoteWorkspaceRouteState } from '../../../config/api';
+import { getRemoteRouteState } from '../../../config/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
@@ -517,9 +517,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const isPublicLayout = layout === 'public';
   const isRemoteScopedPublicLayout = isPublicLayout && isRemoteScopedLocation();
   const remoteScopedSurface =
-    typeof window !== 'undefined'
-      ? getRemoteWorkspaceRouteState(window.location.pathname).page
-      : null;
+    typeof window !== 'undefined' ? getRemoteRouteState(window.location.pathname).page : null;
   const isRemoteScopedWorkspaceChatSurface =
     isRemoteScopedPublicLayout &&
     (remoteScopedSurface === 'chat' ||

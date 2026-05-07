@@ -5,10 +5,10 @@ import {
   type RemoteBrowserRoutePage,
 } from '@aglit-ai/types';
 
-export const REMOTE_WORKSPACE_DEVICES_PATH_PREFIX = '/devices';
+export const REMOTE_DEVICE_PATH_PREFIX = '/devices';
 export const REMOTE_CHAT_ROUTE_PATH_PREFIX = '/chats';
-export const REMOTE_WORKSPACE_LEGACY_PATH_PREFIX = '/workspaces';
-export const REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX = '/remote-access/workspaces';
+export const LEGACY_REMOTE_WORKSPACES_PATH_PREFIX = '/workspaces';
+export const REMOTE_ACCESS_WORKSPACES_PATH_PREFIX = '/remote-access/workspaces';
 
 export type RemoteRoutePage = RemoteBrowserRoutePage;
 export type RemoteRouteMatch = {
@@ -30,11 +30,11 @@ const decodeRouteParam = (value: string | undefined): string | null => {
 
 export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
 
-export const isRemoteWorkspaceEntryPath = (pathname: string): boolean =>
-  pathname === REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX}/`);
+export const isRemoteAccessShellPath = (pathname: string): boolean =>
+  pathname === REMOTE_ACCESS_WORKSPACES_PATH_PREFIX ||
+  pathname.startsWith(`${REMOTE_ACCESS_WORKSPACES_PATH_PREFIX}/`);
 
-export const extractRemoteWorkspaceRouteParams = (
+export const extractRemoteDeviceRouteParams = (
   pathname: string
 ): {
   deviceId: string | null;
@@ -53,8 +53,8 @@ export const extractRemoteWorkspaceRouteParams = (
   };
 };
 
-export const isRemoteWorkspaceRoutePath = (pathname: string): boolean =>
-  Boolean(extractRemoteWorkspaceRouteParams(pathname));
+export const isRemoteBrowserRoutePath = (pathname: string): boolean =>
+  Boolean(extractRemoteDeviceRouteParams(pathname));
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);

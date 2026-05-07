@@ -217,15 +217,8 @@ const getManagedScopeLabels = (item: Agent): string[] => {
 };
 
 const isStoreImportSource = (item: Agent): boolean => {
-  const sourceUrl = (item.importSource?.sourceUrl || '').trim();
-  if (!sourceUrl) {
-    return false;
-  }
-  try {
-    return new URL(sourceUrl).host.toLowerCase() === 'store.aglit.ai';
-  } catch {
-    return sourceUrl.toLowerCase().includes('store.aglit.ai/');
-  }
+  void item;
+  return false;
 };
 
 interface AgentDetailsFormData {

@@ -16,14 +16,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
-import {
-  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
-  getRemoteWorkspaceIdFromLocation,
-} from './config/api';
-import {
-  isRemoteWorkspaceEntryPath,
-  isRemoteWorkspaceRoutePath,
-} from './config/remote-route-paths';
+import { REMOTE_API_PREFIX, getRemoteWorkspaceIdFromLocation } from './config/api';
+import { isRemoteAccessShellPath, isRemoteBrowserRoutePath } from './config/remote-route-paths';
 import {
   applyRemoteRuntimeWindowState,
   getRemoteRuntime,
@@ -50,8 +44,8 @@ const isLocalVanityHost =
 const isLocalVanityRemoteShellMode = isLocalVanityHost;
 const isRemoteShellMode =
   startupPathname.startsWith('/devices/') ||
-  isRemoteWorkspaceEntryPath(startupPathname) ||
-  isRemoteWorkspaceRoutePath(startupPathname) ||
+  isRemoteAccessShellPath(startupPathname) ||
+  isRemoteBrowserRoutePath(startupPathname) ||
   isLocalVanityRemoteShellMode;
 if (isRemoteShellMode) {
   const injectedRuntime = (window as any).__REMOTE_RUNTIME__;
@@ -59,7 +53,7 @@ if (isRemoteShellMode) {
     typeof injectedRuntime?.apiBasePath === 'string' &&
     injectedRuntime.apiBasePath.trim().length > 0
       ? injectedRuntime.apiBasePath.trim()
-      : REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
+      : REMOTE_API_PREFIX;
   applyRemoteRuntimeWindowState({
     workspaceId:
       getRemoteWorkspaceIdFromLocation() ||

@@ -106,6 +106,7 @@ import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 import { resolveAglitProviderCandidates, type AglitResolvedCandidate } from './aglit-routing';
 import { getProviderCliStatusSnapshot } from './provider-auth-status';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
+import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import {
   buildProviderExitAutoFinalizationEvent,
   shouldAutoFinalizeProviderExit,
@@ -368,6 +369,27 @@ const resolveAglitAvailableProviders = async (
     availableProviders.add('qwen');
   }
   return availableProviders;
+};
+
+const getAglitPublicModelProxyBaseUrl = (): string =>
+  (process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1')
+    .trim()
+    .replace(/\/+$/, '');
+
+const resolveAglitPublicModelProxyAccessToken = async (
+  storageManager: FileStorageManager
+): Promise<string | null> => {
+  const envToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+  if (envToken) {
+    return envToken.replace(/^Bearer\s+/i, '');
+  }
+
+  try {
+    return await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager);
+  } catch {
+    verboseLog('ℹ️ [ProviderInvocationRouter] No usable Aglit public API token for model proxy');
+    return null;
+  }
 };
 
 const resolveAglitProviderPlanInfo = (
@@ -2122,6 +2144,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let aglitRouteCandidates: AglitResolvedCandidate[] = [];
       let aglitRouteCandidateIndex = 0;
       let aglitRoutedAttempt = false;
+      let aglitModelProxyCandidateIndex: number | null = null;
+      let aglitModelProxyEnv: Record<string, string> | null = null;
       let aglitDeferredProviderEvent: Record<string, unknown> | null = null;
       let aglitAttemptProducedAssistantOutput = false;
       let providerErrorWithSpecificMessageObserved = false;
@@ -2302,6 +2326,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         hasRemainingAglitFailoverCandidates() &&
         !aglitAttemptProducedAssistantOutput &&
         !wasSessionUserCancelled(actualSessionId);
+
+      const getAdditionalEnvForInvocationAttempt = (
+        invocationProvider: Provider
+      ): Record<string, string> | undefined => {
+        const additionalEnv: Record<string, string> = {};
+        if (sessionAutoApproveTools === true) {
+          additionalEnv.AGLIT_AUTO_APPROVE_TOOLS = '1';
+        }
+        if (
+          invocationProvider === 'codex' &&
+          aglitModelProxyEnv &&
+          aglitModelProxyCandidateIndex === aglitRouteCandidateIndex
+        ) {
+          Object.assign(additionalEnv, aglitModelProxyEnv);
+        }
+        return Object.keys(additionalEnv).length > 0 ? additionalEnv : undefined;
+      };
 
       let observedProviderSessionFinalized = false;
       let observedProviderClarificationRequested = false;
@@ -3027,6 +3068,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             )
           : false;
         const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
+        const codexLocallyAvailable = availableProviders.has('codex');
+        const aglitPublicModelProxyToken =
+          await resolveAglitPublicModelProxyAccessToken(storageManager);
+        if (aglitPublicModelProxyToken) {
+          availableProviders.add('codex');
+        }
         const providerPlanInfo = resolveAglitProviderPlanInfo(
           sessionOrchestratorService,
           availableProviders
@@ -3062,6 +3109,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         aglitRoutedAttempt = true;
         effectiveProviderForAgent = aglitRouteCandidates[0].provider;
         effectiveModelForAgent = aglitRouteCandidates[0].model;
+        if (effectiveProviderForAgent === 'codex' && aglitPublicModelProxyToken) {
+          aglitModelProxyCandidateIndex = 0;
+          aglitModelProxyEnv = {
+            AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
+            AGLIT_PUBLIC_API_ACCESS_TOKEN: aglitPublicModelProxyToken,
+            AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
+          };
+          if (codexLocallyAvailable) {
+            aglitRouteCandidates = [aglitRouteCandidates[0], ...aglitRouteCandidates];
+          }
+        }
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Routed Aglit -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) with ${aglitRouteCandidates.length} candidate(s)`
         );
@@ -3965,12 +4023,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               toolCatalogSection,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
-              additionalEnv:
-                sessionAutoApproveTools === true
-                  ? {
-                      AGLIT_AUTO_APPROVE_TOOLS: '1',
-                    }
-                  : undefined,
+              additionalEnv: getAdditionalEnvForInvocationAttempt(invocationProvider),
             })
             .then((invocationHandle: ProviderInvocationHandle) => {
               const adapter = sessionOrchestratorService.getAdapter(invocationProvider);

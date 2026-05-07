@@ -183,6 +183,30 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('"--use-desktop-approvals"');
   });
 
+  it('configures Codex to use the Aglit public model proxy when enabled', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_USE_PUBLIC_MODEL_PROXY: '1',
+        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1/',
+      },
+    });
+
+    expect(config).toContain('model_provider = "aglit"');
+    expect(config).toContain('[model_providers.aglit]');
+    expect(config).toContain('name = "Aglit"');
+    expect(config).toContain('base_url = "https://app.aglit.ai/api/models/v1"');
+    expect(config).toContain('wire_api = "responses"');
+    expect(config).toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
+    expect(config).toContain('requires_openai_auth = false');
+    expect(config).not.toContain('Bearer ');
+  });
+
   it('uses canonical codex config keys for disabling native built-ins', () => {
     const adapter = new CodexAdapter();
 

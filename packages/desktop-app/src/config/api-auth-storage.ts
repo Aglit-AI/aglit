@@ -1,4 +1,10 @@
 /* eslint-disable max-lines */
+import {
+  REMOTE_CHAT_ROUTE_PATH_PREFIX,
+  isRemoteAccessShellPath,
+  isRemoteBrowserRoutePath,
+} from './remote-route-paths';
+
 const BEARER_PREFIX = 'Bearer ';
 const REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 const REMOTE_AUTH_SESSION_QUERY_PARAM = 'session';
@@ -7,35 +13,12 @@ const PUBLIC_CHAT_STORAGE_KEY_PREFIX = 'aglit.publicChat.apiKey.';
 const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
 const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
 const PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX = 'aglit.publicChat.authSessionId.';
-const REMOTE_WORKSPACE_DEVICE_ID_STORAGE_KEY_PREFIX = 'aglit.remoteWorkspace.deviceId.';
+const REMOTE_DEVICE_ID_STORAGE_KEY_PREFIX = 'aglit.remoteWorkspace.deviceId.';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
 const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
-const REMOTE_WORKSPACE_DEVICES_PATH_PREFIX = '/devices';
-const REMOTE_CHAT_ROUTE_PATH_PREFIX = '/chats';
-const REMOTE_WORKSPACE_LEGACY_PATH_PREFIX = '/workspaces';
-const REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX = '/remote-access/workspaces';
-
-const extractRemoteWorkspaceIdFromPathname = (pathname: string): string | null => {
-  const scopedMatch = pathname.match(/^\/devices\/[^/]+\/workspaces\/([^/]+)(?:\/.*)?$/);
-  if (scopedMatch?.[1]) {
-    try {
-      const decoded = decodeURIComponent(scopedMatch[1]).trim();
-      if (decoded.length > 0) {
-        return decoded;
-      }
-    } catch {
-      const trimmed = scopedMatch[1].trim();
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-    }
-  }
-
-  return null;
-};
 
 const sanitizeToken = (token: unknown): string | null => {
   if (typeof token !== 'string') {
@@ -67,13 +50,9 @@ const readCookieValue = (name: string): string | null => {
   return null;
 };
 
-const isRemoteWorkspacePagePath = (pathname: string): boolean =>
-  pathname === REMOTE_WORKSPACE_DEVICES_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_WORKSPACE_DEVICES_PATH_PREFIX}/`) ||
-  pathname === REMOTE_WORKSPACE_LEGACY_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_WORKSPACE_LEGACY_PATH_PREFIX}/`) ||
-  pathname === REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX ||
-  pathname.startsWith(`${REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX}/`) ||
+const isRemoteAccessPagePath = (pathname: string): boolean =>
+  isRemoteBrowserRoutePath(pathname) ||
+  isRemoteAccessShellPath(pathname) ||
   (() => {
     if (typeof window === 'undefined') {
       return false;
@@ -97,11 +76,11 @@ const isRemoteChatRoutePath = (pathname: string): boolean =>
   pathname === REMOTE_CHAT_ROUTE_PATH_PREFIX ||
   pathname.startsWith(`${REMOTE_CHAT_ROUTE_PATH_PREFIX}/`);
 
-const isWorkspaceScopedRemoteContext = (): boolean => {
+const isRemoteAccessContext = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  return isRemoteWorkspacePagePath(window.location?.pathname || '') || hasRemoteWorkspaceContext();
+  return isRemoteAccessPagePath(window.location?.pathname || '') || hasRemoteWorkspaceContext();
 };
 
 export const shouldIgnoreLocationPublicChatSessionId = (): boolean => {
@@ -110,7 +89,7 @@ export const shouldIgnoreLocationPublicChatSessionId = (): boolean => {
   }
 
   try {
-    if (!isWorkspaceScopedRemoteContext()) {
+    if (!isRemoteAccessContext()) {
       return false;
     }
     return true;
@@ -138,7 +117,7 @@ const shouldIgnoreSyntheticWorkspacePublicChatSessionId = (
   }
 
   try {
-    if (!isRemoteWorkspacePagePath(window.location.pathname)) {
+    if (!isRemoteAccessPagePath(window.location.pathname)) {
       return false;
     }
     const params = new URLSearchParams(window.location.search);
@@ -221,10 +200,6 @@ const getPublicChatStorageScope = (): string | null => {
     if (workspaceId) {
       return `workspace:${workspaceId}`;
     }
-    const pathWorkspaceId = extractRemoteWorkspaceIdFromPathname(window.location.pathname || '');
-    if (pathWorkspaceId) {
-      return `workspace:${pathWorkspaceId}`;
-    }
     const agentId =
       sanitizeToken(params.get('agentId')) ??
       sanitizeToken((window as any).__AGENT_ID__) ??
@@ -288,11 +263,6 @@ const getRemoteWorkspaceDeviceStorageScope = (): string | null => {
     if (workspaceId) {
       return `workspace:${workspaceId}`;
     }
-
-    const pathWorkspaceId = extractRemoteWorkspaceIdFromPathname(window.location.pathname || '');
-    if (pathWorkspaceId) {
-      return `workspace:${pathWorkspaceId}`;
-    }
   } catch {
     /* ignore */
   }
@@ -309,7 +279,7 @@ const getScopedRemoteWorkspaceDeviceStorageKey = (): string | null => {
   if (!scope) {
     return null;
   }
-  return `${REMOTE_WORKSPACE_DEVICE_ID_STORAGE_KEY_PREFIX}${scope}`;
+  return `${REMOTE_DEVICE_ID_STORAGE_KEY_PREFIX}${scope}`;
 };
 
 const getPublicRuntimeApiKeyMap = (): Record<string, string> => {
@@ -327,7 +297,7 @@ export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void 
     return;
   }
 
-  if (isWorkspaceScopedRemoteContext()) {
+  if (isRemoteAccessContext()) {
     clearPublicRuntimeApiKey();
     return;
   }
@@ -359,7 +329,7 @@ export const getPublicRuntimeApiKey = (): string | null => {
     return null;
   }
 
-  if (isWorkspaceScopedRemoteContext()) {
+  if (isRemoteAccessContext()) {
     clearPublicRuntimeApiKey();
     return null;
   }
@@ -626,12 +596,14 @@ export const getRemoteAuthSessionId = getPublicChatAuthSessionId;
 export const clearRemoteAuthSessionId = clearPublicChatAuthSessionId;
 
 const getRemoteWorkspaceDeviceIdMap = (): Record<string, string> => {
-  const existing = (window as any).__REMOTE_WORKSPACE_DEVICE_IDS__;
+  const existing =
+    (window as any).__REMOTE_DEVICE_IDS__ ?? (window as any).__REMOTE_WORKSPACE_DEVICE_IDS__;
   if (existing && typeof existing === 'object') {
+    (window as any).__REMOTE_DEVICE_IDS__ = existing;
     return existing as Record<string, string>;
   }
   const map: Record<string, string> = {};
-  (window as any).__REMOTE_WORKSPACE_DEVICE_IDS__ = map;
+  (window as any).__REMOTE_DEVICE_IDS__ = map;
   return map;
 };
 
@@ -779,7 +751,7 @@ export const getRemoteSessionOwnerToken = getPublicChatSessionOwnerToken;
 export const getResolvedPublicAuthContext = (
   requestedSessionId?: string | null
 ): ResolvedPublicAuthContext => {
-  if (typeof window !== 'undefined' && isWorkspaceScopedRemoteContext()) {
+  if (typeof window !== 'undefined' && isRemoteAccessContext()) {
     return {
       sessionId: null,
       sessionOwnerToken: null,
@@ -855,7 +827,7 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
     pathname === '/remote-access' ||
     pathname.startsWith('/remote-access/');
   const isWorkspaceOrPublicRemoteSurface =
-    runtime.enabled || isRemoteChatRoutePath(pathname) || isRemoteWorkspacePagePath(pathname);
+    runtime.enabled || isRemoteChatRoutePath(pathname) || isRemoteAccessPagePath(pathname);
 
   const token = sanitizeToken(
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ ??
@@ -1022,7 +994,7 @@ export const getRemoteSessionToken = (): string | null => {
   // Remote-scoped browser sessions authenticate through the public auth session cookie.
   // Reuse that same session ID as the canonical remote-session token when a separate
   // aglit_remote_session token was never issued.
-  if (isWorkspaceScopedRemoteContext()) {
+  if (isRemoteAccessContext()) {
     const authSessionId = getPublicChatAuthSessionId();
     if (authSessionId) {
       (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = authSessionId;

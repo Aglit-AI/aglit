@@ -5,7 +5,7 @@ import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
-import { REMOTE_WORKSPACE_RUNTIME_API_PREFIX } from '../config/api';
+import { REMOTE_API_PREFIX } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -71,8 +71,8 @@ export function RemoteTerminalPage() {
   useEffect(() => {
     applyRemoteRuntimeWindowState({
       workspaceId: routeWorkspaceId ?? null,
-      apiBasePath: REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
-      pageBasePath: REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, ''),
+      apiBasePath: REMOTE_API_PREFIX,
+      pageBasePath: REMOTE_API_PREFIX.replace(/\/api$/, ''),
       authReady: true,
     });
   }, [routeWorkspaceId]);

@@ -326,6 +326,24 @@ export class CodexAdapter implements ProviderAdapter {
       AGLIT_CODEX_SERVICE_TIER:
         params.env?.AGLIT_CODEX_SERVICE_TIER ?? process.env.AGLIT_CODEX_SERVICE_TIER,
     });
+    const usePublicModelProxy = params.env?.AGLIT_USE_PUBLIC_MODEL_PROXY === '1';
+    const publicModelProxyBaseUrl = (
+      params.env?.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    const publicModelProxyConfig = usePublicModelProxy
+      ? `model_provider = "aglit"
+
+[model_providers.aglit]
+name = "Aglit"
+base_url = "${escapeTomlString(publicModelProxyBaseUrl)}"
+wire_api = "responses"
+env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"
+requires_openai_auth = false
+
+`
+      : '';
     const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
     const mcpArgs = [
       `"${escapedCommandPath}"`,
@@ -347,7 +365,7 @@ export class CodexAdapter implements ProviderAdapter {
       .join('\n');
 
     if (envSection) {
-      return `${summaryComment}trust_level = "trusted"
+      return `${summaryComment}${publicModelProxyConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 service_tier = "${defaultSettings.serviceTier}"
 experimental_use_exec_command_tool = false
@@ -390,7 +408,7 @@ trust_level = "trusted"
 `;
     }
 
-    return `${summaryComment}trust_level = "trusted"
+    return `${summaryComment}${publicModelProxyConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 service_tier = "${defaultSettings.serviceTier}"
 experimental_use_exec_command_tool = false

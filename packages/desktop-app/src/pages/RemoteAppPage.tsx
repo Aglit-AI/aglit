@@ -20,15 +20,15 @@ import {
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
 import {
-  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+  REMOTE_API_PREFIX,
   buildCanonicalRemoteDevicePath,
-  buildCanonicalRemoteWorkspaceViewPath,
+  buildRemoteAccessViewPath,
   getDesktopLocalPackageResourceUrl,
   getPublicRemoteDeviceId,
   getRemoteSessionClientId,
   getScopedPackageResourceUrl,
   getStoredRemoteWorkspaceDeviceId,
-  isRemoteWorkspaceAuthReady,
+  isRemoteAccessAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
   resolveWorkspaceBrandingUrl,
   setStoredRemoteWorkspaceDeviceId,
@@ -126,7 +126,7 @@ const resolveRemoteWorkspaceDocumentIconHref = (
   if (vanityLogo) {
     return vanityLogo;
   }
-  if (!isRemoteWorkspaceAuthReady()) {
+  if (!isRemoteAccessAuthReady()) {
     return null;
   }
   const rawLogo = firstMeaningfulLabel(access.companyLogoUrl);
@@ -200,7 +200,10 @@ const isLocalVanityRemoteWorkspaceHost = (): boolean => {
     return false;
   }
   const hostname = (window.location.hostname || '').trim().toLowerCase();
-  return hostname.endsWith('.localhost');
+  return (
+    hostname.endsWith('.localhost') ||
+    (hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai')
+  );
 };
 
 interface MobileAppDownloadHintProps {
@@ -493,7 +496,7 @@ export function RemoteAppPage() {
       null
   );
   const [error, setError] = useState<string | null>(null);
-  const remoteApiBasePath = getRemoteRuntime().apiBasePath || REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
+  const remoteApiBasePath = getRemoteRuntime().apiBasePath || REMOTE_API_PREFIX;
 
   const applyWorkspaceAccess = useCallback(
     (value: unknown) => {
@@ -650,14 +653,10 @@ export function RemoteAppPage() {
     if (!workspaceReferenceId || !remoteHeaderSelectedDeviceId || typeof window === 'undefined') {
       return;
     }
-    const nextPath = buildCanonicalRemoteWorkspaceViewPath(
-      remoteHeaderSelectedDeviceId,
-      workspaceReferenceId,
-      {
-        page: routeView,
-        sessionId: requestedSessionId,
-      }
-    );
+    const nextPath = buildRemoteAccessViewPath(remoteHeaderSelectedDeviceId, workspaceReferenceId, {
+      page: routeView,
+      sessionId: requestedSessionId,
+    });
     if (window.location.pathname !== nextPath) {
       replaceRoute({
         deviceId: remoteHeaderSelectedDeviceId,
@@ -679,7 +678,7 @@ export function RemoteAppPage() {
       remoteHeaderSelectedDeviceId ||
       getStoredRemoteWorkspaceDeviceId() ||
       localVanityFallbackDeviceId;
-    if (!effectiveDeviceId) {
+    if (!effectiveDeviceId && !localVanityRemoteWorkspaceHost) {
       setIsInitializing(false);
       setIsAuthenticated(false);
       setShowLoginDialog(false);
@@ -819,7 +818,7 @@ export function RemoteAppPage() {
       setAuthenticatedAccountUsesUserOauth(false);
       setIsAuthenticated(false);
       setShowLoginDialog(false);
-      setError(t('dialogs.apiKeyLogin.connectionError'));
+      setError('Unable to validate remote access. Please sign in again.');
     } finally {
       setIsInitializing(false);
     }

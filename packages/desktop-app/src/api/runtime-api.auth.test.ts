@@ -6,6 +6,8 @@ jest.mock('../config/api', () => ({
   getPublicChatAuthSessionId: jest.fn(() => null),
   getPublicChatSessionOwnerToken: () => null,
   getRemoteDeviceId: () => {
+    const queryDeviceId = new URLSearchParams(window.location.search).get('deviceId');
+    if (queryDeviceId) return queryDeviceId;
     const parts = window.location.pathname.split('/').filter(Boolean);
     const deviceIndex = parts.indexOf('devices');
     return deviceIndex >= 0 ? (parts[deviceIndex + 1] ?? null) : null;
@@ -13,6 +15,8 @@ jest.mock('../config/api', () => ({
   getRemoteSessionClientId: () => 'test-client-id',
   getRemoteSessionToken: () => null,
   getRemoteWorkspaceIdFromLocation: () => {
+    const queryWorkspaceId = new URLSearchParams(window.location.search).get('workspaceId');
+    if (queryWorkspaceId) return queryWorkspaceId;
     const parts = window.location.pathname.split('/').filter(Boolean);
     const workspaceIndex = parts.indexOf('workspaces');
     return workspaceIndex >= 0 ? (parts[workspaceIndex + 1] ?? null) : null;
@@ -28,12 +32,13 @@ jest.mock('../config/api', () => ({
 jest.mock('../config/remote-runtime', () => ({
   getRemoteRuntime: () => ({
     enabled: true,
-    workspaceId: window.location.pathname.includes('/workspaces/') ? 'ws_demo_123' : null,
+    workspaceId: new URLSearchParams(window.location.search).get('workspaceId'),
     apiBasePath: '/remote-access/api',
     pageBasePath: '/remote-access',
     authReady: false,
   }),
-  hasRemoteWorkspaceContext: () => window.location.pathname.includes('/workspaces/'),
+  hasRemoteWorkspaceContext: () =>
+    Boolean(new URLSearchParams(window.location.search).get('workspaceId')),
   isUserRemoteRuntime: () => false,
 }));
 
@@ -77,7 +82,7 @@ describe('RuntimeAPI remote routing', () => {
     jest.clearAllMocks();
   });
 
-  it('uses the unified remote auth endpoint for workspace routes', async () => {
+  it('uses the unified remote auth endpoint for scoped remote access', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, { authenticated: true, deviceId: 'device_demo_123' })
     );
@@ -85,7 +90,7 @@ describe('RuntimeAPI remote routing', () => {
     window.history.replaceState(
       {},
       '',
-      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
+      '/chats/session_demo_123?workspaceId=ws_demo_123&deviceId=device_demo_123'
     );
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
@@ -96,12 +101,12 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).toContain('workspaceId=ws_demo_123');
   });
 
-  it('uses the canonical remote session init route for workspace chats', async () => {
+  it('uses the canonical remote session init route for scoped remote chats', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, { success: true, sessionId: 'session_demo_123' })
     );
 
-    window.history.replaceState({}, '', '/devices/device_demo_123/workspaces/ws_demo_123/chats');
+    window.history.replaceState({}, '', '/chats?workspaceId=ws_demo_123&deviceId=device_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.initSession({ agentId: 'workspace-agent-1' });
@@ -113,10 +118,10 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).not.toContain('agentId=');
   });
 
-  it('attaches the public API key when listing workspace-scoped chats', async () => {
+  it('attaches the public API key when listing scoped remote chats', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(createMockResponse(200, { chats: [] }));
 
-    window.history.replaceState({}, '', '/devices/device_demo_123/workspaces/ws_demo_123/chats');
+    window.history.replaceState({}, '', '/chats?workspaceId=ws_demo_123&deviceId=device_demo_123');
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
     await api.listChats();

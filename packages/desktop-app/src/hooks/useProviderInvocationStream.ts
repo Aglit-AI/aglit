@@ -2,7 +2,7 @@ import { runtimeAPI } from '../api/runtime-api';
 import {
   getPublicChatAuthSessionId,
   isRemoteUserChat,
-  isRemoteWorkspacePagePath,
+  isRemoteAccessPagePath,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import {
@@ -161,10 +161,10 @@ export async function streamProviderInvocation(
     // - Public chat API key
     // - Request signing for mutations
     let requestBody: any = { ...body, streamId };
-    const hasWorkspaceRouteContext =
+    const hasRemoteAccessContext =
       Boolean(getRemoteRuntime().workspaceId) ||
-      (typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname));
-    const isRemoteSessionContext = isRemoteUserChat() || hasWorkspaceRouteContext;
+      (typeof window !== 'undefined' && isRemoteAccessPagePath(window.location.pathname));
+    const isRemoteSessionContext = isRemoteUserChat() || hasRemoteAccessContext;
     const isUserRemote = isRemoteSessionContext;
     const publicAuthSessionId = isRemoteSessionContext ? null : getPublicChatAuthSessionId();
 
@@ -260,7 +260,7 @@ export async function streamProviderInvocation(
             }
           } else if (
             isEncryptedStream &&
-            !hasWorkspaceRouteContext &&
+            !hasRemoteAccessContext &&
             publicAuthSessionId &&
             isSymmetricEncryptedPayload(event)
           ) {
@@ -299,7 +299,7 @@ export async function streamProviderInvocation(
             }
           } else if (
             isEncryptedStream &&
-            !hasWorkspaceRouteContext &&
+            !hasRemoteAccessContext &&
             publicAuthSessionId &&
             isSymmetricEncryptedPayload(event)
           ) {

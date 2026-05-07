@@ -7466,21 +7466,23 @@ export class RemoteAccessService extends EventEmitter {
       `📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}, tunnelUrl=${normalizedTunnelUrl}`
     );
 
+    const registrationPayload = {
+      deviceId,
+      deviceName,
+      ...(appVersion ? { appVersion } : {}),
+      platform,
+      specs,
+      tunnelUrl: normalizedTunnelUrl,
+      enabled: true,
+    };
+
     try {
       // Try new multi-device endpoint first
       const response = await this.callManagementService<{
         success: boolean;
         deviceId?: string;
         totalDevices?: number;
-      }>('users/me/devices', {
-        deviceId,
-        deviceName,
-        ...(appVersion ? { appVersion } : {}),
-        platform,
-        specs,
-        tunnelUrl: normalizedTunnelUrl,
-        enabled: true,
-      });
+      }>('users/me/devices', registrationPayload);
 
       if (response.success) {
         this.log(

@@ -1,7 +1,7 @@
 import {
   getRemoteUserAuthHeaders,
   isRemoteChatPagePath,
-  isRemoteWorkspacePagePath,
+  isRemoteAccessPagePath,
 } from '../config/api';
 
 type RemoteMeResponse = {
@@ -31,7 +31,7 @@ export async function fetchRemoteAuthenticatedAccountEmail(): Promise<string | n
   }
 
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
-  if (isRemoteWorkspacePagePath(pathname) || isRemoteChatPagePath(pathname)) {
+  if (isRemoteAccessPagePath(pathname) || isRemoteChatPagePath(pathname)) {
     return null;
   }
 

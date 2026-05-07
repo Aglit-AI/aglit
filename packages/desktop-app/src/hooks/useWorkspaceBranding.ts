@@ -6,8 +6,8 @@ import {
   getDesktopLocalPackageResourceUrl,
   getScopedPackageResourceUrl,
   isRemoteChatPagePath,
-  isRemoteWorkspaceAuthReady,
-  isRemoteWorkspacePagePath,
+  isRemoteAccessAuthReady,
+  isRemoteAccessPagePath,
   resolveWorkspaceBrandingUrl,
 } from '@/config/api';
 import type { LiveStreamFrameEntry } from '@aglit-ai/types';
@@ -50,7 +50,7 @@ const normalizeReferenceAssetRelativePath = (value: string | undefined): string 
 };
 
 const isRemoteSurfacePath = (pathname: string): boolean =>
-  isRemoteWorkspacePagePath(pathname) || isRemoteChatPagePath(pathname);
+  isRemoteAccessPagePath(pathname) || isRemoteChatPagePath(pathname);
 
 const shouldUseLocalWorkspaceBrandingAsset = (pathname: string): boolean => {
   if (!isRemoteSurfacePath(pathname)) {
@@ -88,7 +88,7 @@ const resolveWorkspaceBrandingAssetUrl = (
   if (
     isRemoteSurfacePath(pathname) &&
     !shouldUseLocalWorkspaceBrandingAsset(pathname) &&
-    !isRemoteWorkspaceAuthReady()
+    !isRemoteAccessAuthReady()
   ) {
     return undefined;
   }
@@ -121,7 +121,7 @@ const resolveWorkspaceCompanyLogoUrl = (
   if (
     isRemoteSurfacePath(pathname) &&
     !shouldUseLocalWorkspaceBrandingAsset(pathname) &&
-    !isRemoteWorkspaceAuthReady()
+    !isRemoteAccessAuthReady()
   ) {
     return undefined;
   }
@@ -555,7 +555,7 @@ export const useWorkspaceDefaultBackgroundUrl = (enabled: boolean = true): strin
   const sessionStreams = useLiveStreamStore(state => state.streams);
   const summaries = useSessionHistoryStore(state => state.summaries);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const workspaceAuthReady = isRemoteWorkspaceAuthReady();
+  const workspaceAuthReady = isRemoteAccessAuthReady();
 
   useEffect(() => {
     if (!enabled || summaries.length > 0 || !workspaceAuthReady) {

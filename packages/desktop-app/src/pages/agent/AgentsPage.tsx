@@ -314,18 +314,8 @@ const getManagedScopeLabel = (source: ManagedSourceShape | null | undefined): st
 };
 
 const isStoreImportedAgent = (agent: ApiAgent): boolean => {
-  const importSource = (agent as any)?.importSource;
-  const sourceUrl =
-    typeof importSource?.sourceUrl === 'string' ? importSource.sourceUrl.trim() : '';
-  if (!sourceUrl) {
-    return false;
-  }
-  try {
-    const parsed = new URL(sourceUrl);
-    return parsed.host.toLowerCase() === 'store.aglit.ai';
-  } catch {
-    return sourceUrl.toLowerCase().includes('store.aglit.ai/');
-  }
+  void agent;
+  return false;
 };
 
 const isLegacyPackageImportSource = (sourceUrl: string): boolean =>
@@ -1964,20 +1954,13 @@ export function AgentsPage() {
     Record<string, { shareUrl?: string; pageUrl?: string; publicAgentId?: string } | null>
   >({});
 
-  // Get the agent store URL from environment
-  const agentStoreUrl = import.meta.env.VITE_AGENT_STORE_URL || 'https://store.aglit.ai';
-
-  // Handle pending agent import from deep link (aglit-ai://agents/{agentId})
+  // Legacy store deep links no longer map to a backend import surface.
   useEffect(() => {
     if (pendingAgentImport) {
-      const { agentId } = pendingAgentImport;
-      // Use configured store URL - no user ID prefix since agent IDs are UUIDs
-      const importUrlValue = `${agentStoreUrl}/agents/${agentId}`;
-      setImportUrl(importUrlValue);
-      setShowImportDialog(true);
+      toast.error('Agent store imports now require an explicit archive URL.');
       setPendingAgentImport(null);
     }
-  }, [pendingAgentImport, setPendingAgentImport, agentStoreUrl]);
+  }, [pendingAgentImport, setPendingAgentImport, toast]);
 
   const serverPortHint = useMemo(() => {
     if (typeof window !== 'undefined') {

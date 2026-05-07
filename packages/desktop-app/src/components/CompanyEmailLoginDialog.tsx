@@ -59,8 +59,6 @@ interface WorkspaceAccessPayload {
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
-  apiKeyId?: string;
-  apiKeyName?: string;
   bootstrapResources?: unknown;
 }
 
@@ -195,7 +193,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     }
     return [];
   }, [vanityBrandingHint, workspaceAccessHint]);
-  const isWorkspaceScopedLink = useMemo(() => Boolean(workspaceId), [workspaceId]);
+  const isRemoteScopedLink = useMemo(
+    () => Boolean(workspaceId || vanityBrandingHint),
+    [vanityBrandingHint, workspaceId]
+  );
   const companyScopedEmailDomainHint = useMemo(() => {
     const explicitDomainPattern = resolvedAllowedEmailPatterns
       .map(pattern => (typeof pattern === 'string' ? pattern.trim().toLowerCase() : ''))
@@ -205,32 +206,20 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     }
     return null;
   }, [resolvedAllowedEmailPatterns]);
-  const companyScopedEmailLabel = useMemo(() => {
-    if (!companyScopedEmailDomainHint) {
-      return resolvedCompanyName || null;
-    }
-    if (resolvedCompanyName) {
-      return `${resolvedCompanyName} (@${companyScopedEmailDomainHint})`;
-    }
-    return `@${companyScopedEmailDomainHint}`;
-  }, [companyScopedEmailDomainHint, resolvedCompanyName]);
   const emailPromptText = useMemo(() => {
-    if (isWorkspaceScopedLink && companyScopedEmailDomainHint) {
-      if (companyScopedEmailLabel) {
-        return `Use your ${companyScopedEmailLabel} email to access this workspace. We will send a one-time verification code.`;
-      }
-      return `Use your @${companyScopedEmailDomainHint} email to access this workspace. We will send a one-time verification code.`;
+    if (isRemoteScopedLink && companyScopedEmailDomainHint) {
+      return `Use your company email (@${companyScopedEmailDomainHint}) to access this workspace. We will send a one-time verification code.`;
     }
-    return isWorkspaceScopedLink
+    return isRemoteScopedLink
       ? 'Use your workplace email to access this workspace. We will send a one-time verification code.'
       : 'Use your email to continue. We will send a one-time verification code.';
-  }, [companyScopedEmailDomainHint, companyScopedEmailLabel, isWorkspaceScopedLink]);
+  }, [companyScopedEmailDomainHint, isRemoteScopedLink]);
   const emailPlaceholder = useMemo(() => {
     if (companyScopedEmailDomainHint) {
       return `name@${companyScopedEmailDomainHint}`;
     }
-    return isWorkspaceScopedLink ? 'allen@aglit.ai' : 'name@example.com';
-  }, [companyScopedEmailDomainHint, isWorkspaceScopedLink]);
+    return isRemoteScopedLink ? 'allen@aglit.ai' : 'name@example.com';
+  }, [companyScopedEmailDomainHint, isRemoteScopedLink]);
   const validateCompanyScopedEmail = useCallback(
     (rawEmail: string): string | null => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
@@ -517,8 +506,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           primaryAssistantName: aglitAccess.primaryAssistantName,
           primaryAssistantShortDescription: aglitAccess.primaryAssistantShortDescription,
           primaryAssistantExamplePhrases: aglitAccess.primaryAssistantExamplePhrases,
-          apiKeyId: aglitAccess.apiKeyId,
-          apiKeyName: aglitAccess.apiKeyName,
           bootstrapResources: aglitAccess.bootstrapResources,
         });
       } else {

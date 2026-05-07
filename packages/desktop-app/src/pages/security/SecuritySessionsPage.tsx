@@ -663,7 +663,7 @@ export function SecuritySessionsPage() {
   const refreshRemoteDeviceRegistrations = useCallback(async () => {
     const response = await typedApi.call<RemoteDevicesResponse>({
       method: 'GET',
-      path: '/oauth/remote-devices',
+      path: '/oauth/users/me/devices',
     });
 
     if (!response?.success) {
@@ -1201,27 +1201,7 @@ export function SecuritySessionsPage() {
       const itemId = `device:${registration.registrationType}:${registration.scopeType}:${registration.scopeId}:${registration.deviceId}`;
       setRevokingDeviceShareId(itemId);
       try {
-        const revokePath = `/oauth/remote-devices/scoped?deviceId=${encodeURIComponent(
-          registration.deviceId
-        )}&scopeType=${encodeURIComponent(registration.scopeType)}&scopeId=${encodeURIComponent(
-          registration.scopeId
-        )}`;
-        const response = await typedApi.call<{
-          success?: boolean;
-          error?: string;
-          message?: string;
-        }>({
-          method: 'DELETE',
-          path: revokePath,
-        });
-
-        if (!response?.success) {
-          throw new Error(
-            response?.error || response?.message || 'Failed to revoke shared device access'
-          );
-        }
-
-        await refreshRemoteDeviceRegistrations();
+        throw new Error('Scoped device sharing has moved to remote access device management.');
       } catch (err) {
         console.error('❌ Failed to revoke scoped remote device:', err);
         alert(err instanceof Error ? err.message : 'Failed to revoke shared device access');
@@ -1229,7 +1209,7 @@ export function SecuritySessionsPage() {
         setRevokingDeviceShareId(null);
       }
     },
-    [refreshRemoteDeviceRegistrations]
+    []
   );
 
   const persistRemoteDeviceName = useCallback(
@@ -1261,7 +1241,7 @@ export function SecuritySessionsPage() {
             message?: string;
           }>({
             method: 'POST',
-            path: '/oauth/remote-devices',
+            path: '/oauth/users/me/devices',
             body: {
               deviceId: localStatus.deviceId,
               deviceName: nextDeviceName,
@@ -1366,33 +1346,9 @@ export function SecuritySessionsPage() {
     setRegisterDeviceBusy(true);
     setRegisterDeviceError(null);
     try {
-      const resolvedDeviceName = await persistRemoteDeviceName(trimmedDeviceName);
-      const response = await typedApi.call<{
-        success?: boolean;
-        error?: string;
-        message?: string;
-      }>({
-        method: 'POST',
-        path: '/oauth/remote-devices/scoped',
-        body: {
-          deviceId: localStatus.deviceId,
-          deviceName: resolvedDeviceName,
-          tunnelUrl: localStatus.tunnelUrl,
-          enabled: true,
-          scopeType,
-          scopeId: resolvedScopeId,
-          companyId: trimmedCompanyId,
-          ...(trimmedOrganizationId ? { organizationId: trimmedOrganizationId } : {}),
-          ...(trimmedTeamId ? { teamId: trimmedTeamId } : {}),
-        },
-      });
-
-      if (!response?.success) {
-        throw new Error(response?.error || response?.message || 'Failed to register scoped device');
-      }
-
-      await refreshRemoteDeviceRegistrations();
-      setShowRegisterDeviceDialog(false);
+      void trimmedDeviceName;
+      void resolvedScopeId;
+      throw new Error('Scoped device registration has moved to remote access device management.');
     } catch (err) {
       setRegisterDeviceError(
         err instanceof Error ? err.message : 'Failed to register scoped device'

@@ -1,7 +1,7 @@
 import {
   getRemoteWorkspaceIdFromLocation,
-  isRemoteWorkspacePagePath,
-  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
+  isRemoteAccessPagePath,
+  REMOTE_API_PREFIX,
   resolveRemoteRuntimeApiBaseUrl,
 } from './api';
 
@@ -52,7 +52,7 @@ const derivePageBasePath = (
     return apiBasePath.replace(/\/api$/, '');
   }
   if (workspaceId) {
-    return REMOTE_WORKSPACE_RUNTIME_API_PREFIX.replace(/\/api$/, '');
+    return REMOTE_API_PREFIX.replace(/\/api$/, '');
   }
   return null;
 };
@@ -69,8 +69,8 @@ const inferRemoteApiBasePathFromLocation = (): string | null => {
   const pathname = window.location.pathname || '';
   const workspaceId = getRemoteWorkspaceIdFromLocation() ?? getInjectedWorkspaceId();
 
-  if (workspaceId || isRemoteWorkspacePagePath(pathname) || pathname.startsWith('/devices/')) {
-    return REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
+  if (workspaceId || isRemoteAccessPagePath(pathname)) {
+    return REMOTE_API_PREFIX;
   }
   return null;
 };

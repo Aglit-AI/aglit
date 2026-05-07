@@ -265,8 +265,7 @@ export class AgentSyncService {
   }
 
   /**
-   * Parse import URL to extract agent ID.
-   * Store format: https://store.aglit.ai/agents/{agentId}
+   * Parse archive import URLs that still use an /agents/{agentId} shape.
    */
   private parseImportUrl(url: string): { agentId: string } | null {
     try {

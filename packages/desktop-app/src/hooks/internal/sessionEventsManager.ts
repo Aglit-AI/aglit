@@ -2,7 +2,7 @@ import { runtimeAPI, getRuntimeAPI } from '../../api/runtime-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
-import { getPublicChatAuthSessionId, isRemoteWorkspacePagePath } from '../../config/api';
+import { getPublicChatAuthSessionId, isRemoteAccessPagePath } from '../../config/api';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../../config/remote-runtime';
 import { createConversationPipeline } from '../useConversationPipeline';
 import {
@@ -552,7 +552,7 @@ class SessionEventsManager {
     if (isPublicRemoteContext && !this.primedPublicSessions.has(sessionId)) {
       try {
         await getRuntimeAPI().checkAuth(
-          isRemoteWorkspacePagePath(window.location.pathname) ? undefined : sessionId
+          isRemoteAccessPagePath(window.location.pathname) ? undefined : sessionId
         );
         this.primedPublicSessions.add(sessionId);
       } catch (error) {

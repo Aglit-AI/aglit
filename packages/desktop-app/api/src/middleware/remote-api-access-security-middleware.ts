@@ -845,13 +845,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         delete queryRecord.api_key;
       }
     };
-    const remoteAgentOptionalPaths = new Set([
-      '/agents',
-      '/chats',
-      '/chats/search',
-      '/chats/active',
-      '/chats/auth',
-    ]);
+    const remoteAgentOptionalPaths = new Set(['/agents', '/chats', '/chats/active', '/chats/auth']);
     const allowRemoteWithoutAgent =
       mode === 'remote' &&
       (remoteAgentOptionalPaths.has(normalizedUserChatPath) ||

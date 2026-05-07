@@ -225,8 +225,8 @@ export const useChatInputQueue = (runtime: any) => {
 
       setQueueSubmitting(true);
       try {
-        const isWorkspaceScopedRemote = Boolean(getRemoteRuntime().workspaceId);
-        if (isWorkspaceScopedRemote) {
+        const isScopedRemoteRemote = Boolean(getRemoteRuntime().workspaceId);
+        if (isScopedRemoteRemote) {
           const result = await getRuntimeAPI().sendMessage(
             trimmed,
             activeAgentId ?? undefined,

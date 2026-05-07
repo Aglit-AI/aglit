@@ -3695,6 +3695,12 @@ export class ChatOrchestratorService {
         configEnv[key] = value;
       }
     }
+    for (const key of ['AGLIT_USE_PUBLIC_MODEL_PROXY', 'AGLIT_PUBLIC_MODEL_PROXY_BASE_URL']) {
+      const value = baseEnv[key];
+      if (typeof value === 'string' && value.trim().length > 0) {
+        configEnv[key] = value;
+      }
+    }
     if (terminalProfileSummary) {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
     }
