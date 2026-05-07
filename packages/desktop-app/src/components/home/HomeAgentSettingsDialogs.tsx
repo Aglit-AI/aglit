@@ -4,8 +4,8 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react
 
 import { BrowserSecurityCard, DesktopAppSecurityCard, StringListEditor } from '@aglit-ai/shared-ui';
 import {
-  DEFAULT_DESKTOP_APP_PROFILE_IDS,
   type AgentFact,
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
   type TerminalProfile,
   type TerminalSecuritySettings,
 } from '@aglit-ai/types';
@@ -17,14 +17,15 @@ import {
   MessageSquareText,
   Monitor,
   RefreshCw,
+  ShieldAlert,
   Sparkles,
   SquareTerminal,
 } from 'lucide-react';
 
 import { p1_profileTools } from '../../generated/tool-client';
 import { useUpdateAgent } from '../../hooks/useAgents';
-import { executeTool } from '../../hooks/useToolsAPI';
 import { useToast } from '../../hooks/useToast';
+import { executeTool } from '../../hooks/useToolsAPI';
 import type { Agent } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
@@ -41,7 +42,7 @@ export type HomeAgentSettingsDialogKey = 'details' | 'security' | 'intelligence'
 
 type HomeAgentDetailsItemKey = 'name' | 'description' | 'instructions' | 'startDirectory';
 type HomeAgentSecurityItemKey = 'websites' | 'folders' | 'terminal' | 'apps';
-type HomeAgentIntelligenceItemKey = 'memories' | 'instructions';
+type HomeAgentIntelligenceItemKey = 'memories' | 'instructions' | 'risk';
 
 interface HomeAgentSettingsDialogsProps {
   agent: Agent;
@@ -187,6 +188,12 @@ const intelligenceItems: SettingsSectionShellItem[] = [
     label: 'Instructions',
     description: 'Edit the system prompt.',
     Icon: BrainCircuit,
+  },
+  {
+    id: 'risk',
+    label: 'Risk',
+    description: 'Guide Intelligent Approval scoring.',
+    Icon: ShieldAlert,
   },
 ];
 
@@ -500,7 +507,9 @@ function useAgentMemoryOverview(agentId: string, enabled: boolean) {
         ),
       });
     } catch (memoryError) {
-      setError(memoryError instanceof Error ? memoryError.message : 'Failed to load memory overview');
+      setError(
+        memoryError instanceof Error ? memoryError.message : 'Failed to load memory overview'
+      );
       setMemoryOverview(null);
     } finally {
       setLoading(false);
@@ -559,7 +568,7 @@ function HomeDialogActions({
           disabled={Boolean(saveDisabled || saving)}
           className={primaryButtonClassName}
         >
-          {saving ? 'Saving...' : saveLabel ?? t('common.action.save')}
+          {saving ? 'Saving...' : (saveLabel ?? t('common.action.save'))}
         </button>
       ) : null}
     </div>
@@ -620,6 +629,7 @@ export function HomeAgentSettingsDialogs({
   );
   const [instructionsValue, setInstructionsValue] = useState(agent.systemPrompt ?? '');
   const [detailsStartDirectory, setDetailsStartDirectory] = useState(agent.startDirectory ?? '');
+  const [riskInstructionsValue, setRiskInstructionsValue] = useState(agent.riskInstructions ?? '');
 
   const [browserOrigins, setBrowserOrigins] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
@@ -631,8 +641,16 @@ export function HomeAgentSettingsDialogs({
     setDetailsName(agent.name ?? '');
     setDetailsDescription(agent.shortDescription?.trim() || agent.description?.trim() || '');
     setInstructionsValue(agent.systemPrompt ?? '');
+    setRiskInstructionsValue(agent.riskInstructions ?? '');
     setDetailsStartDirectory(agent.startDirectory ?? '');
-  }, [agent.description, agent.name, agent.shortDescription, agent.startDirectory, agent.systemPrompt]);
+  }, [
+    agent.description,
+    agent.name,
+    agent.riskInstructions,
+    agent.shortDescription,
+    agent.startDirectory,
+    agent.systemPrompt,
+  ]);
 
   useEffect(() => {
     if (activeDialog === 'details') {
@@ -755,6 +773,26 @@ export function HomeAgentSettingsDialogs({
       );
     }
   }, [agent.id, agentReadOnly, instructionsValue, toast, updateAgent]);
+
+  const handleSaveRiskInstructions = useCallback(async () => {
+    if (agentReadOnly) {
+      return;
+    }
+
+    try {
+      await updateAgent.mutateAsync({
+        agentId: agent.id,
+        updates: {
+          riskInstructions: riskInstructionsValue.trim() || undefined,
+        },
+      });
+      toast.success('Risk instructions updated.');
+    } catch (saveError) {
+      toast.error(
+        saveError instanceof Error ? saveError.message : 'Failed to update risk instructions.'
+      );
+    }
+  }, [agent.id, agentReadOnly, riskInstructionsValue, toast, updateAgent]);
 
   const handleSaveWebsites = useCallback(async () => {
     if (!browserProfile || isManagedProfile(browserProfile)) {
@@ -1027,7 +1065,11 @@ export function HomeAgentSettingsDialogs({
     [memoryOverview?.apps]
   );
   const appMemoryCount = useMemo(
-    () => Object.values(memoryOverview?.apps ?? {}).reduce((total, entries) => total + entries.length, 0),
+    () =>
+      Object.values(memoryOverview?.apps ?? {}).reduce(
+        (total, entries) => total + entries.length,
+        0
+      ),
     [memoryOverview?.apps]
   );
   const websiteMemoryPreview = useMemo(
@@ -1043,7 +1085,10 @@ export function HomeAgentSettingsDialogs({
   );
   const websiteMemoryCount = useMemo(
     () =>
-      Object.values(memoryOverview?.websites ?? {}).reduce((total, entries) => total + entries.length, 0),
+      Object.values(memoryOverview?.websites ?? {}).reduce(
+        (total, entries) => total + entries.length,
+        0
+      ),
     [memoryOverview?.websites]
   );
 
@@ -1079,7 +1124,10 @@ export function HomeAgentSettingsDialogs({
     if (activeDetailsItem === 'description') {
       return (
         <div className="space-y-5">
-          <SectionIntro title="Description" description="Edit the short summary of what this agent does." />
+          <SectionIntro
+            title="Description"
+            description="Edit the short summary of what this agent does."
+          />
           {agentReadOnly ? (
             <ReadOnlyNotice message="This agent is managed and can only be edited from its source." />
           ) : null}
@@ -1409,6 +1457,13 @@ export function HomeAgentSettingsDialogs({
         secondaryLabel="Open editor"
         onSecondary={() => setMemoryDialogOpen(true)}
       />
+    ) : activeIntelligenceItem === 'risk' ? (
+      <HomeDialogActions
+        onClose={onClose}
+        onSave={() => void handleSaveRiskInstructions()}
+        saveDisabled={agentReadOnly}
+        saving={updateAgent.isPending}
+      />
     ) : (
       <HomeDialogActions
         onClose={onClose}
@@ -1489,13 +1544,18 @@ export function HomeAgentSettingsDialogs({
               </section>
 
               <section className="rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
-                <h3 className="text-[12px] font-semibold text-slate-100">App memories ({appMemoryCount})</h3>
+                <h3 className="text-[12px] font-semibold text-slate-100">
+                  App memories ({appMemoryCount})
+                </h3>
                 {appMemoryPreview.length === 0 ? (
                   <p className="mt-2 text-[12px] text-slate-400">No app memory entries yet.</p>
                 ) : (
                   <ul className="mt-2 space-y-2">
                     {appMemoryPreview.map(group => (
-                      <li key={group.key} className="rounded-lg border border-slate-800/80 bg-slate-900/50 p-2">
+                      <li
+                        key={group.key}
+                        className="rounded-lg border border-slate-800/80 bg-slate-900/50 p-2"
+                      >
                         <div className="text-[11px] font-medium text-slate-200">
                           {truncateText(group.key, 28)} ({group.entries.length})
                         </div>
@@ -1517,7 +1577,10 @@ export function HomeAgentSettingsDialogs({
                 ) : (
                   <ul className="mt-2 space-y-2">
                     {websiteMemoryPreview.map(group => (
-                      <li key={group.key} className="rounded-lg border border-slate-800/80 bg-slate-900/50 p-2">
+                      <li
+                        key={group.key}
+                        className="rounded-lg border border-slate-800/80 bg-slate-900/50 p-2"
+                      >
                         <div className="text-[11px] font-medium text-slate-200">
                           {truncateText(group.key, 28)} ({group.entries.length})
                         </div>
@@ -1532,6 +1595,32 @@ export function HomeAgentSettingsDialogs({
             </div>
           </>
         )}
+      </div>
+    ) : activeIntelligenceItem === 'risk' ? (
+      <div className="space-y-5">
+        <SectionIntro
+          title="Risk"
+          description="Guide how this agent scores tool risk for Intelligent Approval."
+        />
+        {agentReadOnly ? (
+          <ReadOnlyNotice message="This agent is managed and its risk instructions are read-only here." />
+        ) : null}
+        <div className="rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
+          <h3 className="text-[12px] font-semibold text-slate-100">Examples</h3>
+          <p className="mt-2 text-[12px] leading-5 text-slate-400">
+            High risk actions include sending emails, placing purchases, deleting data, publishing,
+            submitting forms, credentials, permissions, or security changes. Low risk actions
+            include reading pages, searching, drafting without sending, screenshots, and adding an
+            item to a cart without checkout.
+          </p>
+        </div>
+        <textarea
+          value={riskInstructionsValue}
+          onChange={event => setRiskInstructionsValue(event.target.value)}
+          className="min-h-[260px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 text-[12px] text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60"
+          placeholder="Example: Treat checkout, sending messages, deleting files, publishing, and changing permissions as high risk. Treat read-only research, drafts, and add-to-cart setup as low risk unless money, credentials, or external submission is involved."
+          disabled={agentReadOnly || updateAgent.isPending}
+        />
       </div>
     ) : (
       <div className="space-y-5">

@@ -69,9 +69,10 @@ export interface SystemSettings {
    * Tool approval mode default for sessions.
    * - all: approvals required for all tools
    * - read_only: allow auto-execute for read-only tools
+   * - intelligent: ask only for high-risk tool actions
    * - none: auto-approve all tools (agent mode)
    */
-  toolApprovalMode?: 'all' | 'read_only' | 'none';
+  toolApprovalMode?: 'all' | 'read_only' | 'intelligent' | 'none';
   /**
    * When enabled, the agent receives frontmost app/window context in prompts
    * so it can tailor suggestions to what the user is doing.
@@ -285,17 +286,25 @@ export class SystemSettingsService {
 
   /**
    * Get the default tool approval mode.
-   * Default: 'all' (require approval for all tool actions, including reads).
+   * Default: 'intelligent' (ask only for high-risk tool actions).
    */
-  async getToolApprovalMode(): Promise<'all' | 'read_only' | 'none'> {
-    const setting = await this.getSetting<'all' | 'read_only' | 'none'>('toolApprovalMode');
+  async getToolApprovalMode(): Promise<'all' | 'read_only' | 'intelligent' | 'none'> {
+    const setting = await this.getSetting<'all' | 'read_only' | 'intelligent' | 'none'>(
+      'toolApprovalMode'
+    );
     if (setting === 'all') {
+      return setting;
+    }
+    if (setting === 'read_only') {
+      return setting;
+    }
+    if (setting === 'intelligent') {
       return setting;
     }
     if (setting === 'none') {
       return setting;
     }
-    return 'all';
+    return 'intelligent';
   }
 
   /**
@@ -526,6 +535,17 @@ export class SystemSettingsService {
       result.providerSettings = ps;
     }
 
+    if ('remoteAccessDeviceId' in updates) {
+      const val = updates.remoteAccessDeviceId;
+      result.remoteAccessDeviceId = typeof val === 'string' && val.trim() ? val.trim() : undefined;
+    }
+
+    if ('remoteAccessDeviceName' in updates) {
+      const val = updates.remoteAccessDeviceName;
+      result.remoteAccessDeviceName =
+        typeof val === 'string' && val.trim() ? val.trim() : undefined;
+    }
+
     if ('interactiveLearningEnabled' in updates) {
       const val = updates.interactiveLearningEnabled;
       result.interactiveLearningEnabled = typeof val === 'boolean' ? val : undefined;
@@ -614,6 +634,25 @@ export class SystemSettingsService {
       }
     }
 
+    if ('remoteAccessDeviceId' in result) {
+      if (typeof result.remoteAccessDeviceId === 'string' && result.remoteAccessDeviceId.trim()) {
+        result.remoteAccessDeviceId = result.remoteAccessDeviceId.trim();
+      } else {
+        result.remoteAccessDeviceId = undefined;
+      }
+    }
+
+    if ('remoteAccessDeviceName' in result) {
+      if (
+        typeof result.remoteAccessDeviceName === 'string' &&
+        result.remoteAccessDeviceName.trim()
+      ) {
+        result.remoteAccessDeviceName = result.remoteAccessDeviceName.trim();
+      } else {
+        result.remoteAccessDeviceName = undefined;
+      }
+    }
+
     if ('isDemoComputer' in result) {
       if (typeof result.isDemoComputer === 'boolean') {
         result.isDemoComputer = result.isDemoComputer === true;
@@ -634,6 +673,7 @@ export class SystemSettingsService {
       if (
         result.toolApprovalMode === 'all' ||
         result.toolApprovalMode === 'read_only' ||
+        result.toolApprovalMode === 'intelligent' ||
         result.toolApprovalMode === 'none'
       ) {
         // Valid value, keep it

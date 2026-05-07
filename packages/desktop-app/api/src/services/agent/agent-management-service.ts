@@ -4,7 +4,7 @@ import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { container, delay, inject, singleton } from 'tsyringe';
 
-import type { AglitToolRequestMeta, ToolId } from '@aglit-ai/types';
+import type { AglitToolRequestMeta, ToolApprovalMode, ToolId } from '@aglit-ai/types';
 import {
   AgentAsset,
   AgentConfig,
@@ -81,7 +81,7 @@ import { SystemSettings, SystemSettingsService } from '../system-settings-servic
 
 type SystemSettingsServiceLike = {
   getSettings(): Promise<SystemSettings>;
-  getToolApprovalMode(): Promise<'all' | 'read_only' | 'none'>;
+  getToolApprovalMode(): Promise<ToolApprovalMode>;
   isBiometricToolApprovalEnabled(): Promise<boolean>;
 };
 import {
@@ -3893,6 +3893,7 @@ try {
       'toolTimeoutSeconds',
       'prewarmOnStartup',
       'enableAutopilotByDefault',
+      'riskInstructions',
       'examplePhrases',
       'introductionPhrases',
       'toolIds',
@@ -4285,6 +4286,13 @@ try {
       errors.push('enableAutopilotByDefault must be a boolean');
     }
 
+    if (
+      agentConfig.riskInstructions !== undefined &&
+      typeof agentConfig.riskInstructions !== 'string'
+    ) {
+      errors.push('riskInstructions must be a string');
+    }
+
     const effectiveToolIdsForContextValidation = new Set<string>([
       ...(Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : []),
       ...(Array.isArray(resolvedBaseAgentForValidation?.toolIds)
@@ -4409,6 +4417,7 @@ try {
     let sessionPath: string | undefined;
     let geminiMinimumToolDurationMs = 0;
     let normalizedToolReason: string | null = null;
+    let normalizedToolRiskScore: number | null = null;
     let requestedChatTitle: string | null = null;
     let tool: ProviderTool | null | undefined;
 
@@ -4693,6 +4702,10 @@ try {
       }
 
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
+      normalizedToolRiskScore = this.extractToolRiskScore(args);
+      if (normalizedToolRiskScore !== null) {
+        args.x_aglit_ai_risk_score = normalizedToolRiskScore;
+      }
 
       // Extract chat title parameter (framework-level, stripped before tool execution)
       if (typeof args.x_aglit_ai_set_chat_title === 'string') {
@@ -5242,6 +5255,9 @@ try {
             status: 'pending',
             message: 'Session paused by user',
             approvalRequest: 'Session paused by user. Resume to continue.',
+            ...(typeof normalizedToolRiskScore === 'number'
+              ? { riskScore: normalizedToolRiskScore }
+              : {}),
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
             pausedType: 'manual',
@@ -5484,6 +5500,9 @@ try {
           status: 'pending',
           message: normalizedToolReason ?? undefined,
           approvalRequest,
+          ...(typeof normalizedToolRiskScore === 'number'
+            ? { riskScore: normalizedToolRiskScore }
+            : {}),
           ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
           ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
           ...streamIdentityHints,
@@ -5517,6 +5536,9 @@ try {
             ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
             hiddenFromConversation: false,
             isExecuting: false,
+            ...(typeof normalizedToolRiskScore === 'number'
+              ? { riskScore: normalizedToolRiskScore }
+              : {}),
             requiresApprovalConfigured: requiresApproval,
             requiresApproval: true,
             approvalStatus: 'pending',
@@ -5785,6 +5807,9 @@ try {
         ...(toolDesktopAppleBundleId ? { desktopAppleBundleId: toolDesktopAppleBundleId } : {}),
         ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
         ...(toolWebsite ? { website: toolWebsite } : {}),
+        ...(typeof normalizedToolRiskScore === 'number'
+          ? { riskScore: normalizedToolRiskScore }
+          : {}),
         ...(executeToolsParentExecutionId
           ? {
               executeToolsParentExecutionId,
@@ -5803,6 +5828,9 @@ try {
         ...(toolDesktopAppleBundleId ? { desktopAppleBundleId: toolDesktopAppleBundleId } : {}),
         ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
         ...(toolWebsite ? { website: toolWebsite } : {}),
+        ...(typeof normalizedToolRiskScore === 'number'
+          ? { riskScore: normalizedToolRiskScore }
+          : {}),
         ...(executeToolsParentExecutionId
           ? {
               executeToolsParentExecutionId,
@@ -7972,7 +8000,7 @@ try {
     agentId: string;
     sessionId?: string;
     agentConfig: AgentConfig;
-    toolApprovalMode: 'all' | 'read_only' | 'none';
+    toolApprovalMode: ToolApprovalMode;
     args: Record<string, any>;
     includePreview?: boolean;
   }): Promise<Record<string, any>> {
@@ -8592,7 +8620,7 @@ try {
 
   private executeToolsChildrenRequireApproval(params: {
     agentConfig: AgentConfig;
-    toolApprovalMode: 'all' | 'read_only' | 'none';
+    toolApprovalMode: ToolApprovalMode;
     args?: Record<string, any>;
     agentId: string;
     requestSessionId?: string;
@@ -8762,7 +8790,7 @@ try {
     agentConfig: AgentConfig,
     tool: ProviderTool,
     requestedToolName: string,
-    toolApprovalMode: 'all' | 'read_only' | 'none',
+    toolApprovalMode: ToolApprovalMode,
     args?: Record<string, any>,
     context?: {
       agentId?: string;
@@ -8831,6 +8859,26 @@ try {
       return true;
     }
 
+    const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.isReadOnly, operation);
+    const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation);
+
+    if (toolApprovalMode === 'intelligent') {
+      const riskScore = this.extractToolRiskScore(args);
+      if (riskScore !== null) {
+        return riskScore > 75;
+      }
+      if (this.isCustomInvokeReadOnlyAction(args)) {
+        return false;
+      }
+      if (overrideAutoExecute !== undefined) {
+        return overrideAutoExecute === false;
+      }
+      if (toolAutoExecute !== undefined) {
+        return toolAutoExecute === false;
+      }
+      return true;
+    }
+
     if (this.isCustomInvokeReadOnlyAction(args)) {
       return false;
     }
@@ -8839,12 +8887,10 @@ try {
     // The remote permission dialog is separate from our tool approval layer.
 
     // For "read_only", schema-level auto-execute determines which operations can run without approval.
-    const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.isReadOnly, operation);
     if (overrideAutoExecute !== undefined) {
       return overrideAutoExecute === false;
     }
 
-    const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation);
     if (toolAutoExecute !== undefined) {
       return toolAutoExecute === false;
     }
@@ -9415,6 +9461,9 @@ try {
           agentId,
           mode: 'one-shot',
           approvalStatus: pendingEntry.status,
+          ...(typeof pendingEntry.riskScore === 'number'
+            ? { riskScore: pendingEntry.riskScore }
+            : {}),
           ...(pendingEntry.presentation.displayName
             ? {
                 displayName: pendingEntry.presentation.displayName,
@@ -9853,6 +9902,7 @@ try {
           resolvedToolId,
           ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
           ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+          ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
           ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
         };
         if (sessionId) {
@@ -9873,6 +9923,7 @@ try {
                 resolvedToolId,
                 ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
                 ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+                ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
                 ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
                 requiresApprovalConfigured: true,
                 requiresApproval: true,
@@ -9955,6 +10006,7 @@ try {
               resolvedToolId,
               ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
               ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+              ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
               ...(approvedToolPresentation ? { previewPayload: approvedToolPresentation } : {}),
               requiresApprovalConfigured: true,
               requiresApproval: true,
@@ -10118,6 +10170,7 @@ try {
               resolvedToolId,
               ...(approvedToolAppIcon ? { appIcon: approvedToolAppIcon } : {}),
               ...(approvedToolAppId ? { appId: approvedToolAppId } : {}),
+              ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
               requiresApprovalConfigured: true,
               requiresApproval: true,
               approvalStatus: 'rejected',
@@ -11378,6 +11431,35 @@ try {
       if (key in args) {
         const candidate = this.normalizeReasonValue(args[key]);
         if (candidate) {
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
+
+  private normalizeRiskScoreValue(value: unknown): number | null {
+    const raw =
+      typeof value === 'number'
+        ? value
+        : typeof value === 'string' && value.trim().length > 0
+          ? Number(value.trim())
+          : null;
+    if (raw === null || !Number.isFinite(raw)) {
+      return null;
+    }
+    return Math.max(0, Math.min(100, Math.round(raw)));
+  }
+
+  private extractToolRiskScore(args: Record<string, any> | null | undefined): number | null {
+    if (!args || typeof args !== 'object') {
+      return null;
+    }
+    const candidateKeys = ['x_aglit_ai_risk_score', 'x_aglit_risk_score', 'riskScore'];
+    for (const key of candidateKeys) {
+      if (key in args) {
+        const candidate = this.normalizeRiskScoreValue(args[key]);
+        if (candidate !== null) {
           return candidate;
         }
       }

@@ -115,10 +115,15 @@ export function getRemoteInfraConfig(): RemoteInfraConfig {
     : false;
 
   const tunnelProviderEnv = process.env.AGLIT_TUNNEL_PROVIDER?.toLowerCase();
-  // Use 'local' provider when AGLIT_TUNNEL_PROVIDER=local (for dev without cloudflared)
+  const isProductionRuntime =
+    process.env.NODE_ENV === 'production' || process.env.AGLIT_IS_PACKAGED === '1';
+  const defaultTunnelProviderId: TunnelProviderId = isProductionRuntime
+    ? providerId === 'cloudflare'
+      ? 'trycloudflare'
+      : 'custom'
+    : 'local';
   const tunnelProviderId: TunnelProviderId = tunnelsEnabled
-    ? (tunnelProviderEnv as TunnelProviderId) ||
-      (providerId === 'cloudflare' ? 'trycloudflare' : 'custom')
+    ? (tunnelProviderEnv as TunnelProviderId) || defaultTunnelProviderId
     : 'disabled';
 
   const publicChatEnabled = masterSwitch
@@ -176,29 +181,4 @@ export function getDomainSuffix(): string {
 
 export function getManagementApiBaseUrl(): string {
   return getRemoteInfraConfig().managementApiUrl;
-}
-
-/**
- * Get the agent store base URL from environment.
- * Used for publishing and importing agents.
- * Defaults to https://store.aglit.ai in production.
- *
- * Note: In development, VITE_AGENT_STORE_URL points to the frontend (Vite on 7173),
- * but the API (wrangler on 8787/8788) is where archives are served from.
- * Use AGLIT_AGENT_STORE_API_URL to override the API URL in dev if needed.
- */
-export function getAgentStoreBaseUrl(): string {
-  // First check for explicit API URL (useful in dev where frontend and API are on different ports)
-  const apiUrl = process.env.AGLIT_AGENT_STORE_API_URL;
-  if (apiUrl) {
-    return normalizeBaseUrl(apiUrl);
-  }
-  // Fall back to general store URL
-  const envUrl = process.env.AGLIT_AGENT_STORE_URL || process.env.VITE_AGENT_STORE_URL;
-  if (envUrl) {
-    return normalizeBaseUrl(envUrl);
-  }
-  // Default to store subdomain of configured domain
-  const config = getRemoteInfraConfig();
-  return `https://store.${config.domainRoot}`;
 }

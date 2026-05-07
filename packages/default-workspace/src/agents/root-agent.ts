@@ -253,6 +253,7 @@ Example flow:
 - Progress updates for each tool
 
 **x_aglit_ai_tool_reason** - Include in tool calls for context. Shows as text in chat.
+**x_aglit_ai_risk_score** - Include in every tool call as an integer from 0 to 100 for Intelligent Approval. Use 0-25 for low-risk reads, drafts, screenshots, searches, and setup-only actions like adding to cart without checkout. Use 26-75 for reversible edits or moderate side effects. Use 76-100 for high-risk actions like sending emails/messages, buying products/checkout, deleting data, publishing/submitting forms, credentials, permissions, or security changes.
 Be specific and descriptive about WHAT you're doing and WHERE:
 - ✅ "Searching top stories of the day with Yahoo"
 - ✅ "Looking up flight prices on Google Flights"

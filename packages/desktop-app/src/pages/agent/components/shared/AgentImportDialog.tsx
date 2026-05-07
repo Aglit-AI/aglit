@@ -16,47 +16,17 @@ import { AlertTriangle, ArrowLeft, Bot, Clock, Download, Loader2, X } from 'luci
 import type { AgentToolContext } from '../../../../stores/agentStore';
 import type { ApiAgent } from '../../../../types/api';
 
-// Get the agent store URL from environment (e.g., https://store.aglit.ai or http://localhost:8788)
-const AGENT_STORE_URL = import.meta.env.VITE_AGENT_STORE_URL || 'https://store.aglit.ai';
-
-/**
- * Build a regex pattern to match the configured agent store URL.
- * Handles both production (https://store.aglit.ai) and dev (http://localhost:port) URLs.
- */
-function buildStoreUrlPattern(): RegExp {
-  try {
-    const url = new URL(AGENT_STORE_URL);
-    const host = url.host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); // Escape regex special chars
-    const protocol = url.protocol === 'https:' ? 'https' : 'https?'; // Allow http for localhost
-    return new RegExp(`^${protocol}:\\/\\/${host}\\/agents\\/([^/]+)\\/?$`, 'i');
-  } catch {
-    // Fallback to production pattern if URL parsing fails
-    return /^https:\/\/store\.aglit\.ai\/agents\/([^/]+)\/?$/i;
-  }
-}
-
-const STORE_URL_PATTERN = buildStoreUrlPattern();
-
-/**
- * Normalize an import URL to the correct API format.
- * Uses the configured VITE_AGENT_STORE_URL from environment.
- */
 function normalizeImportUrl(url: string): string {
-  const trimmed = url.trim();
-  const match = trimmed.match(STORE_URL_PATTERN);
-  if (match) {
-    const [, agentId] = match;
-    return `${AGENT_STORE_URL}/agents/${agentId}`;
-  }
-  return trimmed;
+  return url.trim();
 }
 
-/**
- * Check if a URL is a valid Aglit agent import URL.
- * Validates against the configured VITE_AGENT_STORE_URL.
- */
 function isValidImportUrl(url: string): boolean {
-  return STORE_URL_PATTERN.test(url.trim());
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 type ImportStep = 'input' | 'preview' | 'importing' | 'success' | 'error';
@@ -85,7 +55,7 @@ interface AgentImportDialogProps {
   onImport: (url: string) => Promise<ApiAgent[]>;
   /** Callback when import is successful */
   onImportSuccess?: (agents: ApiAgent[]) => void;
-  /** Initial URL to pre-fill (e.g., from deep link) */
+  /** Initial archive URL to pre-fill. */
   initialUrl?: string;
 }
 
@@ -507,7 +477,7 @@ export function AgentImportDialog({
                             setImportUrl(e.target.value);
                             setError(null);
                           }}
-                          placeholder={`${AGENT_STORE_URL}/agents/...`}
+                          placeholder="https://example.com/agent.zip"
                           className="mt-1 w-full rounded-lg border border-sky-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 transition focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-400"
                           onKeyDown={e => {
                             if (e.key === 'Enter' && !loading) {

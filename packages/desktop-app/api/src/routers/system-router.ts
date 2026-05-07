@@ -38,6 +38,7 @@ import {
 } from '../services/core/terminal/terminal-automation-service';
 import {
   getDeviceInfo,
+  getManagedRemoteAccessDeviceOverrides,
   RateLimitError,
   RegistrationError,
   RemoteAccessService,
@@ -2025,6 +2026,8 @@ export function createSystemRouter(
       try {
         const {
           enableAnywhereAccess,
+          remoteAccessDeviceId,
+          remoteAccessDeviceName,
           developerModeEnabled,
           isDemoComputer,
           demoModeEnabled,
@@ -2047,6 +2050,26 @@ export function createSystemRouter(
           return res.status(400).json({
             success: false,
             error: 'enableAnywhereAccess must be a boolean value',
+          });
+        }
+        if (
+          remoteAccessDeviceId !== undefined &&
+          remoteAccessDeviceId !== null &&
+          typeof remoteAccessDeviceId !== 'string'
+        ) {
+          return res.status(400).json({
+            success: false,
+            error: 'remoteAccessDeviceId must be a string value',
+          });
+        }
+        if (
+          remoteAccessDeviceName !== undefined &&
+          remoteAccessDeviceName !== null &&
+          typeof remoteAccessDeviceName !== 'string'
+        ) {
+          return res.status(400).json({
+            success: false,
+            error: 'remoteAccessDeviceName must be a string value',
           });
         }
         if (developerModeEnabled !== undefined && typeof developerModeEnabled !== 'boolean') {
@@ -2135,16 +2158,30 @@ export function createSystemRouter(
         if (normalizedProviderSettings) {
           settingsUpdate.providerSettings = normalizedProviderSettings;
         }
+        if (typeof enableAnywhereAccess === 'boolean') {
+          settingsUpdate.enableAnywhereAccess = enableAnywhereAccess;
+        }
         if (typeof developerModeEnabled === 'boolean') {
           settingsUpdate.developerModeEnabled = developerModeEnabled;
         }
         if (typeof isDemoComputer === 'boolean') {
           settingsUpdate.isDemoComputer = isDemoComputer;
         }
+        if (typeof remoteAccessDeviceId === 'string') {
+          settingsUpdate.remoteAccessDeviceId = remoteAccessDeviceId.trim();
+        }
+        if (typeof remoteAccessDeviceName === 'string') {
+          settingsUpdate.remoteAccessDeviceName = remoteAccessDeviceName.trim();
+        }
         if (typeof demoModeEnabled === 'boolean') {
           settingsUpdate.demoModeEnabled = demoModeEnabled;
         }
-        if (toolApprovalMode === 'all' || toolApprovalMode === 'read_only') {
+        if (
+          toolApprovalMode === 'all' ||
+          toolApprovalMode === 'read_only' ||
+          toolApprovalMode === 'intelligent' ||
+          toolApprovalMode === 'none'
+        ) {
           settingsUpdate.toolApprovalMode = toolApprovalMode;
         }
         if (typeof proactiveAgentModeEnabled === 'boolean') {
@@ -2217,7 +2254,7 @@ export function createSystemRouter(
             developerModeEnabled: systemSettings.developerModeEnabled === true,
             isDemoComputer: systemSettings.isDemoComputer === true,
             demoModeEnabled: systemSettings.demoModeEnabled === true,
-            toolApprovalMode: systemSettings.toolApprovalMode ?? 'all',
+            toolApprovalMode: systemSettings.toolApprovalMode ?? 'intelligent',
             proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? true,
             proactiveUILearningEnabled: systemSettings.proactiveUILearningEnabled ?? false,
             wakeWordSummonEnabled: systemSettings.wakeWordSummonEnabled ?? false,
@@ -2918,7 +2955,7 @@ export function createSystemRouter(
         browserControlSettings,
         providerSettings,
       } = req.body as {
-        toolApprovalMode?: 'all' | 'read_only' | 'none';
+        toolApprovalMode?: 'all' | 'read_only' | 'intelligent' | 'none';
         proactiveAgentModeEnabled?: boolean;
         wakeWordSummonEnabled?: boolean;
         wakeWordSummonMode?: 'voice' | 'text';
@@ -2933,7 +2970,12 @@ export function createSystemRouter(
       const systemSettingsService = container.resolve(SystemSettingsService);
 
       const updates: Partial<SystemSettings> = {};
-      if (toolApprovalMode === 'all' || toolApprovalMode === 'read_only') {
+      if (
+        toolApprovalMode === 'all' ||
+        toolApprovalMode === 'read_only' ||
+        toolApprovalMode === 'intelligent' ||
+        toolApprovalMode === 'none'
+      ) {
         updates.toolApprovalMode = toolApprovalMode;
       }
       if (typeof proactiveAgentModeEnabled === 'boolean') {
@@ -2987,7 +3029,7 @@ export function createSystemRouter(
       res.json({
         success: true,
         settings: {
-          toolApprovalMode: settings.toolApprovalMode ?? 'all',
+          toolApprovalMode: settings.toolApprovalMode ?? 'intelligent',
           proactiveAgentModeEnabled: settings.proactiveAgentModeEnabled ?? true,
           proactiveUILearningEnabled: settings.proactiveUILearningEnabled ?? false,
           wakeWordSummonEnabled: settings.wakeWordSummonEnabled ?? false,
@@ -3112,17 +3154,19 @@ export function createSystemRouter(
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const systemSettingsService = container.resolve(SystemSettingsService);
         const status = await remoteAccessService.getUserRemoteAccessInfo();
+        const managedOverrides = getManagedRemoteAccessDeviceOverrides();
         const remoteAccessDeviceId =
           await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
         const remoteAccessDeviceName =
           await systemSettingsService.getSetting<string>('remoteAccessDeviceName');
-        const deviceInfo = getDeviceInfo(remoteAccessDeviceName);
+        const deviceInfo = getDeviceInfo(managedOverrides.deviceName ?? remoteAccessDeviceName);
 
         res.json({
           success: true,
           status: {
             ...status,
             deviceId:
+              managedOverrides.deviceId ||
               (typeof remoteAccessDeviceId === 'string' ? remoteAccessDeviceId.trim() : '') ||
               deviceInfo.deviceId,
             deviceName: deviceInfo.deviceName,

@@ -45,6 +45,20 @@ const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
   '@mediapipe/drawing_utils',
   '@mediapipe/holistic',
 ];
+const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
+  '@aglit-ai/sdk',
+  '@hurdlegroup/robotjs',
+  'ajv',
+  'ajv-formats',
+  'better-sqlite3',
+  'electron',
+  'node-pty',
+  'playwright',
+  'playwright-core',
+  'semver',
+  'sharp',
+  'ws',
+];
 
 const resolveReleaseRepo = () => {
   const platform = process.platform;
@@ -300,6 +314,12 @@ const MANAGED_FAST_WINDOWS_RUNTIME_ARCHIVE_PATH = path.join(
   'managed-fast',
   'windows',
   'dist-electron-runtime.tar'
+);
+const MANAGED_FAST_WINDOWS_RUNTIME_STAGE_DIR = path.join(
+  DEPLOY_STATE_DIR,
+  'managed-fast',
+  'windows',
+  'dist-electron-runtime-stage'
 );
 
 function resolveDeployLogDir() {
@@ -814,38 +834,38 @@ function collectDesktopUpdateRepos(version) {
   return [...repos].map(normalizeOptionalString).filter(Boolean);
 }
 
-function ensureGithubRepoPublic(repo) {
+function ensureGithubRepoPrivate(repo) {
   const slug = normalizeOptionalString(repo);
   if (!slug) {
     return;
   }
 
-  const editCommand = `gh repo edit ${quote(slug)} --visibility public`;
+  const editCommand = `gh repo edit ${quote(slug)} --visibility private`;
   if (tryRun(editCommand, { silent: true })) {
-    log(`Ensured public desktop update repo: ${slug}`);
+    log(`Ensured private desktop update repo: ${slug}`);
     return;
   }
 
   const viewCommand = `gh repo view ${quote(slug)} --json nameWithOwner`;
   if (tryRun(viewCommand, { silent: true })) {
     run(editCommand, { stdio: 'inherit' });
-    log(`Ensured public desktop update repo: ${slug}`);
+    log(`Ensured private desktop update repo: ${slug}`);
     return;
   }
 
   run(
-    `gh repo create ${quote(slug)} --public --disable-issues --disable-wiki --description ${quote(
+    `gh repo create ${quote(slug)} --private --disable-issues --disable-wiki --description ${quote(
       buildDesktopUpdateRepoDescription(slug)
     )}`,
     { stdio: 'inherit' }
   );
-  log(`Created public desktop update repo: ${slug}`);
+  log(`Created private desktop update repo: ${slug}`);
 }
 
-function ensureDesktopUpdateReposPublic(version) {
+function ensureDesktopUpdateReposPrivate(version) {
   const repos = collectDesktopUpdateRepos(version);
   for (const repo of repos) {
-    ensureGithubRepoPublic(repo);
+    ensureGithubRepoPrivate(repo);
   }
 }
 
@@ -3424,14 +3444,20 @@ function buildManagedFastPathArtifacts({
   skipInterfaceSync = false,
 }) {
   log('Building managed fast-path artifacts...');
+  const useUnpackedRuntimeOnly =
+    preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
 
-  if (preferUnpackedRuntimeOnly) {
+  if (useUnpackedRuntimeOnly) {
     log('Skipping clean:dist for managed unpacked-runtime-only fast path.');
   } else {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
   }
-  if (preferUnpackedRuntimeOnly) {
+  if (useUnpackedRuntimeOnly) {
     log('Skipping managed workspace package builds for managed unpacked-runtime-only fast path.');
+  } else if (!shouldRunManagedWorkspacePackageBuilds(changedFiles)) {
+    log(
+      'Skipping managed workspace package builds for managed fast path; no workspace package changes.'
+    );
   } else {
     run('pnpm --filter @aglit-ai/types run generate:public-api-types', {
       env,
@@ -3447,7 +3473,7 @@ function buildManagedFastPathArtifacts({
   } else {
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
-  if (preferUnpackedRuntimeOnly) {
+  if (useUnpackedRuntimeOnly) {
     log('Skipping build-ui for managed unpacked-runtime-only fast path.');
   } else if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
     run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
@@ -3486,7 +3512,32 @@ function buildManagedFastPathArtifacts({
 }
 
 function isManagedUnpackedRuntimeOnlyEligible(changedFiles) {
-  return Array.isArray(changedFiles) && changedFiles.length > 0;
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
+    return false;
+  }
+  const packagedRuntimePrefixes = [
+    'packages/desktop-app/api/',
+    'packages/desktop-app/electron/',
+    'packages/desktop-app/src/',
+    'packages/desktop-app/index.html',
+    'packages/desktop-app/vite.config.',
+    'packages/public-api-client/',
+    'packages/crypto/',
+    'packages/types/',
+  ];
+  return !changedFiles.some(filePath => {
+    const normalized = normalizeOptionalString(filePath);
+    return packagedRuntimePrefixes.some(prefix => normalized.startsWith(prefix));
+  });
+}
+
+function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
+    return true;
+  }
+  return MANAGED_NX_WORKSPACE_BUILD_RULES.some(rule =>
+    changedFiles.some(filePath => rule.trackedPrefixes.some(prefix => filePath.startsWith(prefix)))
+  );
 }
 
 function filterManagedRuntimeOnlyChangedFiles(changedFiles) {
@@ -3507,7 +3558,21 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full' }) {
   const desktopElectronAppDist = path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app');
   const desktopElectronDist = path.join(DESKTOP_APP_DIR, 'dist-electron');
   const desktopUiDist = path.join(DESKTOP_APP_DIR, 'dist');
+  const plainAppDir = path.join(resourcesDir, 'app');
   if (mode === 'unpacked-runtime-only') {
+    if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
+      const plainDistElectronDir = path.join(plainAppDir, 'dist-electron');
+      const plainDistDir = path.join(plainAppDir, 'dist');
+      fs.rmSync(plainDistElectronDir, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(plainDistElectronDir), { recursive: true });
+      fs.cpSync(desktopElectronDist, plainDistElectronDir, { recursive: true });
+      if (fs.existsSync(desktopUiDist)) {
+        fs.rmSync(plainDistDir, { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(plainDistDir), { recursive: true });
+        fs.cpSync(desktopUiDist, plainDistDir, { recursive: true });
+      }
+      return;
+    }
     const appPath = path.dirname(path.dirname(resourcesDir));
     const command = [
       'node',
@@ -3516,6 +3581,25 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full' }) {
       quote(appPath),
     ].join(' ');
     run(command, { cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
+    return;
+  }
+  if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
+    const plainDesktopElectronAppDist = path.join(plainAppDir, 'dist-electron', 'desktop-app');
+    const plainDistElectronDir = path.join(plainAppDir, 'dist-electron');
+    const plainDistDir = path.join(plainAppDir, 'dist');
+    fs.rmSync(plainDesktopElectronAppDist, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(plainDesktopElectronAppDist), { recursive: true });
+    fs.cpSync(desktopElectronAppDist, plainDesktopElectronAppDist, { recursive: true });
+    fs.rmSync(plainDistDir, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(plainDistDir), { recursive: true });
+    fs.cpSync(desktopUiDist, plainDistDir, { recursive: true });
+    const plainRuntimeDir = path.join(plainDistElectronDir, 'runtime');
+    const nextRuntimeDir = path.join(desktopElectronDist, 'runtime');
+    if (fs.existsSync(nextRuntimeDir)) {
+      fs.rmSync(plainRuntimeDir, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(plainRuntimeDir), { recursive: true });
+      fs.cpSync(nextRuntimeDir, plainRuntimeDir, { recursive: true });
+    }
     return;
   }
   const command = [
@@ -3551,18 +3635,15 @@ async function prepareManagedMacFastPayload({
   const startedAt = Date.now();
   const bootstrapCapable = isManagedMacBundleBootstrapCapable(baseBundle.appPath);
   const unpackedRuntimeOnlyEligible = isManagedUnpackedRuntimeOnlyEligible(changedFiles);
-  if (preferUnpackedRuntimeOnly && !unpackedRuntimeOnlyEligible) {
-    throw new Error(
-      'Managed unpacked-runtime-only rollout only supports non-UI runtime changes. Use the normal managed rollout for frontend/dist edits.'
-    );
-  }
   if (preferUnpackedRuntimeOnly && !bootstrapCapable) {
     throw new Error(
       'Managed unpacked-runtime-only rollout requires a bootstrap-capable baseline bundle. Run one full managed package first.'
     );
   }
   const patchMode =
-    bootstrapCapable && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
+    preferUnpackedRuntimeOnly && bootstrapCapable && unpackedRuntimeOnlyEligible
+      ? 'unpacked-runtime-only'
+      : 'full';
   patchManagedResourcesTree({ resourcesDir, mode: patchMode });
   writeManagedMacBundleMetadata({
     releaseDir: baseBundle.releaseDir,
@@ -3587,12 +3668,15 @@ function resolveManagedWindowsFastResourcesDir() {
     MANAGED_FAST_WINDOWS_RESOURCES_DIR,
     path.join(getReleaseDir(), 'win-unpacked', 'resources'),
   ];
-  const seededCandidate = candidates.find(candidate =>
-    fs.existsSync(path.join(candidate, 'app.asar'))
-  );
+  const seededCandidate = candidates.find(candidate => {
+    return (
+      fs.existsSync(path.join(candidate, 'app.asar')) ||
+      fs.existsSync(path.join(candidate, 'app', 'package.json'))
+    );
+  });
   if (!seededCandidate) {
     throw new Error(
-      'Managed Windows fast path requires a seeded resources/app.asar baseline at ' +
+      'Managed Windows fast path requires a seeded resources baseline at ' +
         `${MANAGED_FAST_WINDOWS_RESOURCES_DIR} or release/win-unpacked/resources.`
     );
   }
@@ -3609,27 +3693,155 @@ function resolveManagedWindowsFastResourcesDir() {
 function isManagedWindowsBundleBootstrapCapable(resourcesDir) {
   try {
     const appAsarPath = path.join(resourcesDir, 'app.asar');
-    if (!fs.existsSync(appAsarPath)) {
-      return false;
+    if (fs.existsSync(appAsarPath)) {
+      const packageJson = JSON.parse(asar.extractFile(appAsarPath, 'package.json'));
+      const mainEntry = normalizeOptionalString(packageJson?.main);
+      return (
+        mainEntry === 'electron-bootstrap.js' ||
+        mainEntry.startsWith('../app.asar.unpacked/dist-electron/')
+      );
     }
-    const packageJson = JSON.parse(asar.extractFile(appAsarPath, 'package.json'));
-    const mainEntry = normalizeOptionalString(packageJson?.main);
-    return (
-      mainEntry === 'electron-bootstrap.js' ||
-      mainEntry.startsWith('../app.asar.unpacked/dist-electron/')
-    );
+    const appDirPackageJsonPath = path.join(resourcesDir, 'app', 'package.json');
+    if (fs.existsSync(appDirPackageJsonPath)) {
+      const packageJson = JSON.parse(fs.readFileSync(appDirPackageJsonPath, 'utf8'));
+      const mainEntry = normalizeOptionalString(packageJson?.main);
+      return (
+        mainEntry === 'electron-bootstrap.js' ||
+        mainEntry.startsWith('../app.asar.unpacked/dist-electron/') ||
+        mainEntry.startsWith('dist-electron/')
+      );
+    }
+    return false;
   } catch (error) {
     log(`⚠️ Unable to inspect managed Windows bootstrap entrypoint: ${error.message}`);
     return false;
   }
 }
 
-function prepareManagedWindowsFastPayload({
+async function ensureManagedWindowsBootstrapAsar(resourcesDir) {
+  const appAsarPath = path.join(resourcesDir, 'app.asar');
+  if (!fs.existsSync(appAsarPath)) {
+    return false;
+  }
+  if (isManagedWindowsBundleBootstrapCapable(resourcesDir)) {
+    return false;
+  }
+
+  const bootstrapSourcePath = path.join(DESKTOP_APP_DIR, 'electron-bootstrap.js');
+  if (!fs.existsSync(bootstrapSourcePath)) {
+    throw new Error(`Managed Windows bootstrap source is missing: ${bootstrapSourcePath}`);
+  }
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-win-bootstrap-'));
+  const packageDir = path.join(tempRoot, 'package');
+  const nextAsarPath = path.join(tempRoot, 'app.asar');
+  const backupPath = `${appAsarPath}.bak-pre-bootstrap`;
+  try {
+    log('Patching managed Windows seed app.asar to bootstrap from app.asar.unpacked...');
+    fs.mkdirSync(packageDir, { recursive: true });
+    const packageJson = JSON.parse(asar.extractFile(appAsarPath, 'package.json'));
+    packageJson.main = 'electron-bootstrap.js';
+    const packageJsonPath = path.join(packageDir, 'package.json');
+    fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n');
+    fs.copyFileSync(bootstrapSourcePath, path.join(packageDir, 'electron-bootstrap.js'));
+    const desktopUiDist = path.join(DESKTOP_APP_DIR, 'dist');
+    if (fs.existsSync(desktopUiDist)) {
+      fs.cpSync(desktopUiDist, path.join(packageDir, 'dist'), { recursive: true });
+    }
+    await asar.createPackage(packageDir, nextAsarPath);
+    fs.rmSync(backupPath, { force: true });
+    fs.renameSync(appAsarPath, backupPath);
+    fs.renameSync(nextAsarPath, appAsarPath);
+    log(`Patched managed Windows seed bootstrap asar: ${appAsarPath}`);
+    return true;
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
+
+function resolveInstalledPackageDirFromPaths(packageName, fromDirs) {
+  for (const fromDir of fromDirs) {
+    try {
+      const packageJsonPath = require.resolve(`${packageName}/package.json`, {
+        paths: [fromDir],
+      });
+      return path.dirname(packageJsonPath);
+    } catch {
+      // Try the next search root.
+    }
+  }
+  return null;
+}
+
+function copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot }) {
+  const targetDir = path.join(nodeModulesRoot, ...packageName.split('/'));
+  fs.rmSync(targetDir, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+  fs.cpSync(sourceDir, targetDir, {
+    recursive: true,
+    dereference: true,
+    force: true,
+    errorOnExist: false,
+  });
+}
+
+function copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
+  const nodeModulesRoot = path.join(runtimeRootDir, 'node_modules');
+  const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const closure = collectProviderRuntimeDependencyClosure({
+    nodeModulesRoot: path.join(DESKTOP_APP_DIR, 'node_modules'),
+    entryPackages: MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES,
+    targetPlatform: 'win32',
+    targetArch: 'x64',
+  });
+  const packagesToCopy = Array.from(
+    new Set([...closure.packages, '@aglit-ai/types', 'debug', 'playwright-extra'])
+  );
+  const installedPackages = new Map();
+  const missingRequired = [];
+
+  for (const packageName of packagesToCopy) {
+    const sourceDir = resolveInstalledPackageDirFromPaths(packageName, searchRoots);
+    if (!sourceDir) {
+      continue;
+    }
+    installedPackages.set(packageName, sourceDir);
+  }
+
+  for (const packageName of MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES) {
+    if (!installedPackages.has(packageName)) {
+      missingRequired.push(packageName);
+    }
+  }
+
+  if (missingRequired.length > 0) {
+    throw new Error(
+      `Managed Windows runtime dependency copy missing required package(s): ${missingRequired.join(', ')}`
+    );
+  }
+
+  fs.rmSync(nodeModulesRoot, { recursive: true, force: true });
+  for (const [packageName, sourceDir] of Array.from(installedPackages.entries()).sort((a, b) =>
+    a[0].localeCompare(b[0])
+  )) {
+    copyPackageToNodeModules({
+      packageName,
+      sourceDir,
+      nodeModulesRoot,
+    });
+  }
+  log(
+    `Copied ${installedPackages.size} managed Windows Electron runtime package(s) into unpacked runtime node_modules.`
+  );
+}
+
+async function prepareManagedWindowsFastPayload({
   changedFiles = null,
   preferUnpackedRuntimeOnly = false,
 } = {}) {
   const resourcesDir = resolveManagedWindowsFastResourcesDir();
   const startedAt = Date.now();
+  await ensureManagedWindowsBootstrapAsar(resourcesDir);
   const bootstrapCapable = isManagedWindowsBundleBootstrapCapable(resourcesDir);
   const patchMode = preferUnpackedRuntimeOnly ? 'unpacked-runtime-only' : 'full';
 
@@ -3640,14 +3852,48 @@ function prepareManagedWindowsFastPayload({
       );
     }
     const archivePath = MANAGED_FAST_WINDOWS_RUNTIME_ARCHIVE_PATH;
+    const stageDir = MANAGED_FAST_WINDOWS_RUNTIME_STAGE_DIR;
     fs.mkdirSync(path.dirname(archivePath), { recursive: true });
     fs.rmSync(archivePath, { force: true });
+    fs.rmSync(stageDir, { recursive: true, force: true });
     const tarExecutable = resolveTarExecutable();
-    const distElectronDir = path.join(DESKTOP_APP_DIR, 'dist-electron');
-    const tarResult = spawnSync(tarExecutable, ['-cf', archivePath, '-C', distElectronDir, '.'], {
+    const seededRuntimeRoot = fs.existsSync(path.join(resourcesDir, 'app.asar.unpacked'))
+      ? path.join(resourcesDir, 'app.asar.unpacked')
+      : path.join(resourcesDir, 'app');
+    const runtimeRootDir = path.join(stageDir, path.basename(seededRuntimeRoot));
+    const distElectronDir = path.join(runtimeRootDir, 'dist-electron');
+    const localDistElectronDir = path.join(DESKTOP_APP_DIR, 'dist-electron');
+    const seededRuntimeDir = path.join(seededRuntimeRoot, 'dist-electron', 'runtime');
+    fs.mkdirSync(stageDir, { recursive: true });
+    if (!fs.existsSync(seededRuntimeRoot)) {
+      throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
+    }
+    fs.cpSync(seededRuntimeRoot, runtimeRootDir, { recursive: true });
+    fs.cpSync(localDistElectronDir, distElectronDir, { recursive: true });
+    copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir);
+    if (fs.existsSync(seededRuntimeDir)) {
+      const stagedRuntimeDir = path.join(distElectronDir, 'runtime');
+      fs.rmSync(stagedRuntimeDir, { recursive: true, force: true });
+      fs.cpSync(seededRuntimeDir, stagedRuntimeDir, { recursive: true });
+    }
+    const tarArgs = [
+      '--exclude',
+      '.DS_Store',
+      '--exclude',
+      '._*',
+      '-cf',
+      archivePath,
+      '-C',
+      stageDir,
+      '.',
+    ];
+    const tarResult = spawnSync(tarExecutable, tarArgs, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+      env: {
+        ...process.env,
+        COPYFILE_DISABLE: '1',
+      },
     });
     if (tarResult.status !== 0 || !fs.existsSync(archivePath)) {
       throw new Error(
@@ -3715,7 +3961,7 @@ async function prepareManagedFastPayloads({
     });
   }
   if (platforms.has('win')) {
-    payloads.win = prepareManagedWindowsFastPayload({
+    payloads.win = await prepareManagedWindowsFastPayload({
       changedFiles,
       preferUnpackedRuntimeOnly,
     });
@@ -3749,13 +3995,25 @@ function normalizeTags(rawTags) {
   return rawTags.map(entry => normalizeOptionalString(entry)).filter(Boolean);
 }
 
-function toManagedRolloutHost(entry) {
+function toManagedRolloutHosts(entry) {
+  if (!entry || typeof entry !== 'object') {
+    return [];
+  }
+
+  if (Array.isArray(entry.devices)) {
+    return toManagedRolloutHostsFromHost(entry);
+  }
+
+  return toManagedRolloutHostsFromFlatDevice(entry);
+}
+
+function toManagedRolloutHostsFromHost(entry) {
   if (!entry || !['mac', 'win'].includes(entry.platform)) {
-    return null;
+    return [];
   }
   const rollout = entry.desktopRollout;
   if (!rollout || rollout.enabled !== true) {
-    return null;
+    return [];
   }
 
   const registryDevices = Array.isArray(entry.devices) ? entry.devices : [];
@@ -3787,18 +4045,67 @@ function toManagedRolloutHost(entry) {
     }));
 
   if (devices.length === 0) {
-    return null;
+    return [];
   }
 
-  return {
-    hostId: normalizeOptionalString(entry.hostId) || '',
-    deviceName: normalizeOptionalString(entry.deviceName) || 'Managed Mac Host',
-    tags: normalizeTags(entry.tags),
-    platform: entry.platform,
-    endpoint: normalizeOptionalString(entry.endpoint) || '',
-    user: normalizeOptionalString(entry.user) || '',
-    devices,
-  };
+  return [
+    {
+      hostId:
+        normalizeOptionalString(entry.hostId) || normalizeOptionalString(entry.endpoint) || '',
+      deviceName: normalizeOptionalString(entry.deviceName) || 'Managed Mac Host',
+      tags: normalizeTags(entry.tags),
+      platform: entry.platform,
+      endpoint: normalizeOptionalString(entry.endpoint) || '',
+      user: normalizeOptionalString(entry.user) || '',
+      devices,
+    },
+  ];
+}
+
+function toManagedRolloutHostsFromFlatDevice(entry) {
+  const host = entry.host && typeof entry.host === 'object' ? entry.host : entry;
+  const hostPlatform = host.platform;
+  const devicePlatform = entry.platform || hostPlatform;
+  if (!['mac', 'win'].includes(hostPlatform) || devicePlatform !== hostPlatform) {
+    return [];
+  }
+
+  const hostRollout = host.desktopRollout || {};
+  const deviceRollout = entry.desktopRollout || {};
+  const vmName = normalizeOptionalString(deviceRollout.vmName);
+  if (hostRollout.enabled !== true || deviceRollout.enabled !== true || !vmName) {
+    return [];
+  }
+
+  return [
+    {
+      hostId: normalizeOptionalString(host.hostId) || normalizeOptionalString(host.endpoint) || '',
+      deviceName: normalizeOptionalString(host.deviceName) || 'Managed Host',
+      tags: normalizeTags(host.tags),
+      platform: hostPlatform,
+      endpoint: normalizeOptionalString(host.endpoint) || '',
+      user: normalizeOptionalString(host.user) || '',
+      devices: [
+        {
+          deviceId: normalizeOptionalString(entry.deviceId) || '',
+          deviceName:
+            normalizeOptionalString(entry.deviceName) ||
+            normalizeOptionalString(entry.deviceId) ||
+            vmName ||
+            'Managed VM',
+          tags: normalizeTags(entry.tags),
+          vmName,
+          remotePort:
+            parseOptionalInt(deviceRollout.remotePort, null) ||
+            parseOptionalInt(hostRollout.remotePort, 49118) ||
+            49118,
+          workspaceAuthUrls: normalizeWorkspaceAuthUrls(
+            deviceRollout.workspaceAuthUrls || hostRollout.workspaceAuthUrls
+          ),
+        },
+      ],
+    },
+  ];
 }
 
 function resolveManagedRolloutHosts({
@@ -3809,7 +4116,7 @@ function resolveManagedRolloutHosts({
   managedAll = false,
 } = {}) {
   const registry = readManagedDeviceRegistry();
-  let rolloutHosts = registry.map(toManagedRolloutHost).filter(Boolean);
+  let rolloutHosts = registry.flatMap(toManagedRolloutHosts).filter(Boolean);
 
   if (managedOs) {
     rolloutHosts = rolloutHosts.filter(host => host.platform === managedOs);
@@ -4613,7 +4920,7 @@ function generateReleaseNotes(version, { required = false } = {}) {
 async function createGitHubRelease(version, notesFilePath, options = {}) {
   log('Creating GitHub release...');
   const publish = options.publish !== false;
-  ensureDesktopUpdateReposPublic(version);
+  ensureDesktopUpdateReposPrivate(version);
 
   const tagName = `v${version}`;
   const releaseName = `Desktop App v${version}`;
@@ -4838,7 +5145,7 @@ function generateRuntimeAssetReleaseNotes(version) {
 async function uploadRuntimeAssetsRelease({ version, publish = true } = {}) {
   const releaseDir = getReleaseDir();
   fs.mkdirSync(releaseDir, { recursive: true });
-  ensureDesktopUpdateReposPublic(version);
+  ensureDesktopUpdateReposPrivate(version);
   const runtimeMappings = collectRuntimeAssetMappings();
   if (runtimeMappings.length === 0) {
     throw new Error('No runtime assets were discovered for upload.');

@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useMemo,
-  type Dispatch,
-  type MutableRefObject,
-  type SetStateAction,
-} from 'react';
+import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { ChatAttachmentPayload } from './types';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -78,17 +72,15 @@ export const useChatInputRuntimeState = ({
   const streamKeySessionEntry = useSessionStreamingStore(state =>
     sessionIdForStreams ? state.activeSessions[sessionIdForStreams] : undefined
   );
-  const isSessionActive = useSessionStreamingStore(state => state.isActive);
-  const sessionIsActive = useMemo(
-    () => (effectiveSessionId ? isSessionActive(effectiveSessionId) : false),
-    [effectiveSessionId, isSessionActive]
+  const sessionIsActive = Boolean(
+    activeSessionEntry?.isStreaming === true || activeSessionEntry?.hasPendingApproval === true
   );
   const hasPendingApprovalHint =
     effectivePendingApprovalPending ||
     activeSessionEntry?.hasPendingApproval === true ||
     streamKeySessionEntry?.hasPendingApproval === true;
   const streamSessionActive =
-    streamKeySessionEntry?.status === 'active' ||
+    streamKeySessionEntry?.isStreaming === true ||
     streamKeySessionEntry?.hasPendingApproval === true;
   const hasActiveRunSignals =
     !awaitingUserMessage &&

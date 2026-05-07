@@ -3,7 +3,40 @@
 const fs = require('fs');
 const path = require('path');
 
+const bootstrapLogPath =
+  process.env.AGLIT_BOOTSTRAP_LOG_PATH ||
+  (process.env.APPDATA ? path.join(process.env.APPDATA, 'Aglit AI', 'bootstrap.log') : null);
+
+function writeBootstrapLog(message) {
+  if (!bootstrapLogPath) {
+    return;
+  }
+  try {
+    fs.mkdirSync(path.dirname(bootstrapLogPath), { recursive: true });
+    fs.appendFileSync(bootstrapLogPath, `[${new Date().toISOString()}] ${message}\n`, 'utf8');
+  } catch {
+    // Bootstrap logging is diagnostic only and must not block startup.
+  }
+}
+
 const candidates = [
+  path.join(
+    process.resourcesPath || '',
+    'app.asar.unpacked',
+    'dist-electron',
+    'desktop-app',
+    'electron',
+    'main.real.js'
+  ),
+  path.join(__dirname, 'main.real.js'),
+  path.join(
+    process.resourcesPath || '',
+    'app.asar.unpacked',
+    'dist-electron',
+    'desktop-app',
+    'electron',
+    'main.js'
+  ),
   path.join(
     __dirname,
     '..',
@@ -14,9 +47,13 @@ const candidates = [
     'main.js'
   ),
   path.join(__dirname, 'dist-electron', 'desktop-app', 'electron', 'main.js'),
-];
+].filter(candidate => candidate && path.resolve(candidate) !== path.resolve(__filename));
 
 const target = candidates.find(candidate => fs.existsSync(candidate));
+
+writeBootstrapLog(
+  `resourcesPath=${process.resourcesPath || ''} dirname=${__dirname} target=${target || ''}`
+);
 
 if (!target) {
   throw new Error(
@@ -24,4 +61,91 @@ if (!target) {
   );
 }
 
-require(target);
+try {
+  const Module = require('module');
+  const originalNodeModulePaths = Module._nodeModulePaths;
+  const originalResolveFilename = Module._resolveFilename;
+  Module._nodeModulePaths = function bootstrapNodeModulePaths(from) {
+    const paths = originalNodeModulePaths.call(this, from);
+    if (!from || !from.includes('.asar.unpacked')) {
+      return paths;
+    }
+
+    const packagedFrom = from.replace(/\.asar\.unpacked/g, '.asar');
+    const packagedPaths = originalNodeModulePaths.call(this, packagedFrom);
+    return [...new Set([...packagedPaths, ...paths])];
+  };
+
+  Module._resolveFilename = function bootstrapResolveFilename(request, parent, isMain, options) {
+    const parentFile = parent?.filename || '';
+    const isBareRequest =
+      request &&
+      !request.startsWith('.') &&
+      !path.isAbsolute(request) &&
+      !Module.builtinModules.includes(request) &&
+      !Module.builtinModules.includes(request.replace(/^node:/, ''));
+
+    if (isBareRequest && parentFile.includes('.asar.unpacked')) {
+      const packagedParent = Object.create(parent);
+      packagedParent.filename = parentFile.replace(/\.asar\.unpacked/g, '.asar');
+      packagedParent.path = path.dirname(packagedParent.filename);
+      packagedParent.paths = originalNodeModulePaths.call(Module, packagedParent.path);
+      try {
+        return originalResolveFilename.call(this, request, packagedParent, isMain, options);
+      } catch (error) {
+        writeBootstrapLog(
+          `packaged_resolve_miss request=${request} parent=${parentFile} error=${
+            error?.message || String(error)
+          }`
+        );
+      }
+    }
+
+    return originalResolveFilename.call(this, request, parent, isMain, options);
+  };
+
+  let requireTraceCount = 0;
+  const originalLoad = Module._load;
+  Module._load = function tracedBootstrapLoad(request, parent, isMain) {
+    requireTraceCount += 1;
+    const parentFile = parent?.filename || '';
+    if (requireTraceCount <= 400) {
+      writeBootstrapLog(
+        `require_start count=${requireTraceCount} request=${request} parent=${parentFile}`
+      );
+    }
+    try {
+      const result = originalLoad.apply(this, arguments);
+      if (requireTraceCount <= 400) {
+        writeBootstrapLog(`require_end count=${requireTraceCount} request=${request}`);
+      }
+      return result;
+    } catch (error) {
+      writeBootstrapLog(
+        `require_error count=${requireTraceCount} request=${request} error=${
+          error?.stack || error?.message || String(error)
+        }`
+      );
+      throw error;
+    }
+  };
+  const packagedNodeModulesCandidates = [
+    path.join(process.resourcesPath || '', 'app.asar', 'node_modules'),
+    path.join(__dirname, 'node_modules'),
+  ];
+  const packagedNodeModules = packagedNodeModulesCandidates.find(candidate =>
+    fs.existsSync(candidate)
+  );
+  const existingNodePath = process.env.NODE_PATH || '';
+  if (packagedNodeModules) {
+    process.env.NODE_PATH = existingNodePath
+      ? `${packagedNodeModules}${path.delimiter}${existingNodePath}`
+      : packagedNodeModules;
+    Module._initPaths();
+    writeBootstrapLog(`nodePath=${process.env.NODE_PATH}`);
+  }
+  require(target);
+} catch (error) {
+  writeBootstrapLog(`require failed: ${error?.stack || error?.message || String(error)}`);
+  throw error;
+}

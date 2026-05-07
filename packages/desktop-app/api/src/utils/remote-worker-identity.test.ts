@@ -123,6 +123,26 @@ describe('verifyRemoteWorkerIdentity', () => {
     });
   });
 
+  it('uses the built-in public key fallback when the env key is absent', () => {
+    const req = createSignedRequest({
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+    });
+    delete process.env.AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY;
+
+    const result = verifyRemoteWorkerIdentity(req, {
+      email: 'allen@aglit.ai',
+      userId: 'google_123',
+      authMode: 'oauth',
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Worker identity signature verification failed',
+    });
+  });
+
   it('rejects when the forwarded email does not match the signed email', () => {
     const req = createSignedRequest({
       email: 'allen@aglit.ai',

@@ -4,10 +4,7 @@ import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
-import { getAgentStoreBaseUrl } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
-import { resolveDesktopPublicApiUrl } from '../../utils/public-api-client';
 import {
   OAuthStorageHelper,
   UnifiedOAuthStorage,
@@ -20,25 +17,14 @@ import {
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_CONTAINER_PROFILE_DEFINITIONS,
   type AgentConfig,
-  type PublishableAgentInfo,
   INTRO_PHRASE_ASSET_SUBDIR,
   INTRO_PHRASE_SESSION_ID,
-  validateAgentInfo,
 } from '@aglit-ai/types';
-import {
-  buildSingleAgentArchive,
-  serializeRecord,
-  type AgentArchive,
-} from '@aglit-ai/default-workspace';
+import { serializeRecord } from '@aglit-ai/default-workspace';
 
-import { readAgentMemories } from '../agent/agent-memory-storage';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
-import { TerminalProfileService } from '../profile/terminal-profile-service';
-import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { inferMimeTypeFromPath } from '../tool/first-party-providers/file/file-tool-service';
-import { resolveToolDirectory } from '../tool/shared/tool-filesystem';
 
 export type DefaultAssetType = 'agents' | 'browsers' | 'containers' | 'tools';
 
@@ -46,39 +32,6 @@ export interface RemoteAgentDownloadOptions {
   url?: string;
   ownerId?: string;
   agentId?: string;
-}
-
-const MAX_AGENT_PICTURE_BYTES = 1024 * 1024;
-
-/**
- * Normalize agent store URLs to the canonical API endpoint.
- * Handles various URL formats users might enter:
- * - http://localhost:7173/agents/{agentId} (local store frontend on Vite port)
- * - https://store.aglit.ai/agents/{agentId} (production store page)
- * - Already-correct API URLs are passed through unchanged.
- *
- * For localhost URLs, we redirect to the configured store API (which may be
- * on a different port, e.g., wrangler dev on 8788 vs Vite on 7173).
- */
-function normalizeAgentStoreUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    // Match pattern: /agents/{agentId} (but not /api/agents/...)
-    const agentMatch = parsed.pathname.match(/^\/agents\/([^/]+)\/?$/);
-    if (agentMatch) {
-      const agentId = agentMatch[1];
-      // Convert to the canonical store API URL (env-configured)
-      const storeBase = getAgentStoreBaseUrl();
-      const normalizedUrl = `${storeBase}/agents/${agentId}`;
-      if (url !== normalizedUrl) {
-        console.log(`[AgentSync] Normalized URL: ${url} -> ${normalizedUrl}`);
-      }
-      return normalizedUrl;
-    }
-  } catch {
-    // Invalid URL, return as-is
-  }
-  return url;
 }
 
 const getManagedDefaults = (type: DefaultAssetType): any[] => {
@@ -115,11 +68,8 @@ export class AgentSyncService {
     @inject('AgentManagementService')
     private readonly agentManagementService: unknown,
     @inject(BrowserProfileService) private readonly browserProfileService: BrowserProfileService,
-    @inject(TerminalProfileService) private readonly terminalProfileService: TerminalProfileService,
     @inject(DesktopAppProfileService)
     private readonly desktopAppProfileService: DesktopAppProfileService,
-    @inject(LocalToolsProviderService)
-    private readonly localToolsProviderService: LocalToolsProviderService,
     @inject('StorageManager') private readonly storageManager: FileStorageManager
   ) {}
 
@@ -185,352 +135,10 @@ export class AgentSyncService {
     };
   }
 
-  private buildAgentArchiveUrl(ownerId: string, agentId: string): string {
-    const trimmedOwner = ownerId.trim();
-    const trimmedAgent = agentId.trim();
-    if (!trimmedOwner || !trimmedAgent) {
-      throw new Error('User ID and agent ID are required to build archive URL.');
-    }
-    return resolveDesktopPublicApiUrl('/users/:userId/agents/:agentId', {
-      userId: trimmedOwner,
-      agentId: trimmedAgent,
-    });
-  }
-
-  private buildAgentInfoUrl(ownerId: string, agentId: string): string {
-    return resolveDesktopPublicApiUrl('/users/:userId/agents/:agentId/info', {
-      userId: ownerId.trim(),
-      agentId: agentId.trim(),
-    });
-  }
-
-  private buildAgentPictureUrl(ownerId: string, agentId: string): string {
-    return resolveDesktopPublicApiUrl('/users/:userId/agents/:agentId/picture', {
-      userId: ownerId.trim(),
-      agentId: agentId.trim(),
-    });
-  }
-
-  private resolveAgentPicturePath(agentId: string, picture: string): string | null {
-    const trimmed = picture.trim();
-    if (!trimmed) return null;
-
-    if (isAnySessionAssetUri(trimmed)) {
-      const stripped = stripAnySessionAssetScheme(trimmed);
-      if (!stripped) return null;
-      const segments = stripped.split('/').filter(Boolean);
-      if (segments.length < 5) return null;
-      const [root, uriAgentId, rootLabel, sessionId, ...rest] = segments;
-      if (root !== 'agents' || rootLabel !== 'sessions' || uriAgentId !== agentId) {
-        return null;
-      }
-      if (rest.length === 0) return null;
-      return this.storageManager.getFullFilePath(
-        ['agents', uriAgentId, 'sessions', sessionId, ...rest],
-        { ensureParent: false }
-      );
-    }
-
-    if (trimmed.startsWith('/session-assets/')) {
-      const withoutPrefix = trimmed.replace(/^\/+/, '').slice('session-assets/'.length);
-      const segments = withoutPrefix
-        .split('/')
-        .map(seg => decodeURIComponent(seg))
-        .filter(Boolean);
-      if (segments.length < 3) return null;
-      const [uriAgentId, sessionId, ...rest] = segments;
-      if (uriAgentId !== agentId || rest.length === 0) return null;
-      return this.storageManager.getFullFilePath(
-        ['agents', uriAgentId, 'sessions', sessionId, ...rest],
-        { ensureParent: false }
-      );
-    }
-
-    return null;
-  }
-
-  private async loadAgentPicturePayload(
-    agentId: string,
-    picture: string
-  ): Promise<FormData | null> {
-    const resolvedPath = this.resolveAgentPicturePath(agentId, picture);
-    if (!resolvedPath) return null;
-
-    const stats = await fsPromises.stat(resolvedPath).catch(() => null);
-    if (!stats || !stats.isFile()) return null;
-    if (stats.size <= 0 || stats.size > MAX_AGENT_PICTURE_BYTES) return null;
-
-    const mimeType = inferMimeTypeFromPath(resolvedPath);
-    if (!mimeType.startsWith('image/')) return null;
-
-    const fileBuffer = await fsPromises.readFile(resolvedPath);
-    let resizedBuffer: Buffer;
-    try {
-      const sharp = require('sharp');
-      resizedBuffer = await sharp(fileBuffer)
-        .resize(100, 100, { fit: 'cover' })
-        .png({ compressionLevel: 9 })
-        .toBuffer();
-    } catch (error) {
-      console.warn('⚠️ [AgentSync] Failed to resize agent picture:', error);
-      return null;
-    }
-
-    if (resizedBuffer.byteLength <= 0 || resizedBuffer.byteLength > MAX_AGENT_PICTURE_BYTES) {
-      return null;
-    }
-
-    const formData = new FormData();
-    formData.append(
-      'image',
-      new Blob([new Uint8Array(resizedBuffer)], { type: 'image/png' }),
-      'agent-picture.png'
-    );
-    return formData;
-  }
-
-  private async extractPublishableInfo(
-    agent: AgentConfig,
-    ownerId: string
-  ): Promise<PublishableAgentInfo> {
-    const now = new Date().toISOString();
-
-    // Get associated profiles if configured
-    let browserProfile: PublishableAgentInfo['browserProfile'];
-    let terminalProfile: PublishableAgentInfo['terminalProfile'];
-    let desktopAppProfile: PublishableAgentInfo['desktopAppProfile'];
-
-    if (agent.securityConfig?.browserProfileId) {
-      const profile = await this.browserProfileService.getProfile(
-        agent.securityConfig.browserProfileId
-      );
-      if (profile) {
-        browserProfile = {
-          name: profile.name ?? 'Browser Profile',
-          description: profile.description,
-          allowedOrigins: profile.settings?.securitySettings?.allowedOrigins,
-        };
-      }
-    }
-
-    if (agent.securityConfig?.terminalProfileId) {
-      const profile = await this.terminalProfileService.getProfile(
-        agent.securityConfig.terminalProfileId
-      );
-      if (profile) {
-        terminalProfile = {
-          name: profile.name ?? 'Terminal Profile',
-          description: profile.description,
-        };
-      }
-    }
-
-    if (agent.securityConfig?.desktopAppProfileId) {
-      const profile = await this.desktopAppProfileService.getProfile(
-        agent.securityConfig.desktopAppProfileId
-      );
-      if (profile) {
-        desktopAppProfile = {
-          name: profile.name ?? 'Desktop App Profile',
-          description: profile.description,
-        };
-      }
-    }
-
-    // Read agent memories
-    const memories = await readAgentMemories(agent.id);
-
-    // Extract provider/model from providerSettings
-    const provider = agent.providerSettings?.chatProvider;
-    const model = agent.providerSettings?.chatModel;
-    const visionProvider = agent.providerSettings?.visionProvider;
-    const visionModel = agent.providerSettings?.visionModel;
-
-    return {
-      agentId: agent.id,
-      name: agent.name ?? agent.id,
-      shortDescription: agent.shortDescription,
-      picture:
-        typeof agent.picture === 'string' && agent.picture.trim().match(/^https?:\/\//)
-          ? agent.picture.trim()
-          : undefined,
-      systemPrompt: agent.systemPrompt,
-      provider,
-      providerSettings: {
-        chatProvider: provider,
-        chatModel: model,
-        visionProvider,
-        visionModel,
-      },
-      toolIds: agent.toolIds ?? [],
-      examplePhrases:
-        agent.examplePhrases?.map(phrase =>
-          typeof phrase === 'string' ? { phrase } : { phrase: phrase.phrase }
-        ) ?? [],
-      categories: agent.categories ?? [],
-      memories: memories ?? undefined,
-      securityConfig: agent.securityConfig
-        ? {
-            browserProfileId: agent.securityConfig.browserProfileId,
-            terminalProfileId: agent.securityConfig.terminalProfileId,
-            desktopAppProfileId: agent.securityConfig.desktopAppProfileId,
-          }
-        : undefined,
-      browserProfile,
-      terminalProfile,
-      desktopAppProfile,
-      uploadedAt: now,
-      ownerId,
-      platform: process.platform,
-    };
-  }
-
   private async collectAgents(): Promise<any[]> {
     const storedAgents =
       (await this.storageManager.get<any[]>('agents', 'list').catch(() => null)) ?? [];
     return serializeRecord(storedAgents);
-  }
-
-  private async collectBrowserProfiles(): Promise<any[]> {
-    const profiles = await this.browserProfileService.listProfiles();
-    return serializeRecord(profiles);
-  }
-
-  private async collectTerminalProfiles(): Promise<any[]> {
-    const profiles = await this.terminalProfileService.listProfiles();
-    return serializeRecord(profiles);
-  }
-
-  private async collectCustomTools(): Promise<any[]> {
-    const tools = await this.localToolsProviderService.getCustomTools();
-    return serializeRecord(tools);
-  }
-
-  private computeAllowedToolIds(agent: AgentConfig): Set<string> {
-    const allowed = new Set<string>();
-    (agent.toolIds || []).forEach(id => {
-      if (typeof id === 'string' && id.trim()) {
-        allowed.add(id.trim());
-      }
-    });
-    return allowed;
-  }
-
-  private filterCustomToolsByIds(customTools: any[], allowedToolIds: Set<string>): any[] {
-    if (allowedToolIds.size === 0) {
-      return [];
-    }
-    return (customTools || []).filter(record => {
-      const id = (record?.id as string) || (record?.tool?.id as string);
-      return typeof id === 'string' && allowedToolIds.has(id);
-    });
-  }
-
-  private async addAllowedToolDirectoriesToZip(
-    zip: AdmZip,
-    allowedToolIds: Set<string>
-  ): Promise<boolean> {
-    if (allowedToolIds.size === 0) {
-      return false;
-    }
-
-    const toolsRoot = this.storageManager.getFullFilePath(['tools'], { ensureParent: false });
-    if (!toolsRoot || !fs.existsSync(toolsRoot)) {
-      return false;
-    }
-
-    let added = false;
-    for (const toolId of allowedToolIds) {
-      const toolDir = resolveToolDirectory(toolId);
-      if (!toolDir || !fs.existsSync(toolDir)) {
-        continue;
-      }
-      const relative = path.relative(toolsRoot, toolDir);
-      if (!relative || relative.startsWith('..')) {
-        continue;
-      }
-      const normalizedRelative = relative.split(path.sep).join('/');
-      try {
-        zip.addLocalFolder(toolDir, `defaults/tools/directories/${normalizedRelative}`);
-        added = true;
-      } catch (error) {
-        console.warn(`⚠️ [AgentSync] Failed to bundle tool directory for ${toolId}:`, error);
-      }
-    }
-
-    return added;
-  }
-
-  private async createAgentArchive(agentId: string): Promise<AgentArchive> {
-    const agentManagementService = this.getAgentManagementService();
-    const agent = await agentManagementService.getAgent(agentId);
-    if (!agent) {
-      throw new Error(`Agent not found: ${agentId}`);
-    }
-
-    await agentManagementService.getAllAgents(true).catch(() => undefined);
-
-    const [browserProfiles, terminalProfiles, customTools] = await Promise.all([
-      this.collectBrowserProfiles(),
-      this.collectTerminalProfiles(),
-      this.collectCustomTools(),
-    ]);
-
-    const allowedToolIds = this.computeAllowedToolIds(agent);
-    const filteredCustomTools = this.filterCustomToolsByIds(customTools, allowedToolIds);
-
-    // Build the base archive using the shared builder
-    const archive = buildSingleAgentArchive({
-      agent,
-      browserProfiles,
-      terminalProfiles,
-      customTools: filteredCustomTools,
-    });
-
-    const zip = new AdmZip(archive.buffer);
-    let updated = false;
-
-    // Add tool directories if they exist (desktop-app specific feature)
-    try {
-      const toolDirsAdded = await this.addAllowedToolDirectoriesToZip(zip, allowedToolIds);
-      if (toolDirsAdded) {
-        archive.metadata.counts.toolDirectoriesIncluded = true;
-        updated = true;
-      }
-    } catch (error) {
-      console.warn('⚠️ [AgentSync] Failed to bundle custom tool directories:', error);
-    }
-
-    // Add intro phrase audio assets if present
-    const introSessionPath = this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', INTRO_PHRASE_SESSION_ID],
-      { ensureParent: false }
-    );
-    const introAssetsPath = path.join(introSessionPath, INTRO_PHRASE_ASSET_SUBDIR);
-    if (introAssetsPath && fs.existsSync(introAssetsPath)) {
-      try {
-        zip.addLocalFolder(
-          introAssetsPath,
-          `defaults/agents/intro-assets/${agentId}/${INTRO_PHRASE_ASSET_SUBDIR}`
-        );
-        updated = true;
-      } catch (error) {
-        console.warn('⚠️ [AgentSync] Failed to bundle intro phrase audio assets:', error);
-      }
-    }
-
-    if (updated) {
-      zip.updateFile(
-        'defaults/metadata.json',
-        Buffer.from(JSON.stringify(archive.metadata, null, 2), 'utf8')
-      );
-      return {
-        ...archive,
-        buffer: zip.toBuffer(),
-      };
-    }
-
-    return archive;
   }
 
   private async copyDirectory(source: string, target: string): Promise<void> {
@@ -885,206 +493,6 @@ export class AgentSyncService {
     return { browserProfiles, terminalProfiles, desktopAppProfiles };
   }
 
-  async uploadAgent(agentId: string): Promise<{
-    userId: string;
-    agentId: string;
-    localAgentId: string;
-    publicAgentId: string;
-    uploadedAt: string;
-    shareUrl: string;
-    pageUrl: string;
-  }> {
-    const { userId, accessToken } = await this.resolveAuthContext();
-    const archive = await this.createAgentArchive(agentId);
-    const fetch = await this.fetchPromise;
-
-    const uploadUrl = this.buildAgentArchiveUrl(userId, agentId);
-    console.log('📤 [AgentSync] Uploading agent archive', {
-      agentId,
-      userId,
-      uploadUrl,
-      hasAccessToken: !!accessToken,
-      accessTokenPrefix: accessToken?.slice(0, 20),
-    });
-
-    // Upload the archive ZIP
-    const uploadBody = new Uint8Array(archive.buffer);
-    const archiveResponse = await fetch(uploadUrl, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/zip',
-        'Content-Length': `${uploadBody.byteLength}`,
-        Authorization: `Bearer ${accessToken}`,
-        'X-AGLIT-AGENT-FILENAME': archive.filename,
-      },
-      body: uploadBody,
-    });
-
-    let archivePayload: any = null;
-    try {
-      archivePayload = await archiveResponse.json();
-    } catch {
-      archivePayload = null;
-    }
-
-    if (!archiveResponse.ok) {
-      console.error('❌ [AgentSync] Upload failed', {
-        status: archiveResponse.status,
-        statusText: archiveResponse.statusText,
-        uploadUrl,
-        userId,
-        response: archivePayload,
-      });
-      const message =
-        archivePayload?.message || archivePayload?.error || `Failed to publish agent ${agentId}`;
-      throw new Error(message);
-    }
-
-    // Extract the publicAgentId from the API response
-    const publicAgentId = archivePayload?.publicAgentId ?? '';
-
-    // Construct URLs locally using the configured store base URL
-    // This ensures URLs work correctly in both dev and prod environments
-    const storeBaseUrl = getAgentStoreBaseUrl();
-    const shareUrl = publicAgentId ? `${storeBaseUrl}/agents/${publicAgentId}` : '';
-    const pageUrl = publicAgentId ? `${storeBaseUrl}/agents/${publicAgentId}` : '';
-
-    // Get the agent config to extract publishable info
-    const agent = await this.getAgentManagementService().getAgent(agentId);
-    if (!agent) {
-      throw new Error(`Agent ${agentId} not found`);
-    }
-
-    // Extract and validate publishable info
-    const agentInfo = await this.extractPublishableInfo(agent, userId);
-    const validationResult = validateAgentInfo(agentInfo);
-
-    if (!validationResult.valid) {
-      console.warn(
-        `⚠️ [AgentSync] Agent info validation failed for ${agentId}:`,
-        validationResult.errors
-      );
-      // Still return success for the archive, but log the validation failure
-      return {
-        userId,
-        agentId,
-        localAgentId: agentId,
-        publicAgentId,
-        uploadedAt: archive.uploadedAt,
-        shareUrl,
-        pageUrl: '', // No page URL if validation failed
-      };
-    }
-
-    let pictureUrl: string | null = null;
-    if (agent.picture && publicAgentId) {
-      try {
-        const picturePayload = await this.loadAgentPicturePayload(agentId, agent.picture);
-        if (picturePayload) {
-          const pictureResponse = await fetch(this.buildAgentPictureUrl(userId, publicAgentId), {
-            method: 'PUT',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
-            body: picturePayload,
-          });
-
-          if (pictureResponse.ok) {
-            const pictureJson = await pictureResponse.json().catch(() => null);
-            if (pictureJson && typeof pictureJson.pictureUrl === 'string') {
-              pictureUrl = pictureJson.pictureUrl;
-            }
-          } else {
-            const errorText = await pictureResponse.text().catch(() => '');
-            console.warn(
-              `⚠️ [AgentSync] Failed to upload agent picture for ${agentId}:`,
-              errorText || pictureResponse.statusText
-            );
-          }
-        }
-      } catch (error) {
-        console.warn(`⚠️ [AgentSync] Agent picture upload failed for ${agentId}:`, error);
-      }
-    }
-
-    const sanitizedInfo = validationResult.sanitized
-      ? {
-          ...validationResult.sanitized,
-          ...(pictureUrl ? { picture: pictureUrl } : {}),
-        }
-      : validationResult.sanitized;
-
-    // Upload the agent info JSON - use publicAgentId in the URL
-    const infoResponse = await fetch(this.buildAgentInfoUrl(userId, publicAgentId), {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify(sanitizedInfo),
-    });
-
-    let infoPayload: any = null;
-    try {
-      infoPayload = await infoResponse.json();
-    } catch {
-      infoPayload = null;
-    }
-
-    if (!infoResponse.ok) {
-      console.warn(
-        `⚠️ [AgentSync] Failed to upload agent info for ${agentId}:`,
-        infoPayload?.message || infoPayload?.error
-      );
-    }
-
-    return {
-      userId,
-      agentId,
-      localAgentId: agentId,
-      publicAgentId,
-      uploadedAt: archive.uploadedAt,
-      shareUrl,
-      pageUrl: infoResponse.ok ? pageUrl : '',
-    };
-  }
-
-  async deletePublishedAgent(agentId: string): Promise<void> {
-    const { userId, accessToken } = await this.resolveAuthContext();
-    const fetch = await this.fetchPromise;
-
-    // Delete the archive
-    const archiveResponse = await fetch(this.buildAgentArchiveUrl(userId, agentId), {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    });
-
-    if (!archiveResponse.ok && archiveResponse.status !== 404) {
-      let message: string | undefined;
-      try {
-        const payload = await archiveResponse.json();
-        message = payload?.message || payload?.error;
-      } catch {
-        message = await archiveResponse.text();
-      }
-      throw new Error(message || `Failed to unpublish agent ${agentId}`);
-    }
-
-    // Also delete the agent info (ignore errors, best effort)
-    try {
-      await fetch(this.buildAgentInfoUrl(userId, agentId), {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-    } catch {
-      // Silently ignore info deletion errors
-    }
-  }
-
   /**
    * Preview an agent from a remote URL without importing.
    * Downloads the archive, parses it, and returns the agent configs
@@ -1099,17 +507,11 @@ export class AgentSyncService {
     };
   }> {
     const trimmedUrl = options.url?.trim();
-    let resolvedUrl: string | null = trimmedUrl ?? null;
+    const resolvedUrl: string | null = trimmedUrl ?? null;
 
     if (!resolvedUrl) {
-      if (!options.ownerId || !options.agentId) {
-        throw new Error('Provide a download URL or both ownerId and agentId.');
-      }
-      resolvedUrl = this.buildAgentArchiveUrl(options.ownerId, options.agentId);
+      throw new Error('Provide a download URL. Owner/agent public archive URLs have been sunset.');
     }
-
-    // Normalize store URLs (e.g., localhost frontend) to canonical API endpoint
-    resolvedUrl = normalizeAgentStoreUrl(resolvedUrl);
 
     // Get access token if available (for user-owned agents), but don't fail if not available
     // System-owned agents can be downloaded without auth
@@ -1180,17 +582,11 @@ export class AgentSyncService {
 
   async downloadAgent(options: RemoteAgentDownloadOptions): Promise<AgentConfig[]> {
     const trimmedUrl = options.url?.trim();
-    let resolvedUrl: string | null = trimmedUrl ?? null;
+    const resolvedUrl: string | null = trimmedUrl ?? null;
 
     if (!resolvedUrl) {
-      if (!options.ownerId || !options.agentId) {
-        throw new Error('Provide a download URL or both ownerId and agentId.');
-      }
-      resolvedUrl = this.buildAgentArchiveUrl(options.ownerId, options.agentId);
+      throw new Error('Provide a download URL. Owner/agent public archive URLs have been sunset.');
     }
-
-    // Normalize store URLs (e.g., localhost frontend) to canonical API endpoint
-    resolvedUrl = normalizeAgentStoreUrl(resolvedUrl);
 
     // Get access token if available (for user-owned agents), but don't fail if not available
     // System-owned agents can be downloaded without auth

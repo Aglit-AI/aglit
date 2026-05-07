@@ -19,9 +19,9 @@ import {
   getDesktopLocalPackageResourceUrl,
   getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
-  isRemoteWorkspacePagePath,
   resolveWorkspaceBrandingUrl,
 } from '@/config/api';
+import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
@@ -82,7 +82,7 @@ import {
   Terminal,
 } from 'lucide-react';
 
-import { getPublicRuntimeApiKey, runtimeAPI } from '../api/runtime-api';
+import { runtimeAPI } from '../api/runtime-api';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
@@ -826,10 +826,7 @@ export const NewChatPage = React.memo(function NewChatPage({
     if (typeof window === 'undefined') {
       return true;
     }
-    if (!isRemoteScopedLocation()) {
-      return true;
-    }
-    return !getRemoteRuntime().enabled || getRemoteRuntime().authReady;
+    return !isRemoteScopedLocation();
   }, []);
   useActiveSessionsStream(shouldStreamActiveChats);
   const agents = useAgentStore(state => state.agents);
@@ -1523,8 +1520,11 @@ export const NewChatPage = React.memo(function NewChatPage({
         typeof options?.agentId === 'string' && options.agentId.trim().length > 0
           ? options.agentId.trim()
           : agentId;
+      const shouldUseRemoteRoute =
+        isRemoteScopedLocation() ||
+        (typeof window !== 'undefined' && matchRemoteRoute(window.location.pathname).matched);
       if (trimmedSessionId) {
-        if (isRemoteScopedLocation()) {
+        if (shouldUseRemoteRoute) {
           navigateToRemoteScopedChatSession(trimmedSessionId, { mode, agentId: targetAgentId });
           setCurrentView('chat');
           return;
@@ -1535,12 +1535,23 @@ export const NewChatPage = React.memo(function NewChatPage({
           return;
         } else if (typeof window !== 'undefined') {
           try {
-            const currentUrl = new URL(window.location.href);
-            currentUrl.searchParams.set('sessionId', trimmedSessionId);
-            currentUrl.searchParams.set('agent', targetAgentId);
-            currentUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
-            const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+            const nextUrl = new URL(
+              `/chats/${encodeURIComponent(trimmedSessionId)}`,
+              window.location.origin
+            );
+            nextUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
+            if (targetAgentId) {
+              nextUrl.searchParams.set('agent', targetAgentId);
+            }
             window.history.replaceState({}, '', nextUrl);
+            window.dispatchEvent(
+              new CustomEvent('aglit:remote-url-changed', {
+                detail: {
+                  href: window.location.href,
+                  replace: true,
+                },
+              })
+            );
           } catch (error) {
             console.warn(
               '[NewChatPage] Failed to update URL while opening personalization chat:',
@@ -1588,6 +1599,7 @@ export const NewChatPage = React.memo(function NewChatPage({
                 const runResult = await runTaskMutation.mutateAsync({
                   taskId: resolvedTaskId,
                   triggerSource: 'manual',
+                  agentId: primaryAssistantId || agentId,
                   ...(selectedWorkspace.kind === 'reference'
                     ? {
                         workspaceId: selectedWorkspace.workspaceId,
@@ -2173,16 +2185,9 @@ export const NewChatPage = React.memo(function NewChatPage({
           (selectedWorkspace.kind === 'reference' ? selectedWorkspace.workspaceId : undefined),
       });
       const isRemoteScoped = isRemoteScopedLocation();
-      const isWorkspaceScopedRemote =
-        typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname);
       const isWorkspaceAuthReady =
         typeof window !== 'undefined' && (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
-      if (
-        isRemoteScoped &&
-        !isWorkspaceScopedRemote &&
-        !isWorkspaceAuthReady &&
-        !getPublicRuntimeApiKey()
-      ) {
+      if (isRemoteScoped && !isWorkspaceAuthReady) {
         await runtimeAPI.checkAuth();
       }
       const resolvedAutoApproveTools =
@@ -2240,16 +2245,9 @@ export const NewChatPage = React.memo(function NewChatPage({
       }
     ): Promise<string> => {
       const isRemoteScoped = isRemoteScopedLocation();
-      const isWorkspaceScopedRemote =
-        typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname);
       const isWorkspaceAuthReady =
         typeof window !== 'undefined' && (window as any).__AGLIT_WORKSPACE_AUTH_READY__ === true;
-      if (
-        isRemoteScoped &&
-        !isWorkspaceScopedRemote &&
-        !isWorkspaceAuthReady &&
-        !getPublicRuntimeApiKey()
-      ) {
+      if (isRemoteScoped && !isWorkspaceAuthReady) {
         await runtimeAPI.checkAuth();
       }
       const resolvedAutoApproveTools =

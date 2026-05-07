@@ -50,7 +50,7 @@ import { AgentsPage } from './pages/agent/AgentsPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
-import { AdminConsolePage, CompanyDevicesPage } from './pages/company/CompanyDevicesPage';
+import { AdminConsolePage } from './pages/company/CompanyDevicesPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { DevicesPage } from './pages/devices/DevicesPage';
 import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
@@ -208,11 +208,6 @@ type WorkspaceAccessResponse = {
   canAccessWorkspacePage?: boolean;
 };
 
-type RemoteDevicesAccessResponse = {
-  success?: boolean;
-  registrations?: Array<unknown>;
-};
-
 type RemoteSessionsAccessResponse = {
   success?: boolean;
   summary?: Pick<RemoteSessionSummary, 'sessions'>;
@@ -223,7 +218,6 @@ const canAccessView = (
   options: {
     developerModeEnabled: boolean;
     canAccessWorkspacePage: boolean;
-    canAccessCompanyDevicesPage: boolean;
     canAccessRemoteSessionsPage: boolean;
     remoteScoped?: boolean;
   }
@@ -236,9 +230,6 @@ const canAccessView = (
   }
   if (view === 'aglits') {
     return options.canAccessWorkspacePage;
-  }
-  if (view === 'company-devices') {
-    return options.canAccessCompanyDevicesPage;
   }
   if (view === 'security-sessions') {
     return options.canAccessRemoteSessionsPage;
@@ -567,7 +558,6 @@ export default function App({
   );
   const developerModeEnabled = providerSettingsStore(state => state.developerModeEnabled);
   const [hasWorkspaceAdminAccess, setHasWorkspaceAdminAccess] = useState(false);
-  const [hasCompanyDevicesPage, setHasCompanyDevicesPage] = useState(false);
   const [hasRemoteSessionsPage, setHasRemoteSessionsPage] = useState(false);
   const canAccessWorkspacePage = hasWorkspaceAdminAccess;
   const proactiveUILearningEnabled = providerSettingsStore(
@@ -1061,7 +1051,6 @@ export default function App({
           !canAccessView('aglits', {
             developerModeEnabled,
             canAccessWorkspacePage,
-            canAccessCompanyDevicesPage: hasCompanyDevicesPage,
             canAccessRemoteSessionsPage: hasRemoteSessionsPage,
           })
         ) {
@@ -1140,7 +1129,6 @@ export default function App({
   }, [
     canAccessWorkspacePage,
     developerModeEnabled,
-    hasCompanyDevicesPage,
     hasRemoteSessionsPage,
     isDesktop,
     isOverlayWindow,
@@ -2000,27 +1988,21 @@ export default function App({
   useEffect(() => {
     if (!isAuthResolved || !isAuthenticated || !user) {
       setHasWorkspaceAdminAccess(false);
-      setHasCompanyDevicesPage(false);
       setHasRemoteSessionsPage(false);
       return;
     }
     if (isRemoteRuntimeSurface) {
       setHasWorkspaceAdminAccess(false);
-      setHasCompanyDevicesPage(false);
       setHasRemoteSessionsPage(false);
       return;
     }
 
     let cancelled = false;
     void (async () => {
-      const [workspaceAccess, remoteDevices, remoteSessions] = await Promise.allSettled([
+      const [workspaceAccess, remoteSessions] = await Promise.allSettled([
         typedApi.call<WorkspaceAccessResponse>({
           method: 'GET',
           path: '/system/package-resources/access',
-        }),
-        typedApi.call<RemoteDevicesAccessResponse>({
-          method: 'GET',
-          path: '/oauth/remote-devices',
         }),
         typedApi.call<RemoteSessionsAccessResponse>({
           method: 'GET',
@@ -2036,12 +2018,6 @@ export default function App({
         workspaceAccess.status === 'fulfilled' &&
           workspaceAccess.value?.canAccessWorkspacePage === true
       );
-      setHasCompanyDevicesPage(
-        remoteDevices.status === 'fulfilled' &&
-          remoteDevices.value?.success === true &&
-          Array.isArray(remoteDevices.value.registrations) &&
-          remoteDevices.value.registrations.length > 0
-      );
       setHasRemoteSessionsPage(
         remoteSessions.status === 'fulfilled' &&
           remoteSessions.value?.success === true &&
@@ -2055,14 +2031,6 @@ export default function App({
           workspaceAccess.reason instanceof Error
             ? workspaceAccess.reason.message
             : workspaceAccess.reason
-        );
-      }
-      if (remoteDevices.status === 'rejected') {
-        console.warn(
-          '⚠️ [App] Failed to resolve company devices visibility:',
-          remoteDevices.reason instanceof Error
-            ? remoteDevices.reason.message
-            : remoteDevices.reason
         );
       }
       if (remoteSessions.status === 'rejected') {
@@ -2426,7 +2394,6 @@ export default function App({
         !canAccessView(view, {
           developerModeEnabled,
           canAccessWorkspacePage,
-          canAccessCompanyDevicesPage: hasCompanyDevicesPage,
           canAccessRemoteSessionsPage: hasRemoteSessionsPage,
           remoteScoped,
         })
@@ -2459,7 +2426,6 @@ export default function App({
       canAccessWorkspacePage,
       developerModeEnabled,
       effectiveView,
-      hasCompanyDevicesPage,
       hasRemoteSessionsPage,
       hasUnsavedChanges,
       remoteScoped,
@@ -2476,7 +2442,6 @@ export default function App({
       !canAccessView(pendingNavigationView, {
         developerModeEnabled,
         canAccessWorkspacePage,
-        canAccessCompanyDevicesPage: hasCompanyDevicesPage,
         canAccessRemoteSessionsPage: hasRemoteSessionsPage,
         remoteScoped,
       })
@@ -2502,7 +2467,6 @@ export default function App({
   }, [
     canAccessWorkspacePage,
     developerModeEnabled,
-    hasCompanyDevicesPage,
     hasRemoteSessionsPage,
     pendingNavigationView,
     remoteScoped,
@@ -2514,7 +2478,6 @@ export default function App({
       !canAccessView(effectiveView, {
         developerModeEnabled,
         canAccessWorkspacePage,
-        canAccessCompanyDevicesPage: hasCompanyDevicesPage,
         canAccessRemoteSessionsPage: hasRemoteSessionsPage,
         remoteScoped,
       })
@@ -2528,7 +2491,6 @@ export default function App({
     canAccessWorkspacePage,
     developerModeEnabled,
     effectiveView,
-    hasCompanyDevicesPage,
     hasRemoteSessionsPage,
     remoteScoped,
     setCurrentView,
@@ -2700,7 +2662,6 @@ export default function App({
               remoteAccountSecondaryLabel={remoteAccountSecondaryLabel}
               onRemoteAccountLogout={onRemoteAccountLogout}
               canAccessWorkspacePage={canAccessWorkspacePage}
-              canAccessCompanyDevicesPage={hasCompanyDevicesPage}
               canAccessRemoteSessionsPage={hasRemoteSessionsPage}
             />
           ) : null}
@@ -2861,11 +2822,6 @@ export default function App({
                     {effectiveView === 'devices-smart-home' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesSmartHomePage />
-                      </div>
-                    )}
-                    {effectiveView === 'company-devices' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <CompanyDevicesPage canAccessCompanyDevicesPage={hasCompanyDevicesPage} />
                       </div>
                     )}
                     {effectiveView === 'admin-console' && (

@@ -22,7 +22,7 @@ type ProviderSettings = ProviderModelSettings & {
   developerModeEnabled?: boolean;
   isDemoComputer?: boolean;
   demoModeEnabled?: boolean;
-  toolApprovalMode?: 'all' | 'read_only' | 'none';
+  toolApprovalMode?: 'all' | 'read_only' | 'intelligent' | 'none';
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
   interactiveLearningEnabled?: boolean;
@@ -110,7 +110,7 @@ const buildDefaultProviderSettings = (): ProviderSettings => ({
   developerModeEnabled: false,
   isDemoComputer: false,
   demoModeEnabled: false,
-  toolApprovalMode: 'all',
+  toolApprovalMode: 'intelligent',
   proactiveAgentModeEnabled: false,
   wakeWordSummonEnabled: false,
   interactiveLearningEnabled: false,
@@ -217,9 +217,10 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
 
       const toolApprovalMode =
         response.settings.toolApprovalMode === 'read_only' ||
+        response.settings.toolApprovalMode === 'intelligent' ||
         response.settings.toolApprovalMode === 'none'
           ? response.settings.toolApprovalMode
-          : 'all';
+          : 'intelligent';
       const developerModeEnabled = (response.settings as any).developerModeEnabled === true;
       const isDemoComputer = (response.settings as any).isDemoComputer === true;
       const demoModeEnabled = (response.settings as any).demoModeEnabled === true;

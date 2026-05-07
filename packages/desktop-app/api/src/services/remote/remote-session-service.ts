@@ -473,6 +473,80 @@ export class RemoteSessionService {
   }
 
   /**
+   * Validate an incoming session token without requiring a caller-supplied email.
+   * This is used by vanity remote-app auth state, where the remote-session cookie
+   * is the durable authenticated state and the email can be recovered from it.
+   */
+  async validateSessionTokenByToken(
+    context: Omit<SessionValidationContext, 'userEmail'>
+  ): Promise<{ session: RemoteClientSession | null; reason?: RemoteSessionFailureReason }> {
+    await this.ensureInitialized();
+    await this.cleanupExpiredEntries();
+
+    const token = typeof context.sessionToken === 'string' ? context.sessionToken.trim() : '';
+    if (!token) {
+      return { session: null, reason: 'missing_session' };
+    }
+
+    const tokenHash = this.hash(token);
+    const nowIso = this.now();
+    const nowMs = Date.now();
+
+    let matched: StoredSession | null = null;
+
+    for (const session of this.sessions.values()) {
+      if (session.tokenHash !== tokenHash) {
+        continue;
+      }
+      matched = session;
+      break;
+    }
+
+    if (!matched) {
+      return { session: null, reason: 'invalid_session' };
+    }
+
+    if (matched.status === 'revoked') {
+      return { session: null, reason: 'revoked' };
+    }
+
+    if (matched.status === 'expired') {
+      return { session: null, reason: 'expired' };
+    }
+
+    if (matched.expiresAt && Date.parse(matched.expiresAt) <= nowMs) {
+      matched.status = 'expired';
+      matched.revokedAt = nowIso;
+      this.markDirty();
+      await this.persistState();
+      return { session: null, reason: 'expired' };
+    }
+
+    const previousActivity = {
+      lastAccessedAt: matched.lastAccessedAt,
+      ipAddress: matched.ipAddress,
+      userAgent: matched.userAgent,
+      userAgentSummary: matched.userAgentSummary,
+      expiresAt: matched.expiresAt,
+    };
+
+    matched.lastAccessedAt = nowIso;
+    this.applyIpMetadata(matched, context.ipAddress);
+    matched.userAgent = this.sanitizeUserAgent(context.userAgent) ?? matched.userAgent ?? null;
+    matched.userAgentSummary =
+      this.inferUserAgentSummary(matched.userAgent) ?? matched.userAgentSummary ?? null;
+    matched.expiresAt = matched.expiresAt ?? this.calculateSessionExpiry();
+
+    if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
+      this.markDirty();
+      await this.persistState();
+      this.emitSummaryUpdate();
+    }
+
+    return { session: this.toClientSession(matched) };
+  }
+
+  /**
    * Validate an active session using device fingerprint (no session token required).
    */
   async findActiveSessionForDevice(

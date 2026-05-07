@@ -738,6 +738,10 @@ function urlNeedsSecureFetch(url: string): boolean {
   if (!url) return false;
   const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
 
+  if (normalizedUrl.includes('/remote-access/assets/company-assets/')) {
+    return false;
+  }
+
   // Check if this is a session asset or API URL that might need signing
   const isSecurePath =
     normalizedUrl.includes('/session-assets/') ||
@@ -906,6 +910,9 @@ async function fetchWithSignedHeaders(
     // Build base headers - signing headers are generated per request attempt
     // so retries never reuse a nonce.
     const authHeaders = getRemoteUserAuthHeaders();
+    if (baseUrl.includes('/session-assets/')) {
+      delete authHeaders['X-Aglit-User-Email'];
+    }
     const baseHeaders: Record<string, string> = {
       ...authHeaders,
       ...(publicRuntimeApiKey ? { 'x-api-key': publicRuntimeApiKey } : {}),
@@ -1173,6 +1180,9 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   // Build base headers - signing headers are generated per request attempt
   // so retries never reuse a nonce.
   const authHeaders = getRemoteUserAuthHeaders();
+  if (baseUrl.includes('/session-assets/')) {
+    delete authHeaders['X-Aglit-User-Email'];
+  }
   const baseHeaders: Record<string, string> = {
     ...authHeaders,
     ...(publicRuntimeApiKey ? { 'x-api-key': publicRuntimeApiKey } : {}),
@@ -1332,6 +1342,9 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   // Build base headers - signing headers are generated per request attempt
   // so retries never reuse a nonce.
   const authHeaders = getRemoteUserAuthHeaders();
+  if (baseUrl.includes('/session-assets/')) {
+    delete authHeaders['X-Aglit-User-Email'];
+  }
   const baseHeaders: Record<string, string> = { ...authHeaders };
 
   // Add session token if available

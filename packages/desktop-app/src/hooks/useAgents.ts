@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { executeTool } from './useToolsAPI';
+import { getRemoteSessionToken } from '../config/api-auth-storage';
 import { isRemoteWorkspacePagePath } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
@@ -136,6 +137,9 @@ const isRemoteControlSurface = (): boolean => {
 export function useAgents() {
   const zustandAgents = useAgentStore(state => state.agents);
   const refreshZustandAgents = useAgentStore(state => state.refreshAgents);
+  const remoteRuntime = typeof window === 'undefined' ? null : getRemoteRuntime();
+  const canLoadRemoteAgents =
+    typeof window === 'undefined' || !remoteRuntime?.enabled || Boolean(getRemoteSessionToken());
 
   return useQuery({
     queryKey: agentKeys.lists(),
@@ -158,8 +162,7 @@ export function useAgents() {
     // Always refetch on mount even when we can render an immediate local snapshot.
     // This prevents stale cached agent lists from hiding recently-unhidden system agents.
     initialDataUpdatedAt: 0,
-    enabled:
-      (typeof window === 'undefined' || getRemoteRuntime().authReady) && !isRemoteControlSurface(),
+    enabled: canLoadRemoteAgents && !isRemoteControlSurface(),
     staleTime: 5 * 60 * 1000, // 5 minutes
     // Avoid aggressive refetches; poll occasionally when list is empty
     refetchInterval: data => (!data || (Array.isArray(data) && data.length === 0) ? 10_000 : false),

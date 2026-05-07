@@ -2570,11 +2570,13 @@ function resolvePublicApiBaseUrl(): string {
 }
 
 function buildEffectiveReferencesEndpointCandidates(baseUrl: string): string[] {
-  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/workspaces', {})];
+  void baseUrl;
+  return [];
 }
 
 function buildScopedReferencesEndpointCandidates(baseUrl: string): string[] {
-  return [createDesktopPublicApiClient(baseUrl).resolveUrl('/users/me/workspaces', {})];
+  void baseUrl;
+  return [];
 }
 
 function buildCompanyRolesEndpointCandidates(baseUrl: string): string[] {
@@ -2591,14 +2593,11 @@ function buildScopedReferenceArtifactEndpointCandidates(
   scopeType: 'company' | 'organization' | 'team',
   scopeId: string
 ): string[] {
-  return [
-    `${createDesktopPublicApiClient(baseUrl).resolveUrl(
-      '/users/me/workspaces/:workspaceId/artifact',
-      {
-        workspaceId,
-      }
-    )}?scopeType=${encodeURIComponent(scopeType)}&scopeId=${encodeURIComponent(scopeId)}`,
-  ];
+  void baseUrl;
+  void workspaceId;
+  void scopeType;
+  void scopeId;
+  return [];
 }
 
 function normalizeSourceReferenceForComparison(value: string): string {
@@ -3124,12 +3123,8 @@ function normalizeLocalHistoryEntry(entry: ReferenceChangeEntry): UnifiedReferen
 }
 
 function buildReferenceHistoryEndpointCandidates(workspaceId: string): string[] {
-  return [
-    createDesktopPublicApiClient(resolvePublicApiBaseUrl()).resolveUrl(
-      '/users/me/workspaces/:workspaceId/history',
-      { workspaceId }
-    ),
-  ];
+  void workspaceId;
+  return [];
 }
 
 async function fetchServerReferenceAuditHistory(

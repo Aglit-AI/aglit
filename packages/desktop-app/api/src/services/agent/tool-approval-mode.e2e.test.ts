@@ -7,7 +7,7 @@ import { TestHarness, type ToolExecutionResult } from '@aglit-ai/testing';
 const ROOT_AGENT_ID = 'root-agent';
 const TEST_TIMEOUT_MS = 120000;
 
-type ToolApprovalMode = 'all' | 'read_only';
+type ToolApprovalMode = 'all' | 'read_only' | 'intelligent' | 'none';
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -31,7 +31,7 @@ async function getToolApprovalMode(baseUrl: string): Promise<ToolApprovalMode> {
 
   const payload = await response.json();
   const mode = payload?.settings?.toolApprovalMode;
-  return mode === 'read_only' ? 'read_only' : 'all';
+  return mode === 'read_only' || mode === 'intelligent' || mode === 'none' ? mode : 'all';
 }
 
 async function setToolApprovalMode(baseUrl: string, mode: ToolApprovalMode): Promise<void> {

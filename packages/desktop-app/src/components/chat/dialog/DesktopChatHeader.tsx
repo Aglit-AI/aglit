@@ -504,9 +504,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 terminalActive && !terminalDisabled
                   ? 'aglit-accent-icon-button aglit-accent-icon-button-active'
                   : 'aglit-accent-icon-button'
-              } ${
-                terminalDisabled ? 'cursor-not-allowed opacity-50 hover:text-slate-300' : ''
-              }`}
+              } ${terminalDisabled ? 'cursor-not-allowed opacity-50 hover:text-slate-300' : ''}`}
               title={t('chatHeader.openTerminal')}
               aria-label={t('chatHeader.openTerminal')}
               style={noDrag}
@@ -604,7 +602,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     <div className="chat-dialog-card-theme flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2">
                       <div className="min-w-0">
                         <div className="truncate text-[10px] font-medium text-slate-200">
-                          Window
+                          Sticky
                         </div>
                         <div className="truncate text-[9px] text-slate-500">Sticky chat window</div>
                       </div>
@@ -636,14 +634,14 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                           Approvals
                         </div>
                         <div className="truncate text-[9px] text-slate-500">
-                          Auto-approve read actions
+                          Auto approve low risk actions
                         </div>
                       </div>
                       <button
                         type="button"
                         role="switch"
                         aria-checked={readActionsAutoApproved}
-                        aria-label="Toggle auto-approve read actions"
+                        aria-label="Toggle auto approve low risk actions"
                         onClick={onToggleReadActionsAutoApprove}
                         disabled={autopilotEnabled}
                         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
@@ -727,7 +725,7 @@ export function DesktopChatHeader({
       state.agents.find(candidate => candidate.id === agentId) ??
       findManagedAgentByIdentity(state.agents, agentId)
   );
-  const readActionsAutoApproved = toolApprovalMode === 'read_only';
+  const readActionsAutoApproved = toolApprovalMode === 'intelligent';
   const agentForDialogs: LocalAgent =
     storedAgent ??
     ({
@@ -806,7 +804,7 @@ export function DesktopChatHeader({
     setMemoryDialogOpen(true);
   }, []);
   const handleToggleReadApprovals = useCallback(() => {
-    void setToolApprovalMode(readActionsAutoApproved ? 'all' : 'read_only');
+    void setToolApprovalMode(readActionsAutoApproved ? 'all' : 'intelligent');
   }, [readActionsAutoApproved, setToolApprovalMode]);
   const supportsStickyChatWindow =
     variant === 'windowed' &&

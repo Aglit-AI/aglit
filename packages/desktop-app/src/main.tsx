@@ -20,7 +20,10 @@ import {
   REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   getRemoteWorkspaceIdFromLocation,
 } from './config/api';
-import { REMOTE_ROUTE_PATTERNS, isRemoteWorkspaceRoutePath } from './config/remote-route-paths';
+import {
+  isRemoteWorkspaceEntryPath,
+  isRemoteWorkspaceRoutePath,
+} from './config/remote-route-paths';
 import {
   applyRemoteRuntimeWindowState,
   getRemoteRuntime,
@@ -47,6 +50,7 @@ const isLocalVanityHost =
 const isLocalVanityRemoteShellMode = isLocalVanityHost;
 const isRemoteShellMode =
   startupPathname.startsWith('/devices/') ||
+  isRemoteWorkspaceEntryPath(startupPathname) ||
   isRemoteWorkspaceRoutePath(startupPathname) ||
   isLocalVanityRemoteShellMode;
 if (isRemoteShellMode) {
@@ -245,14 +249,6 @@ root.render(
       <RemoteDesktopWebRtcHostProvider sessionId={null}>
         <BrowserRouter>
           <Routes>
-            <Route path="/" element={<RemoteAppPage />} />
-            <Route path={REMOTE_ROUTE_PATTERNS.remoteChat} element={<RemoteAppPage />} />
-            <Route path={REMOTE_ROUTE_PATTERNS.remoteChatSession} element={<RemoteAppPage />} />
-            <Route path={REMOTE_ROUTE_PATTERNS.workspaceNewChat} element={<RemoteAppPage />} />
-            <Route path={REMOTE_ROUTE_PATTERNS.workspaceChatSession} element={<RemoteAppPage />} />
-            <Route path={REMOTE_ROUTE_PATTERNS.workspaceDashboard} element={<RemoteAppPage />} />
-            <Route path={REMOTE_ROUTE_PATTERNS.deviceComputer} element={<RemoteAppPage />} />
-            <Route path={REMOTE_ROUTE_PATTERNS.deviceTerminal} element={<RemoteAppPage />} />
             <Route path="*" element={<RemoteAppPage />} />
           </Routes>
         </BrowserRouter>

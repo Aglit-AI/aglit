@@ -165,6 +165,7 @@ export async function streamProviderInvocation(
       Boolean(getRemoteRuntime().workspaceId) ||
       (typeof window !== 'undefined' && isRemoteWorkspacePagePath(window.location.pathname));
     const isRemoteSessionContext = isRemoteUserChat() || hasWorkspaceRouteContext;
+    const isUserRemote = isRemoteSessionContext;
     const publicAuthSessionId = isRemoteSessionContext ? null : getPublicChatAuthSessionId();
 
     // Encrypt request body for remote sessions (required by server middleware)

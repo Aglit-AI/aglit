@@ -9,6 +9,7 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  getDesktopLocalApiBaseUrl,
 } from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
 import {
@@ -131,7 +132,6 @@ class ApiClient {
     }
     const authPath = (() => {
       const searchParams = new URLSearchParams();
-      searchParams.set('sessionId', trimmedSessionId);
       if (workspaceContext.workspaceId) {
         searchParams.set('workspaceId', workspaceContext.workspaceId);
       }
@@ -142,9 +142,6 @@ class ApiClient {
         searchParams.set('agentId', scopedAgentId);
       }
       const search = searchParams.toString();
-      if (workspaceContext.isWorkspaceScoped) {
-        return `${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/chats/auth?${search}`;
-      }
       return `/chats/auth?${search}`;
     })();
     const apiKey = getPublicRuntimeApiKey();
@@ -236,6 +233,35 @@ class ApiClient {
     );
   }
 
+  private shouldAttemptJsonParse(responseText: string, isJsonResponse: boolean): boolean {
+    if (isJsonResponse) {
+      return true;
+    }
+    const trimmed = responseText.trim();
+    return trimmed.startsWith('{') || trimmed.startsWith('[');
+  }
+
+  private async parseEncryptedResponseBody(
+    payload: unknown,
+    isSymmetricRemoteMode: boolean
+  ): Promise<unknown> {
+    if (isSymmetricRemoteMode) {
+      const remoteAuthSessionId = getRemoteAuthSessionId();
+      if (!remoteAuthSessionId) {
+        throw new Error('Remote session is missing for encrypted response');
+      }
+      if (!isSymmetricEncryptedPayload(payload)) {
+        throw new Error('Encrypted remote response payload was malformed');
+      }
+      return decryptSymmetricBody(remoteAuthSessionId, payload);
+    }
+
+    if (!isEncryptedEnvelope(payload)) {
+      throw new Error('Encrypted response payload was malformed');
+    }
+    return decryptPayload(payload as EncryptedPayloadEnvelope);
+  }
+
   private shouldRetryTunnelBootstrap(
     request: APIRequest,
     path: string,
@@ -317,7 +343,10 @@ class ApiClient {
 
   private getApiUrl(path: string): string {
     if (this.shouldUseLocalDesktopApiForRemoteRuntime()) {
-      return getApiUrl(path);
+      const baseUrl = getDesktopLocalApiBaseUrl().replace(/\/+$/, '');
+      const normalizedPath = this.normalizePathForElectronIpc(path);
+      const finalPath = normalizedPath.startsWith('/') ? normalizedPath : `/${normalizedPath}`;
+      return `${baseUrl}${finalPath}`;
     }
     // Use the centralized getApiUrl which handles context detection via window globals
     // This properly handles: desktop (Electron), local dev (Vite), and remote contexts
@@ -699,35 +728,28 @@ class ApiClient {
       const responseText = await response.text();
       let parsedBody: unknown = null;
 
-      if (isJsonResponse) {
+      if (this.shouldAttemptJsonParse(responseText, isJsonResponse)) {
         if (responseText.trim().length > 0) {
           let jsonPayload: unknown;
           try {
             jsonPayload = JSON.parse(responseText);
           } catch (parseError) {
-            console.error('[API] Failed to parse JSON response:', parseError, responseText);
-            throw new Error('Invalid JSON response received from server');
+            if (isJsonResponse) {
+              console.error('[API] Failed to parse JSON response:', parseError, responseText);
+              throw new Error('Invalid JSON response received from server');
+            }
+            parsedBody = responseText;
+            jsonPayload = undefined;
           }
 
-          if (isEncryptedResponse) {
-            if (isSymmetricRemoteMode) {
-              const remoteAuthSessionId = getRemoteAuthSessionId();
-              if (!remoteAuthSessionId) {
-                throw new Error('Remote session is missing for encrypted response');
-              }
-              if (!isSymmetricEncryptedPayload(jsonPayload)) {
-                throw new Error('Encrypted remote response payload was malformed');
-              }
-              parsedBody = await decryptSymmetricBody(remoteAuthSessionId, jsonPayload);
-            } else {
-              if (!isEncryptedEnvelope(jsonPayload)) {
-                throw new Error('Encrypted response payload was malformed');
-              }
-              // Device-based encryption (2FA user remote sessions)
-              parsedBody = await decryptPayload(jsonPayload as EncryptedPayloadEnvelope);
-            }
-          } else {
-            parsedBody = jsonPayload;
+          if (jsonPayload !== undefined) {
+            const isEncryptedPayload =
+              isEncryptedResponse ||
+              isEncryptedEnvelope(jsonPayload) ||
+              isSymmetricEncryptedPayload(jsonPayload);
+            parsedBody = isEncryptedPayload
+              ? await this.parseEncryptedResponseBody(jsonPayload, isSymmetricRemoteMode)
+              : jsonPayload;
           }
         } else {
           parsedBody = null;

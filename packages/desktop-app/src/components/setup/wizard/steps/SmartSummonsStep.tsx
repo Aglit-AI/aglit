@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { SetupStepCard, SetupStepLayout } from '../SetupStepPrimitives';
 
-type SmartSummonsPermissionMode = 'all' | 'read_only';
+type SmartSummonsPermissionMode = 'all' | 'read_only' | 'intelligent';
 
 type SmartSummonsStepProps = {
   wakeWordEnabled: boolean;
@@ -34,7 +34,7 @@ export function SmartSummonsStep({
   onDailyPersonalizationEnabledChange = () => {},
 }: SmartSummonsStepProps) {
   const { t } = useTypedTranslation();
-  const readOnlyModeSelected = approvalMode === 'read_only';
+  const intelligentModeSelected = approvalMode === 'intelligent';
 
   return (
     <SetupStepLayout
@@ -81,18 +81,25 @@ export function SmartSummonsStep({
                 {t('setupWizard.steps.smartSummons.toolApproval.description')}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onApprovalModeChange('intelligent')}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(intelligentModeSelected)}`}
+              >
+                Intelligent
+              </button>
               <button
                 type="button"
                 onClick={() => onApprovalModeChange('read_only')}
-                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(readOnlyModeSelected)}`}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(approvalMode === 'read_only')}`}
               >
                 {t('setupWizard.steps.smartSummons.options.readOnly')}
               </button>
               <button
                 type="button"
                 onClick={() => onApprovalModeChange('all')}
-                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!readOnlyModeSelected)}`}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(approvalMode === 'all')}`}
               >
                 {t('setupWizard.steps.smartSummons.options.askAlways')}
               </button>

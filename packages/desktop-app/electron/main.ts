@@ -44,6 +44,7 @@ import { setupProactiveLearningHandlers } from './proactive-learning-window';
 import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service.js';
 export const logger = log;
 const execAsync = promisify(exec);
+const WINDOWS_STARTUP_PROCESS_COMMAND_TIMEOUT_MS = 2500;
 const EARLY_MAIN_ERROR_LOG_PATH = path.join(os.tmpdir(), 'aglit-early-main-error.log');
 
 const appendEarlyMainErrorLog = (kind: string, value: unknown): void => {
@@ -62,6 +63,15 @@ const appendEarlyMainErrorLog = (kind: string, value: unknown): void => {
   } catch {
     // Keep startup crash logging best-effort only.
   }
+};
+
+const execWindowsStartupProcessCommand = async (command: string): Promise<string> => {
+  const { stdout } = await execAsync(command, {
+    timeout: WINDOWS_STARTUP_PROCESS_COMMAND_TIMEOUT_MS,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return stdout || '';
 };
 
 process.on('uncaughtException', error => {
@@ -272,6 +282,16 @@ function appendStartupProfile(event: string, extra?: Record<string, unknown>): v
     fs.appendFileSync(STARTUP_PROFILE_PATH, `${JSON.stringify(entry)}${os.EOL}`, 'utf8');
   } catch {
     // Never let profiling break startup.
+  }
+}
+
+function logStartupMilestone(event: string, extra?: Record<string, unknown>): void {
+  appendStartupProfile(event, extra);
+  try {
+    const suffix = extra ? ` ${JSON.stringify(extra)}` : '';
+    console.log(`[StartupMilestone] ${event}${suffix}`);
+  } catch {
+    console.log(`[StartupMilestone] ${event}`);
   }
 }
 
@@ -570,7 +590,9 @@ const killOrphanChildProcesses = async (
     try {
       const psCommand =
         'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress';
-      const { stdout } = await execAsync(`powershell -NoProfile -Command "${psCommand}"`);
+      const stdout = await execWindowsStartupProcessCommand(
+        `powershell -NoProfile -Command "${psCommand}"`
+      );
       const raw = (stdout || '').trim();
       if (!raw) {
         return;
@@ -762,7 +784,9 @@ const listOtherAglitProcessPids = async (): Promise<number[]> => {
     try {
       const psCommand =
         'Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress';
-      const { stdout } = await execAsync(`powershell -NoProfile -Command "${psCommand}"`);
+      const stdout = await execWindowsStartupProcessCommand(
+        `powershell -NoProfile -Command "${psCommand}"`
+      );
       const raw = (stdout || '').trim();
       if (!raw) {
         return [];
@@ -1009,7 +1033,7 @@ const waitForPortToFree = async (port: number, attempts = 12, delayMs = 250): Pr
 const resolveListeningPidsForPort = async (port: number): Promise<number[]> => {
   if (process.platform === 'win32') {
     try {
-      const { stdout } = await execAsync('netstat -ano -p tcp');
+      const stdout = await execWindowsStartupProcessCommand('netstat -ano -p tcp');
       const pids = new Set<number>();
       const lines = (stdout || '').split(/\r?\n/);
 
@@ -1063,7 +1087,7 @@ const resolveListeningPidsForPort = async (port: number): Promise<number[]> => {
 const resolveProcessCommand = async (pid: number): Promise<string> => {
   if (process.platform === 'win32') {
     try {
-      const { stdout } = await execAsync(
+      const stdout = await execWindowsStartupProcessCommand(
         `powershell -NoProfile -Command "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue; if ($p) { $p.CommandLine }"`
       );
       const commandLine = (stdout || '').trim();
@@ -1075,7 +1099,7 @@ const resolveProcessCommand = async (pid: number): Promise<string> => {
     }
 
     try {
-      const { stdout } = await execAsync(
+      const stdout = await execWindowsStartupProcessCommand(
         `powershell -NoProfile -Command "$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.Path }"`
       );
       return (stdout || '').trim();
@@ -5309,6 +5333,12 @@ const shouldStartElectronApp = isElectronContext && hasSingleInstanceLock;
 let runtimeEnsurePromise: Promise<boolean> | null = null;
 
 async function ensureRuntime(stage: 'electron' | 'node') {
+  if (String(process.env.AGLIT_SKIP_STARTUP_RUNTIME_ENSURE || '').trim() === '1') {
+    configureRuntimeNodePath(`ensureRuntime:${stage}:skipped`);
+    console.warn(`⚠️  Skipping startup runtime ensure during ${stage} startup`);
+    return true;
+  }
+
   if (runtimeEnsurePromise) {
     try {
       await runtimeEnsurePromise;
@@ -5575,6 +5605,7 @@ async function initializeServices() {
   };
 
   try {
+    logStartupMilestone('initializeServices_enter');
     console.log('🔧 Initializing services...');
 
     // Initialize default configurations
@@ -5893,7 +5924,7 @@ async function initializeServices() {
 
       // Initialize auto-updater service (only in Electron context)
       if (isElectronContext) {
-        autoUpdaterService = new AutoUpdaterService();
+        autoUpdaterService = new AutoUpdaterService(storageManager);
         // Clear cache if app version changed (prevents stale asset issues after updates)
         autoUpdaterService.checkAndClearCacheOnVersionChange();
         container.registerInstance('AutoUpdaterService', autoUpdaterService);
@@ -7150,7 +7181,7 @@ async function initializeServices() {
 
       {
         const listenStart = Date.now();
-        appendStartupProfile('express_listen_start', { host, port });
+        logStartupMilestone('express_listen_start', { host, port });
         await new Promise<void>((resolve, reject) => {
           httpServer = expressApp.listen(port, host, () => {
             console.log(`🚀 Main Server (Local UI) running on http://${host}:${port}`);
@@ -8084,7 +8115,7 @@ async function initializeServices() {
             reject(error);
           });
         });
-        appendStartupProfile('express_listen_end', {
+        logStartupMilestone('express_listen_end', {
           host,
           port,
           durationMs: Date.now() - listenStart,
@@ -8101,12 +8132,12 @@ async function initializeServices() {
         const remoteAccessPort = parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
         {
           const start = Date.now();
-          appendStartupProfile('remoteAccessServer_start', { port: remoteAccessPort });
+          logStartupMilestone('remoteAccessServer_start', { port: remoteAccessPort });
           const remoteAccessServerResult = await startRemoteAccessServer({
             port: remoteAccessPort,
           });
           remoteAccessHttpServer = remoteAccessServerResult?.server ?? remoteAccessServerResult;
-          appendStartupProfile('remoteAccessServer_end', {
+          logStartupMilestone('remoteAccessServer_end', {
             port: remoteAccessPort,
             durationMs: Date.now() - start,
           });
@@ -8123,12 +8154,12 @@ async function initializeServices() {
         const remoteWebhookPort = parseInt(process.env.REMOTE_WEBHOOK_PORT || '49120', 10);
         {
           const start = Date.now();
-          appendStartupProfile('remoteWebhookServer_start', { port: remoteWebhookPort });
+          logStartupMilestone('remoteWebhookServer_start', { port: remoteWebhookPort });
           const remoteWebhookServerResult = await startRemoteWebhookServer({
             port: remoteWebhookPort,
           });
           remoteWebhookHttpServer = remoteWebhookServerResult?.server ?? remoteWebhookServerResult;
-          appendStartupProfile('remoteWebhookServer_end', {
+          logStartupMilestone('remoteWebhookServer_end', {
             port: remoteWebhookPort,
             durationMs: Date.now() - start,
           });
@@ -8149,7 +8180,7 @@ async function initializeServices() {
       }
 
       const totalTime = Date.now() - startTime;
-      appendStartupProfile('initializeServices_total', {
+      logStartupMilestone('initializeServices_total', {
         totalTimeMs: totalTime,
         serviceTimings,
       });
@@ -8871,7 +8902,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 if (shouldStartElectronApp) {
   // Electron application startup
   app.whenReady().then(async () => {
-    appendStartupProfile('electron_whenReady_enter', { isPackaged: app.isPackaged });
+    logStartupMilestone('electron_whenReady_enter', { isPackaged: app.isPackaged });
     try {
       await resetMacPermissionsOnDevStart();
 
@@ -9017,55 +9048,63 @@ if (shouldStartElectronApp) {
 
       // Extract bundled Python venvs in the background (non-blocking).
       // Keep this in-process so failures are visible in main logs on every platform.
-      void (async () => {
-        const extractStart = Date.now();
-        appendStartupProfile('extractBundledVenvs_start');
-        try {
-          let extractVenvs: {
-            main: () => Promise<{ extracted: number; skipped: number; failed: number }>;
-          } | null = null;
-          const extractorCandidates = [
-            '../scripts/extract-bundled-venvs',
-            '../api/scripts/extract-bundled-venvs',
-          ];
-          for (const candidate of extractorCandidates) {
-            try {
-              extractVenvs = require(candidate);
-              break;
-            } catch {
-              // Try next candidate.
+      if (String(process.env.AGLIT_SKIP_STARTUP_VENV_EXTRACTION || '').trim() === '1') {
+        appendStartupProfile('extractBundledVenvs_skipped', {
+          reason: 'AGLIT_SKIP_STARTUP_VENV_EXTRACTION',
+        });
+      } else {
+        void (async () => {
+          const extractStart = Date.now();
+          appendStartupProfile('extractBundledVenvs_start');
+          try {
+            let extractVenvs: {
+              main: () => Promise<{ extracted: number; skipped: number; failed: number }>;
+            } | null = null;
+            const extractorCandidates = [
+              '../scripts/extract-bundled-venvs',
+              '../api/scripts/extract-bundled-venvs',
+            ];
+            for (const candidate of extractorCandidates) {
+              try {
+                extractVenvs = require(candidate);
+                break;
+              } catch {
+                // Try next candidate.
+              }
             }
-          }
-          if (!extractVenvs || typeof extractVenvs.main !== 'function') {
-            throw new Error('extract-bundled-venvs script is unavailable in runtime bundle');
-          }
+            if (!extractVenvs || typeof extractVenvs.main !== 'function') {
+              throw new Error('extract-bundled-venvs script is unavailable in runtime bundle');
+            }
 
-          const result = await extractVenvs.main();
-          appendStartupProfile('extractBundledVenvs_end', {
-            durationMs: Date.now() - extractStart,
-            extracted: result?.extracted ?? null,
-            skipped: result?.skipped ?? null,
-            failed: result?.failed ?? null,
-          });
-          if ((result?.extracted ?? 0) > 0) {
-            console.log(`📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`);
-          }
-          if ((result?.failed ?? 0) > 0) {
+            const result = await extractVenvs.main();
+            appendStartupProfile('extractBundledVenvs_end', {
+              durationMs: Date.now() - extractStart,
+              extracted: result?.extracted ?? null,
+              skipped: result?.skipped ?? null,
+              failed: result?.failed ?? null,
+            });
+            if ((result?.extracted ?? 0) > 0) {
+              console.log(
+                `📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`
+              );
+            }
+            if ((result?.failed ?? 0) > 0) {
+              console.warn(
+                `⚠️ [Startup] Bundled Python environment extraction reported failures (${result.failed})`
+              );
+            }
+          } catch (extractError) {
+            appendStartupProfile('extractBundledVenvs_end', {
+              durationMs: Date.now() - extractStart,
+              error: extractError instanceof Error ? extractError.message : String(extractError),
+            });
             console.warn(
-              `⚠️ [Startup] Bundled Python environment extraction reported failures (${result.failed})`
+              '⚠️ [Startup] Bundled Python environment extraction failed:',
+              extractError instanceof Error ? extractError.message : extractError
             );
           }
-        } catch (extractError) {
-          appendStartupProfile('extractBundledVenvs_end', {
-            durationMs: Date.now() - extractStart,
-            error: extractError instanceof Error ? extractError.message : String(extractError),
-          });
-          console.warn(
-            '⚠️ [Startup] Bundled Python environment extraction failed:',
-            extractError instanceof Error ? extractError.message : extractError
-          );
-        }
-      })();
+        })();
+      }
 
       // Additional startup permission requests run after window creation in packaged macOS builds.
 
@@ -9074,16 +9113,16 @@ if (shouldStartElectronApp) {
       {
         const start = Date.now();
         const waitBudgetMs = 1500;
-        appendStartupProfile('ensureRuntime_start', { stage: 'electron' });
+        logStartupMilestone('ensureRuntime_start', { stage: 'electron' });
         const runtimeEnsurePromise = ensureRuntime('electron')
           .then(() => {
-            appendStartupProfile('ensureRuntime_end', {
+            logStartupMilestone('ensureRuntime_end', {
               stage: 'electron',
               durationMs: Date.now() - start,
             });
           })
           .catch(error => {
-            appendStartupProfile('ensureRuntime_end', {
+            logStartupMilestone('ensureRuntime_end', {
               stage: 'electron',
               durationMs: Date.now() - start,
               error: error instanceof Error ? error.message : String(error),
@@ -9099,7 +9138,7 @@ if (shouldStartElectronApp) {
           new Promise<boolean>(resolve => setTimeout(() => resolve(false), waitBudgetMs)),
         ]);
         if (!completedWithinBudget) {
-          appendStartupProfile('ensureRuntime_deferred', {
+          logStartupMilestone('ensureRuntime_deferred', {
             stage: 'electron',
             waitBudgetMs,
           });
@@ -9110,17 +9149,17 @@ if (shouldStartElectronApp) {
       }
       {
         const start = Date.now();
-        appendStartupProfile('cleanupStaleStartupListeners_start');
+        logStartupMilestone('cleanupStaleStartupListeners_start');
         await cleanupStaleStartupListeners();
-        appendStartupProfile('cleanupStaleStartupListeners_end', {
+        logStartupMilestone('cleanupStaleStartupListeners_end', {
           durationMs: Date.now() - start,
         });
       }
       {
         const start = Date.now();
-        appendStartupProfile('killOrphanChildProcesses_start');
+        logStartupMilestone('killOrphanChildProcesses_start');
         await killOrphanChildProcesses('startup');
-        appendStartupProfile('killOrphanChildProcesses_end', {
+        logStartupMilestone('killOrphanChildProcesses_end', {
           durationMs: Date.now() - start,
         });
       }
@@ -9128,9 +9167,9 @@ if (shouldStartElectronApp) {
       // Initialize services (this starts Express server)
       {
         const start = Date.now();
-        appendStartupProfile('initializeServices_start');
+        logStartupMilestone('initializeServices_start');
         await initializeServices();
-        appendStartupProfile('initializeServices_end', { durationMs: Date.now() - start });
+        logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
 
@@ -9143,9 +9182,9 @@ if (shouldStartElectronApp) {
       if (!isMCPOnly) {
         {
           const start = Date.now();
-          appendStartupProfile('createWindow_start', { mode: 'local' });
+          logStartupMilestone('createWindow_start', { mode: 'local' });
           await createWindow({ mode: 'local' });
-          appendStartupProfile('createWindow_end', { durationMs: Date.now() - start });
+          logStartupMilestone('createWindow_end', { durationMs: Date.now() - start });
         }
         try {
           const { startElectronBridgeServer } = require('./electron-bridge-server');

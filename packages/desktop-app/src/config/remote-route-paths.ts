@@ -1,6 +1,7 @@
 import {
   REMOTE_ROUTE_PATTERNS as GENERATED_REMOTE_ROUTE_PATTERNS,
   matchRemoteBrowserRoute,
+  type RemoteBrowserRouteId,
   type RemoteBrowserRoutePage,
 } from '@aglit-ai/types';
 
@@ -10,6 +11,14 @@ export const REMOTE_WORKSPACE_LEGACY_PATH_PREFIX = '/workspaces';
 export const REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX = '/remote-access/workspaces';
 
 export type RemoteRoutePage = RemoteBrowserRoutePage;
+export type RemoteRouteMatch = {
+  matched: boolean;
+  routeId: RemoteBrowserRouteId | null;
+  page: RemoteRoutePage;
+  sessionId: string | null;
+  deviceId: string | null;
+  workspaceId: string | null;
+};
 
 const decodeRouteParam = (value: string | undefined): string | null => {
   if (typeof value !== 'string') {
@@ -21,6 +30,10 @@ const decodeRouteParam = (value: string | undefined): string | null => {
 
 export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
 
+export const isRemoteWorkspaceEntryPath = (pathname: string): boolean =>
+  pathname === REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX ||
+  pathname.startsWith(`${REMOTE_WORKSPACE_PUBLIC_PATH_PREFIX}/`);
+
 export const extractRemoteWorkspaceRouteParams = (
   pathname: string
 ): {
@@ -28,14 +41,15 @@ export const extractRemoteWorkspaceRouteParams = (
   workspaceId: string | null;
 } | null => {
   const route = matchRemoteBrowserRoute(pathname);
-  const deviceId = decodeRouteParam(route?.params.deviceId);
+  const params = route ? (route.params as Record<string, string | undefined>) : null;
+  const deviceId = decodeRouteParam(params?.deviceId);
   if (!deviceId) {
     return null;
   }
 
   return {
     deviceId,
-    workspaceId: decodeRouteParam(route?.params.workspaceId),
+    workspaceId: decodeRouteParam(params?.workspaceId),
   };
 };
 
@@ -52,20 +66,12 @@ export const isRemoteChatRoutePath = (pathname: string): boolean => {
   return route?.routeId === 'remoteChat' || route?.routeId === 'remoteChatSession';
 };
 
-export const isCanonicalRemoteRoutePath = (pathname: string): boolean =>
-  matchRemoteBrowserRoute(pathname) !== null;
-
-export const matchRemoteRoute = (
-  pathname: string
-): {
-  page: RemoteRoutePage;
-  sessionId: string | null;
-  deviceId: string | null;
-  workspaceId: string | null;
-} => {
+export const matchRemoteRoute = (pathname: string): RemoteRouteMatch => {
   const route = matchRemoteBrowserRoute(pathname);
   if (!route) {
     return {
+      matched: false,
+      routeId: null,
       page: 'new-chat',
       sessionId: null,
       deviceId: null,
@@ -73,10 +79,13 @@ export const matchRemoteRoute = (
     };
   }
 
+  const params = route.params as Record<string, string | undefined>;
   return {
+    matched: true,
+    routeId: route.routeId,
     page: route.page,
-    sessionId: decodeRouteParam(route.params.sessionId),
-    deviceId: decodeRouteParam(route.params.deviceId),
-    workspaceId: decodeRouteParam(route.params.workspaceId),
+    sessionId: decodeRouteParam(params.sessionId),
+    deviceId: decodeRouteParam(params.deviceId),
+    workspaceId: decodeRouteParam(params.workspaceId),
   };
 };

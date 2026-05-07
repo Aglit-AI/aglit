@@ -25,19 +25,16 @@ import {
   buildCanonicalRemoteWorkspaceViewPath,
   getDesktopLocalPackageResourceUrl,
   getPublicRemoteDeviceId,
-  getRemoteDeviceId,
   getRemoteSessionClientId,
-  getRemoteWorkspaceIdFromLocation,
-  getRemoteWorkspaceRouteState,
   getScopedPackageResourceUrl,
   getStoredRemoteWorkspaceDeviceId,
   isRemoteWorkspaceAuthReady,
   resolveRemoteRuntimeApiBaseUrl,
   resolveWorkspaceBrandingUrl,
-  setDesktopDirectUrl,
   setStoredRemoteWorkspaceDeviceId,
 } from '../config/api';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
+import { getVanityBrandingForHostname } from '../config/vanityBranding';
 import type { View } from '../stores/pageStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
@@ -66,7 +63,6 @@ interface WorkspaceAccessPayload {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
-  documentIconUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId?: string;
@@ -122,12 +118,18 @@ const upsertDocumentLinkHref = (rel: string, href: string): void => {
 };
 
 const resolveRemoteWorkspaceDocumentIconHref = (
-  access: Pick<WorkspaceAccessPayload, 'workspaceId' | 'companyLogoUrl' | 'documentIconUrl'>
+  access: Pick<WorkspaceAccessPayload, 'workspaceId' | 'companyLogoUrl'>
 ): string | null => {
+  const vanityBranding =
+    typeof window !== 'undefined' ? getVanityBrandingForHostname(window.location.hostname) : null;
+  const vanityLogo = firstMeaningfulLabel(vanityBranding?.companyLogoUrl);
+  if (vanityLogo) {
+    return vanityLogo;
+  }
   if (!isRemoteWorkspaceAuthReady()) {
     return null;
   }
-  const rawLogo = firstMeaningfulLabel(access.documentIconUrl, access.companyLogoUrl);
+  const rawLogo = firstMeaningfulLabel(access.companyLogoUrl);
   if (!rawLogo) {
     return null;
   }
@@ -165,7 +167,6 @@ const applyRemoteWorkspaceDocumentBranding = (
   const iconHref =
     resolveRemoteWorkspaceDocumentIconHref({
       workspaceId: access?.workspaceId || '',
-      documentIconUrl: access?.documentIconUrl,
       companyLogoUrl: access?.companyLogoUrl,
     }) || REMOTE_WORKSPACE_DEFAULT_ICON_PATH;
   upsertDocumentLinkHref('icon', iconHref);
@@ -256,42 +257,6 @@ function MobileAppDownloadHint({
     </div>
   );
 }
-
-const getInitialRemoteViewFromUrl = (): View => {
-  if (typeof window === 'undefined') {
-    return 'new-chat';
-  }
-  const routeState = getRemoteWorkspaceRouteState(window.location.pathname);
-  if (routeState.sessionId) {
-    return 'chat';
-  }
-  if (routeState.page === 'home') {
-    return 'home';
-  }
-  if (routeState.page === 'computer') {
-    return 'computer';
-  }
-  if (routeState.page === 'terminal') {
-    return 'terminal';
-  }
-  return 'new-chat';
-};
-
-const getCanonicalRemoteView = (
-  view: View
-): 'new-chat' | 'home' | 'chat' | 'computer' | 'terminal' => {
-  if (view === 'chat' || view === 'home' || view === 'computer' || view === 'terminal') {
-    return view;
-  }
-  return 'new-chat';
-};
-
-const getSessionIdFromUrl = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  return getRemoteWorkspaceRouteState(window.location.pathname).sessionId;
-};
 
 const parseWorkspaceIdFromScopedAgentId = (agentId: string | null | undefined): string | null => {
   if (typeof agentId !== 'string') {
@@ -438,21 +403,18 @@ const getRemoteHeaderDeviceIdFromPayload = (
   payload: any,
   preferredDeviceId: string | null
 ): string | null => {
+  const normalizedPreferred = getPublicRemoteDeviceId(preferredDeviceId) || '';
   const normalizedSelectedDeviceId =
     getPublicRemoteDeviceId(
       typeof payload?.selectedDeviceId === 'string' ? payload.selectedDeviceId.trim() : ''
     ) || '';
-  const normalizedPreferred = typeof preferredDeviceId === 'string' ? preferredDeviceId.trim() : '';
   const normalizedDevices = normalizeRemoteHeaderDevices(payload);
 
+  if (normalizedPreferred) {
+    return normalizedPreferred;
+  }
   if (normalizedSelectedDeviceId) {
     return normalizedSelectedDeviceId;
-  }
-  if (
-    normalizedPreferred &&
-    normalizedDevices.some(device => device.deviceId === normalizedPreferred)
-  ) {
-    return normalizedPreferred;
   }
   return normalizedDevices[0]?.deviceId ?? null;
 };
@@ -481,6 +443,10 @@ export function RemoteAppPage() {
   const { t } = useTypedTranslation();
   const location = useLocation();
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
+  const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const routeView = useRemoteRouteStore(state => state.view);
+  const requestedSessionId = useRemoteRouteStore(state => state.sessionId);
   const activeWorkspaceAccess = useWorkspaceAccessStore(state => state.activeAccess);
   const setActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.setActiveAccess);
   const clearActiveWorkspaceAccess = useWorkspaceAccessStore(state => state.clearActiveAccess);
@@ -488,21 +454,17 @@ export function RemoteAppPage() {
 
   const shouldShowMobileAppHint = useMemo(() => detectMobileBrowser(), []);
   const injectedRemoteBootstrap = useMemo(() => readInjectedRemoteWorkspaceBootstrap(), []);
-  const initialView = useMemo(() => getInitialRemoteViewFromUrl(), []);
-  const canonicalRemoteView = useMemo(() => getCanonicalRemoteView(initialView), [initialView]);
   const scopedAgentIdFromUrl = useMemo(() => getScopedAgentIdFromUrl(), [location.search]);
   const scopedWorkspaceIdFromAgent = useMemo(
     () => parseWorkspaceIdFromScopedAgentId(scopedAgentIdFromUrl),
     [scopedAgentIdFromUrl]
   );
   const workspaceReferenceId =
-    getRemoteWorkspaceIdFromLocation() ??
-    scopedWorkspaceIdFromAgent ??
-    getRemoteRuntime().workspaceId;
-  const deviceId = useMemo(() => getRemoteDeviceId(), [location.pathname, location.search]);
+    routeWorkspaceId ?? scopedWorkspaceIdFromAgent ?? getRemoteRuntime().workspaceId;
+  const deviceId = routeDeviceId;
+  const initialView = routeView as View;
   const localVanityFallbackDeviceId = useMemo(() => getLocalVanityFallbackDeviceId(), []);
   const localVanityRemoteWorkspaceHost = useMemo(() => isLocalVanityRemoteWorkspaceHost(), []);
-  const requestedSessionId = useMemo(() => getSessionIdFromUrl(), [location.pathname]);
 
   const [isInitializing, setIsInitializing] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -558,7 +520,6 @@ export function RemoteAppPage() {
         organizationName: payload.organizationName,
         teamName: payload.teamName,
         companyLogoUrl: payload.companyLogoUrl,
-        documentIconUrl: payload.documentIconUrl,
         remoteAccessAllowedEmailPatterns: payload.remoteAccessAllowedEmailPatterns,
         websiteBranding: payload.websiteBranding,
         primaryAssistantAgentId: payload.primaryAssistantAgentId,
@@ -580,9 +541,6 @@ export function RemoteAppPage() {
       apiBaseUrl: resolveRemoteRuntimeApiBaseUrl(remoteApiBasePath),
       authReady: isAuthenticated && !isInitializing,
     });
-    if (typeof window !== 'undefined') {
-      (window as any).__AGLIT_WORKSPACE_AUTH_READY__ = isAuthenticated && !isInitializing;
-    }
   }, [isAuthenticated, isInitializing, remoteApiBasePath, workspaceReferenceId]);
 
   useEffect(() => {
@@ -600,26 +558,6 @@ export function RemoteAppPage() {
   useEffect(() => {
     applyRemoteWorkspaceDocumentBranding(activeWorkspaceAccess);
   }, [activeWorkspaceAccess]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    const url = new URL(window.location.href);
-    if (!url.searchParams.has('sessionId')) {
-      return;
-    }
-    url.searchParams.delete('sessionId');
-    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-    window.dispatchEvent(
-      new CustomEvent('aglit:remote-url-changed', {
-        detail: {
-          href: window.location.href,
-          replace: true,
-        },
-      })
-    );
-  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -716,7 +654,7 @@ export function RemoteAppPage() {
       remoteHeaderSelectedDeviceId,
       workspaceReferenceId,
       {
-        page: canonicalRemoteView,
+        page: routeView,
         sessionId: requestedSessionId,
       }
     );
@@ -724,14 +662,14 @@ export function RemoteAppPage() {
       replaceRoute({
         deviceId: remoteHeaderSelectedDeviceId,
         workspaceId: workspaceReferenceId,
-        view: canonicalRemoteView,
+        view: routeView,
         sessionId: requestedSessionId,
       });
     }
   }, [
-    canonicalRemoteView,
     remoteHeaderSelectedDeviceId,
     replaceRoute,
+    routeView,
     requestedSessionId,
     workspaceReferenceId,
   ]);
@@ -761,13 +699,12 @@ export function RemoteAppPage() {
     try {
       setIsInitializing(true);
       const response = await requestRuntimeApi({
-        baseUrl: resolveRemoteRuntimeApiBaseUrl(remoteApiBasePath),
+        baseUrl: typeof window !== 'undefined' ? window.location.origin : '',
         endpoint: RuntimeApiEndpoint.CHECK_AUTH,
         params: {},
         query: buildRemoteWorkspaceAuthQuery({
           workspaceId: workspaceReferenceId,
           deviceId: effectiveDeviceId,
-          sessionId: null,
           loginToken: null,
         }),
         context: 'remote',
@@ -777,8 +714,6 @@ export function RemoteAppPage() {
         },
         credentials: 'include',
       });
-
-      setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));
 
       let payload: any = null;
       try {
@@ -812,20 +747,36 @@ export function RemoteAppPage() {
           localVanityRemoteWorkspaceHost &&
           resolvedWorkspaceId &&
           resolvedWorkspaceId !== workspaceReferenceId &&
-          canonicalRemoteView !== 'computer' &&
-          canonicalRemoteView !== 'terminal'
+          routeView !== 'computer' &&
+          routeView !== 'terminal'
         ) {
           replaceRoute({
             deviceId: payloadDeviceId || effectiveDeviceId,
             workspaceId: resolvedWorkspaceId,
-            view: canonicalRemoteView,
+            view: routeView,
             sessionId: requestedSessionId,
           });
         }
 
-        await applyRemoteSessionBootstrapPayload(payload, {
+        const bootstrap = await applyRemoteSessionBootstrapPayload(payload, {
           logPrefix: '[RemoteAppPage]',
         });
+
+        const canonicalWorkspaceId = resolvedWorkspaceId || workspaceReferenceId;
+        const canonicalDeviceId = payloadDeviceId || effectiveDeviceId;
+        if (
+          routeView === 'new-chat' &&
+          bootstrap.sessionId &&
+          canonicalWorkspaceId &&
+          canonicalDeviceId
+        ) {
+          replaceRoute({
+            deviceId: canonicalDeviceId,
+            workspaceId: canonicalWorkspaceId,
+            view: 'chat',
+            sessionId: bootstrap.sessionId,
+          });
+        }
 
         const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail();
         const accountState = buildRemoteAuthenticatedAccountState({
@@ -874,13 +825,13 @@ export function RemoteAppPage() {
     }
   }, [
     applyWorkspaceAccess,
-    canonicalRemoteView,
     clearActiveWorkspaceAccess,
     localVanityRemoteWorkspaceHost,
     localVanityFallbackDeviceId,
     replaceRoute,
     remoteApiBasePath,
     remoteHeaderSelectedDeviceId,
+    routeView,
     requestedSessionId,
     t,
     workspaceReferenceId,
@@ -1043,11 +994,6 @@ export function RemoteAppPage() {
 
   return (
     <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
-      {typeof import.meta !== 'undefined' && import.meta.env?.DEV ? (
-        <div className="pointer-events-none absolute left-3 top-3 z-[9999] rounded bg-emerald-500/90 px-2 py-1 text-[10px] font-semibold text-white">
-          RemoteAppPage mounted
-        </div>
-      ) : null}
       {shouldShowMobileAppHint && !showLoginDialog ? (
         <MobileAppDownloadHint
           bestExperienceLabel={t('home.anywhereAccess.bestExperience')}

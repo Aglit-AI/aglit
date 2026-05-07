@@ -132,7 +132,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     if (autoApproveTools) {
       return 'approve-all';
     }
-    return toolApprovalMode === 'all' ? 'manual' : 'read_only';
+    return toolApprovalMode === 'all' ? 'manual' : toolApprovalMode;
   }, [autoApproveTools, toolApprovalMode]);
 
   const handleApprovalModeChange = useCallback(
@@ -141,6 +141,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
         session_id: displaySessionId,
         approval_mode: value,
         read_only_enabled: value === 'read_only' ? 1 : 0,
+        intelligent_enabled: value === 'intelligent' ? 1 : 0,
         autopilot_enabled: value === 'approve-all' ? 1 : 0,
       });
       if (value === 'approve-all') {
@@ -152,7 +153,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
         void setToolApprovalMode('all');
         return;
       }
-      void setToolApprovalMode('read_only');
+      if (value === 'read_only' || value === 'intelligent' || value === 'none') {
+        void setToolApprovalMode(value);
+      }
     },
     [displaySessionId, handleAutoApproveChange, setToolApprovalMode]
   );
@@ -194,6 +197,10 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
       {
         value: 'approve-all',
         label: t('common.sessionSettings.approveAll'),
+      },
+      {
+        value: 'intelligent',
+        label: t('common.sessionSettings.intelligent'),
       },
       {
         value: 'read_only',

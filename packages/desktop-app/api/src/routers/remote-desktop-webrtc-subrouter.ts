@@ -11,6 +11,7 @@ import { DesktopService } from '../services/core/desktop-automation-service.js';
 import {
   dispatchWebRtcInput,
   tryDispatchDirectDesktopWebRtcInput,
+  type WebRtcInputCoordinateSystem,
   type WebRtcInputMessage,
   type WebRtcInputTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-input-dispatch.js';
@@ -198,6 +199,11 @@ const toFiniteNumber = (value: unknown): number | null =>
 const toTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
+const parseCoordinateSystem = (value: unknown): WebRtcInputCoordinateSystem | undefined =>
+  value === 'viewport' || value === 'window' || value === 'display' || value === 'screen'
+    ? value
+    : undefined;
+
 const parseWebRtcInputTarget = (value: unknown): WebRtcInputTarget | null => {
   if (!value || typeof value !== 'object') {
     return null;
@@ -232,6 +238,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
   const record = body as Record<string, unknown>;
   const type = toTrimmedString(record.type);
   const target = parseWebRtcInputTarget(record.target);
+  const coordinateSystem = parseCoordinateSystem(record.coordinateSystem);
   if (!type || !target) {
     return null;
   }
@@ -241,7 +248,9 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
     case 'move': {
       const x = toFiniteNumber(record.x);
       const y = toFiniteNumber(record.y);
-      return x === null || y === null ? null : { type: 'move', target, x, y };
+      return x === null || y === null
+        ? null
+        : { type: 'move', target, x, y, ...(coordinateSystem ? { coordinateSystem } : {}) };
     }
     case 'click': {
       const x = toFiniteNumber(record.x);
@@ -257,6 +266,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
               record.clickType === 'right' || record.clickType === 'double'
                 ? record.clickType
                 : 'left',
+            ...(coordinateSystem ? { coordinateSystem } : {}),
           };
     }
     case 'drag': {
@@ -273,6 +283,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
             fromY,
             toX,
             toY,
+            ...(coordinateSystem ? { coordinateSystem } : {}),
           };
     }
     case 'scroll':
@@ -287,6 +298,7 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
           : {}),
         ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
         ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
+        ...(coordinateSystem ? { coordinateSystem } : {}),
       };
     case 'type':
       return typeof record.text === 'string'

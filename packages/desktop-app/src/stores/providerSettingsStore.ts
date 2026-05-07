@@ -213,7 +213,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     customEndpoints: [],
 
     // Default tool approval mode
-    toolApprovalMode: 'all',
+    toolApprovalMode: 'intelligent',
     developerModeEnabled: false,
     isDemoComputer: false,
     demoModeEnabled: false,
@@ -282,7 +282,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           // Custom endpoints
           customEndpoints: (settings as any).customEndpoints ?? [],
           // Tool approval mode
-          toolApprovalMode: (settings as any).toolApprovalMode ?? 'all',
+          toolApprovalMode: (settings as any).toolApprovalMode ?? 'intelligent',
           developerModeEnabled: (settings as any).developerModeEnabled === true,
           isDemoComputer: (settings as any).isDemoComputer === true,
           demoModeEnabled: (settings as any).demoModeEnabled === true,

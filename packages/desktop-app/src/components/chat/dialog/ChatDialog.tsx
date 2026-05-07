@@ -5,7 +5,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentSecurityConfig,
   LiveStream,
-  P1ChatInput,
   SessionConversation,
   SessionMessage,
 } from '@aglit-ai/types';
@@ -171,8 +170,6 @@ import { useToolTimelineEvents } from './useToolTimelineEvents';
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
-
-type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
 
@@ -881,8 +878,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
   const isStoppedSession = storeSessionEnded || storeSessionStopped;
   const wasManuallyStoppedSession = storeSessionStopped;
-  const storeSessionActiveStatus =
-    Boolean(storeActiveSession && storeActiveSession.status === 'active') && !storeSessionEnded;
 
   useEffect(() => {
     if (!stopLatchActive) {
@@ -2073,7 +2068,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     resolvedAgent: agent,
     storeSessionEnded,
     storeSessionStopped,
-    storeSessionActiveStatus,
     pendingToolApproval,
     sessionIdRef,
     initialSession,
@@ -2482,20 +2476,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       syntheticFillerTextRef,
       clearStopLatch,
     });
-  const isSessionActive = useSessionStreamingStore(state => state.isActive);
   const chatActiveSessionKey = sessionId ?? currentSession?.id ?? null;
   const chatActiveSessionEntry = useSessionStreamingStore(state =>
     chatActiveSessionKey ? state.activeSessions[chatActiveSessionKey] : undefined
   );
-  const chatActiveSessionIsActive = useMemo(
-    () => (chatActiveSessionKey ? isSessionActive(chatActiveSessionKey) : false),
-    [chatActiveSessionKey, isSessionActive]
-  );
   const isChatActive =
     stopLatchActive ||
     loading ||
-    (!awaitingUserMessage &&
-      (chatActiveSessionEntry?.status === 'active' || chatActiveSessionIsActive)) ||
+    (!awaitingUserMessage && chatActiveSessionEntry?.isStreaming === true) ||
     pendingToolApproval?.status === 'pending' ||
     chatActiveSessionEntry?.hasPendingApproval === true;
   const canSend = !loading && !queueing;
@@ -3788,28 +3776,44 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [sessionIdForStreams, playTTSAudioFromUrl]);
 
   const sessionForTimeline = useMemo(() => {
+    const isPlaceholderSession = (conversation: SessionConversation | null | undefined) =>
+      (conversation?.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
+        ?.__aglitPlaceholderSnapshot === true;
+    const chooseBetterSession = (
+      candidate: SessionConversation | null | undefined,
+      best: SessionConversation | null,
+      bestScore: number
+    ): { session: SessionConversation | null; score: number } => {
+      if (!candidate) {
+        return { session: best, score: bestScore };
+      }
+      const candidateScore =
+        (candidate.messages?.length ?? 0) + (candidate.toolExecutions?.length ?? 0);
+      if (candidateScore > bestScore) {
+        return { session: candidate, score: candidateScore };
+      }
+      if (
+        candidateScore === bestScore &&
+        best &&
+        isPlaceholderSession(best) &&
+        !isPlaceholderSession(candidate)
+      ) {
+        return { session: candidate, score: candidateScore };
+      }
+      return { session: best, score: bestScore };
+    };
     const currentMsgCount = currentSession?.messages?.length ?? 0;
-    const storeMsgCount = conversationFromStore?.messages?.length ?? 0;
-    const initialMsgCount = initialSession?.messages?.length ?? 0;
     const currentToolCount = currentSession?.toolExecutions?.length ?? 0;
-    const storeToolCount = conversationFromStore?.toolExecutions?.length ?? 0;
-    const initialToolCount = initialSession?.toolExecutions?.length ?? 0;
 
     let bestSession = currentSession ?? conversationFromStore ?? initialSession ?? null;
-    let bestScore =
-      bestSession === currentSession
-        ? currentMsgCount + currentToolCount
-        : bestSession === conversationFromStore
-          ? storeMsgCount + storeToolCount
-          : initialMsgCount + initialToolCount;
+    let bestScore = bestSession === currentSession ? currentMsgCount + currentToolCount : 0;
 
-    if (conversationFromStore && storeMsgCount + storeToolCount > bestScore) {
-      bestSession = conversationFromStore;
-      bestScore = storeMsgCount + storeToolCount;
-    }
-    if (initialSession && initialMsgCount + initialToolCount > bestScore) {
-      bestSession = initialSession;
-    }
+    ({ session: bestSession, score: bestScore } = chooseBetterSession(
+      conversationFromStore,
+      bestSession,
+      bestScore
+    ));
+    ({ session: bestSession } = chooseBetterSession(initialSession, bestSession, bestScore));
 
     return (
       bestSession ??
@@ -4097,20 +4101,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     voiceModeOverrideRef.current = { value: isVoiceMode, timestamp: Date.now() };
     lastPersistedVoiceModeRef.current = { sessionId: targetSessionId, voiceMode: isVoiceMode };
 
-    const setVoiceModeArgs: SetVoiceModeInput = {
-      action: 'set_voice_mode',
-      sessionId: targetSessionId,
-      agentId,
-      voiceMode: isVoiceMode,
-    };
-    void executeTool({
-      toolName: 'p1_chat',
-      args: setVoiceModeArgs,
-      agentId: 'root-agent',
-      x_aglit_ai_tool_reason: 'UI: Update voice mode',
-    }).catch((error: unknown) => {
-      console.warn('⚠️ [ChatDialog] Error persisting voice mode:', error);
-    });
+    void runtimeAPI
+      .updateVoiceMode(agentId, targetSessionId, isVoiceMode)
+      .catch((error: unknown) => {
+        console.warn('⚠️ [ChatDialog] Error persisting voice mode:', error);
+      });
   }, [isVoiceMode, agentId, currentSession?.id, sessionId]);
 
   useEffect(() => {
@@ -5207,6 +5202,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       <TextChatTimeline
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         agentId={agentId}
+        sessionProp={sessionForTimeline}
         agentOverride={agent ?? undefined}
         isRequestInFlight={loading}
         userMessageSentCounter={userMessageSentCounter}

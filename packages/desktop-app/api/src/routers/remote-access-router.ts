@@ -18,9 +18,17 @@ import { DesktopService } from '../services/core/desktop-automation-service.js';
 import { WindowRecordingService } from '../services/core/window/window-recording-service.js';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
+import { PausedToolService } from '../services/agent/paused-tool-service.js';
+import { ChatHistoryService } from '../services/chat/chat-history-service.js';
+import { updateSessionVoiceMode } from '../services/chat/chat-history-service.js';
 import { FileStorageManager } from '../services/core/file-storage-manager.js';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store.js';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository.js';
+import { RemoteSessionService } from '../services/remote/remote-session-service.js';
+import {
+  getManagedResourcesSnapshot,
+  resolveManagedWorkspacePrimaryAgentId,
+} from '../services/package/managed-aglit-pointer-service.js';
 import {
   handleCreatePublicRouteAuthSession,
   handleGetPublicRouteAuthState,
@@ -138,6 +146,263 @@ const tryResolve = <T>(token: string | symbol | (new (...args: never[]) => T)): 
   }
 };
 
+const getFirstQueryValue = (value: unknown): string | null => {
+  if (Array.isArray(value)) {
+    return getFirstQueryValue(value[0]);
+  }
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+};
+
+const getPositiveIntQueryValue = (
+  query: Request['query'],
+  key: string,
+  fallback?: number
+): number | undefined => {
+  const raw = getFirstQueryValue(query?.[key]);
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
+
+const getBooleanQueryValue = (query: Request['query'], key: string): boolean | undefined => {
+  const raw = getFirstQueryValue(query?.[key]);
+  if (!raw) {
+    return undefined;
+  }
+  if (raw === 'true') {
+    return true;
+  }
+  if (raw === 'false') {
+    return false;
+  }
+  return undefined;
+};
+
+const getRemoteWorkspaceIdFromRequest = (req: Request): string | null => {
+  const queryWorkspaceId = getFirstQueryValue(req.query?.workspaceId);
+  if (queryWorkspaceId) {
+    return queryWorkspaceId;
+  }
+  const aglitAccess = (req as Request & { aglitAccess?: { workspaceId?: unknown } }).aglitAccess;
+  return typeof aglitAccess?.workspaceId === 'string' && aglitAccess.workspaceId.trim().length > 0
+    ? aglitAccess.workspaceId.trim()
+    : null;
+};
+
+const serializeRemoteAgent = (agent: any) => ({
+  id: agent.id,
+  name: agent.name,
+  shortDescription: agent.shortDescription,
+  description: agent.description,
+  picture: agent.picture,
+  tags: agent.tags,
+  examplePhrases: agent.examplePhrases,
+  version: agent.version,
+  categories: agent.categories,
+  isDefault: agent.isDefault,
+  hidden: agent.hidden,
+  scenarios: agent.scenarios,
+});
+
+const decryptRemoteBodyIfNeeded = (req: Request, res: Response): boolean => {
+  const remoteReq = req as RemoteAccessRequest;
+  if (!remoteReq.encryptionKey) {
+    return true;
+  }
+  const remoteSessionService = container.resolve(RemoteSessionService);
+  if (!remoteSessionService.isEncryptedEnvelope(req.body)) {
+    return true;
+  }
+  try {
+    req.body = remoteSessionService.decryptPayloadWithKey(remoteReq.encryptionKey, req.body);
+    return true;
+  } catch {
+    res.status(400).json({
+      success: false,
+      error: 'Encrypted payload could not be decrypted.',
+    });
+    return false;
+  }
+};
+
+const getRequestBodyRecord = (req: Request): Record<string, unknown> => {
+  const body = req.body;
+  return body && typeof body === 'object' && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : {};
+};
+
+const normalizeRequestString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const handleToolApproval = async (
+  req: Request,
+  res: Response,
+  action: 'approve' | 'reject' | 'approve_all'
+) => {
+  if (!decryptRemoteBodyIfNeeded(req, res)) {
+    return;
+  }
+
+  const toolExecutionId = req.params.toolExecutionId?.trim();
+  if (action !== 'approve_all' && !toolExecutionId) {
+    return res.status(400).json({
+      success: false,
+      error: 'Tool execution ID is required',
+    });
+  }
+
+  const body = getRequestBodyRecord(req);
+  const targetSessionId =
+    normalizeRequestString(body.targetSessionId) ?? normalizeRequestString(body.sessionId);
+
+  try {
+    const pausedToolService = container.resolve(PausedToolService);
+    const agentManagementService = container.resolve(AgentManagementService);
+    await pausedToolService.ensureStorageLoaded();
+
+    const buildFallbackToolInfo = (entry: {
+      toolName: string;
+      arguments: Record<string, any>;
+      sessionId?: string;
+      presentation?: { resolvedToolId?: string | null } | null;
+    }) => {
+      const sessionId = entry.sessionId ?? targetSessionId;
+      if (!sessionId) {
+        throw new Error(`Missing sessionId for ${action} ${toolExecutionId ?? 'approval batch'}`);
+      }
+      return {
+        toolName: entry.presentation?.resolvedToolId || entry.toolName,
+        arguments: entry.arguments,
+        sessionId,
+      };
+    };
+
+    if (action === 'approve_all') {
+      if (!targetSessionId) {
+        return res.status(400).json({
+          success: false,
+          error: 'Session ID is required to approve all pending tools',
+        });
+      }
+
+      const approvedTools: string[] = [];
+      const errors: string[] = [];
+      const attemptedApprovalIds = new Set<string>();
+      const maxApproveAllPasses = 6;
+
+      for (let pass = 0; pass < maxApproveAllPasses; pass += 1) {
+        const pendingBatch = pausedToolService
+          .listPendingApprovalsForSession(targetSessionId)
+          .filter(entry => entry.status === 'pending' && !attemptedApprovalIds.has(entry.id));
+        if (pendingBatch.length === 0) {
+          break;
+        }
+        for (const approval of pendingBatch) {
+          attemptedApprovalIds.add(approval.id);
+          try {
+            await agentManagementService.approvePendingTool(
+              approval.agentId,
+              approval.id,
+              buildFallbackToolInfo(approval)
+            );
+            approvedTools.push(approval.presentation.displayName || approval.toolName);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (message.toLowerCase().includes('not found')) {
+              continue;
+            }
+            errors.push(`${approval.presentation.displayName || approval.toolName}: ${message}`);
+          }
+        }
+      }
+
+      const remainingPendingCount =
+        pausedToolService.listPendingApprovalsForSession(targetSessionId).length;
+      return res.json({
+        success: true,
+        result: {
+          action: 'approve_all',
+          success: errors.length === 0,
+          approvedCount: approvedTools.length,
+          remainingPendingCount,
+          approvedTools,
+          ...(errors.length > 0 ? { errors } : {}),
+        },
+      });
+    }
+
+    const approvalId = String(toolExecutionId);
+    let pendingEntry = pausedToolService.getPendingApproval(approvalId) ?? null;
+    if (!pendingEntry) {
+      pendingEntry =
+        (await pausedToolService.rehydratePendingApproval(approvalId, {
+          ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+        })) ?? null;
+    }
+
+    if (!pendingEntry) {
+      return res.json({
+        success: true,
+        result: {
+          action,
+          success: true,
+          alreadyResolved: true,
+          toolExecutionId: approvalId,
+          message: `Tool execution ID "${approvalId}" is already resolved; no pending approval remains.`,
+        },
+      });
+    }
+
+    if (action === 'approve') {
+      await agentManagementService.approvePendingTool(
+        pendingEntry.agentId,
+        pendingEntry.id,
+        buildFallbackToolInfo(pendingEntry),
+        normalizeRequestString(body.manualActionId)
+      );
+      return res.json({
+        success: true,
+        result: {
+          action: 'approve',
+          success: true,
+          toolExecutionId: pendingEntry.id,
+          toolName: pendingEntry.presentation.displayName || pendingEntry.toolName,
+          message: `Approved tool: ${pendingEntry.presentation.displayName || pendingEntry.toolName}`,
+        },
+      });
+    }
+
+    await agentManagementService.rejectPendingTool(
+      pendingEntry.agentId,
+      pendingEntry.id,
+      typeof body.reason === 'string' ? body.reason : undefined,
+      {
+        fallbackToolInfo: buildFallbackToolInfo(pendingEntry),
+      }
+    );
+    return res.json({
+      success: true,
+      result: {
+        action: 'reject',
+        success: true,
+        toolExecutionId: pendingEntry.id,
+        toolName: pendingEntry.presentation.displayName || pendingEntry.toolName,
+        ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+      },
+    });
+  } catch (error) {
+    console.error(`❌ [RemoteAccessRouter] Tool ${action} error:`, error);
+    return res.status(500).json({
+      success: false,
+      error: 'Tool Execution Error',
+      message: error instanceof Error ? error.message : `Failed to ${action} tool`,
+    });
+  }
+};
+
 const lazyMount = (factory: () => Router) => {
   let router: Router | null = null;
   return (req: Request, res: Response, next: NextFunction) => {
@@ -161,8 +426,134 @@ const createSurfaceApiRouter = (): Router => {
   });
   router.use(remoteAccessSecurity);
   router.use(requireTwoFactorSession);
+  router.get('/chats/active', async (req, res) => {
+    const targetUrl = `${getMainServerUrl()}${req.url}`;
+    const upstream = await fetch(targetUrl, {
+      method: 'GET',
+      headers: buildProxyHeaders(req),
+    });
+    await forwardProxyResponse(upstream, res);
+  });
+  router.post('/chats/:agentId/:sessionId/voice-mode', async (req, res) => {
+    if (!decryptRemoteBodyIfNeeded(req, res)) {
+      return;
+    }
+    const agentId = req.params.agentId?.trim();
+    const sessionId = req.params.sessionId?.trim();
+    const voiceMode = (req.body as { voiceMode?: unknown } | undefined)?.voiceMode;
+    if (!agentId || !sessionId || typeof voiceMode !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        error: 'agentId, sessionId, and boolean voiceMode are required',
+      });
+    }
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+    await updateSessionVoiceMode(sessionPath, voiceMode);
+    return res.json({ success: true, voiceMode });
+  });
+  router.get('/agents', async (req, res) => {
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const workspaceId = getRemoteWorkspaceIdFromRequest(req);
+    const agents = await (async () => {
+      if (!workspaceId) {
+        return container.resolve(AgentManagementService).getAllAgents(true);
+      }
+      const snapshot = await getManagedResourcesSnapshot(storageManager);
+      const scopedAgents = snapshot.agents
+        .filter(entry => entry.source.workspaceId === workspaceId)
+        .map(entry => entry.agent);
+      if (scopedAgents.length === 0) {
+        return [];
+      }
+      const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
+        storageManager,
+        workspaceId
+      );
+      if (!primaryAgentId) {
+        return scopedAgents;
+      }
+      return [...scopedAgents].sort((a, b) => {
+        if (a.id === primaryAgentId) return -1;
+        if (b.id === primaryAgentId) return 1;
+        return 0;
+      });
+    })();
+    res.json({
+      success: true,
+      agents: agents.map(serializeRemoteAgent),
+      totalCount: agents.length,
+    });
+  });
+  router.get('/agents/:agentId', async (req, res) => {
+    const agentId = req.params.agentId?.trim();
+    if (!agentId) {
+      return res.status(400).json({ success: false, error: 'agentId is required' });
+    }
+    const agent = await container
+      .resolve(AgentManagementService)
+      .getAgent(agentId, { skipProviderHydration: true });
+    if (!agent) {
+      return res.status(404).json({ success: false, error: 'Agent not found' });
+    }
+    return res.json({ success: true, agent: serializeRemoteAgent(agent) });
+  });
+  router.get('/chats', async (req, res) => {
+    const agentId = getFirstQueryValue(req.query.agentId) ?? undefined;
+    const result = await container.resolve(ChatHistoryService).getRecentConversations({
+      ...(agentId ? { agentId } : {}),
+      limit: getPositiveIntQueryValue(req.query, 'limit', 20),
+      offset: getPositiveIntQueryValue(req.query, 'offset', 0),
+      sortBy: 'lastActivity',
+      sortOrder: 'desc',
+      includeMessages: false,
+      includeToolExecutions: false,
+    });
+    return res.json({
+      success: true,
+      conversations: result.conversations,
+      totalCount: result.totalCount,
+      lastScanTime: result.lastScanTime,
+      hasMore: result.hasMore,
+    });
+  });
+  router.get('/chats/:sessionId', async (req, res) => {
+    const sessionId = req.params.sessionId?.trim();
+    const agentId = getFirstQueryValue(req.query.agentId);
+    if (!sessionId || !agentId) {
+      return res.status(400).json({
+        success: false,
+        error: 'sessionId and agentId are required',
+      });
+    }
+
+    const conversation = await container
+      .resolve(ChatHistoryService)
+      .getConversationById(sessionId, agentId, {
+        includeMessages: getBooleanQueryValue(req.query, 'includeMessages') ?? true,
+        includeToolExecutions: getBooleanQueryValue(req.query, 'includeToolExecutions') ?? true,
+        includeFullToolData: getBooleanQueryValue(req.query, 'includeFullToolData') ?? true,
+        messageLimit: getPositiveIntQueryValue(req.query, 'messageLimit'),
+        messageOffset: getPositiveIntQueryValue(req.query, 'messageOffset'),
+        toolExecutionLimit: getPositiveIntQueryValue(req.query, 'toolExecutionLimit'),
+        toolExecutionOffset: getPositiveIntQueryValue(req.query, 'toolExecutionOffset'),
+      });
+    if (!conversation) {
+      return res.status(404).json({ success: false, error: 'Conversation not found' });
+    }
+    return res.json({ success: true, conversation });
+  });
   router.post('/agents/:agentId/tools/execute', async (req, res) => {
     return container.resolve(AgentManagementService).executeAgentTool(req, res);
+  });
+  router.post('/tools/approval/:toolExecutionId/approve', async (req, res) => {
+    return handleToolApproval(req, res, 'approve');
+  });
+  router.post('/tools/approval/:toolExecutionId/reject', async (req, res) => {
+    return handleToolApproval(req, res, 'reject');
+  });
+  router.post('/tools/approval/approve-all', async (req, res) => {
+    return handleToolApproval(req, res, 'approve_all');
   });
   router.use(
     '/system/package-resources',

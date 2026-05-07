@@ -7,7 +7,7 @@
  * - update: Update an existing agent
  * - delete: Delete an agent
  * - clone: Clone an agent
- * - import: Import from agent store
+ * - import: Import from an explicit archive URL
  * - get: Get a single agent by ID
  * - list: List all agents
  * - test: Test an agent configuration
@@ -162,11 +162,11 @@ export class AgentTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Unified agent management tool. Actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, get_memories, view_other_agent_memories.';
+    return 'Unified agent management tool. Actions: create, update, delete, clone, import, get, list, test, list_versions, get_version, compare_versions, create_api_key, get_memories, view_other_agent_memories.';
   }
 
   get shortDescription(): string {
-    return 'Manage agents (CRUD, test, publish, versions, API keys)';
+    return 'Manage agents (CRUD, import, test, versions, API keys)';
   }
 
   get categories(): string[] {
@@ -195,7 +195,7 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, get_memories, view_other_agent_memories, update_memories, clear_memories, get_skills, update_skills, clear_skills'
+        'action is required. Valid actions: create, update, delete, clone, import, get, list, test, list_versions, get_version, compare_versions, create_api_key, get_memories, view_other_agent_memories, update_memories, clear_memories, get_skills, update_skills, clear_skills'
       );
     }
 
@@ -220,11 +220,11 @@ export class AgentTool extends BaseAgentBuilderTool {
           return await this.listAgents(args);
         case 'test':
           return await this.testAgent(args, context);
-        // Store actions (consolidated from p1_system_agent_store)
         case 'publish':
-          return await this.publishAgent(args, context);
         case 'unpublish':
-          return await this.unpublishAgent(args);
+          return this.createErrorResult(
+            'Agent archive store publishing has been sunset. Use public chat publishing for remote chat access.'
+          );
         // Version actions (consolidated from p1_system_agent_version)
         case 'list_versions':
           return await this.listVersions(args);
@@ -1108,83 +1108,6 @@ export class AgentTool extends BaseAgentBuilderTool {
       } catch (error) {
         console.warn('[AgentTool] Failed to emit stream update:', error);
       }
-    }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // PUBLISH (consolidated from p1_system_agent_store)
-  // ─────────────────────────────────────────────────────────────
-
-  private async publishAgent(
-    args: AgentToolInput,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const agentId = args.agentId || context?.agentId;
-    if (!agentId) {
-      return this.createErrorResult(
-        'Agent ID is required. Provide agentId parameter or call from an agent context.'
-      );
-    }
-
-    try {
-      this.logExecution('Publishing local agent', { agentId });
-
-      const agentSyncService = container.resolve<AgentSyncService>(AgentSyncService);
-      const result = await agentSyncService.uploadAgent(agentId);
-
-      return this.createSuccessResult(
-        {
-          agentId: result.localAgentId,
-          publicAgentId: result.publicAgentId,
-          shareUrl: result.shareUrl,
-          pageUrl: result.pageUrl,
-          status: 'published',
-        },
-        'system',
-        `Agent published successfully!\n\nShare URL: ${result.shareUrl}\n\nOthers can use this URL to import the agent into their installation.`
-      );
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logExecution('Failed to publish local agent', { agentId, error: errorMessage });
-      return this.createErrorResult(`Failed to publish local agent: ${errorMessage}`);
-    }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // UNPUBLISH (consolidated from p1_system_agent_store)
-  // ─────────────────────────────────────────────────────────────
-
-  private async unpublishAgent(args: AgentToolInput): Promise<CallToolResult> {
-    const { publicAgentId, agentId } = args;
-    if (!publicAgentId) {
-      return this.createErrorResult(
-        'publicAgentId is required. This is the ID returned when the agent was published.'
-      );
-    }
-
-    try {
-      this.logExecution('Unpublishing local agent', { agentId, publicAgentId });
-
-      const agentSyncService = container.resolve<AgentSyncService>(AgentSyncService);
-      await agentSyncService.deletePublishedAgent(publicAgentId);
-
-      return this.createSuccessResult(
-        {
-          agentId: agentId || publicAgentId,
-          publicAgentId,
-          status: 'unpublished',
-        },
-        'system',
-        `Agent unpublished successfully. The share URL is no longer active.`
-      );
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logExecution('Failed to unpublish local agent', {
-        agentId,
-        publicAgentId,
-        error: errorMessage,
-      });
-      return this.createErrorResult(`Failed to unpublish local agent: ${errorMessage}`);
     }
   }
 

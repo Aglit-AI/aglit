@@ -37,14 +37,6 @@ const normalizeExecutionAgentId = (value: string | null | undefined): string | n
   if (!trimmed) {
     return null;
   }
-  if (trimmed === 'root-agent') {
-    return trimmed;
-  }
-  const scopedMatch = /^ws_[a-z0-9_]+-(.+)$/i.exec(trimmed);
-  if (scopedMatch?.[1]) {
-    const normalized = scopedMatch[1].trim();
-    return normalized || null;
-  }
   return trimmed;
 };
 
@@ -206,7 +198,7 @@ export async function executeTool<
   const {
     toolName,
     args,
-    agentId: _providedAgentId, // Intentionally ignored in remote mode for security
+    agentId: providedAgentId,
     userHidden = true,
     sessionId,
     x_aglit_ai_tool_reason,
@@ -217,9 +209,6 @@ export async function executeTool<
     profiles,
   } = options;
 
-  // In remote chat modes (public/user/workspace), we MUST use the server-resolved agent ID from window.__AGENT_ID__
-  // This is set by the server based on subdomain resolution and CANNOT be overridden by client code
-  // to prevent agent injection attacks
   const isRemoteChatMode =
     typeof window !== 'undefined' &&
     (() => {
@@ -229,9 +218,7 @@ export async function executeTool<
         typeof (window as any).__REMOTE_CHAT_BASE_PATH__ === 'string';
       return runtime.enabled || hasRemoteBaseHint;
     })();
-  // In remote chat, use the current session/workspace agent when provided so
-  // session-scoped tool execution and stream state stay aligned with the chat.
-  const agentId = normalizeExecutionAgentId(_providedAgentId) || 'root-agent';
+  const agentId = normalizeExecutionAgentId(providedAgentId) ?? 'root-agent';
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 

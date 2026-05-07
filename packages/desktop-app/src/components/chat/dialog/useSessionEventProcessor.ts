@@ -37,7 +37,6 @@ export type UseSessionEventProcessorParams = {
   resolvedAgent: { id: string } | null;
   storeSessionEnded: boolean;
   storeSessionStopped: boolean;
-  storeSessionActiveStatus: boolean;
   pendingToolApproval: SessionPausedAction | null;
   sessionIdRef: { current: string | null };
   initialSession: SessionConversation | null;

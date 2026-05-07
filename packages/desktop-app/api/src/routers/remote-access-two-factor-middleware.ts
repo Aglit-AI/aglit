@@ -389,6 +389,11 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         return next();
       }
 
+      // Cookie-authenticated safe reads should not require per-request signing.
+      if (isSafeMethod) {
+        return next();
+      }
+
       if (isUnsignedSessionAssetSafeRequest(req, isSafeMethod)) {
         return next();
       }

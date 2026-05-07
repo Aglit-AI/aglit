@@ -9,17 +9,15 @@ import { AlertTriangle } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import {
-  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteWorkspaceIdFromLocation,
   getScopedPackageResourceUrl,
-  resolveRemoteRuntimeApiBaseUrl,
   resolveWorkspaceBrandingUrl,
   setRemoteUserEmail,
 } from '../config/api';
-import { getRemoteRuntime } from '../config/remote-runtime';
+import { getVanityBrandingForHostname } from '../config/vanityBranding';
 import {
   getPersistedWorkspaceAccess,
   useWorkspaceAccessStore,
@@ -37,8 +35,11 @@ interface CompanyEmailLoginDialogProps {
   contextPanel?: ReactNode;
 }
 
-const resolveRemoteRuntimeBaseUrl = (remoteRuntimeApiBasePath: string): string => {
-  return resolveRemoteRuntimeApiBaseUrl(remoteRuntimeApiBasePath);
+const resolveRemoteRuntimeRequestBaseUrl = (): string => {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+  return window.location.origin;
 };
 
 interface WorkspaceAccessPayload {
@@ -52,7 +53,6 @@ interface WorkspaceAccessPayload {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
-  documentIconUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
   primaryAssistantAgentId?: string;
@@ -75,6 +75,21 @@ export interface CompanyEmailLoginSuccessPayload {
   }>;
   aglitAccess?: WorkspaceAccessPayload | null;
 }
+
+const isEmailAllowedByPattern = (email: string, pattern: string): boolean => {
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedPattern = pattern.trim().toLowerCase();
+  if (!normalizedEmail || !normalizedPattern) {
+    return false;
+  }
+  if (normalizedPattern === '*') {
+    return true;
+  }
+  if (normalizedPattern.startsWith('*@')) {
+    return normalizedEmail.endsWith(normalizedPattern.slice(1));
+  }
+  return normalizedEmail === normalizedPattern;
+};
 
 export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   isOpen,
@@ -101,22 +116,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       ...payload,
     });
   }, []);
-
-  const isWorkspaceSurface = useMemo(() => {
-    const runtime = getRemoteRuntime();
-    return Boolean(runtime.workspaceId);
-  }, []);
-
-  const remoteRuntimeApiBasePath = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
-    }
-    const injected = (window as any).__REMOTE_RUNTIME_API_BASE_PATH__;
-    if (typeof injected === 'string' && injected.trim().length > 0) {
-      return injected.replace(/\/$/, '');
-    }
-    return REMOTE_WORKSPACE_RUNTIME_API_PREFIX;
-  }, [isWorkspaceSurface]);
 
   const remoteContext = useMemo<'remote'>(() => 'remote', []);
 
@@ -158,34 +157,63 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         : null;
     return activeAccess ?? fallbackAccess ?? persistedWorkspaceAccess;
   }, [activeWorkspaceAccess, bootstrappedWorkspaceAccess, persistedWorkspaceAccess, workspaceId]);
+  const vanityBrandingHint = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    return getVanityBrandingForHostname(window.location.hostname);
+  }, []);
+  const resolvedCompanyName = useMemo(() => {
+    if (typeof vanityBrandingHint?.companyName === 'string' && vanityBrandingHint.companyName) {
+      return vanityBrandingHint.companyName;
+    }
+    const accessCompanyName =
+      typeof workspaceAccessHint?.companyName === 'string'
+        ? workspaceAccessHint.companyName.trim()
+        : typeof workspaceAccessHint?.displayName === 'string'
+          ? workspaceAccessHint.displayName.trim()
+          : '';
+    if (accessCompanyName) {
+      return accessCompanyName;
+    }
+    return '';
+  }, [vanityBrandingHint, workspaceAccessHint]);
+  const resolvedAllowedEmailPatterns = useMemo(() => {
+    if (
+      Array.isArray(vanityBrandingHint?.remoteAccessAllowedEmailPatterns) &&
+      vanityBrandingHint.remoteAccessAllowedEmailPatterns.length > 0
+    ) {
+      return vanityBrandingHint.remoteAccessAllowedEmailPatterns;
+    }
+    if (Array.isArray(workspaceAccessHint?.remoteAccessAllowedEmailPatterns)) {
+      const patterns = workspaceAccessHint.remoteAccessAllowedEmailPatterns.filter(
+        (pattern): pattern is string => typeof pattern === 'string' && pattern.trim().length > 0
+      );
+      if (patterns.length > 0) {
+        return patterns;
+      }
+    }
+    return [];
+  }, [vanityBrandingHint, workspaceAccessHint]);
   const isWorkspaceScopedLink = useMemo(() => Boolean(workspaceId), [workspaceId]);
   const companyScopedEmailDomainHint = useMemo(() => {
-    const allowedPatterns = Array.isArray(workspaceAccessHint?.remoteAccessAllowedEmailPatterns)
-      ? workspaceAccessHint.remoteAccessAllowedEmailPatterns
-      : [];
-    const explicitDomainPattern = allowedPatterns
+    const explicitDomainPattern = resolvedAllowedEmailPatterns
       .map(pattern => (typeof pattern === 'string' ? pattern.trim().toLowerCase() : ''))
       .find(pattern => /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i.test(pattern));
     if (explicitDomainPattern) {
       return explicitDomainPattern.slice(2);
     }
     return null;
-  }, [workspaceAccessHint]);
+  }, [resolvedAllowedEmailPatterns]);
   const companyScopedEmailLabel = useMemo(() => {
-    const companyName =
-      typeof workspaceAccessHint?.companyName === 'string'
-        ? workspaceAccessHint.companyName.trim()
-        : typeof workspaceAccessHint?.displayName === 'string'
-          ? workspaceAccessHint.displayName.trim()
-          : '';
     if (!companyScopedEmailDomainHint) {
-      return companyName || null;
+      return resolvedCompanyName || null;
     }
-    if (companyName) {
-      return `${companyName} (@${companyScopedEmailDomainHint})`;
+    if (resolvedCompanyName) {
+      return `${resolvedCompanyName} (@${companyScopedEmailDomainHint})`;
     }
     return `@${companyScopedEmailDomainHint}`;
-  }, [companyScopedEmailDomainHint, workspaceAccessHint]);
+  }, [companyScopedEmailDomainHint, resolvedCompanyName]);
   const emailPromptText = useMemo(() => {
     if (isWorkspaceScopedLink && companyScopedEmailDomainHint) {
       if (companyScopedEmailLabel) {
@@ -206,6 +234,13 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
   const validateCompanyScopedEmail = useCallback(
     (rawEmail: string): string | null => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
+      if (
+        resolvedAllowedEmailPatterns.some(pattern =>
+          isEmailAllowedByPattern(normalizedEmail, pattern)
+        )
+      ) {
+        return null;
+      }
       if (!companyScopedEmailDomainHint) {
         return null;
       }
@@ -215,17 +250,17 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       }
       return `Use your @${companyScopedEmailDomainHint} email to access this workspace.`;
     },
-    [companyScopedEmailDomainHint]
+    [companyScopedEmailDomainHint, resolvedAllowedEmailPatterns]
   );
   const companyLogoSrc = useMemo(() => {
     const raw =
-      (typeof workspaceAccessHint?.companyLogoUrl === 'string' &&
-      workspaceAccessHint.companyLogoUrl.trim().length > 0
-        ? workspaceAccessHint.companyLogoUrl
-        : typeof workspaceAccessHint?.documentIconUrl === 'string' &&
-            workspaceAccessHint.documentIconUrl.trim().length > 0
-          ? workspaceAccessHint.documentIconUrl
-          : null) ?? null;
+      typeof vanityBrandingHint?.companyLogoUrl === 'string' &&
+      vanityBrandingHint.companyLogoUrl.trim().length > 0
+        ? vanityBrandingHint.companyLogoUrl
+        : typeof workspaceAccessHint?.companyLogoUrl === 'string' &&
+            workspaceAccessHint.companyLogoUrl.trim().length > 0
+          ? workspaceAccessHint.companyLogoUrl
+          : null;
     const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
     const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
     if (typeof raw !== 'string' || raw.trim().length === 0) {
@@ -270,7 +305,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       );
     }
     return trimmedRaw;
-  }, [deviceId, workspaceAccessHint, workspaceId]);
+  }, [deviceId, vanityBrandingHint, workspaceAccessHint, workspaceId]);
   const requestEmailCode = useCallback(
     async (rawEmail: string) => {
       const normalizedEmail = rawEmail.trim().toLowerCase();
@@ -286,7 +321,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
       setRequestingCode(true);
       setError(null);
       try {
-        const resolvedBaseUrl = resolveRemoteRuntimeBaseUrl(remoteRuntimeApiBasePath);
+        const resolvedBaseUrl = resolveRemoteRuntimeRequestBaseUrl();
         const response = await requestRuntimeApi({
           baseUrl: resolvedBaseUrl,
           endpoint: RuntimeApiEndpoint.AUTHENTICATE,
@@ -325,7 +360,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         setRequestingCode(false);
       }
     },
-    [deviceId, remoteContext, remoteRuntimeApiBasePath, validateCompanyScopedEmail, workspaceId]
+    [deviceId, remoteContext, validateCompanyScopedEmail, workspaceId]
   );
 
   const verifyEmailCode = useCallback(async () => {
@@ -369,7 +404,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         return;
       }
 
-      const resolvedBaseUrl = resolveRemoteRuntimeBaseUrl(remoteRuntimeApiBasePath);
+      const resolvedBaseUrl = resolveRemoteRuntimeRequestBaseUrl();
       const clientInstanceId = getRemoteSessionClientId();
       const existingRemoteSessionToken = getRemoteSessionToken();
       const headers: Record<string, string> = {
@@ -379,10 +414,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         headers['X-Aglit-Client-Instance'] = clientInstanceId;
       }
       if (deviceId) {
-        headers['X-Aglit-Device-Label'] =
-          workspaceAccessHint?.companyName ||
-          workspaceAccessHint?.displayName ||
-          `remote-device:${deviceId}`;
+        headers['X-Aglit-Device-Label'] = resolvedCompanyName || `remote-device:${deviceId}`;
       }
       if (existingRemoteSessionToken) {
         headers['X-Aglit-Remote-Session'] = existingRemoteSessionToken;
@@ -425,7 +457,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         return;
       }
 
-      if (signingKeyPair && payload?.signingKeyRegistered === true) {
+      if (signingKeyPair) {
         try {
           await storeKeyPair(
             normalizedEmail,
@@ -438,30 +470,28 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
         }
       }
 
-      if (payload?.encryptionKeyRegistered === true) {
-        const serverPublicKey =
-          typeof payload?.serverEncryptionPublicKey === 'string'
-            ? payload.serverEncryptionPublicKey
-            : null;
-        if (!serverPublicKey) {
-          setError('Server did not provide encryption key material.');
-          return;
-        }
-        try {
-          await storeEncryptionKeyPair(
-            normalizedEmail,
-            encryptionKeyPair.privateKey,
-            encryptionKeyPair.publicKeyBase64,
-            { serverPublicKeyBase64: serverPublicKey }
-          );
-        } catch (storeError) {
-          setError(
-            storeError instanceof Error
-              ? storeError.message
-              : 'Unable to store encryption keys for this session.'
-          );
-          return;
-        }
+      const serverPublicKey =
+        typeof payload?.serverEncryptionPublicKey === 'string'
+          ? payload.serverEncryptionPublicKey
+          : null;
+      if (!serverPublicKey) {
+        setError('Server did not provide encryption key material.');
+        return;
+      }
+      try {
+        await storeEncryptionKeyPair(
+          normalizedEmail,
+          encryptionKeyPair.privateKey,
+          encryptionKeyPair.publicKeyBase64,
+          { serverPublicKeyBase64: serverPublicKey }
+        );
+      } catch (storeError) {
+        setError(
+          storeError instanceof Error
+            ? storeError.message
+            : 'Unable to store encryption keys for this session.'
+        );
+        return;
       }
 
       await applyRemoteSessionBootstrapPayload(payload, {
@@ -481,7 +511,6 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           organizationName: aglitAccess.organizationName,
           teamName: aglitAccess.teamName,
           companyLogoUrl: aglitAccess.companyLogoUrl,
-          documentIconUrl: aglitAccess.documentIconUrl,
           remoteAccessAllowedEmailPatterns: aglitAccess.remoteAccessAllowedEmailPatterns,
           websiteBranding: aglitAccess.websiteBranding,
           primaryAssistantAgentId: aglitAccess.primaryAssistantAgentId,
@@ -517,12 +546,12 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
     email,
     onSuccess,
     remoteContext,
-    remoteRuntimeApiBasePath,
     validateCompanyScopedEmail,
     verificationCode,
     deviceId,
     workspaceId,
     workspaceAccessHint,
+    resolvedCompanyName,
   ]);
 
   useEffect(() => {
@@ -564,11 +593,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
               <span className="inline-flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded-xl border border-slate-700/70 shadow-[0_8px_24px_rgba(15,23,42,0.35)]">
                 <img
                   src={companyLogoSrc}
-                  alt={
-                    workspaceAccessHint?.companyName ||
-                    workspaceAccessHint?.displayName ||
-                    'Company logo'
-                  }
+                  alt={resolvedCompanyName || 'Company logo'}
                   className="h-full w-full object-cover"
                 />
               </span>

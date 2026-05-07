@@ -12,6 +12,7 @@ import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
+import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
@@ -470,7 +471,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   usePerformanceMonitor('DashboardPage');
   useWhyDidYouUpdate('DashboardPage', { onNavigateToAgents });
   const toast = useToast();
-  useActiveSessionsStream(true);
+  useActiveSessionsStream(!isRemoteScopedLocation());
 
   const agentBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
@@ -969,100 +970,96 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     };
   }, [agents.length, isScopedRemoteWorkspace, scopedAgents]);
 
-  const featuredAgents = useMemo(
-    () => {
-      const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
-        selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID
-      );
+  const featuredAgents = useMemo(() => {
+    const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
+      selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID
+    );
 
-      const orderedWorkspaceAgents: WorkspaceDashboardAgent[] =
-        selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
-          ? (() => {
-              const resourceAgents = workspaceReferenceResources.agents.map(resource => {
-                const normalizedResourceId = normalizePrimaryAssistantAgentId(resource.id);
-                const isPrimaryAssistant =
-                  normalizedPrimaryAssistantId &&
-                  normalizedResourceId &&
-                  normalizedPrimaryAssistantId === normalizedResourceId;
-                const description =
-                  (isPrimaryAssistant
-                    ? selectedWorkspace.primaryAssistantShortDescription?.trim()
-                    : null) || resource.description;
-                return {
-                  id: resource.id,
-                  name:
-                    (isPrimaryAssistant ? selectedWorkspace.primaryAssistantName?.trim() : null) ||
-                    resource.name,
-                  ...(description ? { shortDescription: description, description } : {}),
-                } satisfies WorkspaceDashboardAgent;
-              });
-              const primaryAgent = resourceAgents.find(agent => {
-                const normalizedAgentId = normalizePrimaryAssistantAgentId(agent.id);
-                return Boolean(
-                  normalizedPrimaryAssistantId &&
-                    normalizedAgentId &&
-                    normalizedPrimaryAssistantId === normalizedAgentId
-                );
-              });
-              return primaryAgent
-                ? [primaryAgent, ...resourceAgents.filter(agent => agent.id !== primaryAgent.id)]
-                : resourceAgents;
-            })()
-          : (() => {
-              const sortedAgents = [...scopedAgents].sort((left, right) => {
-                const leftIsPrimary =
-                  normalizePrimaryAssistantAgentId(left.id) === normalizedPrimaryAssistantId;
-                const rightIsPrimary =
-                  normalizePrimaryAssistantAgentId(right.id) === normalizedPrimaryAssistantId;
-                if (leftIsPrimary !== rightIsPrimary) {
-                  return leftIsPrimary ? -1 : 1;
-                }
-                return (left.name || left.id).localeCompare(right.name || right.id);
-              });
-              if (
+    const orderedWorkspaceAgents: WorkspaceDashboardAgent[] =
+      selectedWorkspace.kind === 'reference' && workspaceReferenceResources.agents.length > 0
+        ? (() => {
+            const resourceAgents = workspaceReferenceResources.agents.map(resource => {
+              const normalizedResourceId = normalizePrimaryAssistantAgentId(resource.id);
+              const isPrimaryAssistant =
                 normalizedPrimaryAssistantId &&
-                !sortedAgents.some(
+                normalizedResourceId &&
+                normalizedPrimaryAssistantId === normalizedResourceId;
+              const description =
+                (isPrimaryAssistant
+                  ? selectedWorkspace.primaryAssistantShortDescription?.trim()
+                  : null) || resource.description;
+              return {
+                id: resource.id,
+                name:
+                  (isPrimaryAssistant ? selectedWorkspace.primaryAssistantName?.trim() : null) ||
+                  resource.name,
+                ...(description ? { shortDescription: description, description } : {}),
+              } satisfies WorkspaceDashboardAgent;
+            });
+            const primaryAgent = resourceAgents.find(agent => {
+              const normalizedAgentId = normalizePrimaryAssistantAgentId(agent.id);
+              return Boolean(
+                normalizedPrimaryAssistantId &&
+                normalizedAgentId &&
+                normalizedPrimaryAssistantId === normalizedAgentId
+              );
+            });
+            return primaryAgent
+              ? [primaryAgent, ...resourceAgents.filter(agent => agent.id !== primaryAgent.id)]
+              : resourceAgents;
+          })()
+        : (() => {
+            const sortedAgents = [...scopedAgents].sort((left, right) => {
+              const leftIsPrimary =
+                normalizePrimaryAssistantAgentId(left.id) === normalizedPrimaryAssistantId;
+              const rightIsPrimary =
+                normalizePrimaryAssistantAgentId(right.id) === normalizedPrimaryAssistantId;
+              if (leftIsPrimary !== rightIsPrimary) {
+                return leftIsPrimary ? -1 : 1;
+              }
+              return (left.name || left.id).localeCompare(right.name || right.id);
+            });
+            if (
+              normalizedPrimaryAssistantId &&
+              !sortedAgents.some(
+                agent => normalizePrimaryAssistantAgentId(agent.id) === normalizedPrimaryAssistantId
+              )
+            ) {
+              const globalPrimaryAgent =
+                agents.find(
                   agent =>
                     normalizePrimaryAssistantAgentId(agent.id) === normalizedPrimaryAssistantId
-                )
-              ) {
-                const globalPrimaryAgent =
-                  agents.find(
-                    agent =>
-                      normalizePrimaryAssistantAgentId(agent.id) === normalizedPrimaryAssistantId
-                  ) || null;
-                if (globalPrimaryAgent) {
-                  return [globalPrimaryAgent, ...sortedAgents];
-                }
+                ) || null;
+              if (globalPrimaryAgent) {
+                return [globalPrimaryAgent, ...sortedAgents];
               }
-              return sortedAgents;
-            })();
+            }
+            return sortedAgents;
+          })();
 
-      const seen = new Set<string>();
-      return orderedWorkspaceAgents.filter(agent => {
-        if (!agent?.id || seen.has(agent.id)) {
-          return false;
-        }
-        seen.add(agent.id);
-        return (
-          agent.id === AGLIT_ASSISTANT_ID ||
-          !agent?.categories?.includes('System') ||
-          Boolean(resolveManagedAgentSource(agent, { referencesBySlug }))
-        );
-      });
-    },
-    [
-      AGLIT_ASSISTANT_ID,
-      agents,
-      referencesBySlug,
-      scopedAgents,
-      selectedWorkspace.kind,
-      selectedWorkspace.primaryAssistantAgentId,
-      selectedWorkspace.primaryAssistantName,
-      selectedWorkspace.primaryAssistantShortDescription,
-      workspaceReferenceResources.agents,
-    ]
-  );
+    const seen = new Set<string>();
+    return orderedWorkspaceAgents.filter(agent => {
+      if (!agent?.id || seen.has(agent.id)) {
+        return false;
+      }
+      seen.add(agent.id);
+      return (
+        agent.id === AGLIT_ASSISTANT_ID ||
+        !agent?.categories?.includes('System') ||
+        Boolean(resolveManagedAgentSource(agent, { referencesBySlug }))
+      );
+    });
+  }, [
+    AGLIT_ASSISTANT_ID,
+    agents,
+    referencesBySlug,
+    scopedAgents,
+    selectedWorkspace.kind,
+    selectedWorkspace.primaryAssistantAgentId,
+    selectedWorkspace.primaryAssistantName,
+    selectedWorkspace.primaryAssistantShortDescription,
+    workspaceReferenceResources.agents,
+  ]);
   const homeTasks = useMemo(() => {
     const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
     return [...scopedTasks].sort((a, b) => {
@@ -1414,9 +1411,12 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
           ? options.title.trim()
           : targetAgentId;
       const shouldForceInApp = options?.forceInApp === true;
+      const shouldUseRemoteRoute =
+        isScopedRemoteWorkspace ||
+        (typeof window !== 'undefined' && matchRemoteRoute(window.location.pathname).matched);
 
       if (trimmedSessionId) {
-        if (isScopedRemoteWorkspace) {
+        if (shouldUseRemoteRoute) {
           navigateToRemoteScopedChatSession(trimmedSessionId, {
             mode,
             agentId: targetAgentId ?? undefined,
@@ -1482,15 +1482,16 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
 
         if (typeof window !== 'undefined') {
           try {
-            const currentUrl = new URL(window.location.href);
-            currentUrl.searchParams.set('sessionId', trimmedSessionId);
+            const nextUrl = new URL(
+              `/chats/${encodeURIComponent(trimmedSessionId)}`,
+              window.location.origin
+            );
             if (targetAgentId) {
-              currentUrl.searchParams.set('agent', targetAgentId);
+              nextUrl.searchParams.set('agent', targetAgentId);
             } else {
-              currentUrl.searchParams.delete('agent');
+              nextUrl.searchParams.delete('agent');
             }
-            currentUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
-            const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+            nextUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
             window.history.replaceState({}, '', nextUrl);
             window.dispatchEvent(
               new CustomEvent('aglit:remote-url-changed', {
@@ -1534,6 +1535,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
         const runResult = await runTaskMutation.mutateAsync({
           taskId: resolvedTaskId,
           triggerSource: 'manual',
+          agentId: selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID,
           ...(selectedWorkspace.kind === 'reference'
             ? {
                 workspaceId: selectedWorkspace.workspaceId,

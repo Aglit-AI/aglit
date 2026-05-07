@@ -405,17 +405,23 @@ export class UserOAuthRouter {
         return null;
       }
 
+      const { getDeviceInfo, getManagedRemoteAccessDeviceOverrides } =
+        await import('../services/remote/remote-access-service');
+      const managedOverrides = getManagedRemoteAccessDeviceOverrides();
       const storedDeviceId =
+        managedOverrides.deviceId ||
         (await systemSettingsService
           ?.getSetting?.('remoteAccessDeviceId')
           ?.then((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
-          ?.catch?.(() => '')) || '';
+          ?.catch?.(() => '')) ||
+        '';
       const storedDeviceName =
+        managedOverrides.deviceName ||
         (await systemSettingsService
           ?.getSetting?.('remoteAccessDeviceName')
           ?.then((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
-          ?.catch?.(() => '')) || '';
-      const { getDeviceInfo } = await import('../services/remote/remote-access-service');
+          ?.catch?.(() => '')) ||
+        '';
       const detectedDeviceName = getDeviceInfo(storedDeviceName || null).deviceName;
       if (!storedDeviceId) {
         return null;
@@ -539,6 +545,26 @@ export class UserOAuthRouter {
       lastScanTime: result.lastScanTime,
       userEmail,
     };
+  }
+
+  private getRequestedDeviceId(req: Request): string | undefined {
+    const queryDeviceId =
+      typeof req.query.deviceId === 'string'
+        ? req.query.deviceId
+        : typeof req.query.remoteDeviceId === 'string'
+          ? req.query.remoteDeviceId
+          : undefined;
+    const trimmed = queryDeviceId?.trim();
+    return trimmed && trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  private requireRequestedDeviceId(req: Request, res: Response): string | undefined {
+    const deviceId = this.getRequestedDeviceId(req);
+    if (deviceId) {
+      return deviceId;
+    }
+    res.status(400).json({ error: 'deviceId is required' });
+    return undefined;
   }
 
   /**
@@ -2471,139 +2497,6 @@ export class UserOAuthRouter {
     );
   }
 
-  private async deleteRemoteDevice(req: Request, res: Response) {
-    const deviceId = typeof req.params.deviceId === 'string' ? req.params.deviceId.trim() : '';
-    if (!deviceId) {
-      return res.status(400).json({ error: 'deviceId is required' });
-    }
-
-    return this.proxyAuthenticatedPublicApiRequest(
-      res,
-      '/users/me/devices/:deviceId',
-      { deviceId },
-      {
-        failureMessage: 'Failed to delete remote device',
-      }
-    );
-  }
-
-  private async getMyAgents(req: Request, res: Response) {
-    const remoteDeviceId =
-      typeof req.query.remoteDeviceId === 'string' ? req.query.remoteDeviceId : undefined;
-    const localDevDevice = await this.getLocalDevRemoteDevice();
-    if (remoteDeviceId && localDevDevice?.deviceId === remoteDeviceId) {
-      const session = await this.getCurrentActiveSession();
-      return res
-        .status(200)
-        .json(await this.buildLocalDevRemoteAgentsPayload(session?.user?.email ?? ''));
-    }
-    return this.proxyAuthenticatedPublicApiRequest(
-      res,
-      '/users/me/agents',
-      {
-        ...(remoteDeviceId ? { remoteDeviceId } : {}),
-      } satisfies PublicApiRouteInput<'/users/me/agents'>,
-      {
-        failureMessage: 'Failed to load agents',
-      }
-    );
-  }
-
-  private async getMyChats(req: Request, res: Response) {
-    const remoteDeviceId =
-      typeof req.query.remoteDeviceId === 'string' ? req.query.remoteDeviceId : undefined;
-    const localDevDevice = await this.getLocalDevRemoteDevice();
-    if (remoteDeviceId && localDevDevice?.deviceId === remoteDeviceId) {
-      const session = await this.getCurrentActiveSession();
-      return res
-        .status(200)
-        .json(await this.buildLocalDevRemoteChatsPayload(req, session?.user?.email ?? ''));
-    }
-    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
-    const offsetRaw = typeof req.query.offset === 'string' ? Number(req.query.offset) : undefined;
-    return this.proxyAuthenticatedPublicApiRequest(
-      res,
-      '/users/me/chats',
-      {
-        ...(Number.isFinite(limitRaw) ? { limit: limitRaw } : {}),
-        ...(Number.isFinite(offsetRaw) ? { offset: offsetRaw } : {}),
-        ...(remoteDeviceId ? { remoteDeviceId } : {}),
-      } satisfies PublicApiRouteInput<'/users/me/chats'>,
-      {
-        failureMessage: 'Failed to load chats',
-      }
-    );
-  }
-
-  private async searchMyChats(req: Request, res: Response) {
-    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    if (!q) {
-      return res.status(400).json({ error: 'q is required' });
-    }
-
-    const remoteDeviceId =
-      typeof req.query.remoteDeviceId === 'string' ? req.query.remoteDeviceId : undefined;
-    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
-    return this.proxyAuthenticatedPublicApiRequest(
-      res,
-      '/users/me/chats/search',
-      {
-        q,
-        ...(Number.isFinite(limitRaw) ? { limit: limitRaw } : {}),
-        ...(remoteDeviceId ? { remoteDeviceId } : {}),
-      } satisfies PublicApiRouteInput<'/users/me/chats/search'>,
-      {
-        failureMessage: 'Failed to search chats',
-      }
-    );
-  }
-
-  private async getProviderSettings(_req: Request, res: Response) {
-    return this.proxyAuthenticatedPublicApiRequest(
-      res,
-      '/users/me/provider-settings',
-      {},
-      {
-        failureMessage: 'Failed to load provider settings',
-      }
-    );
-  }
-
-  private async updateProviderSettings(req: Request, res: Response) {
-    return this.proxyAuthenticatedPublicApiRequest(
-      res,
-      '/users/me/provider-settings',
-      {
-        ...(req.body ?? {}),
-      },
-      {
-        failureMessage: 'Failed to update provider settings',
-      }
-    );
-  }
-
-  private async getProviderModels(_req: Request, res: Response) {
-    return this.proxyAuthenticatedPublicApiRequest(
-      res,
-      '/users/me/provider-models',
-      {},
-      {
-        failureMessage: 'Failed to load provider models',
-      }
-    );
-  }
-
-  private async getComputerMetrics(_req: Request, res: Response) {
-    return this.proxyAuthenticatedPublicApiRequest(
-      res,
-      '/users/me/computer-metrics',
-      {},
-      {
-        failureMessage: 'Failed to load computer metrics',
-      }
-    );
-  }
-
   private async createPushDiagnostic(req: Request, res: Response) {
     return this.proxyAuthenticatedPublicApiRequest(
       res,
@@ -2628,268 +2521,6 @@ export class UserOAuthRouter {
         failureMessage: 'Failed to register push device',
       }
     );
-  }
-
-  private async registerScopedRemoteDevice(req: Request, res: Response) {
-    try {
-      const session = await this.getCurrentActiveSession();
-      if (!session?.tokens?.accessToken) {
-        return res.status(401).json({ error: 'Authentication required' });
-      }
-
-      const publicApiClient = createDesktopPublicApiClient() as unknown as {
-        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
-      };
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
-      const response = await publicApiClient.request(
-        '/users/me/devices/scoped',
-        {
-          ...(req.body ?? {}),
-        },
-        {
-          headers: publicApiHeaders,
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-
-      const text = await response.text();
-      const payload = text.length > 0 ? JSON.parse(text) : {};
-      return res.status(response.status).json(payload);
-    } catch (error) {
-      return res.status(500).json({
-        error: 'Failed to register scoped device',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  }
-
-  private async getScopedRemoteDevicesForScope(req: Request, res: Response) {
-    try {
-      const session = await this.getCurrentActiveSession();
-      if (!session?.tokens?.accessToken) {
-        return res.status(401).json({ error: 'Authentication required' });
-      }
-
-      const scopeType = typeof req.query.scopeType === 'string' ? req.query.scopeType.trim() : '';
-      const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId.trim() : '';
-      if (!scopeType || !scopeId) {
-        return res.status(400).json({ error: 'scopeType and scopeId are required' });
-      }
-
-      const publicApiClient = createDesktopPublicApiClient() as unknown as {
-        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
-      };
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
-      const response = await publicApiClient.request(
-        '/users/me/devices/scoped/scope',
-        {
-          scopeType,
-          scopeId,
-          ...(typeof req.query.companyId === 'string' && req.query.companyId.trim()
-            ? { companyId: req.query.companyId.trim() }
-            : {}),
-          ...(typeof req.query.organizationId === 'string' && req.query.organizationId.trim()
-            ? { organizationId: req.query.organizationId.trim() }
-            : {}),
-          ...(typeof req.query.teamId === 'string' && req.query.teamId.trim()
-            ? { teamId: req.query.teamId.trim() }
-            : {}),
-        },
-        {
-          headers: publicApiHeaders,
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-
-      const text = await response.text();
-      const payload = text.length > 0 ? JSON.parse(text) : {};
-      return res.status(response.status).json(payload);
-    } catch (error) {
-      return res.status(500).json({
-        error: 'Failed to load scoped devices for scope',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  }
-
-  private async getRemoteDeviceRegistrationsForScope(req: Request, res: Response) {
-    try {
-      const session = await this.getCurrentActiveSession();
-      if (!session?.tokens?.accessToken) {
-        return res.status(401).json({ error: 'Authentication required' });
-      }
-
-      const scopeType = typeof req.query.scopeType === 'string' ? req.query.scopeType.trim() : '';
-      const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId.trim() : '';
-      if (!scopeType || !scopeId) {
-        return res.status(400).json({ error: 'scopeType and scopeId are required' });
-      }
-
-      const publicApiClient = createDesktopPublicApiClient() as unknown as {
-        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
-      };
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
-      const response = await publicApiClient.request(
-        '/users/me/devices/scoped/scope/registrations',
-        {
-          scopeType,
-          scopeId,
-          ...(typeof req.query.companyId === 'string' && req.query.companyId.trim()
-            ? { companyId: req.query.companyId.trim() }
-            : {}),
-          ...(typeof req.query.organizationId === 'string' && req.query.organizationId.trim()
-            ? { organizationId: req.query.organizationId.trim() }
-            : {}),
-          ...(typeof req.query.teamId === 'string' && req.query.teamId.trim()
-            ? { teamId: req.query.teamId.trim() }
-            : {}),
-        },
-        {
-          headers: publicApiHeaders,
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-
-      const text = await response.text();
-      const payload = text.length > 0 ? JSON.parse(text) : {};
-      return res.status(response.status).json(payload);
-    } catch (error) {
-      return res.status(500).json({
-        error: 'Failed to load device registrations for scope',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  }
-
-  private async registerScopedRemoteDeviceForScope(req: Request, res: Response) {
-    try {
-      const session = await this.getCurrentActiveSession();
-      if (!session?.tokens?.accessToken) {
-        return res.status(401).json({ error: 'Authentication required' });
-      }
-
-      const publicApiClient = createDesktopPublicApiClient() as unknown as {
-        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
-      };
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
-      const response = await publicApiClient.request(
-        '/users/me/devices/scoped/scope',
-        {
-          ...(req.body ?? {}),
-        },
-        {
-          headers: publicApiHeaders,
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-
-      const text = await response.text();
-      const payload = text.length > 0 ? JSON.parse(text) : {};
-      return res.status(response.status).json(payload);
-    } catch (error) {
-      return res.status(500).json({
-        error: 'Failed to register scoped device for scope',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  }
-
-  private async deleteScopedRemoteDevice(req: Request, res: Response) {
-    try {
-      const session = await this.getCurrentActiveSession();
-      if (!session?.tokens?.accessToken) {
-        return res.status(401).json({ error: 'Authentication required' });
-      }
-
-      const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
-      const scopeType = typeof req.query.scopeType === 'string' ? req.query.scopeType.trim() : '';
-      const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId.trim() : '';
-
-      if (!deviceId || !scopeType || !scopeId) {
-        return res.status(400).json({
-          error: 'deviceId, scopeType, and scopeId are required',
-        });
-      }
-
-      const publicApiClient = createDesktopPublicApiClient() as unknown as {
-        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
-      };
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
-      const response = await publicApiClient.request(
-        '/users/me/devices/scoped',
-        {
-          deviceId,
-          scopeType,
-          scopeId,
-        },
-        {
-          headers: publicApiHeaders,
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-
-      const text = await response.text();
-      const payload = text.length > 0 ? JSON.parse(text) : {};
-      return res.status(response.status).json(payload);
-    } catch (error) {
-      return res.status(500).json({
-        error: 'Failed to revoke scoped device',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  }
-
-  private async deleteScopedRemoteDeviceForScope(req: Request, res: Response) {
-    try {
-      const session = await this.getCurrentActiveSession();
-      if (!session?.tokens?.accessToken) {
-        return res.status(401).json({ error: 'Authentication required' });
-      }
-
-      const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId.trim() : '';
-      const scopeType = typeof req.query.scopeType === 'string' ? req.query.scopeType.trim() : '';
-      const scopeId = typeof req.query.scopeId === 'string' ? req.query.scopeId.trim() : '';
-      if (!deviceId || !scopeType || !scopeId) {
-        return res.status(400).json({
-          error: 'deviceId, scopeType, and scopeId are required',
-        });
-      }
-
-      const publicApiClient = createDesktopPublicApiClient() as unknown as {
-        request: (path: string, input: unknown, options?: unknown) => Promise<globalThis.Response>;
-      };
-      const publicApiHeaders = await this.buildPublicApiAuthHeaders(session);
-      const response = await publicApiClient.request(
-        '/users/me/devices/scoped/scope',
-        {
-          deviceId,
-          scopeType,
-          scopeId,
-          ...(typeof req.query.companyId === 'string' && req.query.companyId.trim()
-            ? { companyId: req.query.companyId.trim() }
-            : {}),
-          ...(typeof req.query.organizationId === 'string' && req.query.organizationId.trim()
-            ? { organizationId: req.query.organizationId.trim() }
-            : {}),
-          ...(typeof req.query.teamId === 'string' && req.query.teamId.trim()
-            ? { teamId: req.query.teamId.trim() }
-            : {}),
-        },
-        {
-          headers: publicApiHeaders,
-          signal: AbortSignal.timeout(10000),
-        }
-      );
-
-      const text = await response.text();
-      const payload = text.length > 0 ? JSON.parse(text) : {};
-      return res.status(response.status).json(payload);
-    } catch (error) {
-      return res.status(500).json({
-        error: 'Failed to revoke scoped device for scope',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
   }
 
   private async getCompanyOverview(req: Request, res: Response) {
@@ -4070,13 +3701,6 @@ export function createUserOAuthRouter(
       },
     },
     {
-      path: '/remote-devices',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getRemoteDevices'](req, res);
-      },
-    },
-    {
       path: '/users/me/devices',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
@@ -4084,73 +3708,10 @@ export function createUserOAuthRouter(
       },
     },
     {
-      path: '/remote-devices',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['registerRemoteDevice'](req, res);
-      },
-    },
-    {
       path: '/users/me/devices',
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['registerRemoteDevice'](req, res);
-      },
-    },
-    {
-      path: '/users/me/devices/:deviceId',
-      method: 'DELETE',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['deleteRemoteDevice'](req, res);
-      },
-    },
-    {
-      path: '/users/me/agents',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getMyAgents'](req, res);
-      },
-    },
-    {
-      path: '/users/me/chats',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getMyChats'](req, res);
-      },
-    },
-    {
-      path: '/users/me/chats/search',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['searchMyChats'](req, res);
-      },
-    },
-    {
-      path: '/users/me/provider-settings',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getProviderSettings'](req, res);
-      },
-    },
-    {
-      path: '/users/me/provider-settings',
-      method: 'PUT',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['updateProviderSettings'](req, res);
-      },
-    },
-    {
-      path: '/users/me/provider-models',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getProviderModels'](req, res);
-      },
-    },
-    {
-      path: '/users/me/computer-metrics',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getComputerMetrics'](req, res);
       },
     },
     {
@@ -4165,55 +3726,6 @@ export function createUserOAuthRouter(
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['registerPushDevice'](req, res);
-      },
-    },
-    {
-      path: '/remote-devices/scoped',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['registerScopedRemoteDevice'](req, res);
-      },
-    },
-    {
-      path: '/remote-devices/scoped',
-      method: 'DELETE',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['deleteScopedRemoteDevice'](req, res);
-      },
-    },
-    {
-      path: '/company/devices/scoped',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getScopedRemoteDevicesForScope'](req, res);
-      },
-    },
-    {
-      path: '/users/me/devices/scoped/scope',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getScopedRemoteDevicesForScope'](req, res);
-      },
-    },
-    {
-      path: '/company/devices/registrations',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['getRemoteDeviceRegistrationsForScope'](req, res);
-      },
-    },
-    {
-      path: '/company/devices/scoped',
-      method: 'POST',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['registerScopedRemoteDeviceForScope'](req, res);
-      },
-    },
-    {
-      path: '/company/devices/scoped',
-      method: 'DELETE',
-      handler: async (req: Request, res: Response) => {
-        return userOAuthRouter['deleteScopedRemoteDeviceForScope'](req, res);
       },
     },
     {

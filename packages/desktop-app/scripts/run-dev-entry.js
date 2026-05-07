@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const projectRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(projectRoot, '..', '..');
+const forceBootstrap = String(process.env.AGLIT_DEV_BOOTSTRAP || '0') === '1';
+
+const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+
+const run = args => {
+  const result = spawnSync(command, args, {
+    cwd: projectRoot,
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if ((result.status ?? 1) !== 0) {
+    process.exit(result.status ?? 1);
+  }
+};
+
+const electronInstallRelativePath = path.join(
+  'node_modules',
+  'electron',
+  'dist',
+  process.platform === 'darwin'
+    ? 'Electron.app'
+    : process.platform === 'win32'
+      ? 'electron.exe'
+      : 'electron'
+);
+const electronInstallMarkerCandidates = [
+  path.join(projectRoot, electronInstallRelativePath),
+  path.join(repoRoot, electronInstallRelativePath),
+];
+const hasElectronInstall = electronInstallMarkerCandidates.some(candidate =>
+  fs.existsSync(candidate)
+);
+
+if (forceBootstrap || !hasElectronInstall) {
+  console.log('[dev] Running native/electron bootstrap before desktop dev startup.');
+  run(['run', 'rebuild']);
+  run(['run', 'install:electron']);
+} else {
+  console.log(
+    '[dev] Reusing existing native/electron artifacts. Set AGLIT_DEV_BOOTSTRAP=1 to force rebuild/install.'
+  );
+}
+
+run(['exec', 'node', 'scripts/cleanup-stale-dev-servers.js']);
+run(['exec', 'node', 'scripts/run-dev.js']);

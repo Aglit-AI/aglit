@@ -7,6 +7,7 @@ import { ROOT_AGENT_FILLER_PHRASES } from '@aglit-ai/default-workspace/agents/ro
 import { create } from 'zustand';
 
 import { apiClient } from '../api/api-client';
+import { getRemoteSessionToken } from '../config/api-auth-storage';
 import { executeTool } from '../hooks/useToolsAPI';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { crossWindowSync } from './crossWindowSync';
@@ -32,6 +33,7 @@ export interface Agent extends ApiAgent {
   // UI-specific fields not in the API schema
   successCriteria?: string;
   failureCriteria?: string;
+  riskInstructions?: string;
   greetingPhrases?: string[];
   scope?: AgentScope;
   apiKeys?: ApiKey[];
@@ -274,7 +276,11 @@ const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
   }
 
   const runtime = getRemoteRuntime();
-  const isUserRemote = runtime.enabled && runtime.authReady;
+  if (runtime.enabled && !getRemoteSessionToken()) {
+    return [];
+  }
+
+  const isUserRemote = runtime.enabled;
   const candidatePaths = isUserRemote ? ['/agents'] : ['/chat-config'];
 
   for (const path of candidatePaths) {

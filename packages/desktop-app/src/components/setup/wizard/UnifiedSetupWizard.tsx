@@ -1264,7 +1264,7 @@ export function UnifiedSetupWizard({
   );
 
   const handleSetSmartSummonsApprovalMode = useCallback(
-    (mode: 'all' | 'read_only') => {
+    (mode: 'all' | 'read_only' | 'intelligent') => {
       void setToolApprovalMode(mode);
     },
     [setToolApprovalMode]
@@ -1487,7 +1487,11 @@ export function UnifiedSetupWizard({
         return (
           <SmartSummonsStep
             wakeWordEnabled={wakeWordSummonEnabled}
-            approvalMode={toolApprovalMode === 'read_only' ? 'read_only' : 'all'}
+            approvalMode={
+              toolApprovalMode === 'read_only' || toolApprovalMode === 'intelligent'
+                ? toolApprovalMode
+                : 'all'
+            }
             agentLearningEnabled={agentLearningEnabled}
             dailyPersonalizationEnabled={optimisticDailyPersonalizationEnabled}
             dailyPersonalizationPending={updateTaskMutation.isPending}

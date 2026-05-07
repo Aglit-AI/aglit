@@ -401,6 +401,7 @@ export function useRunTask() {
       executionContext,
       workspaceId,
       defaultWorkspaceId,
+      agentId,
     }: {
       taskId: string;
       triggerSource?: 'manual' | 'scenario';
@@ -409,6 +410,7 @@ export function useRunTask() {
       executionContext?: Record<string, unknown>;
       workspaceId?: string;
       defaultWorkspaceId?: string;
+      agentId?: string;
     }): Promise<RunTaskResponse> => {
       const result = await executeTool({
         toolName: 'p1_task',
@@ -424,6 +426,7 @@ export function useRunTask() {
         },
         x_aglit_ai_tool_reason: 'UI: Run task now',
         hiddenFromConversation: false,
+        ...(agentId ? { agentId } : {}),
       });
       if (!result.success || !result.data?.runId) {
         throw new Error(result.error || 'Failed to run task');

@@ -10,7 +10,11 @@ import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
-import { detectMobileEmbed, handleMobileBackNavigation } from '../utils/mobileEmbed';
+import {
+  detectMobileEmbed,
+  handleMobileBackNavigation,
+  hasMobileRemoteAuthMaterial,
+} from '../utils/mobileEmbed';
 
 const REMOTE_DEVICE_FALLBACK_AGENT_ID = 'root-agent';
 const isCanonicalRemoteDeviceSurface = (): boolean => {
@@ -19,26 +23,6 @@ const isCanonicalRemoteDeviceSurface = (): boolean => {
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   return /^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname);
-};
-
-const hasMobileRemoteAuthMaterial = (): boolean => {
-  if (typeof window === 'undefined') {
-    return true;
-  }
-
-  const win = window as any;
-  const injectedEncryptionKeys = win.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-  const hasInjectedAesKey =
-    injectedEncryptionKeys &&
-    typeof injectedEncryptionKeys === 'object' &&
-    typeof injectedEncryptionKeys.aesKeyBase64 === 'string' &&
-    injectedEncryptionKeys.aesKeyBase64.trim().length > 0;
-
-  return (
-    typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' &&
-    hasInjectedAesKey &&
-    win.__AGLIT_MOBILE_BRIDGE_READY__ === true
-  );
 };
 
 export function RemoteTerminalPage() {

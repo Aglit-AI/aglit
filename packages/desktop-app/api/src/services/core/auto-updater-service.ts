@@ -7,6 +7,8 @@ import { EventEmitter } from 'events';
 import { execSync } from 'node:child_process';
 import log from 'electron-log/main';
 import { NodeHttpExecutor } from './node-http-executor';
+import { FileStorageManager } from './file-storage-manager';
+import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
 
 const VERSION_FILE = 'last-version.txt';
@@ -54,6 +56,7 @@ interface UpdateCheckAttempt {
 
 export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
+  private readonly storageManager?: FileStorageManager;
   private updateDownloaded = false;
   private isChecking = false;
   private autoUpdaterEnabled = false;
@@ -70,6 +73,7 @@ export class AutoUpdaterService extends EventEmitter {
   private lastSuccessfulRepoSlug: string | null = null;
   private customFeedBaseUrl: string | null = null;
   private customFeedChannel: string | null = null;
+  private customFeedRequestHeaders: Record<string, string> | null = null;
   private maxUpdateDownloadBytes = this.resolveMaxUpdateDownloadBytes();
   private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
   private nodeHttpExecutor = new NodeHttpExecutor();
@@ -85,8 +89,9 @@ export class AutoUpdaterService extends EventEmitter {
   private lastInstallAttemptAt = 0;
   private lastInstallAttemptVersion: string | null = null;
 
-  constructor() {
+  constructor(storageManager?: FileStorageManager) {
     super();
+    this.storageManager = storageManager;
     this.setupAutoUpdater();
   }
 
@@ -195,16 +200,19 @@ export class AutoUpdaterService extends EventEmitter {
         autoUpdater.updateConfigPath = null;
       }
 
+      const headers = this.resolveCustomFeedRequestHeaders();
       autoUpdater.setFeedURL({
         provider: 'generic',
         url: normalizedUrl,
         channel,
-      });
+        ...(headers ? { headers } : {}),
+      } as never);
 
       this.autoUpdaterEnabled = true;
       this.customFeedActive = true;
       this.customFeedBaseUrl = normalizedUrl;
       this.customFeedChannel = channel;
+      this.customFeedRequestHeaders = headers;
       console.log(`🔧 Auto-updater using custom feed ${normalizedUrl} (channel: ${channel})`);
       return true;
     } catch (error) {
@@ -1146,6 +1154,70 @@ export class AutoUpdaterService extends EventEmitter {
     );
   }
 
+  private resolveCustomFeedRequestHeaders(): Record<string, string> | null {
+    if (!this.storageManager) {
+      return null;
+    }
+
+    try {
+      const oauthStoragePath = path.join(this.storageManager.userDataPath, 'oauth.json');
+      if (!fs.existsSync(oauthStoragePath)) {
+        return null;
+      }
+
+      const raw = fs.readFileSync(oauthStoragePath, 'utf8');
+      const parsed = JSON.parse(raw) as { sessions?: UnifiedOAuthStorage | null };
+      const sessions = parsed.sessions;
+      if (!sessions) {
+        return null;
+      }
+
+      const activeSession = OAuthStorageHelper.getMostRecentSession(sessions);
+      if (!activeSession) {
+        return null;
+      }
+
+      const publicApiSession = activeSession.publicApiSession;
+      const publicApiSessionId = publicApiSession?.sessionId?.trim() || '';
+      if (publicApiSessionId) {
+        const headers: Record<string, string> = {
+          Cookie: `aglit_session_id=${encodeURIComponent(publicApiSessionId)}`,
+        };
+        const csrfToken = publicApiSession?.csrfToken?.trim() || '';
+        if (csrfToken) {
+          headers['X-AGLIT-CSRF'] = csrfToken;
+        }
+        return headers;
+      }
+
+      const accessToken = activeSession.tokens?.accessToken?.trim() || '';
+      if (accessToken) {
+        return {
+          Authorization: `Bearer ${accessToken}`,
+          'X-Aglit-Authorization': `Bearer ${accessToken}`,
+        };
+      }
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to resolve public API auth headers:', error);
+    }
+
+    return null;
+  }
+
+  private refreshCustomFeedRequestHeaders(): void {
+    if (!this.customFeedActive || !this.customFeedBaseUrl) {
+      return;
+    }
+
+    this.customFeedRequestHeaders = this.resolveCustomFeedRequestHeaders();
+    autoUpdater.setFeedURL({
+      provider: 'generic',
+      url: this.customFeedBaseUrl,
+      channel: this.customFeedChannel || 'latest',
+      ...(this.customFeedRequestHeaders ? { headers: this.customFeedRequestHeaders } : {}),
+    } as never);
+  }
+
   private async runWithHttpExecutor<T>(
     executor: unknown | null,
     task: () => Promise<T>
@@ -1269,11 +1341,12 @@ export class AutoUpdaterService extends EventEmitter {
       return true;
     }
 
+    this.refreshCustomFeedRequestHeaders();
     const channel = this.customFeedChannel || 'latest';
     const urls = this.buildGenericMetadataUrls(this.customFeedBaseUrl, channel);
 
     for (const url of urls) {
-      const ok = await this.preflightMetadataUrl(url);
+      const ok = await this.preflightMetadataUrl(url, this.customFeedRequestHeaders ?? undefined);
       if (ok) {
         return true;
       }
@@ -1286,9 +1359,15 @@ export class AutoUpdaterService extends EventEmitter {
     return false;
   }
 
-  private async preflightMetadataUrl(url: string): Promise<boolean> {
+  private async preflightMetadataUrl(
+    url: string,
+    headers?: Record<string, string>
+  ): Promise<boolean> {
     try {
-      const response = await fetch(url, { method: 'HEAD' });
+      const response = await fetch(url, {
+        method: 'HEAD',
+        ...(headers ? { headers } : {}),
+      });
       if (!response.ok) {
         return false;
       }
@@ -1320,6 +1399,7 @@ export class AutoUpdaterService extends EventEmitter {
         method: 'GET',
         headers: {
           Range: `bytes=0-${Math.min(1024 * 16 - 1, MAX_UPDATE_METADATA_BYTES - 1)}`,
+          ...(headers ?? {}),
         },
       });
       if (!response.ok) {
@@ -1639,6 +1719,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     if (this.customFeedActive) {
+      this.refreshCustomFeedRequestHeaders();
       const preflightOk = await this.preflightCustomFeed();
       if (!preflightOk) {
         return;
@@ -1718,6 +1799,9 @@ export class AutoUpdaterService extends EventEmitter {
     this.isDownloadingUpdate = true;
 
     this.logUpdaterCacheState();
+    if (this.customFeedActive) {
+      this.refreshCustomFeedRequestHeaders();
+    }
 
     if (!this.availableUpdateInfo) {
       await this.checkForUpdates();

@@ -5,6 +5,8 @@ const DEFAULT_APPROVAL_REQUEST_DESCRIPTION =
   'Short user-facing approval request aligned with x_aglit_ai_tool_reason. Write it as a direct permission question (for example, "Can I search Google for OpenClaw feedback?"). Avoid tool IDs (e.g., p1_browser); use a human action or display name instead.';
 const DEFAULT_CHAT_TITLE_DESCRIPTION =
   'Short descriptive chat title for the request (use an empty string to keep the current title).';
+const DEFAULT_RISK_SCORE_DESCRIPTION =
+  'Risk score for this action from 0 to 100. Use 0-25 for low-risk reads/drafts/setup-only actions, 26-75 for reversible edits or moderate side effects, and 76-100 for high-risk actions like sending emails, purchases/checkouts, deleting data, publishing, credentials, or security changes.';
 
 interface FrameworkParamSpec {
   name: string;
@@ -53,6 +55,15 @@ export function addOptionalReasonToSchema(
     normalizedSchema.properties.x_aglit_ai_tool_reason = {
       type: 'string',
       description: reasonDescription,
+    };
+  }
+
+  if (!normalizedSchema.properties.x_aglit_ai_risk_score) {
+    normalizedSchema.properties.x_aglit_ai_risk_score = {
+      type: 'integer',
+      minimum: 0,
+      maximum: 100,
+      description: DEFAULT_RISK_SCORE_DESCRIPTION,
     };
   }
 
@@ -105,6 +116,24 @@ export function enforceReasonRequirementOnSchema(
     };
   }
 
+  const existingRiskScore = normalizedSchema.properties.x_aglit_ai_risk_score;
+  if (!existingRiskScore || typeof existingRiskScore !== 'object') {
+    normalizedSchema.properties.x_aglit_ai_risk_score = {
+      type: 'integer',
+      minimum: 0,
+      maximum: 100,
+      description: DEFAULT_RISK_SCORE_DESCRIPTION,
+    };
+  } else if (
+    !existingRiskScore.description ||
+    (typeof existingRiskScore.description === 'string' && !existingRiskScore.description.trim())
+  ) {
+    normalizedSchema.properties.x_aglit_ai_risk_score = {
+      ...existingRiskScore,
+      description: DEFAULT_RISK_SCORE_DESCRIPTION,
+    };
+  }
+
   const requiredFields = Array.isArray(normalizedSchema.required)
     ? normalizedSchema.required.filter(field => typeof field === 'string')
     : [];
@@ -148,6 +177,7 @@ export function addFrameworkParamsToSchema(
   const includeApprovalRequest = options.includeApprovalRequest !== false;
   const params: FrameworkParamSpec[] = [
     { name: 'x_aglit_ai_tool_reason', description: reasonDescription },
+    { name: 'x_aglit_ai_risk_score', description: DEFAULT_RISK_SCORE_DESCRIPTION },
     { name: 'x_aglit_ai_set_chat_title', description: DEFAULT_CHAT_TITLE_DESCRIPTION },
   ];
   if (includeApprovalRequest) {
@@ -161,7 +191,8 @@ export function addFrameworkParamsToSchema(
     const existing = normalizedSchema.properties[param.name];
     if (!existing || typeof existing !== 'object') {
       normalizedSchema.properties[param.name] = {
-        type: 'string',
+        type: param.name === 'x_aglit_ai_risk_score' ? 'integer' : 'string',
+        ...(param.name === 'x_aglit_ai_risk_score' ? { minimum: 0, maximum: 100 } : {}),
         description: param.description,
       };
     } else if (

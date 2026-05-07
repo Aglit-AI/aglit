@@ -9,7 +9,7 @@ const REPO_ROOT = path.resolve(PACKAGE_DIR, '..', '..');
 const ROOT_NODE_MODULES = path.join(REPO_ROOT, 'node_modules');
 const DIST_ELECTRON_DIR = resolveElectronDistDir({ packageDir: PACKAGE_DIR });
 // Bump to invalidate cached dev runtime roots when the assembly logic changes.
-const RUNTIME_LAYOUT_VERSION = 7;
+const RUNTIME_LAYOUT_VERSION = 8;
 const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types'];
 
 function getDefaultBaseDirectory() {
@@ -196,6 +196,11 @@ function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
   if (!fs.existsSync(sourcePath)) {
     throw new Error(`Missing package in root node_modules: ${packageName} (${sourcePath})`);
   }
+  if (process.env.AGLIT_DEV_RUNTIME_COPY_NODE_MODULES !== '1') {
+    if (linkDirectoryOnly(sourcePath, destinationPath)) {
+      return;
+    }
+  }
   fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
   fs.rmSync(destinationPath, { recursive: true, force: true });
   try {
@@ -230,6 +235,11 @@ function copyWorkspacePackageIntoRuntime({ packageName, runtimeNodeModulesRoot }
   const destinationPath = path.join(runtimeNodeModulesRoot, ...packageName.split('/'));
   if (!sourcePath) {
     throw new Error(`Missing workspace package for runtime emulation: ${packageName}`);
+  }
+  if (process.env.AGLIT_DEV_RUNTIME_COPY_NODE_MODULES !== '1') {
+    if (linkDirectoryOnly(sourcePath, destinationPath)) {
+      return;
+    }
   }
   fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
   fs.rmSync(destinationPath, { recursive: true, force: true });
@@ -352,6 +362,12 @@ function preparePackagedLikeResources(runtimeContainerDir) {
 
 function prepareDevRuntimeEmulationRoot(options = {}) {
   const force = options.force === true;
+  const verbose = options.verbose === true || process.env.AGLIT_DEV_RUNTIME_PREP_VERBOSE === '1';
+  const logPhase = message => {
+    if (verbose) {
+      console.log(`[prepare-dev-runtime-emulation] ${message}`);
+    }
+  };
   const baseDir = path.resolve(
     options.baseDir ||
       process.env.AGLIT_DEV_RUNTIME_ROOT_BASE ||
@@ -360,10 +376,12 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   );
   const pointerPath = path.join(baseDir, 'current-runtime.txt');
   const desktopAppVersion = getDesktopAppVersion();
-  let runtimeId = `runtime-v${desktopAppVersion}-${process.platform}-${process.arch}`;
+  let runtimeId = `runtime-v${desktopAppVersion}-${process.platform}-${process.arch}-layout${RUNTIME_LAYOUT_VERSION}`;
 
+  logPhase('validating source markers');
   ensureRuntimeSourceReady();
 
+  logPhase('collecting provider dependency closure');
   const providerClosure = collectProviderRuntimeDependencyClosure({
     nodeModulesRoot: ROOT_NODE_MODULES,
   });
@@ -386,6 +404,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   }
 
   const distMainPath = path.join(DIST_ELECTRON_DIR, 'desktop-app', 'electron', 'main.js');
+  logPhase('building fingerprint');
   const fingerprint = buildFingerprint({
     providerPackages: providerClosure.packages,
     distMainPath,
@@ -435,6 +454,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
 
   if (fs.existsSync(runtimeContainerDir)) {
     try {
+      logPhase(`removing stale runtime container ${runtimeContainerDir}`);
       fs.rmSync(runtimeContainerDir, { recursive: true, force: true });
     } catch (error) {
       const canRecoverFromDeleteError =
@@ -456,34 +476,45 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
     }
   }
 
+  logPhase(`creating runtime root ${runtimeRoot}`);
   fs.mkdirSync(runtimeRoot, { recursive: true });
 
   const distElectronTarget = path.join(runtimeRoot, 'dist-electron');
-  fs.cpSync(DIST_ELECTRON_DIR, distElectronTarget, {
-    recursive: true,
-    dereference: true,
-    force: true,
-    errorOnExist: false,
-  });
+  logPhase('linking Electron dist');
+  if (!linkDirectoryOnly(DIST_ELECTRON_DIR, distElectronTarget)) {
+    logPhase('symlink failed; copying Electron dist');
+    fs.cpSync(DIST_ELECTRON_DIR, distElectronTarget, {
+      recursive: true,
+      dereference: true,
+      force: true,
+      errorOnExist: false,
+    });
+  }
 
   // Copy full provider runtime dependency closure. This intentionally includes nested node_modules
   // trees when present so the dev runtime behaves like the packaged app.
+  logPhase(`copying provider packages (${providerClosure.packages.length})`);
   for (const packageName of providerClosure.packages) {
+    logPhase(`copy provider package ${packageName}`);
     copyPackageIntoRuntime({
       packageName,
       runtimeNodeModulesRoot,
     });
   }
 
+  logPhase(`copying workspace packages (${WORKSPACE_RUNTIME_PACKAGES.length})`);
   for (const packageName of WORKSPACE_RUNTIME_PACKAGES) {
+    logPhase(`copy workspace package ${packageName}`);
     copyWorkspacePackageIntoRuntime({
       packageName,
       runtimeNodeModulesRoot,
     });
   }
 
+  logPhase('preparing resources');
   preparePackagedLikeResources(runtimeContainerDir);
 
+  logPhase('writing markers');
   fs.mkdirSync(baseDir, { recursive: true });
   fs.writeFileSync(markerPath, fingerprint, 'utf8');
   fs.writeFileSync(pointerPath, `${runtimeRoot}\n`, 'utf8');
@@ -502,9 +533,10 @@ module.exports = {
 
 if (require.main === module) {
   const force = process.argv.includes('--force');
+  const verbose = process.argv.includes('--verbose');
   const printPathOnly = process.argv.includes('--print-path');
   try {
-    const result = prepareDevRuntimeEmulationRoot({ force });
+    const result = prepareDevRuntimeEmulationRoot({ force, verbose });
     if (printPathOnly) {
       console.log(result.runtimeRoot);
     } else {

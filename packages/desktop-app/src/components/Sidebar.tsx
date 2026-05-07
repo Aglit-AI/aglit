@@ -21,7 +21,6 @@ import {
   Bot,
   Boxes,
   BrainCircuit,
-  BriefcaseBusiness,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -42,6 +41,7 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
+import { matchRemoteRoute } from '../config/remote-route-paths';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
@@ -81,7 +81,6 @@ interface SidebarProps {
   remoteAccountSecondaryLabel?: string | null;
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
   canAccessWorkspacePage?: boolean;
-  canAccessCompanyDevicesPage?: boolean;
   canAccessRemoteSessionsPage?: boolean;
 }
 
@@ -96,7 +95,6 @@ export const Sidebar = memo(function Sidebar({
   remoteAccountSecondaryLabel = null,
   onRemoteAccountLogout = null,
   canAccessWorkspacePage = false,
-  canAccessCompanyDevicesPage = false,
   canAccessRemoteSessionsPage = false,
 }: SidebarProps) {
   const { t } = useTypedTranslation();
@@ -461,6 +459,19 @@ export const Sidebar = memo(function Sidebar({
       return;
     }
 
+    const shouldUseRemoteRoute =
+      remoteScoped ||
+      (typeof window !== 'undefined' && matchRemoteRoute(window.location.pathname).matched);
+
+    if (pendingNavigation.session?.id && pendingNavigation.agentId && shouldUseRemoteRoute) {
+      navigateToRemoteScopedChatSession(pendingNavigation.session.id, {
+        agentId: pendingNavigation.agentId,
+      });
+      onNavigate?.('chat');
+      consumeNavigation();
+      return;
+    }
+
     if (
       pendingNavigation.source === 'manual' &&
       !remoteScoped &&
@@ -468,12 +479,21 @@ export const Sidebar = memo(function Sidebar({
       pendingNavigation.agentId
     ) {
       try {
-        const currentUrl = new URL(window.location.href);
-        currentUrl.searchParams.set('sessionId', pendingNavigation.session.id);
-        currentUrl.searchParams.set('agent', pendingNavigation.agentId);
-        currentUrl.searchParams.set('mode', 'chat');
-        const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+        const nextUrl = new URL(
+          `/chats/${encodeURIComponent(pendingNavigation.session.id)}`,
+          window.location.origin
+        );
+        nextUrl.searchParams.set('agent', pendingNavigation.agentId);
+        nextUrl.searchParams.set('mode', 'chat');
         window.history.replaceState({}, '', nextUrl);
+        window.dispatchEvent(
+          new CustomEvent('aglit:remote-url-changed', {
+            detail: {
+              href: window.location.href,
+              replace: true,
+            },
+          })
+        );
         console.log('[Sidebar] Opening manual pending navigation in app chat view', {
           sessionId: pendingNavigation.session.id,
           agentId: pendingNavigation.agentId,
@@ -657,6 +677,12 @@ export const Sidebar = memo(function Sidebar({
   const settingsPreferenceItems = React.useMemo(
     () => [
       {
+        key: 'anywhere-access',
+        label: 'Anywhere Access',
+        tab: 'anywhere-access' as const,
+        Icon: Earth,
+      },
+      {
         key: 'preferences',
         label: 'Preferences',
         tab: 'preferences' as const,
@@ -689,7 +715,16 @@ export const Sidebar = memo(function Sidebar({
     []
   );
   const openSettingsDetail = React.useCallback(
-    (tab: 'account' | 'accessibility' | 'ai' | 'preferences' | 'system' | 'developer') => {
+    (
+      tab:
+        | 'account'
+        | 'accessibility'
+        | 'ai'
+        | 'anywhere-access'
+        | 'preferences'
+        | 'system'
+        | 'developer'
+    ) => {
       openSettings(tab);
     },
     [openSettings]
@@ -956,14 +991,6 @@ export const Sidebar = memo(function Sidebar({
       title: t('common.nav.sessions'),
     },
     {
-      key: 'company-devices',
-      view: 'company-devices',
-      label: t('common.nav.company'),
-      Icon: BriefcaseBusiness,
-      active: isActiveView('company-devices'),
-      title: t('builder.companyDevices.title'),
-    },
-    {
       key: 'aglits',
       view: 'aglits',
       label: t('common.nav.aglits'),
@@ -1009,9 +1036,6 @@ export const Sidebar = memo(function Sidebar({
     }
     if (item.key === 'security') {
       return canAccessRemoteSessionsPage;
-    }
-    if (item.key === 'company-devices') {
-      return canAccessCompanyDevicesPage;
     }
     if (item.key === 'admin-console') {
       return isAglitEmployee;

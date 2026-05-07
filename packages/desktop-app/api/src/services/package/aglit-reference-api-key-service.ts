@@ -262,35 +262,39 @@ const listEnabledAglitReferences = async (
       storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key),
       null
     );
+    try {
+      const snapshot = await withTimeout<Awaited<ReturnType<typeof getManagedResourcesSnapshot>>>(
+        getManagedResourcesSnapshot(storageManager, { bustCache: true }),
+        {
+          generatedAt: new Date(0).toISOString(),
+          references: [],
+          agents: [],
+          tasks: [],
+          customTools: [],
+          skills: [],
+          widgets: [],
+          conflicts: [],
+        }
+      );
+      const matched = snapshot.references.find(
+        entry =>
+          typeof entry.id === 'string' &&
+          entry.id.trim() === expectedReferenceId &&
+          entry.enabled !== false
+      );
+      if (matched) {
+        return [matched as PackageReferenceRecord];
+      }
+    } catch {
+      // Fall back to the stored reference when snapshot refresh is unavailable.
+    }
+
     if (
       !single ||
       single.enabled === false ||
       trimOptionalString(single.id) !== expectedReferenceId
     ) {
-      try {
-        const snapshot = await withTimeout<Awaited<ReturnType<typeof getManagedResourcesSnapshot>>>(
-          getManagedResourcesSnapshot(storageManager, { bustCache: true }),
-          {
-            generatedAt: new Date(0).toISOString(),
-            references: [],
-            agents: [],
-            tasks: [],
-            customTools: [],
-            skills: [],
-            widgets: [],
-            conflicts: [],
-          }
-        );
-        const matched = snapshot.references.find(
-          entry =>
-            typeof entry.id === 'string' &&
-            entry.id.trim() === expectedReferenceId &&
-            entry.enabled !== false
-        );
-        return matched ? [matched as PackageReferenceRecord] : [];
-      } catch {
-        return [];
-      }
+      return [];
     }
     return [single];
   }

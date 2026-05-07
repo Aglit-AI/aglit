@@ -50,6 +50,8 @@ export const hasMobileRemoteAuthMaterial = (): boolean => {
     __AGLIT_MOBILE_SIGN_REQUEST__?: unknown;
     __AGLIT_RESTORED_ENCRYPTION_KEYS__?: {
       aesKeyBase64?: string;
+      privateKeyBase64?: string;
+      serverPublicKeyBase64?: string;
     } | null;
   };
   const injectedEncryptionKeys = win.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
@@ -59,10 +61,18 @@ export const hasMobileRemoteAuthMaterial = (): boolean => {
     typeof injectedEncryptionKeys.aesKeyBase64 === 'string' &&
     injectedEncryptionKeys.aesKeyBase64.trim().length > 0
   );
+  const hasInjectedEcdhMaterial = Boolean(
+    injectedEncryptionKeys &&
+    typeof injectedEncryptionKeys === 'object' &&
+    typeof injectedEncryptionKeys.privateKeyBase64 === 'string' &&
+    injectedEncryptionKeys.privateKeyBase64.trim().length > 0 &&
+    typeof injectedEncryptionKeys.serverPublicKeyBase64 === 'string' &&
+    injectedEncryptionKeys.serverPublicKeyBase64.trim().length > 0
+  );
 
   return (
     typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' &&
-    hasInjectedAesKey &&
+    (hasInjectedAesKey || hasInjectedEcdhMaterial) &&
     hasMobileBridgeReady()
   );
 };

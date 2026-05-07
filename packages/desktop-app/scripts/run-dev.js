@@ -222,24 +222,32 @@ env.AGLIT_DISABLE_GOOGLE_ANALYTICS = env.AGLIT_DISABLE_GOOGLE_ANALYTICS || '1';
 // Local dev should not emit Cloudflare Web Analytics traffic by default.
 env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS || '1';
 
-const commands = [
-  'pnpm run dev:update-server',
-  'pnpm run dev:aglit-packages',
-  'pnpm run dev:electron',
-  'pnpm run dev:web',
-  'pnpm run dev:interfaces',
-  'pnpm run dev:public-chat',
-];
+const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '0') === '1';
+const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '1') !== '0';
+const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '1') !== '0';
+
+const commands = ['pnpm run dev:update-server', 'pnpm run dev:electron', 'pnpm run dev:web'];
+
+if (enableWorkspaceWatchers) {
+  commands.splice(1, 0, 'pnpm run dev:aglit-packages');
+} else {
+  console.log(
+    '[run-dev] Workspace package watchers disabled by default. Set AGLIT_DEV_WATCH_WORKSPACES=1 when editing workspace packages.'
+  );
+}
+
+if (enableInterfaceWatchers) {
+  commands.push('pnpm run dev:interfaces');
+}
+
+if (enablePublicChatWatch) {
+  commands.push('pnpm run dev:public-chat');
+}
 
 const pnpmExecPath = process.env.npm_execpath;
 let command = 'pnpm';
 const strictDevOrchestration = String(process.env.AGLIT_DEV_STRICT_ORCHESTRATION || '0') === '1';
-let args = [
-  'exec',
-  'concurrently',
-  ...(strictDevOrchestration ? ['-k'] : []),
-  ...commands,
-];
+let args = ['exec', 'concurrently', ...(strictDevOrchestration ? ['-k'] : []), ...commands];
 if (!strictDevOrchestration) {
   console.log(
     '[run-dev] Non-strict orchestration enabled: non-critical watcher exits will not tear down desktop dev'

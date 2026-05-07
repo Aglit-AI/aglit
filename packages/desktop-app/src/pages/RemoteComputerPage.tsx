@@ -16,7 +16,11 @@ import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useWorkspaceAccessStore } from '../stores/workspaceAccessStore';
-import { detectMobileEmbed, handleMobileBackNavigation } from '../utils/mobileEmbed';
+import {
+  detectMobileEmbed,
+  handleMobileBackNavigation,
+  hasMobileRemoteAuthMaterial,
+} from '../utils/mobileEmbed';
 
 const REMOTE_DEVICE_FALLBACK_AGENT_ID = 'root-agent';
 const isCanonicalRemoteDeviceSurface = (): boolean => {
@@ -25,26 +29,6 @@ const isCanonicalRemoteDeviceSurface = (): boolean => {
   }
   const pathname = typeof window.location?.pathname === 'string' ? window.location.pathname : '';
   return /^\/devices\/[^/]+\/(computer|terminal)\/?$/.test(pathname);
-};
-
-const hasMobileRemoteAuthMaterial = (): boolean => {
-  if (typeof window === 'undefined') {
-    return true;
-  }
-
-  const win = window as any;
-  const injectedEncryptionKeys = win.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-  const hasInjectedAesKey =
-    injectedEncryptionKeys &&
-    typeof injectedEncryptionKeys === 'object' &&
-    typeof injectedEncryptionKeys.aesKeyBase64 === 'string' &&
-    injectedEncryptionKeys.aesKeyBase64.trim().length > 0;
-
-  return (
-    typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' &&
-    hasInjectedAesKey &&
-    win.__AGLIT_MOBILE_BRIDGE_READY__ === true
-  );
 };
 
 const buildPlaceholderDesktopStream = (
@@ -493,10 +477,10 @@ export function RemoteComputerPage() {
     if (!mobileBridgeReady || !mobileAuthReady) {
       return;
     }
-    if (!streamId && !starting) {
+    if (!streamId && !starting && !error) {
       void startStream();
     }
-  }, [mobileAuthReady, mobileBridgeReady, startStream, starting, streamId]);
+  }, [error, mobileAuthReady, mobileBridgeReady, startStream, starting, streamId]);
 
   useEffect(() => {
     if (
@@ -642,14 +626,5 @@ export function RemoteComputerPage() {
     starting,
   ]);
 
-  return (
-    <div className="absolute inset-0 overflow-hidden bg-slate-950">
-      {body}
-      {typeof import.meta !== 'undefined' && import.meta.env?.DEV ? (
-        <div className="pointer-events-none absolute left-3 top-3 z-[9999] rounded bg-rose-500/90 px-2 py-1 text-[10px] font-semibold text-white">
-          RemoteComputerPage mounted
-        </div>
-      ) : null}
-    </div>
-  );
+  return <div className="absolute inset-0 overflow-hidden bg-slate-950">{body}</div>;
 }

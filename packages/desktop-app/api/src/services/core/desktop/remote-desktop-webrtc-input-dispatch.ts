@@ -41,6 +41,8 @@ export type WebRtcInputTarget = {
   displayId?: number;
 };
 
+export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'display' | 'screen';
+
 export type WebRtcInputMessage =
   | {
       type: 'focus';
@@ -51,6 +53,7 @@ export type WebRtcInputMessage =
       target: WebRtcInputTarget;
       x: number;
       y: number;
+      coordinateSystem?: WebRtcInputCoordinateSystem;
     }
   | {
       type: 'click';
@@ -58,6 +61,7 @@ export type WebRtcInputMessage =
       x: number;
       y: number;
       clickType?: 'left' | 'right' | 'double';
+      coordinateSystem?: WebRtcInputCoordinateSystem;
     }
   | {
       type: 'drag';
@@ -66,6 +70,7 @@ export type WebRtcInputMessage =
       fromY: number;
       toX: number;
       toY: number;
+      coordinateSystem?: WebRtcInputCoordinateSystem;
     }
   | {
       type: 'scroll';
@@ -74,6 +79,7 @@ export type WebRtcInputMessage =
       deltaY?: number;
       x?: number;
       y?: number;
+      coordinateSystem?: WebRtcInputCoordinateSystem;
     }
   | {
       type: 'type';
@@ -591,8 +597,12 @@ const resolveDesktopInputTarget = async (target: WebRtcInputTarget) => {
 
 const toScreenPoint = async (
   target: WebRtcInputTarget,
-  point: { x: number; y: number }
+  point: { x: number; y: number },
+  coordinateSystem?: WebRtcInputCoordinateSystem
 ): Promise<{ x: number; y: number }> => {
+  if (coordinateSystem === 'screen') {
+    return { x: Math.round(point.x), y: Math.round(point.y) };
+  }
   if (target.streamType === 'desktop') {
     const resolved = await resolveDesktopInputTarget(target);
     if (resolved.displayBounds) {
@@ -781,7 +791,7 @@ export const dispatchWebRtcInput = async (
   }
 
   if (message.type === 'move') {
-    const point = await toScreenPoint(message.target, message);
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
     console.log('[remote-desktop-webrtc-input] desktop move', {
       sessionId,
       target: message.target,
@@ -793,7 +803,7 @@ export const dispatchWebRtcInput = async (
   }
 
   if (message.type === 'click') {
-    const point = await toScreenPoint(message.target, message);
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
     console.log('[remote-desktop-webrtc-input] desktop click', {
       sessionId,
       target: message.target,
@@ -808,14 +818,22 @@ export const dispatchWebRtcInput = async (
   }
 
   if (message.type === 'drag') {
-    const startPoint = await toScreenPoint(message.target, {
-      x: message.fromX,
-      y: message.fromY,
-    });
-    const endPoint = await toScreenPoint(message.target, {
-      x: message.toX,
-      y: message.toY,
-    });
+    const startPoint = await toScreenPoint(
+      message.target,
+      {
+        x: message.fromX,
+        y: message.fromY,
+      },
+      message.coordinateSystem
+    );
+    const endPoint = await toScreenPoint(
+      message.target,
+      {
+        x: message.toX,
+        y: message.toY,
+      },
+      message.coordinateSystem
+    );
     console.log('[remote-desktop-webrtc-input] desktop drag', {
       sessionId,
       target: message.target,
@@ -850,7 +868,11 @@ export const dispatchWebRtcInput = async (
       typeof message.x === 'number' &&
       typeof message.y === 'number'
     ) {
-      const point = await toScreenPoint(message.target, { x: message.x, y: message.y });
+      const point = await toScreenPoint(
+        message.target,
+        { x: message.x, y: message.y },
+        message.coordinateSystem
+      );
       await desktopService.moveCursor(point.x, point.y);
     }
     const isPredominantlyVertical =
@@ -920,7 +942,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
   }
 
   if (message.type === 'move') {
-    const point = { x: Math.round(message.x), y: Math.round(message.y) };
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
     console.log('[remote-desktop-webrtc-input] direct desktop move', {
       sessionId,
       target: message.target,
@@ -932,7 +954,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
   }
 
   if (message.type === 'click') {
-    const point = { x: Math.round(message.x), y: Math.round(message.y) };
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
     console.log('[remote-desktop-webrtc-input] direct desktop click', {
       sessionId,
       target: message.target,
@@ -944,8 +966,16 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
   }
 
   if (message.type === 'drag') {
-    const startPoint = { x: Math.round(message.fromX), y: Math.round(message.fromY) };
-    const endPoint = { x: Math.round(message.toX), y: Math.round(message.toY) };
+    const startPoint = await toScreenPoint(
+      message.target,
+      { x: message.fromX, y: message.fromY },
+      message.coordinateSystem
+    );
+    const endPoint = await toScreenPoint(
+      message.target,
+      { x: message.toX, y: message.toY },
+      message.coordinateSystem
+    );
     console.log('[remote-desktop-webrtc-input] direct desktop drag', {
       sessionId,
       target: message.target,

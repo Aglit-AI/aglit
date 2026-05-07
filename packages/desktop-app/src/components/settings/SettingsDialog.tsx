@@ -2184,14 +2184,20 @@ export const SettingsDialog = memo(function SettingsDialog({
             >
               <span className="text-xs text-slate-400">{t('settings.toolApprovalModeLabel')}</span>
               <select
-                value={toolApprovalMode === 'read_only' ? 'read_only' : 'all'}
-                onChange={e =>
-                  setToolApprovalMode(e.target.value === 'read_only' ? 'read_only' : 'all')
-                }
+                value={toolApprovalMode}
+                onChange={e => {
+                  const value = e.target.value;
+                  if (value === 'all' || value === 'read_only' || value === 'intelligent') {
+                    setToolApprovalMode(value);
+                  }
+                }}
                 className="rounded-md border border-slate-700/70 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white focus:border-slate-600 focus:outline-none focus:ring-1 focus:ring-slate-500/50"
               >
                 <option value="all" className="bg-slate-900 text-slate-100">
                   {t('settings.toolApprovalAll')}
+                </option>
+                <option value="intelligent" className="bg-slate-900 text-slate-100">
+                  {t('settings.toolApprovalIntelligent')}
                 </option>
                 <option value="read_only" className="bg-slate-900 text-slate-100">
                   {t('settings.toolApprovalReadOnly')}

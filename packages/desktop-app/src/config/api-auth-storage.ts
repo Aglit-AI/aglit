@@ -327,6 +327,11 @@ export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void 
     return;
   }
 
+  if (isWorkspaceScopedRemoteContext()) {
+    clearPublicRuntimeApiKey();
+    return;
+  }
+
   if (typeof apiKey === 'string' && apiKey.trim().length > 0) {
     const trimmed = apiKey.trim();
     const scopedStorageKey = getScopedPublicChatStorageKey();
@@ -351,6 +356,11 @@ export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void 
 
 export const getPublicRuntimeApiKey = (): string | null => {
   if (typeof window === 'undefined') {
+    return null;
+  }
+
+  if (isWorkspaceScopedRemoteContext()) {
+    clearPublicRuntimeApiKey();
     return null;
   }
 
@@ -441,9 +451,6 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
     return;
   }
 
-  const isWorkspaceScopedRemote =
-    hasRemoteWorkspaceContext() || isRemoteWorkspacePagePath(window.location?.pathname || '');
-
   const syncLocationSessionId = (nextSessionId: string | null): void => {
     try {
       const pathname =
@@ -489,11 +496,6 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
 
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
   const normalizedSessionId = normalizePublicChatAuthSessionForScope(sessionId);
-  if (isWorkspaceScopedRemote) {
-    syncLocationSessionId(null);
-    clearPublicChatAuthSessionId();
-    return;
-  }
   if (normalizedSessionId) {
     if (scopedStorageKey) {
       const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
@@ -523,11 +525,6 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
 
 export const getPublicChatAuthSessionId = (): string | null => {
   if (typeof window === 'undefined') {
-    return null;
-  }
-
-  if (isWorkspaceScopedRemoteContext()) {
-    clearPublicChatAuthSessionId();
     return null;
   }
 
@@ -1019,6 +1016,17 @@ export const getRemoteSessionToken = (): string | null => {
       }
     } catch (error) {
       console.warn('⚠️ Failed to read remote session token from cookie:', error);
+    }
+  }
+
+  // Remote-scoped browser sessions authenticate through the public auth session cookie.
+  // Reuse that same session ID as the canonical remote-session token when a separate
+  // aglit_remote_session token was never issued.
+  if (isWorkspaceScopedRemoteContext()) {
+    const authSessionId = getPublicChatAuthSessionId();
+    if (authSessionId) {
+      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = authSessionId;
+      return authSessionId;
     }
   }
 

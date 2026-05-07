@@ -118,6 +118,18 @@ export function getDeviceInfo(deviceNameOverride?: string | null): {
   };
 }
 
+export function getManagedRemoteAccessDeviceOverrides(): {
+  deviceId?: string;
+  deviceName?: string;
+} {
+  const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() || '';
+  const deviceName = process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME?.trim() || '';
+  return {
+    ...(deviceId ? { deviceId } : {}),
+    ...(deviceName ? { deviceName } : {}),
+  };
+}
+
 export type RegisteredDevicePlatform = 'mac' | 'win' | 'linux';
 
 export type RegisteredDeviceSpecs = {
@@ -705,18 +717,23 @@ export class RemoteAccessService extends EventEmitter {
     specs: RegisteredDeviceSpecs;
   }> {
     const systemSettingsService = await this.resolveSystemSettingsService();
-    let remoteAccessDeviceId = '';
-    const remoteAccessDeviceName = systemSettingsService
+    const managedOverrides = getManagedRemoteAccessDeviceOverrides();
+    let remoteAccessDeviceId = managedOverrides.deviceId ?? '';
+    const storedRemoteAccessDeviceName = systemSettingsService
       ? await systemSettingsService
           .getSetting<string>('remoteAccessDeviceName')
           .catch(() => undefined)
       : undefined;
+    const remoteAccessDeviceName =
+      managedOverrides.deviceName ?? storedRemoteAccessDeviceName ?? undefined;
     if (systemSettingsService) {
       remoteAccessDeviceId =
+        remoteAccessDeviceId ||
         (await systemSettingsService
           .getSetting<string>('remoteAccessDeviceId')
           .then(value => (typeof value === 'string' ? value.trim() : ''))
-          .catch(() => '')) || '';
+          .catch(() => '')) ||
+        '';
       if (!remoteAccessDeviceId) {
         remoteAccessDeviceId = generatePersistentDeviceId();
         try {
@@ -6151,6 +6168,68 @@ export class RemoteAccessService extends EventEmitter {
     return tunnelUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
   }
 
+  private buildLocalUserRemoteAccessTunnelUrl(port = this.getRemoteAccessServerPort()): string {
+    return `http://localhost:${port}`;
+  }
+
+  private isCurrentLocalUserTunnelUrl(
+    tunnelUrl: string | undefined | null,
+    desiredPort: number
+  ): boolean {
+    if (!tunnelUrl) {
+      return false;
+    }
+
+    try {
+      const parsed = new URL(tunnelUrl.startsWith('http') ? tunnelUrl : `http://${tunnelUrl}`);
+      const hostname = parsed.hostname.toLowerCase();
+      const port = Number.parseInt(parsed.port, 10);
+      return (
+        (hostname === 'localhost' || hostname === '127.0.0.1') &&
+        Number.isFinite(port) &&
+        port === desiredPort
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private createLocalUserRemoteAccessTunnelInfo(
+    userId: string,
+    remoteAccessPort = this.getRemoteAccessServerPort(),
+    nowIso = new Date().toISOString()
+  ): TunnelInfo {
+    return {
+      targetType: 'user',
+      userId,
+      url: this.buildLocalUserRemoteAccessTunnelUrl(remoteAccessPort),
+      localPort: remoteAccessPort,
+      startedAt: nowIso,
+      lastHeartbeat: nowIso,
+      status: 'active',
+    };
+  }
+
+  private async setLocalUserRemoteAccessTunnel(userId: string): Promise<TunnelInfo> {
+    const remoteAccessPort = this.getRemoteAccessServerPort();
+    const nowIso = new Date().toISOString();
+    const tunnelInfo = this.createLocalUserRemoteAccessTunnelInfo(userId, remoteAccessPort, nowIso);
+
+    this.userRemoteAccessTunnel = {
+      process: null,
+      info: tunnelInfo,
+    };
+
+    await this.saveUserTunnelState(userId, {
+      tunnelUrl: tunnelInfo.url,
+      localPort: tunnelInfo.localPort,
+      savedAt: tunnelInfo.startedAt,
+      lastSeenAt: tunnelInfo.lastHeartbeat,
+    });
+
+    return tunnelInfo;
+  }
+
   private async checkTunnelReachability(tunnelUrl: string, agentId?: string): Promise<boolean> {
     const normalizedUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
     const healthUrl = new URL(
@@ -6318,6 +6397,37 @@ export class RemoteAccessService extends EventEmitter {
     const storedState = await this.loadUserTunnelState(userId);
     if (!storedState?.tunnelUrl) {
       return null;
+    }
+
+    if (this.tunnelProvider?.id === 'local') {
+      const localUrlIsCurrent = this.isCurrentLocalUserTunnelUrl(
+        storedState.tunnelUrl,
+        desiredPort
+      );
+      const localPortIsCurrent =
+        storedState.localPort === undefined || storedState.localPort === desiredPort;
+
+      if (!localUrlIsCurrent || !localPortIsCurrent) {
+        verboseLog(
+          `🧹 [UserRemoteAccess] Local provider refusing stale stored tunnel ${storedState.tunnelUrl} for port ${storedState.localPort ?? 'unknown'}; expected ${this.buildLocalUserRemoteAccessTunnelUrl(desiredPort)}`
+        );
+        await this.clearUserTunnelState(userId);
+        return null;
+      }
+
+      const nowIso = new Date().toISOString();
+      const tunnelInfo = this.createLocalUserRemoteAccessTunnelInfo(userId, desiredPort, nowIso);
+      this.userRemoteAccessTunnel = {
+        process: null,
+        info: tunnelInfo,
+      };
+      await this.saveUserTunnelState(userId, {
+        tunnelUrl: tunnelInfo.url,
+        localPort: tunnelInfo.localPort,
+        savedAt: storedState.savedAt ?? nowIso,
+        lastSeenAt: nowIso,
+      });
+      return tunnelInfo;
     }
 
     let managedProcess: ManagedTunnelProcess | null = null;
@@ -6765,12 +6875,31 @@ export class RemoteAccessService extends EventEmitter {
 
     // Local tunnel provider: skip tunnel process management but still register with API
     if (this.tunnelProvider?.id === 'local') {
+      const desiredPort = this.getRemoteAccessServerPort();
       const tunnelEntry = this.userRemoteAccessTunnel;
-      const tunnelUrl = tunnelEntry?.info.url;
-      if (!tunnelUrl) {
+      const currentUrlIsValid = this.isCurrentLocalUserTunnelUrl(
+        tunnelEntry?.info.url,
+        desiredPort
+      );
+      const currentPortIsValid = tunnelEntry?.info.localPort === desiredPort;
+
+      if (!currentUrlIsValid || !currentPortIsValid) {
+        verboseLog(
+          `🔁 [UserRemoteAccess] Local provider refreshing tunnel registration from ${tunnelEntry?.info.url ?? 'none'}:${tunnelEntry?.info.localPort ?? 'unknown'} to ${this.buildLocalUserRemoteAccessTunnelUrl(desiredPort)}`
+        );
+        const tunnelInfo = await this.setLocalUserRemoteAccessTunnel(userId);
+        this.userRemoteAccessRegistrationAt = null;
+        await this.registerUserRemoteAccessWithAPI(userId, tunnelInfo.url);
+        await this.reconcileSharedTunnelMappings(tunnelInfo.url);
+        return;
+      }
+
+      if (!tunnelEntry) {
         verboseLog(`⚠️ [UserRemoteAccess] Local provider: no tunnel URL available`);
         return;
       }
+
+      const tunnelUrl = tunnelEntry.info.url;
       const shouldRegister =
         !this.userRemoteAccessRegistrationAt ||
         Date.now() - this.userRemoteAccessRegistrationAt > 5 * 60 * 1000;
@@ -7265,21 +7394,9 @@ export class RemoteAccessService extends EventEmitter {
 
     // Local tunnel provider: use direct URL to remote access server (no tunnel process needed)
     if (this.tunnelProvider?.id === 'local') {
-      tunnelUrl = `http://localhost:${remoteAccessPort}`;
+      const tunnelInfo = await this.setLocalUserRemoteAccessTunnel(userId);
+      tunnelUrl = tunnelInfo.url;
       this.log(`✅ Local dev mode: using direct URL ${tunnelUrl} for user remote access`);
-
-      // Set up synthetic tunnel entry so getUserRemoteAccessInfo() returns the URL
-      this.userRemoteAccessTunnel = {
-        process: null,
-        info: {
-          targetType: 'user',
-          userId,
-          url: tunnelUrl,
-          localPort: remoteAccessPort,
-          startedAt: new Date().toISOString(),
-          status: 'active',
-        },
-      };
     } else {
       let tunnelInfo: TunnelInfo;
       try {

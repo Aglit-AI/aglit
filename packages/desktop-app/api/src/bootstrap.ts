@@ -534,16 +534,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const taskScheduler = container.resolve(TaskSchedulerService);
   const taskSlackSocketModeService = container.resolve(TaskSlackSocketModeService);
 
-  // Start evaluation publisher
-  try {
-    const { EvaluationPublishService } =
-      await import('./services/agent/evaluation-publish-service');
-    const evalPublisher = container.resolve(EvaluationPublishService);
-    evalPublisher.start();
-  } catch (error) {
-    console.warn('[Bootstrap] Failed to start evaluation publisher:', error);
-  }
-
   // Start task scheduler (defer in dev mode for faster startup)
   if (!options.skipWarmup) {
     taskScheduler.start();

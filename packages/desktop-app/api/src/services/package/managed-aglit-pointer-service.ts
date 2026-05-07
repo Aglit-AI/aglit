@@ -11,6 +11,7 @@ import { resolveRemoteZipPackageRoots } from './remote-workspace-package-cache';
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';
 const DEFAULT_PACKAGE_SLUG = 'default-workspace';
+const BUNDLED_PACKAGE_RESOURCES_DIR = 'package-resources';
 const SNAPSHOT_CACHE_TTL_MS = 2_000;
 const FAILED_REFERENCE_RETRY_TTL_MS = 30_000;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -98,6 +99,19 @@ function buildReferenceCounts(context: LoadedPackageContext): PackageReferenceRe
     customTools: context.manifest.resources.customTools.length,
     skills: context.manifest.resources.skills.length,
     widgets: context.manifest.resources.widgets.length,
+  };
+}
+
+function buildManifestCounts(manifest: PackageResourceManifest): PackageReferenceRecord['counts'] {
+  return {
+    agents: manifest.resources.agents.length,
+    tasks: manifest.resources.tasks.length,
+    browserProfiles: 0,
+    terminalProfiles: 0,
+    desktopAppProfiles: 0,
+    customTools: manifest.resources.customTools.length,
+    skills: manifest.resources.skills.length,
+    widgets: manifest.resources.widgets.length,
   };
 }
 
@@ -926,10 +940,50 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   };
 
   const metadata = (await readJson('metadata.json', {})) as Record<string, unknown>;
+  const workspaceId =
+    typeof metadata.workspaceId === 'string' && metadata.workspaceId.trim().length > 0
+      ? metadata.workspaceId.trim()
+      : undefined;
   const slug =
     typeof metadata.slug === 'string' && metadata.slug.trim().length > 0
       ? metadata.slug.trim()
       : DEFAULT_PACKAGE_SLUG;
+  const companyId =
+    typeof metadata.companyId === 'string' && metadata.companyId.trim().length > 0
+      ? metadata.companyId.trim()
+      : undefined;
+  const companyName =
+    typeof metadata.companyName === 'string' && metadata.companyName.trim().length > 0
+      ? metadata.companyName.trim()
+      : undefined;
+  const companyLogoUrl =
+    typeof metadata.companyLogoUrl === 'string' && metadata.companyLogoUrl.trim().length > 0
+      ? metadata.companyLogoUrl.trim()
+      : undefined;
+  const primaryAssistantAgentId =
+    typeof metadata.primaryAssistantAgentId === 'string' &&
+    metadata.primaryAssistantAgentId.trim().length > 0
+      ? metadata.primaryAssistantAgentId.trim()
+      : undefined;
+  const primaryAssistantName =
+    typeof metadata.primaryAssistantName === 'string' &&
+    metadata.primaryAssistantName.trim().length > 0
+      ? metadata.primaryAssistantName.trim()
+      : undefined;
+  const primaryAssistantShortDescription =
+    typeof metadata.primaryAssistantShortDescription === 'string' &&
+    metadata.primaryAssistantShortDescription.trim().length > 0
+      ? metadata.primaryAssistantShortDescription.trim()
+      : undefined;
+  const primaryAssistantExamplePhrases = toStringArray(metadata.primaryAssistantExamplePhrases);
+  const remoteAccessAllowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    metadata.remoteAccessAllowedEmailPatterns,
+    companyId
+  );
+  const websiteBranding =
+    metadata.websiteBranding && typeof metadata.websiteBranding === 'object'
+      ? (metadata.websiteBranding as Record<string, unknown>)
+      : undefined;
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -940,6 +994,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   const widgets = normalizeWidgets(await readJson('widgets/widgets.json', []));
 
   return {
+    ...(workspaceId ? { workspaceId } : {}),
     slug,
     version:
       typeof metadata.version === 'string' && metadata.version.trim().length > 0
@@ -949,6 +1004,15 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       typeof metadata.displayName === 'string' && metadata.displayName.trim().length > 0
         ? metadata.displayName.trim()
         : undefined,
+    ...(companyId ? { companyId } : {}),
+    ...(companyName ? { companyName } : {}),
+    ...(companyLogoUrl ? { companyLogoUrl } : {}),
+    ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
+    ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
+    ...(primaryAssistantName ? { primaryAssistantName } : {}),
+    ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
+    ...(primaryAssistantExamplePhrases.length > 0 ? { primaryAssistantExamplePhrases } : {}),
+    ...(websiteBranding ? { websiteBranding } : {}),
     resources: {
       agents: Array.isArray(agents) ? agents : [],
       tasks,
@@ -957,6 +1021,107 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       widgets,
     },
   };
+}
+
+async function listBundledPackageResourceRoots(): Promise<string[]> {
+  const candidates = [
+    typeof process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT === 'string'
+      ? process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT.trim()
+      : '',
+    typeof process.resourcesPath === 'string' && process.resourcesPath.trim().length > 0
+      ? path.join(process.resourcesPath.trim(), BUNDLED_PACKAGE_RESOURCES_DIR)
+      : '',
+  ].filter(Boolean);
+
+  const roots: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const root = path.resolve(candidate);
+    if (seen.has(root) || !(await pathExists(root))) {
+      continue;
+    }
+    seen.add(root);
+    roots.push(root);
+  }
+  return roots;
+}
+
+async function listBundledPackageReferences(): Promise<PackageReferenceRecord[]> {
+  const roots = await listBundledPackageResourceRoots();
+  const references: PackageReferenceRecord[] = [];
+  for (const root of roots) {
+    let entries: string[] = [];
+    try {
+      const dirents = await fs.readdir(root, { withFileTypes: true });
+      entries = dirents.filter(entry => entry.isDirectory()).map(entry => entry.name);
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const defaultsRoot = path.join(root, entry);
+      if (!(await pathExists(path.join(defaultsRoot, 'metadata.json')))) {
+        continue;
+      }
+
+      try {
+        const manifest = await loadManifestFromDefaults(defaultsRoot);
+        const workspaceId = resolvePinnedWorkspaceIdFromManifest(manifest);
+        if (!workspaceId) {
+          continue;
+        }
+        const counts = buildManifestCounts(manifest);
+        const timestamp = new Date(0).toISOString();
+        references.push({
+          id: workspaceId,
+          slug: manifest.slug,
+          ...(manifest.displayName ? { displayName: manifest.displayName } : {}),
+          sourceType: 'local_path',
+          sourcePath: defaultsRoot,
+          packageRoot: defaultsRoot,
+          defaultsRoot,
+          version: manifest.version,
+          source: 'defaults',
+          updatePreference: 'manual',
+          enabled: true,
+          lastCheckedAt: timestamp,
+          lastSyncedAt: timestamp,
+          contentHash: createHash('sha256')
+            .update(JSON.stringify({ workspaceId, slug: manifest.slug, counts }))
+            .digest('hex'),
+          counts,
+          ...(manifest.companyId ? { companyId: manifest.companyId } : {}),
+          ...(manifest.companyName ? { companyName: manifest.companyName } : {}),
+          ...(manifest.companyLogoUrl ? { companyLogoUrl: manifest.companyLogoUrl } : {}),
+          ...(manifest.remoteAccessAllowedEmailPatterns &&
+          manifest.remoteAccessAllowedEmailPatterns.length > 0
+            ? { remoteAccessAllowedEmailPatterns: manifest.remoteAccessAllowedEmailPatterns }
+            : {}),
+          ...(manifest.primaryAssistantAgentId
+            ? { primaryAssistantAgentId: manifest.primaryAssistantAgentId }
+            : {}),
+          ...(manifest.primaryAssistantName
+            ? { primaryAssistantName: manifest.primaryAssistantName }
+            : {}),
+          ...(manifest.primaryAssistantShortDescription
+            ? { primaryAssistantShortDescription: manifest.primaryAssistantShortDescription }
+            : {}),
+          ...(manifest.primaryAssistantExamplePhrases &&
+          manifest.primaryAssistantExamplePhrases.length > 0
+            ? { primaryAssistantExamplePhrases: manifest.primaryAssistantExamplePhrases }
+            : {}),
+          ...(manifest.websiteBranding ? { websiteBranding: manifest.websiteBranding } : {}),
+        });
+      } catch (error) {
+        console.warn('[ManagedAglitPointer] Failed to load bundled package resource', {
+          defaultsRoot,
+          error: error instanceof Error ? error.message : error,
+        });
+      }
+    }
+  }
+
+  return references;
 }
 
 async function loadPackageManifest(
@@ -1596,14 +1761,45 @@ export async function listPackageReferences(
     )
   );
 
-  return records
-    .filter((record): record is PackageReferenceRecord => !!record)
-    .filter(record => record.enabled !== false)
-    .sort(
-      (a, b) =>
-        Date.parse(b.lastCheckedAt || b.lastSyncedAt) -
-        Date.parse(a.lastCheckedAt || a.lastSyncedAt)
+  const storedRecords = records.filter((record): record is PackageReferenceRecord => !!record);
+  const disabledStoredIds = new Set(
+    storedRecords
+      .filter(record => record.enabled === false)
+      .map(record => record.id)
+      .filter(Boolean)
+  );
+  const enabledStoredById = new Map<string, PackageReferenceRecord>();
+  for (const record of storedRecords) {
+    if (record.enabled === false || !record.id) {
+      continue;
+    }
+    enabledStoredById.set(record.id, record);
+  }
+
+  const bundledReferences = await listBundledPackageReferences();
+  for (const bundled of bundledReferences) {
+    if (!bundled.id || disabledStoredIds.has(bundled.id)) {
+      continue;
+    }
+    const stored = enabledStoredById.get(bundled.id);
+    enabledStoredById.set(
+      bundled.id,
+      stored
+        ? {
+            ...bundled,
+            ...stored,
+            sourcePath: stored.sourcePath || bundled.sourcePath,
+            packageRoot: stored.packageRoot || bundled.packageRoot,
+            defaultsRoot: stored.defaultsRoot || bundled.defaultsRoot,
+          }
+        : bundled
     );
+  }
+
+  return Array.from(enabledStoredById.values()).sort(
+    (a, b) =>
+      Date.parse(b.lastCheckedAt || b.lastSyncedAt) - Date.parse(a.lastCheckedAt || a.lastSyncedAt)
+  );
 }
 
 async function resolveEffectiveWorkspaceReference(

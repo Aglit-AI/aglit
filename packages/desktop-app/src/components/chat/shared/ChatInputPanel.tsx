@@ -166,17 +166,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const isStreaming = useMemo(() => {
     if (isLoadingOverride !== undefined) return isLoadingOverride;
-    return Boolean(
-      activeSessionEntry?.status === 'active' ||
-      activeSessionEntry?.isStreaming ||
-      activeSessionEntry?.hasPendingApproval
-    );
-  }, [
-    isLoadingOverride,
-    activeSessionEntry?.status,
-    activeSessionEntry?.isStreaming,
-    activeSessionEntry?.hasPendingApproval,
-  ]);
+    return Boolean(activeSessionEntry?.isStreaming || activeSessionEntry?.hasPendingApproval);
+  }, [isLoadingOverride, activeSessionEntry?.isStreaming, activeSessionEntry?.hasPendingApproval]);
   const isSending = isStreaming;
   const placeholderHints = useMemo(() => ['Aa'], []);
   const rotatingPlaceholder = useIntervalRotation(placeholderHints, 8000);

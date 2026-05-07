@@ -3,7 +3,6 @@ import {
   getRemoteDeviceId,
   getPublicRuntimeApiKey,
   getRemoteWorkspaceIdFromLocation,
-  REMOTE_WORKSPACE_RUNTIME_API_PREFIX,
   getRemoteUserAuthHeaders,
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
@@ -245,9 +244,6 @@ export const refreshPublicAuthSession = async (requestPath?: string): Promise<bo
     }
     searchParams.set('lightweight', '1');
     const search = searchParams.toString();
-    if (workspaceContext.isWorkspaceScoped) {
-      return `${REMOTE_WORKSPACE_RUNTIME_API_PREFIX}/chats/auth${search ? `?${search}` : ''}`;
-    }
     return `/chats/auth${search ? `?${search}` : ''}`;
   })();
   try {

@@ -2,6 +2,8 @@ import type { Request } from 'express';
 import { createHash, createPublicKey, verify } from 'crypto';
 
 const WORKER_IDENTITY_PUBLIC_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY';
+const WORKER_IDENTITY_PUBLIC_KEY_FALLBACK =
+  'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
 const WORKER_IDENTITY_VERSION = 'v1';
 const WORKER_IDENTITY_ALGORITHM = 'RSA-SHA256';
 const WORKER_IDENTITY_MAX_AGE_MS = 60 * 1000;
@@ -149,6 +151,15 @@ function claimsEqual(left: RemoteWorkerIdentityClaims, right: RemoteWorkerIdenti
   );
 }
 
+function getWorkerIdentityPublicKeyMaterial(): string | null {
+  const configured = process.env[WORKER_IDENTITY_PUBLIC_KEY_ENV]?.trim();
+  if (configured) {
+    return configured;
+  }
+  const fallback = WORKER_IDENTITY_PUBLIC_KEY_FALLBACK.trim();
+  return fallback.length > 0 ? fallback : null;
+}
+
 export function verifyRemoteWorkerIdentity(
   req: Request,
   claims: RemoteWorkerIdentityClaims
@@ -175,7 +186,7 @@ export function verifyRemoteWorkerIdentity(
     };
   }
 
-  const publicKeyMaterial = process.env[WORKER_IDENTITY_PUBLIC_KEY_ENV]?.trim();
+  const publicKeyMaterial = getWorkerIdentityPublicKeyMaterial();
   if (!publicKeyMaterial) {
     return {
       ok: false,

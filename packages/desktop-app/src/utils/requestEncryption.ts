@@ -1,3 +1,4 @@
+import { p256 } from '@noble/curves/p256';
 import type { EncryptionKeyAlgorithm } from '@aglit-ai/types';
 
 const DB_NAME = 'aglit-request-encryption';
@@ -172,6 +173,43 @@ function ensureArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
   return buffer;
 }
 
+function extractP256PublicKeyFromSpki(spkiBytes: Uint8Array): Uint8Array {
+  if (spkiBytes.length === 91) {
+    return spkiBytes.slice(26);
+  }
+  if (spkiBytes.length === 65 && spkiBytes[0] === 0x04) {
+    return spkiBytes;
+  }
+  if (spkiBytes.length === 33 && (spkiBytes[0] === 0x02 || spkiBytes[0] === 0x03)) {
+    return spkiBytes;
+  }
+  throw new Error(`Invalid P-256 public key length: ${spkiBytes.length}`);
+}
+
+function rawPrivateKeyToJwk(privateKeyBytes: Uint8Array): JsonWebKey {
+  if (privateKeyBytes.length !== 32) {
+    throw new Error(`Invalid P-256 private key length: ${privateKeyBytes.length}`);
+  }
+  const privateKey = p256RawToBase64Url(privateKeyBytes);
+  const publicKey = extractP256PublicKeyFromSpki(p256.getPublicKey(privateKeyBytes, false));
+  return {
+    kty: 'EC',
+    crv: 'P-256',
+    d: privateKey,
+    x: p256RawToBase64Url(publicKey.slice(1, 33)),
+    y: p256RawToBase64Url(publicKey.slice(33, 65)),
+    ext: false,
+    key_ops: ['deriveBits'],
+  };
+}
+
+function p256RawToBase64Url(bytes: Uint8Array): string {
+  return arrayBufferToBase64(ensureArrayBuffer(bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
 async function getDeviceEntry(): Promise<StoredEncryptionEntry | null> {
   const db = await openDatabase();
   const entry = await new Promise<StoredEncryptionEntry | undefined>((resolve, reject) => {
@@ -235,16 +273,32 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
         typeof injectedKeys.serverPublicKeyBase64 === 'string' &&
         injectedKeys.serverPublicKeyBase64.length > 0
       ) {
-        const clientPrivateKey = await crypto.subtle.importKey(
-          'pkcs8',
-          base64ToArrayBuffer(injectedKeys.privateKeyBase64),
-          {
-            name: 'ECDH',
-            namedCurve: 'P-256',
-          },
-          false,
-          ['deriveKey', 'deriveBits']
-        );
+        let privateKeyBytes = new Uint8Array(base64ToArrayBuffer(injectedKeys.privateKeyBase64));
+        if (privateKeyBytes.length === 33 && privateKeyBytes[32] === 0) {
+          privateKeyBytes = privateKeyBytes.slice(0, 32);
+        }
+        const clientPrivateKey =
+          privateKeyBytes.length === 32
+            ? await crypto.subtle.importKey(
+                'jwk',
+                rawPrivateKeyToJwk(privateKeyBytes),
+                {
+                  name: 'ECDH',
+                  namedCurve: 'P-256',
+                },
+                false,
+                ['deriveBits']
+              )
+            : await crypto.subtle.importKey(
+                'pkcs8',
+                base64ToArrayBuffer(injectedKeys.privateKeyBase64),
+                {
+                  name: 'ECDH',
+                  namedCurve: 'P-256',
+                },
+                false,
+                ['deriveBits']
+              );
         const serverPublicKey = await crypto.subtle.importKey(
           'spki',
           base64ToArrayBuffer(injectedKeys.serverPublicKeyBase64),

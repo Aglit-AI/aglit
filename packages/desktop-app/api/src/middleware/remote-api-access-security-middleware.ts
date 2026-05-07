@@ -1409,39 +1409,21 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               authMode,
             });
             if (!workerIdentityVerification.ok) {
-              const allowDevWorkerIdentityBypass =
-                workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING' &&
-                (process.env.AGLIT_RUNTIME_MODE === 'development' ||
-                  process.env.NODE_ENV === 'development');
-              if (allowDevWorkerIdentityBypass) {
-                console.warn(
-                  `⚠️ [RemoteAccessSec] [${requestId}] Missing worker identity public key in development runtime; trusting Cloudflare OAuth headers for ${cloudflareEmail}`
-                );
-                req.remoteUser = {
-                  email: cloudflareEmail,
-                  id:
-                    (req.headers['x-aglit-user-id'] as string | undefined) ||
-                    `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
-                };
-                (req.headers as Record<string, unknown>)['x-aglit-user-email'] = cloudflareEmail;
-                authenticatedViaOAuth = true;
-              } else {
-                const status =
-                  workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
-                    ? 503
-                    : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
-                        workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
-                      ? 401
-                      : 403;
-                console.warn(
-                  `🚫 [RemoteAccessSec] [${requestId}] Invalid worker identity for ${cloudflareEmail}: ${workerIdentityVerification.message}`
-                );
-                return res.status(status).json({
-                  error: status === 503 ? 'Service Unavailable' : 'Unauthorized',
-                  message: workerIdentityVerification.message,
-                  code: workerIdentityVerification.code,
-                });
-              }
+              const status =
+                workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_CONFIG_MISSING'
+                  ? 503
+                  : workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_EXPIRED' ||
+                      workerIdentityVerification.code === 'REMOTE_WORKER_IDENTITY_REPLAYED'
+                    ? 401
+                    : 403;
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid worker identity for ${cloudflareEmail}: ${workerIdentityVerification.message}`
+              );
+              return res.status(status).json({
+                error: status === 503 ? 'Service Unavailable' : 'Unauthorized',
+                message: workerIdentityVerification.message,
+                code: workerIdentityVerification.code,
+              });
             }
             if (authenticatedViaOAuth) {
               console.log(

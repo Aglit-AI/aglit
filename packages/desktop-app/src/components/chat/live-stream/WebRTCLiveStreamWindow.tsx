@@ -5,7 +5,6 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
@@ -123,7 +122,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     () => formatFooterText(filteredLatestAnnotation),
     [filteredLatestAnnotation]
   );
-  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const title = useMemo(
     () =>
       transparentHeader && streamType === 'desktop'
@@ -185,7 +183,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     Boolean(sessionId) &&
     Boolean(streamId);
   const allowFrameFallback =
-    status !== 'ended' && (visualFrames.length > 0 || allowScopedRemoteDesktopFrameFallback);
+    visualFrames.length > 0 || (status !== 'ended' && allowScopedRemoteDesktopFrameFallback);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -263,32 +261,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const isRtcInteractive =
     !interactionBlocked && !isPreview && hasInteractionContext && webRtcConnected;
 
-  useEffect(() => {
-    const shouldKeepSessionLive = webRtcConnected || webRtcBootstrapping;
-    if (!sessionId || !shouldKeepSessionLive) {
-      return;
-    }
-
-    markSessionActive(sessionId, {
-      agentId,
-      streamId,
-      isStreaming: true,
-      lastActivity: Date.now(),
-    });
-
-    const interval = window.setInterval(() => {
-      markSessionActive(sessionId, {
-        agentId,
-        streamId,
-        isStreaming: true,
-        lastActivity: Date.now(),
-      });
-    }, 2000);
-
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [agentId, markSessionActive, sessionId, streamId, webRtcBootstrapping, webRtcConnected]);
   const {
     handleClick,
     handleContextMenu,

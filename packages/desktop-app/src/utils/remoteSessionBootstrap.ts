@@ -4,7 +4,6 @@ import {
   setRemoteSessionToken,
   setRemoteUserEmail,
 } from '../config/api';
-import { hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { setServerEncryptionPublicKey } from './requestEncryption';
 
 type RemoteSessionBootstrapPayload = {
@@ -37,8 +36,6 @@ export const applyRemoteSessionBootstrapPayload = async (
     readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
   const authenticatedEmail = readTrimmedString(payload?.authenticatedEmail)?.toLowerCase() ?? null;
   const serverEncryptionPublicKey = readTrimmedString(payload?.serverEncryptionPublicKey);
-  const isWorkspaceScopedRemote = typeof window !== 'undefined' && hasRemoteWorkspaceContext();
-
   if (sessionToken) {
     setRemoteSessionToken(sessionToken);
   }
@@ -48,7 +45,7 @@ export const applyRemoteSessionBootstrapPayload = async (
   if (authenticatedEmail) {
     setRemoteUserEmail(authenticatedEmail);
   }
-  if (sessionId && options.persistChatAuthSession && !isWorkspaceScopedRemote) {
+  if (sessionId && options.persistChatAuthSession) {
     setPublicChatAuthSessionId(sessionId);
   }
 
