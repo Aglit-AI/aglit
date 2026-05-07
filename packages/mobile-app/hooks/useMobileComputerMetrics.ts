@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 
 import type { ComputerMetricsSnapshot, ComputerMetricsToolResult } from '@aglit-ai/types';
 
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 type FetchRetryOptions = {
   attempts?: number;
@@ -46,8 +45,6 @@ type UseMobileComputerMetricsProps = {
   refreshAccessTokenSafely: () => Promise<void>;
   decryptResponseData: (payload: unknown) => unknown;
   fetchWithRetry: FetchWithRetry;
-  apiBaseUrl: string;
-  buildAuthHeaders: () => Record<string, string>;
 };
 
 export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
@@ -62,11 +59,7 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
     buildSignedRequest,
     refreshAccessTokenSafely,
     decryptResponseData,
-    fetchWithRetry,
-    apiBaseUrl,
-    buildAuthHeaders,
   } = props;
-  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
   const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
   const setAccountSettingsDrawerState = useMobileAccountSettingsDrawerStore(
     state => state.setDrawerState
@@ -187,50 +180,12 @@ export function useMobileComputerMetrics(props: UseMobileComputerMetricsProps) {
       if (parsedToolSnapshot) {
         return parsedToolSnapshot;
       }
-
-      const fallbackResponse = await fetchWithRetry(
-        publicApiClient.resolveUrl('/users/me/computer-metrics', {}),
-        () => {
-          return {
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(),
-            },
-            credentials: 'include',
-          };
-        },
-        {
-          attempts: 2,
-          retryDelayMs: 400,
-          onRetry: async (_, res) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-        }
-      );
-      if (!fallbackResponse.ok) {
-        return null;
-      }
-      const fallbackPayload = (await fallbackResponse.json()) as {
-        success?: boolean;
-        capturedAt?: string;
-        system?: ComputerMetricsSnapshot['system'];
-        aglit?: ComputerMetricsSnapshot['aglit'];
-      };
-      if (fallbackPayload?.success !== true) {
-        return null;
-      }
-      return toSnapshot(fallbackPayload as ComputerMetricsSnapshot);
+      return null;
     }, [
       activeRemoteDeviceIdRef,
       appendRemoteAccessDeviceId,
-      buildAuthHeaders,
       buildSignedRequest,
       decryptResponseData,
-      fetchWithRetry,
-      publicApiClient,
       refreshAccessTokenSafely,
       remoteAccessApiUrl,
       resolveAgentTarget,

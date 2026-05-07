@@ -272,6 +272,22 @@ export function useAnywhereAccessDialogEntry(props: any) {
   }, [needsRemoteAuthRepair, needsSetupDialog, suppressAutoTwoFactorDialogRef]);
 
   useEffect(() => {
+    if (!useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
+      return;
+    }
+    if (needsSetupDialog || needsRemoteAuthRepair) {
+      return;
+    }
+    setShowAnywhereAccessDialog(false);
+    openedAnywhereAccessDialogRef.current = false;
+  }, [
+    needsRemoteAuthRepair,
+    needsSetupDialog,
+    openedAnywhereAccessDialogRef,
+    setShowAnywhereAccessDialog,
+  ]);
+
+  useEffect(() => {
     if (!hasSession || selectedMainSection !== 'chat' || remoteDevicesCount > 0) {
       autoPromptedForNoDevicesRef.current = false;
     }

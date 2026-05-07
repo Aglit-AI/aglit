@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
+import { RuntimeApiEndpoint, buildRuntimeApiUrl } from '@aglit-ai/types';
 
 export function useMobileAgentsAndChats(props: any) {
   const {
@@ -10,7 +10,6 @@ export function useMobileAgentsAndChats(props: any) {
     appendRemoteAccessDeviceId,
     buildAuthHeaders,
     decryptResponseData,
-    fetchWithRetry,
     refreshAccessTokenSafely,
     handleAccountDeleted,
     applyRemoteSessionForDevice,
@@ -49,12 +48,35 @@ export function useMobileAgentsAndChats(props: any) {
     setIsLoadingMoreChats,
     setChatsError,
     chatFetchInFlightRef,
-    apiBaseUrl,
+    remoteAccessApiUrl,
     desktopUnreachable,
     deviceSetupRequired,
     hasOpenChatTarget,
   } = props;
-  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
+  const remoteAccessRootUrl = useMemo(
+    () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
+    [remoteAccessApiUrl]
+  );
+  const buildRemoteRuntimeUrl = useCallback(
+    (
+      endpoint: typeof RuntimeApiEndpoint.LIST_AGENTS | typeof RuntimeApiEndpoint.LIST_CHATS,
+      query: Record<string, string | number | boolean | null | undefined>
+    ) =>
+      buildRuntimeApiUrl(endpoint, {}, { baseUrl: remoteAccessRootUrl, query, context: 'remote' }),
+    [remoteAccessRootUrl]
+  );
+  const fetchRemoteRuntime = useCallback(
+    (url: string) =>
+      fetch(url, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders({}),
+        },
+        credentials: 'include',
+      }),
+    [buildAuthHeaders]
+  );
 
   const loadAgents = useCallback(async () => {
     if (!hasSession) {
@@ -66,29 +88,45 @@ export function useMobileAgentsAndChats(props: any) {
     setAgentsLoading(true);
 
     try {
-      const fetchAgentsWithDevice = async (deviceIdOverride?: string | null) => {
-        const agentsUrl = publicApiClient.resolveUrl('/users/me/agents', {
-          ...(deviceIdOverride ? { remoteDeviceId: deviceIdOverride } : {}),
+      const fetchAgentsWithDevice = async (deviceIdOverride: string) => {
+        const agentsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_AGENTS, {
+          deviceId: deviceIdOverride,
         });
-        return await fetchWithRetry(
-          agentsUrl,
-          () => ({
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(),
-            },
-            credentials: 'include',
-          }),
-          {
-            onRetry: async (_attempt: number, res: Response | undefined) => {
-              if (res?.status === 401) {
-                await refreshAccessTokenSafely();
-              }
-            },
-            onAccountDeleted: handleAccountDeleted,
+        if (__DEV__) {
+          console.log('[loadAgents] requesting agents list', {
+            activeDeviceId: activeRemoteDeviceIdRef.current,
+            deviceId: deviceIdOverride,
+            url: agentsUrl,
+          });
+        }
+        const attempts = 3;
+        let response: Response | null = null;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          response = await fetchRemoteRuntime(agentsUrl);
+
+          if (response.status === 403) {
+            const body = await response
+              .clone()
+              .json()
+              .catch(() => null);
+            if (body?.error === 'account_deleted' || body?.code === 'account_deleted') {
+              await handleAccountDeleted();
+              return response;
+            }
           }
-        );
+
+          if (response.status !== 401 || attempt === attempts - 1) {
+            return response;
+          }
+
+          await refreshAccessTokenSafely();
+          console.warn('[loadAgents] retrying agents list after 401', {
+            attempt: attempt + 1,
+            url: agentsUrl,
+          });
+        }
+
+        return response ?? (await fetchRemoteRuntime(agentsUrl));
       };
 
       const initialDeviceId = activeRemoteDeviceIdRef.current;
@@ -98,9 +136,14 @@ export function useMobileAgentsAndChats(props: any) {
       }
 
       let attemptedDeviceId = preferredInitialDeviceId ?? initialDeviceId;
+      if (!attemptedDeviceId) {
+        setAgents([]);
+        setAgentsError(null);
+        return;
+      }
       let response = await fetchAgentsWithDevice(attemptedDeviceId);
       let errorBody: any = null;
-      const allowFallbackDeviceSelection = !attemptedDeviceId;
+      const allowFallbackDeviceSelection = false;
 
       if (!response.ok) {
         errorBody = await response.json().catch(() => null);
@@ -142,6 +185,7 @@ export function useMobileAgentsAndChats(props: any) {
         if (response.status >= 500) {
           console.warn('[loadAgents] Marking desktop unreachable after server error', {
             status: response.status,
+            statusText: response.statusText,
             activeDeviceId: activeRemoteDeviceIdRef.current,
             reason: errorBody?.reason ?? null,
             message: errorBody?.message ?? null,
@@ -172,6 +216,11 @@ export function useMobileAgentsAndChats(props: any) {
         availableAgents?: any[];
       };
 
+      console.info('[loadAgents] success', {
+        activeDeviceId: activeRemoteDeviceIdRef.current,
+        keys: Object.keys(data ?? {}),
+      });
+
       const listCandidates =
         (Array.isArray(data?.agents) && data.agents) ||
         (Array.isArray(data?.publishedAgents) && data.publishedAgents) ||
@@ -195,6 +244,11 @@ export function useMobileAgentsAndChats(props: any) {
       setAgentsPage(0);
     } catch (error) {
       console.error('Failed to load agents', error);
+      console.warn('[loadAgents] catch details', {
+        activeDeviceId: activeRemoteDeviceIdRef.current,
+        message: error instanceof Error ? error.message : String(error),
+        body: (error as any)?.body ?? null,
+      });
       applyChallengeTargetFromPayload((error as any)?.body, 'loadAgents');
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
       const reason = getRemoteSessionErrorReason(error);
@@ -247,12 +301,12 @@ export function useMobileAgentsAndChats(props: any) {
     decryptResponseData,
     desktopUnreachable,
     deviceSetupRequired,
-    fetchWithRetry,
     forceNewChallengeRef,
     getRemoteSessionErrorReason,
     handleAccountDeleted,
     hasSession,
-    publicApiClient,
+    buildRemoteRuntimeUrl,
+    fetchRemoteRuntime,
     isEncryptionKeyMismatchError,
     isRemoteSessionSetupRequiredError,
     parseCompositeAgentId,
@@ -317,31 +371,51 @@ export function useMobileAgentsAndChats(props: any) {
       }
 
       try {
-        const fetchChatsWithDevice = async (deviceIdOverride?: string | null) => {
-          const chatsUrl = publicApiClient.resolveUrl('/users/me/chats', {
+        const fetchChatsWithDevice = async (deviceIdOverride: string) => {
+          const chatsInput = {
             limit: requestLimit,
             offset: requestOffset,
-            ...(deviceIdOverride ? { remoteDeviceId: deviceIdOverride } : {}),
-          });
-          return await fetchWithRetry(
-            chatsUrl,
-            () => ({
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-                ...buildAuthHeaders(),
-              },
-              credentials: 'include',
-            }),
-            {
-              onRetry: async (_attempt: number, res: Response | undefined) => {
-                if (res?.status === 401) {
-                  await refreshAccessTokenSafely();
-                }
-              },
-              onAccountDeleted: handleAccountDeleted,
+            deviceId: deviceIdOverride,
+          };
+          const chatsUrl = buildRemoteRuntimeUrl(RuntimeApiEndpoint.LIST_CHATS, chatsInput);
+          if (__DEV__) {
+            console.log('[loadChats] requesting chats list', {
+              activeDeviceId: activeRemoteDeviceIdRef.current,
+              deviceId: deviceIdOverride,
+              url: chatsUrl,
+              limit: requestLimit,
+              offset: requestOffset,
+            });
+          }
+
+          const attempts = 3;
+          let response: Response | null = null;
+          for (let attempt = 0; attempt < attempts; attempt += 1) {
+            response = await fetchRemoteRuntime(chatsUrl);
+
+            if (response.status === 403) {
+              const body = await response
+                .clone()
+                .json()
+                .catch(() => null);
+              if (body?.error === 'account_deleted' || body?.code === 'account_deleted') {
+                await handleAccountDeleted();
+                return response;
+              }
             }
-          );
+
+            if (response.status !== 401 || attempt === attempts - 1) {
+              return response;
+            }
+
+            await refreshAccessTokenSafely();
+            console.warn('[loadChats] retrying chats list after 401', {
+              attempt: attempt + 1,
+              url: chatsUrl,
+            });
+          }
+
+          return response ?? (await fetchRemoteRuntime(chatsUrl));
         };
 
         const chatsFetchTimeoutMs = 60000;
@@ -363,9 +437,17 @@ export function useMobileAgentsAndChats(props: any) {
         }
 
         let attemptedDeviceId = preferredInitialDeviceId ?? initialDeviceId;
+        if (!attemptedDeviceId) {
+          if (!incremental) {
+            setChats([]);
+            setTotalChatCount(0);
+            setChatsError(null);
+          }
+          return;
+        }
         let response = await withTimeout(fetchChatsWithDevice(attemptedDeviceId));
         let errorBody: any = null;
-        const allowFallbackDeviceSelection = !attemptedDeviceId;
+        const allowFallbackDeviceSelection = false;
         if (!response.ok) {
           errorBody = await response.json().catch(() => null);
           const shouldRetryOnMissingSession =
@@ -421,6 +503,7 @@ export function useMobileAgentsAndChats(props: any) {
           if (response.status >= 500) {
             console.warn('[loadChats] Marking desktop unreachable after server error', {
               status: response.status,
+              statusText: response.statusText,
               activeDeviceId: activeRemoteDeviceIdRef.current,
               attemptedDeviceId,
               reason: errorBody?.reason ?? null,
@@ -461,6 +544,16 @@ export function useMobileAgentsAndChats(props: any) {
           summaries?: any[];
           totalCount?: number;
         };
+
+        console.info('[loadChats] success', {
+          activeDeviceId: activeRemoteDeviceIdRef.current,
+          attemptedDeviceId,
+          incremental,
+          requestLimit,
+          requestOffset,
+          totalCount: typeof data?.totalCount === 'number' ? data.totalCount : null,
+          keys: Object.keys(data ?? {}),
+        });
 
         const listRaw = Array.isArray(data?.conversations)
           ? data.conversations
@@ -584,6 +677,12 @@ export function useMobileAgentsAndChats(props: any) {
         });
       } catch (error) {
         console.error('Failed to load chats', error);
+        console.warn('[loadChats] catch details', {
+          activeDeviceId: activeRemoteDeviceIdRef.current,
+          incremental,
+          message: error instanceof Error ? error.message : String(error),
+          body: (error as any)?.body ?? null,
+        });
         logAppEvent('chat_list_load_failed', {
           fetch_limit: effectiveLimit,
           incremental,
@@ -657,7 +756,6 @@ export function useMobileAgentsAndChats(props: any) {
       decryptResponseData,
       desktopUnreachable,
       deviceSetupRequired,
-      fetchWithRetry,
       firstNonEmptyString,
       forceNewChallengeRef,
       getRemoteSessionErrorReason,
@@ -665,7 +763,8 @@ export function useMobileAgentsAndChats(props: any) {
       hasSession,
       hasOpenChatTarget,
       hasStoredRemoteSessionForDevice,
-      publicApiClient,
+      buildRemoteRuntimeUrl,
+      fetchRemoteRuntime,
       isEncryptionKeyMismatchError,
       isRemoteSessionSetupRequiredError,
       logAppEvent,

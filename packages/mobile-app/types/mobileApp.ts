@@ -144,6 +144,7 @@ export type ConversationSummary = components['schemas']['RemoteConversationSumma
 export type ActiveChatTarget = {
   agentId: string;
   title: string;
+  deviceId: string;
   sessionId?: string;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
@@ -151,7 +152,6 @@ export type ActiveChatTarget = {
   initialSessionSnapshot?: SessionConversation | null;
   openLoadingImmediately?: boolean;
   surface?: 'chat' | 'computer' | 'terminal';
-  deviceId?: string | null;
   platform?: 'mac' | 'win' | 'linux' | null;
   urlPath?: string | null;
   reloadNonce?: string | null;

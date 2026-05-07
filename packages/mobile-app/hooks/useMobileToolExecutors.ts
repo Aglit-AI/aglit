@@ -1,33 +1,25 @@
 import { useCallback, useMemo } from 'react';
-import type { ToolExecutionRequest, ToolExecutionResponse } from '@aglit-ai/types';
 import {
-  PUBLIC_API_ROUTE_USERS_ME_AGENT_TOOLS_EXECUTE,
-  type PublicApiRoutePath,
-} from '@aglit-ai/public-api-client';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
+  RuntimeApiEndpoint,
+  buildRuntimeApiUrl,
+  type ToolExecutionRequest,
+  type ToolExecutionResponse,
+} from '@aglit-ai/types';
 
 export function useMobileToolExecutors(props: any) {
-  const toolExecuteRoute =
-    PUBLIC_API_ROUTE_USERS_ME_AGENT_TOOLS_EXECUTE as PublicApiRoutePath;
   const {
     hasSession,
-    apiBaseUrl,
-    buildAuthHeaders,
+    remoteAccessApiUrl,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
     resolveAgentTarget,
     rootAgentId,
     activeRemoteDeviceIdRef,
     handleAccountDeleted,
   } = props;
-  const publicApiClient = useMemo(
-    () =>
-      createMobilePublicApiClient(apiBaseUrl, {
-        resolveHeaders: () => ({
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders(),
-        }),
-      }),
-    [apiBaseUrl, buildAuthHeaders]
+  const remoteAccessRootUrl = useMemo(
+    () => String(remoteAccessApiUrl || '').replace(/\/remote-access\/api\/?$/, ''),
+    [remoteAccessApiUrl]
   );
 
   const parseToolExecutionResult = useCallback(
@@ -130,22 +122,22 @@ export function useMobileToolExecutors(props: any) {
             },
           },
         };
-        console.log('[mobile tool execute] request', {
-          route: toolExecuteRoute,
-          resolvedAgentId: resolvedAgent.baseAgentId,
-          remoteDeviceId: resolvedAgent.deviceId ?? null,
-          toolName,
-          reason,
-        });
-        return await publicApiClient.request(
-          toolExecuteRoute,
+        const request = prepareRemoteSessionRequest(requestPayload, { encrypt: true });
+        const url = buildRuntimeApiUrl(
+          RuntimeApiEndpoint.EXECUTE_AGENT_TOOL,
+          { agentId: resolvedAgent.baseAgentId },
           {
-            agentId: resolvedAgent.baseAgentId,
-            request: requestPayload,
-            ...(resolvedAgent.deviceId ? { remoteDeviceId: resolvedAgent.deviceId } : {}),
-          },
-          {}
+            baseUrl: remoteAccessRootUrl,
+            query: resolvedAgent.deviceId ? { deviceId: resolvedAgent.deviceId } : undefined,
+            context: 'remote',
+          }
         );
+        return fetch(url, {
+          method: 'POST',
+          headers: request.headers,
+          credentials: 'include',
+          body: JSON.stringify(request.jsonBody),
+        });
       };
 
       let response = await executeOnce();
@@ -156,12 +148,6 @@ export function useMobileToolExecutors(props: any) {
 
       if (!response.ok) {
         const errorPayload = await response.json().catch(() => null);
-        console.warn('[mobile tool execute] non-ok response', {
-          route: toolExecuteRoute,
-          toolName,
-          status: response.status,
-          errorPayload,
-        });
         const error = new Error(
           errorPayload?.message || errorPayload?.error || `${requestLabel} (${response.status})`
         ) as Error & { status?: number; body?: unknown };
@@ -171,12 +157,6 @@ export function useMobileToolExecutors(props: any) {
       }
 
       const rawData = (await response.json()) as ToolExecutionResponse;
-      console.log('[mobile tool execute] ok response', {
-        route: toolExecuteRoute,
-        toolName,
-        hasError: Boolean(rawData.error),
-        hasResult: Boolean(rawData.result),
-      });
       if (rawData.error) {
         throw new Error(rawData.error.message || requestLabel);
       }
@@ -204,16 +184,13 @@ export function useMobileToolExecutors(props: any) {
     },
     [
       activeRemoteDeviceIdRef,
-      apiBaseUrl,
-      buildAuthHeaders,
-      handleAccountDeleted,
       hasSession,
       parseToolExecutionResult,
-      publicApiClient,
+      prepareRemoteSessionRequest,
       refreshAccessTokenSafely,
+      remoteAccessRootUrl,
       resolveAgentTarget,
       rootAgentId,
-      toolExecuteRoute,
     ]
   );
 

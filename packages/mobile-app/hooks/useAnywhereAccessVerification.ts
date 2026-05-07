@@ -17,6 +17,24 @@ const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const CHAT_FETCH_LIMIT = 20;
+const STALE_TWO_FACTOR_CHALLENGE_REASONS = new Set([
+  'challenge_not_found',
+  'challenge_expired',
+  'challenge_revoked',
+  'already_verified',
+]);
+
+function getTwoFactorFailureReason(payload: any, responseStatus: number): string {
+  const raw =
+    typeof payload?.reason === 'string'
+      ? payload.reason
+      : typeof payload?.code === 'string'
+        ? payload.code
+        : typeof payload?.error?.code === 'string'
+          ? payload.error.code
+          : '';
+  return raw.trim() || `status_${responseStatus}`;
+}
 
 export function useAnywhereAccessVerification(props: any) {
   const {
@@ -39,6 +57,7 @@ export function useAnywhereAccessVerification(props: any) {
     deriveAESKey,
     generateEd25519KeyPair,
     generateECDHKeyPair,
+    resetRemoteAccessCredentials,
     loadAgents,
     loadChats,
     loadTasks,
@@ -111,10 +130,18 @@ export function useAnywhereAccessVerification(props: any) {
 
   const handleAnywhereAccessComplete = useCallback(
     (source: string) => {
+      const resolvedDeviceId =
+        pickPreferredRemoteDeviceId(twoFactorTargetDeviceIdRef.current ?? null) ??
+        twoFactorTargetDeviceIdRef.current ??
+        pinnedRemoteDeviceIdRef.current ??
+        activeRemoteDeviceIdRef.current;
+      if (resolvedDeviceId && resolvedDeviceId !== activeRemoteDeviceIdRef.current) {
+        applyRemoteSessionForDevice(resolvedDeviceId, { reloadWebView: false });
+      }
       console.log('[2FA] Completing Anywhere Access flow', {
         source,
         showAnywhereAccessDialog,
-        activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        activeRemoteDeviceId: resolvedDeviceId ?? activeRemoteDeviceIdRef.current,
         pinnedRemoteDeviceId: pinnedRemoteDeviceIdRef.current,
         targetDeviceId: twoFactorTargetDeviceIdRef.current,
         hasChallenge: Boolean(twoFactorChallenge),
@@ -150,12 +177,14 @@ export function useAnywhereAccessVerification(props: any) {
       if (hasOpenChatTarget) {
         console.log('[2FA] Skipping home reload after completion because chat is already opening', {
           source,
-          activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+          activeRemoteDeviceId: resolvedDeviceId ?? activeRemoteDeviceIdRef.current,
         });
         return;
       }
-      void loadAgents();
-      void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+      if (resolvedDeviceId) {
+        void loadAgents();
+        void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+      }
       void loadTasks();
       void loadHomeReferences();
       void loadHomeWidgets();
@@ -174,6 +203,8 @@ export function useAnywhereAccessVerification(props: any) {
       loadTasks,
       logAppEvent,
       openedAnywhereAccessDialogRef,
+      applyRemoteSessionForDevice,
+      pickPreferredRemoteDeviceId,
       reconnectAttemptRef,
       reconnectTimeoutRef,
       setAgentsError,
@@ -219,6 +250,57 @@ export function useAnywhereAccessVerification(props: any) {
     setTwoFactorError,
     twoFactorTargetDeviceIdRef,
   ]);
+
+  const retryChallengeProbeAfterCredentialReset = useCallback(
+    async (
+      authUrl: string,
+      headers: Record<string, string>,
+      targetDeviceId: string | null,
+      source: string
+    ): Promise<{ ok: true; payload: any } | { ok: false; handled: boolean }> => {
+      const didReset = resetRemoteAccessCredentials?.(source) === true;
+      if (!didReset) {
+        return { ok: false, handled: false };
+      }
+
+      console.warn('[2FA] Challenge probe hit 401 with stale remote credentials; retrying', {
+        source,
+        targetDeviceId,
+      });
+
+      const retryHeaders = { ...headers };
+      delete retryHeaders['X-Aglit-Remote-Session'];
+
+      const retryResponse = await fetch(authUrl, {
+        method: 'GET',
+        headers: retryHeaders,
+        credentials: 'include',
+      });
+
+      if (!retryResponse.ok) {
+        if (retryResponse.status === 401) {
+          await handleExpiredSession();
+          return { ok: false, handled: true };
+        }
+        const retryErrorPayload = await retryResponse.json().catch(() => null);
+        applyChallengeTargetFromPayload(retryErrorPayload, `${source}:retry`);
+        setTwoFactorError(
+          retryErrorPayload?.message || 'Unable to start verification. Please try again.'
+        );
+        return { ok: false, handled: true };
+      }
+
+      const retryPayload = await retryResponse.json().catch(() => null);
+      applyChallengeTargetFromPayload(retryPayload, `${source}:retry`);
+      return { ok: true, payload: retryPayload };
+    },
+    [
+      applyChallengeTargetFromPayload,
+      handleExpiredSession,
+      resetRemoteAccessCredentials,
+      setTwoFactorError,
+    ]
+  );
 
   const bootstrapRemoteSessionKeys = useCallback(
     async (targetDeviceId: string | null, source: string): Promise<boolean> => {
@@ -505,6 +587,34 @@ export function useAnywhereAccessVerification(props: any) {
 
         if (!resetResponse.ok) {
           if (resetResponse.status === 401) {
+            const retried = await retryChallengeProbeAfterCredentialReset(
+              resetUrl.toString(),
+              resetHeaders,
+              targetDeviceId ?? null,
+              'requestTwoFactorChallengeReset'
+            );
+            if (retried.ok) {
+              const resetPayload = retried.payload;
+              if (resetPayload?.challenge) {
+                setTwoFactorChallenge(resetPayload.challenge);
+                logAppEvent('two_factor_challenge_received', {
+                  flow: twoFactorFlowRef.current,
+                  source: 'reset-retry',
+                  has_target_device: Boolean(targetDeviceId),
+                });
+                if (!twoFactorDeviceLabel) {
+                  setTwoFactorDeviceLabel(
+                    resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel()
+                  );
+                }
+                return true;
+              }
+              setTwoFactorError('Unable to start verification. Please try again.');
+              return false;
+            }
+            if (retried.handled) {
+              return false;
+            }
             await handleExpiredSession();
             return false;
           }
@@ -542,21 +652,37 @@ export function useAnywhereAccessVerification(props: any) {
         credentials: 'include',
       });
 
+      let payload: any = null;
       if (!response.ok) {
         if (response.status === 401) {
-          await handleExpiredSession();
+          const retried = await retryChallengeProbeAfterCredentialReset(
+            authUrl,
+            headers,
+            targetDeviceId ?? null,
+            'requestTwoFactorChallenge'
+          );
+          if (retried.ok) {
+            payload = retried.payload;
+          } else if (retried.handled) {
+            return;
+          } else {
+            await handleExpiredSession();
+            return;
+          }
+        } else {
+          const errorPayload = await response.json().catch(() => null);
+          applyChallengeTargetFromPayload(errorPayload, 'requestTwoFactorChallengeError');
+          setTwoFactorError(
+            errorPayload?.message || 'Unable to start verification. Please try again.'
+          );
           return;
         }
-        const errorPayload = await response.json().catch(() => null);
-        applyChallengeTargetFromPayload(errorPayload, 'requestTwoFactorChallengeError');
-        setTwoFactorError(
-          errorPayload?.message || 'Unable to start verification. Please try again.'
-        );
-        return;
       }
 
-      const payload = await response.json().catch(() => null);
-      applyChallengeTargetFromPayload(payload, 'requestTwoFactorChallenge');
+      if (!payload) {
+        payload = await response.json().catch(() => null);
+        applyChallengeTargetFromPayload(payload, 'requestTwoFactorChallenge');
+      }
       console.log('[2FA] Challenge request response', {
         authenticated: Boolean(payload?.authenticated),
         requiresTwoFactor: payload?.requiresTwoFactor,
@@ -887,6 +1013,7 @@ export function useAnywhereAccessVerification(props: any) {
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,
+    retryChallengeProbeAfterCredentialReset,
     setIsTwoFactorLoading,
     setTwoFactorChallenge,
     setTwoFactorDeviceLabel,
@@ -1019,15 +1146,23 @@ export function useAnywhereAccessVerification(props: any) {
       }
 
       if (!payload?.authenticated || !payload?.sessionId || !payload?.sessionToken) {
+        const failureReason = getTwoFactorFailureReason(payload, response.status);
         const errorMessage =
           payload?.message || payload?.error || 'Unable to verify the code. Please try again.';
         logAppEvent('two_factor_verify_failed', {
           flow: twoFactorFlowRef.current,
-          reason: payload?.error || payload?.message || `status_${response.status}`,
+          reason: failureReason,
         });
         if (payload?.requiresTwoFactor && payload?.challenge) {
           setTwoFactorCode('');
           setTwoFactorError(errorMessage);
+          return;
+        }
+        if (STALE_TWO_FACTOR_CHALLENGE_REASONS.has(failureReason)) {
+          setTwoFactorCode('');
+          setTwoFactorChallenge(null);
+          setTwoFactorError('That verification code expired. Requesting a new code...');
+          await requestTwoFactorChallenge();
           return;
         }
         if (response.status === 401) {
@@ -1318,17 +1453,6 @@ export function useAnywhereAccessVerification(props: any) {
       !isDialogForDesktopUnreachable &&
       !isDialogForConnectionLost &&
       !twoFactorError;
-
-    console.log('[2FA] Auto-request evaluation', {
-      shouldRequest,
-      showAnywhereAccessDialog,
-      autoRequested: autoTwoFactorRequestedRef.current,
-      hasChallenge: Boolean(twoFactorChallenge),
-      isTwoFactorLoading,
-      isDialogForDesktopUnreachable,
-      isDialogForConnectionLost,
-      hasTwoFactorError: Boolean(twoFactorError),
-    });
 
     if (shouldRequest) {
       autoTwoFactorRequestedRef.current = true;

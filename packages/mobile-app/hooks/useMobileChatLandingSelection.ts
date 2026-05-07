@@ -256,6 +256,11 @@ const parseHomePersonalizationText = (text: string): HomePersonalization | null 
   }
 };
 
+const isMissingRemoteWorkerIdentityConfigError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return message.includes('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY is not configured');
+};
+
 export function useMobileChatLandingSelection(props: any) {
   const {
     agents,
@@ -559,13 +564,14 @@ export function useMobileChatLandingSelection(props: any) {
   );
 
   const landingPrewarmChatTarget = useMemo(() => {
-    if (!hasSession) {
+    if (!hasSession || !activeRemoteDeviceId) {
       return null;
     }
     const resolvedAgent = resolveAgentTarget(selectedChatLandingAgentId, activeRemoteDeviceId);
     return {
       agentId: resolvedAgent.agentId,
       title: selectedChatLandingAgentName,
+      deviceId: activeRemoteDeviceId,
     };
   }, [
     activeRemoteDeviceId,
@@ -585,16 +591,13 @@ export function useMobileChatLandingSelection(props: any) {
     ) {
       return;
     }
-    console.log('[chat] prewarming persistent WebView target', {
-      agentId: landingPrewarmChatTarget.agentId,
-      title: landingPrewarmChatTarget.title,
-    });
-    setMountedChatTarget(landingPrewarmChatTarget);
+    // Keep the target derivation warm, but do not mount the WebView until the
+    // user explicitly opens chat. Mounting here makes the loading shell visible
+    // over the home screen when device/auth bootstrap is still settling.
   }, [
     activeChat,
     landingPrewarmChatTarget,
     mountedChatTarget,
-    setMountedChatTarget,
     shouldPrewarmPersistentChat,
     warmingChatTarget,
   ]);
@@ -706,10 +709,12 @@ export function useMobileChatLandingSelection(props: any) {
         setDefaultChatLandingBackgroundPersonalization(parsed);
       } catch (error) {
         if (!cancelled) {
-          console.warn(
-            '[mobile chat landing] failed to load default background personalization',
-            error
-          );
+          if (__DEV__ && !isMissingRemoteWorkerIdentityConfigError(error)) {
+            console.warn(
+              '[mobile chat landing] failed to load default background personalization',
+              error
+            );
+          }
           setDefaultChatLandingBackgroundPersonalization(null);
         }
       }

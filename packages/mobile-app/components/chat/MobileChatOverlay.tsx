@@ -31,13 +31,13 @@ export function MobileChatOverlay(props: any) {
   }
 
   const isVisible = Boolean(activeChat);
-  const shouldMountChatWebView = appLifecycleState === 'active';
+  const shouldMountChatWebView = appLifecycleState !== 'background';
   const isRemoteControlSurface = (renderedChatTarget.surface ?? 'chat') !== 'chat';
   const hasInitialSessionSnapshot =
     (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
   const shouldShowNativeChatLoading =
-    isVisible && (isRemoteControlSurface ? !chatSource : !chatReady && !chatSource?.html);
+    isVisible && (isRemoteControlSurface ? !chatReady : !chatReady && !chatSource?.html);
   const overlayContentHeight = chatViewportHeight;
 
   return (
@@ -131,27 +131,18 @@ export function MobileChatOverlay(props: any) {
                 return true;
               }}
               onMessage={onHandleWebViewMessage}
-              onLoadStart={syntheticEvent => {
-                const { nativeEvent } = syntheticEvent;
-                if (__DEV__) {
-                  console.error('[chat] WebView load start', {
-                    url: nativeEvent.url,
-                    renderedChatTargetKey,
-                    hasHtmlSource: Boolean(chatSource?.html),
-                    surface: renderedChatTarget.surface ?? 'chat',
-                  });
-                }
-              }}
               onError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
                 console.error('WebView error:', nativeEvent);
                 onHandleTransientWebViewError(
                   nativeEvent?.code ? Number(nativeEvent.code) : undefined
                 );
-                if (renderedChatTargetKey) {
+                if (renderedChatTargetKey && !isRemoteControlSurface) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
-                onSetChatReady(true);
+                if (!isRemoteControlSurface) {
+                  onSetChatReady(true);
+                }
               }}
               onHttpError={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
@@ -160,60 +151,12 @@ export function MobileChatOverlay(props: any) {
                 if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
-                onSetChatReady(true);
+                if (!isRemoteControlSurface) {
+                  onSetChatReady(true);
+                }
               }}
               onLoadEnd={syntheticEvent => {
                 const { nativeEvent } = syntheticEvent;
-                if (__DEV__) {
-                  console.error('[chat] WebView load end', {
-                    url: nativeEvent.url,
-                    loading: nativeEvent.loading,
-                    renderedChatTargetKey,
-                    hasHtmlSource: Boolean(chatSource?.html),
-                    surface: renderedChatTarget.surface ?? 'chat',
-                  });
-                }
-                if (__DEV__ && chatWebViewRef.current?.injectJavaScript) {
-                  chatWebViewRef.current.injectJavaScript(`
-                    (function () {
-                      try {
-                        var bodyText = '';
-                        try {
-                          bodyText = (document.body && document.body.innerText ? String(document.body.innerText) : '').trim();
-                        } catch (_) {}
-                        var debugState = null;
-                        try {
-                          debugState = window.__aglitRemoteDesktopWebRtcDebugState || null;
-                        } catch (_) {}
-                        window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
-                          type: 'webviewLog',
-                          level: 'error',
-                          payload: {
-                            args: [
-                              '[post-load-probe]',
-                              JSON.stringify({
-                                href: window.location.href,
-                                title: document.title || null,
-                                bodyTextSnippet: bodyText.slice(0, 240),
-                                hasDebugState: !!debugState,
-                                debugState: debugState,
-                              })
-                            ]
-                          }
-                        }));
-                      } catch (error) {
-                        window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({
-                          type: 'webviewLog',
-                          level: 'error',
-                          payload: {
-                            args: ['[post-load-probe-error]', String(error)]
-                          }
-                        }));
-                      }
-                    })();
-                    true;
-                  `);
-                }
                 if (webViewRetryTimeoutRef.current) {
                   clearTimeout(webViewRetryTimeoutRef.current);
                   webViewRetryTimeoutRef.current = null;

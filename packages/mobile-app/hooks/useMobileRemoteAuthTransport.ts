@@ -1,10 +1,13 @@
 import {
   appendQueryParamIfMissing,
   buildRemoteSessionHeaders,
-  withRemoteSessionDecryption,
+  deriveRemoteSessionAesKeyFromEcdh,
+  encryptRemoteSessionPayload,
+  prepareEncryptedRemoteSessionRequest,
+  prepareSignedRemoteSessionRequest,
   withRemoteSessionDecryptionSync,
-  withRemoteSessionEncryptionSync,
 } from '@aglit-ai/public-api-client';
+import * as ExpoCrypto from 'expo-crypto';
 import { useCallback } from 'react';
 
 export function useMobileRemoteAuthTransport(props: any) {
@@ -23,8 +26,6 @@ export function useMobileRemoteAuthTransport(props: any) {
     resetRemoteAccessCredentials,
     generateNonce,
     signRequestWithKey,
-    encryptPayload,
-    deriveAESKey,
     decryptPayload,
     isEncryptedEnvelope,
   } = props;
@@ -64,75 +65,69 @@ export function useMobileRemoteAuthTransport(props: any) {
     return cookieHeaders;
   }, [accessTokenRef, csrfTokenRef, oauthProviderRef, publicSessionIdRef, spoofTokenRef]);
 
+  const buildRemoteAccessMetadataHeaders = useCallback((): Record<string, string> => {
+    const csrfToken = csrfTokenRef.current;
+    const normalizedUserEmail =
+      typeof userEmail === 'string' && userEmail.trim().length > 0
+        ? userEmail.trim().toLowerCase()
+        : null;
+
+    const headers: Record<string, string> = {};
+    if (normalizedUserEmail) {
+      headers['X-Aglit-User-Email'] = normalizedUserEmail;
+    }
+    if (csrfToken && csrfToken.length > 0) {
+      headers['X-AGLIT-CSRF'] = csrfToken;
+    }
+    return headers;
+  }, [csrfTokenRef, userEmail]);
+
   const buildAuthHeaders = useCallback(
     (body?: unknown): Record<string, string> => {
-      const csrfToken = csrfTokenRef.current;
       const remoteSessionToken = remoteSessionTokenRef.current;
-      const signingKeys = signingKeysRef.current;
-      const normalizedUserEmail =
-        typeof userEmail === 'string' && userEmail.trim().length > 0
-          ? userEmail.trim().toLowerCase()
-          : null;
-
-      const headers: Record<string, string> = {};
-
-      if (normalizedUserEmail) {
-        headers['X-Aglit-User-Email'] = normalizedUserEmail;
-      }
-
-      if (csrfToken && csrfToken.length > 0) {
-        headers['X-AGLIT-CSRF'] = csrfToken;
-      }
-
-      let signingHeaders: Record<string, string> | null = null;
-      if (signingKeys?.privateKeyBase64) {
-        try {
-          const nonce = generateNonce();
-          const signature = signRequestWithKey(
-            signingKeys.privateKeyBase64,
-            body ?? {},
-            nonce,
-            signingKeys.algorithm ?? 'Ed25519'
-          );
-          signingHeaders = {
-            'x-aglit-request-nonce': nonce,
-            'x-aglit-request-signature': signature,
-          };
-        } catch (error) {
-          console.warn(
-            '[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
-            error
-          );
-          resetRemoteAccessCredentials('signing_failed');
-        }
-      }
-
       const spoofToken = spoofTokenRef.current;
       const token = accessTokenRef.current;
       const bearerToken = spoofToken && spoofToken.length > 0 ? spoofToken : token;
+      const headers = {
+        ...buildBearerAuthHeaders(),
+        ...buildRemoteAccessMetadataHeaders(),
+      };
+
+      try {
+        return prepareSignedRemoteSessionRequest(body ?? {}, {
+          signing: signingKeysRef.current,
+          remoteSessionToken,
+          bearerToken,
+          headers,
+          generateNonce,
+          signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
+            signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
+        }).headers;
+      } catch (error) {
+        console.warn(
+          '[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
+          error
+        );
+        resetRemoteAccessCredentials('signing_failed');
+      }
 
       return buildRemoteSessionHeaders({
-        headers: {
-          ...buildBearerAuthHeaders(),
-          ...headers,
-        },
+        headers,
         bearerToken,
         remoteSessionToken,
-        signingHeaders,
         payload: body,
       });
     },
     [
       accessTokenRef,
       buildBearerAuthHeaders,
-      csrfTokenRef,
+      buildRemoteAccessMetadataHeaders,
       generateNonce,
       remoteSessionTokenRef,
       resetRemoteAccessCredentials,
       signRequestWithKey,
       signingKeysRef,
       spoofTokenRef,
-      userEmail,
     ]
   );
 
@@ -186,22 +181,20 @@ export function useMobileRemoteAuthTransport(props: any) {
       }
 
       try {
-        let aesKey = derivedAesKeyRef.current;
-        if (!aesKey) {
-          aesKey = deriveAESKey(encKeys.privateKeyBase64, encKeys.serverPublicKeyBase64);
-          derivedAesKeyRef.current = aesKey;
-        }
-        return withRemoteSessionEncryptionSync({
-          payload: body,
-          encrypt: (payload: unknown) => encryptPayload(aesKey, payload),
-          source: 'mobile-remote-auth-transport',
-        });
+        const aesKey =
+          derivedAesKeyRef.current ??
+          deriveRemoteSessionAesKeyFromEcdh({
+            privateKeyBase64: encKeys.privateKeyBase64,
+            serverPublicKeyBase64: encKeys.serverPublicKeyBase64,
+          });
+        derivedAesKeyRef.current = aesKey;
+        return encryptRemoteSessionPayload(body, aesKey, ExpoCrypto.getRandomBytes);
       } catch (error) {
         console.warn('[encryptRequestBody] Failed to encrypt body:', error);
         return body;
       }
     },
-    [decryptPayload, deriveAESKey, derivedAesKeyRef, encryptPayload, encryptionKeysRef]
+    [derivedAesKeyRef, encryptionKeysRef]
   );
 
   const decryptResponseData = useCallback(
@@ -244,17 +237,17 @@ export function useMobileRemoteAuthTransport(props: any) {
       return null;
     }
     try {
-      const aesKey = deriveAESKey(
-        encryptionKeys.privateKeyBase64,
-        encryptionKeys.serverPublicKeyBase64
-      );
+      const aesKey = deriveRemoteSessionAesKeyFromEcdh({
+        privateKeyBase64: encryptionKeys.privateKeyBase64,
+        serverPublicKeyBase64: encryptionKeys.serverPublicKeyBase64,
+      });
       derivedAesKeyRef.current = aesKey;
       return aesKey;
     } catch (error) {
       console.warn('[preview] Failed to derive AES key for preview image:', error);
       return null;
     }
-  }, [deriveAESKey, derivedAesKeyRef, encryptionKeysRef]);
+  }, [derivedAesKeyRef, encryptionKeysRef]);
 
   const buildPreviewAssetHeaders = useCallback((): Record<string, string> => {
     const remoteSessionToken = remoteSessionTokenRef.current;
@@ -328,6 +321,79 @@ export function useMobileRemoteAuthTransport(props: any) {
     [buildAuthHeaders, encryptRequestBody, getSigningHeaders]
   );
 
+  const prepareRemoteSessionRequest = useCallback(
+    (
+      body: unknown,
+      options?: { encrypt?: boolean }
+    ): { headers: Record<string, string>; jsonBody: unknown } => {
+      if (options?.encrypt) {
+        return prepareEncryptedRemoteSessionRequest(body, {
+          signing: signingKeysRef.current,
+          encryption: encryptionKeysRef.current,
+          remoteSessionToken: remoteSessionTokenRef.current,
+          bearerToken: spoofTokenRef.current || accessTokenRef.current,
+          headers: {
+            ...buildBearerAuthHeaders(),
+            ...buildRemoteAccessMetadataHeaders(),
+          },
+          randomBytes: ExpoCrypto.getRandomBytes,
+          generateNonce,
+          signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
+            signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
+          getCachedAesKey: () => derivedAesKeyRef.current,
+          setCachedAesKey: key => {
+            derivedAesKeyRef.current = key;
+          },
+        });
+      }
+      try {
+        return prepareSignedRemoteSessionRequest(body ?? {}, {
+          signing: signingKeysRef.current,
+          remoteSessionToken: remoteSessionTokenRef.current,
+          bearerToken: spoofTokenRef.current || accessTokenRef.current,
+          headers: {
+            ...buildBearerAuthHeaders(),
+            ...buildRemoteAccessMetadataHeaders(),
+          },
+          generateNonce,
+          signRequest: ({ privateKeyBase64, body: requestBody, nonce, algorithm }) =>
+            signRequestWithKey(privateKeyBase64, requestBody, nonce, algorithm),
+        });
+      } catch (error) {
+        console.warn(
+          '[prepareRemoteSessionRequest] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
+          error
+        );
+        resetRemoteAccessCredentials('signing_failed');
+        return {
+          headers: buildRemoteSessionHeaders({
+            headers: {
+              ...buildBearerAuthHeaders(),
+              ...buildRemoteAccessMetadataHeaders(),
+            },
+            bearerToken: spoofTokenRef.current || accessTokenRef.current,
+            remoteSessionToken: remoteSessionTokenRef.current,
+            payload: body,
+          }),
+          jsonBody: body ?? {},
+        };
+      }
+    },
+    [
+      accessTokenRef,
+      buildBearerAuthHeaders,
+      buildRemoteAccessMetadataHeaders,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      generateNonce,
+      remoteSessionTokenRef,
+      resetRemoteAccessCredentials,
+      signingKeysRef,
+      signRequestWithKey,
+      spoofTokenRef,
+    ]
+  );
+
   return {
     appendRemoteAccessDeviceId,
     buildAuthHeaders,
@@ -338,5 +404,6 @@ export function useMobileRemoteAuthTransport(props: any) {
     encryptRequestBody,
     ensurePreviewAesKey,
     getSigningHeaders,
+    prepareRemoteSessionRequest,
   };
 }

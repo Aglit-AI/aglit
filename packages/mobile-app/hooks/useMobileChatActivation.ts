@@ -84,27 +84,51 @@ export function useMobileChatActivation(props: any) {
     }
   }, [warmChatOpenTimeoutRef]);
 
+  const attachRemoteDeviceId = useCallback(
+    (target: any | null) => {
+      if (!target) {
+        return null;
+      }
+      const resolvedDeviceId =
+        typeof target.deviceId === 'string' && target.deviceId.trim().length > 0
+          ? target.deviceId.trim()
+          : typeof activeRemoteDeviceIdRef.current === 'string' &&
+              activeRemoteDeviceIdRef.current.trim().length > 0
+            ? activeRemoteDeviceIdRef.current.trim()
+            : null;
+      if (!resolvedDeviceId) {
+        return null;
+      }
+      if (target.deviceId === resolvedDeviceId) {
+        return target;
+      }
+      return {
+        ...target,
+        deviceId: resolvedDeviceId,
+      };
+    },
+    [activeRemoteDeviceIdRef]
+  );
+
   const openBuilderChat = useCallback(
     (target: any) => {
+      const normalizedTarget = attachRemoteDeviceId(target);
+      if (!normalizedTarget) {
+        return;
+      }
       cancelWarmChatOpen();
       chatTransitionStartedAtRef.current = Date.now();
-      console.error('[chat] opening', {
-        agentId: target.agentId,
-        title: target.title,
-        sessionId: target.sessionId ?? null,
-        surface: target.surface ?? 'chat',
-        deviceId: target.deviceId ?? null,
-      });
       logAppEvent('chat_overlay_opened', {
-        chat_mode: target.mode ?? 'chat',
-        has_session_id: Boolean(target.sessionId),
-        has_context: Boolean(target.context),
+        chat_mode: normalizedTarget.mode ?? 'chat',
+        has_session_id: Boolean(normalizedTarget.sessionId),
+        has_context: Boolean(normalizedTarget.context),
       });
-      setMountedChatTarget(target);
-      setWarmingChatTarget(target);
-      setActiveChat(target);
+      setMountedChatTarget(normalizedTarget);
+      setWarmingChatTarget(normalizedTarget);
+      setActiveChat(normalizedTarget);
     },
     [
+      attachRemoteDeviceId,
       cancelWarmChatOpen,
       chatTransitionStartedAtRef,
       logAppEvent,
@@ -137,7 +161,6 @@ export function useMobileChatActivation(props: any) {
           clearTimeout(pendingChatTimeoutRef.current);
           pendingChatTimeoutRef.current = null;
         }
-        console.log('[chat] interaction complete, opening chat');
         flushPendingChatTarget();
       });
 
@@ -149,7 +172,6 @@ export function useMobileChatActivation(props: any) {
           pendingChatInteractionRef.current.cancel();
           pendingChatInteractionRef.current = null;
         }
-        console.log('[chat] fallback activation firing');
         flushPendingChatTarget();
         if (pendingChatTimeoutRef.current) {
           clearTimeout(pendingChatTimeoutRef.current);
@@ -174,12 +196,6 @@ export function useMobileChatActivation(props: any) {
     ) => {
       const extraSegments = options?.extraContext ? [options.extraContext] : [];
       const session = buildRootAgentSession(contextId, extraSegments);
-      console.log('[createRootAgentChatTarget] session:', {
-        contextId,
-        sessionContext: session.sessionContext?.slice(0, 50),
-        examplePhraseTagFilter: session.examplePhraseTagFilter,
-        definition: session.definition?.id,
-      });
       const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
       const target = {
         agentId: resolvedAgent.agentId,
@@ -187,6 +203,7 @@ export function useMobileChatActivation(props: any) {
         sessionId: options?.sessionId ?? undefined,
         context: session.sessionContext ?? null,
         examplePhraseFilter: session.examplePhraseTagFilter ?? null,
+        deviceId: resolvedAgent.deviceId,
       };
       const builderType = contextId.startsWith('tool_builder')
         ? 'tool'
@@ -208,11 +225,6 @@ export function useMobileChatActivation(props: any) {
           builder_context: contextId,
         });
       }
-      console.log('[createRootAgentChatTarget] target:', {
-        agentId: target.agentId,
-        title: target.title,
-        examplePhraseFilter: target.examplePhraseFilter,
-      });
       return target;
     },
     [activeRemoteDeviceIdRef, buildRootAgentSession, logAppEvent, resolveAgentTarget, rootAgentId]
@@ -220,58 +232,55 @@ export function useMobileChatActivation(props: any) {
 
   const queueActiveChat = useCallback(
     (target: any) => {
+      const normalizedTarget = attachRemoteDeviceId(target);
+      if (!normalizedTarget) {
+        logAppEvent('chat_create_blocked', {
+          source: 'mobile',
+          reason: 'missing_remote_device',
+        });
+        return;
+      }
       const hadOverlay = showNavDrawer || showAccountDrawer;
-      const targetKey = buildChatTargetCacheKey(target, activeRemoteDeviceId);
-      const isRemoteControlSurface = (target.surface ?? 'chat') !== 'chat';
+      const targetKey = buildChatTargetCacheKey(normalizedTarget, activeRemoteDeviceId);
+      const isRemoteControlSurface = (normalizedTarget.surface ?? 'chat') !== 'chat';
       const hasOptimisticSnapshot =
-        Boolean(target.initialSessionSnapshot) &&
-        ((target.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
-          (target.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
+        Boolean(normalizedTarget.initialSessionSnapshot) &&
+        ((normalizedTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
+          (normalizedTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
-      setMountedChatTarget(target);
-      setWarmingChatTarget(target);
-      console.log('[chat] queue target', {
-        agentId: target.agentId,
-        sessionId: target.sessionId,
-        examplePhraseFilter: target.examplePhraseFilter,
-        context: target.context?.slice(0, 50),
-        openLoadingImmediately: target.openLoadingImmediately === true,
-        hadOverlay,
-      });
+      setMountedChatTarget(normalizedTarget);
+      setWarmingChatTarget(normalizedTarget);
       if (!hadOverlay) {
         cancelPendingChatSchedule();
         pendingChatTargetRef.current = null;
         if (
           isRemoteControlSurface ||
           hasOptimisticSnapshot ||
-          target.openLoadingImmediately === true
+          normalizedTarget.openLoadingImmediately === true
         ) {
-          openBuilderChat(target);
+          openBuilderChat(normalizedTarget);
           return;
         }
         if (targetKey && loadedChatTargetKey === targetKey) {
-          openBuilderChat(target);
+          openBuilderChat(normalizedTarget);
           return;
         }
         cancelWarmChatOpen();
         setActiveChat(null);
         warmChatOpenTimeoutRef.current = setTimeout(() => {
           warmChatOpenTimeoutRef.current = null;
-          console.log('[chat] warm fallback opening visible overlay', {
-            agentId: target.agentId,
-            sessionId: target.sessionId,
-          });
-          openBuilderChat(target);
+          openBuilderChat(normalizedTarget);
         }, chatWarmOpenTimeoutMs);
         return;
       }
 
       cancelPendingChatSchedule();
-      pendingChatTargetRef.current = target;
+      pendingChatTargetRef.current = normalizedTarget;
     },
     [
       activeRemoteDeviceId,
+      attachRemoteDeviceId,
       cancelPendingChatSchedule,
       cancelWarmChatOpen,
       chatWarmOpenTimeoutMs,

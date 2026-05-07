@@ -190,8 +190,6 @@ export const useChatLandingSuggestions = ({
         (personalizationRef.current.music?.length ?? 0) > 0)
         ? personalizationRef.current
         : lastMediaPersonalizationRef.current;
-    const activePhotos =
-      photosRef.current.length > 0 ? photosRef.current : lastMediaPhotosRef.current;
     const batchKey = nextSuggestionBatchKey('refresh');
     const personalizedItems = buildPersonalizedChatLandingSuggestionItems(
       {
@@ -210,35 +208,12 @@ export const useChatLandingSuggestions = ({
         variant: 'compact' as const,
         thumbUrl: item.thumbUrl ?? item.imageUrl,
       }));
-      console.log('[mobile chat landing] suggestion build', {
-        mode: 'task-only',
-        taskItemCount: taskItemsRef.current.length,
-        resultCount: workspaceTaskItems.length,
-        sampleIds: workspaceTaskItems.slice(0, 4).map(item => item.id),
-      });
       setSuggestionItems(workspaceTaskItems);
       return;
     }
 
     const randomItems = buildRandomBatch(`${batchKey}-random`);
     const mergedItems = mergeChatLandingSuggestionStreams(personalizedItems, randomItems, 10);
-    console.log('[mobile chat landing] suggestion build', {
-      mode: 'default',
-      personalizationBackgroundCount: activePersonalization?.backgrounds?.length ?? 0,
-      personalizationMusicCount: activePersonalization?.music?.length ?? 0,
-      photoCount: activePhotos.length,
-      taskItemCount: taskItemsRef.current.length,
-      personalizedCount: personalizedItems.length,
-      randomCount: randomItems.length,
-      mergedCount: mergedItems.length,
-      sampleItems: mergedItems.slice(0, 4).map(item => ({
-        id: item.id,
-        variant: item.variant,
-        hasImageUrl: typeof item.imageUrl === 'string' && item.imageUrl.length > 0,
-        hasBackgroundImageUrl:
-          typeof item.backgroundImageUrl === 'string' && item.backgroundImageUrl.length > 0,
-      })),
-    });
     setSuggestionItems(mergedItems);
   }, [buildRandomBatch, nextSuggestionBatchKey]);
 

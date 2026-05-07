@@ -118,16 +118,6 @@ export function useMobileChatLandingFeed(props: any) {
     resetRemoteAccessCredentials,
   } = props;
 
-  const logAuthContext = useCallback(
-    () => ({
-      hasPublicSessionIdHeader: Boolean(props.publicSessionIdRef?.current),
-      hasRemoteSessionToken: Boolean(props.remoteSessionTokenRef?.current),
-      hasSigningKey: Boolean(props.signingKeysRef?.current?.privateKeyBase64),
-      authProvider: props.oauthProviderRef?.current ?? null,
-    }),
-    [props.oauthProviderRef, props.publicSessionIdRef, props.remoteSessionTokenRef, props.signingKeysRef]
-  );
-
   const loadChatLandingFeed = useCallback(
     async (agentId?: string | null, workspaceId?: string | null) => {
       const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
@@ -140,13 +130,6 @@ export function useMobileChatLandingFeed(props: any) {
         if (!cachedFeed) {
           return false;
         }
-        console.log('[mobile chat landing] restoring cached feed', {
-          agentId: normalizedAgentId,
-          workspaceId: normalizedReferenceId || null,
-          taskItemCount: cachedFeed.taskItems.length,
-          hasPersonalization: cachedFeed.personalization !== null,
-          useWorkspaceTaskRailOnly: cachedFeed.useWorkspaceTaskRailOnly,
-        });
         chatLandingLastResolvedFeedKeyRef.current = requestFeedKey;
         setChatLandingPersonalization(cachedFeed.personalization);
         setChatLandingFeedTaskItems(cachedFeed.taskItems as any[]);
@@ -178,13 +161,6 @@ export function useMobileChatLandingFeed(props: any) {
             resolvedAgent.deviceId
           );
           try {
-            console.log('[mobile chat landing] requesting home personalization', {
-              agentId: resolvedAgent.baseAgentId,
-              workspaceId: normalizedReferenceId || null,
-              deviceId: resolvedAgent.deviceId ?? null,
-              url: personalizationUrl,
-              ...logAuthContext(),
-            });
             const response = await fetchWithRetry(
               personalizationUrl,
               () => ({
@@ -205,36 +181,19 @@ export function useMobileChatLandingFeed(props: any) {
               }
             );
             if (!response.ok) {
-              console.warn('[mobile chat landing] home personalization response not ok', {
-                agentId: resolvedAgent.baseAgentId,
-                workspaceId: normalizedReferenceId || null,
-                deviceId: resolvedAgent.deviceId ?? null,
-                status: response.status,
-                statusText: response.statusText,
-              });
-              throw new Error((await response.text().catch(() => '')).trim() || response.statusText);
+              throw new Error(
+                (await response.text().catch(() => '')).trim() || response.statusText
+              );
             }
 
             const rawData = await response.json().catch(() => null);
             const data = decryptResponseData(rawData);
-            console.log('[mobile chat landing] home personalization response summary', {
-              agentId: resolvedAgent.baseAgentId,
-              workspaceId: normalizedReferenceId || null,
-              scopeId: data?.scopeId ?? personalizationScopeId,
-              hasPersonalization: Boolean(data?.personalization),
-              backgroundCount: data?.personalization?.backgrounds?.length ?? 0,
-              musicCount: data?.personalization?.music?.length ?? 0,
-            });
             return (
               parseHomePersonalizationPayload(data?.personalization) ??
               parseHomePersonalizationPayload(data) ??
               null
             );
           } catch (error) {
-            console.warn('[mobile chat landing] failed to load personalization asset', {
-              scopeId: personalizationScopeId,
-              error: error instanceof Error ? error.message : String(error),
-            });
             return null;
           }
         };
@@ -248,13 +207,6 @@ export function useMobileChatLandingFeed(props: any) {
           `${remoteAccessApiUrl}/chats/rail-feed?${query.toString()}`,
           resolvedAgent.deviceId
         );
-        console.log('[mobile chat landing] requesting rail feed', {
-          agentId: resolvedAgent.baseAgentId,
-          workspaceId: normalizedReferenceId || null,
-          deviceId: resolvedAgent.deviceId ?? null,
-          url: feedUrl,
-          ...logAuthContext(),
-        });
         const [response, primaryPersonalization] = await Promise.all([
           fetchWithRetry(
             feedUrl,
@@ -279,24 +231,10 @@ export function useMobileChatLandingFeed(props: any) {
         ]);
 
         if (!response.ok) {
-          console.warn('[mobile chat landing] rail feed response not ok', {
-            agentId: resolvedAgent.baseAgentId,
-            workspaceId: normalizedReferenceId || null,
-            deviceId: resolvedAgent.deviceId ?? null,
-            status: response.status,
-            statusText: response.statusText,
-          });
           if (applyCachedFeed()) {
             return;
           }
           if (normalizedReferenceId.length > 0) {
-            console.warn(
-              '[mobile chat landing] preserving current workspace feed state after transient rail feed miss',
-              {
-                agentId: resolvedAgent.baseAgentId,
-                workspaceId: normalizedReferenceId,
-              }
-            );
             return;
           }
           if (chatLandingLastResolvedFeedKeyRef.current !== requestFeedKey) {
@@ -323,21 +261,6 @@ export function useMobileChatLandingFeed(props: any) {
           return;
         }
 
-        console.log('[mobile chat landing] feed load summary', {
-          agentId: resolvedAgent.baseAgentId,
-          workspaceId: normalizedReferenceId || null,
-          taskItemCount: Array.isArray(data?.taskItems) ? data.taskItems.length : 0,
-          useWorkspaceTaskRailOnly:
-            data?.useWorkspaceTaskRailOnly === true || normalizedReferenceId.length > 0,
-          railBackgroundCount: data?.personalization?.backgrounds?.length ?? 0,
-          toolBackgroundCount: primaryPersonalization?.backgrounds?.length ?? 0,
-          myraBackgroundCount: 0,
-          mergedBackgroundCount: mergedPersonalization?.backgrounds?.length ?? 0,
-          railMusicCount: data?.personalization?.music?.length ?? 0,
-          toolMusicCount: primaryPersonalization?.music?.length ?? 0,
-          myraMusicCount: 0,
-          mergedMusicCount: mergedPersonalization?.music?.length ?? 0,
-        });
         const nextTaskItems = Array.isArray(data?.taskItems) ? data.taskItems : [];
         const nextUseWorkspaceTaskRailOnly =
           data?.useWorkspaceTaskRailOnly === true || normalizedReferenceId.length > 0;
@@ -363,13 +286,6 @@ export function useMobileChatLandingFeed(props: any) {
           return;
         }
         if (normalizedReferenceId.length > 0) {
-          console.warn(
-            '[mobile chat landing] preserving current workspace feed state after transient feed failure',
-            {
-              agentId: normalizedAgentId,
-              workspaceId: normalizedReferenceId,
-            }
-          );
           return;
         }
         if (
@@ -401,7 +317,6 @@ export function useMobileChatLandingFeed(props: any) {
       remoteCredentialResetReasons,
       resetRemoteAccessCredentials,
       resolveAgentTarget,
-      logAuthContext,
       selectedChatLandingAgentIdRef,
       selectedChatLandingAglitIdRef,
       setChatLandingFeedTaskItems,

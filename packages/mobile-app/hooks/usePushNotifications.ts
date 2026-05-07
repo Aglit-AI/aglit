@@ -100,6 +100,13 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           return;
         }
 
+        const existingPermission = await Notifications.getPermissionsAsync();
+        if (existingPermission.status !== 'granted') {
+          setNotificationsEnabled(false);
+          pushRegistrationStateRef.current.completedKey = registrationKey;
+          return;
+        }
+
         const registration = await registerForPushNotificationsAsyncWithContext({
           apiBaseUrl,
           appVersion,
@@ -170,13 +177,8 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
 
     const initializeNotifications = async () => {
       try {
-        const { status: existingStatus, canAskAgain } = await Notifications.getPermissionsAsync();
-        let finalStatus = existingStatus;
-        if (existingStatus !== 'granted' && canAskAgain) {
-          const { status: requestedStatus } = await Notifications.requestPermissionsAsync();
-          finalStatus = requestedStatus;
-        }
-        setNotificationsEnabled(finalStatus === 'granted');
+        const { status: existingStatus } = await Notifications.getPermissionsAsync();
+        setNotificationsEnabled(existingStatus === 'granted');
       } catch (error) {
         console.warn('[notifications] Failed to initialize notification permissions', error);
         setNotificationsEnabled(false);

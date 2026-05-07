@@ -21,7 +21,10 @@ const extraBlockList = [
   /darwin_amd64[/\\]?.*/, // macOS binaries
   /node-pty[/\\]build[/\\].*/, // node-pty build artifacts (missing on Windows)
   /dist-electron[/\\].*/, // Electron build outputs
+  /dist-dev-electron[/\\].*/, // Electron dev build outputs
+  /dist-dev[/\\].*/, // Desktop dev build outputs
   /_electron-tmp[/\\].*/, // Electron temp build directory
+  /\.cache[/\\]runtime-emulation[/\\].*/, // Desktop runtime emulation cache
 ];
 // Combine existing blockList with our extra patterns into a single RegExp
 const existingBlockList = config.resolver.blockList;
@@ -50,7 +53,10 @@ config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   react: path.join(mobileNodeModules, 'react'),
   'react-dom': path.join(mobileNodeModules, 'react-dom'),
-  '@aglit-ai/public-api-client': path.resolve(monorepoRoot, 'packages/public-api-client/src/index.ts'),
+  '@aglit-ai/public-api-client': path.resolve(
+    monorepoRoot,
+    'packages/public-api-client/dist/index.js'
+  ),
   '@aglit-ai/types': path.resolve(monorepoRoot, 'packages/types/src/index.ts'),
   '@aglit-ai/types/generated/public-api-types': path.resolve(
     monorepoRoot,

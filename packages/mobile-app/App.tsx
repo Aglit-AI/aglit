@@ -124,8 +124,8 @@ import {
 import { useAuthSession } from './hooks/core/useAuthSession';
 import { useHomePageLifecycle } from './hooks/pages/useHomePageLifecycle';
 import { useHomePageState } from './hooks/pages/useHomePageState';
-import { useNewChatPageState } from './hooks/pages/useNewChatPageState';
 import { useLoginPageState } from './hooks/pages/useLoginPageState';
+import { useNewChatPageState } from './hooks/pages/useNewChatPageState';
 import { useUserSettingsActions } from './hooks/settings/useUserSettingsActions';
 import { useHomeResourceState } from './hooks/state/useHomeResourceState';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
@@ -324,16 +324,10 @@ function AppContent(): React.JSX.Element {
   );
   const [mainScrollEnabled, setMainScrollEnabled] = useState(true);
   const ignoreSuggestionPressUntilRef = useRef(0);
-  const previewDebug = useCallback((message: string, details?: Record<string, unknown>) => {
-    if (!__DEV__) {
-      return;
-    }
-    if (details) {
-      console.log(`[preview] ${message}`, details);
-      return;
-    }
-    console.log(`[preview] ${message}`);
-  }, []);
+  const previewDebug = useCallback(
+    (_message: string, _details?: Record<string, unknown>) => {},
+    []
+  );
   const { isBiometricUnlocked, isBiometricChecking, biometricError, requestBiometricUnlock } =
     useMobileBiometricGate({
       hasSession,
@@ -378,7 +372,6 @@ function AppContent(): React.JSX.Element {
   const [chatReady, setChatReady] = useState(false);
   const [appLifecycleState, setAppLifecycleState] = useState(AppState.currentState);
   const [loadedChatTargetKey, setLoadedChatTargetKey] = useState<string | null>(null);
-  const [latestWebViewLog, setLatestWebViewLog] = useState<string | null>(null);
   const [chatLandingDraft, setChatLandingDraft] = useState('');
   const [chatLandingSubmitting, setChatLandingSubmitting] = useState(false);
   const [agentsPage, setAgentsPage] = useState(0);
@@ -751,6 +744,7 @@ function AppContent(): React.JSX.Element {
     buildPreviewAssetHeaders,
     buildProtectedAssetImageHeaders,
     buildSignedRequest,
+    prepareRemoteSessionRequest,
   } = useMobileRemoteAuthTransport({
     accessTokenRef,
     spoofTokenRef,
@@ -856,10 +850,7 @@ function AppContent(): React.JSX.Element {
     };
   }, [buildAuthHeaders, hasSession, mobilePublicApiClient]);
   useMobileProviderSettings({
-    apiBaseUrl: API_BASE_URL,
     hasSession,
-    buildAuthHeaders,
-    t,
     loadRemoteDevices,
   });
   const {
@@ -939,8 +930,6 @@ function AppContent(): React.JSX.Element {
     refreshAccessTokenSafely,
     decryptResponseData,
     fetchWithRetry,
-    apiBaseUrl: API_BASE_URL,
-    buildAuthHeaders,
   });
   const {
     cancelPendingChatSchedule,
@@ -1147,8 +1136,8 @@ function AppContent(): React.JSX.Element {
     executeFileTool,
   } = useMobileToolExecutors({
     hasSession,
-    apiBaseUrl: API_BASE_URL,
-    buildAuthHeaders,
+    remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
+    prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
     resolveAgentTarget,
     rootAgentId: ROOT_AGENT_ID,
@@ -1239,6 +1228,7 @@ function AppContent(): React.JSX.Element {
     setChatsError,
     chatFetchInFlightRef,
     apiBaseUrl: API_BASE_URL,
+    remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
     desktopUnreachable: DESKTOP_UNREACHABLE,
     deviceSetupRequired: DEVICE_SETUP_REQUIRED,
     hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
@@ -1272,6 +1262,7 @@ function AppContent(): React.JSX.Element {
       loadAgents,
       resolveAgentTarget,
       activeRemoteDeviceIdRef,
+      remoteDevicesCount: remoteDevices.length,
       apiBaseUrl: API_BASE_URL,
       remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
       rootAgentId: ROOT_AGENT_ID,
@@ -1323,12 +1314,6 @@ function AppContent(): React.JSX.Element {
   });
   const { openNavDrawer } = useMobileChatSearchNavigation({
     hasSession,
-    appendRemoteAccessDeviceId,
-    apiBaseUrl: API_BASE_URL,
-    fetchWithRetry,
-    buildAuthHeaders,
-    refreshAccessTokenSafely,
-    decryptResponseData,
     logAppEvent,
     chats,
     totalChatCount,
@@ -1534,7 +1519,6 @@ function AppContent(): React.JSX.Element {
     setActiveChat,
     normalizeAgentIdForMatch,
     setNotificationsEnabled,
-    setLatestWebViewLog,
     suppressAutoTwoFactorDialogRef,
     hasOpenChatTarget: Boolean(activeChat || warmingChatTarget || mountedChatTarget),
   });
@@ -1582,9 +1566,7 @@ function AppContent(): React.JSX.Element {
     useMobileRemoteSessionDeviceActions({
       accessTokenRef,
       buildAuthHeaders,
-      t,
       logAppEvent,
-      apiBaseUrl: API_BASE_URL,
       remoteDevicesRef,
       setRemoteDevices,
       remoteSessionByDeviceRef,
@@ -1609,6 +1591,12 @@ function AppContent(): React.JSX.Element {
       applyChallengeTargetFromPayload,
       encryptionKeysRef,
       remoteSessionTokenRef,
+      remoteSessionIdRef,
+      derivedAesKeyRef,
+      deriveAESKey,
+      encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
+      remoteSessionTokenStorageKey: REMOTE_SESSION_TOKEN_STORAGE_KEY,
+      remoteSessionIdStorageKey: REMOTE_SESSION_ID_STORAGE_KEY,
     });
 
   const { handleDevicePickerPress } = useMobileRemoteDevicePickerHandlers({
@@ -1902,7 +1890,10 @@ function AppContent(): React.JSX.Element {
         activeRemoteDeviceIdRef.current?.trim() || activeRemoteDeviceId?.trim() || '';
       const deviceId =
         currentDeviceId ||
-        pickPreferredRemoteDesktopDeviceId(effectiveRemoteDevices, remoteSessionByDeviceRef.current);
+        pickPreferredRemoteDesktopDeviceId(
+          effectiveRemoteDevices,
+          remoteSessionByDeviceRef.current
+        );
       if (!deviceId) {
         console.error('[remote-control] no device available for surface', {
           surface,
@@ -1927,8 +1918,8 @@ function AppContent(): React.JSX.Element {
       const hasUsableCryptoContext = () =>
         Boolean(
           signingKeysRef.current?.privateKeyBase64 &&
-            encryptionKeysRef.current?.privateKeyBase64 &&
-            encryptionKeysRef.current?.serverPublicKeyBase64
+          encryptionKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.serverPublicKeyBase64
         );
       const canReuseActiveSession =
         activeRemoteDeviceIdRef.current === deviceId &&
@@ -1944,16 +1935,6 @@ function AppContent(): React.JSX.Element {
           },
         });
       }
-      console.error('[remote-control] opening surface', {
-        surface,
-        deviceId,
-        currentDeviceId,
-        hasStoredSession,
-        canReuseActiveSession,
-        hasUsableCryptoContext: hasUsableCryptoContext(),
-        activeRemoteSessionToken: Boolean(remoteSessionTokenRef.current),
-        knownSessionDeviceIds: Object.keys(remoteSessionByDeviceRef.current),
-      });
       if (hasStoredSession || canReuseActiveSession) {
         applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
       }
@@ -1966,32 +1947,12 @@ function AppContent(): React.JSX.Element {
           });
           return false;
         });
-        console.error('[remote-control] crypto context check after session restore', {
-          surface,
-          deviceId,
-          reusedServerSession,
-          hasUsableCryptoContext: hasUsableCryptoContext(),
-        });
       }
       if ((!hasStoredSession && !canReuseActiveSession) || !remoteSessionTokenRef.current) {
-        console.error('[remote-control] opening surface requires 2FA', {
-          surface,
-          deviceId,
-          hasStoredSession,
-          canReuseActiveSession,
-          hasRemoteSessionToken: Boolean(remoteSessionTokenRef.current),
-        });
         openTwoFactorDialogForDevice(deviceId);
         return;
       }
       if (!hasUsableCryptoContext()) {
-        console.error('[remote-control] opening surface missing encryption context', {
-          surface,
-          deviceId,
-          hasSigningKeys: Boolean(signingKeysRef.current?.privateKeyBase64),
-          hasEncryptionPrivateKey: Boolean(encryptionKeysRef.current?.privateKeyBase64),
-          hasServerPublicKey: Boolean(encryptionKeysRef.current?.serverPublicKeyBase64),
-        });
         openTwoFactorDialogForDevice(deviceId);
         return;
       }
@@ -2043,34 +2004,6 @@ function AppContent(): React.JSX.Element {
     openRemoteOverlaySurface,
     resolveConversationPreviewFramePath,
     setChatHistoryDrawerInputState,
-  ]);
-
-  useEffect(() => {
-    if (!__DEV__) {
-      return;
-    }
-    if (!hasSession || isRestoringSession) {
-      return;
-    }
-    if (activeChat || warmingChatTarget || mountedChatTarget) {
-      return;
-    }
-    if (effectiveRemoteDevicesLoading || effectiveRemoteDevices.length === 0) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      void openRemoteOverlaySurface('computer');
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [
-    activeChat,
-    effectiveRemoteDevices,
-    effectiveRemoteDevicesLoading,
-    hasSession,
-    isRestoringSession,
-    mountedChatTarget,
-    openRemoteOverlaySurface,
-    warmingChatTarget,
   ]);
 
   // Render chat overlay outside SafeAreaView for full-screen coverage
@@ -2135,39 +2068,6 @@ function AppContent(): React.JSX.Element {
         chatTransitionStartedAtRef={chatTransitionStartedAtRef}
         renderChatLoadingScreen={renderChatLoadingScreen}
       />
-      {__DEV__ ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            left: 12,
-            right: 12,
-            bottom: 24,
-            paddingHorizontal: 10,
-            paddingVertical: 8,
-            borderRadius: 12,
-            backgroundColor: 'rgba(2, 6, 23, 0.82)',
-            borderWidth: 1,
-            borderColor: 'rgba(56, 189, 248, 0.28)',
-            zIndex: 4000,
-          }}
-        >
-          <Text style={{ color: '#e2e8f0', fontSize: 11, lineHeight: 15 }}>
-            {`hasSession=${String(hasSession)} restoring=${String(isRestoringSession)} main=${selectedMainSection}`}
-          </Text>
-          <Text style={{ color: '#e2e8f0', fontSize: 11, lineHeight: 15 }}>
-            {`activeChat=${activeChat?.surface ?? 'none'} mounted=${mountedChatTarget?.surface ?? 'none'} rendered=${renderedChatTarget?.surface ?? 'none'}`}
-          </Text>
-          <Text style={{ color: '#e2e8f0', fontSize: 11, lineHeight: 15 }}>
-            {`chatSource=${chatSource ? (chatSource.html ? 'html' : chatSource.uri ? 'uri' : 'other') : 'none'} chatReady=${String(chatReady)}`}
-          </Text>
-          {latestWebViewLog ? (
-            <Text style={{ color: '#fca5a5', fontSize: 11, lineHeight: 15 }}>
-              {latestWebViewLog}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
       {renderBiometricGate()}
     </View>
   );

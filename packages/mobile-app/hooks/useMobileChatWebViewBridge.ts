@@ -41,7 +41,6 @@ export function useMobileChatWebViewBridge(props: any) {
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     runtime,
-    setLatestWebViewLog,
   } = props;
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
   const dialogBindings = useAnywhereAccessStore(state => state.dialogBindings);
@@ -111,26 +110,6 @@ export function useMobileChatWebViewBridge(props: any) {
           ...params,
         });
         console.log('[WebViewAnalytics]', eventName, { timestamp, ...params });
-        return;
-      }
-
-      if (parsed.type === 'webviewLog') {
-        const level = parsed.level === 'warn' || parsed.level === 'error' ? parsed.level : 'log';
-        const payload =
-          parsed.payload && typeof parsed.payload === 'object'
-            ? parsed.payload
-            : { value: parsed.payload };
-        if (typeof setLatestWebViewLog === 'function') {
-          try {
-            const args = Array.isArray(payload.args) ? payload.args.join(' ') : JSON.stringify(payload);
-            setLatestWebViewLog(`[${level}] ${args}`);
-          } catch {
-            setLatestWebViewLog(`[${level}] webview log`);
-          }
-        }
-        const printer =
-          level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
-        printer('[chat webview]', payload);
         return;
       }
 
@@ -620,13 +599,7 @@ export function useMobileChatWebViewBridge(props: any) {
         if (!notificationsEnabled) {
           const existing = await Notifications.getPermissionsAsync();
           permissionStatus = existing.status;
-          if (existing.status !== 'granted' && existing.canAskAgain) {
-            const requested = await Notifications.requestPermissionsAsync();
-            permissionStatus = requested.status;
-            if (requested.status === 'granted') {
-              setNotificationsEnabled(true);
-            }
-          } else if (existing.status === 'granted') {
+          if (existing.status === 'granted') {
             setNotificationsEnabled(true);
           }
         }

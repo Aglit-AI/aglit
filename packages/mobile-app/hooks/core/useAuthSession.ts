@@ -437,23 +437,16 @@ export function useAuthSession(props: any) {
         setTimeout(() => reject(new Error('Token refresh timeout')), 10000)
       );
 
-      const fetchPromise = fetchWithRetry(
-        mobilePublicApiClient.resolveUrl('/users/refresh-token', {
-          refreshToken,
-          provider: providerAtStart,
-          userEmail: userEmailAtStart,
-        }),
-        () => ({
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
-          credentials: 'include',
-          body: JSON.stringify({
-            refreshToken,
-            provider: providerAtStart,
-            userEmail: userEmailAtStart,
-          }),
-        })
-      );
+      const refreshBody = {
+        refreshToken,
+        provider: providerAtStart,
+        userEmail: userEmailAtStart,
+      };
+
+      const fetchPromise = mobilePublicApiClient.request('/users/refresh-token', refreshBody, {
+        headers: buildAuthHeaders(refreshBody),
+        credentials: 'include',
+      });
 
       const response = await Promise.race([fetchPromise, timeout]);
 

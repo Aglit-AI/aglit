@@ -7,13 +7,21 @@ const normalizeDevLoopbackHost = (value: string): string => {
   try {
     const parsed = new URL(value);
     if (Platform.OS === 'ios') {
-      if (parsed.hostname === '127.0.0.1' || parsed.hostname === '::1') {
-        parsed.hostname = 'localhost';
+      if (
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === '::1'
+      ) {
+        parsed.hostname = '127.0.0.1';
         return parsed.toString();
       }
       return value;
     }
-    if (parsed.hostname === 'localhost' || parsed.hostname === '::1') {
+    if (parsed.hostname === '::1') {
+      parsed.hostname = '127.0.0.1';
+      return parsed.toString();
+    }
+    if (parsed.hostname === 'localhost') {
       parsed.hostname = '127.0.0.1';
       return parsed.toString();
     }

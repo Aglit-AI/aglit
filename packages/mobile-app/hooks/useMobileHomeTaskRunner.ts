@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import type { MobileAnalyticsParams } from '../analytics';
 import type { TypedTFunction } from '../i18n';
 import { useMobileTaskRunnerStore } from '../stores/mobile-task-runner-store';
+import type { ActiveChatTarget } from '../types/mobileApp';
 
 type TaskRecord = {
   id: string;
@@ -27,13 +28,7 @@ type UseMobileHomeTaskRunnerProps = {
   ) => { agentId: string; baseAgentId: string; deviceId: string | null };
   activeRemoteDeviceIdRef: MutableRefObject<string | null>;
   rootAgentId: string;
-  queueActiveChat: (target: {
-    agentId: string;
-    title: string;
-    sessionId: string;
-    mode: 'chat';
-    openLoadingImmediately: boolean;
-  }) => void;
+  queueActiveChat: (target: ActiveChatTarget) => void;
   loadTasks: () => Promise<void> | void;
   loadHomeReferences: () => Promise<void> | void;
   loadHomeWidgets: () => Promise<void> | void;
@@ -354,11 +349,15 @@ export function useMobileHomeTaskRunner(props: UseMobileHomeTaskRunnerProps) {
             launchedAgentId || rootAgentId,
             activeRemoteDeviceIdRef.current
           );
+          if (!resolvedAgent.deviceId) {
+            throw new Error('No remote device selected for task chat.');
+          }
           queueActiveChat({
             agentId: resolvedAgent.agentId,
             title: taskName,
             sessionId: launchedSessionId,
             mode: 'chat',
+            deviceId: resolvedAgent.deviceId,
             openLoadingImmediately: true,
           });
           logAppEvent('task_launch_chat_opened', {

@@ -1,16 +1,12 @@
-import { Alert } from 'react-native';
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 export function useMobileRemoteSessionDeviceActions(props: any) {
   const {
     buildAuthHeaders,
-    t,
     logAppEvent,
-    apiBaseUrl,
     remoteDevicesRef,
     setRemoteDevices,
     remoteSessionByDeviceRef,
@@ -35,11 +31,16 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     applyChallengeTargetFromPayload,
     encryptionKeysRef,
     remoteSessionTokenRef,
+    remoteSessionIdRef,
+    derivedAesKeyRef,
+    deriveAESKey,
+    encryptionKeysStorageKey,
+    remoteSessionTokenStorageKey,
+    remoteSessionIdStorageKey,
   } = props;
   const setDeletingRemoteDeviceIds = useRemoteDevicePickerStateStore(
     state => state.setDeletingRemoteDeviceIds
   );
-  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
   const deleteRemoteDevice = useCallback(
     async (deviceId: string) => {
@@ -51,24 +52,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       }));
 
       try {
-        const response = await publicApiClient.request(
-          '/users/me/devices/:deviceId',
-          {
-            deviceId,
-          },
-          {
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(),
-            },
-          }
-        );
-
-        if (!response.ok) {
-          const errorPayload = await response.json().catch(() => null);
-          throw new Error(errorPayload?.message || t('mobileApp.errors.failedRemoveComputer'));
-        }
-
         const nextDevices = remoteDevicesRef.current.filter(
           (device: any) => device.deviceId !== deviceId
         );
@@ -102,15 +85,11 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
         }
         logAppEvent('remote_device_delete_completed', { has_device_id: Boolean(deviceId) });
       } catch (error) {
-        console.warn('[remote-access] Failed to delete device:', error);
+        console.warn('[remote-access] Failed to clear local device session:', error);
         logAppEvent('remote_device_delete_failed', {
           has_device_id: Boolean(deviceId),
           reason: error instanceof Error ? error.name : 'unknown',
         });
-        Alert.alert(
-          t('mobileApp.errors.unableRemoveComputer'),
-          error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
-        );
       } finally {
         setDeletingRemoteDeviceIds((prev: Record<string, boolean>) => {
           if (!prev[deviceId]) {
@@ -134,7 +113,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       logAppEvent,
       persistRemoteSessionMap,
       pinnedRemoteDeviceIdRef,
-      publicApiClient,
       remoteDevicesRef,
       remoteSessionByDeviceRef,
       setAvailableHomeReferences,
@@ -142,7 +120,6 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       setHomeWidgets,
       setRemoteDevices,
       setTasks,
-      t,
     ]
   );
 
@@ -208,9 +185,35 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
           },
         };
         persistRemoteSessionMap(nextMap);
-        if (remoteSessionTokenRef) {
-          pinnedRemoteDeviceIdRef.current = trimmedDeviceId;
+
+        remoteSessionTokenRef.current = sessionToken;
+        remoteSessionIdRef.current = sessionId;
+        void SecureStore.setItemAsync(remoteSessionTokenStorageKey, sessionToken).catch(() => {});
+        void SecureStore.setItemAsync(remoteSessionIdStorageKey, sessionId).catch(() => {});
+
+        if (serverPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
+          encryptionKeysRef.current = {
+            ...encryptionKeysRef.current,
+            serverPublicKeyBase64: serverPublicKey,
+          };
+          try {
+            derivedAesKeyRef.current = deriveAESKey(
+              encryptionKeysRef.current.privateKeyBase64,
+              serverPublicKey
+            );
+            void SecureStore.setItemAsync(
+              encryptionKeysStorageKey,
+              JSON.stringify(encryptionKeysRef.current)
+            ).catch(() => {});
+          } catch (error) {
+            console.warn('[remote-access] Failed to derive AES key for reused server session', {
+              deviceId: trimmedDeviceId,
+              error,
+            });
+          }
         }
+
+        pinnedRemoteDeviceIdRef.current = trimmedDeviceId;
         applyRemoteSessionForDevice(trimmedDeviceId);
         return true;
       } catch (error) {
@@ -222,12 +225,14 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       }
     },
     [
-      apiBaseUrl,
       applyChallengeTargetFromPayload,
       applyRemoteSessionForDevice,
       buildAuthHeaders,
       clientInstanceIdRef,
       clientInstanceStorageKey,
+      deriveAESKey,
+      derivedAesKeyRef,
+      encryptionKeysStorageKey,
       encryptionKeysRef,
       generateNonce,
       getSigningHeaders,
@@ -235,7 +240,10 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       pinnedRemoteDeviceIdRef,
       remoteAccessApiUrl,
       remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      remoteSessionIdStorageKey,
       remoteSessionTokenRef,
+      remoteSessionTokenStorageKey,
     ]
   );
 

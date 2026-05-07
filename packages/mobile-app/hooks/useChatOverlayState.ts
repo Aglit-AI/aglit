@@ -243,7 +243,6 @@ export function useChatOverlayState({
   webViewBridgeScript: string;
   closeChatModal: () => void;
 } {
-  const [didRequestChatPermissions, setDidRequestChatPermissions] = useState(false);
   const renderedChatTarget = mountedChatTarget ?? activeChat ?? warmingChatTarget;
 
   const activeChatTargetKey = useMemo(
@@ -296,7 +295,7 @@ export function useChatOverlayState({
               mode: renderedChatTarget.mode ?? undefined,
               deviceId: resolveTargetDeviceId(renderedChatTarget, activeRemoteDeviceId),
             })
-          : buildRemoteSurfaceUrl(renderedChatTarget, activeRemoteDeviceId) ?? CHAT_HOST_URL);
+          : (buildRemoteSurfaceUrl(renderedChatTarget, activeRemoteDeviceId) ?? CHAT_HOST_URL));
       return {
         html: effectiveChatHtmlContent as string,
         baseUrl: prefetchedBaseUrl,
@@ -313,23 +312,6 @@ export function useChatOverlayState({
         return { uri };
       }
       return { uri, headers: authHeaders };
-    }
-
-    if (
-      shouldPreferPrefetchedHtml &&
-      renderedChatSessionId &&
-      chatHtmlFailedTargetKey !== renderedChatTargetKey &&
-      !hasPrefetchedHtml
-    ) {
-      console.log('[chat] Waiting for prefetched HTML before mounting WebView', {
-        renderedChatTargetKey,
-        renderedChatSessionId,
-        chatHtmlSessionId: effectiveChatHtmlSessionId,
-        deviceId: normalizedActiveRemoteDeviceId,
-        chatHtmlDeviceId: effectiveChatHtmlDeviceId,
-        hasCachedEntry: Boolean(cachedPrefetchedHtmlEntry),
-      });
-      return null;
     }
 
     const uri = buildChatUrl(renderedChatTarget.agentId, {
@@ -361,7 +343,6 @@ export function useChatOverlayState({
     effectiveChatHtmlSessionId,
     buildAuthHeaders,
     hasPrefetchedHtml,
-    normalizedActiveRemoteDeviceId,
     renderedChatTargetKey,
     renderedChatSessionId,
     activeChat,
@@ -513,31 +494,17 @@ export function useChatOverlayState({
   }, [activeChat, closeChatModal]);
 
   useEffect(() => {
-    if (!activeChat || Platform.OS !== 'android' || didRequestChatPermissions) {
+    if (chatReady) {
       return;
     }
-    setDidRequestChatPermissions(true);
-    Promise.all([requestMicrophonePermission(), requestCameraPermission()]).then(
-      ([micGranted, cameraGranted]) => {
-        if (!micGranted) {
-          console.warn('[permissions] Microphone permission denied for WebView');
-        }
-        if (!cameraGranted) {
-          console.warn('[permissions] Camera permission denied for WebView');
-        }
-      }
-    );
-  }, [activeChat, didRequestChatPermissions, requestCameraPermission, requestMicrophonePermission]);
-
-  useEffect(() => {
-    if (chatReady) {
+    if ((activeChat?.surface ?? 'chat') !== 'chat') {
       return;
     }
     const timer = setTimeout(() => {
       setChatReady(true);
     }, 15000);
     return () => clearTimeout(timer);
-  }, [chatReady, setChatReady]);
+  }, [activeChat?.surface, chatReady, setChatReady]);
 
   return {
     renderedChatTarget,

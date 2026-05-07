@@ -46,143 +46,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const embeddedInitialSessionSnapshot = renderedChatTarget?.initialSessionSnapshot ?? null;
   const mobileAppState = AppState.currentState;
   const isRemoteControlSurface = surfaceMode === 'remote-control';
-  const shouldRenderVisualDebugProbe = __DEV__ && isRemoteControlSurface;
 
   return `
 (function () {
   const apply = () => {
-    try {
-      if (!window.__AGLIT_NATIVE_WEBVIEW_LOG_BRIDGE_INSTALLED__) {
-        const postWebViewLog = function (level, payload) {
-          try {
-            if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
-              return;
-            }
-            window.ReactNativeWebView.postMessage(
-              JSON.stringify({
-                type: 'webviewLog',
-                level: level,
-                payload: payload,
-              })
-            );
-          } catch (_) {
-            // ignore
-          }
-        };
-        const stringifyArgs = function (args) {
-          return Array.prototype.map.call(args || [], function (value) {
-            if (typeof value === 'string') {
-              return value;
-            }
-            try {
-              return JSON.stringify(value);
-            } catch (_) {
-              return String(value);
-            }
-          });
-        };
-        ['log', 'warn', 'error'].forEach(function (level) {
-          const original = console[level];
-          console[level] = function () {
-            postWebViewLog(level, {
-              args: stringifyArgs(arguments),
-            });
-            if (typeof original === 'function') {
-              return original.apply(console, arguments);
-            }
-            return undefined;
-          };
-        });
-        window.addEventListener('error', function (event) {
-          postWebViewLog('error', {
-            kind: 'window.onerror',
-            message: event && event.message ? String(event.message) : 'Unknown error',
-            source: event && event.filename ? String(event.filename) : null,
-            line: event && typeof event.lineno === 'number' ? event.lineno : null,
-            column: event && typeof event.colno === 'number' ? event.colno : null,
-          });
-        });
-        window.addEventListener('unhandledrejection', function (event) {
-          let reason = null;
-          try {
-            reason =
-              typeof event.reason === 'string'
-                ? event.reason
-                : JSON.stringify(event.reason);
-          } catch (_) {
-            reason = String(event.reason);
-          }
-          postWebViewLog('error', {
-            kind: 'unhandledrejection',
-            reason: reason,
-          });
-        });
-        window.__AGLIT_NATIVE_WEBVIEW_LOG_BRIDGE_INSTALLED__ = true;
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-webview-log-bridge-error', error);
-    }
-
-    try {
-      if (${JSON.stringify(shouldRenderVisualDebugProbe)}) {
-        var existingProbe = document.getElementById('aglit-mobile-webview-probe');
-        if (!existingProbe) {
-          var probe = document.createElement('div');
-          probe.id = 'aglit-mobile-webview-probe';
-          probe.style.position = 'fixed';
-          probe.style.left = '12px';
-          probe.style.top = '12px';
-          probe.style.zIndex = '2147483647';
-          probe.style.maxWidth = '85vw';
-          probe.style.padding = '8px 10px';
-          probe.style.borderRadius = '10px';
-          probe.style.background = 'rgba(239, 68, 68, 0.94)';
-          probe.style.color = '#fff';
-          probe.style.font = '600 10px/1.35 -apple-system, BlinkMacSystemFont, sans-serif';
-          probe.style.whiteSpace = 'pre-wrap';
-          probe.style.pointerEvents = 'none';
-          probe.textContent = 'bridge booting';
-          var mountTarget = document.documentElement || document.body;
-          if (mountTarget) {
-            mountTarget.appendChild(probe);
-          }
-        }
-        var updateProbe = function () {
-          try {
-            var node = document.getElementById('aglit-mobile-webview-probe');
-            if (!node) {
-              return;
-            }
-            var encryptionKeys = window.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
-            var hasAesKey =
-              encryptionKeys &&
-              typeof encryptionKeys === 'object' &&
-              typeof encryptionKeys.aesKeyBase64 === 'string' &&
-              encryptionKeys.aesKeyBase64.length > 0;
-            node.textContent =
-              'bridge=' +
-              String(window.__AGLIT_MOBILE_BRIDGE_READY__ === true) +
-              '\\nsigner=' +
-              String(typeof window.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function') +
-              '\\naes=' +
-              String(hasAesKey) +
-              '\\nreadyState=' +
-              String(document.readyState) +
-              '\\npath=' +
-              String(window.location && window.location.pathname ? window.location.pathname : '');
-          } catch (_) {
-            // ignore probe update failures
-          }
-        };
-        updateProbe();
-        window.addEventListener('aglitMobileBridgeReady', updateProbe);
-        window.addEventListener('aglitMobileBridgeRuntimeUpdated', updateProbe);
-        document.addEventListener('readystatechange', updateProbe);
-      }
-    } catch (error) {
-      console.warn('aglit-mobile-bridge-visual-probe-error', error);
-    }
-
     // Seed the embedded remote chat with the first known session state so the
     // page can render immediately instead of waiting on its initial getChat call.
     try {
@@ -457,6 +324,13 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         if (typeof window.dispatchEvent === 'function') {
           window.dispatchEvent(new Event('aglitMobileBridgeReady'));
         }
+      }
+      if (typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(
+          new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+            detail: { reason: 'initial-auth-material-injected' }
+          })
+        );
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-ready-error', error);

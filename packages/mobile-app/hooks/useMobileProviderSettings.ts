@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
   PROVIDER_MODELS,
@@ -14,21 +14,14 @@ import {
   getLanguagePreference,
   setLanguagePreference,
 } from '../i18n';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-store';
 import { useMobileAccountSettingsDrawerStore } from '../stores/mobile-account-settings-drawer-store';
 
 export function useMobileProviderSettings({
-  apiBaseUrl,
   hasSession,
-  buildAuthHeaders,
-  t,
   loadRemoteDevices,
 }: {
-  apiBaseUrl: string;
   hasSession: boolean;
-  buildAuthHeaders: (body?: unknown) => Record<string, string>;
-  t: (...args: any[]) => string;
   loadRemoteDevices: () => Promise<void> | void;
 }) {
   const showAccountDrawer = useMobileAccountDrawerStore(state => state.showAccountDrawer);
@@ -53,7 +46,6 @@ export function useMobileProviderSettings({
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
-  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
   const loadProviderSettings = useCallback(async () => {
     if (!hasSession) {
@@ -69,50 +61,14 @@ export function useMobileProviderSettings({
     setProviderSettingsError(null);
 
     try {
-      const headers = {
-        'Content-Type': 'application/json',
-        ...buildAuthHeaders(),
-      };
-
-      const [settingsResponse, modelsResponse] = await Promise.all([
-        publicApiClient.request('/users/me/provider-settings', {}, { headers }),
-        publicApiClient.request('/users/me/provider-models', {}, { headers }),
-      ]);
-
-      if (!settingsResponse.ok) {
-        if (settingsResponse.status === 404 || settingsResponse.status >= 500) {
-          setProviderSettingsError(t('webApp.appPortal.errors.desktopNotReachableSettings'));
-          return;
-        }
-        throw new Error(`HTTP ${settingsResponse.status}`);
-      }
-
-      const settingsData = await settingsResponse.json();
-      if (settingsData.success && settingsData.providerSettings) {
-        const ps = settingsData.providerSettings;
-        setSelectedProvider(ps.chatProvider || null);
-        setModelName(ps.chatModel || '');
-        setVisionProvider(ps.visionProvider || null);
-        setAglitRouteTargets(getAglitRouteTargets(ps));
-        setVisionModelName(ps.visionModel || '');
-      }
-
-      if (modelsResponse.ok) {
-        const modelsData = await modelsResponse.json();
-        if (modelsData.success && modelsData.models) {
-          setProviderModels(modelsData.models);
-        }
-      } else {
-        setProviderModels(PROVIDER_MODELS as Record<Provider, ProviderModelInfo[]>);
-      }
+      setProviderModels(PROVIDER_MODELS as Record<Provider, ProviderModelInfo[]>);
     } catch (error) {
       console.warn('Failed to load provider settings:', error);
       setProviderModels(PROVIDER_MODELS as Record<Provider, ProviderModelInfo[]>);
-      setProviderSettingsError(t('webApp.appPortal.errors.unableLoadSettings'));
     } finally {
       setProviderSettingsLoading(false);
     }
-  }, [buildAuthHeaders, hasSession, publicApiClient, t]);
+  }, [hasSession]);
 
   const saveProviderSettings = useCallback(
     async (settings: {
@@ -122,52 +78,13 @@ export function useMobileProviderSettings({
       visionModel?: string;
       aglitRouteTargets?: AglitRouteTarget[];
     }) => {
-      try {
-        const providerSettings = {
-          chatProvider:
-            settings.chatProvider !== undefined ? settings.chatProvider : selectedProvider,
-          chatModel: settings.chatModel !== undefined ? settings.chatModel : modelName,
-          visionProvider:
-            settings.visionProvider !== undefined ? settings.visionProvider : visionProvider,
-          visionModel: settings.visionModel !== undefined ? settings.visionModel : visionModelName,
-          aglitRouteTargets:
-            settings.aglitRouteTargets !== undefined
-              ? settings.aglitRouteTargets
-              : aglitRouteTargets,
-        };
-
-        const response = await publicApiClient.request(
-          '/users/me/provider-settings',
-          { providerSettings },
-          {
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(providerSettings),
-            },
-          }
-        );
-
-        if (!response.ok) {
-          console.warn('Failed to save provider settings:', response.status);
-          return false;
-        }
-
-        const data = await response.json();
-        return data.success === true;
-      } catch (error) {
-        console.warn('Failed to save provider settings:', error);
-        return false;
-      }
+      console.warn(
+        'Provider settings remote API has been sunset; ignoring save request.',
+        settings
+      );
+      return false;
     },
-    [
-      aglitRouteTargets,
-      buildAuthHeaders,
-      modelName,
-      publicApiClient,
-      selectedProvider,
-      visionModelName,
-      visionProvider,
-    ]
+    []
   );
 
   useEffect(() => {

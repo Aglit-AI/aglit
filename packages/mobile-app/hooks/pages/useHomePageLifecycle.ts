@@ -116,7 +116,8 @@ export function useHomePageLifecycle({
       return;
     }
 
-    const bootstrapKey = `${activeRemoteDeviceId ?? activeRemoteDeviceIdRef.current ?? 'no-device'}`;
+    const resolvedActiveDeviceId = activeRemoteDeviceId ?? activeRemoteDeviceIdRef.current ?? null;
+    const bootstrapKey = resolvedActiveDeviceId ?? 'no-device';
     if (lastHomeBootstrapKeyRef.current === bootstrapKey) {
       return;
     }
@@ -129,8 +130,10 @@ export function useHomePageLifecycle({
       loadHomeReferences: runLoadHomeReferences,
       loadHomeWidgets: runLoadHomeWidgets,
     } = homeResourceLoadersRef.current;
-    void runLoadAgents();
-    void runLoadChats(chatFetchLimitDefault, { reset: true });
+    if (resolvedActiveDeviceId) {
+      void runLoadAgents();
+      void runLoadChats(chatFetchLimitDefault, { reset: true });
+    }
     void runLoadTasks();
     void runLoadHomeReferences();
     void runLoadHomeWidgets();
@@ -161,13 +164,7 @@ export function useHomePageLifecycle({
       setChatsLoading(false);
     }
     prevActiveChatRef.current = activeChat;
-  }, [
-    activeChat,
-    clearRefreshState,
-    setAgentsLoading,
-    setChatsLoading,
-    setIsRestoringSession,
-  ]);
+  }, [activeChat, clearRefreshState, setAgentsLoading, setChatsLoading, setIsRestoringSession]);
 
   const handlePullToRefresh = useCallback(async () => {
     if (!hasSession || isRestoringSession || refreshingRef.current) {

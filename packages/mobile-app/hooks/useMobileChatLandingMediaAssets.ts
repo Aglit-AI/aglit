@@ -262,9 +262,8 @@ export function useMobileChatLandingMediaAssets(props: any) {
   const [protectedAssetDataUrls, setProtectedAssetDataUrls] = useState<Record<string, string>>(
     memoryProtectedAssetDataUrls
   );
-  const [cachedAssetFileUris, setCachedAssetFileUris] = useState<Record<string, string>>(
-    memoryCachedAssetFileUris
-  );
+  const [cachedAssetFileUris, setCachedAssetFileUris] =
+    useState<Record<string, string>>(memoryCachedAssetFileUris);
   const [hydratedAssetDiskChecks, setHydratedAssetDiskChecks] = useState<Record<string, true>>(
     memoryHydratedAssetDiskChecks
   );
@@ -282,8 +281,7 @@ export function useMobileChatLandingMediaAssets(props: any) {
       (personalization?.backgrounds ?? []).filter((background: any) =>
         Boolean(firstNonEmptyString(background.assetUrl))
       ) as any[]
-    )
-      .filter((background: any) => Boolean(background) && isTransformedBackgroundItem(background));
+    ).filter((background: any) => Boolean(background) && isTransformedBackgroundItem(background));
 
     if (personalizedBackgrounds.length > 0) {
       if (personalizedBackgrounds.length <= 1) {
@@ -344,32 +342,6 @@ export function useMobileChatLandingMediaAssets(props: any) {
     return () => clearInterval(interval);
   }, [hasSession, pageBackgrounds.length, rotateIntervalMs]);
 
-  useEffect(() => {
-    if (!hasSession) {
-      return;
-    }
-    console.log('[mobile chat landing] active background candidate', {
-      activeBackgroundIndex,
-      backgroundCount: pageBackgrounds.length,
-      mediaType: activeBackground?.mediaType ?? null,
-      assetUrl: normalizeText(activeBackground?.assetUrl) ?? null,
-      thumbnailAssetUrl: normalizeText(activeBackground?.thumbnailAssetUrl) ?? null,
-      originalPhotoAssetUrl: normalizeText(activeBackground?.originalPhotoAssetUrl) ?? null,
-      resolvedImageUrl: activeBackgroundUrl,
-      resolvedVideoUrl: activeBackgroundVideoUrl,
-    });
-  }, [
-    activeBackground?.assetUrl,
-    activeBackground?.mediaType,
-    activeBackground?.originalPhotoAssetUrl,
-    activeBackground?.thumbnailAssetUrl,
-    activeBackgroundIndex,
-    activeBackgroundUrl,
-    activeBackgroundVideoUrl,
-    hasSession,
-    pageBackgrounds.length,
-  ]);
-
   const visibleProtectedAssetUrls = useMemo(() => {
     const urls: string[] = [];
     const seen = new Set<string>();
@@ -416,7 +388,11 @@ export function useMobileChatLandingMediaAssets(props: any) {
       if (!cacheKey) {
         return false;
       }
-      if (fileSystem && !hydratedAssetDiskChecks[cacheKey] && !memoryCachedAssetFileUris[cacheKey]) {
+      if (
+        fileSystem &&
+        !hydratedAssetDiskChecks[cacheKey] &&
+        !memoryCachedAssetFileUris[cacheKey]
+      ) {
         return false;
       }
       return (
@@ -438,18 +414,8 @@ export function useMobileChatLandingMediaAssets(props: any) {
       void fetchChatPreviewDataUrl(url)
         .then((dataUrl: string | null) => {
           if (!dataUrl) {
-            console.warn('[mobile chat landing] protected asset returned empty preview payload', {
-              cacheKey,
-              url,
-            });
             return;
           }
-          console.log('[mobile chat landing] protected asset decoded', {
-            cacheKey,
-            dataUrlLength: dataUrl.length,
-            isLargePayload: dataUrl.length > SMALL_DATA_URL_THRESHOLD,
-            url,
-          });
           memoryProtectedAssetDataUrls = {
             ...memoryProtectedAssetDataUrls,
             [cacheKey]: dataUrl,
@@ -500,10 +466,6 @@ export function useMobileChatLandingMediaAssets(props: any) {
             const candidateUri = `${cacheDirectory}${MOBILE_BACKGROUND_CACHE_DIR}/${sanitizedKey}.${extension}`;
             const info = await fileSystem.getInfoAsync(candidateUri);
             if (info.exists) {
-              console.log('[mobile chat landing] hydrated cached session asset from disk', {
-                cacheKey,
-                candidateUri,
-              });
               memoryCachedAssetFileUris = {
                 ...memoryCachedAssetFileUris,
                 [cacheKey]: candidateUri,
@@ -523,11 +485,7 @@ export function useMobileChatLandingMediaAssets(props: any) {
           setHydratedAssetDiskChecks(previous =>
             previous[cacheKey] ? previous : { ...previous, [cacheKey]: true }
           );
-        } catch (error) {
-          console.warn('[mobile chat landing] Failed to hydrate cached session asset', {
-            cacheKey,
-            error,
-          });
+        } catch {
           memoryHydratedAssetDiskChecks = {
             ...memoryHydratedAssetDiskChecks,
             [cacheKey]: true,
@@ -595,11 +553,6 @@ export function useMobileChatLandingMediaAssets(props: any) {
           await fileSystem.writeAsStringAsync(nextFileUri, parsed.base64, {
             encoding: fileSystem.EncodingType.Base64,
           });
-          console.log('[mobile chat landing] cached protected session asset to file', {
-            cacheKey,
-            contentType: parsed.contentType,
-            nextFileUri,
-          });
           memoryCachedAssetFileUris = {
             ...memoryCachedAssetFileUris,
             [cacheKey]: nextFileUri,
@@ -607,11 +560,7 @@ export function useMobileChatLandingMediaAssets(props: any) {
           setCachedAssetFileUris(previous =>
             previous[cacheKey] === nextFileUri ? previous : { ...previous, [cacheKey]: nextFileUri }
           );
-        } catch (error) {
-          console.warn('[mobile chat landing] Failed to cache protected session asset', {
-            cacheKey,
-            error,
-          });
+        } catch {
         } finally {
           protectedAssetFileWritesRef.current.delete(cacheKey);
         }
@@ -747,35 +696,6 @@ export function useMobileChatLandingMediaAssets(props: any) {
     cachedAssetFileUris,
     isProtectedSessionAssetUrl,
     resolveProtectedAssetCacheKey,
-  ]);
-
-  useEffect(() => {
-    if (!hasSession) {
-      return;
-    }
-    console.log('[mobile chat landing] resolved background media state', {
-      mediaType: activeBackground?.mediaType ?? null,
-      activeBackgroundUrl,
-      activeBackgroundVideoUrl,
-      pageBackgroundKey: resolvedPageBackground.key,
-      hasResolvedImageSource: Boolean(resolvedPageBackground.source),
-      pageBackgroundVideoUri,
-      isPageBackgroundLoading:
-        hasSession &&
-        pageBackgrounds.length > 0 &&
-        Boolean(activeBackgroundUrl) &&
-        !displayedPageBackgroundSource,
-    });
-  }, [
-    activeBackground?.mediaType,
-    activeBackgroundUrl,
-    activeBackgroundVideoUrl,
-    displayedPageBackgroundSource,
-    hasSession,
-    pageBackgroundVideoUri,
-    pageBackgrounds.length,
-    resolvedPageBackground.key,
-    resolvedPageBackground.source,
   ]);
 
   useEffect(() => {

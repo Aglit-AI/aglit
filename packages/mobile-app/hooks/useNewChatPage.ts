@@ -210,12 +210,6 @@ export function useNewChatPage(props: Record<string, unknown>) {
 
   const launchTaskFromSuggestion = useCallback(
     (task: TaskRecord, source: 'workspace-feed' | 'task-list') => {
-      console.log('[mobile chat landing] invoking task suggestion handler', {
-        source,
-        taskId: task.id,
-        taskName: typeof task.name === 'string' ? task.name : null,
-        taskTitle: typeof task.title === 'string' ? task.title : null,
-      });
       let launchResult: Promise<void> | void;
       try {
         const latestRunTask =
@@ -226,26 +220,13 @@ export function useNewChatPage(props: Record<string, unknown>) {
         if (typeof taskRunner !== 'function') {
           throw new Error('Task runner unavailable');
         }
-        console.log('[mobile chat landing] resolved task runner', {
-          source,
-          taskId: task.id,
-          runnerSource: latestRunTask ? 'store' : 'prop',
-        });
         launchResult = taskRunner(task);
       } catch (error) {
-        console.error('[mobile chat landing] task suggestion handler threw synchronously', {
-          source,
-          taskId: task.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        console.error('Task suggestion handler failed to start', error);
         return;
       }
       void Promise.resolve(launchResult).catch(error => {
-        console.error('[mobile chat landing] task suggestion handler failed', {
-          source,
-          taskId: task.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        console.error('Task suggestion handler failed', error);
       });
     },
     [runTaskFromHome]

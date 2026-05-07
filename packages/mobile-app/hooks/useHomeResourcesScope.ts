@@ -161,9 +161,7 @@ export function useHomeResourcesScope({
     };
   }, [allScopeValue, homeScopeOptions, selectedHomeScopeValue]);
 
-  const scopeMatchesManagedSource = (
-    source: ManagedScopeSource | null | undefined
-  ): boolean => {
+  const scopeMatchesManagedSource = (source: ManagedScopeSource | null | undefined): boolean => {
     if (selectedHomeScope.kind === 'all') {
       return true;
     }
@@ -175,7 +173,8 @@ export function useHomeResourcesScope({
     }
     if (selectedHomeScope.kind === 'organization') {
       return (
-        normalizeScopeToken(source.organizationId) === normalizeScopeToken(selectedHomeScope.scopeId)
+        normalizeScopeToken(source.organizationId) ===
+        normalizeScopeToken(selectedHomeScope.scopeId)
       );
     }
     return normalizeScopeToken(source.companyId) === normalizeScopeToken(selectedHomeScope.scopeId);
@@ -187,7 +186,11 @@ export function useHomeResourcesScope({
     }
     return agents.filter(agent => {
       const record = agent as unknown as Record<string, unknown>;
-      return scopeMatchesManagedSource(toManagedScopeSource(record.managedSource));
+      const managedSource = toManagedScopeSource(record.managedSource);
+      if (!hasManagedScopeIdentity(managedSource)) {
+        return true;
+      }
+      return scopeMatchesManagedSource(managedSource);
     });
   }, [agents, selectedHomeScope.kind]);
 

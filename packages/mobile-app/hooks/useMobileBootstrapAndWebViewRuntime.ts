@@ -117,9 +117,24 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     }
     var aesKeyBase64 = ${JSON.stringify(aesKeyBase64)};
     var encryptionKeys = ${JSON.stringify(encryptionKeys)};
-    if (aesKeyBase64) {
+    if (
+      aesKeyBase64 ||
+      (encryptionKeys &&
+        typeof encryptionKeys.privateKeyBase64 === 'string' &&
+        encryptionKeys.privateKeyBase64.length > 0 &&
+        typeof encryptionKeys.serverPublicKeyBase64 === 'string' &&
+        encryptionKeys.serverPublicKeyBase64.length > 0)
+    ) {
       window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
-        aesKeyBase64: aesKeyBase64,
+        aesKeyBase64: aesKeyBase64 || undefined,
+        privateKeyBase64:
+          encryptionKeys && encryptionKeys.privateKeyBase64
+            ? encryptionKeys.privateKeyBase64
+            : undefined,
+        serverPublicKeyBase64:
+          encryptionKeys && encryptionKeys.serverPublicKeyBase64
+            ? encryptionKeys.serverPublicKeyBase64
+            : undefined,
         publicKeyBase64:
           encryptionKeys && encryptionKeys.publicKeyBase64
             ? encryptionKeys.publicKeyBase64
@@ -326,8 +341,12 @@ true;
           }
         }
 
-        if (storedActiveDeviceId && storedActiveDeviceId.trim().length > 0) {
-          activeRemoteDeviceIdRef.current = storedActiveDeviceId.trim();
+        const normalizedStoredActiveDeviceId =
+          storedActiveDeviceId && storedActiveDeviceId.trim().length > 0
+            ? storedActiveDeviceId.trim()
+            : null;
+        if (normalizedStoredActiveDeviceId && normalizedStoredActiveDeviceId !== 'legacy') {
+          activeRemoteDeviceIdRef.current = normalizedStoredActiveDeviceId;
           setActiveRemoteDeviceId(activeRemoteDeviceIdRef.current);
         }
 
@@ -471,10 +490,14 @@ true;
           }
 
           try {
-            const response = await publicApiClient.request('/users/me/session-transfer', {}, {
-              headers: cookieHeaders,
-              credentials: 'omit',
-            });
+            const response = await publicApiClient.request(
+              '/users/me/session-transfer',
+              {},
+              {
+                headers: cookieHeaders,
+                credentials: 'omit',
+              }
+            );
             if (!response.ok) {
               const isExplicitlyInvalidSession = response.status === 401 || response.status === 403;
               if (isExplicitlyInvalidSession) {
@@ -517,9 +540,7 @@ true;
             setHasSession(true);
             setAuthError(null);
             setIsRestoringSession(false);
-            console.log(
-              '[auth] Restored validated cookie-backed session via /me/session-transfer'
-            );
+            console.log('[auth] Restored validated cookie-backed session via /me/session-transfer');
           } catch (error) {
             console.warn(
               '[auth] Cookie-backed session probe failed locally; preserving existing session state:',
@@ -533,10 +554,10 @@ true;
           const hasRecoverableLocalSessionState = () =>
             Boolean(
               hadValidSessionRef.current ||
-                remoteSessionTokenRef.current ||
-                remoteSessionIdRef.current ||
-                signingKeysRef.current?.privateKeyBase64 ||
-                encryptionKeysRef.current?.privateKeyBase64
+              remoteSessionTokenRef.current ||
+              remoteSessionIdRef.current ||
+              signingKeysRef.current?.privateKeyBase64 ||
+              encryptionKeysRef.current?.privateKeyBase64
             );
           try {
             const publicApiClient = createMobilePublicApiClient(apiBaseUrl);

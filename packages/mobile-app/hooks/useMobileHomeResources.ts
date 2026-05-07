@@ -1,15 +1,23 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect } from 'react';
 import * as SecureStore from 'expo-secure-store';
-import type {
-  PublicApiEffectiveReferencesResponse,
-  PublicApiReferenceListResponse,
-  PublicApiScopedReference,
-} from '@aglit-ai/public-api-client';
 import { useChatLandingPickerStateStore } from '../stores/chat-landing-picker-state-store';
 import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 const LAST_KNOWN_HOME_REFERENCES_STORAGE_KEY = 'aglit_last_known_home_references';
+
+type RemotePackageReferencesResponse = {
+  effectiveReferences?: Array<Record<string, unknown>>;
+  references?: Array<Record<string, unknown>>;
+};
+
+const isExpectedHomeWidgetBootstrapError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return (
+    message.includes('We couldn’t reach the remote tunnel for this agent') ||
+    message.includes("We couldn't reach the remote tunnel for this agent") ||
+    message.includes('may still be starting up')
+  );
+};
 
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -164,6 +172,7 @@ export function useMobileHomeResources(props: any) {
     loadAgents,
     resolveAgentTarget,
     activeRemoteDeviceIdRef,
+    remoteDevicesCount,
     apiBaseUrl,
     remoteAccessApiUrl,
     rootAgentId,
@@ -175,17 +184,6 @@ export function useMobileHomeResources(props: any) {
   const setChatLandingAglitRefreshing = useChatLandingPickerStateStore(
     state => state.setChatLandingAglitRefreshing
   );
-  const publicApiClient = useMemo(
-    () =>
-      createMobilePublicApiClient(apiBaseUrl, {
-        resolveHeaders: () => ({
-          'Content-Type': 'application/json',
-          ...buildAuthHeaders({}),
-        }),
-      }),
-    [apiBaseUrl, buildAuthHeaders]
-  );
-
   const clearDesktopUnreachableIfHealthy = useCallback(() => {
     if (typeof setAgentsError === 'function') {
       setAgentsError((current: string | null) => (current === desktopUnreachable ? null : current));
@@ -194,6 +192,15 @@ export function useMobileHomeResources(props: any) {
       setChatsError((current: string | null) => (current === desktopUnreachable ? null : current));
     }
   }, [desktopUnreachable, setAgentsError, setChatsError]);
+
+  useEffect(() => {
+    if (!hasSession) {
+      return;
+    }
+    if (remoteDevicesCount > 0) {
+      clearDesktopUnreachableIfHealthy();
+    }
+  }, [clearDesktopUnreachableIfHealthy, hasSession, remoteDevicesCount]);
 
   const appendRootAgentId = useCallback(
     (url: string): string => {
@@ -277,7 +284,29 @@ export function useMobileHomeResources(props: any) {
     }
 
     try {
-      const response = await publicApiClient.request('/users/me/workspaces', {}, {});
+      const referencesUrl = appendRemoteAccessDeviceId(
+        `${remoteAccessApiUrl}/system/package-resources/references`,
+        activeRemoteDeviceIdRef.current
+      );
+      const response = await fetchWithRetry(
+        referencesUrl,
+        () => ({
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders({}),
+          },
+          credentials: 'include',
+        }),
+        {
+          onRetry: async (_attempt: number, res: Response | undefined) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+          onAccountDeleted: handleAccountDeleted,
+        }
+      );
       if (response.status === 304) {
         console.log('[home-references] Preserving cached references after 304', {
           deviceId: activeRemoteDeviceIdRef.current || null,
@@ -308,16 +337,13 @@ export function useMobileHomeResources(props: any) {
       }
 
       const rawData = await response.json();
-      const data = rawData as
-        | PublicApiEffectiveReferencesResponse
-        | PublicApiReferenceListResponse
-        | null;
+      const data = rawData as RemotePackageReferencesResponse | null;
       const resolvedReferences = Array.isArray(data?.effectiveReferences)
         ? data.effectiveReferences
         : data && 'references' in data && Array.isArray(data.references)
           ? data.references
           : [];
-      const normalized = (resolvedReferences as PublicApiScopedReference[])
+      const normalized = resolvedReferences
         .map((reference: any) => {
           const metadata =
             reference?.metadata && typeof reference.metadata === 'object' ? reference.metadata : {};
@@ -425,13 +451,17 @@ export function useMobileHomeResources(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
-    apiBaseUrl,
+    appendRemoteAccessDeviceId,
     buildAuthHeaders,
     dedupeHomeReferences,
     clearDesktopUnreachableIfHealthy,
+    fetchWithRetry,
     getRemoteSessionErrorReason,
+    handleAccountDeleted,
     hasSession,
     isEncryptionKeyMismatchError,
+    refreshAccessTokenSafely,
+    remoteAccessApiUrl,
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
     setAvailableHomeReferences,
@@ -568,7 +598,9 @@ export function useMobileHomeResources(props: any) {
         }
         setHomeWidgets(nextWidgets);
       } catch (error) {
-        console.warn('Failed to load home widgets', error);
+        if (__DEV__ && !isExpectedHomeWidgetBootstrapError(error)) {
+          console.warn('Failed to load home widgets', error);
+        }
         const reason = getRemoteSessionErrorReason(error);
         const needsKeyReset =
           (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||

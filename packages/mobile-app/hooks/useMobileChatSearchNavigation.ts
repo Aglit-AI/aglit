@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import type { ConversationSearchResult } from '@aglit-ai/types';
 
@@ -6,34 +6,11 @@ import { useMobileChatHistoryStateStore } from '../stores/mobile-chat-history-st
 import { useMobileMainSectionStore } from '../stores/mobile-main-section-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 import { useMobileChatSearchStore } from '../stores/mobile-chat-search-store';
-import { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 type AnalyticsValue = string | number | boolean | null | undefined;
 
-type FetchRetryOptions = {
-  onRetry?: (
-    attempt: number,
-    response?: Response | null | undefined,
-    error?: unknown
-  ) => Promise<void> | void;
-};
-
-type FetchInit = Parameters<typeof fetch>[1];
-type FetchInitFactory = (() => FetchInit) | FetchInit;
-type FetchWithRetry = (
-  input: Parameters<typeof fetch>[0],
-  init?: FetchInitFactory,
-  options?: FetchRetryOptions
-) => Promise<Response>;
-
 type UseMobileChatSearchNavigationProps = {
   hasSession: boolean;
-  appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
-  apiBaseUrl: string;
-  fetchWithRetry: FetchWithRetry;
-  buildAuthHeaders: () => Record<string, string>;
-  refreshAccessTokenSafely: () => Promise<void>;
-  decryptResponseData: (payload: unknown) => unknown;
   logAppEvent: (eventName: string, params?: Record<string, AnalyticsValue>) => void;
   chats: readonly unknown[];
   totalChatCount: number;
@@ -61,12 +38,6 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigationProps) {
   const {
     hasSession,
-    appendRemoteAccessDeviceId,
-    apiBaseUrl,
-    fetchWithRetry,
-    buildAuthHeaders,
-    refreshAccessTokenSafely,
-    decryptResponseData,
     logAppEvent,
     chats,
     totalChatCount,
@@ -88,11 +59,17 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
   const setIsSearching = useMobileChatSearchStore(state => state.setIsSearching);
   const setSearchQuery = useMobileChatSearchStore(state => state.setSearchQuery);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const publicApiClient = useMemo(() => createMobilePublicApiClient(apiBaseUrl), [apiBaseUrl]);
 
   const searchChats = useCallback(
     async (query: string) => {
       if (!hasSession) {
+        return;
+      }
+
+      if (!activeRemoteDeviceId) {
+        setSearchResults([]);
+        setShowSearchResults(false);
+        setIsSearching(false);
         return;
       }
 
@@ -109,39 +86,47 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
       });
 
       try {
-        const searchUrl = publicApiClient.resolveUrl('/users/me/chats/search', {
-          q: query,
-          limit: 20,
-          ...(activeRemoteDeviceId ? { remoteDeviceId: activeRemoteDeviceId } : {}),
-        });
-        const response = await fetchWithRetry(
-          searchUrl,
-          () => ({
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(),
-            },
-            credentials: 'include',
-          }),
-          {
-            onRetry: async (_: number, res: Response | null | undefined) => {
-              if (res?.status === 401) {
-                await refreshAccessTokenSafely();
-              }
-            },
-          }
-        );
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const rawData = await response.json();
-        const data = asRecord(decryptResponseData(rawData));
-        const results = Array.isArray(data?.results)
-          ? (data.results as ConversationSearchResult[])
-          : [];
+        const normalizedQuery = query.trim().toLowerCase();
+        const results = chats
+          .map((chat, index): ConversationSearchResult | null => {
+            const record = asRecord(chat);
+            if (!record) {
+              return null;
+            }
+            const title =
+              typeof record.title === 'string'
+                ? record.title
+                : typeof record.name === 'string'
+                  ? record.name
+                  : '';
+            const sessionId =
+              typeof record.sessionId === 'string'
+                ? record.sessionId
+                : typeof record.id === 'string'
+                  ? record.id
+                  : '';
+            const agentId = typeof record.agentId === 'string' ? record.agentId : '';
+            const searchable = `${title} ${sessionId} ${agentId}`.toLowerCase();
+            if (!sessionId || !searchable.includes(normalizedQuery)) {
+              return null;
+            }
+            const updatedAt =
+              typeof record.updatedAt === 'string'
+                ? record.updatedAt
+                : typeof record.lastActivity === 'string'
+                  ? record.lastActivity
+                  : undefined;
+            return {
+              sessionId,
+              agentId,
+              title: title || sessionId,
+              snippet: title || sessionId,
+              lastActivity: updatedAt ? new Date(updatedAt) : new Date(0),
+              score: index,
+            };
+          })
+          .filter((result): result is ConversationSearchResult => Boolean(result))
+          .slice(0, 20);
         console.log('[searchChats] Query:', query);
         console.log('[searchChats] Results:', results.length, results[0]?.title ?? 'none');
         setSearchResults(results);
@@ -162,15 +147,10 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
       }
     },
     [
-      appendRemoteAccessDeviceId,
-      buildAuthHeaders,
-      decryptResponseData,
-      fetchWithRetry,
+      chats,
       hasSession,
       activeRemoteDeviceId,
       logAppEvent,
-      publicApiClient,
-      refreshAccessTokenSafely,
       setIsSearching,
       setSearchResults,
       setShowSearchResults,

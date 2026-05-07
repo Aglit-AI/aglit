@@ -105,17 +105,26 @@ export function useMobileDeepLinkNotifications(props: any) {
         return;
       }
       if (target.type === 'session') {
+        const resolvedDeviceId = activeRemoteDeviceIdRef.current;
+        if (!resolvedDeviceId) {
+          return;
+        }
         logAppEvent('deep_link_opened', { target_type: 'session' });
         setActiveChat({
           agentId: target.agentId,
           title: 'Session',
           sessionId: target.sessionId,
           mode: target.mode ?? undefined,
+          deviceId: resolvedDeviceId,
         });
         return;
       }
 
       const agentId = target.agentId || rootAgentId;
+      const resolvedDeviceId = activeRemoteDeviceIdRef.current;
+      if (!resolvedDeviceId) {
+        return;
+      }
       const requestedMode = target.mode;
       const resolvedMode =
         requestedMode === 'voice' ||
@@ -132,9 +141,11 @@ export function useMobileDeepLinkNotifications(props: any) {
         agentId,
         title: resolveAgentTitle(agentId),
         mode: resolvedMode,
+        deviceId: resolvedDeviceId,
       });
     },
     [
+      activeRemoteDeviceIdRef,
       defaultTextChatMode,
       logAppEvent,
       resolveAgentTitle,
