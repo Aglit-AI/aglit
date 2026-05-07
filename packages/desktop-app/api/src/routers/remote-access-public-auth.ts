@@ -1672,7 +1672,7 @@ export const handleCreatePublicRouteAuthSession = async (
     const agentId = await resolveWorkspaceAuthAgentId(req);
     if (!agentId) {
       res.status(400).json({
-        error: 'agent_required',
+        error: 'invalid_request',
         message: 'Unable to resolve agent for remote chat auth session creation',
       });
       return;
@@ -1699,7 +1699,7 @@ export const handleGetPublicRouteAuthState = async (
     const agentId = await resolveWorkspaceAuthAgentId(remoteReq);
     if (!agentId) {
       res.status(400).json({
-        error: 'agent_required',
+        error: 'invalid_request',
         message: 'Unable to resolve agent for remote chat auth state',
       });
       return;

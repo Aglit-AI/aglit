@@ -413,7 +413,7 @@ export async function createRemoteAccessMCPHttpRouter(
       const agentId = req.agentId;
       if (!agentId) {
         return res.status(400).json({
-          error: 'agent_required',
+          error: 'invalid_request',
           message: 'Agent ID is required',
         });
       }

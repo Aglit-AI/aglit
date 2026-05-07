@@ -181,13 +181,21 @@ const getBooleanQueryValue = (query: Request['query'], key: string): boolean | u
 };
 
 const getRemoteWorkspaceIdFromRequest = (req: Request): string | null => {
+  const normalizeWorkspaceId = (value: string | null | undefined): string | null => {
+    const normalized = value?.trim() ?? '';
+    if (!normalized) {
+      return null;
+    }
+    const lower = normalized.toLowerCase();
+    return lower === 'personal' || lower === 'default' || lower === 'all' ? null : normalized;
+  };
   const queryWorkspaceId = getFirstQueryValue(req.query?.workspaceId);
   if (queryWorkspaceId) {
-    return queryWorkspaceId;
+    return normalizeWorkspaceId(queryWorkspaceId);
   }
   const aglitAccess = (req as Request & { aglitAccess?: { workspaceId?: unknown } }).aglitAccess;
-  return typeof aglitAccess?.workspaceId === 'string' && aglitAccess.workspaceId.trim().length > 0
-    ? aglitAccess.workspaceId.trim()
+  return typeof aglitAccess?.workspaceId === 'string'
+    ? normalizeWorkspaceId(aglitAccess.workspaceId)
     : null;
 };
 
@@ -403,6 +411,110 @@ const handleToolApproval = async (
   }
 };
 
+const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
+  if (!decryptRemoteBodyIfNeeded(req, res)) {
+    return;
+  }
+
+  const sessionId = req.params.sessionId?.trim();
+  if (!sessionId) {
+    return res.status(400).json({
+      success: false,
+      error: 'sessionId is required',
+    });
+  }
+
+  const body = getRequestBodyRecord(req);
+  const requestedAgentId =
+    normalizeRequestString(body.agentId) ??
+    ((req as RemoteAccessRequest).agentId?.trim() || undefined) ??
+    'root-agent';
+  const displayId =
+    typeof body.displayId === 'number' && Number.isFinite(body.displayId) ? body.displayId : 1;
+  const streamTransport = body.streamTransport === 'frames' ? 'frames' : 'webrtc';
+  const streamId = `display-${displayId}`;
+  const label = `Desktop #${displayId}`;
+  const captureTarget = { type: 'display' as const, displayId };
+
+  try {
+    const desktopService = container.resolve(DesktopService);
+    await desktopService.ensureDesktopStreamStarted({
+      agentId: requestedAgentId,
+      sessionId,
+      streamId,
+      label,
+      streamType: 'desktop',
+      captureTarget,
+      alwaysOn: true,
+    });
+
+    const interactiveResult = await desktopService.startInteractiveCapture({
+      agentId: requestedAgentId,
+      sessionId,
+      streamId,
+      streamType: 'desktop',
+      captureTarget,
+      streamTransport,
+      label,
+      intervalMs: 66,
+    });
+
+    if (!interactiveResult.success) {
+      return res.status(500).json({
+        success: false,
+        error: interactiveResult.message || 'Failed to start desktop live stream',
+      });
+    }
+
+    return res.json({
+      success: true,
+      streamId,
+      displayId,
+      streamTransport,
+    });
+  } catch (error) {
+    console.error('❌ [RemoteAccessRouter] Failed to start desktop live stream:', error);
+    return res.status(500).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to start desktop live stream',
+    });
+  }
+};
+
+const handleStopDesktopLiveStream = async (req: Request, res: Response) => {
+  if (!decryptRemoteBodyIfNeeded(req, res)) {
+    return;
+  }
+
+  const sessionId = req.params.sessionId?.trim();
+  const body = getRequestBodyRecord(req);
+  const streamId = normalizeRequestString(body.streamId);
+  const requestedAgentId =
+    normalizeRequestString(body.agentId) ??
+    ((req as RemoteAccessRequest).agentId?.trim() || undefined) ??
+    'root-agent';
+  const reason = normalizeRequestString(body.reason);
+
+  if (!sessionId || !streamId) {
+    return res.status(400).json({
+      success: false,
+      error: 'sessionId and streamId are required',
+    });
+  }
+
+  try {
+    const desktopService = container.resolve(DesktopService);
+    await desktopService.stopDesktopStream(requestedAgentId, sessionId, streamId, reason);
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('❌ [RemoteAccessRouter] Failed to stop desktop live stream:', error);
+    return res.status(500).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to stop desktop live stream',
+    });
+  }
+};
+
 const lazyMount = (factory: () => Router) => {
   let router: Router | null = null;
   return (req: Request, res: Response, next: NextFunction) => {
@@ -463,13 +575,19 @@ const createSurfaceApiRouter = (): Router => {
       const scopedAgents = snapshot.agents
         .filter(entry => entry.source.workspaceId === workspaceId)
         .map(entry => entry.agent);
-      if (scopedAgents.length === 0) {
-        return [];
-      }
       const primaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
         storageManager,
         workspaceId
       );
+      if (scopedAgents.length === 0) {
+        if (!primaryAgentId) {
+          return [];
+        }
+        const primaryAgent = await container
+          .resolve(AgentManagementService)
+          .getAgent(primaryAgentId, { skipProviderHydration: true });
+        return primaryAgent ? [primaryAgent] : [];
+      }
       if (!primaryAgentId) {
         return scopedAgents;
       }
@@ -572,6 +690,8 @@ const createSurfaceApiRouter = (): Router => {
   // Remote WebRTC routes must be registered before the legacy chats router mount so
   // device-scoped remote requests do not get captured by the duplicate chat-router
   // handlers that bypass the canonical remote-access path.
+  router.post('/chats/:sessionId/live-streams/desktop/start', handleStartDesktopLiveStream);
+  router.post('/chats/:sessionId/live-streams/desktop/stop', handleStopDesktopLiveStream);
   addRemoteDesktopWebRtcRoutes(router, {
     securityMiddleware: remoteAccessSecurity,
     logPrefix: 'RemoteAccess',
@@ -670,7 +790,7 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
       const agentId = remoteReq.agentId?.trim() || REMOTE_PAGE_FALLBACK_AGENT_ID;
       if (!agentId) {
         return res.status(400).json({
-          error: 'agent_required',
+          error: 'invalid_request',
           message: 'Agent ID could not be determined for this remote page.',
         });
       }

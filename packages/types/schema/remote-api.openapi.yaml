@@ -1779,6 +1779,63 @@ paths:
                 properties:
                   success:
                     type: boolean
+  /chats/{sessionId}/live-streams/desktop/start:
+    post:
+      operationId: startDesktopLiveStream
+      summary: Start desktop live stream
+      description: |
+        Start a desktop display stream for the requested chat session. The
+        runtime owns stream setup; the remote-access API only proxies this call
+        to the selected device.
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
+            description: Agent that owns the stream
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                displayId:
+                  type: integer
+                  description: Desktop display identifier to capture
+                streamTransport:
+                  type: string
+                  enum:
+                    - webrtc
+                    - frame
+                  description: Preferred stream transport
+                reason:
+                  type: string
+                  description: User-visible reason for starting capture
+      responses:
+        "200":
+          description: Desktop live stream started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  streamId:
+                    type: string
+                  error:
+                    type: string
   /chats/remote-desktop/webrtc/sessions:
     get:
       operationId: listAllRemoteDesktopWebRtcSessions

@@ -329,6 +329,69 @@ export function createTerminalSessionsRouter(
     }
   };
 
+  const sendInputHandler = async (req: Request, res: Response) => {
+    try {
+      const { windowId } = req.params;
+      const rawInput = req.body?.input ?? req.body?.data;
+      const input = typeof rawInput === 'string' ? rawInput : null;
+
+      if (!windowId) {
+        return res.status(400).json({ error: 'windowId is required' });
+      }
+      if (input === null) {
+        return res.status(400).json({ error: 'input is required' });
+      }
+
+      const session = deps.terminalService.getSession(windowId);
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found' });
+      }
+
+      const result = await deps.terminalService.sendInput(
+        windowId,
+        input,
+        req.body?.waitForOutput === true,
+        typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined
+      );
+      return res.json({ success: true, windowId, ...result });
+    } catch (error) {
+      console.error('Send terminal input error:', error);
+      return res.status(500).json({
+        error: 'Failed to send terminal input',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+
+  const resizeSessionHandler = async (req: Request, res: Response) => {
+    try {
+      const { windowId } = req.params;
+      const cols = Number(req.body?.cols);
+      const rows = Number(req.body?.rows);
+
+      if (!windowId) {
+        return res.status(400).json({ error: 'windowId is required' });
+      }
+      if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols <= 0 || rows <= 0) {
+        return res.status(400).json({ error: 'Valid cols and rows are required' });
+      }
+
+      const session = deps.terminalService.getSession(windowId);
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found' });
+      }
+
+      deps.terminalService.resizeTerminal(windowId, cols, rows);
+      return res.json({ success: true, windowId, cols: Math.floor(cols), rows: Math.floor(rows) });
+    } catch (error) {
+      console.error('Resize terminal session error:', error);
+      return res.status(500).json({
+        error: 'Failed to resize terminal session',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+
   // Open a visible terminal window for the given session (native terminal or container attach)
   const openWindowHandler = async (req: Request, res: Response) => {
     const { sessionId } = req.params;
@@ -414,6 +477,16 @@ export function createTerminalSessionsRouter(
       path: '/:windowId/stream',
       method: 'GET',
       handler: streamOutputHandler,
+    },
+    {
+      path: '/:windowId/input',
+      method: 'POST',
+      handler: sendInputHandler,
+    },
+    {
+      path: '/:windowId/resize',
+      method: 'POST',
+      handler: resizeSessionHandler,
     },
   ]);
 

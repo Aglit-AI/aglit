@@ -3046,6 +3046,29 @@ This README is generated once per session and provides guidance for analyzing te
   }
 
   /**
+   * Resize an interactive terminal session.
+   */
+  resizeTerminal(windowId: string, cols: number, rows: number): void {
+    const session = this.getSession(windowId);
+    if (!session) {
+      throw new Error(`Session ${windowId} not found`);
+    }
+    if (!session.isActive) {
+      throw new Error(`Session ${windowId} is not active`);
+    }
+
+    const normalizedCols = Math.max(1, Math.floor(cols));
+    const normalizedRows = Math.max(1, Math.floor(rows));
+    const pty = this.ensurePty(session);
+    if (!pty) {
+      throw new Error(`Session ${windowId} does not have an interactive PTY`);
+    }
+
+    pty.resize(normalizedCols, normalizedRows);
+    session.lastActivity = new Date();
+  }
+
+  /**
    * Add input/output to terminal buffer and save to files
    */
   private async addToTerminalBuffer(

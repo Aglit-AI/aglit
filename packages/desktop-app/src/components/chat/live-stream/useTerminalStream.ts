@@ -13,8 +13,8 @@ import {
   isRemoteChatPagePath,
   isRemoteUserChat,
 } from '../../../config/api';
+import { apiClient } from '../../../api/api-client';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
-import { p1_terminalTools } from '../../../generated/tool-client';
 import {
   decryptPayload,
   isEncryptedEnvelope,
@@ -526,42 +526,40 @@ export function useTerminalStream({
         return;
       }
 
-      const trimmedAgentId = resolvedAgentId?.trim() ?? '';
-      const conversationSessionId = sessionId?.trim();
-
-      if (!trimmedAgentId || !conversationSessionId) {
-        console.warn('[TerminalStream] Missing agent/session context for terminal input');
-        return;
-      }
-
-      void p1_terminalTools
-        .terminal(
-          {
-            action: 'type',
-            text: data,
-            submit_command: false,
-            windowId: resolvedTerminalSessionId,
+      void apiClient
+        .call({
+          method: 'POST',
+          path: `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/input`,
+          body: {
+            input: data,
+            ...(sessionId?.trim() ? { sessionId: sessionId.trim() } : {}),
           },
-          'User typed in terminal',
-          {
-            agentId: trimmedAgentId,
-            sessionId: conversationSessionId,
-            source: 'user',
-            terminalSessionId: resolvedTerminalSessionId,
-            hiddenFromConversation: hideUserActionsFromAgent === true,
-            userInitiated: true,
-          }
-        )
+        })
         .catch((error: unknown) => {
           console.warn('[TerminalStream] Failed to send terminal input:', error);
         });
     },
-    [resolvedAgentId, resolvedTerminalSessionId, sessionId, hideUserActionsFromAgent]
+    [resolvedTerminalSessionId, sessionId]
   );
 
-  const resize = useCallback((_dimensions: { cols: number; rows: number }) => {
-    // Terminal resizing handled automatically via consolidated stream service
-  }, []);
+  const resize = useCallback(
+    (dimensions: { cols: number; rows: number }) => {
+      if (!resolvedTerminalSessionId) {
+        return;
+      }
+
+      void apiClient
+        .call({
+          method: 'POST',
+          path: `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/resize`,
+          body: dimensions,
+        })
+        .catch((error: unknown) => {
+          console.warn('[TerminalStream] Failed to resize terminal:', error);
+        });
+    },
+    [resolvedTerminalSessionId]
+  );
 
   // Map new status to old status type for compatibility
   const compatStatus: 'running' | 'ended' | 'error' = useMemo(() => {

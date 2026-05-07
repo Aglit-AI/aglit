@@ -16,6 +16,7 @@ const HEADER_WORKER_IDENTITY_TIMESTAMP = 'x-aglit-worker-identity-timestamp';
 const HEADER_WORKER_IDENTITY_NONCE = 'x-aglit-worker-identity-nonce';
 const HEADER_WORKER_IDENTITY_ALGORITHM = 'x-aglit-worker-identity-algorithm';
 const HEADER_WORKER_IDENTITY_VERSION = 'x-aglit-worker-identity-version';
+const HEADER_WORKER_IDENTITY_PATH = 'x-aglit-worker-identity-path';
 const VERIFIED_WORKER_IDENTITY_CACHE_KEY = Symbol.for('aglit.remoteWorkerIdentityVerification');
 
 const seenNonces = new Map<string, number>();
@@ -95,6 +96,25 @@ function sha256Base64Url(value: string): string {
   return base64UrlEncode(createHash('sha256').update(value, 'utf8').digest());
 }
 
+function stripQuery(path: string): string {
+  return path.split('?')[0] || '/';
+}
+
+function isSignedPathAllowed(actualPath: string, signedPath: string | null): boolean {
+  if (!signedPath || signedPath === actualPath) {
+    return true;
+  }
+
+  const actualPathname = stripQuery(actualPath);
+  const signedPathname = stripQuery(signedPath);
+  if (!signedPathname.startsWith('/remote-access/api/')) {
+    return false;
+  }
+
+  const signedWithoutRemoteApiPrefix = signedPathname.slice('/remote-access/api'.length) || '/';
+  return signedWithoutRemoteApiPrefix === actualPathname;
+}
+
 function normalizeBase64Der(keyMaterial: string): Buffer {
   const trimmed = keyMaterial.trim();
   if (trimmed.includes('BEGIN PUBLIC KEY')) {
@@ -169,6 +189,7 @@ export function verifyRemoteWorkerIdentity(
   const nonce = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_NONCE]);
   const algorithm = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_ALGORITHM]);
   const version = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_VERSION]);
+  const signedPath = normalizeHeaderValue(req.headers[HEADER_WORKER_IDENTITY_PATH]);
 
   if (!signature || !timestamp || !nonce || !algorithm || !version) {
     return {
@@ -246,9 +267,16 @@ export function verifyRemoteWorkerIdentity(
   const verificationBody = getRequestBodyForVerification(req as RequestWithRawBody);
   const bodyHash = sha256Base64Url(serializeRequestBody(verificationBody));
   const path = req.originalUrl || req.url || req.path || '/';
+  if (!isSignedPathAllowed(path, signedPath)) {
+    return {
+      ok: false,
+      code: 'REMOTE_WORKER_IDENTITY_INVALID',
+      message: 'Worker identity signed path does not match request path',
+    };
+  }
   const payload = buildWorkerIdentityPayload({
     method: req.method,
-    path,
+    path: signedPath ?? path,
     email: claims.email,
     userId: claims.userId,
     authMode: claims.authMode,
