@@ -12,6 +12,18 @@ const REGISTRY_PATH = path.resolve(PACKAGE_DIR, 'src/worker/managed-device-regis
 const WRANGLER_CWD = PACKAGE_DIR;
 const NOW_ISO = new Date().toISOString();
 const DRY_RUN = process.argv.includes('--dry-run');
+const DEVICE_ID_FILTER = (() => {
+  const index = process.argv.indexOf('--device-id');
+  if (index === -1) {
+    return '';
+  }
+  return normalizeArgValue(process.argv[index + 1]);
+})();
+const SHOULD_PROBE_HEALTH = process.argv.includes('--probe-health') || Boolean(DEVICE_ID_FILTER);
+
+function normalizeArgValue(value) {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+}
 
 const REMOTE_ACCESS_SCOPE_TYPES = new Set(['company', 'organization', 'team']);
 
@@ -89,6 +101,32 @@ const kvDelete = (binding, key) => {
   console.log(`delete ${binding} ${key}`);
 };
 
+const probeTunnelHealth = async tunnelUrl => {
+  const normalizedUrl = normalizeOptionalString(tunnelUrl);
+  if (!normalizedUrl) {
+    return false;
+  }
+  try {
+    const healthUrl = new URL('/health', normalizedUrl).toString();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(healthUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      return response.ok;
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch {
+    return false;
+  }
+};
+
+const globalRemoteDeviceKey = deviceId => `workspace-device:global:device:${deviceId}`;
+
 const readRegistry = () => {
   const raw = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'));
   if (!Array.isArray(raw)) {
@@ -96,6 +134,20 @@ const readRegistry = () => {
   }
   return raw;
 };
+
+const flattenRegistryDevices = registry =>
+  registry.flatMap(entry => {
+    if (!entry || typeof entry !== 'object') {
+      return [];
+    }
+    const legacyDevices = Array.isArray(entry.devices) ? entry.devices : null;
+    if (!legacyDevices) {
+      return [{ deviceRecord: entry, hostRecord: entry.host || {} }];
+    }
+    return legacyDevices
+      .filter(device => device && typeof device === 'object')
+      .map(device => ({ deviceRecord: device, hostRecord: entry }));
+  });
 
 const normalizeOptionalString = value =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
@@ -228,42 +280,21 @@ const expandManagedWorkspaceCompanyScopes = entry => {
 
 const collectRegistryRemoteAccessEntries = registry => {
   const results = [];
-  for (const host of registry) {
-    if (!host || typeof host !== 'object') {
-      continue;
-    }
-    const hostRecord = host;
+  for (const { deviceRecord, hostRecord } of flattenRegistryDevices(registry)) {
     const hostPlatform = normalizeOptionalString(hostRecord.platform);
-    const hostRemoteAccess = normalizeRemoteAccessEntry(hostRecord.remoteAccess, {
-      deviceId: normalizeOptionalString(hostRecord.deviceId),
-      deviceName: normalizeOptionalString(hostRecord.deviceName),
-      platform: hostPlatform,
-      remoteAccessAllowedEmailPatterns: hostRecord.desktopRollout?.remoteAccessAllowedEmailPatterns,
-      managedWorkspaces: hostRecord.desktopRollout?.workspaces,
+    const devicePlatform = normalizeOptionalString(deviceRecord.platform) || hostPlatform;
+    const deviceRemoteAccess = normalizeRemoteAccessEntry(deviceRecord.remoteAccess, {
+      deviceId: deviceRecord.deviceId,
+      deviceName: deviceRecord.deviceName,
+      platform: devicePlatform,
+      remoteAccessAllowedEmailPatterns:
+        deviceRecord.desktopRollout?.remoteAccessAllowedEmailPatterns ||
+        hostRecord.desktopRollout?.remoteAccessAllowedEmailPatterns,
+      managedWorkspaces:
+        deviceRecord.desktopRollout?.workspaces || hostRecord.desktopRollout?.workspaces,
     });
-    if (hostRemoteAccess) {
-      results.push(...expandManagedWorkspaceCompanyScopes(hostRemoteAccess));
-    }
-    const devices = Array.isArray(hostRecord.devices) ? hostRecord.devices : [];
-    for (const device of devices) {
-      if (!device || typeof device !== 'object') {
-        continue;
-      }
-      const deviceRecord = device;
-      const devicePlatform = normalizeOptionalString(deviceRecord.platform) || hostPlatform;
-      const deviceRemoteAccess = normalizeRemoteAccessEntry(deviceRecord.remoteAccess, {
-        deviceId: deviceRecord.deviceId,
-        deviceName: deviceRecord.deviceName,
-        platform: devicePlatform,
-        remoteAccessAllowedEmailPatterns:
-          deviceRecord.desktopRollout?.remoteAccessAllowedEmailPatterns ||
-          hostRecord.desktopRollout?.remoteAccessAllowedEmailPatterns,
-        managedWorkspaces:
-          deviceRecord.desktopRollout?.workspaces || hostRecord.desktopRollout?.workspaces,
-      });
-      if (deviceRemoteAccess) {
-        results.push(...expandManagedWorkspaceCompanyScopes(deviceRemoteAccess));
-      }
+    if (deviceRemoteAccess) {
+      results.push(...expandManagedWorkspaceCompanyScopes(deviceRemoteAccess));
     }
   }
   return dedupeRemoteAccessEntries(results);
@@ -273,27 +304,33 @@ const findSourceDevice = (tunnelRecord, entry) => {
   const devices = Array.isArray(tunnelRecord.devices) ? tunnelRecord.devices : [];
   const byId = candidateId =>
     devices.find(device => normalizeOptionalString(device?.deviceId) === candidateId) ?? null;
-  return (
-    byId(entry.deviceId) ||
-    devices.find(device => normalizeOptionalString(device?.deviceId) === 'legacy') ||
-    null
-  );
+  return byId(entry.deviceId) || null;
 };
 
-const buildUpdatedTunnelRecord = (existing, entry) => {
+const buildUpdatedTunnelRecord = (existing, entry, options = {}) => {
   if (!existing || typeof existing !== 'object') {
     throw new Error(`Missing USER_TUNNELS record for ${entry.ownerUserId}`);
   }
 
   const devices = Array.isArray(existing.devices) ? [...existing.devices] : [];
   const sourceDevice = findSourceDevice(existing, entry);
+  const globalManagedDeviceRaw = kvGet('SCOPED_REMOTE_DEVICES', globalRemoteDeviceKey(entry.deviceId));
+  const globalManagedDevice = globalManagedDeviceRaw ? JSON.parse(globalManagedDeviceRaw) : null;
   const fallbackTunnelUrl =
-    normalizeOptionalString(sourceDevice?.tunnelUrl) || normalizeOptionalString(existing.tunnelUrl);
+    normalizeOptionalString(globalManagedDevice?.tunnelUrl) ||
+    normalizeOptionalString(sourceDevice?.tunnelUrl) ||
+    normalizeOptionalString(existing.tunnelUrl);
   if (!fallbackTunnelUrl) {
     throw new Error(
       `No tunnel URL available for owner ${entry.ownerUserId} device ${entry.deviceId}`
     );
   }
+
+  const healthySeenAt =
+    options.probedHealthyAt ||
+    normalizeOptionalString(globalManagedDevice?.lastSeen) ||
+    normalizeOptionalString(globalManagedDevice?.lastUpdated) ||
+    '';
 
   const updatedDevice = {
     ...(sourceDevice && typeof sourceDevice === 'object' ? sourceDevice : {}),
@@ -305,7 +342,9 @@ const buildUpdatedTunnelRecord = (existing, entry) => {
       normalizeOptionalString(sourceDevice?.registeredAt) || normalizeOptionalString(existing.registeredAt) || NOW_ISO,
     lastUpdated: NOW_ISO,
     lastSeen:
+      healthySeenAt ||
       normalizeOptionalString(sourceDevice?.lastSeen) ||
+      normalizeOptionalString(sourceDevice?.lastUpdated) ||
       normalizeOptionalString(existing.lastSeen) ||
       NOW_ISO,
     ...(entry.platform ? { platform: entry.platform } : {}),
@@ -323,6 +362,29 @@ const buildUpdatedTunnelRecord = (existing, entry) => {
     ...existing,
     userId: normalizeOptionalString(existing.userId) || entry.ownerUserId,
     devices: nextDevices,
+  };
+};
+
+const buildUpdatedGlobalManagedDeviceRecord = (existing, entry, options = {}) => {
+  const record = existing && typeof existing === 'object' ? existing : {};
+  const tunnelUrl =
+    normalizeOptionalString(options.tunnelUrl) ||
+    normalizeOptionalString(record.tunnelUrl);
+  const healthySeenAt = options.probedHealthyAt || '';
+  return {
+    ...record,
+    deviceId: entry.deviceId,
+    deviceName: entry.deviceName,
+    ...(entry.platform ? { platform: entry.platform } : {}),
+    ...(tunnelUrl ? { tunnelUrl } : {}),
+    enabled: true,
+    managedByRegistry: true,
+    lastUpdated: healthySeenAt || NOW_ISO,
+    lastSeen:
+      healthySeenAt ||
+      normalizeOptionalString(record.lastSeen) ||
+      normalizeOptionalString(record.lastUpdated) ||
+      NOW_ISO,
   };
 };
 
@@ -374,11 +436,36 @@ const buildScopedRemoteDeviceRecord = (entry, tunnelRecord) => {
   };
 };
 
-const syncEntry = entry => {
+const syncEntry = async entry => {
   const rawTunnelRecord = kvGet('USER_TUNNELS', entry.ownerUserId);
   const tunnelRecord = rawTunnelRecord ? JSON.parse(rawTunnelRecord) : null;
-  const updatedTunnelRecord = buildUpdatedTunnelRecord(tunnelRecord, entry);
+  const globalManagedDeviceRaw = kvGet('SCOPED_REMOTE_DEVICES', globalRemoteDeviceKey(entry.deviceId));
+  const globalManagedDevice = globalManagedDeviceRaw ? JSON.parse(globalManagedDeviceRaw) : null;
+  const probeTargetUrl =
+    normalizeOptionalString(globalManagedDevice?.tunnelUrl) ||
+    normalizeOptionalString(
+      Array.isArray(tunnelRecord?.devices)
+        ? tunnelRecord.devices.find(
+            device => normalizeOptionalString(device?.deviceId) === entry.deviceId
+          )?.tunnelUrl
+        : ''
+    ) ||
+    normalizeOptionalString(tunnelRecord?.tunnelUrl);
+  const probedHealthyAt =
+    SHOULD_PROBE_HEALTH && probeTargetUrl && (await probeTunnelHealth(probeTargetUrl)) ? NOW_ISO : '';
+
+  const updatedTunnelRecord = buildUpdatedTunnelRecord(tunnelRecord, entry, { probedHealthyAt });
   kvPut('USER_TUNNELS', entry.ownerUserId, JSON.stringify(updatedTunnelRecord));
+
+  const updatedGlobalManagedDevice = buildUpdatedGlobalManagedDeviceRecord(globalManagedDevice, entry, {
+    probedHealthyAt,
+    tunnelUrl: probeTargetUrl,
+  });
+  kvPut(
+    'SCOPED_REMOTE_DEVICES',
+    globalRemoteDeviceKey(entry.deviceId),
+    JSON.stringify(updatedGlobalManagedDevice)
+  );
 
   const scopedRecord = buildScopedRemoteDeviceRecord(entry, updatedTunnelRecord);
   const key = scopedRemoteDeviceKey(entry);
@@ -389,9 +476,11 @@ const syncEntry = entry => {
   };
 };
 
-const main = () => {
+const main = async () => {
   const registry = readRegistry();
-  const entries = collectRegistryRemoteAccessEntries(registry);
+  const entries = collectRegistryRemoteAccessEntries(registry).filter(entry =>
+    DEVICE_ID_FILTER ? entry.deviceId === DEVICE_ID_FILTER : true
+  );
   if (entries.length === 0) {
     console.log('No managed registry remote-access entries found.');
     return;
@@ -400,7 +489,7 @@ const main = () => {
   const desiredKeys = new Set();
   const desiredKeysByScopePrefix = new Map();
   for (const entry of entries) {
-    const { key, scopePrefix } = syncEntry(entry);
+    const { key, scopePrefix } = await syncEntry(entry);
     desiredKeys.add(key);
     const keys = desiredKeysByScopePrefix.get(scopePrefix) ?? new Set();
     keys.add(key);
@@ -418,24 +507,26 @@ const main = () => {
     }
   }
 
-  const existingManagedScopedKeys = kvList('SCOPED_REMOTE_DEVICES', 'workspace-device:scope:');
-  for (const record of existingManagedScopedKeys) {
-    const keyName = normalizeOptionalString(record?.name);
-    if (!keyName || desiredKeys.has(keyName)) {
-      continue;
-    }
-    const raw = kvGet('SCOPED_REMOTE_DEVICES', keyName);
-    if (!raw) {
-      continue;
-    }
-    let parsed = null;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      continue;
-    }
-    if (parsed && parsed.managedByRegistry === true) {
-      kvDelete('SCOPED_REMOTE_DEVICES', keyName);
+  if (!DEVICE_ID_FILTER) {
+    const existingManagedScopedKeys = kvList('SCOPED_REMOTE_DEVICES', 'workspace-device:scope:');
+    for (const record of existingManagedScopedKeys) {
+      const keyName = normalizeOptionalString(record?.name);
+      if (!keyName || desiredKeys.has(keyName)) {
+        continue;
+      }
+      const raw = kvGet('SCOPED_REMOTE_DEVICES', keyName);
+      if (!raw) {
+        continue;
+      }
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      if (parsed && parsed.managedByRegistry === true) {
+        kvDelete('SCOPED_REMOTE_DEVICES', keyName);
+      }
     }
   }
 
@@ -444,4 +535,4 @@ const main = () => {
   );
 };
 
-main();
+await main();

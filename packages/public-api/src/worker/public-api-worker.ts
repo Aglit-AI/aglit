@@ -9,29 +9,29 @@ import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import userManagementApp, {
   createPushNotificationManagementWorkerDependencies,
-  createRemoteComputerWorkerDependencies,
-  createWorkspaceManagementWorkerDependencies,
 } from './user-management-worker';
 import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
-import spoofManagementApp from './spoof-management-worker';
-import storeApp from './agent-store-worker';
-import { createRemoteComputerWorker } from './remote-computer-worker';
 import { createPushNotificationManagementWorker } from './push-notification-management-worker';
-import { createWorkspaceManagementWorker } from './workspace-management-worker';
 import {
   PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG,
   validatePublicApiRouteSpecCoverage,
 } from './public-api-route-spec-validation';
 
 // Import Cloudflare Workers types
-import type { AnalyticsEngineDataset, KVNamespace, R2Bucket } from '@cloudflare/workers-types';
+import type {
+  AnalyticsEngineDataset,
+  ExecutionContext,
+  KVNamespace,
+  R2Bucket,
+} from '@cloudflare/workers-types';
 import {
   applyRemoteAccessApiRoutes,
   type RemoteAccessApiVariables,
 } from './remote-access-api-worker';
+import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
@@ -66,13 +66,11 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
 
 // Create main Hono app
 const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>();
-const remoteComputerApp = createRemoteComputerWorker(createRemoteComputerWorkerDependencies());
 const pushNotificationManagementApp = createPushNotificationManagementWorker(
   createPushNotificationManagementWorkerDependencies()
 );
-const workspaceManagementApp = createWorkspaceManagementWorker(
-  createWorkspaceManagementWorkerDependencies()
-);
+const userManagementRootRoutes = userManagementApp.routes;
+const userManagementApiRoutes = userManagementApp.routes;
 
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
@@ -106,18 +104,29 @@ const CORS_ALLOW_HEADERS = Array.from(
 const CORS_EXPOSE_HEADERS = 'Content-Type, Set-Cookie, X-Aglit-Encrypted';
 const CORS_MAX_AGE = '86400';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const APP_HOST_DEFAULT_VANITY_SUBDOMAIN = 'aglit';
+const APP_HOST_DEFAULT_WORKSPACE_ID =
+  (
+    (
+      generatedEnterpriseWorkspaces as {
+        workspaces?: Array<{ workspaceId?: string; vanitySubdomains?: string[] }>;
+      }
+    ).workspaces ?? []
+  ).find(
+    workspace =>
+      Array.isArray(workspace.vanitySubdomains) &&
+      workspace.vanitySubdomains.includes(APP_HOST_DEFAULT_VANITY_SUBDOMAIN)
+  )?.workspaceId ?? null;
 
 // Allowed CORS origins
 const ALLOWED_ORIGINS = [
   // Production
   'https://app.aglit.ai',
-  'https://store.aglit.ai',
   'https://aglit.ai',
   // Development - all localhost ports
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:6173',
-  'http://localhost:7173', // Agent store dev port
   'http://localhost:8081',
   'http://localhost:8787',
   'http://localhost:8788',
@@ -125,7 +134,6 @@ const ALLOWED_ORIGINS = [
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5174',
   'http://127.0.0.1:6173',
-  'http://127.0.0.1:7173',
   'http://127.0.0.1:8787',
   'http://127.0.0.1:8788',
 ];
@@ -173,6 +181,25 @@ app.use(
 );
 
 app.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  if (url.hostname === 'app.aglit.ai' && (url.pathname === '/' || url.pathname === '')) {
+    const rewrittenUrl = new URL(c.req.url);
+    rewrittenUrl.pathname = '/remote-access';
+    if (APP_HOST_DEFAULT_WORKSPACE_ID) {
+      rewrittenUrl.searchParams.set('workspaceId', APP_HOST_DEFAULT_WORKSPACE_ID);
+      rewrittenUrl.searchParams.set('surface', 'chat');
+      rewrittenUrl.searchParams.set('mode', 'chat');
+    }
+    return app.fetch(
+      new Request(rewrittenUrl.toString(), c.req.raw),
+      c.env,
+      (c as { executionCtx?: ExecutionContext }).executionCtx
+    );
+  }
+  return next();
+});
+
+app.use('*', async (c, next) => {
   await next();
   ensureMutableResponse(c);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
@@ -182,215 +209,40 @@ app.use('*', async (c, next) => {
   });
 });
 
-// Route store.aglit.ai requests to the store app
-app.use('*', async (c, next) => {
-  const url = new URL(c.req.url);
-  const hostname = url.hostname;
-  const path = url.pathname;
-
-  // Handle store subdomain (store.aglit.ai)
-  // In local dev, wrangler rewrites URLs to match production routes, so we also
-  // need to check for any hostname with /agents/* path (excludes /api/agents/*)
-  const isStoreSubdomain = hostname === 'store.aglit.ai';
-  // Exclude /agents/*/chats* paths - those are Anywhere Access routes handled by remote access API
-  const isAgentsChatPath = /^\/agents\/[^/]+\/chats/.test(path);
-  const isAgentsPath =
-    path.startsWith('/agents/') && !path.startsWith('/api/') && !isAgentsChatPath;
-
-  if (isStoreSubdomain || isAgentsPath) {
-    // Check if this is a request for agent info API (ends with /info)
-    if (path.endsWith('/info')) {
-      return storeApp.fetch(c.req.raw, c.env);
-    }
-
-    // Check if this is an HTML page request (browser/crawler) vs API request
-    const acceptHeader = c.req.header('Accept') || '';
-    const isHtmlRequest = acceptHeader.includes('text/html');
-
-    // Extract agent ID from path: /agents/{agentId}
-    const agentIdMatch = path.match(/^\/agents\/([^/]+)$/);
-    const agentId = agentIdMatch?.[1];
-
-    // For HTML requests to agent pages, inject OG meta tags
-    if (isHtmlRequest && agentId) {
-      try {
-        // Fetch agent info for OG tags
-        const infoUrl = new URL(`/agents/${agentId}/info`, c.req.url);
-        const infoResponse = await storeApp.fetch(new Request(infoUrl.toString()), c.env);
-
-        let agentName = agentId;
-        let agentDescription = 'Download this AI agent from the Aglit AI Agent Store';
-        let agentCategories: string[] = [];
-        let examplePhrases: string[] = [];
-
-        if (infoResponse.ok) {
-          const agentInfo = (await infoResponse.json()) as {
-            name?: string;
-            shortDescription?: string;
-            categories?: string[];
-            examplePhrases?: Array<{ phrase: string }>;
-          };
-          if (agentInfo.name) agentName = agentInfo.name;
-          if (agentInfo.shortDescription) agentDescription = agentInfo.shortDescription;
-          if (agentInfo.categories) agentCategories = agentInfo.categories;
-          if (agentInfo.examplePhrases) {
-            examplePhrases = agentInfo.examplePhrases.map(e => e.phrase).slice(0, 3);
-          }
-        }
-
-        // Determine base URL for the HTML template
-        const storeBaseUrl =
-          c.env.ENVIRONMENT === 'development' || hostname.includes('localhost')
-            ? 'http://localhost:7173'
-            : 'https://store.aglit.ai';
-
-        // Fetch the base HTML from Cloudflare Pages (or local dev server)
-        const baseHtmlResponse = await fetch(storeBaseUrl, {
-          headers: { Accept: 'text/html' },
-        });
-
-        if (!baseHtmlResponse.ok) {
-          // Fall back to store app
-          return storeApp.fetch(c.req.raw, c.env);
-        }
-
-        const baseHtml = await baseHtmlResponse.text();
-
-        // Build the OG meta tags
-        const ogUrl = `https://store.aglit.ai/agents/${agentId}`;
-        const ogTitle = `${agentName} | Aglit AI Agent Store`;
-        const ogDescription = agentDescription;
-
-        // Build comprehensive keywords from name, categories, and example phrases
-        const keywordParts = [
-          'AI agent',
-          'download AI agent',
-          agentName,
-          ...agentCategories,
-          // Extract key terms from example phrases (first 2-3 words of each)
-          ...examplePhrases.flatMap(phrase => {
-            const words = phrase.split(' ').slice(0, 4).join(' ');
-            return [words];
-          }),
-        ].filter(Boolean);
-        const ogKeywords = [...new Set(keywordParts)].join(', ');
-
-        // Build JSON-LD structured data for the agent
-        const jsonLd = {
-          '@context': 'https://schema.org',
-          '@type': 'SoftwareApplication',
-          name: agentName,
-          description: agentDescription,
-          url: ogUrl,
-          applicationCategory: 'AI Agent',
-          operatingSystem: 'macOS, Windows, Linux',
-          offers: {
-            '@type': 'Offer',
-            price: '0',
-            priceCurrency: 'USD',
-          },
-          publisher: {
-            '@type': 'Organization',
-            name: 'Aglit AI Inc.',
-            url: 'https://aglit.ai',
-          },
-          ...(agentCategories.length > 0 && { keywords: agentCategories.join(', ') }),
-        };
-        const jsonLdScript = `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`;
-
-        // Replace static OG tags with dynamic ones
-        const modifiedHtml = baseHtml
-          // Update title
-          .replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(ogTitle)}</title>`)
-          // Update meta description
-          .replace(
-            /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/,
-            `<meta name="description" content="${escapeHtml(ogDescription)}" />`
-          )
-          // Update meta keywords
-          .replace(
-            /<meta\s+name="keywords"\s+content="[^"]*"\s*\/?>/,
-            `<meta name="keywords" content="${escapeHtml(ogKeywords)}" />`
-          )
-          // Update OG URL
-          .replace(
-            /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/,
-            `<meta property="og:url" content="${escapeHtml(ogUrl)}" />`
-          )
-          // Update OG title
-          .replace(
-            /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/,
-            `<meta property="og:title" content="${escapeHtml(ogTitle)}" />`
-          )
-          // Update OG description
-          .replace(
-            /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/,
-            `<meta property="og:description" content="${escapeHtml(ogDescription)}" />`
-          )
-          // Update Twitter title
-          .replace(
-            /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/,
-            `<meta name="twitter:title" content="${escapeHtml(ogTitle)}" />`
-          )
-          // Update Twitter description
-          .replace(
-            /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/,
-            `<meta name="twitter:description" content="${escapeHtml(ogDescription)}" />`
-          )
-          // Update canonical URL
-          .replace(
-            /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/,
-            `<link rel="canonical" href="${escapeHtml(ogUrl)}" />`
-          )
-          // Replace the store JSON-LD with agent-specific JSON-LD
-          .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, jsonLdScript);
-
-        return new Response(modifiedHtml, {
-          status: 200,
-          headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'public, max-age=300',
-          },
-        });
-      } catch (error) {
-        console.error('Failed to inject OG tags:', error);
-        // Fall through to store app on error
-      }
-    }
-
-    // Forward to store app for API requests
-    return storeApp.fetch(c.req.raw, c.env);
-  }
-  return next();
-});
-
-// Helper function to escape HTML entities
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
 applyRemoteAccessApiRoutes(app);
 
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
 app.route('/', userManagementApp);
-app.route('/', remoteComputerApp);
 app.route('/', pushNotificationManagementApp);
-app.route('/', workspaceManagementApp);
-app.route('/api/users', workspaceManagementApp);
 app.route('/api/users', userManagementApp);
-app.route('/api/users', remoteComputerApp);
 app.route('/api/users', pushNotificationManagementApp);
 app.route('/api/companies', companyManagementApp);
-app.route('/api/spoof', spoofManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/subdomains', subdomainManagementApp);
 app.route('/api/push', pushNotificationApp);
+
+validatePublicApiRouteSpecCoverage({
+  topLevelRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+  serviceConfigs: [
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[0],
+      routes: [...userManagementRootRoutes, ...pushNotificationManagementApp.routes],
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
+      routes: [...userManagementApiRoutes, ...pushNotificationManagementApp.routes],
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[2],
+      routes: companyManagementApp.routes,
+    },
+    {
+      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[3],
+      routes: subscriptionManagementApp.routes,
+    },
+  ],
+});
 
 type DemoRequestRecord = {
   email: string;
@@ -589,42 +441,6 @@ app.post('/auth/apple/callback', async c => {
     console.error('Apple Sign In callback error:', error);
     return c.redirect('https://app.aglit.ai?apple_error=callback_failed');
   }
-});
-
-validatePublicApiRouteSpecCoverage({
-  topLevelRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
-  serviceConfigs: [
-    {
-      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[0],
-      routes: [
-        ...userManagementApp.routes,
-        ...remoteComputerApp.routes,
-        ...pushNotificationManagementApp.routes,
-        ...workspaceManagementApp.routes,
-      ],
-    },
-    {
-      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[1],
-      routes: [
-        ...userManagementApp.routes,
-        ...remoteComputerApp.routes,
-        ...pushNotificationManagementApp.routes,
-        ...workspaceManagementApp.routes,
-      ],
-    },
-    {
-      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[2],
-      routes: companyManagementApp.routes,
-    },
-    {
-      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[3],
-      routes: spoofManagementApp.routes,
-    },
-    {
-      ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[4],
-      routes: subscriptionManagementApp.routes,
-    },
-  ],
 });
 
 // Health check endpoint

@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PACKAGE_DIR = path.resolve(__dirname, '..');
+
+const args = process.argv.slice(2);
+const readArg = name => {
+  const index = args.indexOf(name);
+  return index >= 0 ? (args[index + 1] ?? '').trim() : '';
+};
+
+const deviceId = readArg('--device-id');
+const tunnelUrl = readArg('--tunnel-url');
+const deviceName = readArg('--device-name');
+
+if (!deviceId || !tunnelUrl) {
+  console.error('Usage: node update-managed-device-tunnel.mjs --device-id <id> --tunnel-url <url> [--device-name <name>]');
+  process.exit(1);
+}
+
+const runWrangler = wranglerArgs => {
+  if (process.platform === 'win32') {
+    return execFileSync('pnpm.cmd', ['exec', 'wrangler', ...wranglerArgs], {
+      cwd: PACKAGE_DIR,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  }
+  const shellArgs = ['pnpm', 'exec', 'wrangler', ...wranglerArgs]
+    .map(value => `'${String(value).replace(/'/g, `'\\''`)}'`)
+    .join(' ');
+  return execFileSync('/bin/zsh', ['-lc', shellArgs], {
+    cwd: PACKAGE_DIR,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+};
+
+const parseJsonOutput = output => {
+  const trimmed = String(output || '').trim();
+  if (!trimmed) {
+    return null;
+  }
+  const arrayIndex = trimmed.indexOf('[');
+  const objectIndex = trimmed.indexOf('{');
+  const startIndex =
+    arrayIndex === -1
+      ? objectIndex
+      : objectIndex === -1
+        ? arrayIndex
+        : Math.min(arrayIndex, objectIndex);
+  if (startIndex === -1) {
+    throw new Error(`Unable to parse JSON output: ${trimmed}`);
+  }
+  return JSON.parse(trimmed.slice(startIndex));
+};
+
+const kvList = prefix =>
+  parseJsonOutput(
+    runWrangler(['kv', 'key', 'list', '--binding', 'SCOPED_REMOTE_DEVICES', '--remote', '--prefix', prefix])
+  ) ?? [];
+
+const kvGet = key =>
+  runWrangler(['kv', 'key', 'get', '--binding', 'SCOPED_REMOTE_DEVICES', '--remote', key]);
+
+const kvPut = (key, value) =>
+  runWrangler(['kv', 'key', 'put', '--binding', 'SCOPED_REMOTE_DEVICES', '--remote', key, value]);
+
+const userTunnelGet = key => runWrangler(['kv', 'key', 'get', '--binding', 'USER_TUNNELS', '--remote', key]);
+const userTunnelPut = (key, value) =>
+  runWrangler(['kv', 'key', 'put', '--binding', 'USER_TUNNELS', '--remote', key, value]);
+
+const suffix = `device:${deviceId}`;
+const prefixes = [
+  'workspace-device:scope:company:',
+  'workspace-device:scope:organization:',
+  'workspace-device:scope:team:',
+  'workspace-device:global:device:',
+];
+
+const nowIso = new Date().toISOString();
+let updates = 0;
+const ownerRecords = new Map();
+
+for (const prefix of prefixes) {
+  const listPrefix = prefix.endsWith(':') ? prefix : `${prefix}`;
+  const entries = kvList(listPrefix);
+  for (const entry of entries) {
+    if (!entry?.name || !String(entry.name).endsWith(suffix)) {
+      continue;
+    }
+    const raw = kvGet(entry.name);
+    if (!raw) {
+      continue;
+    }
+    const parsed = JSON.parse(raw);
+    const next = {
+      ...parsed,
+      ...(deviceName ? { deviceName } : {}),
+      tunnelUrl,
+      enabled: true,
+      lastSeen: nowIso,
+      lastUpdated: nowIso,
+    };
+    kvPut(entry.name, JSON.stringify(next));
+    if (parsed?.ownerUserId && typeof parsed.ownerUserId === 'string') {
+      ownerRecords.set(parsed.ownerUserId, {
+        ownerUserId: parsed.ownerUserId,
+        ownerEmail: parsed.ownerEmail,
+        platform: parsed.platform,
+        deviceName: deviceName || parsed.deviceName,
+      });
+    }
+    console.log(`updated SCOPED_REMOTE_DEVICES ${entry.name}`);
+    updates += 1;
+  }
+}
+
+if (updates === 0) {
+  console.error(`No scoped remote device records found for ${deviceId}`);
+  process.exit(2);
+}
+
+for (const ownerRecord of ownerRecords.values()) {
+  const raw = userTunnelGet(ownerRecord.ownerUserId);
+  if (!raw) {
+    console.warn(`missing USER_TUNNELS record for ${ownerRecord.ownerUserId}`);
+    continue;
+  }
+  const parsed = JSON.parse(raw);
+  const devices = Array.isArray(parsed.devices) ? parsed.devices : [];
+  const existingIndex = devices.findIndex(
+    entry => entry && typeof entry.deviceId === 'string' && entry.deviceId.trim() === deviceId
+  );
+  const nextDevice = {
+    ...(existingIndex >= 0 && devices[existingIndex] ? devices[existingIndex] : {}),
+    deviceId,
+    ...(ownerRecord.deviceName ? { deviceName: ownerRecord.deviceName } : {}),
+    ...(ownerRecord.platform ? { platform: ownerRecord.platform } : {}),
+    tunnelUrl,
+    enabled: true,
+    ...(existingIndex >= 0 && devices[existingIndex]?.registeredAt
+      ? { registeredAt: devices[existingIndex].registeredAt }
+      : { registeredAt: nowIso }),
+    lastSeen: nowIso,
+    lastUpdated: nowIso,
+  };
+  if (existingIndex >= 0) {
+    devices[existingIndex] = nextDevice;
+  } else {
+    devices.push(nextDevice);
+  }
+  const nextRecord = {
+    ...parsed,
+    devices,
+  };
+  userTunnelPut(ownerRecord.ownerUserId, JSON.stringify(nextRecord));
+  console.log(`updated USER_TUNNELS ${ownerRecord.ownerUserId} device ${deviceId}`);
+}
+
+console.log(`Managed device tunnel sync complete for ${deviceId} (${updates} record(s)).`);

@@ -425,6 +425,8 @@ components:
           type: string
         systemPrompt:
           type: string
+        riskInstructions:
+          type: string
         shortDescription:
           type: string
         picture:
@@ -825,6 +827,8 @@ components:
           type: string
         systemPrompt:
           type: string
+        riskInstructions:
+          type: string
         shortDescription:
           type: string
         picture:
@@ -940,6 +944,8 @@ components:
         description:
           type: string
         systemPrompt:
+          type: string
+        riskInstructions:
           type: string
         shortDescription:
           type: string
@@ -2399,7 +2405,7 @@ components:
           type: boolean
         toolApprovalMode:
           type: string
-          enum: [all, read_only, none]
+          enum: [all, read_only, intelligent, none]
         proactiveAgentModeEnabled:
           type: boolean
         proactiveUILearningEnabled:

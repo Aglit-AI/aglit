@@ -6,6 +6,8 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 
 # Routes for main API worker
 routes = [
+  # Root app host should land on the worker-backed remote app shell
+  { pattern = "app.aglit.ai/", zone_name = "aglit.ai" },
   # User management routes
   { pattern = "app.aglit.ai/api/users/*", zone_name = "aglit.ai" },
   # Subdomain management routes
@@ -21,14 +23,12 @@ routes = [
   { pattern = "app.aglit.ai/api/auth/email/*", zone_name = "aglit.ai" },
   # Anywhere Access chat routes
   { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
+  { pattern = "app.aglit.ai/remote-access", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/workspace-branding/*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/agents/*", zone_name = "aglit.ai" },
   # Apple Sign In callback (Apple POSTs form data here)
-  { pattern = "app.aglit.ai/auth/apple/callback", zone_name = "aglit.ai" },
-  # Agent Store API routes (store.aglit.ai) - only handle /agents/* paths
-  # Static assets are served by Cloudflare Pages (aglit-store project)
-  { pattern = "store.aglit.ai/agents/*", zone_name = "aglit.ai" }
+  { pattern = "app.aglit.ai/auth/apple/callback", zone_name = "aglit.ai" }
 ]
 
 [assets]
@@ -97,12 +97,6 @@ id = "8b7cbaf8212d47cfa5841df12e3f057f"
 [[kv_namespaces]]
 binding = "DEMO_REQUESTS"
 id = "53078769248548fd8b19a6412d32049d"
-
-# Agent Store KV - stores agent archives, metadata, and index
-# Keys: agent-archive:{userId}:{agentId}, agent-info:{userId}:{agentId}, agent-index:{agentId}
-[[kv_namespaces]]
-binding = "AGENT_STORE"
-id = "dec161853df14bf9845976e24d824604"
 
 [[r2_buckets]]
 binding = "AGLIT_ARTIFACTS"

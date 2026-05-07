@@ -11,17 +11,12 @@ import type {
   ProviderModelSettings,
   PushNotificationDeliveryResult,
   PushNotificationPayload,
-  ToolExecutionRequest,
   User,
 } from '@aglit-ai/types';
-import type { PublicApiClientRoutePath as SchemaPublicApiClientRoutePath } from '@aglit-ai/types/generated/public-api-types';
 import type { GeneratedPublicApiRoutes } from './generated-routes';
 
 type MaybePromise<T> = T | Promise<T>;
 export type HeadersInput = HeadersInit | undefined;
-export const PUBLIC_API_ROUTE_USERS_ME_AGENT_TOOLS_EXECUTE =
-  '/users/me/agents/:agentId/tools/execute' as const;
-export const PUBLIC_API_ROUTE_ME_AGENT_TOOLS_EXECUTE = '/me/agents/:agentId/tools/execute' as const;
 type QueryValue = string | number | boolean | null | undefined;
 type QueryRecord = Record<string, QueryValue | QueryValue[]>;
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -41,26 +36,6 @@ export type RemoteDesktopDevice = {
   registeredAt?: string;
   lastUpdated?: string;
   lastSeen?: string;
-};
-
-export type PublicApiRemoteDeviceScopeType = 'company' | 'organization' | 'team';
-
-export type PublicApiRemoteDeviceRegistrationRecord = {
-  registrationType: 'personal' | 'scoped';
-  deviceId: string;
-  deviceName: string;
-  enabled: boolean;
-  shared: boolean;
-  registeredAt?: string;
-  lastUpdated?: string;
-  lastSeen?: string;
-  scopeType?: PublicApiRemoteDeviceScopeType;
-  scopeId?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  ownerUserId?: string;
-  ownerEmail?: string;
 };
 
 export type PublicApiCompanyRole = {
@@ -195,25 +170,6 @@ export type PublicApiRefreshTokenResponse = {
 };
 
 export type PublicApiDeleteAccountResponse = DeleteUserResponse;
-export type PublicApiSpoofTokenResponse = {
-  success: boolean;
-  spoofToken?: string;
-  expiresAt?: string | null;
-  active?: boolean;
-  actor?: {
-    userId?: string;
-    email: string;
-  };
-  subject?: {
-    userId?: string;
-    email: string;
-    firstName?: string;
-    lastName?: string;
-    picture?: string;
-  };
-  error?: string;
-  message?: string;
-};
 
 export type PublicApiLogoutResponse = {
   success: boolean;
@@ -224,8 +180,6 @@ export type PublicApiDeviceListResponse = {
   success: boolean;
   devices: RemoteDesktopDevice[];
   totalDevices: number;
-  totalRegistrations?: number;
-  registrations?: PublicApiRemoteDeviceRegistrationRecord[];
 };
 
 export type PublicApiRemoteDeviceRegistrationInput = {
@@ -233,84 +187,6 @@ export type PublicApiRemoteDeviceRegistrationInput = {
   deviceName: string;
   tunnelUrl: string;
   enabled?: boolean;
-};
-
-export type PublicApiScopedRemoteDeviceRegistrationInput = {
-  deviceId: string;
-  deviceName: string;
-  tunnelUrl: string;
-  enabled?: boolean;
-  scopeType: PublicApiRemoteDeviceScopeType;
-  scopeId: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-};
-
-export type PublicApiScopedRemoteDeviceDeleteInput = {
-  deviceId: string;
-  scopeType: PublicApiRemoteDeviceScopeType;
-  scopeId: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-};
-
-export type PublicApiScopedRemoteDeviceListInput = {
-  scopeType: PublicApiRemoteDeviceScopeType;
-  scopeId: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-};
-
-export type PublicApiScopedRemoteDeviceListRecord = {
-  deviceId: string;
-  deviceName: string;
-  enabled?: boolean;
-  registeredAt?: string;
-  lastUpdated?: string;
-  lastSeen?: string;
-  scopeType?: PublicApiRemoteDeviceScopeType;
-  scopeId?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  ownerUserId?: string;
-  ownerEmail?: string;
-  registeredByUserId?: string;
-  registeredByEmail?: string;
-  registeredByRole?: 'company_admin' | 'organization_admin' | 'team_admin' | 'aglit_employee';
-};
-
-export type PublicApiScopedRemoteDeviceListResponse = {
-  success: boolean;
-  scope?: {
-    scopeType: PublicApiRemoteDeviceScopeType;
-    scopeId: string;
-    companyId: string;
-    organizationId?: string;
-    teamId?: string;
-  };
-  devices?: PublicApiScopedRemoteDeviceListRecord[];
-  totalDevices?: number;
-  error?: string;
-  message?: string;
-};
-
-export type PublicApiScopedRemoteDeviceRegistrationListResponse = {
-  success: boolean;
-  scope?: {
-    scopeType: PublicApiRemoteDeviceScopeType;
-    scopeId: string;
-    companyId: string;
-    organizationId?: string;
-    teamId?: string;
-  };
-  registrations?: PublicApiRemoteDeviceRegistrationRecord[];
-  totalRegistrations?: number;
-  error?: string;
-  message?: string;
 };
 
 export type PublicApiDeviceMutationResponse = DeviceRegistrationResponse & {
@@ -454,69 +330,10 @@ export type PublicApiCreateUserWithOAuthResponse = {
   seatWarning?: string;
 };
 type PublicApiDeleteAccountInput = { reason?: string };
-type PublicApiSpoofCurrentInput = { targetEmail?: string };
-type PublicApiRemoteAgentListInput = { remoteDeviceId?: string };
-type PublicApiToolExecuteInput = {
-  agentId: string;
-  request: ToolExecutionRequest;
-  remoteDeviceId?: string;
-};
-type PublicApiChatListInput = { limit?: number; offset?: number; remoteDeviceId?: string };
-type PublicApiChatSearchInput = { q: string; limit?: number; remoteDeviceId?: string };
-type PublicApiProviderSettingsInput = { providerSettings?: ProviderModelSettings };
 type PublicApiPushDiagnosticInput = Record<string, unknown>;
 type PublicApiPushSendInput = {
   payload?: PushNotificationPayload;
   perDevicePayloads?: Array<{ deviceId: string; payload: PushNotificationPayload }>;
-};
-type PublicApiWorkspaceScopeType = 'company' | 'organization' | 'team';
-type PublicApiWorkspaceListInput = {
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  workspaceId?: string;
-  scopeType?: PublicApiWorkspaceScopeType;
-  scopeId?: string;
-  sourceType?: PublicApiReferenceSourceType;
-  source?: string;
-  displayName?: string;
-  version?: string;
-  slug?: string;
-  companyName?: string;
-  organizationName?: string;
-  teamName?: string;
-  companyLogoUrl?: string;
-  remoteAccessAllowedEmailPatterns?: string[];
-};
-type PublicApiWorkspaceMutationInput = {
-  workspaceId: string;
-  scopeType?: PublicApiWorkspaceScopeType;
-  scopeId?: string;
-  displayName?: string;
-  version?: string;
-  checksum?: string;
-  idPrefix?: string;
-  enabled?: boolean;
-  lastIndexedAt?: string;
-  lastError?: string;
-  metadata?: Record<string, unknown>;
-};
-type PublicApiWorkspaceArtifactInput = {
-  workspaceId: string;
-  scopeType?: PublicApiWorkspaceScopeType;
-  scopeId?: string;
-  artifact?: Uint8Array | ArrayBuffer;
-  metadata?: Record<string, unknown>;
-};
-type PublicApiWorkspaceRefreshInput = {
-  workspaceId: string;
-  scopeType?: PublicApiWorkspaceScopeType;
-  scopeId?: string;
-  version?: string;
-  checksum?: string;
-  lastIndexedAt?: string;
-  lastError?: string;
-  metadata?: Record<string, unknown>;
 };
 type PublicApiMetaExchangeInput = {
   provider: 'facebook';
@@ -545,16 +362,10 @@ type PublicApiSubscriptionCheckoutInput = {
   seatAction?: 'addSeats';
 };
 type PublicApiSubscriptionMutationInput = Record<string, unknown>;
-type PublicApiUserAgentArchiveInput = {
-  userId: string;
-  agentId: string;
-  archive?: Uint8Array | ArrayBuffer;
-  contentType?: string;
-};
-
 export type PublicApiRoutes = GeneratedPublicApiRoutes;
 
 export type PublicApiRoutePath = keyof PublicApiRoutes;
+type SchemaPublicApiClientRoutePath = PublicApiRoutePath;
 export type PublicApiRouteInput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['input'];
 export type PublicApiRouteOutput<Path extends PublicApiRoutePath> = PublicApiRoutes[Path]['output'];
 
@@ -575,12 +386,29 @@ export type PublicApiHeaderResolver = <Path extends PublicApiRoutePath>(context:
   method: HttpMethod;
 }) => MaybePromise<HeadersInput>;
 
+export type PublicApiRequestPreparation = {
+  headers?: HeadersInput;
+  jsonBody?: unknown;
+  body?: BodyInit;
+};
+
+export type PublicApiRequestPreparer = <Path extends PublicApiRoutePath>(context: {
+  path: Path;
+  input: NoInfer<PublicApiRouteInput<Path>>;
+  method: HttpMethod;
+  url: string;
+  headers: Headers;
+  jsonBody?: unknown;
+  body?: BodyInit;
+}) => MaybePromise<PublicApiRequestPreparation | void>;
+
 export type PublicApiClientConfig = {
   baseUrl: string;
   fetch?: typeof fetch;
   credentials?: RequestCredentials;
   headers?: HeadersInput;
   resolveHeaders?: PublicApiHeaderResolver;
+  prepareRequest?: PublicApiRequestPreparer;
 };
 
 export type PublicApiInvokeOptions = {
@@ -589,6 +417,7 @@ export type PublicApiInvokeOptions = {
   headers?: HeadersInput;
   fetch?: typeof fetch;
   resolveHeaders?: PublicApiHeaderResolver;
+  prepareRequest?: PublicApiRequestPreparer;
 };
 
 export type PublicApiRuntimeRouteDefinition = {
@@ -693,10 +522,6 @@ const buildPathWithParams = (template: string, params: Record<string, string>): 
     (nextPath, [key, value]) => nextPath.replace(`:${key}`, encodeURIComponent(value)),
     template
   );
-
-const toBinaryBody = (value: Uint8Array | ArrayBuffer): BodyInit => {
-  return new Blob([new Uint8Array(value instanceof Uint8Array ? value : value.slice(0))]);
-};
 
 const parseResponsePayload = async (response: Response): Promise<unknown> => {
   const contentType = response.headers.get('content-type') || '';
@@ -819,151 +644,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
         : undefined;
     },
   },
-  '/me/devices/scoped': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/devices/scoped',
-    buildQuery: input => {
-      const typedInput = input as
-        | PublicApiScopedRemoteDeviceRegistrationInput
-        | PublicApiScopedRemoteDeviceDeleteInput;
-      return 'tunnelUrl' in typedInput
-        ? undefined
-        : {
-            deviceId: typedInput.deviceId,
-            scopeType: typedInput.scopeType,
-            scopeId: typedInput.scopeId,
-            companyId: typedInput.companyId,
-            organizationId: typedInput.organizationId,
-            teamId: typedInput.teamId,
-          };
-    },
-    buildJsonBody: input =>
-      'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
-        ? (input as PublicApiScopedRemoteDeviceRegistrationInput)
-        : undefined,
-  },
-  '/me/devices/scoped/scope': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/devices/scoped/scope',
-    buildQuery: input => {
-      const typedInput = input as
-        | PublicApiScopedRemoteDeviceListInput
-        | PublicApiScopedRemoteDeviceRegistrationInput
-        | PublicApiScopedRemoteDeviceDeleteInput;
-      return 'tunnelUrl' in typedInput
-        ? undefined
-        : {
-            deviceId: 'deviceId' in typedInput ? typedInput.deviceId : undefined,
-            scopeType: typedInput.scopeType,
-            scopeId: typedInput.scopeId,
-            companyId: typedInput.companyId,
-            organizationId: typedInput.organizationId,
-            teamId: typedInput.teamId,
-          };
-    },
-    buildJsonBody: input =>
-      'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
-        ? (input as PublicApiScopedRemoteDeviceRegistrationInput)
-        : undefined,
-  },
-  '/me/devices/scoped/scope/registrations': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/devices/scoped/scope/registrations',
-    buildQuery: input => {
-      const typedInput = input as PublicApiScopedRemoteDeviceListInput;
-      return {
-        scopeType: typedInput.scopeType,
-        scopeId: typedInput.scopeId,
-        companyId: typedInput.companyId,
-        organizationId: typedInput.organizationId,
-        teamId: typedInput.teamId,
-      };
-    },
-  },
-  '/me/devices/:deviceId': {
-    method: 'DELETE',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: input => buildPathWithParams('/me/devices/:deviceId', { deviceId: input.deviceId }),
-  },
-  '/me/agents': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/agents',
-    buildQuery: input => ({
-      remoteDeviceId: (input as PublicApiRemoteAgentListInput).remoteDeviceId,
-    }),
-  },
-  '/me/agents/:agentId/tools/execute': {
-    method: 'POST',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/me/agents/:agentId/tools/execute', {
-        agentId: (input as PublicApiToolExecuteInput).agentId,
-      }),
-    buildQuery: input => ({ remoteDeviceId: (input as PublicApiToolExecuteInput).remoteDeviceId }),
-    buildJsonBody: input => (input as PublicApiToolExecuteInput).request,
-  },
-  '/me/chats': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/chats',
-    buildQuery: input => {
-      const typedInput = input as PublicApiChatListInput;
-      return {
-        limit: typedInput.limit,
-        offset: typedInput.offset,
-        remoteDeviceId: typedInput.remoteDeviceId,
-      };
-    },
-  },
-  '/me/chats/search': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/chats/search',
-    buildQuery: input => {
-      const typedInput = input as PublicApiChatSearchInput;
-      return {
-        q: typedInput.q,
-        limit: typedInput.limit,
-        remoteDeviceId: typedInput.remoteDeviceId,
-      };
-    },
-  },
-  '/me/provider-settings': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/provider-settings',
-    buildJsonBody: input => {
-      const typedInput = input as PublicApiProviderSettingsInput;
-      return typeof typedInput.providerSettings !== 'undefined'
-        ? { providerSettings: typedInput.providerSettings }
-        : undefined;
-    },
-  },
-  '/me/provider-models': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/provider-models',
-  },
-  '/me/computer-metrics': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/computer-metrics',
-  },
   '/me/push/diagnostic': {
     method: 'POST',
     target: 'root',
@@ -995,116 +675,42 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     buildPath: () => '/me/push/send',
     buildJsonBody: input => input as PublicApiPushSendInput,
   },
-  '/me/workspaces': {
+  '/me/desktop/releases/:platform': {
     method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/workspaces',
-    buildQuery: input => {
-      const typedInput = input as PublicApiWorkspaceListInput;
-      return {
-        companyId: typedInput.companyId,
-        organizationId: typedInput.organizationId,
-        teamId: typedInput.teamId,
-        workspaceId: typedInput.workspaceId,
-      };
-    },
-    buildJsonBody: input => {
-      const typedInput = input as PublicApiWorkspaceListInput;
-      return typedInput.scopeType ? typedInput : undefined;
-    },
-  },
-  '/me/workspaces/company-allowlist': {
-    method: 'GET',
-    target: 'root',
-    responseKind: 'json',
-    buildPath: () => '/me/workspaces/company-allowlist',
-  },
-  '/me/workspaces/:workspaceId': {
-    method: 'PUT',
     target: 'root',
     responseKind: 'json',
     buildPath: input =>
-      buildPathWithParams('/me/workspaces/:workspaceId', {
-        workspaceId: input.workspaceId,
+      buildPathWithParams('/me/desktop/releases/:platform', {
+        platform: (input as { platform: string }).platform,
       }),
-    buildQuery: input => {
-      const typedInput = input as PublicApiWorkspaceMutationInput;
-      return {
-        scopeType: typedInput.scopeType,
-        scopeId: typedInput.scopeId,
-      };
-    },
-    buildJsonBody: input => {
-      const typedInput = input as PublicApiWorkspaceMutationInput;
-      return typeof typedInput.displayName !== 'undefined' ||
-        typeof typedInput.version !== 'undefined' ||
-        typeof typedInput.checksum !== 'undefined' ||
-        typeof typedInput.idPrefix !== 'undefined' ||
-        typeof typedInput.enabled !== 'undefined' ||
-        typeof typedInput.lastIndexedAt !== 'undefined' ||
-        typeof typedInput.lastError !== 'undefined' ||
-        typeof typedInput.metadata !== 'undefined'
-        ? typedInput
-        : undefined;
-    },
   },
-  '/me/workspaces/:workspaceId/artifact': {
+  '/me/desktop/releases/:platform/assets/:assetName': {
     method: 'GET',
     target: 'root',
     responseKind: 'arrayBuffer',
     buildPath: input =>
-      buildPathWithParams('/me/workspaces/:workspaceId/artifact', {
-        workspaceId: input.workspaceId,
+      buildPathWithParams('/me/desktop/releases/:platform/assets/:assetName', {
+        platform: (input as { platform: string }).platform,
+        assetName: (input as { assetName: string }).assetName,
       }),
-    buildQuery: input => {
-      const typedInput = input as PublicApiWorkspaceArtifactInput;
-      return {
-        scopeType: typedInput.scopeType,
-        scopeId: typedInput.scopeId,
-      };
-    },
-    buildBody: input => {
-      const typedInput = input as PublicApiWorkspaceArtifactInput;
-      return typedInput.artifact ? toBinaryBody(typedInput.artifact) : undefined;
-    },
-    buildHeaders: input => {
-      const typedInput = input as PublicApiWorkspaceArtifactInput;
-      return typedInput.artifact
-        ? {
-            'Content-Type': 'application/zip',
-            'X-Aglit-Reference-Metadata': encodeURIComponent(
-              JSON.stringify(typedInput.metadata ?? {})
-            ),
-          }
-        : undefined;
-    },
   },
-  '/me/workspaces/:workspaceId/history': {
+  '/me/desktop/releases/:platform/latest-mac.yml': {
     method: 'GET',
     target: 'root',
-    responseKind: 'json',
+    responseKind: 'arrayBuffer',
     buildPath: input =>
-      buildPathWithParams('/me/workspaces/:workspaceId/history', {
-        workspaceId: input.workspaceId,
+      buildPathWithParams('/me/desktop/releases/:platform/latest-mac.yml', {
+        platform: (input as { platform: string }).platform,
       }),
   },
-  '/me/workspaces/:workspaceId/refresh': {
-    method: 'POST',
+  '/me/desktop/releases/:platform/latest.yml': {
+    method: 'GET',
     target: 'root',
-    responseKind: 'json',
+    responseKind: 'arrayBuffer',
     buildPath: input =>
-      buildPathWithParams('/me/workspaces/:workspaceId/refresh', {
-        workspaceId: input.workspaceId,
+      buildPathWithParams('/me/desktop/releases/:platform/latest.yml', {
+        platform: (input as { platform: string }).platform,
       }),
-    buildQuery: input => {
-      const typedInput = input as PublicApiWorkspaceRefreshInput;
-      return {
-        scopeType: typedInput.scopeType,
-        scopeId: typedInput.scopeId,
-      };
-    },
-    buildJsonBody: input => input as PublicApiWorkspaceRefreshInput,
   },
   '/users/me/logout': {
     method: 'POST',
@@ -1119,16 +725,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/users/me/delete-account',
     buildJsonBody: input => input as PublicApiDeleteAccountInput,
-  },
-  '/spoof/current': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/spoof/current',
-    buildJsonBody: input => {
-      const typedInput = input as PublicApiSpoofCurrentInput;
-      return typedInput.targetEmail ? { targetEmail: typedInput.targetEmail } : undefined;
-    },
   },
   '/users/me/demo-eligibility': {
     method: 'GET',
@@ -1152,152 +748,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
           }
         : undefined;
     },
-  },
-  '/users/me/devices/scoped': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/devices/scoped',
-    buildQuery: input => {
-      const typedInput = input as
-        | PublicApiScopedRemoteDeviceRegistrationInput
-        | PublicApiScopedRemoteDeviceDeleteInput;
-      return 'tunnelUrl' in typedInput
-        ? undefined
-        : {
-            deviceId: typedInput.deviceId,
-            scopeType: typedInput.scopeType,
-            scopeId: typedInput.scopeId,
-            companyId: typedInput.companyId,
-            organizationId: typedInput.organizationId,
-            teamId: typedInput.teamId,
-          };
-    },
-    buildJsonBody: input =>
-      'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
-        ? (input as PublicApiScopedRemoteDeviceRegistrationInput)
-        : undefined,
-  },
-  '/users/me/devices/scoped/scope': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/devices/scoped/scope',
-    buildQuery: input => {
-      const typedInput = input as
-        | PublicApiScopedRemoteDeviceListInput
-        | PublicApiScopedRemoteDeviceRegistrationInput
-        | PublicApiScopedRemoteDeviceDeleteInput;
-      return 'tunnelUrl' in typedInput
-        ? undefined
-        : {
-            deviceId: 'deviceId' in typedInput ? typedInput.deviceId : undefined,
-            scopeType: typedInput.scopeType,
-            scopeId: typedInput.scopeId,
-            companyId: typedInput.companyId,
-            organizationId: typedInput.organizationId,
-            teamId: typedInput.teamId,
-          };
-    },
-    buildJsonBody: input =>
-      'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
-        ? (input as PublicApiScopedRemoteDeviceRegistrationInput)
-        : undefined,
-  },
-  '/users/me/devices/scoped/scope/registrations': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/devices/scoped/scope/registrations',
-    buildQuery: input => {
-      const typedInput = input as PublicApiScopedRemoteDeviceListInput;
-      return {
-        scopeType: typedInput.scopeType,
-        scopeId: typedInput.scopeId,
-        companyId: typedInput.companyId,
-        organizationId: typedInput.organizationId,
-        teamId: typedInput.teamId,
-      };
-    },
-  },
-  '/users/me/devices/:deviceId': {
-    method: 'DELETE',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/users/me/devices/:deviceId', { deviceId: input.deviceId }),
-  },
-  '/users/me/agents': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/agents',
-    buildQuery: input => ({
-      remoteDeviceId: (input as PublicApiRemoteAgentListInput).remoteDeviceId,
-    }),
-  },
-  '/users/me/agents/:agentId/tools/execute': {
-    method: 'POST',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/users/me/agents/:agentId/tools/execute', {
-        agentId: (input as PublicApiToolExecuteInput).agentId,
-      }),
-    buildQuery: input => ({ remoteDeviceId: (input as PublicApiToolExecuteInput).remoteDeviceId }),
-    buildJsonBody: input => (input as PublicApiToolExecuteInput).request,
-  },
-  '/users/me/chats': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/chats',
-    buildQuery: input => {
-      const typedInput = input as PublicApiChatListInput;
-      return {
-        limit: typedInput.limit,
-        offset: typedInput.offset,
-        remoteDeviceId: typedInput.remoteDeviceId,
-      };
-    },
-  },
-  '/users/me/chats/search': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/chats/search',
-    buildQuery: input => {
-      const typedInput = input as PublicApiChatSearchInput;
-      return {
-        q: typedInput.q,
-        limit: typedInput.limit,
-        remoteDeviceId: typedInput.remoteDeviceId,
-      };
-    },
-  },
-  '/users/me/provider-settings': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/provider-settings',
-    buildJsonBody: input => {
-      const typedInput = input as PublicApiProviderSettingsInput;
-      return typeof typedInput.providerSettings !== 'undefined'
-        ? { providerSettings: typedInput.providerSettings }
-        : undefined;
-    },
-  },
-  '/users/me/provider-models': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/provider-models',
-  },
-  '/users/me/computer-metrics': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/computer-metrics',
   },
   '/users/me/push/diagnostic': {
     method: 'POST',
@@ -1330,116 +780,42 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     buildPath: () => '/users/me/push/send',
     buildJsonBody: input => input as PublicApiPushSendInput,
   },
-  '/users/me/workspaces': {
+  '/users/me/desktop/releases/:platform': {
     method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/workspaces',
-    buildQuery: input => {
-      const typedInput = input as PublicApiWorkspaceListInput;
-      return {
-        companyId: typedInput.companyId,
-        organizationId: typedInput.organizationId,
-        teamId: typedInput.teamId,
-        workspaceId: typedInput.workspaceId,
-      };
-    },
-    buildJsonBody: input => {
-      const typedInput = input as PublicApiWorkspaceListInput;
-      return typedInput.scopeType ? typedInput : undefined;
-    },
-  },
-  '/users/me/workspaces/company-allowlist': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: () => '/users/me/workspaces/company-allowlist',
-  },
-  '/users/me/workspaces/:workspaceId': {
-    method: 'PUT',
     target: 'api',
     responseKind: 'json',
     buildPath: input =>
-      buildPathWithParams('/users/me/workspaces/:workspaceId', {
-        workspaceId: input.workspaceId,
+      buildPathWithParams('/users/me/desktop/releases/:platform', {
+        platform: (input as { platform: string }).platform,
       }),
-    buildQuery: input => {
-      const typedInput = input as PublicApiWorkspaceMutationInput;
-      return {
-        scopeType: typedInput.scopeType,
-        scopeId: typedInput.scopeId,
-      };
-    },
-    buildJsonBody: input => {
-      const typedInput = input as PublicApiWorkspaceMutationInput;
-      return typeof typedInput.displayName !== 'undefined' ||
-        typeof typedInput.version !== 'undefined' ||
-        typeof typedInput.checksum !== 'undefined' ||
-        typeof typedInput.idPrefix !== 'undefined' ||
-        typeof typedInput.enabled !== 'undefined' ||
-        typeof typedInput.lastIndexedAt !== 'undefined' ||
-        typeof typedInput.lastError !== 'undefined' ||
-        typeof typedInput.metadata !== 'undefined'
-        ? typedInput
-        : undefined;
-    },
   },
-  '/users/me/workspaces/:workspaceId/artifact': {
+  '/users/me/desktop/releases/:platform/assets/:assetName': {
     method: 'GET',
     target: 'api',
     responseKind: 'arrayBuffer',
     buildPath: input =>
-      buildPathWithParams('/users/me/workspaces/:workspaceId/artifact', {
-        workspaceId: input.workspaceId,
+      buildPathWithParams('/users/me/desktop/releases/:platform/assets/:assetName', {
+        platform: (input as { platform: string }).platform,
+        assetName: (input as { assetName: string }).assetName,
       }),
-    buildQuery: input => {
-      const typedInput = input as PublicApiWorkspaceArtifactInput;
-      return {
-        scopeType: typedInput.scopeType,
-        scopeId: typedInput.scopeId,
-      };
-    },
-    buildBody: input => {
-      const typedInput = input as PublicApiWorkspaceArtifactInput;
-      return typedInput.artifact ? toBinaryBody(typedInput.artifact) : undefined;
-    },
-    buildHeaders: input => {
-      const typedInput = input as PublicApiWorkspaceArtifactInput;
-      return typedInput.artifact
-        ? {
-            'Content-Type': 'application/zip',
-            'X-Aglit-Reference-Metadata': encodeURIComponent(
-              JSON.stringify(typedInput.metadata ?? {})
-            ),
-          }
-        : undefined;
-    },
   },
-  '/users/me/workspaces/:workspaceId/history': {
+  '/users/me/desktop/releases/:platform/latest-mac.yml': {
     method: 'GET',
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'arrayBuffer',
     buildPath: input =>
-      buildPathWithParams('/users/me/workspaces/:workspaceId/history', {
-        workspaceId: input.workspaceId,
+      buildPathWithParams('/users/me/desktop/releases/:platform/latest-mac.yml', {
+        platform: (input as { platform: string }).platform,
       }),
   },
-  '/users/me/workspaces/:workspaceId/refresh': {
-    method: 'POST',
+  '/users/me/desktop/releases/:platform/latest.yml': {
+    method: 'GET',
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'arrayBuffer',
     buildPath: input =>
-      buildPathWithParams('/users/me/workspaces/:workspaceId/refresh', {
-        workspaceId: input.workspaceId,
+      buildPathWithParams('/users/me/desktop/releases/:platform/latest.yml', {
+        platform: (input as { platform: string }).platform,
       }),
-    buildQuery: input => {
-      const typedInput = input as PublicApiWorkspaceRefreshInput;
-      return {
-        scopeType: typedInput.scopeType,
-        scopeId: typedInput.scopeId,
-      };
-    },
-    buildJsonBody: input => input as PublicApiWorkspaceRefreshInput,
   },
   '/users/oauth/x/client-config': {
     method: 'GET',
@@ -1594,51 +970,6 @@ const routeSpecs: { [Path in PublicApiRoutePath]: RouteSpec<Path> } = {
     responseKind: 'json',
     buildPath: () => '/subscriptions/receipts',
   },
-  '/users/:userId/agents/:agentId': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/users/:userId/agents/:agentId', {
-        userId: (input as PublicApiUserAgentArchiveInput).userId,
-        agentId: (input as PublicApiUserAgentArchiveInput).agentId,
-      }),
-    buildBody: input => {
-      const typedInput = input as PublicApiUserAgentArchiveInput;
-      if (!typedInput.archive) {
-        return undefined;
-      }
-      return toBinaryBody(typedInput.archive);
-    },
-    buildHeaders: input => {
-      const typedInput = input as PublicApiUserAgentArchiveInput;
-      return typedInput.archive
-        ? {
-            'Content-Type': typedInput.contentType || 'application/octet-stream',
-          }
-        : undefined;
-    },
-  },
-  '/users/:userId/agents/:agentId/info': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/users/:userId/agents/:agentId/info', {
-        userId: input.userId,
-        agentId: input.agentId,
-      }),
-  },
-  '/users/:userId/agents/:agentId/picture': {
-    method: 'GET',
-    target: 'api',
-    responseKind: 'json',
-    buildPath: input =>
-      buildPathWithParams('/users/:userId/agents/:agentId/picture', {
-        userId: input.userId,
-        agentId: input.agentId,
-      }),
-  },
 };
 
 const getRouteSpec = <Path extends PublicApiRoutePath>(path: Path): RouteSpec<Path> =>
@@ -1664,25 +995,10 @@ void PUBLIC_API_SCHEMA_CLIENT_CHECK;
 
 const routeMethodVariants: Partial<Record<PublicApiRoutePath, HttpMethod[]>> = {
   '/me/devices': ['POST'],
-  '/me/devices/scoped': ['DELETE'],
-  '/me/devices/scoped/scope': ['POST', 'DELETE'],
-  '/me/provider-settings': ['PUT'],
   '/me/push/devices': ['POST'],
-  '/me/workspaces': ['POST'],
-  '/me/workspaces/company-allowlist': ['POST'],
-  '/me/workspaces/:workspaceId': ['DELETE'],
-  '/me/workspaces/:workspaceId/artifact': ['PUT'],
   '/users/me/devices': ['POST'],
-  '/users/me/devices/scoped': ['DELETE'],
-  '/users/me/devices/scoped/scope': ['POST', 'DELETE'],
-  '/users/me/provider-settings': ['PUT'],
-  '/spoof/current': ['POST', 'DELETE'],
   '/users/me/push/devices': ['POST'],
-  '/users/me/workspaces': ['POST'],
-  '/users/me/workspaces/:workspaceId': ['DELETE'],
-  '/users/me/workspaces/:workspaceId/artifact': ['PUT'],
   '/companies/join-requests': ['POST'],
-  '/users/:userId/agents/:agentId': ['PUT'],
 };
 
 export const PUBLIC_API_RUNTIME_ROUTE_DEFINITIONS: PublicApiRuntimeRouteDefinition[] = (
@@ -1716,85 +1032,16 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
     return 'POST';
   }
   if (
-    (path === '/users/me/devices/scoped' || path === '/me/devices/scoped') &&
-    !('tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput))
-  ) {
-    return 'DELETE';
-  }
-  if (
-    (path === '/users/me/devices/scoped/scope' || path === '/me/devices/scoped/scope') &&
-    'tunnelUrl' in (input as PublicApiScopedRemoteDeviceRegistrationInput)
-  ) {
-    return 'POST';
-  }
-  if (
-    (path === '/users/me/devices/scoped/scope' || path === '/me/devices/scoped/scope') &&
-    'deviceId' in (input as PublicApiScopedRemoteDeviceDeleteInput)
-  ) {
-    return 'DELETE';
-  }
-  if (
-    (path === '/users/me/provider-settings' || path === '/me/provider-settings') &&
-    'providerSettings' in (input as PublicApiProviderSettingsInput)
-  ) {
-    return 'PUT';
-  }
-  if (path === '/spoof/current' && !!(input as PublicApiSpoofCurrentInput).targetEmail) {
-    return 'POST';
-  }
-  if (path === '/spoof/current' && !(input as PublicApiSpoofCurrentInput).targetEmail) {
-    return 'DELETE';
-  }
-  if (
     (path === '/users/me/push/devices' || path === '/me/push/devices') &&
     'pushToken' in (input as DeviceRegistrationRequest)
   ) {
     return 'POST';
   }
   if (
-    (path === '/users/me/workspaces' || path === '/me/workspaces') &&
-    !!(input as PublicApiWorkspaceListInput).scopeType
-  ) {
-    return 'POST';
-  }
-  if (
-    (path === '/users/me/workspaces/company-allowlist' ||
-      path === '/me/workspaces/company-allowlist') &&
-    !!(input as PublicApiWorkspaceListInput).scopeType
-  ) {
-    return 'POST';
-  }
-  if (
-    (path === '/users/me/workspaces/:workspaceId' || path === '/me/workspaces/:workspaceId') &&
-    typeof (input as PublicApiWorkspaceMutationInput).displayName === 'undefined' &&
-    typeof (input as PublicApiWorkspaceMutationInput).metadata === 'undefined' &&
-    typeof (input as PublicApiWorkspaceMutationInput).enabled === 'undefined' &&
-    typeof (input as PublicApiWorkspaceMutationInput).version === 'undefined' &&
-    typeof (input as PublicApiWorkspaceMutationInput).checksum === 'undefined' &&
-    typeof (input as PublicApiWorkspaceMutationInput).idPrefix === 'undefined' &&
-    typeof (input as PublicApiWorkspaceMutationInput).lastIndexedAt === 'undefined' &&
-    typeof (input as PublicApiWorkspaceMutationInput).lastError === 'undefined'
-  ) {
-    return 'DELETE';
-  }
-  if (
-    (path === '/users/me/workspaces/:workspaceId/artifact' ||
-      path === '/me/workspaces/:workspaceId/artifact') &&
-    !!(input as PublicApiWorkspaceArtifactInput).artifact
-  ) {
-    return 'PUT';
-  }
-  if (
     path === '/companies/join-requests' &&
     !!(input as PublicApiCompaniesJoinRequestsInput).scopeType
   ) {
     return 'POST';
-  }
-  if (
-    path === '/users/:userId/agents/:agentId' &&
-    Boolean((input as PublicApiUserAgentArchiveInput).archive)
-  ) {
-    return 'PUT';
   }
   return getRouteSpec(path).method;
 };
@@ -1803,16 +1050,7 @@ const resolveResponseKind = <Path extends PublicApiRoutePath>(
   path: Path,
   input: NoInfer<PublicApiRouteInput<Path>>
 ): ResponseKind => {
-  if (
-    (path === '/users/me/workspaces/:workspaceId/artifact' ||
-      path === '/me/workspaces/:workspaceId/artifact') &&
-    !!(input as PublicApiWorkspaceArtifactInput).artifact
-  ) {
-    return 'json';
-  }
-  if (path === '/users/:userId/agents/:agentId') {
-    return (input as PublicApiUserAgentArchiveInput).archive ? 'json' : 'arrayBuffer';
-  }
+  void input;
   return getRouteSpec(path).responseKind;
 };
 
@@ -1851,7 +1089,7 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
     );
 
     let body: BodyInit | undefined;
-    const jsonBody = spec.buildJsonBody?.(input);
+    let jsonBody = spec.buildJsonBody?.(input);
     if (typeof jsonBody !== 'undefined') {
       body = JSON.stringify(jsonBody);
       if (!headers.has('Content-Type')) {
@@ -1862,6 +1100,52 @@ export const createPublicApiClient = (config: PublicApiClientConfig) => {
       }
     } else {
       body = spec.buildBody?.(input);
+    }
+
+    const preparedRequests = await Promise.all([
+      Promise.resolve(
+        config.prepareRequest?.({
+          path,
+          input,
+          method,
+          url,
+          headers: new Headers(headers),
+          jsonBody,
+          body,
+        })
+      ),
+      Promise.resolve(
+        options?.prepareRequest?.({
+          path,
+          input,
+          method,
+          url,
+          headers: new Headers(headers),
+          jsonBody,
+          body,
+        })
+      ),
+    ]);
+    for (const prepared of preparedRequests) {
+      if (!prepared) {
+        continue;
+      }
+      const preparedHeaders = new Headers(prepared.headers);
+      preparedHeaders.forEach((value, key) => {
+        headers.set(key, value);
+      });
+      if (Object.prototype.hasOwnProperty.call(prepared, 'jsonBody')) {
+        jsonBody = prepared.jsonBody;
+        body = JSON.stringify(jsonBody);
+        if (!headers.has('Content-Type')) {
+          headers.set('Content-Type', 'application/json');
+        }
+        if (!headers.has('Accept')) {
+          headers.set('Accept', 'application/json');
+        }
+      } else if (Object.prototype.hasOwnProperty.call(prepared, 'body')) {
+        body = prepared.body;
+      }
     }
 
     return await fetchImpl(url, {
@@ -1941,3 +1225,15 @@ export {
   type RemoteSessionErrorShape,
   type RemoteSessionHeaderBuildOptions,
 } from './remote-session-client';
+export {
+  deriveRemoteSessionAesKeyFromEcdh,
+  encryptRemoteSessionPayload,
+  isRemoteSessionEncryptedPayload,
+  prepareEncryptedRemoteSessionRequest,
+  prepareSignedRemoteSessionRequest,
+  type RemoteSessionCryptoProvider,
+  type RemoteSessionEcdhMaterial,
+  type RemoteSessionEncryptedPayloadEnvelope,
+  type RemoteSessionSigningProvider,
+  type RemoteSessionSigningMaterial,
+} from './remote-session-crypto';

@@ -84,6 +84,7 @@ const ENV_OVERRIDES = [
   'FACEBOOK_APP_ID',
   'X_CONSUMER_KEY',
   'X_CLIENT_ID',
+  'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY',
   'AGLIT_DATADOG_FORCE_ENABLE',
   'AGLIT_DATADOG_LOGS_ENABLED',
   'AGLIT_DATADOG_METRICS_ENABLED',
@@ -114,7 +115,67 @@ const YELLOW = '\x1b[33m';
 const GREEN = '\x1b[32m';
 const CYAN = '\x1b[36m';
 
+function getLatestMtimeMs(entryPath) {
+  if (!fs.existsSync(entryPath)) {
+    return 0;
+  }
+  const stat = fs.statSync(entryPath);
+  if (!stat.isDirectory()) {
+    return stat.mtimeMs;
+  }
+  let latest = stat.mtimeMs;
+  for (const child of fs.readdirSync(entryPath)) {
+    latest = Math.max(latest, getLatestMtimeMs(path.join(entryPath, child)));
+  }
+  return latest;
+}
+
+function shouldRebuildOpenApiGeneratedTypes() {
+  if (String(process.env.AGLIT_DEV_SKIP_TYPES_BUILD || '0') === '1') {
+    return false;
+  }
+  if (String(process.env.AGLIT_DEV_FORCE_TYPES_BUILD || '0') === '1') {
+    return true;
+  }
+
+  const outputPaths = [
+    path.join(REPO_ROOT, 'packages', 'types', 'dist', 'index.js'),
+    path.join(REPO_ROOT, 'packages', 'types', 'dist', 'generated', 'runtime-api-types.js'),
+    path.join(REPO_ROOT, 'packages', 'types', 'dist', 'generated', 'public-api-types.js'),
+  ];
+
+  if (outputPaths.some(outputPath => !fs.existsSync(outputPath))) {
+    return true;
+  }
+
+  const sourcePaths = [
+    path.join(REPO_ROOT, 'packages', 'types', 'src'),
+    path.join(REPO_ROOT, 'packages', 'types', 'schema'),
+    path.join(REPO_ROOT, 'scripts', 'sync'),
+    path.join(REPO_ROOT, 'packages', 'public-api', 'public-api.openapi.yaml'),
+    path.join(REPO_ROOT, 'packages', 'desktop-app', 'runtime-api.openapi.yaml'),
+    path.join(REPO_ROOT, 'packages', 'desktop-app', 'remote-api.openapi.yaml'),
+  ];
+
+  const latestSourceMtime = sourcePaths.reduce(
+    (latest, sourcePath) => Math.max(latest, getLatestMtimeMs(sourcePath)),
+    0
+  );
+  const earliestOutputMtime = outputPaths.reduce(
+    (earliest, outputPath) => Math.min(earliest, getLatestMtimeMs(outputPath)),
+    Number.POSITIVE_INFINITY
+  );
+
+  return latestSourceMtime > earliestOutputMtime;
+}
+
 function ensureOpenApiGeneratedTypesAreCurrent() {
+  if (!shouldRebuildOpenApiGeneratedTypes()) {
+    console.log(
+      `${CYAN}[public-api] Reusing current OpenAPI-generated types (set AGLIT_DEV_FORCE_TYPES_BUILD=1 to rebuild).${RESET}`
+    );
+    return;
+  }
   console.log(
     `${CYAN}[public-api] Syncing OpenAPI-generated types before worker dev startup...${RESET}`
   );

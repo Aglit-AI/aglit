@@ -77,6 +77,8 @@ export interface ToolResultMeta {
   toolName?: string;
   /** Reason/description for the tool action */
   toolReason?: string;
+  /** LLM-provided risk score for Intelligent Approval mode (0-100) */
+  riskScore?: number;
   /** Agent ID that initiated the execution */
   agentId?: string;
   /** Session ID for the execution context */

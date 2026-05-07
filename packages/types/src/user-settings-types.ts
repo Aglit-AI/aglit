@@ -7,13 +7,15 @@ type Nullable<T> = {
 // Provider settings payload with nullable fields so clients can explicitly clear values.
 export type NullableProviderModelSettings = Nullable<ProviderModelSettings>;
 
-export type ToolApprovalMode = 'all' | 'read_only' | 'none';
+export type ToolApprovalMode = 'all' | 'read_only' | 'intelligent' | 'none';
 
 export type WakeWordSummonMode = 'voice' | 'text';
 
 // Request shape for /system/user-settings updates.
 export interface UpdateUserSettingsRequest {
   enableAnywhereAccess?: boolean;
+  remoteAccessDeviceId?: string;
+  remoteAccessDeviceName?: string;
   developerModeEnabled?: boolean;
   isDemoComputer?: boolean;
   demoModeEnabled?: boolean;

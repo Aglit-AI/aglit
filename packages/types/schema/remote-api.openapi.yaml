@@ -61,6 +61,12 @@ x-aglit-browser-routes:
   workspaceChatSession:
     path: /devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}
     page: chat
+  workspaceComputer:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/computer
+    page: computer
+  workspaceTerminal:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/terminal
+    page: terminal
   workspaceDashboard:
     path: /devices/{deviceId}/workspaces/{workspaceId}/dashboard
     page: home
@@ -115,6 +121,13 @@ components:
         schema:
           type: string
         description: Canonical query session hint for bootstrap and WebSocket requests when headers cannot be set directly.
+      RemoteDeviceIdQuery:
+        name: deviceId
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Canonical remote device identifier for machine-scoped remote access routes.
   schemas:
     AgentId:
       $ref: runtime-api.openapi.yaml#/components/schemas/AgentId
@@ -1361,6 +1374,7 @@ paths:
         - $ref: "#/components/parameters/RemoteUserEmailHeader"
         - $ref: "#/components/parameters/RemoteUserEmailQuery"
         - $ref: "#/components/parameters/RemoteSessionQuery"
+        - $ref: "#/components/parameters/RemoteDeviceIdQuery"
       responses:
         "200":
           description: Remote auth status
@@ -1392,6 +1406,7 @@ paths:
         - $ref: "#/components/parameters/RemoteUserEmailHeader"
         - $ref: "#/components/parameters/RemoteUserEmailQuery"
         - $ref: "#/components/parameters/RemoteSessionQuery"
+        - $ref: "#/components/parameters/RemoteDeviceIdQuery"
       requestBody:
         content:
           application/json:
@@ -3121,6 +3136,8 @@ paths:
       summary: SSE stream for active session updates
       tags:
         - Streaming
+      parameters:
+        - $ref: "#/components/parameters/RemoteDeviceIdQuery"
       responses:
         "200":
           description: SSE stream
@@ -3154,75 +3171,6 @@ paths:
       responses:
         "200":
           description: List of chats
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  sessions:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        sessionId:
-                          type: string
-                          format: uuid
-                          description: Chat session identifier
-                        agentId:
-                          type: string
-                          description: Agent identifier
-                          example: root-agent
-                        title:
-                          type: string
-                        createdAt:
-                          type: string
-                          format: date-time
-                        updatedAt:
-                          type: string
-                          format: date-time
-                        messageCount:
-                          type: integer
-                        status:
-                          type: string
-                          enum:
-                            - active
-                            - stopped
-                            - completed
-                            - error
-                      required:
-                        - sessionId
-                        - agentId
-                  total:
-                    type: integer
-                required:
-                  - success
-                  - sessions
-  /chats/search:
-    get:
-      operationId: searchChats
-      summary: Search chats
-      tags:
-        - Management
-      parameters:
-        - name: q
-          in: query
-          required: true
-          schema:
-            type: string
-          description: The search query string
-        - name: limit
-          in: query
-          schema:
-            type: integer
-        - name: offset
-          in: query
-          schema:
-            type: integer
-      responses:
-        "200":
-          description: Search results
           content:
             application/json:
               schema:

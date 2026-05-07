@@ -2,7 +2,6 @@ export type AuthzMatrixWorker =
   | 'company-management-worker'
   | 'push-notification-management-worker'
   | 'remote-computer-worker'
-  | 'spoof-management-worker'
   | 'user-management-worker'
   | 'workspace-management-worker';
 
@@ -134,31 +133,6 @@ export const AUTHZ_ROUTE_MATRIX: AuthzMatrixEntry[] = [
     authn: 'Session cookie or bearer token via requireAuth.',
     authz: 'Authenticated user only. Effective subject is resolved centrally by auth middleware.',
     coveredBy: ['user-management-auth.e2e.test.ts'],
-  },
-  {
-    worker: 'spoof-management-worker',
-    method: 'GET',
-    path: '/current',
-    authn: 'Session cookie, Google bearer token, or spoof token via requireAuth.',
-    authz: 'Returns spoof status for the current auth context.',
-    coveredBy: ['spoof-management-worker.e2e.test.ts'],
-  },
-  {
-    worker: 'spoof-management-worker',
-    method: 'POST',
-    path: '/current',
-    authn: 'Session cookie or Google bearer token via requireAuth.',
-    authz:
-      'Only non-impersonating `allen@aglit.ai` may mint spoof tokens. Spoof-token callers are denied.',
-    coveredBy: ['spoof-management-worker.e2e.test.ts'],
-  },
-  {
-    worker: 'spoof-management-worker',
-    method: 'DELETE',
-    path: '/current',
-    authn: 'Session cookie, Google bearer token, or spoof token via requireAuth.',
-    authz: 'Revokes the presented spoof token when the caller is currently impersonating.',
-    coveredBy: ['spoof-management-worker.e2e.test.ts'],
   },
   {
     worker: 'user-management-worker',

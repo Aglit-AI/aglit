@@ -203,6 +203,7 @@ export interface SessionPausedAction extends AttachmentIdentity {
   };
   message?: string; // Optional human readable description surfaced to the UI
   approvalRequest?: string; // LLM-generated natural approval request (e.g., "Let me open Chrome — sound good?")
+  riskScore?: number; // LLM-generated risk score used by Intelligent Approval (0-100)
 }
 
 /**
@@ -724,6 +725,7 @@ export interface SystemFinalizeArguments {
   globalMemoryUpdates?: GlobalMemoryOperation[];
   memories?: string;
   x_aglit_ai_tool_reason?: string;
+  x_aglit_ai_risk_score?: number;
 }
 
 /**

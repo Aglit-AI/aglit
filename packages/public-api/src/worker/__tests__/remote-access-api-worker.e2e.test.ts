@@ -634,6 +634,76 @@ describe('Remote chat proxy session sync security', () => {
     fetchSpy.mockRestore();
   });
 
+  it('preserves collapsed set-cookie headers that include Expires commas', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.endsWith('/remote-access/user/api/agents')) {
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          'set-cookie':
+            'aglit_public_chat_session=chat123; Domain=tunnel.example.com; Path=/; HttpOnly; Expires=Wed, 21 Oct 2015 07:28:00 GMT; SameSite=Lax, aglit_remote_session=remote123; Domain=tunnel.example.com; Path=/; HttpOnly; SameSite=Strict',
+        },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/active?agentId=agent-1',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const setCookies =
+      (response.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ??
+      (response.headers.get('set-cookie') ? [response.headers.get('set-cookie') as string] : []);
+    const allCookies = setCookies.join(' ');
+    expect(allCookies).toContain('aglit_public_chat_session=chat123');
+    expect(allCookies).toContain('aglit_remote_session=remote123');
+    expect(allCookies).not.toContain('Domain=tunnel.example.com');
+    fetchSpy.mockRestore();
+  });
+
   it('rejects tunnelUrl that is not allowed in production (host allowlist)', async () => {
     const env = createProdEnv();
     await env.USER_REGISTRY.put(
@@ -3375,7 +3445,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).toContain('a9b8cf38f60a4b03b1ab0cda8a6ca69c');
     expect(body).not.toContain('assets/company-logo.ico');
     expect(body).toContain(
-      'https:\\u002f\\u002fopenai.aglit.ai\\u002fapi\\u002fworkspace-branding\\u002flogo?workspaceId=a9b8cf38f60a4b03b1ab0cda8a6ca69c'
+      'https:\\u002f\\u002fopenai.aglit.ai\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002fopenai\\u002fcompany-logo.png'
     );
   });
 

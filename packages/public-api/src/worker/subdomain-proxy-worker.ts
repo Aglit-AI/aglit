@@ -358,6 +358,8 @@ const shouldProxyWorkspaceSubdomainViaPublicApi = (pathname: string): boolean =>
   return (
     pathname === '/remote-access/assets' ||
     pathname.startsWith('/remote-access/assets/') ||
+    pathname === '/remote-access/user/api' ||
+    pathname.startsWith('/remote-access/user/api/') ||
     pathname === '/remote-access/workspace-branding/logo' ||
     pathname.startsWith('/devices/') ||
     pathname === '/remote-access/api' ||
@@ -386,6 +388,7 @@ const WORKSPACE_HOST_ROOT_ASSET_PATHS = new Set([
   '/logo-icon.png',
   '/aglit-splash-screen.mp4',
   '/startup-triangle-overlay-vertical.svg',
+  '/startup-bootstrap.js',
   '/oauth-callback-bridge.js',
   '/xai-logo.ico',
   '/xai-logo.png',
@@ -402,6 +405,8 @@ type ScopedRemoteDeviceRecord = {
   lastSeen?: string;
   lastUpdated?: string;
   registeredAt?: string;
+  tunnelUrl?: string;
+  managedByRegistry?: boolean;
   remoteAccessAllowedEmailPatterns?: string[];
   managedWorkspaces?: Array<{
     workspaceId?: string;
@@ -410,6 +415,7 @@ type ScopedRemoteDeviceRecord = {
 };
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
+const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const GLOBAL_REMOTE_DEVICE_KEY_PREFIX = 'workspace-device:global:device:';
 
 const GENERATED_WORKSPACE_BY_VANITY_TOKEN = new Map<string, GeneratedWorkspaceRoutingEntry>();
@@ -453,9 +459,15 @@ const GENERATED_WORKSPACE_ID_BY_VANITY_TOKEN = new Map<string, string>(
   )
 );
 
-const getRemoteDeviceTimestamp = (
-  device: Pick<ScopedRemoteDeviceRecord, 'lastSeen' | 'lastUpdated' | 'registeredAt'>
-): number => {
+type ScopedRemoteDeviceHealthRecord = {
+  lastSeen?: string;
+  lastUpdated?: string;
+  registeredAt?: string;
+  tunnelUrl?: string;
+  managedByRegistry?: boolean;
+};
+
+const getRemoteDeviceTimestamp = (device: ScopedRemoteDeviceHealthRecord): number => {
   const candidates = [device.lastSeen, device.lastUpdated, device.registeredAt];
   for (const candidate of candidates) {
     if (typeof candidate !== 'string' || candidate.trim().length === 0) {
@@ -469,14 +481,18 @@ const getRemoteDeviceTimestamp = (
   return 0;
 };
 
-const isRemoteDeviceHealthy = (
-  device: Pick<ScopedRemoteDeviceRecord, 'lastSeen' | 'lastUpdated' | 'registeredAt'>
-): boolean => {
+const isRemoteDeviceHealthy = (device: ScopedRemoteDeviceHealthRecord): boolean => {
   const timestamp = getRemoteDeviceTimestamp(device);
   if (!timestamp) {
     return false;
   }
-  return Date.now() - timestamp <= REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
+  const maxAgeMs =
+    device.managedByRegistry === true &&
+    typeof device.tunnelUrl === 'string' &&
+    device.tunnelUrl.trim().length > 0
+      ? MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS
+      : REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
+  return Date.now() - timestamp <= maxAgeMs;
 };
 
 const compareScopedRemoteDevices = (
@@ -752,12 +768,28 @@ const shouldProxyDemoRequestViaAppHost = (pathname: string): boolean => {
   );
 };
 
+const isLocalViteAssetPath = (pathname: string): boolean => {
+  return (
+    pathname.startsWith('/src/') ||
+    pathname.startsWith('/shared/') ||
+    pathname.startsWith('/@vite/') ||
+    pathname === '/@react-refresh' ||
+    pathname === '/@vite-plugin-checker-runtime' ||
+    pathname.startsWith('/@fs/') ||
+    pathname.startsWith('/node_modules/') ||
+    pathname.startsWith('/models/') ||
+    pathname === '/favicon.png'
+  );
+};
+
 const shouldProxyWorkspaceRequestViaLocalPublicApi = (pathname: string): boolean => {
   return (
     pathname.startsWith('/api/') ||
     pathname === '/api' ||
     pathname.startsWith('/auth/') ||
     pathname === '/auth' ||
+    pathname.startsWith('/remote-access/user/api/') ||
+    pathname === '/remote-access/user/api' ||
     pathname.startsWith('/remote-access/api/') ||
     pathname === '/remote-access/api' ||
     pathname.startsWith('/companies/') ||
@@ -780,6 +812,8 @@ const shouldPreferWorkspaceHostFallback = (pathname: string): boolean => {
     pathname === '/' ||
     pathname === '/workspaces' ||
     pathname.startsWith('/workspaces/') ||
+    pathname === '/remote-access/workspaces' ||
+    pathname.startsWith('/remote-access/workspaces/') ||
     pathname === '/remote-access/assets' ||
     pathname.startsWith('/remote-access/assets/') ||
     pathname.startsWith('/devices/') ||
@@ -787,6 +821,16 @@ const shouldPreferWorkspaceHostFallback = (pathname: string): boolean => {
     shouldProxyWorkspaceSubdomainViaPublicApi(pathname) ||
     pathname.startsWith('/assets/') ||
     WORKSPACE_HOST_ROOT_ASSET_PATHS.has(pathname)
+  );
+};
+
+const isWorkspaceHostEntryPath = (pathname: string): boolean => {
+  return (
+    pathname === '/' ||
+    pathname === '/workspaces' ||
+    pathname.startsWith('/workspaces/') ||
+    pathname === '/remote-access/workspaces' ||
+    pathname.startsWith('/remote-access/workspaces/')
   );
 };
 
@@ -824,9 +868,11 @@ const buildDemoAppProxyUrl = (url: URL, env: Env, headers: Headers): URL => {
   const proxyOrigin =
     env.ENVIRONMENT !== 'production' && shouldProxyWorkspaceRequestViaLocalPublicApi(url.pathname)
       ? getLocalPublicApiOrigin()
-      : env.ENVIRONMENT !== 'production' && url.pathname.startsWith('/devices/')
+      : env.ENVIRONMENT !== 'production' && isLocalViteAssetPath(url.pathname)
         ? getLocalDesktopViteOrigin()
-        : getAppHostOrigin(env);
+        : env.ENVIRONMENT !== 'production' && url.pathname.startsWith('/devices/')
+          ? getLocalDesktopViteOrigin()
+          : getAppHostOrigin(env);
   const proxyUrl = new URL(`${proxyOrigin}${url.pathname}`);
   proxyUrl.search = url.search;
   if (shouldInjectWorkspaceScope(url.pathname)) {
@@ -877,11 +923,9 @@ const proxyWorkspaceSubdomainViaPublicApi = (
   originalHost: string,
   proxiedUrlOverride?: URL
 ): Promise<Response> | null => {
-  const serviceUrl = new URL(url.toString());
-  if (proxiedUrlOverride) {
-    serviceUrl.pathname = proxiedUrlOverride.pathname;
-    serviceUrl.search = proxiedUrlOverride.search;
-  }
+  const serviceUrl = proxiedUrlOverride
+    ? new URL(proxiedUrlOverride.toString())
+    : new URL(url.toString());
   if (
     env.ENVIRONMENT !== 'production' ||
     !env.PUBLIC_API ||
@@ -906,6 +950,91 @@ const proxyWorkspaceSubdomainViaPublicApi = (
   const proxiedRequest = buildProxyRequest(serviceUrl, request, originalHost);
   const bindingRequest = new Request(proxiedRequest.url, proxiedRequest);
   return env.PUBLIC_API.fetch(bindingRequest as never) as unknown as Promise<Response>;
+};
+
+const buildWorkspaceFallbackResponse = async (options: {
+  env: Env;
+  url: URL;
+  request: Request;
+  originalHost: string;
+  workspaceSubdomainCandidate: string;
+  logEventContext: {
+    c: any;
+    hostname: string;
+    subdomainHash: string;
+  };
+}): Promise<Response | null> => {
+  const { env, url, request, originalHost, workspaceSubdomainCandidate, logEventContext } = options;
+
+  if (!shouldPreferWorkspaceHostFallback(url.pathname)) {
+    return null;
+  }
+
+  if (isWorkspaceHostEntryPath(url.pathname)) {
+    const redirectUrl = await resolveWorkspaceHostRedirectUrl({
+      env,
+      requestUrl: url,
+      request,
+      originalHost,
+      workspaceSubdomainCandidate,
+    });
+    if (redirectUrl) {
+      logEvent(logEventContext.c, 'WORKSPACE_HOST_REDIRECT', {
+        hostname: logEventContext.hostname,
+        subdomainHash: workspaceSubdomainCandidate,
+        redirectUrl: redirectUrl.toString(),
+      });
+      return Response.redirect(redirectUrl.toString(), 302);
+    }
+
+    const fallbackRedirectUrl = new URL(url.toString());
+    const fallbackWorkspaceId =
+      resolveGeneratedWorkspaceIdByVanitySubdomain(workspaceSubdomainCandidate) || '';
+    fallbackRedirectUrl.protocol = 'https:';
+    fallbackRedirectUrl.host = originalHost;
+    fallbackRedirectUrl.pathname = fallbackWorkspaceId
+      ? `/workspaces/${encodeURIComponent(fallbackWorkspaceId)}`
+      : '/workspaces';
+    const fallbackParams = new URLSearchParams(url.search);
+    fallbackParams.delete('redirectTo');
+    fallbackParams.delete('login');
+    if (fallbackWorkspaceId) {
+      fallbackParams.set('workspaceId', fallbackWorkspaceId);
+    }
+    if (!fallbackParams.has('mode')) {
+      fallbackParams.set('mode', 'chat');
+    }
+    fallbackRedirectUrl.search = fallbackParams.toString();
+    logEvent(logEventContext.c, 'WORKSPACE_HOST_REDIRECT', {
+      hostname: logEventContext.hostname,
+      subdomainHash: workspaceSubdomainCandidate,
+      redirectUrl: fallbackRedirectUrl.toString(),
+    });
+    return Response.redirect(fallbackRedirectUrl.toString(), 302);
+  }
+
+  const proxyUrl = buildWorkspaceProxyUrl(url, env, request.headers);
+  logEvent(logEventContext.c, 'WORKSPACE_HOST_PROXY', {
+    hostname: logEventContext.hostname,
+    subdomainHash: workspaceSubdomainCandidate,
+    proxyUrl: proxyUrl.toString(),
+  });
+
+  const serviceBindingResponse = proxyWorkspaceSubdomainViaPublicApi(
+    env,
+    url,
+    request,
+    originalHost,
+    proxyUrl
+  );
+  if (serviceBindingResponse) {
+    return serviceBindingResponse;
+  }
+
+  const proxiedRequest = buildProxyRequest(proxyUrl, request, originalHost, {
+    preserveOriginalHost: true,
+  });
+  return fetch(proxiedRequest);
 };
 
 // Health check endpoint
@@ -970,79 +1099,42 @@ app.all('*', async c => {
   const shouldUseWorkspaceFallback = Boolean(
     workspaceSubdomainCandidate && shouldPreferWorkspaceHostFallback(url.pathname)
   );
+  if (workspaceSubdomainCandidate && shouldUseWorkspaceFallback) {
+    const workspaceFallbackResponse = await buildWorkspaceFallbackResponse({
+      env: c.env as Env,
+      url,
+      request: c.req.raw,
+      originalHost: requestHostWithPort,
+      workspaceSubdomainCandidate,
+      logEventContext: {
+        c,
+        hostname,
+        subdomainHash: workspaceSubdomainCandidate,
+      },
+    });
+    if (workspaceFallbackResponse) {
+      return workspaceFallbackResponse;
+    }
+  }
   const resolved = resolveSubdomainHash(hostname, url, c.req.raw.headers, c.env as Env);
   const subdomainHash = resolved.subdomainHash;
   if (!subdomainHash) {
     if (workspaceSubdomainCandidate) {
-      if (
-        url.pathname === '/' ||
-        url.pathname === '/workspaces' ||
-        url.pathname.startsWith('/workspaces/')
-      ) {
-        const redirectUrl = await resolveWorkspaceHostRedirectUrl({
-          env: c.env as Env,
-          requestUrl: url,
-          request: c.req.raw,
-          originalHost: requestHostWithPort,
-          workspaceSubdomainCandidate,
-        });
-        if (redirectUrl) {
-          logEvent(c, 'WORKSPACE_HOST_REDIRECT', {
-            hostname,
-            subdomainHash: workspaceSubdomainCandidate,
-            redirectUrl: redirectUrl.toString(),
-          });
-          return Response.redirect(redirectUrl.toString(), 302);
-        }
-
-        const fallbackRedirectUrl = new URL(url.toString());
-        const fallbackWorkspaceId =
-          resolveGeneratedWorkspaceIdByVanitySubdomain(workspaceSubdomainCandidate) || '';
-        fallbackRedirectUrl.protocol = 'https:';
-        fallbackRedirectUrl.host = requestHostWithPort;
-        fallbackRedirectUrl.pathname = fallbackWorkspaceId
-          ? `/workspaces/${encodeURIComponent(fallbackWorkspaceId)}`
-          : '/workspaces';
-        const fallbackParams = new URLSearchParams(url.search);
-        fallbackParams.delete('redirectTo');
-        fallbackParams.delete('login');
-        if (fallbackWorkspaceId) {
-          fallbackParams.set('workspaceId', fallbackWorkspaceId);
-        }
-        if (!fallbackParams.has('mode')) {
-          fallbackParams.set('mode', 'chat');
-        }
-        fallbackRedirectUrl.search = fallbackParams.toString();
-        logEvent(c, 'WORKSPACE_HOST_REDIRECT', {
+      const workspaceFallbackResponse = await buildWorkspaceFallbackResponse({
+        env: c.env as Env,
+        url,
+        request: c.req.raw,
+        originalHost: requestHostWithPort,
+        workspaceSubdomainCandidate,
+        logEventContext: {
+          c,
           hostname,
           subdomainHash: workspaceSubdomainCandidate,
-          redirectUrl: fallbackRedirectUrl.toString(),
-        });
-        return Response.redirect(fallbackRedirectUrl.toString(), 302);
-      }
-
-      const proxyUrl = buildWorkspaceProxyUrl(url, c.env as Env, c.req.raw.headers);
-      logEvent(c, 'WORKSPACE_HOST_PROXY', {
-        hostname,
-        subdomainHash: workspaceSubdomainCandidate,
-        proxyUrl: proxyUrl.toString(),
+        },
       });
-
-      const serviceBindingResponse = proxyWorkspaceSubdomainViaPublicApi(
-        c.env as Env,
-        url,
-        c.req.raw,
-        requestHostWithPort,
-        proxyUrl
-      );
-      if (serviceBindingResponse) {
-        return serviceBindingResponse;
+      if (workspaceFallbackResponse) {
+        return workspaceFallbackResponse;
       }
-
-      const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort, {
-        preserveOriginalHost: true,
-      });
-      return fetch(proxiedRequest);
     }
 
     const reason = resolved.reason || 'invalid_domain';
@@ -1052,6 +1144,22 @@ app.all('*', async c => {
       responseTime: Date.now() - startTime,
     });
     if (reason === 'missing_demo_hash') {
+      if (
+        (c.env as Env).ENVIRONMENT !== 'production' &&
+        (isLocalViteAssetPath(url.pathname) ||
+          url.pathname.startsWith('/devices/') ||
+          shouldProxyWorkspaceRequestViaLocalPublicApi(url.pathname) ||
+          shouldProxyWorkspaceSubdomainViaPublicApi(url.pathname))
+      ) {
+        const proxyUrl = buildDemoAppProxyUrl(url, c.env as Env, c.req.raw.headers);
+        logEvent(c, 'DEMO_VITE_ASSET_PROXY', {
+          hostname,
+          proxyUrl: proxyUrl.toString(),
+          pathname: url.pathname,
+        });
+        const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
+        return fetch(proxiedRequest);
+      }
       return c.json(
         {
           error: 'Missing demo device id',
@@ -1077,6 +1185,25 @@ app.all('*', async c => {
     source: resolved.source,
   });
 
+  if (
+    (c.env as Env).ENVIRONMENT !== 'production' &&
+    (isLocalViteAssetPath(url.pathname) ||
+      url.pathname.startsWith('/devices/') ||
+      shouldProxyWorkspaceRequestViaLocalPublicApi(url.pathname) ||
+      shouldProxyWorkspaceSubdomainViaPublicApi(url.pathname))
+  ) {
+    const proxyUrl = buildDemoAppProxyUrl(url, c.env as Env, c.req.raw.headers);
+    logEvent(c, 'DEMO_VITE_ASSET_PROXY', {
+      hostname,
+      subdomainHash,
+      proxyUrl: proxyUrl.toString(),
+      pathname: url.pathname,
+    });
+
+    const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
+    return fetch(proxiedRequest);
+  }
+
   if (shouldProxyDemoRequestViaAppHost(url.pathname) && !shouldUseWorkspaceFallback) {
     const proxyUrl = buildDemoAppProxyUrl(url, c.env as Env, c.req.raw.headers);
     logEvent(c, 'DEMO_APP_PROXY', {
@@ -1099,75 +1226,21 @@ app.all('*', async c => {
 
     if (!registration) {
       if (workspaceSubdomainCandidate && shouldUseWorkspaceFallback) {
-        if (
-          url.pathname === '/' ||
-          url.pathname === '/workspaces' ||
-          url.pathname.startsWith('/workspaces/')
-        ) {
-          const redirectUrl = await resolveWorkspaceHostRedirectUrl({
-            env: c.env as Env,
-            requestUrl: url,
-            request: c.req.raw,
-            originalHost: requestHostWithPort,
-            workspaceSubdomainCandidate,
-          });
-          if (redirectUrl) {
-            logEvent(c, 'WORKSPACE_HOST_REDIRECT', {
-              hostname,
-              subdomainHash: workspaceSubdomainCandidate,
-              redirectUrl: redirectUrl.toString(),
-            });
-            return Response.redirect(redirectUrl.toString(), 302);
-          }
-
-          const fallbackRedirectUrl = new URL(url.toString());
-          const fallbackWorkspaceId =
-            resolveGeneratedWorkspaceIdByVanitySubdomain(workspaceSubdomainCandidate) || '';
-          fallbackRedirectUrl.protocol = 'https:';
-          fallbackRedirectUrl.host = requestHostWithPort;
-          fallbackRedirectUrl.pathname = fallbackWorkspaceId
-            ? `/workspaces/${encodeURIComponent(fallbackWorkspaceId)}`
-            : '/workspaces';
-          const fallbackParams = new URLSearchParams(url.search);
-          fallbackParams.delete('redirectTo');
-          fallbackParams.delete('login');
-          if (fallbackWorkspaceId) {
-            fallbackParams.set('workspaceId', fallbackWorkspaceId);
-          }
-          if (!fallbackParams.has('mode')) {
-            fallbackParams.set('mode', 'chat');
-          }
-          fallbackRedirectUrl.search = fallbackParams.toString();
-          logEvent(c, 'WORKSPACE_HOST_REDIRECT', {
+        const workspaceFallbackResponse = await buildWorkspaceFallbackResponse({
+          env: c.env as Env,
+          url,
+          request: c.req.raw,
+          originalHost: requestHostWithPort,
+          workspaceSubdomainCandidate,
+          logEventContext: {
+            c,
             hostname,
             subdomainHash: workspaceSubdomainCandidate,
-            redirectUrl: fallbackRedirectUrl.toString(),
-          });
-          return Response.redirect(fallbackRedirectUrl.toString(), 302);
-        }
-
-        const proxyUrl = buildWorkspaceProxyUrl(url, c.env as Env, c.req.raw.headers);
-        logEvent(c, 'WORKSPACE_HOST_PROXY', {
-          hostname,
-          subdomainHash: workspaceSubdomainCandidate,
-          proxyUrl: proxyUrl.toString(),
+          },
         });
-
-        const serviceBindingResponse = proxyWorkspaceSubdomainViaPublicApi(
-          c.env as Env,
-          url,
-          c.req.raw,
-          requestHostWithPort,
-          proxyUrl
-        );
-        if (serviceBindingResponse) {
-          return serviceBindingResponse;
+        if (workspaceFallbackResponse) {
+          return workspaceFallbackResponse;
         }
-
-        const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort, {
-          preserveOriginalHost: true,
-        });
-        return fetch(proxiedRequest);
       }
 
       logEvent(c, 'SUBDOMAIN_NOT_FOUND', {

@@ -109,6 +109,32 @@ describe('subdomain proxy worker', () => {
     expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
   });
 
+  it('redirects vanity workspace hosts on /remote-access/workspaces to the canonical device workspace route', async () => {
+    const env = createEnv();
+    await env.SCOPED_REMOTE_DEVICES.put(
+      'workspace-device:scope:company:openai.com:device:device-shared',
+      JSON.stringify({
+        deviceId: 'device-shared',
+        enabled: true,
+        lastSeen: '2026-05-03T01:00:00.000Z',
+      })
+    );
+
+    const response = await app.request(
+      'https://openai.aglit.ai/remote-access/workspaces?workspaceId=a9b8cf38f60a4b03b1ab0cda8a6ca69c&deviceId=7ff0961a4b103a28&surface=chat&mode=chat',
+      {
+        method: 'GET',
+      },
+      env
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(
+      'https://openai.aglit.ai/devices/7ff0961a4b103a28/workspaces/a9b8cf38f60a4b03b1ab0cda8a6ca69c?surface=chat&mode=chat'
+    );
+    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
+  });
+
   it('redirects vanity root login requests to the canonical device workspace route', async () => {
     const env = createEnv();
     await env.SCOPED_REMOTE_DEVICES.put(

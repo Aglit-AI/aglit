@@ -37,13 +37,6 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
-  '/spoof/current': {
-    input: {} | {} | components['schemas']['PublicApiSpoofTokenRequest'];
-    output:
-      | components['schemas']['PublicApiSpoofTokenResponse']
-      | components['schemas']['PublicApiSpoofTokenResponse']
-      | components['schemas']['PublicApiSpoofTokenResponse'];
-  };
   '/subscriptions/cancel': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -64,56 +57,6 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
-  '/users/:userId/agents/:agentId': {
-    input:
-      | {
-          userId: string;
-          agentId: string;
-        }
-      | {
-          userId: string;
-          agentId: string;
-        }
-      | {
-          userId: string;
-          agentId: string;
-        };
-    output:
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject'];
-  };
-  '/users/:userId/agents/:agentId/info': {
-    input:
-      | {
-          userId: string;
-          agentId: string;
-        }
-      | {
-          userId: string;
-          agentId: string;
-        }
-      | {
-          userId: string;
-          agentId: string;
-        };
-    output:
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject'];
-  };
-  '/users/:userId/agents/:agentId/picture': {
-    input:
-      | {
-          userId: string;
-          agentId: string;
-        }
-      | {
-          userId: string;
-          agentId: string;
-        };
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
-  };
   '/users/create-with-oauth': {
     input: components['schemas']['PublicApiCreateUserWithOAuthRequest'];
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
@@ -125,26 +68,6 @@ export interface GeneratedPublicApiRoutes {
       | components['schemas']['PublicApiUserResponse']
       | components['schemas']['GenericObject'];
   };
-  '/users/me/agents': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/users/me/agents/:agentId/tools/execute': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/users/me/chats': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/users/me/chats/search': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/users/me/computer-metrics': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
   '/users/me/delete-account': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -153,42 +76,38 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/desktop/releases/:platform': {
+    input: {
+      platform: 'mac' | 'win' | 'linux';
+    };
+    output: components['schemas']['PublicApiDesktopReleaseMetadataResponse'];
+  };
+  '/users/me/desktop/releases/:platform/assets/:assetName': {
+    input: {
+      platform: 'mac' | 'win' | 'linux';
+      assetName: string;
+    };
+    output: unknown;
+  };
+  '/users/me/desktop/releases/:platform/latest-mac.yml': {
+    input: {
+      platform: 'mac' | 'win' | 'linux';
+    };
+    output: unknown;
+  };
+  '/users/me/desktop/releases/:platform/latest.yml': {
+    input: {
+      platform: 'mac' | 'win' | 'linux';
+    };
+    output: unknown;
+  };
   '/users/me/devices': {
     input: {} | {};
     output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
   };
-  '/users/me/devices/:deviceId': {
-    input: {
-      deviceId: string;
-    };
-    output: components['schemas']['GenericObject'];
-  };
-  '/users/me/devices/scoped': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
-  };
-  '/users/me/devices/scoped/scope': {
-    input: {} | {} | {};
-    output:
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject'];
-  };
-  '/users/me/devices/scoped/scope/registrations': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
   '/users/me/logout': {
     input: {};
     output: components['schemas']['GenericObject'];
-  };
-  '/users/me/provider-models': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/users/me/provider-settings': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
   };
   '/users/me/push/devices': {
     input: {} | {};
@@ -211,46 +130,6 @@ export interface GeneratedPublicApiRoutes {
   '/users/me/session-transfer': {
     input: {};
     output: components['schemas']['PublicApiSessionTransferResponse'];
-  };
-  '/users/me/workspaces': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
-  };
-  '/users/me/workspaces/:workspaceId': {
-    input:
-      | {
-          workspaceId: string;
-        }
-      | {
-          workspaceId: string;
-        };
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
-  };
-  '/users/me/workspaces/:workspaceId/artifact': {
-    input:
-      | {
-          workspaceId: string;
-        }
-      | {
-          workspaceId: string;
-        };
-    output: unknown | components['schemas']['GenericObject'];
-  };
-  '/users/me/workspaces/:workspaceId/history': {
-    input: {
-      workspaceId: string;
-    };
-    output: components['schemas']['GenericObject'];
-  };
-  '/users/me/workspaces/:workspaceId/refresh': {
-    input: {
-      workspaceId: string;
-    };
-    output: components['schemas']['GenericObject'];
-  };
-  '/users/me/workspaces/company-allowlist': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
   };
   '/users/oauth/meta/exchange': {
     input: {};
@@ -290,26 +169,6 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiEmailVerifyCodeRequest'];
     output: components['schemas']['PublicApiEmailVerifyCodeResponse'];
   };
-  '/me/agents': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/me/agents/:agentId/tools/execute': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/me/chats': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/me/chats/search': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/me/computer-metrics': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
   '/me/delete-account': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -318,42 +177,38 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/me/desktop/releases/:platform': {
+    input: {
+      platform: 'mac' | 'win' | 'linux';
+    };
+    output: components['schemas']['PublicApiDesktopReleaseMetadataResponse'];
+  };
+  '/me/desktop/releases/:platform/assets/:assetName': {
+    input: {
+      platform: 'mac' | 'win' | 'linux';
+      assetName: string;
+    };
+    output: unknown;
+  };
+  '/me/desktop/releases/:platform/latest-mac.yml': {
+    input: {
+      platform: 'mac' | 'win' | 'linux';
+    };
+    output: unknown;
+  };
+  '/me/desktop/releases/:platform/latest.yml': {
+    input: {
+      platform: 'mac' | 'win' | 'linux';
+    };
+    output: unknown;
+  };
   '/me/devices': {
     input: {} | {};
     output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
   };
-  '/me/devices/:deviceId': {
-    input: {
-      deviceId: string;
-    };
-    output: components['schemas']['GenericObject'];
-  };
-  '/me/devices/scoped': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
-  };
-  '/me/devices/scoped/scope': {
-    input: {} | {} | {};
-    output:
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject']
-      | components['schemas']['GenericObject'];
-  };
-  '/me/devices/scoped/scope/registrations': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
   '/me/logout': {
     input: {};
     output: components['schemas']['GenericObject'];
-  };
-  '/me/provider-models': {
-    input: {};
-    output: components['schemas']['GenericObject'];
-  };
-  '/me/provider-settings': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
   };
   '/me/push/devices': {
     input: {} | {};
@@ -376,45 +231,5 @@ export interface GeneratedPublicApiRoutes {
   '/me/session-transfer': {
     input: {};
     output: components['schemas']['PublicApiSessionTransferResponse'];
-  };
-  '/me/workspaces': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
-  };
-  '/me/workspaces/:workspaceId': {
-    input:
-      | {
-          workspaceId: string;
-        }
-      | {
-          workspaceId: string;
-        };
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
-  };
-  '/me/workspaces/:workspaceId/artifact': {
-    input:
-      | {
-          workspaceId: string;
-        }
-      | {
-          workspaceId: string;
-        };
-    output: unknown | components['schemas']['GenericObject'];
-  };
-  '/me/workspaces/:workspaceId/history': {
-    input: {
-      workspaceId: string;
-    };
-    output: components['schemas']['GenericObject'];
-  };
-  '/me/workspaces/:workspaceId/refresh': {
-    input: {
-      workspaceId: string;
-    };
-    output: components['schemas']['GenericObject'];
-  };
-  '/me/workspaces/company-allowlist': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
   };
 }

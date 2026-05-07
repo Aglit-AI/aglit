@@ -9,6 +9,7 @@ type RouteValidationConfig = {
   label: string;
   routes: RouteLike[];
   mapPath: (path: string) => string;
+  expectedRouteKeys: () => Set<string>;
 };
 
 const withServicePrefix = (path: string, prefix: string): string =>
@@ -20,6 +21,32 @@ const normalizeRouteKey = (method: string, path: string): string =>
 const buildExpectedRouteKeys = (): Set<string> => {
   const expected = new Set<string>();
   for (const route of PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS) {
+    for (const method of route.methods) {
+      expected.add(normalizeRouteKey(method, route.externalPath));
+    }
+  }
+  return expected;
+};
+
+const buildExpectedRouteKeysForPrefix = (prefix: string): Set<string> => {
+  const expected = new Set<string>();
+  for (const route of PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS) {
+    if (!route.externalPath.startsWith(prefix)) {
+      continue;
+    }
+    for (const method of route.methods) {
+      expected.add(normalizeRouteKey(method, route.externalPath));
+    }
+  }
+  return expected;
+};
+
+const buildExpectedRouteKeysForTarget = (target: 'root' | 'api'): Set<string> => {
+  const expected = new Set<string>();
+  for (const route of PUBLIC_API_SCHEMA_ROUTE_DEFINITIONS) {
+    if (route.target !== target) {
+      continue;
+    }
     for (const method of route.methods) {
       expected.add(normalizeRouteKey(method, route.externalPath));
     }
@@ -56,9 +83,10 @@ export const validatePublicApiRouteSpecCoverage = (options: {
 
   for (const config of options.serviceConfigs) {
     const routeKeys = collectRegisteredRouteKeys(config);
+    const expectedForConfig = config.expectedRouteKeys();
     for (const routeKey of routeKeys) {
       registeredRouteKeys.add(routeKey);
-      if (expectedRouteKeys.has(routeKey)) {
+      if (expectedForConfig.has(routeKey)) {
         continue;
       }
       unexpectedRouteKeys.push(`[${config.label}] ${routeKey}`);
@@ -101,26 +129,25 @@ export const PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG = {
       label: 'users-root',
       routes: [] as RouteLike[],
       mapPath: (path: string) => path,
+      expectedRouteKeys: () => buildExpectedRouteKeysForTarget('root'),
     },
     {
       label: 'users-api',
       routes: [] as RouteLike[],
       mapPath: (path: string) => withServicePrefix(path, '/api/users'),
+      expectedRouteKeys: () => buildExpectedRouteKeysForPrefix('/api/users/'),
     },
     {
       label: 'companies',
       routes: [] as RouteLike[],
       mapPath: (path: string) => withServicePrefix(path, '/api/companies'),
-    },
-    {
-      label: 'spoof',
-      routes: [] as RouteLike[],
-      mapPath: (path: string) => withServicePrefix(path, '/api/spoof'),
+      expectedRouteKeys: () => buildExpectedRouteKeysForPrefix('/api/companies/'),
     },
     {
       label: 'subscriptions',
       routes: [] as RouteLike[],
       mapPath: (path: string) => withServicePrefix(path, '/api/subscriptions'),
+      expectedRouteKeys: () => buildExpectedRouteKeysForPrefix('/api/subscriptions/'),
     },
   ],
 } as const;

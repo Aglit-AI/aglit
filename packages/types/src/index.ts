@@ -119,8 +119,6 @@ export type {
   SessionEventsStreamInput,
   ListChatsInput,
   ListChatsOutput,
-  SearchChatsInput,
-  SearchChatsOutput,
   ListAgentsOutput,
   GetAgentInput,
   GetAgentOutput,

@@ -83,6 +83,7 @@ export const en = {
         visionAiProvider: 'Vision AI Provider',
         approvalMode: 'Approval Mode',
         approveAll: 'Autopilot',
+        intelligent: 'Intelligent Approval',
         perToolConfig: 'Readonly',
         manual: 'Manual',
         sessionId: 'Session ID',
@@ -910,9 +911,9 @@ export const en = {
       toolApprovalMode: 'Tool Approval Mode',
       toolApprovalModeDescription: 'Choose how new sessions handle tool approvals.',
       toolApprovalModeLabel: 'Default for new sessions',
-      toolApprovalModeHint:
-        'Read-only auto-approves tools marked safe, while all tools requires confirmation.',
+      toolApprovalModeHint: 'Intelligent Approval asks only for actions scored as high risk.',
       toolApprovalAll: 'Require approval for all tools',
+      toolApprovalIntelligent: 'Intelligent Approval',
       toolApprovalReadOnly: 'Auto-approve read-only tools',
       developerMode: 'Developer mode',
       developerModeDescription:

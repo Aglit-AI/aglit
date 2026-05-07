@@ -16,6 +16,7 @@ const ENTERPRISE_WORKSPACES_ROOT = path.join(
   'defaults',
   'workspaces'
 );
+const PUBLIC_API_COMPANY_ASSETS_ROOT = path.join(PUBLIC_API_ROOT, 'company-assets');
 const OUTPUT_PATH = path.join(
   PUBLIC_API_ROOT,
   'src',
@@ -26,7 +27,6 @@ const OUTPUT_PATH = path.join(
 const WORKSPACE_OVERRIDES = {
   'xai-aglit-workspace': {
     companyLogoUrl: '/xai-logo.png',
-    documentIconUrl: '/xai-logo.ico',
     allowlistCompanyLogoUrl: 'https://x.ai/favicon.ico',
     isDemoComputer: true,
     remoteAccessAllowedEmailPatterns: ['*@x.ai'],
@@ -39,7 +39,7 @@ const MANUAL_NON_ENTERPRISE_COMPANIES = [
   {
     companyId: 'anthropic.com',
     companyName: 'Anthropic',
-    companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
+    vanitySubdomains: ['anthropic'],
   },
 ];
 
@@ -52,8 +52,6 @@ const MANUAL_NON_ENTERPRISE_WORKSPACES = [
     displayName: 'Anthropic',
     companyId: 'anthropic.com',
     companyName: 'Anthropic',
-    companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
-    documentIconUrl: 'https://www.anthropic.com/favicon.ico',
   },
 ];
 
@@ -98,14 +96,76 @@ const uniqueStrings = values => {
   return deduped;
 };
 
-const buildWorkspaceBrandingAssetUrl = workspaceId =>
-  `/api/workspace-branding/logo?workspaceId=${encodeURIComponent(workspaceId)}`;
+const buildStaticCompanyAssetUrl = (vanityToken, filename) =>
+  `/remote-access/assets/company-assets/${encodeURIComponent(vanityToken)}/${encodeURIComponent(filename)}`;
 
-const normalizePublicBrandingUrl = (value, workspaceId) => {
+const normalizePublicBrandingUrl = value => {
   if (typeof value !== 'string' || value.trim().length === 0) {
     return undefined;
   }
-  return buildWorkspaceBrandingAssetUrl(workspaceId);
+  return value.trim();
+};
+
+const fileExists = async filePath => {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const resolveBundledCompanyAssetUrl = async vanitySubdomains => {
+  if (!Array.isArray(vanitySubdomains) || vanitySubdomains.length === 0) {
+    return undefined;
+  }
+  const preferredLogoCandidates = ['company-logo.png', 'company-logo.svg', 'company-logo.ico'];
+  for (const vanitySubdomain of vanitySubdomains) {
+    const vanityToken = normalizeToken(vanitySubdomain);
+    if (!vanityToken) {
+      continue;
+    }
+    const assetRoot = path.join(PUBLIC_API_COMPANY_ASSETS_ROOT, vanityToken);
+    for (const filename of preferredLogoCandidates) {
+      if (await fileExists(path.join(assetRoot, filename))) {
+        return buildStaticCompanyAssetUrl(vanityToken, filename);
+      }
+    }
+  }
+  return undefined;
+};
+
+const resolveStaticWorkspaceBrandingUrls = async ({
+  assetRoot,
+  vanitySubdomains,
+  fallbackCompanyLogoUrl,
+}) => {
+  const primaryVanityToken =
+    Array.isArray(vanitySubdomains) && vanitySubdomains.length > 0 ? vanitySubdomains[0] : null;
+
+  if (primaryVanityToken && assetRoot) {
+    const preferredLogoCandidates = ['company-logo.png', 'company-logo.svg', 'company-logo.ico'];
+    for (const filename of preferredLogoCandidates) {
+      if (await fileExists(path.join(assetRoot, filename))) {
+        const companyLogoUrl = buildStaticCompanyAssetUrl(primaryVanityToken, filename);
+        return {
+          companyLogoUrl,
+        };
+      }
+    }
+  }
+
+  const bundledCompanyLogoUrl = await resolveBundledCompanyAssetUrl(vanitySubdomains);
+  if (bundledCompanyLogoUrl) {
+    return {
+      companyLogoUrl: bundledCompanyLogoUrl,
+    };
+  }
+
+  const companyLogoUrl = normalizePublicBrandingUrl(fallbackCompanyLogoUrl);
+  return {
+    companyLogoUrl,
+  };
 };
 
 const buildPinnedWorkspaceId = (workspaceSlug, companyId, explicitWorkspaceId) => {
@@ -290,23 +350,16 @@ const buildWorkspaceEntry = async workspaceDirName => {
       ? await loadBootstrapResources(workspaceDir)
       : undefined;
 
-  const companyLogoUrl =
-    normalizePublicBrandingUrl(
+  const { companyLogoUrl } = await resolveStaticWorkspaceBrandingUrls({
+    assetRoot: path.join(workspaceDir, 'assets'),
+    vanitySubdomains,
+    fallbackCompanyLogoUrl:
       typeof override.companyLogoUrl === 'string' && override.companyLogoUrl.trim().length > 0
         ? override.companyLogoUrl.trim()
         : typeof metadata.companyLogoUrl === 'string' && metadata.companyLogoUrl.trim().length > 0
           ? metadata.companyLogoUrl.trim()
           : undefined,
-      workspaceId
-    );
-
-  const documentIconUrl =
-    normalizePublicBrandingUrl(
-      typeof override.documentIconUrl === 'string' && override.documentIconUrl.trim().length > 0
-        ? override.documentIconUrl.trim()
-        : companyLogoUrl,
-      workspaceId
-    );
+  });
 
   const workspaceEntry = {
     workspaceKey: workspaceDirName,
@@ -317,7 +370,6 @@ const buildWorkspaceEntry = async workspaceDirName => {
     companyId: metadata.companyId,
     companyName: metadata.companyName,
     ...(companyLogoUrl ? { companyLogoUrl } : {}),
-    ...(documentIconUrl ? { documentIconUrl } : {}),
     ...(typeof metadata.primaryAssistantAgentId === 'string' &&
     metadata.primaryAssistantAgentId.trim().length > 0
       ? { primaryAssistantAgentId: metadata.primaryAssistantAgentId.trim() }
@@ -346,18 +398,10 @@ const buildWorkspaceEntry = async workspaceDirName => {
     ...(bootstrapResources ? { bootstrapResources } : {}),
   };
 
-  const allowlistCompanyLogoUrl =
-    typeof override.allowlistCompanyLogoUrl === 'string' &&
-    override.allowlistCompanyLogoUrl.trim().length > 0
-      ? override.allowlistCompanyLogoUrl.trim()
-      : typeof metadata.companyLogoUrl === 'string' && /^https?:\/\//.test(metadata.companyLogoUrl)
-        ? metadata.companyLogoUrl.trim()
-        : undefined;
-
   const companyEntry = {
     companyId: metadata.companyId,
     companyName: metadata.companyName,
-    ...(allowlistCompanyLogoUrl ? { companyLogoUrl: allowlistCompanyLogoUrl } : {}),
+    ...(companyLogoUrl ? { companyLogoUrl } : {}),
   };
 
   return {
@@ -384,8 +428,11 @@ const buildStandaloneWorkspaceEntry = async config => {
   const bootstrapResources = config.includeBootstrapResources
     ? await loadBootstrapResources(defaultsRoot)
     : undefined;
-  const companyLogoUrl = normalizePublicBrandingUrl(metadata.companyLogoUrl, workspaceId);
-  const documentIconUrl = normalizePublicBrandingUrl(metadata.documentIconUrl || metadata.companyLogoUrl, workspaceId);
+  const { companyLogoUrl } = await resolveStaticWorkspaceBrandingUrls({
+    assetRoot: path.join(defaultsRoot, 'assets'),
+    vanitySubdomains,
+    fallbackCompanyLogoUrl: metadata.companyLogoUrl,
+  });
   return {
     workspaceEntry: {
       workspaceKey: config.packageDirName,
@@ -396,7 +443,6 @@ const buildStandaloneWorkspaceEntry = async config => {
       companyId: metadata.companyId,
       companyName: metadata.companyName,
       ...(companyLogoUrl ? { companyLogoUrl } : {}),
-      ...(documentIconUrl ? { documentIconUrl } : {}),
       ...(typeof metadata.primaryAssistantAgentId === 'string' && metadata.primaryAssistantAgentId.trim().length > 0
         ? { primaryAssistantAgentId: metadata.primaryAssistantAgentId.trim() }
         : {}),
@@ -419,10 +465,16 @@ const buildStandaloneWorkspaceEntry = async config => {
     companyEntry: {
       companyId: metadata.companyId,
       companyName: metadata.companyName,
-      ...(typeof config.allowlistCompanyLogoUrl === 'string' && config.allowlistCompanyLogoUrl.trim().length > 0
-        ? { companyLogoUrl: config.allowlistCompanyLogoUrl.trim() }
-        : {}),
+      ...(companyLogoUrl ? { companyLogoUrl } : {}),
     },
+  };
+};
+
+const withBundledCompanyLogo = async entry => {
+  const companyLogoUrl = await resolveBundledCompanyAssetUrl(entry.vanitySubdomains);
+  return {
+    ...entry,
+    ...(companyLogoUrl ? { companyLogoUrl } : {}),
   };
 };
 
@@ -433,8 +485,14 @@ const main = async () => {
     .sort((left, right) => left.localeCompare(right));
 
   const workspaceEntries = [];
-  const companyEntries = [...MANUAL_NON_ENTERPRISE_COMPANIES];
+  const companyEntries = [];
   const workspaceIdByVanityToken = {};
+
+  for (const companyEntry of MANUAL_NON_ENTERPRISE_COMPANIES) {
+    const withBundledLogo = await withBundledCompanyLogo(companyEntry);
+    const { vanitySubdomains, ...generatedCompanyEntry } = withBundledLogo;
+    companyEntries.push(generatedCompanyEntry);
+  }
 
   for (const workspaceDirName of workspaceDirNames) {
     const resolved = await buildWorkspaceEntry(workspaceDirName);
@@ -469,14 +527,15 @@ const main = async () => {
   }
 
   for (const workspaceEntry of MANUAL_NON_ENTERPRISE_WORKSPACES) {
-    workspaceEntries.push(workspaceEntry);
-    for (const token of workspaceEntry.vanitySubdomains) {
-      if (workspaceIdByVanityToken[token] && workspaceIdByVanityToken[token] !== workspaceEntry.workspaceId) {
+    const resolvedWorkspaceEntry = await withBundledCompanyLogo(workspaceEntry);
+    workspaceEntries.push(resolvedWorkspaceEntry);
+    for (const token of resolvedWorkspaceEntry.vanitySubdomains) {
+      if (workspaceIdByVanityToken[token] && workspaceIdByVanityToken[token] !== resolvedWorkspaceEntry.workspaceId) {
         throw new Error(
-          `Duplicate vanity token "${token}" for ${workspaceEntry.workspaceId} and ${workspaceIdByVanityToken[token]}`
+          `Duplicate vanity token "${token}" for ${resolvedWorkspaceEntry.workspaceId} and ${workspaceIdByVanityToken[token]}`
         );
       }
-      workspaceIdByVanityToken[token] = workspaceEntry.workspaceId;
+      workspaceIdByVanityToken[token] = resolvedWorkspaceEntry.workspaceId;
     }
   }
 
