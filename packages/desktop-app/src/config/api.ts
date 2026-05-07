@@ -1,6 +1,5 @@
 import {
   getDesktopDirectUrl,
-  getPublicRuntimeApiKey,
   getStoredRemoteWorkspaceDeviceId,
   getResolvedPublicAuthContext,
   readMetaContent,
@@ -757,10 +756,6 @@ export const getScopedPackageResourceUrl = (path: string, workspaceId?: string |
     const deviceId = getRemoteDeviceId();
     if (deviceId && !url.searchParams.has('deviceId')) {
       url.searchParams.set('deviceId', deviceId);
-    }
-    const apiKey = getPublicRuntimeApiKey();
-    if (apiKey && !url.searchParams.has('apiKey') && !url.searchParams.has('api_key')) {
-      url.searchParams.set('apiKey', apiKey);
     }
     return url.toString();
   } catch {

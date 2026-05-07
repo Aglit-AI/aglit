@@ -4615,10 +4615,6 @@ export function RemoteChatPage() {
               id: effectiveId,
               name: fallbackName,
               ...(fallbackDescription ? { description: fallbackDescription } : {}),
-              providerSettings: {
-                chatProvider: 'codex',
-                chatModel: 'gpt-5.4',
-              },
               wakeWords: [],
             } as ApiAgent)
           );
@@ -4638,10 +4634,6 @@ export function RemoteChatPage() {
               normalizeAgentForRemoteChat({
                 id: effectiveId,
                 name: effectiveId,
-                providerSettings: {
-                  chatProvider: 'codex',
-                  chatModel: 'gpt-5.4',
-                },
                 wakeWords: [],
               } as ApiAgent)
             );
@@ -4665,10 +4657,6 @@ export function RemoteChatPage() {
               id: attemptedAgentId,
               name: fallbackName,
               ...(fallbackDescription ? { description: fallbackDescription } : {}),
-              providerSettings: {
-                chatProvider: 'codex',
-                chatModel: 'gpt-5.4',
-              },
               wakeWords: [],
             } as ApiAgent)
           );

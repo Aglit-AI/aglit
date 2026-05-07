@@ -55,7 +55,6 @@ import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { findManagedAgentByIdentity } from '../utils/aglitWorkspace';
 import { openExternalUrl } from '../utils/externalLinks';
-import { isInternalAdminEmail } from '../utils/internalAdmin';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
@@ -121,15 +120,12 @@ export const Sidebar = memo(function Sidebar({
     checkAuth,
   } = useAuth();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
-  const normalizedUserEmail =
-    typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
   const normalizedRemoteAccountLabel =
     typeof remoteAccountLabel === 'string' ? remoteAccountLabel.trim() : '';
   const hasRemoteSidebarAccount =
     remoteScoped &&
     normalizedRemoteAccountLabel.length > 0 &&
     typeof onRemoteAccountLogout === 'function';
-  const isAglitEmployee = isInternalAdminEmail(normalizedUserEmail);
   const [shouldMountRecentConversations, setShouldMountRecentConversations] = React.useState(
     () => !remoteScoped
   );
@@ -1000,14 +996,6 @@ export const Sidebar = memo(function Sidebar({
       onClick: handleOpenWorkspacePage,
     },
     {
-      key: 'admin-console',
-      view: 'admin-console',
-      label: t('common.nav.adminConsole'),
-      Icon: Settings,
-      active: isActiveView('admin-console'),
-      title: t('common.nav.adminConsole'),
-    },
-    {
       key: 'tools',
       view: 'tools-builtin',
       label: toolsAndSkillsLabel,
@@ -1036,9 +1024,6 @@ export const Sidebar = memo(function Sidebar({
     }
     if (item.key === 'security') {
       return canAccessRemoteSessionsPage;
-    }
-    if (item.key === 'admin-console') {
-      return isAglitEmployee;
     }
     return developerModeEnabled;
   });

@@ -242,7 +242,9 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       throw new Error('Select a provider to open the CLI.');
     }
     if (targetProvider === 'aglit') {
-      throw new Error('Aglit reuses other providers and does not have its own CLI login.');
+      throw new Error(
+        "Aglit uses Aglit's model first, then falls back to model providers on this computer. There is no separate Aglit CLI login."
+      );
     }
 
     const response = await typedApi.post(
@@ -399,12 +401,13 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
                 : 'border-amber-400/50 bg-amber-500/10 text-amber-200'
             }`}
           >
-            {selectedProviderAuthenticated ? 'Ready' : 'Needs a routed provider'}
+            {selectedProviderAuthenticated ? 'Ready' : 'Needs local fallback'}
           </span>
         </div>
         <p className="text-slate-300">
-          Aglit reuses existing Claude, Codex, Gemini, and Copilot OAuth sessions automatically.
-          Qwen and Ollama are optional and stay off by default.
+          Aglit uses Aglit's model first, then falls back to model providers on this computer.
+          Existing Claude, Codex, Gemini, and Copilot OAuth sessions are reused automatically. Qwen
+          and Ollama are optional and stay off by default.
         </p>
         <div className="grid grid-cols-2 gap-2">
           {AGLIT_ROUTABLE_PROVIDERS.map(target => {
@@ -1146,7 +1149,8 @@ function ProviderStep({
         {
           id: 'aglit' as Provider,
           name: 'Aglit',
-          description: 'Auto-routes across your connected providers.',
+          description:
+            "Uses Aglit's model first, then falls back to model providers on this computer.",
           image: getAssetPath('logo.png'),
           costTier: 'free' as const,
           supportsVision: true,

@@ -14,7 +14,6 @@ export type View =
   | 'devices-tv'
   | 'devices-smart-home'
   | 'devices-printers'
-  | 'admin-console'
   | 'security-sessions'
   | 'widgets'
   | 'apps'

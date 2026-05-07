@@ -40,7 +40,10 @@ const isTwoFactorMode = window.location.pathname.includes('/two-factor');
 const hasWorkspaceReferenceId = Boolean(getRemoteWorkspaceIdFromLocation());
 const startupPathname = window.location.pathname || '';
 const isLocalVanityHost =
-  typeof window !== 'undefined' && window.location.hostname.endsWith('.localhost');
+  typeof window !== 'undefined' &&
+  (window.location.hostname.endsWith('.localhost') ||
+    (window.location.hostname.endsWith('.aglit.ai') &&
+      window.location.hostname !== 'app.aglit.ai'));
 const isLocalVanityRemoteShellMode = isLocalVanityHost;
 const isRemoteShellMode =
   startupPathname.startsWith('/devices/') ||

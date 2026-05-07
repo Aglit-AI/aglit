@@ -50,7 +50,6 @@ import { AgentsPage } from './pages/agent/AgentsPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
-import { AdminConsolePage } from './pages/company/CompanyDevicesPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { DevicesPage } from './pages/devices/DevicesPage';
 import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
@@ -2822,11 +2821,6 @@ export default function App({
                     {effectiveView === 'devices-smart-home' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesSmartHomePage />
-                      </div>
-                    )}
-                    {effectiveView === 'admin-console' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <AdminConsolePage />
                       </div>
                     )}
                     {effectiveView === 'security-sessions' && (

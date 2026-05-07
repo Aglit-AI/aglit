@@ -1476,7 +1476,3 @@ export function CompanyDevicesPage({
     />
   );
 }
-
-export function AdminConsolePage() {
-  return <CompanyDevicesPageContent mode="admin-console" />;
-}

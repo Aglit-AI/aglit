@@ -720,7 +720,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
             status: authenticated ? 'authenticated' : 'error',
             error: authenticated
               ? null
-              : 'Aglit reuses routed providers. Connect Claude, Codex, Gemini, Copilot, or Ollama instead.',
+              : "Aglit uses Aglit's model first, then falls back to model providers on this computer. Connect Claude, Codex, Gemini, or Copilot to enable local fallback.",
             terminalSessionId: null,
           });
           if (authenticated && onAuthenticatedRef.current) {

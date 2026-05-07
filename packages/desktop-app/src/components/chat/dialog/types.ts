@@ -9,6 +9,7 @@ import type {
 } from '@aglit-ai/types';
 import type { ApiAgent } from '../../../types/api';
 import type { Agent } from '../../../stores/agentStore';
+import type { AglitWebsiteBranding } from '../../aglit/aglitWorkspaceModel';
 
 export const ROOT_AGENT_ID = 'root-agent';
 
@@ -43,13 +44,7 @@ type ChatDialogApiConfig = {
 export type ChatDialogWorkspaceBrandingScope = {
   kind: 'default' | 'reference';
   workspaceId?: string;
-  websiteBranding?: {
-    fonts?: Array<{
-      path: string;
-      weight?: string;
-      style?: string;
-    }>;
-  };
+  websiteBranding?: AglitWebsiteBranding;
   companyId?: string;
   companyName?: string;
   companyLogoUrl?: string;
