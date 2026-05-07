@@ -31,10 +31,6 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
-  providerModelSettings: {
-    chatProvider: 'gemini',
-    chatModel: 'default',
-  },
   providerSettings: {
     avatarModel: 'avatar-sample-c',
   },

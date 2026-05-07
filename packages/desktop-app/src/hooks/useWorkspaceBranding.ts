@@ -194,6 +194,28 @@ type Rgb = {
   b: number;
 };
 
+const parseHexColor = (value: string | undefined): Rgb | null => {
+  if (!value) {
+    return null;
+  }
+  const normalized = value.trim().replace(/^#/, '');
+  const expanded =
+    normalized.length === 3
+      ? normalized
+          .split('')
+          .map(channel => `${channel}${channel}`)
+          .join('')
+      : normalized;
+  if (!/^[0-9a-f]{6}$/i.test(expanded)) {
+    return null;
+  }
+  return {
+    r: Number.parseInt(expanded.slice(0, 2), 16),
+    g: Number.parseInt(expanded.slice(2, 4), 16),
+    b: Number.parseInt(expanded.slice(4, 6), 16),
+  };
+};
+
 type Hsl = {
   h: number;
   s: number;
@@ -361,6 +383,21 @@ const deriveWorkspacePaletteFromLogoColors = (
     textGradientStart: rgbToHex(textStart),
     textGradientEnd: rgbToHex(textEnd),
   };
+};
+
+const resolveWorkspaceBrandPalette = (
+  workspace: Pick<AglitWorkspace, 'websiteBranding'>
+): WorkspacePalette | null => {
+  const brandColors = workspace.websiteBranding?.brandColors;
+  const primary = parseHexColor(brandColors?.primary);
+  if (!primary) {
+    return null;
+  }
+  const secondary =
+    parseHexColor(brandColors?.secondary) ??
+    parseHexColor(brandColors?.accent) ??
+    tuneColor(primary, { saturationMul: 0.9, lightnessMul: 0.9, lightnessAdd: -0.04 });
+  return deriveWorkspacePaletteFromLogoColors(primary, secondary);
 };
 
 const extractWorkspacePaletteFromLogo = async (
@@ -596,7 +633,13 @@ const buildWorkspaceThemeStyle = (palette: WorkspacePalette): CSSProperties =>
 export const useWorkspaceThemeStyle = (
   workspace: Pick<
     AglitWorkspace,
-    'kind' | 'workspaceId' | 'companyId' | 'companyName' | 'companyLogoUrl' | 'slug'
+    | 'kind'
+    | 'workspaceId'
+    | 'companyId'
+    | 'companyName'
+    | 'companyLogoUrl'
+    | 'slug'
+    | 'websiteBranding'
   >
 ): CSSProperties | undefined => {
   const logoPaletteUrl = useMemo(() => resolveWorkspaceCompanyLogoUrl(workspace), [workspace]);
@@ -607,6 +650,12 @@ export const useWorkspaceThemeStyle = (
 
     if (workspace.kind !== 'reference') {
       setPalette(null);
+      return;
+    }
+
+    const brandPalette = resolveWorkspaceBrandPalette(workspace);
+    if (brandPalette) {
+      setPalette(brandPalette);
       return;
     }
 
@@ -787,6 +836,12 @@ export const useWorkspaceBranding = (
 
     if (workspace.kind !== 'reference') {
       clearPalette();
+      return;
+    }
+
+    const brandPalette = resolveWorkspaceBrandPalette(workspace);
+    if (brandPalette) {
+      applyPalette(brandPalette);
       return;
     }
 

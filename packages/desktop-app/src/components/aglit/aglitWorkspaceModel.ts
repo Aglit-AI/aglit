@@ -20,6 +20,12 @@ export type AglitWebsiteBrandingFont = {
 export type AglitWebsiteBranding = {
   capturedAt?: string;
   sourcePageUrl?: string;
+  brandColors?: {
+    primary?: string;
+    secondary?: string;
+    accent?: string;
+    textOnPrimary?: string;
+  };
   background?: AglitWebsiteBrandingBackground;
   fonts?: AglitWebsiteBrandingFont[];
 };

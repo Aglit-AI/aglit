@@ -153,6 +153,12 @@ interface WebsiteBrandingFont {
 interface WebsiteBrandingConfig {
   capturedAt?: string;
   sourcePageUrl?: string;
+  brandColors?: {
+    primary?: string;
+    secondary?: string;
+    accent?: string;
+    textOnPrimary?: string;
+  };
   background?: WebsiteBrandingBackground;
   fonts?: WebsiteBrandingFont[];
 }
@@ -373,6 +379,23 @@ const normalizeWebsiteBranding = (value: unknown): WebsiteBrandingConfig | undef
 
   const capturedAt = toOptionalTrimmedString(record.capturedAt);
   const sourcePageUrl = toOptionalTrimmedString(record.sourcePageUrl);
+  const brandColorsRecord = toRecord(record.brandColors);
+  const brandColors = brandColorsRecord
+    ? {
+        ...(toOptionalTrimmedString(brandColorsRecord.primary)
+          ? { primary: toOptionalTrimmedString(brandColorsRecord.primary) }
+          : {}),
+        ...(toOptionalTrimmedString(brandColorsRecord.secondary)
+          ? { secondary: toOptionalTrimmedString(brandColorsRecord.secondary) }
+          : {}),
+        ...(toOptionalTrimmedString(brandColorsRecord.accent)
+          ? { accent: toOptionalTrimmedString(brandColorsRecord.accent) }
+          : {}),
+        ...(toOptionalTrimmedString(brandColorsRecord.textOnPrimary)
+          ? { textOnPrimary: toOptionalTrimmedString(brandColorsRecord.textOnPrimary) }
+          : {}),
+      }
+    : undefined;
   const backgroundRecord = toRecord(record.background);
   const backgroundPath = toOptionalTrimmedString(backgroundRecord?.path);
   const backgroundSourceUrl = toOptionalTrimmedString(backgroundRecord?.sourceUrl);
@@ -410,13 +433,15 @@ const normalizeWebsiteBranding = (value: unknown): WebsiteBrandingConfig | undef
         .filter((entry): entry is WebsiteBrandingFont => Boolean(entry))
     : [];
 
-  if (!capturedAt && !sourcePageUrl && !background && fonts.length === 0) {
+  const hasBrandColors = Boolean(brandColors && Object.keys(brandColors).length > 0);
+  if (!capturedAt && !sourcePageUrl && !hasBrandColors && !background && fonts.length === 0) {
     return undefined;
   }
 
   return {
     ...(capturedAt ? { capturedAt } : {}),
     ...(sourcePageUrl ? { sourcePageUrl } : {}),
+    ...(hasBrandColors ? { brandColors } : {}),
     ...(background ? { background } : {}),
     ...(fonts.length > 0 ? { fonts } : {}),
   };
@@ -2323,7 +2348,25 @@ function resolveReferenceAssetPath(
     return null;
   }
 
-  return resolveReferenceIconPath(reference, context, trimmedPath);
+  const normalizedAssetPath = trimmedPath.replace(/^assets[/\\]+/i, '');
+  const candidates = Array.from(
+    new Set(
+      [
+        trimmedPath,
+        normalizedAssetPath,
+        normalizedAssetPath ? path.join('assets', normalizedAssetPath) : '',
+      ].filter(candidate => candidate.trim().length > 0)
+    )
+  );
+
+  for (const candidate of candidates) {
+    const resolvedPath = resolveReferenceIconPath(reference, context, candidate);
+    if (resolvedPath) {
+      return resolvedPath;
+    }
+  }
+
+  return null;
 }
 
 function resolveRuntimeWidgetJsonPath(

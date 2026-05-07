@@ -13,10 +13,6 @@ export const AGLIT_LUCAS_AGENT: AgentConfig = {
   categories: ['Aglit', 'Engineering', 'Development'],
   toolIds: LUCAS_TOOL_IDS,
   baseAgentId: ROOT_AGENT_ID,
-  providerModelSettings: {
-    chatProvider: 'codex',
-    chatModel: 'gpt-5.4',
-  },
   providerSettings: {
     avatarModel: 'avatar-sample-c',
   },

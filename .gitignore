@@ -21,6 +21,7 @@ dist-dev-electron
 packages/desktop-app/shared/desktop-app-profiles.d.ts
 packages/desktop-app/shared/desktop-app-profiles.js
 packages/desktop-app/shared/desktop-app-profiles.js.map
+packages/desktop-app/public/remote-access/assets/company-assets/
 dist-test
 out
 *.log

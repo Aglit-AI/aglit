@@ -14,7 +14,6 @@ import {
   getDesktopLocalPackageResourceUrl,
   getDesktopDirectUrl,
   getPublicChatAuthSessionId,
-  getPublicRuntimeApiKey,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
 } from '@/config/api';
@@ -217,6 +216,26 @@ const normalizeWebsiteBranding = (value: unknown): AglitWebsiteBranding | undefi
   const record = value as Record<string, unknown>;
   const capturedAt = toTrimmedString(record.capturedAt);
   const sourcePageUrl = toTrimmedString(record.sourcePageUrl);
+  const brandColorsRecord =
+    record.brandColors && typeof record.brandColors === 'object'
+      ? (record.brandColors as Record<string, unknown>)
+      : null;
+  const brandColors = brandColorsRecord
+    ? {
+        ...(toTrimmedString(brandColorsRecord.primary)
+          ? { primary: toTrimmedString(brandColorsRecord.primary) }
+          : {}),
+        ...(toTrimmedString(brandColorsRecord.secondary)
+          ? { secondary: toTrimmedString(brandColorsRecord.secondary) }
+          : {}),
+        ...(toTrimmedString(brandColorsRecord.accent)
+          ? { accent: toTrimmedString(brandColorsRecord.accent) }
+          : {}),
+        ...(toTrimmedString(brandColorsRecord.textOnPrimary)
+          ? { textOnPrimary: toTrimmedString(brandColorsRecord.textOnPrimary) }
+          : {}),
+      }
+    : undefined;
   const backgroundRecord =
     record.background && typeof record.background === 'object'
       ? (record.background as Record<string, unknown>)
@@ -235,13 +254,15 @@ const normalizeWebsiteBranding = (value: unknown): AglitWebsiteBranding | undefi
         .filter((entry): entry is AglitWebsiteBrandingFont => Boolean(entry))
     : [];
 
-  if (!capturedAt && !sourcePageUrl && !background && fonts.length === 0) {
+  const hasBrandColors = Boolean(brandColors && Object.keys(brandColors).length > 0);
+  if (!capturedAt && !sourcePageUrl && !hasBrandColors && !background && fonts.length === 0) {
     return undefined;
   }
 
   return {
     ...(capturedAt ? { capturedAt } : {}),
     ...(sourcePageUrl ? { sourcePageUrl } : {}),
+    ...(hasBrandColors ? { brandColors } : {}),
     ...(background ? { background } : {}),
     ...(fonts.length > 0 ? { fonts } : {}),
   };
@@ -698,10 +719,6 @@ const getDirectRemoteFetchHeaders = (): Record<string, string> => {
     headers[REMOTE_AUTH_SESSION_HEADER] = remoteAuthSessionId;
   }
   if (isPublicRemoteRuntime(runtime)) {
-    const apiKey = getPublicRuntimeApiKey();
-    if (apiKey && !remoteAuthSessionId) {
-      headers['x-api-key'] = apiKey;
-    }
     return headers;
   }
   return headers;

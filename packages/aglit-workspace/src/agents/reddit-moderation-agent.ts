@@ -18,10 +18,6 @@ export const AGLIT_REDDIT_MODERATION_AGENT: AgentConfig = {
     terminalProfileId: AGLIT_PROFILE_IDS.sharedContainer,
     desktopAppProfileId: AGLIT_PROFILE_IDS.browserOnlyDesktop,
   },
-  providerModelSettings: {
-    chatProvider: 'gemini',
-    chatModel: 'default',
-  },
   providerSettings: {
     avatarModel: 'avatar-sample-a',
   },
