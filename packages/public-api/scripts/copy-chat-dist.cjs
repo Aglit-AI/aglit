@@ -19,7 +19,6 @@ const generatedWorkspacesPath = path.resolve(
   __dirname,
   '../src/worker/generated-enterprise-workspaces.json'
 );
-const APP_HOST_DEFAULT_VANITY_SUBDOMAIN = 'aglit';
 const enterpriseWorkspaceAssetsRoot = path.resolve(
   __dirname,
   '../../enterprise-workspace/dist/defaults/workspaces'
@@ -160,53 +159,6 @@ if (existsSync(startupBootstrapSrc)) {
 }
 
 const generatedWorkspaces = require(generatedWorkspacesPath);
-const appHostDefaultWorkspaceId =
-  (generatedWorkspaces.workspaces || []).find(
-    workspace =>
-      Array.isArray(workspace.vanitySubdomains) &&
-      workspace.vanitySubdomains.includes(APP_HOST_DEFAULT_VANITY_SUBDOMAIN)
-  )?.workspaceId ?? null;
-
-const injectAppHostWorkspaceRedirect = () => {
-  if (!appHostDefaultWorkspaceId) {
-    return;
-  }
-  for (const htmlEntry of HTML_ENTRY_CANDIDATES) {
-    const htmlPath = path.join(targetDir, htmlEntry);
-    if (!existsSync(htmlPath)) {
-      continue;
-    }
-    const originalHtml = readFileSync(htmlPath, 'utf8');
-    const redirectScript = `
-    <script>
-      (function() {
-        try {
-          var hostname = (window.location.hostname || '').trim().toLowerCase();
-          var pathname = window.location.pathname || '/';
-          if (hostname !== 'app.aglit.ai' || (pathname !== '/' && pathname !== '')) {
-            return;
-          }
-          var nextUrl = new URL('/remote-access/workspaces', window.location.origin);
-          nextUrl.searchParams.set('workspaceId', '${appHostDefaultWorkspaceId}');
-          nextUrl.searchParams.set('surface', 'chat');
-          nextUrl.searchParams.set('mode', 'chat');
-          window.location.replace(nextUrl.toString());
-        } catch {}
-      })();
-    </script>`;
-    let rewrittenHtml = originalHtml;
-    if (rewrittenHtml.includes('</head>')) {
-      rewrittenHtml = rewrittenHtml.replace('</head>', `${redirectScript}\n  </head>`);
-    } else {
-      rewrittenHtml = `${redirectScript}\n${rewrittenHtml}`;
-    }
-    if (rewrittenHtml !== originalHtml) {
-      writeFileSync(htmlPath, rewrittenHtml, 'utf8');
-    }
-  }
-};
-
-injectAppHostWorkspaceRedirect();
 rmSync(path.join(targetDir, 'company-assets'), { recursive: true, force: true });
 const staticCompanyAssetsDir = path.join(targetDir, 'assets', 'company-assets');
 rmSync(staticCompanyAssetsDir, { recursive: true, force: true });

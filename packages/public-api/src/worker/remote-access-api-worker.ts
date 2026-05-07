@@ -5584,23 +5584,24 @@ const serveStaticChatPage = async (
       window.__AGLIT_REMOTE_DEVICE_ID__ = ${safeJson(
         exposeScopedIds ? (remoteBootstrap?.selectedDeviceId ?? deviceId) : null
       )};
-      (function() {
-        try {
-          if (${safeJson(!exposeScopedIds)}) {
-            return;
-          }
-          var selectedDeviceId = ${safeJson(remoteBootstrap?.selectedDeviceId ?? null)};
-          var workspaceId = ${safeJson(workspaceId ?? null)};
-          if (!selectedDeviceId || !workspaceId) {
-            return;
-          }
-          var currentUrl = new URL(window.location.href);
-          currentUrl.searchParams.set('workspaceId', workspaceId);
-          currentUrl.searchParams.set('deviceId', selectedDeviceId);
-          window.__AGLIT_REMOTE_DEVICE_ID__ = selectedDeviceId;
-          window.history.replaceState({}, '', currentUrl.toString());
-        } catch (_error) {}
-      })();
+	      ${
+          exposeScopedIds
+            ? `(function() {
+	        try {
+	          var selectedDeviceId = ${safeJson(remoteBootstrap?.selectedDeviceId ?? null)};
+	          var workspaceId = ${safeJson(workspaceId ?? null)};
+	          if (!selectedDeviceId || !workspaceId) {
+	            return;
+	          }
+	          var currentUrl = new URL(window.location.href);
+	          currentUrl.searchParams.set('workspaceId', workspaceId);
+	          currentUrl.searchParams.set('deviceId', selectedDeviceId);
+	          window.__AGLIT_REMOTE_DEVICE_ID__ = selectedDeviceId;
+	          window.history.replaceState({}, '', currentUrl.toString());
+	        } catch (_error) {}
+	      })();`
+            : ''
+        }
       window.__AGLIT_ACCESS__ = Object.assign({}, window.__AGLIT_ACCESS__ || {}, ${safeJson(
         isScopedAccessRoute && workspaceId
           ? {
@@ -5799,7 +5800,7 @@ const serveStaticChatPage = async (
   } else {
     setAgentContextCookie(headers, agentId, hasDevOrigins(allowedOrigins));
   }
-  setDeviceContextCookie(headers, deviceId, hasDevOrigins(allowedOrigins));
+  setDeviceContextCookie(headers, exposeScopedIds ? deviceId : null, hasDevOrigins(allowedOrigins));
 
   return new Response(html, { status: 200, headers });
 };
