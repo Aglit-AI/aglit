@@ -235,7 +235,7 @@ if [[ -z "$HOST_RUNNER_SCRIPT_PATH" ]]; then
 fi
 
 PASSWORD="${AGLIT_MANAGED_WINDOWS_PASSWORD:-${IRIS_PASSWORD:-}}"
-SSH_ARGS=(-o StrictHostKeyChecking=no -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1)
+SSH_ARGS=(-o StrictHostKeyChecking=no -o ConnectTimeout=8 -o NumberOfPasswordPrompts=1 -o ServerAliveInterval=15 -o ServerAliveCountMax=6)
 SSH_HOSTNAME="${SSH_HOST#*@}"
 if ssh -G "$SSH_HOSTNAME" 2>/dev/null | grep -qi '^warnweakcrypto '; then
   SSH_ARGS+=(-o WarnWeakCrypto=no)

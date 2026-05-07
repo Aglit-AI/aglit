@@ -285,7 +285,11 @@ else
           mv \"\$incoming_file\" \"\$target_file\"
         "
     fi
-    tar -C "$source_runtime_root" -cf - dist-electron | \
+    runtime_delta_entries=(dist-electron)
+    if [[ -d "$source_runtime_root/dist" ]]; then
+      runtime_delta_entries+=(dist)
+    fi
+    tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | \
       ssh "$TAILSCALE_HOST" "
         set -e
         target_parent=$(printf '%q' "$host_payload_app/Contents/Resources/app.asar.unpacked")
@@ -295,6 +299,10 @@ else
         tar -xf - -C \"\$incoming_dir\"
         rm -rf \"\$target_parent/dist-electron\"
         mv \"\$incoming_dir/dist-electron\" \"\$target_parent/dist-electron\"
+        if [ -d \"\$incoming_dir/dist\" ]; then
+          rm -rf \"\$target_parent/dist\"
+          mv \"\$incoming_dir/dist\" \"\$target_parent/dist\"
+        fi
         rmdir \"\$incoming_dir\" || true
       "
     while IFS= read -r framework_lib; do
@@ -664,6 +672,23 @@ def reserve_tcp_port():
     sock.close()
     return port
 
+def resolve_host_runtime_root():
+    resources_root = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Resources',
+    )
+    for candidate in (
+        os.path.join(resources_root, 'app.asar.unpacked'),
+        os.path.join(resources_root, 'app'),
+    ):
+        if os.path.isdir(os.path.join(candidate, 'dist-electron')):
+            return candidate
+    raise RuntimeError(
+        'managed host payload is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app'
+    )
+
 def build_http_payload():
     os.makedirs(http_payload_dir, exist_ok=True)
     http_bundle_link = os.path.join(http_payload_dir, host_payload_name)
@@ -675,20 +700,18 @@ def build_http_payload():
     os.symlink(os.path.join(host_payload_root, host_payload_name), http_bundle_link)
     if os.path.exists(http_unpack_archive_path):
         os.remove(http_unpack_archive_path)
+    host_runtime_root = resolve_host_runtime_root()
+    runtime_entries = ['dist-electron']
+    if os.path.isdir(os.path.join(host_runtime_root, 'dist')):
+        runtime_entries.append('dist')
     run(
         [
             'tar',
             '-cf',
             http_unpack_archive_path,
             '-C',
-            os.path.join(
-                host_payload_root,
-                host_payload_name,
-                'Contents',
-                'Resources',
-                'app.asar.unpacked',
-            ),
-            'dist-electron',
+            host_runtime_root,
+            *runtime_entries,
         ],
         timeout=60 * 60,
     )
@@ -792,12 +815,16 @@ def ensure_vm_running(vm_name):
         f'Timed out waiting for Tart guest agent in "{vm_name}" to become ready: {last_error}'
     )
 
-def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None):
+def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
     return run(
         [tart, 'exec', vm_name, '/bin/sh', '-lc', shell_command],
         input_bytes=input_bytes,
         timeout=timeout,
+        check=check,
     )
+
+def guest_path_exists(vm_name, path):
+    return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
 
 def tart_python(vm_name, argv, script_bytes, *, timeout=None):
     return run(
@@ -852,8 +879,11 @@ def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
     target_asar = os.path.join(target_app, 'Contents', 'Resources', 'app.asar')
     temp_asar = f'{target_asar}.incoming-{deploy_id}'
     backup_asar = f'{target_asar}.bak-{deploy_id}'
-    target_unpacked_parent = os.path.join(
-        target_app, 'Contents', 'Resources', 'app.asar.unpacked'
+    plain_runtime_parent = os.path.join(target_app, 'Contents', 'Resources', 'app')
+    target_unpacked_parent = (
+        plain_runtime_parent
+        if delta_unpacked_runtime_only and guest_path_exists(vm_name, plain_runtime_parent)
+        else os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked')
     )
     target_unpacked_subtree = os.path.join(target_unpacked_parent, 'dist-electron')
     temp_unpack_root = f'{target_unpacked_parent}.incoming-{deploy_id}'
@@ -923,6 +953,10 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   mv "$temp_asar" "$target_asar"
 fi
 mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
+if [ -d "$temp_unpack_root/dist" ]; then
+  rm -rf "$target_unpacked_parent/dist"
+  mv "$temp_unpack_root/dist" "$target_unpacked_parent/dist"
+fi
 fetched=0
 mkdir -p "$temp_frameworks_dir"
 for host_ip in {host_candidates}; do
@@ -1489,6 +1523,23 @@ def reserve_tcp_port():
     sock.close()
     return port
 
+def resolve_host_runtime_root():
+    resources_root = os.path.join(
+        host_payload_root,
+        host_payload_name,
+        'Contents',
+        'Resources',
+    )
+    for candidate in (
+        os.path.join(resources_root, 'app.asar.unpacked'),
+        os.path.join(resources_root, 'app'),
+    ):
+        if os.path.isdir(os.path.join(candidate, 'dist-electron')):
+            return candidate
+    raise RuntimeError(
+        'managed host payload is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app'
+    )
+
 def build_http_payload():
     os.makedirs(http_payload_dir, exist_ok=True)
     http_bundle_link = os.path.join(http_payload_dir, host_payload_name)
@@ -1500,20 +1551,18 @@ def build_http_payload():
     os.symlink(os.path.join(host_payload_root, host_payload_name), http_bundle_link)
     if os.path.exists(http_unpack_archive_path):
         os.remove(http_unpack_archive_path)
+    host_runtime_root = resolve_host_runtime_root()
+    runtime_entries = ['dist-electron']
+    if os.path.isdir(os.path.join(host_runtime_root, 'dist')):
+        runtime_entries.append('dist')
     run(
         [
             'tar',
             '-cf',
             http_unpack_archive_path,
             '-C',
-            os.path.join(
-                host_payload_root,
-                host_payload_name,
-                'Contents',
-                'Resources',
-                'app.asar.unpacked',
-            ),
-            'dist-electron',
+            host_runtime_root,
+            *runtime_entries,
         ],
         timeout=60 * 60,
     )
@@ -1617,12 +1666,16 @@ def ensure_vm_running(vm_name):
         f'Timed out waiting for Tart guest agent in "{vm_name}" to become ready: {last_error}'
     )
 
-def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None):
+def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
     return run(
         [tart, 'exec', vm_name, '/bin/sh', '-lc', shell_command],
         input_bytes=input_bytes,
         timeout=timeout,
+        check=check,
     )
+
+def guest_path_exists(vm_name, path):
+    return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
 
 def tart_python(vm_name, argv, script_bytes, *, timeout=None):
     return run(
@@ -1677,8 +1730,11 @@ def patch_guest_asar_in_place(vm_name, http_port, deploy_id):
     target_asar = os.path.join(target_app, 'Contents', 'Resources', 'app.asar')
     temp_asar = f'{target_asar}.incoming-{deploy_id}'
     backup_asar = f'{target_asar}.bak-{deploy_id}'
-    target_unpacked_parent = os.path.join(
-        target_app, 'Contents', 'Resources', 'app.asar.unpacked'
+    plain_runtime_parent = os.path.join(target_app, 'Contents', 'Resources', 'app')
+    target_unpacked_parent = (
+        plain_runtime_parent
+        if delta_unpacked_runtime_only and guest_path_exists(vm_name, plain_runtime_parent)
+        else os.path.join(target_app, 'Contents', 'Resources', 'app.asar.unpacked')
     )
     target_unpacked_subtree = os.path.join(target_unpacked_parent, 'dist-electron')
     temp_unpack_root = f'{target_unpacked_parent}.incoming-{deploy_id}'
@@ -1748,6 +1804,10 @@ if [ {q('1' if delta_unpacked_runtime_only else '0')} != "1" ]; then
   mv "$temp_asar" "$target_asar"
 fi
 mv "$temp_unpack_root/dist-electron" "$target_unpacked_subtree"
+if [ -d "$temp_unpack_root/dist" ]; then
+  rm -rf "$target_unpacked_parent/dist"
+  mv "$temp_unpack_root/dist" "$target_unpacked_parent/dist"
+fi
 fetched=0
 mkdir -p "$temp_frameworks_dir"
 for host_ip in {host_candidates}; do

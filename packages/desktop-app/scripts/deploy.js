@@ -95,6 +95,13 @@ const MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH = path.join(
   'scripts',
   'sync-managed-device-registry-to-kv.mjs'
 );
+const MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH = path.join(
+  REPO_ROOT,
+  'packages',
+  'public-api',
+  'scripts',
+  'sync-model-company-allowlist-to-kv.mjs'
+);
 const REMOTE_MAC_DEPLOY_SCRIPT_PATH = path.join(
   REPO_ROOT,
   'scripts',
@@ -275,16 +282,25 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'scripts/sync/',
 ];
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
+  'packages/desktop-app/src/',
   'packages/desktop-app/api/',
   'packages/desktop-app/electron/',
+  'packages/desktop-app/index.html',
+  'packages/desktop-app/vite.config.',
   'packages/desktop-app/scripts/build-api.js',
   'packages/desktop-app/scripts/build-electron-main.js',
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
+  'packages/desktop-app/scripts/sync-public-company-assets.js',
+  'scripts/deploy/deploy-remote-mac-app.sh',
+  'scripts/deploy/deploy-remote-windows-app.sh',
   'packages/desktop-app/electron-bootstrap.js',
+  'packages/shared-ui/',
   'packages/default-workspace/',
+  'packages/aglit-workspace/',
+  'packages/enterprise-workspace/',
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
@@ -1640,6 +1656,25 @@ function getManagedRolloutChangedFiles({ previousCommitSha = null } = {}) {
   }
 
   return null;
+}
+
+function isManagedFastRelevantFile(filePath) {
+  const normalized = normalizeOptionalString(filePath);
+  if (!normalized) {
+    return false;
+  }
+  return (
+    MANAGED_FAST_PATH_BLOCKED_PREFIXES.some(prefix => normalized.startsWith(prefix)) ||
+    MANAGED_FAST_PATH_ALLOWED_PREFIXES.some(prefix => normalized.startsWith(prefix))
+  );
+}
+
+function filterManagedFastRelevantChangedFiles(changedFiles) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
+    return changedFiles;
+  }
+  const filtered = changedFiles.filter(isManagedFastRelevantFile);
+  return filtered.length > 0 ? filtered : null;
 }
 
 function buildNxRunCommand({ project, target }) {
@@ -3369,18 +3404,23 @@ function tryReuseManagedMacBundle({ forceRebuild = false, allowDirtyWorkingTree 
   }
 
   const metadata = readManagedMacBundleMetadata(releaseDir);
-  if (!metadata) {
+  if (!metadata && !allowDirtyWorkingTree) {
     return null;
   }
 
   const currentCommitSha = getCurrentCommitSha();
-  const metadataCommitSha = normalizeOptionalString(metadata.commitSha);
-  const metadataAppPath = normalizeOptionalString(metadata.appPath);
-  if (!metadataCommitSha || metadataCommitSha !== currentCommitSha) {
+  const metadataCommitSha = normalizeOptionalString(metadata?.commitSha);
+  const metadataAppPath = normalizeOptionalString(metadata?.appPath);
+  if ((!metadataCommitSha || metadataCommitSha !== currentCommitSha) && !allowDirtyWorkingTree) {
     return null;
   }
   if (metadataAppPath && path.resolve(metadataAppPath) !== path.resolve(appPath)) {
     return null;
+  }
+  if (!metadataCommitSha || metadataCommitSha !== currentCommitSha) {
+    log(
+      'Reusing existing managed mac bundle for fast patch despite stale/missing metadata; current build outputs will be patched into it.'
+    );
   }
 
   if (!allowDirtyWorkingTree && hasTrackedWorkingTreeChanges()) {
@@ -3391,7 +3431,7 @@ function tryReuseManagedMacBundle({ forceRebuild = false, allowDirtyWorkingTree 
   return {
     releaseDir,
     appPath,
-    metadata,
+    metadata: metadata ?? {},
   };
 }
 
@@ -3447,14 +3487,8 @@ function buildManagedFastPathArtifacts({
   const useUnpackedRuntimeOnly =
     preferUnpackedRuntimeOnly && isManagedUnpackedRuntimeOnlyEligible(changedFiles);
 
-  if (useUnpackedRuntimeOnly) {
-    log('Skipping clean:dist for managed unpacked-runtime-only fast path.');
-  } else {
-    run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
-  }
-  if (useUnpackedRuntimeOnly) {
-    log('Skipping managed workspace package builds for managed unpacked-runtime-only fast path.');
-  } else if (!shouldRunManagedWorkspacePackageBuilds(changedFiles)) {
+  run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
+  if (!shouldRunManagedWorkspacePackageBuilds(changedFiles)) {
     log(
       'Skipping managed workspace package builds for managed fast path; no workspace package changes.'
     );
@@ -3473,9 +3507,7 @@ function buildManagedFastPathArtifacts({
   } else {
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
-  if (useUnpackedRuntimeOnly) {
-    log('Skipping build-ui for managed unpacked-runtime-only fast path.');
-  } else if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
+  if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
     run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping build-ui for managed fast path; no relevant tracked changes.');
@@ -3513,22 +3545,9 @@ function buildManagedFastPathArtifacts({
 
 function isManagedUnpackedRuntimeOnlyEligible(changedFiles) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
-    return false;
+    return true;
   }
-  const packagedRuntimePrefixes = [
-    'packages/desktop-app/api/',
-    'packages/desktop-app/electron/',
-    'packages/desktop-app/src/',
-    'packages/desktop-app/index.html',
-    'packages/desktop-app/vite.config.',
-    'packages/public-api-client/',
-    'packages/crypto/',
-    'packages/types/',
-  ];
-  return !changedFiles.some(filePath => {
-    const normalized = normalizeOptionalString(filePath);
-    return packagedRuntimePrefixes.some(prefix => normalized.startsWith(prefix));
-  });
+  return isManagedFastPathEligible(changedFiles);
 }
 
 function shouldRunManagedWorkspacePackageBuilds(changedFiles) {
@@ -4360,10 +4379,16 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
   if (Array.isArray(extraArgs) && extraArgs.length > 0) {
     parts.push(...extraArgs.map(quote));
   }
+  const usesUnpackedRuntimeDelta =
+    Array.isArray(extraArgs) && extraArgs.includes('--unpacked-runtime-only');
+  const canPatchAsar =
+    host.platform === 'mac' &&
+    fs.existsSync(path.join(sourceApp, 'Contents', 'Resources', 'app.asar'));
   if (
     mode === 'fast-patch' &&
     host.platform === 'mac' &&
-    !parts.includes(quote('--delta-js-only'))
+    !parts.includes(quote('--delta-js-only')) &&
+    (usesUnpackedRuntimeDelta || canPatchAsar)
   ) {
     parts.push('--delta-js-only');
   }
@@ -4425,6 +4450,27 @@ function syncManagedDeviceRegistryToKv({ isDryRun = false } = {}) {
     .map(quote)
     .join(' ');
   log(`Syncing managed device registry to KV${isDryRun ? ' (dry run)' : ''}...`);
+  run(command, { stdio: 'inherit', cwd: REPO_ROOT });
+}
+
+function syncModelCompanyAllowlistToKv({ isDryRun = false } = {}) {
+  if (!fs.existsSync(MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH)) {
+    throw new Error(
+      `Model company allowlist sync script not found: ${MODEL_COMPANY_ALLOWLIST_SYNC_SCRIPT_PATH}`
+    );
+  }
+  const command = [
+    'pnpm',
+    '--filter',
+    '@aglit-ai/public-api',
+    'exec',
+    'node',
+    'scripts/sync-model-company-allowlist-to-kv.mjs',
+    ...(isDryRun ? ['--dry-run'] : []),
+  ]
+    .map(quote)
+    .join(' ');
+  log(`Syncing model proxy allowlist to KV${isDryRun ? ' (dry run)' : ''}...`);
   run(command, { stdio: 'inherit', cwd: REPO_ROOT });
 }
 
@@ -5498,6 +5544,7 @@ async function main() {
       managedBundleMetadata = readManagedMacBundleMetadata(getReleaseDir());
       precomputedReusableManagedBundle = tryReuseManagedMacBundle({
         forceRebuild: forceRebuildManaged,
+        allowDirtyWorkingTree: true,
       });
     }
     let managedRolloutChangedFiles = managedRollout
@@ -5505,6 +5552,24 @@ async function main() {
           previousCommitSha: managedBundleMetadata?.commitSha,
         })
       : null;
+    if (managedRollout) {
+      const originalChangedCount = Array.isArray(managedRolloutChangedFiles)
+        ? managedRolloutChangedFiles.length
+        : 0;
+      managedRolloutChangedFiles = filterManagedFastRelevantChangedFiles(
+        managedRolloutChangedFiles
+      );
+      const managedRelevantCount = Array.isArray(managedRolloutChangedFiles)
+        ? managedRolloutChangedFiles.length
+        : 0;
+      if (originalChangedCount > managedRelevantCount) {
+        log(
+          `Ignoring ${
+            originalChangedCount - managedRelevantCount
+          } dirty file(s) unrelated to managed desktop rollout.`
+        );
+      }
+    }
     if (managedRollout && managedUnpackedRuntimeOnly) {
       managedRolloutChangedFiles = filterManagedRuntimeOnlyChangedFiles(managedRolloutChangedFiles);
     }
@@ -5543,7 +5608,8 @@ async function main() {
 
       const useManagedFastPath =
         isManagedFastPathEligible(managedRolloutChangedFiles) ||
-        (managedUnpackedRuntimeOnly && rolloutHosts.some(host => host.platform === 'win'));
+        (managedUnpackedRuntimeOnly &&
+          rolloutHosts.every(host => host.platform === 'mac' || host.platform === 'win'));
 
       if (isDryRun) {
         if (useManagedFastPath) {
@@ -5553,6 +5619,7 @@ async function main() {
         }
         log(`Would deploy the managed bundle to ${rolloutHosts.length} managed host(s)`);
         log('Would sync managed device registry to KV');
+        log('Would sync model proxy allowlist to KV');
         success('Dry run completed - no changes made');
         return;
       }
@@ -5578,6 +5645,7 @@ async function main() {
           precomputedReusableManagedBundle ??
           tryReuseManagedMacBundle({
             forceRebuild: forceRebuildManaged,
+            allowDirtyWorkingTree: true,
           });
         if (
           reusedBundle &&
@@ -5628,8 +5696,10 @@ async function main() {
       });
       if (managedUnpackedRuntimeOnly && skipChecks) {
         log('Skipping managed device registry KV sync for managed fast runtime-only deploy.');
+        syncModelCompanyAllowlistToKv({ isDryRun: false });
       } else {
         syncManagedDeviceRegistryToKv({ isDryRun: false });
+        syncModelCompanyAllowlistToKv({ isDryRun: false });
       }
       const totalElapsedMs = rolloutResults.reduce(
         (sum, result) => sum + (result.elapsedMs || 0),

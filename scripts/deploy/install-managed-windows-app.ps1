@@ -26,6 +26,54 @@ function New-GuestCredential {
   )
 }
 
+function Invoke-GuestCommandWithRetry {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential,
+    [scriptblock]$ScriptBlock,
+    [object[]]$ArgumentList = @(),
+    [int]$MaxAttempts = 5
+  )
+
+  $lastError = $null
+  for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    try {
+      return Invoke-Command -VMName $VmName -Credential $Credential -ScriptBlock $ScriptBlock -ArgumentList $ArgumentList -ErrorAction Stop
+    } catch {
+      $lastError = $_
+      if ($attempt -ge $MaxAttempts) {
+        break
+      }
+      Start-Sleep -Seconds ([Math]::Min(8, $attempt * 2))
+    }
+  }
+
+  throw $lastError
+}
+
+function New-GuestPSSessionWithRetry {
+  param(
+    [string]$VmName,
+    [System.Management.Automation.PSCredential]$Credential,
+    [int]$MaxAttempts = 5
+  )
+
+  $lastError = $null
+  for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    try {
+      return New-PSSession -VMName $VmName -Credential $Credential -ErrorAction Stop
+    } catch {
+      $lastError = $_
+      if ($attempt -ge $MaxAttempts) {
+        break
+      }
+      Start-Sleep -Seconds ([Math]::Min(8, $attempt * 2))
+    }
+  }
+
+  throw $lastError
+}
+
 function Copy-AppArtifactToGuest {
   param(
     [string]$VmName,
@@ -34,16 +82,9 @@ function Copy-AppArtifactToGuest {
     [string]$GuestTempPath
   )
 
-  try {
-    Copy-VMFile -Name $VmName -SourcePath $HostSource -DestinationPath $GuestTempPath -CreateFullPath -FileSource Host -Force
-    return 'hyper-v-copy-vmfile'
-  } catch {
-    Write-Warning "Copy-VMFile failed ($($_.Exception.Message)). Falling back to PowerShell Direct file copy."
-  }
-
   $session = $null
   try {
-    $session = New-PSSession -VMName $VmName -Credential $Credential
+    $session = New-GuestPSSessionWithRetry -VmName $VmName -Credential $Credential
     $guestTempDir = Split-Path -Parent $GuestTempPath
     Invoke-Command -Session $session -ArgumentList $guestTempDir -ScriptBlock {
       param($TempDir)
@@ -82,7 +123,7 @@ if (-not $guestService.Enabled) {
 
 $cred = New-GuestCredential -User $GuestUser -Password $GuestPassword
 
-$guestStateJson = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
+$guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $usersRoot = 'C:\Users'
   $credentialProfileRoot = Join-Path $usersRoot $using:GuestUser
   if (-not (Test-Path -LiteralPath $credentialProfileRoot)) {
@@ -185,7 +226,7 @@ if ([string]::IsNullOrWhiteSpace($guestTemp) -or [string]::IsNullOrWhiteSpace($g
 
 $copyMethod = Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $HostSource -GuestTempPath $guestTemp
 
-$result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
+$result = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   param($payloadJson)
 
   $payload = $payloadJson | ConvertFrom-Json
@@ -300,7 +341,7 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
     }
 
     & icacls.exe $Path /inheritance:e | Out-Null
-    & icacls.exe $Path /grant "${UserName}:(OI)(CI)RX" /T /C | Out-Null
+    & icacls.exe $Path /grant "${UserName}:(OI)(CI)RX" /C | Out-Null
     if ($LASTEXITCODE -ne 0) {
       throw "Failed to grant runtime app access to $UserName for $Path"
     }
@@ -638,25 +679,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   $managedRemoteAccessUpdate = $null
   $remoteUserAccessStatus = $null
   if (-not [string]::IsNullOrWhiteSpace($managedDeviceId) -or -not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
-    $managedSettingsBody = @{
-      enableAnywhereAccess = $true
-      isDemoComputer = $true
-      demoModeEnabled = $true
-    }
-    if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
-      $managedSettingsBody.remoteAccessDeviceId = $managedDeviceId
-    }
-    if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
-      $managedSettingsBody.remoteAccessDeviceName = $managedDeviceName
-    }
-    try {
-      $managedRemoteAccessUpdate = Invoke-WebRequest -UseBasicParsing -Method PUT -Uri 'http://127.0.0.1:49117/system/user-settings' -ContentType 'application/json' -Body ($managedSettingsBody | ConvertTo-Json -Depth 6 -Compress) |
-        Select-Object -ExpandProperty Content
-      Start-Sleep -Seconds 8
-      $remoteUserAccessStatus = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -TimeoutSec 5 |
-        Select-Object -ExpandProperty Content
-    } catch {
-      $managedRemoteAccessUpdate = "ERROR: $($_.Exception.Message)"
+    if ($health) {
+      $managedSettingsBody = @{
+        enableAnywhereAccess = $true
+        isDemoComputer = $true
+        demoModeEnabled = $true
+      }
+      if (-not [string]::IsNullOrWhiteSpace($managedDeviceId)) {
+        $managedSettingsBody.remoteAccessDeviceId = $managedDeviceId
+      }
+      if (-not [string]::IsNullOrWhiteSpace($managedDeviceName)) {
+        $managedSettingsBody.remoteAccessDeviceName = $managedDeviceName
+      }
+      try {
+        $managedRemoteAccessUpdate = Invoke-WebRequest -UseBasicParsing -Method PUT -Uri 'http://127.0.0.1:49117/system/user-settings' -ContentType 'application/json' -Body ($managedSettingsBody | ConvertTo-Json -Depth 6 -Compress) -TimeoutSec 5 |
+          Select-Object -ExpandProperty Content
+        Start-Sleep -Seconds 8
+        $remoteUserAccessStatus = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -TimeoutSec 5 |
+          Select-Object -ExpandProperty Content
+      } catch {
+        $managedRemoteAccessUpdate = "ERROR: $($_.Exception.Message)"
+      }
+    } else {
+      $managedRemoteAccessUpdate = 'SKIPPED: app health endpoint did not become ready'
     }
   }
 
