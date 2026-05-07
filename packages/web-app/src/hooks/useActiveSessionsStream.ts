@@ -10,7 +10,6 @@ import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from '../utils/requestSigning';
 import { decryptPayload, isEncryptedEnvelope } from '../utils/requestEncryption';
 import { getRemoteSessionId, getRemoteSessionToken } from '../utils/remoteSessionApi';
-import { getWebSpoofToken } from '../lib/spoofing';
 
 export interface ActiveSession {
   streamId: string;
@@ -106,7 +105,6 @@ export function useActiveSessionsStream(
       const url = `${baseUrl}${pathWithQuery}`;
       const remoteSessionId = getRemoteSessionId();
       const remoteSessionToken = getRemoteSessionToken();
-      const spoofToken = getWebSpoofToken();
       if (!remoteSessionId || !remoteSessionToken) {
         isConnectingRef.current = false;
         setSessions(new Map());
@@ -118,10 +116,6 @@ export function useActiveSessionsStream(
       };
       if (remoteSessionToken) {
         headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-      }
-      if (spoofToken) {
-        headers.Authorization = `Bearer ${spoofToken}`;
-        headers['X-Aglit-Authorization'] = `Bearer ${spoofToken}`;
       }
       if (remoteSessionId) {
         const signingHeaders = await getSigningHeaders({});

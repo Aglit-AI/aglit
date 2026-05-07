@@ -2,9 +2,8 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react
 import { Link, useNavigate } from 'react-router-dom';
 
 import {
-  createPublicApiClient,
   type PublicApiCreateUserWithOAuthResponse,
-  type PublicApiSpoofTokenResponse,
+  type PublicApiRouteOutput,
 } from '@aglit-ai/public-api-client';
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
@@ -33,17 +32,7 @@ import {
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import { type TranslationKey, useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
-import {
-  type WebSpoofState,
-  getInternalAdminEmail,
-  getStoredWebSpoofState,
-  getWebSpoofToken,
-  isAglitEmployeeEmail,
-  normalizeSpoofEmail,
-  setStoredWebSpoofState,
-} from '../lib/spoofing';
 import { trackEvent } from '../utils/analytics';
-import { findReleaseAsset, getDesktopReleaseTargetFor } from '../utils/desktopRelease';
 import {
   extractPostLoginRedirectFromSearch,
   hasOAuthCallbackParams,
@@ -64,21 +53,11 @@ const isWorkspaceVanityHost = (): boolean => {
   const hostname = (window.location.hostname || '').trim().toLowerCase();
   return hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai';
 };
-const LOCAL_SUBDOMAIN_PROXY_PORT = `${
-  (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
-    ?.VITE_SUBDOMAIN_PROXY_PORT ?? '8788'
-}`.trim();
 const HERO_BENEFIT_KEYS = [
   'webApp.marketing.heroBenefits.explicitApprovals',
   'webApp.marketing.heroBenefits.scopedAccess',
   'webApp.marketing.heroBenefits.dataControl',
 ] as const;
-const HERO_PROOF_POINT_KEYS = HERO_BENEFIT_KEYS;
-const LOCAL_SPOOF_VANITY_LABELS: Record<string, string> = {
-  'anthropic.ai': 'anthropic',
-  'anthropic.com': 'anthropic',
-  'meridian.ai': 'meridianai',
-};
 const VANITY_HOST_DISPLAY_NAMES: Record<string, string> = {
   a16z: 'a16z',
   aglit: 'Aglit',
@@ -168,10 +147,6 @@ type CompanyMembershipRow = {
   organizationId?: string;
   teamId?: string;
 };
-type ScopedDeviceRecord = {
-  deviceId?: string;
-  enabled?: boolean;
-};
 type EffectiveAglitsPayload = {
   effectiveReferences?: Array<{
     id?: string;
@@ -185,22 +160,8 @@ type EffectiveAglitsPayload = {
 };
 
 type WorkspaceRoutingTargetPayload = {
-  targetType: 'physical_device';
-  deviceId?: string | null;
-  backingType?: 'host_machine' | 'persistent_vm' | null;
-  scopeType?: 'company' | 'organization' | 'team' | null;
-  scopeId?: string | null;
-  workspaceId?: string | null;
-  hostId?: string | null;
-  vmExternalId?: string | null;
-  state?: string | null;
-  connectionInfo?: {
-    protocol?: string | null;
-    url?: string | null;
-    token?: string | null;
-    expiresAt?: string | null;
-    agentApiBaseUrl?: string | null;
-  } | null;
+  deviceId?: string;
+  [key: string]: unknown;
 };
 
 type RemoteWorkspaceReferencesPayload = {
@@ -226,34 +187,7 @@ type SessionTransferPayload = {
   accessToken?: string | null;
   refreshToken?: string | null;
   accessTokenExpiresAt?: string | null;
-  spoofToken?: string | null;
-  spoofTargetEmail?: string | null;
-  spoofActorEmail?: string | null;
 };
-
-const isPersistentVmBackedDeviceTarget = (
-  target: WorkspaceRoutingTargetPayload | null | undefined
-): target is WorkspaceRoutingTargetPayload =>
-  target?.targetType === 'physical_device' && target?.backingType === 'persistent_vm';
-
-const ensurePersistentWorkspaceRoute = async (
-  companyId: string,
-  workspaceId?: string | null
-): Promise<{
-  workspace?: { workspaceId?: string; state?: string };
-  routingTarget?: WorkspaceRoutingTargetPayload;
-}> =>
-  (await webPublicApiClient.invoke(
-    '/users/me/workspaces/persistent-device/ensure' as never,
-    {
-      scopeType: 'company',
-      scopeId: companyId,
-      ...(workspaceId?.trim() ? { workspaceId: workspaceId.trim() } : {}),
-    } as never
-  )) as {
-    workspace?: { workspaceId?: string; state?: string };
-    routingTarget?: WorkspaceRoutingTargetPayload;
-  };
 
 const readStoredPostLoginRedirect = (): string | null => {
   if (typeof window === 'undefined') {
@@ -286,8 +220,11 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
 };
 
 const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
-  const normalized = normalizeSpoofEmail(value);
-  if (!normalized) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized.includes('@')) {
     return '';
   }
   const atIndex = normalized.lastIndexOf('@');
@@ -300,43 +237,7 @@ const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
     .toLowerCase();
 };
 
-const buildLocalVanityOriginForSpoofState = (
-  spoofState: WebSpoofState | null | undefined
-): string | null => {
-  const companyId = inferCompanyIdFromEmail(spoofState?.targetEmail);
-  if (!companyId) {
-    return null;
-  }
-  const mappedVanityLabel = LOCAL_SPOOF_VANITY_LABELS[companyId];
-  if (mappedVanityLabel) {
-    return `http://${mappedVanityLabel}.localhost:${LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
-  }
-  const companyParts = companyId
-    .split('.')
-    .map(part => part.trim().toLowerCase())
-    .filter(Boolean);
-  const vanityLabel = (companyParts.at(-1) === 'com' ? companyParts.slice(0, -1) : companyParts)
-    .join('')
-    .replace(/[^a-z0-9]/gi, '')
-    .toLowerCase();
-  if (!vanityLabel) {
-    return null;
-  }
-  return `http://${vanityLabel}.localhost:${LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
-};
-
-const getPreferredDemoOrigin = (
-  demoDeviceId: string,
-  spoofState: WebSpoofState | null | undefined
-): string => {
-  if (typeof window !== 'undefined' && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-    const vanityOrigin = buildLocalVanityOriginForSpoofState(spoofState);
-    if (vanityOrigin) {
-      return vanityOrigin;
-    }
-  }
-  return getDemoOrigin(demoDeviceId);
-};
+const getPreferredDemoOrigin = (demoDeviceId: string): string => getDemoOrigin(demoDeviceId);
 
 const BACKGROUND_SPARKLES = [
   { left: '8%', top: '12%', size: 2.2, opacity: 0.78, delay: '0s', duration: '6.2s' },
@@ -390,7 +291,7 @@ const getDemoOrigin = (demoAccountHash: string): string => {
   if (typeof window !== 'undefined' && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
     const protocol = window.location.protocol || 'http:';
     const host = demoAccountHash ? `${demoAccountHash}.localhost` : 'localhost';
-    return `${protocol}//${host}:${LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
+    return `${protocol}//${host}:8788`;
   }
 
   if (demoAccountHash) {
@@ -425,8 +326,7 @@ const selectPreferredWorkspaceReference = (
 
 const loadRemoteWorkspaceReferences = async (
   deviceId: string,
-  companyId?: string | null,
-  spoofState?: WebSpoofState | null
+  companyId?: string | null
 ): Promise<EffectiveAglitsPayload['effectiveReferences']> => {
   if (typeof window === 'undefined') {
     return [];
@@ -439,7 +339,7 @@ const loadRemoteWorkspaceReferences = async (
 
   const url = new URL(
     '/remote-access/api/system/package-resources/references',
-    getPreferredDemoOrigin(normalizedDeviceId, spoofState)
+    getPreferredDemoOrigin(normalizedDeviceId)
   );
   if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
     url.searchParams.set('deviceId', normalizedDeviceId);
@@ -450,14 +350,9 @@ const loadRemoteWorkspaceReferences = async (
     url.searchParams.set('companyId', normalizedCompanyId);
   }
 
-  const spoofToken = getWebSpoofToken();
   const headers: HeadersInit = {
     Accept: 'application/json',
   };
-  if (spoofToken) {
-    headers.Authorization = `Bearer ${spoofToken}`;
-    headers['X-Aglit-Authorization'] = `Bearer ${spoofToken}`;
-  }
 
   const response = await fetch(url.toString(), {
     method: 'GET',
@@ -470,46 +365,6 @@ const loadRemoteWorkspaceReferences = async (
 
   const payload = (await response.json()) as RemoteWorkspaceReferencesPayload;
   return Array.isArray(payload.references) ? payload.references : [];
-};
-
-const resolvePreferredScopedDeviceId = async (
-  preferredRole: CompanyMembershipRow | null
-): Promise<string> => {
-  if (!preferredRole) {
-    return '';
-  }
-
-  const scopeId =
-    preferredRole.teamId?.trim() ||
-    preferredRole.organizationId?.trim() ||
-    preferredRole.companyId?.trim() ||
-    '';
-  if (!scopeId) {
-    return '';
-  }
-
-  const payload = (await webPublicApiClient.invoke('/users/me/devices/scoped/scope', {
-    scopeType:
-      preferredRole.scopeType === 'company' ||
-      preferredRole.scopeType === 'organization' ||
-      preferredRole.scopeType === 'team'
-        ? preferredRole.scopeType
-        : preferredRole.teamId?.trim()
-          ? 'team'
-          : preferredRole.organizationId?.trim()
-            ? 'organization'
-            : 'company',
-    ...(preferredRole.companyId?.trim() ? { companyId: preferredRole.companyId.trim() } : {}),
-    ...(preferredRole.organizationId?.trim()
-      ? { organizationId: preferredRole.organizationId.trim() }
-      : {}),
-    ...(preferredRole.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
-    scopeId,
-  })) as { devices?: ScopedDeviceRecord[] };
-
-  const devices = Array.isArray(payload.devices) ? payload.devices : [];
-  const preferredDevice = devices.find(device => device.enabled !== false);
-  return typeof preferredDevice?.deviceId === 'string' ? preferredDevice.deviceId.trim() : '';
 };
 
 const writeCurrentOriginSessionCookies = (payload: {
@@ -535,15 +390,9 @@ const writeCurrentOriginSessionCookies = (payload: {
 const syncSessionToRemoteOrigin = async (
   targetOrigin: string,
   payload: SessionTransferPayload,
-  options?: { deviceId?: string | null; spoofState?: WebSpoofState | null }
+  options?: { deviceId?: string | null }
 ): Promise<void> => {
-  const effectiveOrigin =
-    options?.spoofState &&
-    LOCAL_DEV_HOSTNAMES.has(new URL(targetOrigin).hostname) &&
-    !options?.deviceId?.trim()
-      ? (buildLocalVanityOriginForSpoofState(options.spoofState) ?? targetOrigin)
-      : targetOrigin;
-  const syncUrl = new URL(USER_SESSION_SYNC_PATH, effectiveOrigin);
+  const syncUrl = new URL(USER_SESSION_SYNC_PATH, targetOrigin);
   const deviceId = options?.deviceId?.trim();
   if (
     deviceId &&
@@ -557,12 +406,7 @@ const syncSessionToRemoteOrigin = async (
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify({
-      ...payload,
-      spoofToken: options?.spoofState?.spoofToken ?? null,
-      spoofTargetEmail: options?.spoofState?.targetEmail ?? null,
-      spoofActorEmail: options?.spoofState?.actorEmail ?? null,
-    }),
+    body: JSON.stringify(payload),
   });
 };
 
@@ -570,28 +414,13 @@ const submitSessionSyncRedirectForm = (
   targetOrigin: string,
   payload: SessionTransferPayload,
   redirectTo: string,
-  options?: { deviceId?: string | null; spoofState?: WebSpoofState | null }
+  options?: { deviceId?: string | null }
 ): void => {
   if (typeof document === 'undefined') {
     return;
   }
 
-  const effectiveOrigin =
-    options?.spoofState &&
-    LOCAL_DEV_HOSTNAMES.has(new URL(targetOrigin).hostname) &&
-    !options?.deviceId?.trim()
-      ? (buildLocalVanityOriginForSpoofState(options.spoofState) ?? targetOrigin)
-      : targetOrigin;
-  const syncUrl = new URL(USER_SESSION_SYNC_PATH, effectiveOrigin);
-  const parsedRedirectTo = new URL(redirectTo);
-  const effectiveRedirectTo =
-    effectiveOrigin !== targetOrigin &&
-    LOCAL_DEV_HOSTNAMES.has(parsedRedirectTo.hostname) &&
-    !options?.deviceId?.trim()
-      ? parsedRedirectTo.pathname === '/workspaces'
-        ? new URL('/', effectiveOrigin).toString()
-        : new URL(parsedRedirectTo.pathname + parsedRedirectTo.search, effectiveOrigin).toString()
-      : redirectTo;
+  const syncUrl = new URL(USER_SESSION_SYNC_PATH, targetOrigin);
   const deviceId = options?.deviceId?.trim();
   if (
     deviceId &&
@@ -622,10 +451,7 @@ const submitSessionSyncRedirectForm = (
   appendField('accessToken', payload.accessToken ?? null);
   appendField('refreshToken', payload.refreshToken ?? null);
   appendField('accessTokenExpiresAt', payload.accessTokenExpiresAt ?? null);
-  appendField('spoofToken', options?.spoofState?.spoofToken ?? null);
-  appendField('spoofTargetEmail', options?.spoofState?.targetEmail ?? null);
-  appendField('spoofActorEmail', options?.spoofState?.actorEmail ?? null);
-  appendField('redirectTo', effectiveRedirectTo);
+  appendField('redirectTo', redirectTo);
 
   document.body.appendChild(form);
   form.submit();
@@ -728,7 +554,22 @@ type DesktopDownloadKey = 'mac' | 'win';
 type DesktopDownloadLink = {
   key: DesktopDownloadKey;
   label: string;
-  href: string;
+  href?: string;
+};
+
+type DesktopReleaseMetadataResponse = PublicApiRouteOutput<'/users/me/desktop/releases/:platform'>;
+
+const resolveDesktopDownloadHref = (downloadUrl: string): string => {
+  const normalized = downloadUrl.trim();
+  if (!normalized) {
+    return normalized;
+  }
+
+  try {
+    return new URL(normalized).toString();
+  } catch {
+    return new URL(normalized, API_BASE_URL).toString();
+  }
 };
 
 const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
@@ -874,23 +715,12 @@ function MarketingHomePage() {
   const [tryDemoEligibilityState, setTryDemoEligibilityState] =
     useState<TryDemoEligibilityState>('idle');
   const [oauthAppRedirectUrl, setOauthAppRedirectUrl] = useState<string | null>(null);
-  const [desktopDownloadLinks, setDesktopDownloadLinks] = useState<DesktopDownloadLink[]>(() => {
-    const macTarget = getDesktopReleaseTargetFor('mac');
-    const winTarget = getDesktopReleaseTargetFor('win');
-    return [
-      { key: 'mac', label: t('webApp.marketing.hero.downloadMac'), href: macTarget.releasePageUrl },
-      {
-        key: 'win',
-        label: t('webApp.marketing.hero.downloadWindows'),
-        href: winTarget.releasePageUrl,
-      },
-    ];
-  });
-  const [spoofInputEmail, setSpoofInputEmail] = useState('');
-  const [spoofTargetEmail, setSpoofTargetEmail] = useState<string | null>(null);
-  const [spoofActorEmail, setSpoofActorEmail] = useState<string | null>(null);
-  const [spoofBusy, setSpoofBusy] = useState(false);
-  const [spoofError, setSpoofError] = useState<string | null>(null);
+  const [desktopDownloadLinks, setDesktopDownloadLinks] = useState<DesktopDownloadLink[] | null>(
+    null
+  );
+  const [desktopDownloadPendingKey, setDesktopDownloadPendingKey] =
+    useState<DesktopDownloadKey | null>(null);
+  const [, setDesktopDownloadError] = useState<string | null>(null);
   const vanityWorkspaceBootstrap = useMemo(() => resolveVanityWorkspaceBootstrap(), []);
   const vanityWorkspaceDisplayName = useMemo(() => resolveVanityWorkspaceDisplayName(), []);
   const vanityWorkspaceLogoUrl = useMemo(() => {
@@ -948,39 +778,19 @@ function MarketingHomePage() {
     }
     return 'allen@aglit.ai';
   }, [vanityWorkspaceEmailDomainHint]);
-  const actorPublicApiClient = useMemo(
-    () =>
-      createPublicApiClient({
-        baseUrl: API_BASE_URL,
-        credentials: 'include',
-      }),
-    []
+  const desktopDownloadTargets = useMemo(
+    () => [
+      {
+        key: 'mac' as const,
+        label: t('webApp.marketing.hero.downloadMac'),
+      },
+      {
+        key: 'win' as const,
+        label: t('webApp.marketing.hero.downloadWindows'),
+      },
+    ],
+    [t]
   );
-  const isAglitEmployee =
-    isAglitEmployeeEmail(user?.email) || isAglitEmployeeEmail(spoofActorEmail);
-
-  useEffect(() => {
-    const stored = getStoredWebSpoofState();
-    setSpoofTargetEmail(stored?.targetEmail ?? null);
-    setSpoofInputEmail(stored?.targetEmail ?? '');
-    setSpoofActorEmail(stored?.actorEmail ?? null);
-  }, []);
-
-  useEffect(() => {
-    if (user?.email && isAglitEmployeeEmail(user.email)) {
-      setSpoofActorEmail(user.email);
-    }
-  }, [user?.email]);
-
-  useEffect(() => {
-    if (isAglitEmployee || !spoofTargetEmail) {
-      return;
-    }
-    setStoredWebSpoofState(null);
-    setSpoofTargetEmail(null);
-    setSpoofInputEmail('');
-    setSpoofActorEmail(null);
-  }, [isAglitEmployee, spoofTargetEmail]);
 
   useEffect(() => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
@@ -991,38 +801,30 @@ function MarketingHomePage() {
     let cancelled = false;
 
     const loadDesktopDownloads = async () => {
-      const targets = [
-        {
-          key: 'mac' as const,
-          label: t('webApp.marketing.hero.downloadMac'),
-          target: getDesktopReleaseTargetFor('mac'),
-        },
-        {
-          key: 'win' as const,
-          label: t('webApp.marketing.hero.downloadWindows'),
-          target: getDesktopReleaseTargetFor('win'),
-        },
-      ];
+      if (!isAuthenticated) {
+        setDesktopDownloadLinks(null);
+        setDesktopDownloadError(null);
+        return;
+      }
+
+      setDesktopDownloadError(null);
 
       const resolvedLinks = await Promise.all(
-        targets.map(async ({ key, label, target }) => {
-          try {
-            const response = await fetch(target.releaseApiUrl, {
-              headers: { Accept: 'application/vnd.github+json' },
-            });
-            if (!response.ok) {
-              return { key, label, href: target.releasePageUrl };
-            }
-            const release = await response.json();
-            const asset = findReleaseAsset(release, target.assetExtensions);
-            return {
-              key,
-              label,
-              href: asset?.browser_download_url || target.releasePageUrl,
-            };
-          } catch {
-            return { key, label, href: target.releasePageUrl };
+        desktopDownloadTargets.map(async ({ key, label }) => {
+          const release: DesktopReleaseMetadataResponse = await webPublicApiClient.invoke(
+            '/users/me/desktop/releases/:platform',
+            { platform: key }
+          );
+
+          if (typeof release.downloadUrl !== 'string' || release.downloadUrl.length === 0) {
+            throw new Error(`Desktop release metadata for ${key} is unavailable right now.`);
           }
+
+          return {
+            key,
+            label,
+            href: resolveDesktopDownloadHref(release.downloadUrl),
+          };
         })
       );
 
@@ -1031,12 +833,27 @@ function MarketingHomePage() {
       }
     };
 
-    void loadDesktopDownloads();
+    if (authLoading) {
+      setDesktopDownloadLinks(null);
+      setDesktopDownloadError(null);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void loadDesktopDownloads().catch(error => {
+      if (!cancelled) {
+        setDesktopDownloadLinks([]);
+        setDesktopDownloadError(
+          error instanceof Error ? error.message : 'Desktop downloads are unavailable right now.'
+        );
+      }
+    });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authLoading, desktopDownloadTargets, isAuthenticated]);
 
   useEffect(() => {
     if (isShowcasePaused) {
@@ -1111,9 +928,13 @@ function MarketingHomePage() {
     }
 
     try {
-      const response = await webPublicApiClient.request('/users/me/session-transfer', {}, {
-        credentials: 'include',
-      });
+      const response = await webPublicApiClient.request(
+        '/users/me/session-transfer',
+        {},
+        {
+          credentials: 'include',
+        }
+      );
       if (!response.ok) {
         return null;
       }
@@ -1601,7 +1422,6 @@ function MarketingHomePage() {
         return;
       }
 
-      const activeSpoofState = getStoredWebSpoofState();
       const rolesPayload = await webPublicApiClient.invoke('/companies/me/roles', {});
       const roles = Array.isArray(rolesPayload.roles)
         ? (rolesPayload.roles as CompanyMembershipRow[])
@@ -1615,9 +1435,7 @@ function MarketingHomePage() {
           role => typeof role.companyId === 'string' && role.companyId.trim().length > 0
         ) ??
         null;
-      const inferredCompanyId =
-        inferCompanyIdFromEmail(activeSpoofState?.targetEmail) ||
-        inferCompanyIdFromEmail(user?.email);
+      const inferredCompanyId = inferCompanyIdFromEmail(user?.email);
       const preferredRole =
         roleFromMemberships ??
         (inferredCompanyId
@@ -1626,100 +1444,16 @@ function MarketingHomePage() {
               companyId: inferredCompanyId,
             } satisfies CompanyMembershipRow)
           : null);
-      let effectivePayload: EffectiveAglitsPayload = {};
-      let preferredWorkspaceId = '';
-      try {
-        const payload = await webPublicApiClient.invoke('/users/me/workspaces', {
-          ...(preferredRole?.companyId?.trim()
-            ? { companyId: preferredRole.companyId.trim() }
-            : {}),
-          ...(preferredRole?.organizationId?.trim()
-            ? { organizationId: preferredRole.organizationId.trim() }
-            : {}),
-          ...(preferredRole?.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
-        });
-        effectivePayload = payload as EffectiveAglitsPayload;
-        preferredWorkspaceId =
-          selectPreferredWorkspaceReference(
-            effectivePayload.effectiveReferences || []
-          )?.id?.trim() || '';
-        if (
-          preferredWorkspaceId &&
-          !isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget)
-        ) {
-          effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
-            ...(preferredRole?.companyId?.trim()
-              ? { companyId: preferredRole.companyId.trim() }
-              : {}),
-            ...(preferredRole?.organizationId?.trim()
-              ? { organizationId: preferredRole.organizationId.trim() }
-              : {}),
-            ...(preferredRole?.teamId?.trim() ? { teamId: preferredRole.teamId.trim() } : {}),
-            workspaceId: preferredWorkspaceId,
-          })) as EffectiveAglitsPayload;
-        }
-      } catch (error) {
-        if (!isPublicApiClientError(error) || error.status !== 403) {
-          throw error;
-        }
-      }
-      if (
-        isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget) &&
-        preferredRole?.companyId?.trim()
-      ) {
-        const ensurePayload = await ensurePersistentWorkspaceRoute(
-          preferredRole.companyId.trim(),
-          preferredWorkspaceId
-        );
-        const effectiveRoutingTarget = isPersistentVmBackedDeviceTarget(ensurePayload.routingTarget)
-          ? ensurePayload.routingTarget
-          : null;
-        const deviceId = effectiveRoutingTarget?.deviceId?.trim() || '';
-        if (!deviceId || !preferredWorkspaceId) {
-          return;
-        }
-        const targetUrl = new URL(
-          `/workspaces/${encodeURIComponent(preferredWorkspaceId)}`,
-          getPreferredDemoOrigin(deviceId, activeSpoofState)
-        );
-        if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-          targetUrl.searchParams.set('deviceId', deviceId);
-        }
-
-        const effectiveSessionTransfer =
-          sessionTransfer ?? (await getCurrentSessionTransferPayload());
-        if (effectiveSessionTransfer?.sessionId) {
-          if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-            submitSessionSyncRedirectForm(
-              targetUrl.origin,
-              effectiveSessionTransfer,
-              targetUrl.toString(),
-              { spoofState: activeSpoofState }
-            );
-            return;
-          }
-          try {
-            await syncSessionToRemoteOrigin(targetUrl.origin, effectiveSessionTransfer, {
-              spoofState: activeSpoofState,
-            });
-          } catch (syncError) {
-            console.warn('Failed to sync session to persistent workspace origin:', syncError);
-          }
-        }
-
-        window.location.assign(targetUrl.toString());
-        return;
-      }
+      const effectivePayload: EffectiveAglitsPayload = {};
+      void preferredRole;
       const workspaceDeviceId =
         typeof effectivePayload.deviceId === 'string' ? effectivePayload.deviceId.trim() : '';
-      const demoDeviceId =
-        workspaceDeviceId || (await resolvePreferredScopedDeviceId(preferredRole));
+      const demoDeviceId = workspaceDeviceId;
       const fallbackRemoteReferences =
         !effectivePayload.effectiveReferences?.length && demoDeviceId
           ? await loadRemoteWorkspaceReferences(
               demoDeviceId,
-              preferredRole?.companyId?.trim() || inferredCompanyId || null,
-              activeSpoofState
+              preferredRole?.companyId?.trim() || inferredCompanyId || null
             )
           : [];
       const preferredWorkspace = selectPreferredWorkspaceReference(
@@ -1733,7 +1467,7 @@ function MarketingHomePage() {
         workspaceId.trim().length > 0
           ? `/workspaces/${encodeURIComponent(workspaceId.trim())}`
           : REMOTE_DESKTOP_HOME_PATH,
-        getPreferredDemoOrigin(demoDeviceId, activeSpoofState)
+        getPreferredDemoOrigin(demoDeviceId)
       );
       if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname) && demoDeviceId) {
         targetUrl.searchParams.set('deviceId', demoDeviceId);
@@ -1749,7 +1483,6 @@ function MarketingHomePage() {
             targetUrl.toString(),
             {
               deviceId: demoDeviceId,
-              spoofState: activeSpoofState,
             }
           );
           return;
@@ -1757,7 +1490,6 @@ function MarketingHomePage() {
         try {
           await syncSessionToRemoteOrigin(targetUrl.origin, effectiveSessionTransfer, {
             deviceId: demoDeviceId,
-            spoofState: activeSpoofState,
           });
         } catch (syncError) {
           console.warn('Failed to sync session to remote workspace origin:', syncError);
@@ -1767,132 +1499,6 @@ function MarketingHomePage() {
       window.location.assign(targetUrl.toString());
     },
     [user?.email]
-  );
-
-  const navigateToSpoofWorkspace = useCallback(
-    async (spoofState: WebSpoofState): Promise<boolean> => {
-      const companyId = inferCompanyIdFromEmail(spoofState.targetEmail);
-      if (!companyId) {
-        return false;
-      }
-
-      let effectivePayload: EffectiveAglitsPayload = {};
-      let preferredWorkspaceId = '';
-      try {
-        effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
-          companyId,
-        })) as EffectiveAglitsPayload;
-        preferredWorkspaceId =
-          selectPreferredWorkspaceReference(
-            effectivePayload.effectiveReferences || []
-          )?.id?.trim() || '';
-        if (
-          preferredWorkspaceId &&
-          !isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget)
-        ) {
-          effectivePayload = (await webPublicApiClient.invoke('/users/me/workspaces', {
-            companyId,
-            workspaceId: preferredWorkspaceId,
-          })) as EffectiveAglitsPayload;
-        }
-      } catch (error) {
-        if (!isPublicApiClientError(error) || error.status !== 403) {
-          throw error;
-        }
-        return false;
-      }
-
-      if (isPersistentVmBackedDeviceTarget(effectivePayload.routingTarget)) {
-        const ensurePayload = await ensurePersistentWorkspaceRoute(companyId, preferredWorkspaceId);
-        const effectiveRoutingTarget = isPersistentVmBackedDeviceTarget(ensurePayload.routingTarget)
-          ? ensurePayload.routingTarget
-          : null;
-        const deviceId = effectiveRoutingTarget?.deviceId?.trim() || '';
-        if (!deviceId || !preferredWorkspaceId) {
-          return false;
-        }
-        const targetUrl = new URL(
-          `/workspaces/${encodeURIComponent(preferredWorkspaceId)}`,
-          getPreferredDemoOrigin(deviceId, spoofState)
-        );
-        if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-          targetUrl.searchParams.set('deviceId', deviceId);
-        }
-
-        const sessionTransfer = await getCurrentSessionTransferPayload();
-        if (sessionTransfer?.sessionId && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-          submitSessionSyncRedirectForm(targetUrl.origin, sessionTransfer, targetUrl.toString(), {
-            spoofState,
-          });
-          return true;
-        }
-
-        if (sessionTransfer?.sessionId) {
-          try {
-            await syncSessionToRemoteOrigin(targetUrl.origin, sessionTransfer, {
-              spoofState,
-            });
-          } catch (syncError) {
-            console.warn('Failed to sync spoof session to persistent workspace origin:', syncError);
-          }
-        }
-
-        window.location.assign(targetUrl.toString());
-        return true;
-      }
-
-      const demoDeviceId =
-        typeof effectivePayload.deviceId === 'string' ? effectivePayload.deviceId.trim() : '';
-      if (!demoDeviceId) {
-        return false;
-      }
-
-      const remoteReferences = await loadRemoteWorkspaceReferences(
-        demoDeviceId,
-        companyId,
-        spoofState
-      );
-      const preferredWorkspace = selectPreferredWorkspaceReference(
-        effectivePayload.effectiveReferences?.length
-          ? effectivePayload.effectiveReferences
-          : remoteReferences
-      );
-      const workspaceId = typeof preferredWorkspace?.id === 'string' ? preferredWorkspace.id : '';
-
-      const targetUrl = new URL(
-        workspaceId.trim().length > 0
-          ? `/workspaces/${encodeURIComponent(workspaceId.trim())}`
-          : REMOTE_DESKTOP_HOME_PATH,
-        getPreferredDemoOrigin(demoDeviceId, spoofState)
-      );
-      if (LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-        targetUrl.searchParams.set('deviceId', demoDeviceId);
-      }
-
-      const sessionTransfer = await getCurrentSessionTransferPayload();
-      if (sessionTransfer?.sessionId && LOCAL_DEV_HOSTNAMES.has(window.location.hostname)) {
-        submitSessionSyncRedirectForm(targetUrl.origin, sessionTransfer, targetUrl.toString(), {
-          deviceId: demoDeviceId,
-          spoofState,
-        });
-        return true;
-      }
-
-      if (sessionTransfer?.sessionId) {
-        try {
-          await syncSessionToRemoteOrigin(targetUrl.origin, sessionTransfer, {
-            deviceId: demoDeviceId,
-            spoofState,
-          });
-        } catch (syncError) {
-          console.warn('Failed to sync spoof session to remote workspace origin:', syncError);
-        }
-      }
-
-      window.location.assign(targetUrl.toString());
-      return true;
-    },
-    []
   );
 
   const startLoginSignIn = useCallback(
@@ -1945,92 +1551,149 @@ function MarketingHomePage() {
         surface,
       });
       if (user) {
-        void (async () => {
-          try {
-            await navigateToWorkspace();
-          } catch {
-            try {
-              window.location.assign(
-                new URL(REMOTE_DESKTOP_HOME_PATH, APP_CHAT_BASE_URL).toString()
-              );
-            } catch {}
-          }
-        })();
         return;
       }
       setIsLoginDialogOpen(true);
       setLoginAuthError(null);
       setLoginAuthProvider(null);
     },
-    [navigateToWorkspace, user]
+    [user]
   );
 
-  const handleAuthButtonClick = useCallback(() => {
-    if (user) {
-      void signOut();
-      return;
-    }
-    openLoginDialog('marketing_nav');
-  }, [openLoginDialog, signOut, user]);
-
-  const handleApplySpoofing = useCallback(async () => {
-    if (!isAglitEmployee) {
-      return;
-    }
-    const normalizedEmail = normalizeSpoofEmail(spoofInputEmail);
-    if (!normalizedEmail) {
-      setSpoofError('Enter a valid email address to spoof.');
-      return;
-    }
-
-    setSpoofBusy(true);
-    setSpoofError(null);
-    try {
-      const payload: PublicApiSpoofTokenResponse = await actorPublicApiClient.invoke(
-        '/spoof/current',
-        {
-          targetEmail: normalizedEmail,
-        }
+  const resolveDesktopDownloadLink = useCallback(
+    async (key: DesktopDownloadKey): Promise<string> => {
+      const release: DesktopReleaseMetadataResponse = await webPublicApiClient.invoke(
+        '/users/me/desktop/releases/:platform',
+        { platform: key }
       );
-      if (!payload.success || !payload.spoofToken || !payload.subject?.email) {
-        throw new Error(payload.error || payload.message || 'Failed to start spoofing');
-      }
-      setStoredWebSpoofState({
-        spoofToken: payload.spoofToken,
-        targetEmail: payload.subject.email.trim().toLowerCase(),
-        actorEmail: payload.actor?.email?.trim().toLowerCase() ?? user?.email ?? null,
-        expiresAt: payload.expiresAt ?? null,
-        activatedAt: new Date().toISOString(),
-      });
-      setSpoofTargetEmail(payload.subject.email.trim().toLowerCase());
-      setSpoofInputEmail(payload.subject.email.trim().toLowerCase());
-      setSpoofActorEmail(payload.actor?.email?.trim().toLowerCase() ?? user?.email ?? null);
-      await checkAuth();
-    } catch (error) {
-      setSpoofError(error instanceof Error ? error.message : 'Failed to start spoofing');
-    } finally {
-      setSpoofBusy(false);
-    }
-  }, [actorPublicApiClient, checkAuth, isAglitEmployee, spoofInputEmail, user?.email]);
 
-  const handleStopSpoofing = useCallback(async () => {
-    setSpoofBusy(true);
-    setSpoofError(null);
-    try {
-      await webPublicApiClient.invoke('/spoof/current', {});
-    } catch (error) {
-      console.warn('[web spoof] Failed to revoke spoof token:', error);
-    } finally {
-      setStoredWebSpoofState(null);
-      setSpoofTargetEmail(null);
-      setSpoofInputEmail('');
-      if (!isAglitEmployeeEmail(user?.email)) {
-        setSpoofActorEmail(null);
+      if (typeof release.downloadUrl !== 'string' || release.downloadUrl.length === 0) {
+        throw new Error(`Desktop release metadata for ${key} is unavailable right now.`);
       }
-      setSpoofBusy(false);
-      await checkAuth();
-    }
-  }, [checkAuth, user?.email]);
+
+      const nextLabel =
+        desktopDownloadTargets.find(target => target.key === key)?.label ??
+        (key === 'mac' ? 'Download for Mac' : 'Download for Windows');
+      const nextLink = {
+        key,
+        label: nextLabel,
+        href: resolveDesktopDownloadHref(release.downloadUrl),
+      } satisfies DesktopDownloadLink;
+
+      setDesktopDownloadLinks(currentLinks => {
+        const existingLinks = Array.isArray(currentLinks) ? currentLinks : [];
+        const remainingLinks = existingLinks.filter(link => link.key !== key);
+        return [...remainingLinks, nextLink];
+      });
+
+      return resolveDesktopDownloadHref(release.downloadUrl);
+    },
+    [desktopDownloadTargets]
+  );
+
+  const handleDesktopDownloadClick = useCallback(
+    async (key: DesktopDownloadKey, surface: 'marketing_nav' | 'marketing_hero') => {
+      trackEvent('desktop_download_click', {
+        platform: key,
+        surface,
+      });
+
+      if (!isAuthenticated) {
+        openLoginDialog(surface);
+        return;
+      }
+
+      const existingLink = desktopDownloadLinks?.find(link => link.key === key)?.href;
+      if (existingLink) {
+        window.location.assign(existingLink);
+        return;
+      }
+
+      try {
+        setDesktopDownloadPendingKey(key);
+        const downloadUrl = await resolveDesktopDownloadLink(key);
+        window.location.assign(downloadUrl);
+      } catch (error) {
+        console.error('Desktop download failed:', error);
+      } finally {
+        setDesktopDownloadPendingKey(null);
+      }
+    },
+    [desktopDownloadLinks, isAuthenticated, openLoginDialog, resolveDesktopDownloadLink]
+  );
+
+  const renderDesktopDownloadButtons = useCallback(
+    (surface: 'marketing_nav' | 'marketing_hero', compact: boolean) =>
+      desktopDownloadTargets.map(target => {
+        const resolvedLink = desktopDownloadLinks?.find(link => link.key === target.key);
+        const isPending = desktopDownloadPendingKey === target.key;
+        const baseClassName = compact
+          ? `inline-flex min-w-[138px] items-center justify-center rounded-lg border px-3.5 py-2 text-xs font-semibold transition-all ${
+              target.key === 'mac'
+                ? 'border-cyan-300/35 bg-cyan-500/15 text-cyan-100 hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white'
+                : 'border-slate-500/60 bg-slate-900/55 text-slate-100 hover:border-slate-300/70 hover:bg-slate-800/70'
+            }`
+          : `inline-flex min-w-[184px] items-center justify-center rounded-xl border px-5 py-3 text-sm font-semibold transition-all ${
+              target.key === 'mac'
+                ? 'border-cyan-300/35 bg-cyan-500/15 text-cyan-100 hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white'
+                : 'border-slate-500/60 bg-slate-900/55 text-slate-100 hover:border-slate-300/70 hover:bg-slate-800/70'
+            }`;
+
+        const contents = (
+          <>
+            {target.key === 'mac' ? (
+              <Apple
+                className={compact ? 'mr-1.5 h-3.5 w-3.5 shrink-0' : 'mr-2 h-4 w-4 shrink-0'}
+              />
+            ) : (
+              <Windows
+                className={compact ? 'mr-1.5 h-3.5 w-3.5 shrink-0' : 'mr-2 h-4 w-4 shrink-0'}
+              />
+            )}
+            {target.label}
+          </>
+        );
+
+        if (isAuthenticated && resolvedLink?.href && !isPending) {
+          return (
+            <a
+              key={target.key}
+              href={resolvedLink.href}
+              data-analytics-skip="true"
+              onClick={event => {
+                event.preventDefault();
+                void handleDesktopDownloadClick(target.key, surface);
+              }}
+              className={baseClassName}
+            >
+              {contents}
+            </a>
+          );
+        }
+
+        return (
+          <button
+            key={target.key}
+            type="button"
+            onClick={() => {
+              void handleDesktopDownloadClick(target.key, surface);
+            }}
+            data-analytics-skip="true"
+            disabled={isPending}
+            className={baseClassName}
+          >
+            {contents}
+          </button>
+        );
+      }),
+    [
+      desktopDownloadLinks,
+      desktopDownloadPendingKey,
+      desktopDownloadTargets,
+      handleDesktopDownloadClick,
+      isAuthenticated,
+    ]
+  );
 
   const closeDemoModal = useCallback(() => {
     if (isDemoRequestSubmitting) {
@@ -2061,16 +1724,7 @@ function MarketingHomePage() {
         if (authLoading) {
           await checkAuth();
         }
-
-        const activeSpoofState = getStoredWebSpoofState();
-        if (activeSpoofState?.spoofToken) {
-          const handledSpoofNavigation = await navigateToSpoofWorkspace(activeSpoofState);
-          if (handledSpoofNavigation) {
-            return;
-          }
-        }
-
-        if (isAuthenticated || user || activeSpoofState?.spoofToken) {
+        if (isAuthenticated || user) {
           await navigateToWorkspace();
           return;
         }
@@ -2091,14 +1745,26 @@ function MarketingHomePage() {
       setTryDemoEmailError(null);
       setTryDemoEmailSuccess(null);
     })();
-  }, [
-    authLoading,
-    checkAuth,
-    isAuthenticated,
-    navigateToSpoofWorkspace,
-    navigateToWorkspace,
-    user,
-  ]);
+  }, [authLoading, checkAuth, isAuthenticated, navigateToWorkspace, user]);
+
+  const handleAuthButtonClick = useCallback(() => {
+    if (user) {
+      void signOut();
+      return;
+    }
+    openLoginDialog('marketing_nav');
+  }, [openLoginDialog, signOut, user]);
+
+  const handlePrimaryHeaderCtaClick = useCallback(() => {
+    if (user) {
+      trackEvent('remote_access_click', {
+        surface: 'marketing_nav',
+      });
+      window.location.assign(APP_CHAT_BASE_URL);
+      return;
+    }
+    openTryDemoModal();
+  }, [openTryDemoModal, user]);
 
   const openRequestDemoFlow = useCallback(() => {
     trackEvent('request_demo_click', {
@@ -2114,6 +1780,11 @@ function MarketingHomePage() {
     setTryDemoEmailError(null);
     setTryDemoEmailSuccess(null);
   }, []);
+
+  const openRequestTrialFlow = useCallback(() => {
+    closeLoginDialog();
+    openRequestDemoFlow();
+  }, [closeLoginDialog, openRequestDemoFlow]);
 
   const handleDemoRequestSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
@@ -2394,11 +2065,7 @@ function MarketingHomePage() {
   ]);
 
   const activeSlide = SHOWCASE_SLIDES[activeSlideIndex];
-  const tryDemoButtonLabel =
-    typeof user?.plan === 'string' && user.plan.trim().length > 0
-      ? 'Remote Access Portal'
-      : 'Try Enterprise Demo';
-
+  const tryDemoButtonLabel = user ? 'Remote Access' : 'Try Enterprise Demo';
   return (
     <div className="home-page safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-slate-950 text-white">
       {/* ── Background ── */}
@@ -2443,7 +2110,7 @@ function MarketingHomePage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={openTryDemoModal}
+                onClick={handlePrimaryHeaderCtaClick}
                 data-analytics-skip="true"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
               >
@@ -2479,57 +2146,6 @@ function MarketingHomePage() {
             </a>
           </section>
         ) : null}
-        {user && isAglitEmployee ? (
-          <section className="mb-6 w-full max-w-2xl rounded-2xl border border-amber-300/35 bg-amber-400/12 p-4 text-left shadow-[0_20px_70px_rgba(120,53,15,0.18)]">
-            <div className="flex flex-col gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-amber-100">Internal spoofing</h2>
-                <p className="mt-1 text-sm text-amber-50/80">
-                  Mint a spoof token for testing as another user. This is restricted to `
-                  {getInternalAdminEmail()}`.
-                </p>
-              </div>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="email"
-                  autoComplete="off"
-                  value={spoofInputEmail}
-                  onChange={event => setSpoofInputEmail(event.target.value)}
-                  placeholder="allen@aglit.ai"
-                  className="min-w-0 flex-1 rounded-xl border border-amber-200/40 bg-slate-950/55 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-amber-200/70"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleApplySpoofing();
-                  }}
-                  disabled={spoofBusy}
-                  className="rounded-xl border border-amber-200/45 bg-amber-300/15 px-4 py-2 text-sm font-semibold text-amber-50 transition-colors hover:bg-amber-300/25 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {spoofBusy
-                    ? 'Working...'
-                    : spoofTargetEmail
-                      ? 'Update spoofing'
-                      : 'Start spoofing'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleStopSpoofing();
-                  }}
-                  disabled={spoofBusy || !spoofTargetEmail}
-                  className="rounded-xl border border-amber-200/30 bg-slate-900/55 px-4 py-2 text-sm font-semibold text-amber-100 transition-colors hover:bg-slate-800/70 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Stop spoofing
-                </button>
-              </div>
-              {spoofTargetEmail ? (
-                <p className="text-sm text-amber-100/90">Currently spoofing {spoofTargetEmail}</p>
-              ) : null}
-              {spoofError ? <p className="text-sm text-rose-300">{spoofError}</p> : null}
-            </div>
-          </section>
-        ) : null}
         {/* ── Hero ── */}
         <section
           className="animate-fade-in-up w-full max-w-4xl text-center"
@@ -2561,68 +2177,9 @@ function MarketingHomePage() {
             </button>
           ) : (
             <div className="flex flex-col items-center gap-4">
-              <div className="flex flex-col items-center gap-3 sm:flex-row">
-                {desktopDownloadLinks.map(link => (
-                  <a
-                    key={link.key}
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-analytics-skip="true"
-                    onClick={() => {
-                      trackEvent('desktop_download_click', {
-                        platform: link.key,
-                        surface: 'marketing_hero',
-                      });
-                    }}
-                    className={`inline-flex min-w-[220px] items-center justify-center rounded-xl border px-5 py-3 text-sm font-semibold transition-all ${
-                      link.key === 'mac'
-                        ? 'border-cyan-300/35 bg-cyan-500/15 text-cyan-100 hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white'
-                        : 'border-slate-500/60 bg-slate-900/55 text-slate-100 hover:border-slate-300/70 hover:bg-slate-800/70'
-                    }`}
-                  >
-                    {link.key === 'mac' ? (
-                      <Apple className="mr-2 h-4 w-4 shrink-0" />
-                    ) : (
-                      <Windows className="mr-2 h-4 w-4 shrink-0" />
-                    )}
-                    {link.label}
-                  </a>
-                ))}
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                {renderDesktopDownloadButtons('marketing_hero', false)}
               </div>
-
-              {/* Proof points */}
-              <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-slate-500">
-                {HERO_PROOF_POINT_KEYS.map((proofPointKey, index) => (
-                  <span key={proofPointKey} className="inline-flex items-center gap-2">
-                    {index > 0 && <span className="text-slate-700">•</span>}
-                    {t(proofPointKey)}
-                  </span>
-                ))}
-              </div>
-
-              {/* Legal */}
-              <p className="text-xs text-slate-600">
-                {t('webApp.marketing.legal.prefix')}{' '}
-                <Link
-                  to="/terms"
-                  data-analytics-event="terms_link_click"
-                  data-analytics-label="hero_terms_link"
-                  className="text-slate-500 underline transition-colors hover:text-slate-400"
-                >
-                  {t('webApp.marketing.legal.terms')}
-                </Link>
-                ,{' '}
-                <Link
-                  to="/privacy"
-                  data-analytics-event="privacy_link_click"
-                  data-analytics-label="hero_privacy_link"
-                  className="text-slate-500 underline transition-colors hover:text-slate-400"
-                >
-                  {t('webApp.marketing.legal.privacy')}
-                </Link>
-                , {t('webApp.marketing.legal.suffix')}
-              </p>
             </div>
           )}
         </section>
@@ -2871,8 +2428,11 @@ function MarketingHomePage() {
             <div className="border-b border-slate-800 bg-slate-900 px-5 py-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-semibold text-white">Sign in or sign up</h2>
-                  <p className="mt-1 text-sm text-slate-300">Continue with one of your accounts.</p>
+                  <h2 className="text-lg font-semibold text-white">Remote Access</h2>
+                  <p className="mt-1 text-sm text-slate-300">
+                    Your company needs to be whitelisted to download the app and receive updates. If
+                    it is not approved yet, request a trial instead.
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -2980,6 +2540,19 @@ function MarketingHomePage() {
                 <span>Continue with X</span>
               </button>
 
+              <div className="rounded-2xl border border-slate-700/70 bg-slate-950/45 p-4">
+                <p className="text-sm leading-relaxed text-slate-300">
+                  Only approved company accounts can download the app and get updates.
+                </p>
+                <button
+                  type="button"
+                  onClick={openRequestTrialFlow}
+                  className="mt-3 inline-flex w-full items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+                >
+                  Request a trial
+                </button>
+              </div>
+
               {loginAuthError && <p className="text-sm text-rose-300">{loginAuthError}</p>}
             </div>
           </div>
@@ -3015,9 +2588,9 @@ function MarketingHomePage() {
                       </div>
                     ) : (
                       <>
-                        <h2 className="text-lg font-semibold text-white">Try a Demo</h2>
+                        <h2 className="text-lg font-semibold text-white">Remote Access</h2>
                         <p className="mt-1 text-sm text-slate-300">
-                          Use your company email to try a demo.
+                          Use your company email to access the app.
                         </p>
                       </>
                     )}
@@ -3026,18 +2599,18 @@ function MarketingHomePage() {
                 {demoModalMode === 'ineligible' && (
                   <>
                     <h2 className="text-lg font-semibold text-white">
-                      Sorry, your company is not eligible for a free demo.
+                      Your company is not whitelisted yet.
                     </h2>
                     <p className="mt-1 text-sm text-slate-300">
-                      You can still request a demo and we will follow up.
+                      Request a trial and we will follow up.
                     </p>
                   </>
                 )}
                 {demoModalMode === 'request' && (
                   <>
-                    <h2 className="text-lg font-semibold text-white">Request a Demo</h2>
+                    <h2 className="text-lg font-semibold text-white">Request a Trial</h2>
                     <p className="mt-1 text-sm text-slate-300">
-                      Share your email and we will follow up to schedule a call.
+                      Share your email and we will follow up to get your company approved.
                     </p>
                   </>
                 )}
@@ -3148,7 +2721,7 @@ function MarketingHomePage() {
                   onClick={openRequestDemoFlow}
                   className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95"
                 >
-                  Request a Demo
+                  Request a trial
                 </button>
               </div>
             )}

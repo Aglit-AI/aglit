@@ -1,5 +1,5 @@
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
-import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
@@ -429,7 +429,12 @@ function App() {
         <Suspense fallback={APP_ROUTE_FALLBACK}>
           <Routes>
             {/* Landing page routes (aglit.ai) */}
-            <Route path="/" element={<HomePage />} />
+            <Route
+              path="/"
+              element={
+                isAppHost() ? <Navigate replace to="/remote-access/workspaces" /> : <HomePage />
+              }
+            />
             <Route path="/security" element={<SecurityOverviewPage />} />
             <Route path="/blog" element={<BlogIndexPage />} />
             <Route path="/blog/topic/:topicSlug" element={<BlogTopicPage />} />

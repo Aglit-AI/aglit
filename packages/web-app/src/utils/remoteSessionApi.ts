@@ -6,7 +6,6 @@ import {
   withRemoteSessionEncryption,
 } from '@aglit-ai/public-api-client';
 import { APP_CHAT_BASE_URL } from '../config';
-import { getWebSpoofToken } from '../lib/spoofing';
 import { getSigningHeaders } from './requestSigning';
 import {
   decryptPayload,
@@ -177,7 +176,6 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
 ): Promise<TResponse> {
   const method = options.method ?? 'GET';
   const remoteSessionToken = getRemoteSessionToken();
-  const spoofToken = getWebSpoofToken();
 
   const isMutating =
     method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && method !== 'TRACE';
@@ -203,7 +201,6 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
       ...(options.headers || {}),
     },
     remoteSessionToken,
-    bearerToken: spoofToken,
     signingHeaders,
     payload: payloadToSend,
   });

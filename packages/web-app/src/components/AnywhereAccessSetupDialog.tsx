@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { APP_CHAT_BASE_URL } from '../config';
 import { useTypedTranslation } from '../i18n';
-import { getWebSpoofToken } from '../lib/spoofing';
 import { trackEvent } from '../utils/analytics';
 import {
   getPinnedRemoteDeviceId,
@@ -228,11 +227,6 @@ export function AnywhereAccessSetupDialog({
       const existingToken = getRemoteSessionToken();
       if (existingToken) {
         headers['X-Aglit-Remote-Session'] = existingToken;
-      }
-      const spoofToken = getWebSpoofToken();
-      if (spoofToken) {
-        headers.Authorization = `Bearer ${spoofToken}`;
-        headers['X-Aglit-Authorization'] = `Bearer ${spoofToken}`;
       }
 
       const response = await fetch(buildRemoteChatAuthUrl(pinnedDeviceIdRef.current), {
@@ -552,12 +546,6 @@ export function AnywhereAccessSetupDialog({
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-          ...(getWebSpoofToken()
-            ? {
-                Authorization: `Bearer ${getWebSpoofToken()}`,
-                'X-Aglit-Authorization': `Bearer ${getWebSpoofToken()}`,
-              }
-            : {}),
         },
         credentials: 'include',
         body: JSON.stringify({

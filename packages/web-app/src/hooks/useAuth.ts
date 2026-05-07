@@ -6,7 +6,6 @@ import { clearAllSigningKeys } from '../utils/requestSigning';
 import { clearEncryptionKey } from '../utils/requestEncryption';
 import { setAnalyticsUserIdentity } from '../utils/analytics';
 import { webPublicApiClient } from '../lib/publicApiClient';
-import { setStoredWebSpoofState } from '../lib/spoofing';
 
 interface User {
   id: string;
@@ -394,7 +393,6 @@ export function useAuth(): UseAuthResult {
     }
 
     clearAuth();
-    setStoredWebSpoofState(null);
 
     // Try to clear non-httpOnly cookies (CSRF token, etc.)
     // Note: Session cookies are httpOnly and can only be cleared by the server

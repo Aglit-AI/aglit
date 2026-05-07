@@ -247,41 +247,60 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
   }, [error]);
 
   // Search conversations
-  const searchChats = useCallback(async (query: string) => {
-    if (!query.trim()) {
-      setSearchResults([]);
-      setShowSearchResults(false);
-      return;
-    }
+  const searchChats = useCallback(
+    async (query: string) => {
+      const normalizedQuery = query.trim().toLowerCase();
+      if (!normalizedQuery) {
+        setSearchResults([]);
+        setShowSearchResults(false);
+        return;
+      }
 
-    setIsSearching(true);
-    try {
-      const data = await fetchRemoteSessionJson<{ success?: boolean; results?: SearchResult[] }>(
-        `/remote-access/api/chats/search?q=${encodeURIComponent(query)}&limit=20`,
-        { method: 'GET' }
-      );
-      if (data.success && Array.isArray(data.results)) {
-        setSearchResults(data.results);
+      setIsSearching(true);
+      try {
+        const results = conversations
+          .filter(conversation => {
+            const haystack = [
+              conversation.title,
+              conversation.preview,
+              conversation.agentName,
+              conversation.id,
+            ]
+              .filter((value): value is string => typeof value === 'string')
+              .join(' ')
+              .toLowerCase();
+            return haystack.includes(normalizedQuery);
+          })
+          .slice(0, 20)
+          .map(
+            (conversation, index): SearchResult => ({
+              sessionId: conversation.id,
+              agentId: conversation.agentId,
+              title: conversation.title || 'Untitled chat',
+              snippet: conversation.preview || conversation.agentName || '',
+              lastActivity: conversation.lastActivity,
+              score: 20 - index,
+            })
+          );
+        setSearchResults(results);
         setShowSearchResults(true);
-      } else {
+      } catch (err: any) {
+        console.error('Search error:', err);
+        // Show more specific error for debugging
+        const errorMessage = err?.message || err?.error || String(err);
+        console.error('Search error details:', {
+          message: errorMessage,
+          status: err?.status,
+          code: err?.code,
+        });
         setSearchResults([]);
         setShowSearchResults(true);
+      } finally {
+        setIsSearching(false);
       }
-    } catch (err: any) {
-      console.error('Search error:', err);
-      // Show more specific error for debugging
-      const errorMessage = err?.message || err?.error || String(err);
-      console.error('Search error details:', {
-        message: errorMessage,
-        status: err?.status,
-        code: err?.code,
-      });
-      setSearchResults([]);
-      setShowSearchResults(true);
-    } finally {
-      setIsSearching(false);
-    }
-  }, []);
+    },
+    [conversations]
+  );
 
   const handleSearchChange = useCallback(
     (value: string) => {
